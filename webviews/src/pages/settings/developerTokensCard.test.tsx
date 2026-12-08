@@ -75,3 +75,22 @@ test("a rejected list read ends in an error with Retry", async () => {
   expect(retry(page)).not.toBeNull();
   page.unmount();
 });
+
+test("a failed read reads again by itself while the card is shown, with no click", async () => {
+  const again = tokensReadBound.againMs;
+  tokensReadBound.againMs = 20;
+  try {
+    const failing: Record<string, string> = { "cmux.settings.tokens.state": "cmux.page.unavailable" };
+    const page = await renderCard(<DeveloperTokensCard />, { mock: { failing } });
+    await settle();
+    expect(problem(page)).not.toBeNull();
+    delete failing["cmux.settings.tokens.state"];
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 120)));
+    await settle();
+    expect(problem(page)).toBeNull();
+    expect(page.container.querySelector('[data-tokens-group="me"]')).not.toBeNull();
+    page.unmount();
+  } finally {
+    tokensReadBound.againMs = again;
+  }
+});

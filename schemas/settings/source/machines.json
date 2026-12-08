@@ -1204,11 +1204,11 @@
           },
           "help": {
             "key": "settings.macScreen.debug.relayOnly.help",
-            "text": "Mac Screen tabs connect only through the relay, to test it."
+            "text": "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only."
           },
           "summary": {
             "key": "settings.macScreen.debug.relayOnly.summary",
-            "text": "Mac Screen streams use the relay only"
+            "text": "Streams only through the TURN relay, to test it"
           },
           "kind": "toggle",
           "default": false,
@@ -1653,11 +1653,11 @@
           },
           "help": {
             "key": "settings.deviceHub.url.help",
-            "text": "The device hub for Mac Screen sharing. Empty uses the built-in one."
+            "text": "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only."
           },
           "summary": {
             "key": "settings.deviceHub.url.summary",
-            "text": "Device hub address"
+            "text": "Screen Sharing hub; empty uses cmux's"
           },
           "kind": "url",
           "default": "",

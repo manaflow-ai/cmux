@@ -610,6 +610,8 @@ function GithubGroup({
 
 /** Reads the list again: every way the card can end short of a list has one. */
 function RetryButton({ onRetry }: { onRetry: () => Promise<void> }) {
+  // retry-prompt-ok: Leo's approved proposal (2026-12-08) names "an error with Retry"; the card
+  // also reads again by itself with backoff, so the button only skips the wait.
   return (
     <Button
       type="button"
@@ -632,8 +634,9 @@ function isSignInError(error: DeveloperTokensState["listError"]): boolean {
 
 /** How long the card says "Checking your tokens…" before it says the read did not finish, with Retry.
  * The host's read runs the CLI (`cmux token list`, 30 s per request, the process bounded at 60 s);
- * an answer that lands later still replaces the error. An object so a test can shorten it. */
-export const tokensReadBound = { ms: 20_000 };
+ * an answer that lands later still replaces the error. `againMs`: the first wait before a failed read
+ * reads again by itself (doubling, at most a minute). An object so a test can shorten them. */
+export const tokensReadBound = { ms: 20_000, againMs: 3_000 };
 
 /** The card's state when the read gave none: the host did not answer in time, threw, or has no
  * state. Always a problem, so the card ends in an error with Retry, never "Checking". */
@@ -659,36 +662,59 @@ export function DeveloperTokensCard() {
   const [now, setNow] = useState(() => Date.now());
   // Only the newest read writes the card (Retry while an older read still runs).
   const reads = useRef(0);
+  // A failed read reads again by itself while the card is shown (backing off, jittered); Retry
+  // reads at once.
+  const again = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const failures = useRef(0);
   // The card's one way out of "Checking your tokens…": the host's answer, its rejection, an answer
   // with no state, or the bound, whichever comes first (Leo's NIGHTLY sat on "Checking" for good:
   // nothing caught a rejected or unanswered read, and a null state put the card back to Checking).
-  const refresh = useCallback(async () => {
-    const read = ++reads.current;
-    setState(null);
-    let answered = false;
-    const timer = setTimeout(() => {
-      if (answered || read !== reads.current) return;
-      setState(tokensReadFailure("timeout", "cmux didn’t answer in time. Check your connection, then try again."));
-    }, tokensReadBound.ms);
-    try {
-      const { state: next } = await store.runTokens({ action: "refresh" });
-      answered = true;
-      if (read !== reads.current) return;
-      setState(next ?? tokensReadFailure("error", ""));
-    } catch (error) {
-      answered = true;
-      if (read !== reads.current) return;
-      setState(tokensReadFailure("error", error instanceof Error && error.message ? error.message : ""));
-    } finally {
-      clearTimeout(timer);
-    }
-    setNow(Date.now());
-  }, [store]);
+  // `quiet`: a read of its own keeps the error on screen until its answer lands.
+  const refresh = useCallback(
+    async function read(quiet = false): Promise<void> {
+      if (again.current) clearTimeout(again.current);
+      again.current = null;
+      const mine = ++reads.current;
+      if (!quiet) setState(null);
+      let answered = false;
+      const bound = setTimeout(() => {
+        if (answered || mine !== reads.current) return;
+        // The read may still land (a slow platform): its answer replaces this line.
+        setState(tokensReadFailure("timeout", "cmux didn’t answer in time."));
+      }, tokensReadBound.ms);
+      let next: DeveloperTokensState;
+      try {
+        const reply = await store.runTokens({ action: "refresh" });
+        answered = true;
+        if (mine !== reads.current) return;
+        next = reply.state ?? tokensReadFailure("error", "");
+      } catch (error) {
+        answered = true;
+        if (mine !== reads.current) return;
+        next = tokensReadFailure("error", error instanceof Error && error.message ? error.message : "");
+      } finally {
+        clearTimeout(bound);
+      }
+      setState(next);
+      setNow(Date.now());
+      // Signed out or no CLI: reading again changes nothing until the person acts.
+      if (next.problem !== "failed" || isSignInError(next.listError)) {
+        failures.current = 0;
+        return;
+      }
+      const delay = Math.min(60_000, tokensReadBound.againMs * 2 ** failures.current) * (0.75 + Math.random() * 0.5);
+      failures.current += 1;
+      again.current = setTimeout(() => void read(true), delay);
+    },
+    [store],
+  );
   useEffect(() => {
     void refresh();
     return () => {
-      // Unmounted: no late answer writes the card.
+      // Unmounted: no late answer writes the card, and nothing reads again.
       reads.current += 1;
+      if (again.current) clearTimeout(again.current);
+      again.current = null;
     };
   }, [refresh]);
   const run = useCallback<Run>(
@@ -725,7 +751,7 @@ export function DeveloperTokensCard() {
           <div className="rows">
             <div className="row row-callout" data-tokens-problem="unavailable">
               <EmptyCallout icon="token" body={t("settingsWindow.tokens.problem.unavailable")} />
-              <RetryButton onRetry={refresh} />
+              <RetryButton onRetry={() => refresh()} />
             </div>
           </div>
         )}
@@ -737,7 +763,7 @@ export function DeveloperTokensCard() {
                 body="Sign in to cmux to manage API tokens."
                 hint="Create personal or team tokens to call cmux from scripts and CI."
               />
-              <RetryButton onRetry={refresh} />
+              <RetryButton onRetry={() => refresh()} />
             </div>
           </div>
         )}
@@ -751,7 +777,7 @@ export function DeveloperTokensCard() {
               >
                 {state.listError?.message || t("settingsWindow.tokens.problem.failed")}
               </div>
-              <RetryButton onRetry={refresh} />
+              <RetryButton onRetry={() => refresh()} />
             </div>
           </div>
         )}
