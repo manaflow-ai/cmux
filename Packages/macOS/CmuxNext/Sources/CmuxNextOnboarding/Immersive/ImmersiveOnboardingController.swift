@@ -322,7 +322,7 @@ public final class ImmersiveOnboardingController {
 
         isAppActive = true
         if savedPresentationOptions == nil {
-            savedPresentationOptions = preCurtainOptions ?? NSApp.presentationOptions.subtracting([.autoHideDock, .autoHideMenuBar])
+            savedPresentationOptions = preCurtainOptions ?? StagePresentation.personal(from: NSApp.presentationOptions)
         }
         host?.setOnboardingActionLock(active: true, allowedActionIDs: state.allowedOnboardingActionIDs) { [weak self] in
             self?.handleBlockedClick()
@@ -437,7 +437,7 @@ public final class ImmersiveOnboardingController {
             guard let self else { return }
 
             let restoreOptions = self.savedPresentationOptions
-                ?? NSApp.presentationOptions.subtracting([.autoHideDock, .autoHideMenuBar])
+                ?? StagePresentation.personal(from: NSApp.presentationOptions)
             NSApp.presentationOptions = restoreOptions
             self.savedPresentationOptions = nil
 
@@ -1115,11 +1115,11 @@ public final class ImmersiveOnboardingController {
     }
 
     func syncPresentationOptions(for stage: ImmersiveStage) {
-        // Use `.autoHideDock` + `.autoHideMenuBar` instead of `.hideDock` so macOS keeps
-        // `NSWindow.performMiniaturize` enabled and renders the yellow traffic light in vivid colour
-        // (while `StageLayer.backdrop` at `.statusBar` still covers Dock and Menu Bar edge-to-edge).
+        // Hide the Dock and menu bar outright while the stage is in front (Leo: "the dock sometimes opening there
+        // in the immersive onboarding"): auto-hide let a pointer at the screen edge pull the Dock up. The person's
+        // own options come back whenever the stage steps aside, finishes or is skipped (`StagePresentation`).
         let target: NSApplication.PresentationOptions = isAppActive && handoff.isIdle
-            ? [.autoHideDock, .autoHideMenuBar]
+            ? StagePresentation.stage
             : (savedPresentationOptions ?? [])
         if NSApp.presentationOptions != target {
             NSApp.presentationOptions = target
