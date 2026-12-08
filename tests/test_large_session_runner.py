@@ -303,6 +303,39 @@ class Script(unittest.TestCase):
         self.assertEqual(version.stdout.split(), [str(int(version.stdout.split()[0])), "end"])
         self.assertGreaterEqual(int(version.stdout.split()[0]), 2)
 
+    def test_the_console_user_is_the_session_on_the_screen_not_the_last_login(self):
+        import plistlib
+        users = [{"kCGSSessionUserNameKey": "tests-02", "kCGSSessionOnConsoleKey": False}, {"kCGSSessionUserNameKey": "bench", "kCGSSessionOnConsoleKey": True}]
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "users.plist"), "wb") as handle:
+                plistlib.dump({"IOConsoleUsers": users}, handle)
+            for name, body in (("ioreg", f'cat "{tmp}/users.plist"'), ("stat", "echo tests-02")):  # /dev/console is the last login's
+                with open(os.path.join(tmp, name), "w") as handle:
+                    handle.write(f"#!/bin/bash\n{body}\n")
+                os.chmod(os.path.join(tmp, name), 0o755)
+            path = tmp + os.pathsep + os.environ["PATH"]
+            self.assertEqual(shell("console_user", {"PATH": path}).stdout.strip(), "bench")
+            with open(os.path.join(tmp, "users.plist"), "wb") as handle:
+                handle.write(b"not a property list")
+            self.assertEqual(shell("console_user", {"PATH": path}).stdout.strip(), "tests-02")  # no list: the device's owner
+
+    def test_a_mac_that_does_not_build_refuses_a_commit_whose_app_is_not_cached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "root", "cache", "apps", "k1-bench", "cmux DEV t.app"))
+            with open(os.path.join(tmp, "root", "cache", "apps", "k1-bench", "ok"), "w"):
+                pass
+            with open(os.path.join(tmp, "root", "no-build"), "w") as handle:
+                handle.write("apps are built on the build Mac\n")
+            body = ('RUN="$TMP/run"; mkdir -p "$RUN"; worktree() { echo "$TMP/tree"; }; link_build() { :; }\n'
+                    'app_key() { echo "$KEY"; }\nbuild abc123abc123abc123; echo "rc=$?"')
+            env = {"TMP": tmp, "LARGE_SESSION_ROOT": os.path.join(tmp, "root")}
+            cached = shell(body, dict(env, KEY="k1-bench"))
+            self.assertIn("cmux DEV t.app\nrc=0", cached.stdout, cached.stderr)
+            refused = shell(body, dict(env, KEY="k2-bench"))
+            self.assertIn("rc=1", refused.stdout)
+            self.assertIn("refused, this Mac does not build", refused.stderr)
+            self.assertIn("cache/apps/k2-bench", refused.stderr)
+
     def test_the_job_keeps_the_arguments_a_waiting_caller_of_the_older_script_passes(self):
         # Callers that were already waiting when the script was replaced start `runner.sh --job RUN BASE HEAD --tag-who W ...`.
         text = text_of(SCRIPT)

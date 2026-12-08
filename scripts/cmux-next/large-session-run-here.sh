@@ -38,6 +38,10 @@
 # a noise measurement found stable (~/large-session/stable-metrics.json, a three-run summary.json; without it only
 # counts are judged). A pull request that changes cmux-tui or acpmux needs its app built by hand and --head-app.
 #
+# A Mac that is kept quiet for timing can refuse to build: with a file ~/large-session/no-build there, a commit whose
+# app is not in the cache ends the run with the cache key to bring (build with --build-only on another Mac, copy its
+# cache/apps/<key> over). The mock agent's small cargo build is the suite's own and stays.
+#
 # --head-app and --base-app take a built `cmux DEV <tag>.app` for that side instead of building it (a commit this Mac
 # cannot build, such as a side branch with no published cmux-tui); HEAD or BASE still names the commit in the report.
 #
@@ -140,6 +144,22 @@ job_running() {
 
 # xml TEXT: TEXT as the content of a property list string.
 xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
+# console_user: the account whose session is on this Mac's screen. With several accounts logged in (fast user
+# switching, as on a Mac that also keeps sessions for interface tests), /dev/console belongs to whoever logged in
+# last, not to the one on the screen: the window server's own list says which session is on the console.
+console_user() {
+  local name
+  name="$(ioreg -n Root -d1 -a 2>/dev/null | python3 -c '
+import plistlib, sys
+try:
+    users = plistlib.loads(sys.stdin.buffer.read()).get("IOConsoleUsers") or []
+except Exception:
+    users = []
+print(next((str(user.get("kCGSSessionUserNameKey") or "") for user in users if user.get("kCGSSessionOnConsoleKey")), ""))' 2>/dev/null || true)"
+  if [[ -z "$name" ]]; then name="$(stat -f %Su /dev/console 2>/dev/null || echo '?')"; fi
+  printf '%s\n' "$name"
+}
 
 holder() {
   if [[ -f "$ROOT/lock/owner" ]]; then cat "$ROOT/lock/owner"; else echo "(no owner file)"; fi
@@ -546,6 +566,12 @@ build() {
     printf '%s\n' "$app"
     return 0
   fi
+  # A Mac kept quiet for timing compiles nothing: the file $ROOT/no-build (its text says where apps are built) makes a
+  # commit whose app is not in the cache a refusal, with the key to bring.
+  if [[ -f "$ROOT/no-build" ]]; then
+    say "build ${sha:0:12}: refused, this Mac does not build ($ROOT/no-build: $(head -c 400 "$ROOT/no-build" | tr '\n' ' ')). Its app is not in the cache: build it elsewhere (--build-only there) and copy that Mac's cache/apps/$key to $ROOT/cache/apps/, or pass --head-app / --base-app" >&2
+    return 1
+  fi
   free="$(df -Pk "$ROOT" | awk 'NR==2 { print int($4 / 1048576) }')"
   (( free >= MIN_FREE_GIB )) || { say "build ${sha:0:12}: only $free GiB free under $ROOT (needs $MIN_FREE_GIB): remove old folders of $ROOT/wt and $ROOT/cache/apps" >&2; return 1; }
   say "build ${sha:0:12}: building the bench app as tag $tag (log $log)" >&2
@@ -845,7 +871,7 @@ job() {
     # shells through a headless daemon), then the app launched on each, its memory and launch time read, and quit.
     (( loaded_ok )) || wait_quiet
     take_measure_lock
-    local size
+    local size out
     for size in ${fixture_sizes//,/ }; do
       out="$RUN/fixture-$size"
       mkdir -p "$out"
@@ -910,7 +936,13 @@ job() {
   if (( ${#verify_args[@]} )); then verify_args+=(--stable "$ROOT/stable-metrics.json"); fi
   python3 "$harness/scripts/cmux-next/large_session_summary.py" --run "$RUN" --base "$base" --head "$head" \
     --harness "$harness_sha" --host "$(hostname -s)" ${verify_args[@]+"${verify_args[@]}"} || code=$?
-  say "reports: $(hostname -s):$RUN (summary.html, summary.json, <side>-<n>/report.json)"
+  # A harness from before sides were voided has a summary that averages a contaminated side with the quiet ones.
+  local dirty
+  dirty="$(grep -l '"contaminated": true' "$RUN"/*-*/side.json 2>/dev/null | sed -e "s|^$RUN/||" -e 's|/side.json$||' | tr '\n' ' ' || true)"
+  if [[ -n "$dirty" ]] && ! grep -q holds_under_load "$harness/scripts/cmux-next/large_session_summary.py" 2>/dev/null; then
+    say "WARNING: contaminated: ${dirty% }. This harness's summary is from before sides were voided: its medians, ranges and verdict INCLUDE the times of those sides. Read the quiet sides' reports, or summarize the run again with a harness that has the rule"
+  fi
+  say "reports: $(hostname -s):$RUN (summary.html, summary.json, <side>-<n>/report.json, <side>-<n>/side.json)"
   printf 'LARGE-SESSION-RUN {"host": "%s", "run": "%s", "summary": "%s/summary.json", "html": "%s/summary.html", "base": "%s", "head": "%s", "harness": "%s", "exit": %d}\n' \
     "$(hostname -s)" "$RUN" "$RUN" "$RUN" "$base" "$head" "$harness_sha" "$code"
   exit "$code"
@@ -968,7 +1000,7 @@ for (( n = 0; n < ${#passed[@]}; n++ )); do
     --large-workspaces=*) large_size="${passed[n]#--large-workspaces=}" ;;
   esac
 done
-console="$(stat -f %Su /dev/console 2>/dev/null || echo '?')"
+console="$(console_user)"
 [[ "$console" == "$(id -un)" ]] || die "refused: the console user of $(hostname -s) is $console, not $(id -un): an app started from this account gets no window here. Use a Mac whose screen is logged in as $(id -un)" 69
 memory_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 if (( memory_gib < 32 && ! small_host_ok )); then
