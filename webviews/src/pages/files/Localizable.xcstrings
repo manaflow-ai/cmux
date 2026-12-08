@@ -2109,127 +2109,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drag any folder onto a pane or edge to open it in a new tab or split."
+            "value": "Drag folders onto a pane or edge to open them."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اسحب أي مجلد إلى جزء أو إلى حافة لفتحه في علامة تبويب جديدة أو في تقسيم."
+            "value": "اسحب المجلدات إلى جزء أو حافة لفتحها."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prevucite bilo koju mapu na okno ili rub da je otvorite u novoj kartici ili podjeli."
+            "value": "Prevucite mape na okno ili rub da ih otvorite."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Træk en mappe hen på en rude eller kant for at åbne den i en ny fane eller opdeling."
+            "value": "Træk mapper hen på en rude eller kant for at åbne dem."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zieh einen Ordner auf einen Bereich oder Rand, um ihn in einem neuen Tab oder einer Teilung zu öffnen."
+            "value": "Zieh Ordner auf einen Bereich oder Rand, um sie zu öffnen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arrastra cualquier carpeta a un panel o a un borde para abrirla en una pestaña nueva o en una división."
+            "value": "Arrastra carpetas a un panel o borde para abrirlas."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Faites glisser un dossier sur un volet ou un bord pour l’ouvrir dans un nouvel onglet ou une division."
+            "value": "Faites glisser des dossiers sur un volet ou un bord pour les ouvrir."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trascina una cartella su un riquadro o un bordo per aprirla in una nuova scheda o in una divisione."
+            "value": "Trascina le cartelle su un riquadro o un bordo per aprirle."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "フォルダをペインや端にドラッグすると、新しいタブや分割で開きます。"
+            "value": "フォルダをペインや端にドラッグすると開きます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អូសថតណាមួយទៅលើផ្ទាំង ឬគែម ដើម្បីបើកវានៅក្នុងផ្ទាំងថ្មី ឬការបំបែក។"
+            "value": "អូសថតទៅលើផ្ទាំង ឬគែម ដើម្បីបើកវា។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "폴더를 창이나 가장자리로 드래그하면 새로운 탭이나 분할 화면에서 열립니다."
+            "value": "폴더를 창이나 가장자리로 드래그하면 열립니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dra en mappe til en rute eller kant for å åpne den i en ny fane eller deling."
+            "value": "Dra mapper til en rute eller kant for å åpne dem."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przeciągnij folder na panel lub krawędź, aby otworzyć go w nowej karcie lub podziale."
+            "value": "Przeciągnij foldery na panel lub krawędź, aby je otworzyć."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arraste qualquer pasta para um painel ou borda para abri-la em uma nova aba ou divisão."
+            "value": "Arraste pastas para um painel ou borda para abri-las."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перетащите папку на панель или к краю, чтобы открыть её в новой вкладке или разделе."
+            "value": "Перетащите папки на панель или к краю, чтобы открыть их."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ลากโฟลเดอร์ไปที่บานหน้าต่างหรือขอบเพื่อเปิดในแท็บใหม่หรือแบ่งหน้าจอ"
+            "value": "ลากโฟลเดอร์ไปที่บานหน้าต่างหรือขอบเพื่อเปิด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bir klasörü yeni bir sekmede veya bölmede açmak için bir bölmeye ya da kenara sürükleyin."
+            "value": "Açmak için klasörleri bir bölmeye ya da kenara sürükleyin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перетягніть папку на панель або до краю, щоб відкрити її в новій вкладці чи поділі."
+            "value": "Перетягніть папки на панель або до краю, щоб відкрити їх."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kéo bất kỳ thư mục nào vào một ngăn hoặc cạnh để mở trong thẻ mới hoặc chia đôi."
+            "value": "Kéo thư mục vào một ngăn hoặc cạnh để mở."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将文件夹拖到窗格或边缘，即可在新标签页或分屏中打开。"
+            "value": "将文件夹拖到窗格或边缘即可打开。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將資料夾拖到窗格或邊緣，即可在新分頁或分割畫面中打開。"
+            "value": "將資料夾拖到窗格或邊緣即可打開。"
           }
         }
       }

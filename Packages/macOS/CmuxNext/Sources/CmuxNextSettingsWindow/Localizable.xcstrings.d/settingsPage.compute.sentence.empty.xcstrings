@@ -11,13 +11,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "No one has used Cloud yet. %1$d seat includes %2$@ a month. Nothing to decide."
+                  "value" : "No Cloud use yet. %1$d seat includes %2$@ a month."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "No one has used Cloud yet. %1$d seats include %2$@ a month. Nothing to decide."
+                  "value" : "No Cloud use yet. %1$d seats include %2$@ a month."
                 }
               }
             }
@@ -29,37 +29,37 @@
               "zero" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "لم يستخدم أحد السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا. لا شيء لتقرّره."
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "لم يستخدم أحد السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا. لا شيء لتقرّره."
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
                 }
               },
               "two" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "لم يستخدم أحد السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا. لا شيء لتقرّره."
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
                 }
               },
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "لم يستخدم أحد السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا. لا شيء لتقرّره."
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "لم يستخدم أحد السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا. لا شيء لتقرّره."
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "لم يستخدم أحد السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا. لا شيء لتقرّره."
+                  "value" : "لم تُستخدم السحابة بعد. تتضمن المقاعد (%1$d) ما قيمته %2$@ شهريًا."
                 }
               }
             }
@@ -71,19 +71,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Niko još nije koristio Cloud. %1$d mjesto uključuje %2$@ mjesečno. Nema šta da se odluči."
+                  "value" : "Cloud još nije korišten. %1$d mjesto uključuje %2$@ mjesečno."
                 }
               },
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Niko još nije koristio Cloud. %1$d mjesta uključuju %2$@ mjesečno. Nema šta da se odluči."
+                  "value" : "Cloud još nije korišten. %1$d mjesta uključuju %2$@ mjesečno."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Niko još nije koristio Cloud. %1$d mjesta uključuje %2$@ mjesečno. Nema šta da se odluči."
+                  "value" : "Cloud još nije korišten. %1$d mjesta uključuje %2$@ mjesečno."
                 }
               }
             }
@@ -95,13 +95,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Ingen har brugt Cloud endnu. %1$d plads inkluderer %2$@ om måneden. Intet at beslutte."
+                  "value" : "Cloud er ikke brugt endnu. %1$d plads inkluderer %2$@ om måneden."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Ingen har brugt Cloud endnu. %1$d pladser inkluderer %2$@ om måneden. Intet at beslutte."
+                  "value" : "Cloud er ikke brugt endnu. %1$d pladser inkluderer %2$@ om måneden."
                 }
               }
             }
@@ -113,13 +113,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Noch niemand hat Cloud genutzt. %1$d Platz enthält %2$@ pro Monat. Nichts zu entscheiden."
+                  "value" : "Cloud wurde noch nicht genutzt. %1$d Platz enthält %2$@ pro Monat."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Noch niemand hat Cloud genutzt. %1$d Plätze enthalten %2$@ pro Monat. Nichts zu entscheiden."
+                  "value" : "Cloud wurde noch nicht genutzt. %1$d Plätze enthalten %2$@ pro Monat."
                 }
               }
             }
@@ -131,19 +131,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nadie ha usado Cloud todavía. %1$d puesto incluye %2$@ al mes. No hay nada que decidir."
+                  "value" : "Aún no se ha usado Cloud. %1$d puesto incluye %2$@ al mes."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nadie ha usado Cloud todavía. %1$d puestos incluyen %2$@ al mes. No hay nada que decidir."
+                  "value" : "Aún no se ha usado Cloud. %1$d puestos incluyen %2$@ al mes."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nadie ha usado Cloud todavía. %1$d puestos incluyen %2$@ al mes. No hay nada que decidir."
+                  "value" : "Aún no se ha usado Cloud. %1$d puestos incluyen %2$@ al mes."
                 }
               }
             }
@@ -155,19 +155,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Personne n’a encore utilisé Cloud. %1$d siège inclut %2$@ par mois. Rien à décider."
+                  "value" : "Cloud n’a pas encore été utilisé. %1$d siège inclut %2$@ par mois."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Personne n’a encore utilisé Cloud. %1$d sièges incluent %2$@ par mois. Rien à décider."
+                  "value" : "Cloud n’a pas encore été utilisé. %1$d sièges incluent %2$@ par mois."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Personne n’a encore utilisé Cloud. %1$d sièges incluent %2$@ par mois. Rien à décider."
+                  "value" : "Cloud n’a pas encore été utilisé. %1$d sièges incluent %2$@ par mois."
                 }
               }
             }
@@ -179,19 +179,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nessuno ha ancora usato Cloud. %1$d postazione include %2$@ al mese. Niente da decidere."
+                  "value" : "Cloud non è ancora stato usato. %1$d postazione include %2$@ al mese."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nessuno ha ancora usato Cloud. %1$d postazioni includono %2$@ al mese. Niente da decidere."
+                  "value" : "Cloud non è ancora stato usato. %1$d postazioni includono %2$@ al mese."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nessuno ha ancora usato Cloud. %1$d postazioni includono %2$@ al mese. Niente da decidere."
+                  "value" : "Cloud non è ancora stato usato. %1$d postazioni includono %2$@ al mese."
                 }
               }
             }
@@ -200,16 +200,16 @@
         "ja" : {
           "variations" : {
             "plural" : {
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "まだ誰もクラウドを使用していません。%1$d シートで月額 %2$@ 分が含まれます。決めることはありません。"
-                }
-              },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "まだ誰もクラウドを使用していません。%1$d シートで月額 %2$@ 分が含まれます。決めることはありません。"
+                  "value" : "クラウドはまだ使用されていません。%1$d シートで月額 %2$@ 分が含まれます。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "クラウドはまだ使用されていません。%1$d シートで月額 %2$@ 分が含まれます。"
                 }
               }
             }
@@ -218,16 +218,16 @@
         "km" : {
           "variations" : {
             "plural" : {
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "មិនទាន់មាននរណាប្រើ Cloud នៅឡើយទេ។ កៅអី %1$d រួមបញ្ចូល %2$@ ក្នុងមួយខែ។ គ្មានអ្វីត្រូវសម្រេចទេ។"
-                }
-              },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "មិនទាន់មាននរណាប្រើ Cloud នៅឡើយទេ។ កៅអី %1$d រួមបញ្ចូល %2$@ ក្នុងមួយខែ។ គ្មានអ្វីត្រូវសម្រេចទេ។"
+                  "value" : "មិនទាន់មានការប្រើ Cloud នៅឡើយទេ។ កៅអី %1$d រួមបញ្ចូល %2$@ ក្នុងមួយខែ។"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "មិនទាន់មានការប្រើ Cloud នៅឡើយទេ។ កៅអី %1$d រួមបញ្ចូល %2$@ ក្នុងមួយខែ។"
                 }
               }
             }
@@ -236,16 +236,16 @@
         "ko" : {
           "variations" : {
             "plural" : {
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "아직 아무도 Cloud를 사용하지 않았습니다. 시트 %1$d개에 월 %2$@이(가) 포함되어 있습니다. 결정할 사항이 없습니다."
-                }
-              },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "아직 아무도 Cloud를 사용하지 않았습니다. 시트 %1$d개에 월 %2$@이(가) 포함되어 있습니다. 결정할 사항이 없습니다."
+                  "value" : "아직 Cloud 사용 내역이 없습니다. 시트 %1$d개에 월 %2$@이(가) 포함되어 있습니다."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "아직 Cloud 사용 내역이 없습니다. 시트 %1$d개에 월 %2$@이(가) 포함되어 있습니다."
                 }
               }
             }
@@ -257,13 +257,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Ingen har brukt Cloud ennå. %1$d plass inkluderer %2$@ i måneden. Ingenting å bestemme."
+                  "value" : "Cloud er ikke brukt ennå. %1$d plass inkluderer %2$@ i måneden."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Ingen har brukt Cloud ennå. %1$d plasser inkluderer %2$@ i måneden. Ingenting å bestemme."
+                  "value" : "Cloud er ikke brukt ennå. %1$d plasser inkluderer %2$@ i måneden."
                 }
               }
             }
@@ -275,25 +275,25 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nikt jeszcze nie korzystał z Cloud. %1$d stanowisko obejmuje %2$@ miesięcznie. Nie ma nic do zdecydowania."
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowisko obejmuje %2$@ miesięcznie."
                 }
               },
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nikt jeszcze nie korzystał z Cloud. %1$d stanowiska obejmują %2$@ miesięcznie. Nie ma nic do zdecydowania."
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowiska obejmują %2$@ miesięcznie."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nikt jeszcze nie korzystał z Cloud. %1$d stanowisk obejmuje %2$@ miesięcznie. Nie ma nic do zdecydowania."
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowisk obejmuje %2$@ miesięcznie."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Nikt jeszcze nie korzystał z Cloud. %1$d stanowiska obejmuje %2$@ miesięcznie. Nie ma nic do zdecydowania."
+                  "value" : "Cloud nie był jeszcze używany. %1$d stanowiska obejmuje %2$@ miesięcznie."
                 }
               }
             }
@@ -305,19 +305,19 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Ninguém usou o Cloud ainda. %1$d assento inclui %2$@ por mês. Nada a decidir."
+                  "value" : "O Cloud ainda não foi usado. %1$d assento inclui %2$@ por mês."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Ninguém usou o Cloud ainda. %1$d assentos incluem %2$@ por mês. Nada a decidir."
+                  "value" : "O Cloud ainda não foi usado. %1$d assentos incluem %2$@ por mês."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Ninguém usou o Cloud ainda. %1$d assentos incluem %2$@ por mês. Nada a decidir."
+                  "value" : "O Cloud ainda não foi usado. %1$d assentos incluem %2$@ por mês."
                 }
               }
             }
@@ -329,25 +329,25 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ещё никто не использовал. %1$d место включает %2$@ в месяц. Решать нечего."
+                  "value" : "Cloud ещё не использовался. %1$d место включает %2$@ в месяц."
                 }
               },
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ещё никто не использовал. %1$d места включают %2$@ в месяц. Решать нечего."
+                  "value" : "Cloud ещё не использовался. %1$d места включают %2$@ в месяц."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ещё никто не использовал. %1$d мест включают %2$@ в месяц. Решать нечего."
+                  "value" : "Cloud ещё не использовался. %1$d мест включают %2$@ в месяц."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ещё никто не использовал. %1$d места включают %2$@ в месяц. Решать нечего."
+                  "value" : "Cloud ещё не использовался. %1$d места включают %2$@ в месяц."
                 }
               }
             }
@@ -356,16 +356,16 @@
         "th" : {
           "variations" : {
             "plural" : {
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ยังไม่มีใครใช้ Cloud ที่นั่ง %1$d ที่รวม %2$@ ต่อเดือน ไม่มีอะไรต้องตัดสินใจ"
-                }
-              },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "ยังไม่มีใครใช้ Cloud ที่นั่ง %1$d ที่รวม %2$@ ต่อเดือน ไม่มีอะไรต้องตัดสินใจ"
+                  "value" : "ยังไม่มีการใช้ Cloud ที่นั่ง %1$d ที่รวม %2$@ ต่อเดือน"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "ยังไม่มีการใช้ Cloud ที่นั่ง %1$d ที่รวม %2$@ ต่อเดือน"
                 }
               }
             }
@@ -377,13 +377,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Henüz kimse Cloud kullanmadı. %1$d koltuk aylık %2$@ içerir. Karar verilecek bir şey yok."
+                  "value" : "Cloud henüz kullanılmadı. %1$d koltuk aylık %2$@ içerir."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Henüz kimse Cloud kullanmadı. %1$d koltuk aylık %2$@ içerir. Karar verilecek bir şey yok."
+                  "value" : "Cloud henüz kullanılmadı. %1$d koltuk aylık %2$@ içerir."
                 }
               }
             }
@@ -395,25 +395,25 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ще ніхто не використовував. %1$d місце включає %2$@ на місяць. Вирішувати нічого."
+                  "value" : "Cloud ще не використовувався. %1$d місце включає %2$@ на місяць."
                 }
               },
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ще ніхто не використовував. %1$d місця включають %2$@ на місяць. Вирішувати нічого."
+                  "value" : "Cloud ще не використовувався. %1$d місця включають %2$@ на місяць."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ще ніхто не використовував. %1$d місць включають %2$@ на місяць. Вирішувати нічого."
+                  "value" : "Cloud ще не використовувався. %1$d місць включають %2$@ на місяць."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cloud ще ніхто не використовував. %1$d місця включають %2$@ на місяць. Вирішувати нічого."
+                  "value" : "Cloud ще не використовувався. %1$d місця включають %2$@ на місяць."
                 }
               }
             }
@@ -422,16 +422,16 @@
         "vi" : {
           "variations" : {
             "plural" : {
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Chưa ai dùng Cloud. %1$d chỗ bao gồm %2$@ mỗi tháng. Không cần quyết định gì."
-                }
-              },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Chưa ai dùng Cloud. %1$d chỗ bao gồm %2$@ mỗi tháng. Không cần quyết định gì."
+                  "value" : "Chưa dùng Cloud. %1$d chỗ bao gồm %2$@ mỗi tháng."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Chưa dùng Cloud. %1$d chỗ bao gồm %2$@ mỗi tháng."
                 }
               }
             }
@@ -440,16 +440,16 @@
         "zh-Hans" : {
           "variations" : {
             "plural" : {
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "还没有人使用云端。%1$d 个席位每月包含 %2$@。无需决定。"
-                }
-              },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "还没有人使用云端。%1$d 个席位每月包含 %2$@。无需决定。"
+                  "value" : "云端尚未使用。%1$d 个席位每月包含 %2$@。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "云端尚未使用。%1$d 个席位每月包含 %2$@。"
                 }
               }
             }
@@ -458,16 +458,16 @@
         "zh-Hant" : {
           "variations" : {
             "plural" : {
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "還沒有人使用雲端。%1$d 個席位每月包含 %2$@。無需決定。"
-                }
-              },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "還沒有人使用雲端。%1$d 個席位每月包含 %2$@。無需決定。"
+                  "value" : "雲端尚未使用。%1$d 個席位每月包含 %2$@。"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "雲端尚未使用。%1$d 個席位每月包含 %2$@。"
                 }
               }
             }

@@ -15,7 +15,7 @@ export const TERMS = [
   "marker",
   "cache",
   "unchanged",
-  "placeholder",
+  "unsummarized",
   "exact",
   "layout",
 ] as const;

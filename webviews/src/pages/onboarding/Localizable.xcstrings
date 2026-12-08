@@ -45314,7 +45314,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you in System Settings"
+            "value": "Waiting in System Settings"
           }
         },
         "ar": {
@@ -45446,7 +45446,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you in the folder window"
+            "value": "Waiting in the folder window"
           }
         },
         "ar": {
@@ -45578,7 +45578,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you in the file window"
+            "value": "Waiting in the file window"
           }
         },
         "ar": {
@@ -45710,7 +45710,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you in your browser"
+            "value": "Waiting in your browser"
           }
         },
         "ar": {
@@ -45842,7 +45842,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you in the password prompt"
+            "value": "Waiting in the password prompt"
           }
         },
         "ar": {
@@ -45974,7 +45974,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you in the sign-in window"
+            "value": "Waiting in the sign-in window"
           }
         },
         "ar": {
@@ -46106,7 +46106,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Waiting for you in another app"
+            "value": "Waiting in another app"
           }
         },
         "ar": {

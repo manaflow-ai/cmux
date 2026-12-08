@@ -8576,127 +8576,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No turns in the trace yet (the last 14 days are read)."
+            "value": "No turns yet; the trace covers the last 14 days."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا توجد أدوار في التتبّع بعد (تُقرأ آخر 14 يومًا)."
+            "value": "لا توجد أدوار بعد؛ يغطي التتبع آخر 14 يومًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Još nema poteza u tragu (čita se posljednjih 14 dana)."
+            "value": "Još nema poteza; trag pokriva posljednjih 14 dana."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen runder i sporingen endnu (de seneste 14 dage læses)."
+            "value": "Ingen ture endnu; sporet dækker de seneste 14 dage."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Noch keine Runden im Trace (die letzten 14 Tage werden gelesen)."
+            "value": "Noch keine Züge; der Trace umfasst die letzten 14 Tage."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aún no hay turnos en la traza (se leen los últimos 14 días)."
+            "value": "Aún no hay turnos; la traza abarca los últimos 14 días."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun tour dans la trace pour l’instant (les 14 derniers jours sont lus)."
+            "value": "Aucun tour pour l’instant ; la trace couvre les 14 derniers jours."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ancora nessun turno nella traccia (vengono letti gli ultimi 14 giorni)."
+            "value": "Ancora nessun turno; la traccia copre gli ultimi 14 giorni."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "トレースにまだターンがありません（直近14日分を読み込みます）。"
+            "value": "まだターンがありません。トレースは直近14日分です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនទាន់មានវេនក្នុងការតាមដានទេ (អាន 14 ថ្ងៃចុងក្រោយ)។"
+            "value": "មិនទាន់មានវេនទេ។ ដានគ្របដណ្ដប់ 14 ថ្ងៃចុងក្រោយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "추적에 아직 턴이 없습니다(최근 14일을 읽음)."
+            "value": "아직 턴이 없습니다. 추적 범위는 최근 14일입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen runder i sporingen ennå (de siste 14 dagene leses)."
+            "value": "Ingen turer ennå; sporet dekker de siste 14 dagene."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "W śladzie nie ma jeszcze tur (odczytywane jest ostatnie 14 dni)."
+            "value": "Brak tur; ślad obejmuje ostatnie 14 dni."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ainda não há turnos no rastreamento (os últimos 14 dias são lidos)."
+            "value": "Nenhum turno ainda; o rastro cobre os últimos 14 dias."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В трассировке пока нет ходов (читаются последние 14 дней)."
+            "value": "Ходов пока нет; трасса охватывает последние 14 дней."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ยังไม่มีรอบในการติดตาม (อ่านย้อนหลัง 14 วัน)"
+            "value": "ยังไม่มีเทิร์น การติดตามครอบคลุม 14 วันล่าสุด"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "İzlemede henüz tur yok (son 14 gün okunur)."
+            "value": "Henüz tur yok; iz son 14 günü kapsar."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У трасуванні ще немає ходів (читаються останні 14 днів)."
+            "value": "Ходів ще немає; трасування охоплює останні 14 днів."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chưa có lượt nào trong dữ liệu theo dõi (đọc 14 ngày gần nhất)."
+            "value": "Chưa có lượt nào; bản theo dõi bao gồm 14 ngày gần nhất."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "跟踪中还没有轮次（读取最近 14 天）。"
+            "value": "还没有轮次；追踪涵盖最近 14 天。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "追蹤中還沒有回合（讀取最近 14 天）。"
+            "value": "還沒有輪次；追蹤涵蓋最近 14 天。"
           }
         }
       }
@@ -9230,133 +9230,133 @@
       }
     },
     "inspector.timeline.nodesTitle": {
-      "comment": "Chief memory inspector: tooltip of the 'Nodes built' cell, which reads 'N / M'",
+      "comment": "Chief memory inspector: tooltip of the 'Nodes built' cell, which reads 'N / M': built at the turn's settle / during the turn",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "before the turn (its settle) / during it"
+            "value": "At settle / during the turn"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "قبل الدور (التهيئة) / أثناءه"
+            "value": "عند التهيئة / أثناء الدور"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "prije poteza (priprema) / tokom njega"
+            "value": "Pri pripremi / tokom poteza"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "før runden (klargøring) / under den"
+            "value": "Ved klargøring / under turen"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "vor der Runde (Vorbereitung) / währenddessen"
+            "value": "Bei der Vorbereitung / während des Zugs"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "antes del turno (preparación) / durante"
+            "value": "En la preparación / durante el turno"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "avant le tour (préparation) / pendant"
+            "value": "À la préparation / pendant le tour"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "prima del turno (preparazione) / durante"
+            "value": "In preparazione / durante il turno"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ターン前（準備）/ ターン中"
+            "value": "準備時 / ターン中"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មុនវេន (ការរៀបចំ) / ក្នុងវេន"
+            "value": "ពេលរៀបចំ / ក្នុងវេន"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "턴 전(준비) / 턴 중"
+            "value": "준비 시 / 턴 중"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "før runden (klargjøring) / under den"
+            "value": "Ved klargjøring / under turen"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "przed turą (przygotowanie) / w trakcie"
+            "value": "Przy przygotowaniu / w trakcie tury"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "antes do turno (preparação) / durante"
+            "value": "Na preparação / durante o turno"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "до хода (подготовка) / во время"
+            "value": "При подготовке / во время хода"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ก่อนรอบ (การเตรียม) / ระหว่างรอบ"
+            "value": "ตอนเตรียม / ระหว่างเทิร์น"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "turdan önce (hazırlık) / tur sırasında"
+            "value": "Hazırlıkta / tur sırasında"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "до ходу (підготовка) / під час"
+            "value": "Під час підготовки / під час ходу"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "trước lượt (chuẩn bị) / trong lượt"
+            "value": "Khi chuẩn bị / trong lượt"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "轮次之前（就绪阶段）/ 轮次期间"
+            "value": "就绪时 / 本轮中"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "回合之前（就緒階段）/ 回合期間"
+            "value": "就緒時 / 本輪中"
           }
         }
       }
@@ -16406,133 +16406,133 @@
       }
     },
     "inspector.tree.search.placeholder": {
-      "comment": "Chief memory inspector: placeholder of the memory search field; 128+64 is an example node name, keep it as is",
+      "comment": "Chief memory inspector: placeholder of the memory search field (it also finds a node by name); 128+64 is an example node name, keep it as is",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search memory, or a node like 128+64"
+            "value": "Search memory, e.g. 128+64"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ابحث في الذاكرة أو عن عقدة مثل 128+64"
+            "value": "ابحث في الذاكرة، مثل 128+64"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pretražite memoriju ili čvor poput 128+64"
+            "value": "Pretraži memoriju, npr. 128+64"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Søg i hukommelsen, eller en node som 128+64"
+            "value": "Søg i hukommelse, f.eks. 128+64"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gedächtnis durchsuchen oder Knoten wie 128+64"
+            "value": "Speicher durchsuchen, z. B. 128+64"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Busca en la memoria o un nodo como 128+64"
+            "value": "Buscar en memoria, p. ej., 128+64"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rechercher dans la mémoire ou un nœud comme 128+64"
+            "value": "Rechercher en mémoire, ex. 128+64"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cerca nella memoria o un nodo come 128+64"
+            "value": "Cerca in memoria, es. 128+64"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "メモリを検索、または 128+64 のようなノードを入力"
+            "value": "メモリを検索（例：128+64）"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ស្វែងរកអង្គចងចាំ ឬថ្នាំងដូចជា 128+64"
+            "value": "ស្វែងរកការចងចាំ ឧ. 128+64"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "메모리 검색 또는 128+64 같은 노드 입력"
+            "value": "메모리 검색(예: 128+64)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Søk i minnet, eller en node som 128+64"
+            "value": "Søk i minnet, f.eks. 128+64"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Szukaj w pamięci lub węzła, np. 128+64"
+            "value": "Szukaj w pamięci, np. 128+64"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pesquise na memória ou um nó como 128+64"
+            "value": "Buscar na memória, ex.: 128+64"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Поиск по памяти или узел вида 128+64"
+            "value": "Поиск по памяти, напр. 128+64"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ค้นหาหน่วยความจำ หรือโหนด เช่น 128+64"
+            "value": "ค้นหาหน่วยความจำ เช่น 128+64"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bellekte arayın veya 128+64 gibi bir düğüm girin"
+            "value": "Bellekte ara, ör. 128+64"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пошук у пам’яті або вузол на кшталт 128+64"
+            "value": "Пошук у пам’яті, напр. 128+64"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tìm trong bộ nhớ hoặc một nút như 128+64"
+            "value": "Tìm trong bộ nhớ, ví dụ 128+64"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜索记忆，或输入节点（如 128+64）"
+            "value": "搜索记忆，例如 128+64"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜尋記憶，或輸入節點（例如 128+64）"
+            "value": "搜尋記憶，例如 128+64"
           }
         }
       }
@@ -17336,127 +17336,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "What the model reads every turn instead of the whole chat: the entire chat as one line per tree node, oldest first, at most 128 KB. Recent messages get their own line; older ones share a line."
+            "value": "What the model reads instead of the whole chat: one line per tree node, oldest first, at most 128 KB; older messages share lines."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ما يقرؤه النموذج في كل دور بدلًا من المحادثة كاملة: المحادثة كلها بسطر واحد لكل عقدة في الشجرة، من الأقدم إلى الأحدث، بحد أقصى 128 كيلوبايت. للرسائل الحديثة سطر خاص بكل منها، وتتشارك الرسائل الأقدم سطرًا واحدًا."
+            "value": "ما يقرؤه النموذج بدلًا من المحادثة كاملة: سطر لكل عقدة في الشجرة، الأقدم أولًا، بحد أقصى 128 كيلوبايت؛ وتتشارك الرسائل الأقدم الأسطر."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ono što model čita u svakom potezu umjesto cijelog chata: cijeli chat kao jedan red po čvoru stabla, od najstarijeg, najviše 128 KB. Novije poruke imaju svoj red; starije dijele jedan."
+            "value": "Ono što model čita umjesto cijelog chata: jedan red po čvoru stabla, najstariji prvi, najviše 128 KB; starije poruke dijele redove."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Det, modellen læser hver runde i stedet for hele chatten: hele chatten som én linje pr. node i træet, ældste først, højst 128 KB. Nye beskeder får deres egen linje; ældre deler en linje."
+            "value": "Det, modellen læser i stedet for hele chatten: én linje pr. træknude, ældste først, højst 128 KB; ældre beskeder deler linjer."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Was das Modell in jeder Runde statt des ganzen Chats liest: der ganze Chat als eine Zeile pro Baumknoten, älteste zuerst, höchstens 128 KB. Neue Nachrichten bekommen eine eigene Zeile, ältere teilen sich eine."
+            "value": "Was das Modell statt des ganzen Chats liest: eine Zeile pro Baumknoten, älteste zuerst, höchstens 128 KB; ältere Nachrichten teilen sich Zeilen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lo que el modelo lee en cada turno en lugar de todo el chat: el chat completo como una línea por nodo del árbol, de lo más antiguo a lo más reciente, con un máximo de 128 KB. Los mensajes recientes tienen su propia línea; los antiguos comparten una."
+            "value": "Lo que el modelo lee en lugar del chat completo: una línea por nodo del árbol, de más antigua a más reciente, hasta 128 KB; los mensajes antiguos comparten líneas."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ce que le modèle lit à chaque tour au lieu de toute la conversation : toute la conversation à raison d’une ligne par nœud de l’arbre, des plus anciens aux plus récents, 128 Ko au maximum. Les messages récents ont leur propre ligne ; les plus anciens se partagent une ligne."
+            "value": "Ce que le modèle lit au lieu de toute la conversation : une ligne par nœud de l’arbre, du plus ancien au plus récent, 128 Ko au plus ; les anciens messages partagent des lignes."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ciò che il modello legge a ogni turno al posto dell’intera chat: tutta la chat come una riga per nodo dell’albero, dal più vecchio, al massimo 128 KB. I messaggi recenti hanno una riga propria; quelli più vecchi ne condividono una."
+            "value": "Ciò che il modello legge al posto dell’intera chat: una riga per nodo dell’albero, dal più vecchio, al massimo 128 KB; i messaggi più vecchi condividono le righe."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "モデルがチャット全体の代わりに毎ターン読む内容です。チャット全体をツリーのノードごとに1行で表し、古い順に並べ、最大 128 KB です。最近のメッセージはそれぞれ1行、古いメッセージは1行にまとめられます。"
+            "value": "モデルがチャット全体の代わりに読む内容です。ツリーのノードごとに1行、古い順、最大 128 KB で、古いメッセージは1行にまとめられます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អ្វីដែលម៉ូដែលអានរាល់វេនជំនួសការជជែកទាំងមូល៖ ការជជែកទាំងមូលជាមួយបន្ទាត់សម្រាប់ថ្នាំងនីមួយៗនៃមែកធាង ចាស់បំផុតមុន អតិបរមា 128 KB។ សារថ្មីៗមានបន្ទាត់ផ្ទាល់ខ្លួន សារចាស់ៗចែករំលែកបន្ទាត់មួយ។"
+            "value": "អ្វីដែលម៉ូដែលអានជំនួសការជជែកទាំងមូល៖ បន្ទាត់មួយក្នុងមួយថ្នាំងមែកធាង ចាស់ជាងមុន អតិបរមា 128 KB ហើយសារចាស់ៗចែករំលែកបន្ទាត់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "모델이 전체 채팅 대신 매 턴 읽는 내용입니다. 전체 채팅을 트리 노드마다 한 줄로, 오래된 순서로 담으며 최대 128KB입니다. 최근 메시지는 각자 한 줄을, 오래된 메시지는 한 줄을 함께 씁니다."
+            "value": "모델이 채팅 전체 대신 읽는 내용입니다. 트리 노드마다 한 줄, 오래된 순서, 최대 128KB이며, 오래된 메시지는 줄을 함께 씁니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Det modellen leser hver runde i stedet for hele chatten: hele chatten som én linje per trenode, eldst først, maks 128 KB. Nye meldinger får egen linje; eldre deler en linje."
+            "value": "Det modellen leser i stedet for hele chatten: én linje per treknute, eldste først, maks 128 KB; eldre meldinger deler linjer."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "To, co model czyta w każdej turze zamiast całego czatu: cały czat jako jeden wiersz na węzeł drzewa, od najstarszych, maksymalnie 128 KB. Najnowsze wiadomości mają własny wiersz, starsze dzielą jeden."
+            "value": "To, co model czyta zamiast całego czatu: jeden wiersz na węzeł drzewa, od najstarszych, najwyżej 128 KB; starsze wiadomości dzielą wiersze."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O que o modelo lê a cada turno em vez do chat inteiro: o chat todo como uma linha por nó da árvore, do mais antigo ao mais recente, no máximo 128 KB. Mensagens recentes têm linha própria; as mais antigas dividem uma linha."
+            "value": "O que o modelo lê no lugar do chat inteiro: uma linha por nó da árvore, das mais antigas primeiro, até 128 KB; mensagens antigas dividem linhas."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "То, что модель читает на каждом ходе вместо всего чата: весь чат по одной строке на узел дерева, от старых к новым, не более 128 КБ. Недавние сообщения получают свою строку, старые делят одну строку."
+            "value": "Что модель читает вместо всего чата: по строке на узел дерева, от старых к новым, не больше 128 КБ; старые сообщения делят строки."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "สิ่งที่โมเดลอ่านทุกรอบแทนแชตทั้งหมด: แชตทั้งหมดในรูปหนึ่งบรรทัดต่อหนึ่งโหนดของแผนผัง เรียงจากเก่าสุด ไม่เกิน 128 KB ข้อความล่าสุดมีบรรทัดของตัวเอง ข้อความเก่าใช้บรรทัดร่วมกัน"
+            "value": "สิ่งที่โมเดลอ่านแทนแชททั้งหมด: หนึ่งบรรทัดต่อโหนดในต้นไม้ เก่าสุดก่อน สูงสุด 128 KB ข้อความเก่าจะใช้บรรทัดร่วมกัน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Modelin tüm sohbet yerine her turda okuduğu içerik: tüm sohbet, ağaçtaki her düğüm için bir satır olarak, en eskiden başlayarak, en fazla 128 KB. Yeni mesajların kendi satırı olur; eskiler bir satırı paylaşır."
+            "value": "Modelin tüm sohbet yerine okuduğu şey: ağaç düğümü başına bir satır, en eski önce, en fazla 128 KB; eski mesajlar satırları paylaşır."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Те, що модель читає на кожному ході замість усього чату: увесь чат по одному рядку на вузол дерева, від старих до нових, не більше 128 КБ. Нещодавні повідомлення мають власний рядок, старі ділять один."
+            "value": "Що модель читає замість усього чату: по рядку на вузол дерева, від найстаріших, не більше 128 КБ; старіші повідомлення ділять рядки."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Những gì mô hình đọc mỗi lượt thay cho toàn bộ cuộc trò chuyện: cả cuộc trò chuyện, mỗi nút của cây là một dòng, cũ nhất trước, tối đa 128 KB. Tin nhắn gần đây có dòng riêng; tin cũ hơn dùng chung một dòng."
+            "value": "Những gì mô hình đọc thay cho toàn bộ cuộc trò chuyện: mỗi nút cây một dòng, cũ nhất trước, tối đa 128 KB; tin nhắn cũ dùng chung dòng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "模型每一轮次读取的内容，代替整段聊天：整段聊天以树中每个节点一行的形式呈现，最旧的在前，最多 128 KB。最近的消息各占一行；较旧的消息合并为一行。"
+            "value": "模型代替整段聊天读取的内容：每个树节点一行，最旧的在前，最多 128 KB；较旧的消息共用一行。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "模型每一回合讀取的內容，代替整段聊天：整段聊天以樹中每個節點一行的形式呈現，最舊的在前，最多 128 KB。最近的訊息各佔一行；較舊的訊息合併為一行。"
+            "value": "模型代替整段聊天讀取的內容：每個樹節點一行，最舊的在前，最多 128 KB；較舊的訊息共用一行。"
           }
         }
       }
@@ -17468,127 +17468,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "One summary in the memory tree. Its name id+n means it covers n messages starting at message id. A one-message node is the message itself when it is short (under 512 bytes), else a summary of it."
+            "value": "A memory tree summary; id+n covers n messages from id. A one-message node under 512 bytes is the message, else its summary."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "ملخّص واحد في شجرة الذاكرة. يعني اسمه id+n أنه يغطي n من الرسائل بدءًا من الرسالة id. العقدة ذات الرسالة الواحدة هي الرسالة نفسها إن كانت قصيرة (أقل من 512 بايت)، وإلا فهي ملخّص لها."
+            "value": "ملخص واحد في شجرة الذاكرة؛ تغطي id+n عدد n من الرسائل بدءًا من الرسالة id. العقدة ذات الرسالة الواحدة هي الرسالة نفسها إن كانت أقل من 512 بايت، وإلا فملخصها."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jedan sažetak u stablu memorije. Ime id+n znači da obuhvata n poruka počevši od poruke id. Čvor s jednom porukom je sama poruka ako je kratka (ispod 512 bajtova), inače njen sažetak."
+            "value": "Jedan sažetak u stablu memorije; id+n pokriva n poruka od poruke id. Čvor s jednom porukom je sama poruka ispod 512 bajtova, inače njen sažetak."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ét resumé i hukommelsestræet. Navnet id+n betyder, at det dækker n beskeder fra og med besked id. En node med én besked er selve beskeden, når den er kort (under 512 byte), ellers et resumé af den."
+            "value": "Ét resumé i hukommelsestræet; id+n dækker n beskeder fra besked id. En node med én besked er selve beskeden under 512 byte, ellers et resumé."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eine Zusammenfassung im Gedächtnisbaum. Ihr Name id+n bedeutet, dass sie n Nachrichten ab Nachricht id umfasst. Ein Knoten mit einer Nachricht ist die Nachricht selbst, wenn sie kurz ist (unter 512 Byte), sonst eine Zusammenfassung davon."
+            "value": "Eine Zusammenfassung im Speicherbaum; id+n umfasst n Nachrichten ab Nachricht id. Ein Knoten mit einer Nachricht ist unter 512 Byte die Nachricht selbst, sonst ihre Zusammenfassung."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un resumen del árbol de memoria. Su nombre id+n significa que abarca n mensajes a partir del mensaje id. Un nodo de un solo mensaje es el propio mensaje si es corto (menos de 512 bytes); si no, un resumen de él."
+            "value": "Un resumen del árbol de memoria; id+n abarca n mensajes desde el mensaje id. Un nodo de un mensaje es el propio mensaje si ocupa menos de 512 bytes; si no, su resumen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un résumé dans l’arbre de la mémoire. Son nom id+n signifie qu’il couvre n messages à partir du message id. Un nœud d’un seul message est le message lui-même s’il est court (moins de 512 octets), sinon un résumé de celui-ci."
+            "value": "Un résumé de l’arbre mémoire ; id+n couvre n messages à partir du message id. Un nœud d’un seul message est le message lui-même sous 512 octets, sinon son résumé."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un riassunto nell’albero della memoria. Il nome id+n indica che copre n messaggi a partire dal messaggio id. Un nodo di un solo messaggio è il messaggio stesso se è breve (meno di 512 byte), altrimenti un suo riassunto."
+            "value": "Un riepilogo nell’albero della memoria; id+n copre n messaggi a partire dal messaggio id. Un nodo di un messaggio è il messaggio stesso sotto i 512 byte, altrimenti il suo riepilogo."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "メモリツリー内の1つの要約です。名前 id+n は、メッセージ id から始まる n 件のメッセージをまとめていることを示します。1件だけのノードは、メッセージが短ければ（512 バイト未満）そのメッセージ自体、長ければその要約です。"
+            "value": "メモリツリー内の1つの要約です。id+n はメッセージ id から n 件をまとめます。1件だけのノードは 512 バイト未満ならメッセージそのもの、それ以外は要約です。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "សេចក្តីសង្ខេបមួយនៅក្នុងមែកធាងអង្គចងចាំ។ ឈ្មោះ id+n មានន័យថាវាគ្របដណ្តប់សារ n ចាប់ពីសារ id។ ថ្នាំងដែលមានសារតែមួយ គឺជាសារនោះផ្ទាល់ពេលវាខ្លី (តិចជាង 512 បៃ) បើមិនដូច្នោះទេ គឺជាសេចក្តីសង្ខេបរបស់វា។"
+            "value": "សេចក្ដីសង្ខេបមួយក្នុងមែកធាងចងចាំ៖ id+n គ្របដណ្ដប់សារ n ចាប់ពីសារ id។ ថ្នាំងសារតែមួយគឺជាសារនោះផ្ទាល់ ប្រសិនបើតិចជាង 512 បៃ បើមិនដូច្នោះទេ គឺសេចក្ដីសង្ខេបរបស់វា។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "메모리 트리의 요약 하나입니다. 이름 id+n은 메시지 id부터 n개의 메시지를 포함한다는 뜻입니다. 메시지가 하나인 노드는 짧으면(512바이트 미만) 메시지 자체, 길면 그 요약입니다."
+            "value": "메모리 트리의 요약 하나입니다. id+n은 메시지 id부터 n개의 메시지를 다룹니다. 메시지 하나짜리 노드는 512바이트 미만이면 메시지 자체, 아니면 요약입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ett sammendrag i minnetreet. Navnet id+n betyr at det dekker n meldinger fra og med melding id. En node med én melding er selve meldingen når den er kort (under 512 byte), ellers et sammendrag av den."
+            "value": "Ett sammendrag i minnetreet; id+n dekker n meldinger fra melding id. En node med én melding er selve meldingen under 512 byte, ellers et sammendrag."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jedno podsumowanie w drzewie pamięci. Nazwa id+n oznacza, że obejmuje n wiadomości od wiadomości id. Węzeł z jedną wiadomością to sama wiadomość, gdy jest krótka (poniżej 512 bajtów), a w przeciwnym razie jej podsumowanie."
+            "value": "Jedno podsumowanie w drzewie pamięci; id+n obejmuje n wiadomości od wiadomości id. Węzeł z jedną wiadomością to sama wiadomość poniżej 512 bajtów, w przeciwnym razie jej podsumowanie."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Um resumo na árvore da memória. O nome id+n significa que ele cobre n mensagens a partir da mensagem id. Um nó de uma só mensagem é a própria mensagem quando ela é curta (menos de 512 bytes); caso contrário, um resumo dela."
+            "value": "Um resumo na árvore de memória; id+n cobre n mensagens a partir da mensagem id. Um nó de uma mensagem é a própria mensagem abaixo de 512 bytes; senão, seu resumo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Одна сводка в дереве памяти. Имя id+n означает, что она охватывает n сообщений начиная с сообщения id. Узел из одного сообщения — это само сообщение, если оно короткое (меньше 512 байт), иначе его сводка."
+            "value": "Одна сводка в дереве памяти; id+n охватывает n сообщений начиная с сообщения id. Узел из одного сообщения — само сообщение, если оно меньше 512 байт, иначе его сводка."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "สรุปหนึ่งรายการในแผนผังหน่วยความจำ ชื่อ id+n หมายถึงครอบคลุม n ข้อความโดยเริ่มที่ข้อความ id โหนดที่มีข้อความเดียวคือตัวข้อความเองเมื่อสั้น (ไม่ถึง 512 ไบต์) มิฉะนั้นเป็นสรุปของข้อความนั้น"
+            "value": "สรุปหนึ่งรายการในต้นไม้หน่วยความจำ id+n ครอบคลุม n ข้อความเริ่มจากข้อความ id โหนดที่มีข้อความเดียวคือตัวข้อความเองถ้าน้อยกว่า 512 ไบต์ ไม่เช่นนั้นคือสรุปของข้อความ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bellek ağacındaki bir özet. id+n adı, id numaralı mesajdan başlayarak n mesajı kapsadığı anlamına gelir. Tek mesajlık bir düğüm, mesaj kısaysa (512 bayttan az) mesajın kendisi, değilse onun özetidir."
+            "value": "Bellek ağacındaki bir özet; id+n, id mesajından başlayarak n mesajı kapsar. Tek mesajlı düğüm 512 baytın altındaysa mesajın kendisidir, değilse özetidir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Один підсумок у дереві пам’яті. Ім’я id+n означає, що він охоплює n повідомлень починаючи з повідомлення id. Вузол з одного повідомлення — це саме повідомлення, якщо воно коротке (менше 512 байтів), інакше його підсумок."
+            "value": "Один підсумок у дереві пам’яті; id+n охоплює n повідомлень починаючи з повідомлення id. Вузол з одного повідомлення — саме повідомлення, якщо воно менше 512 байтів, інакше його підсумок."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Một bản tóm tắt trong cây bộ nhớ. Tên id+n nghĩa là nó bao gồm n tin nhắn bắt đầu từ tin nhắn id. Nút chỉ có một tin nhắn là chính tin nhắn đó nếu ngắn (dưới 512 byte), nếu không thì là bản tóm tắt của nó."
+            "value": "Một bản tóm tắt trong cây bộ nhớ; id+n bao gồm n tin nhắn kể từ tin nhắn id. Nút một tin nhắn là chính tin nhắn đó nếu dưới 512 byte, nếu không là bản tóm tắt."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "记忆树中的一条摘要。名称 id+n 表示它涵盖从消息 id 开始的 n 条消息。只含一条消息的节点：消息较短（少于 512 字节）时就是消息本身，否则是它的摘要。"
+            "value": "记忆树中的一条摘要；id+n 表示从消息 id 起的 n 条消息。单条消息的节点在小于 512 字节时就是该消息本身，否则是它的摘要。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "記憶樹中的一則摘要。名稱 id+n 表示它涵蓋從訊息 id 開始的 n 則訊息。只含一則訊息的節點：訊息較短（少於 512 位元組）時就是訊息本身，否則是它的摘要。"
+            "value": "記憶樹中的一則摘要；id+n 表示從訊息 id 起的 n 則訊息。單則訊息的節點在小於 512 位元組時就是該訊息本身，否則是它的摘要。"
           }
         }
       }
@@ -17600,127 +17600,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "How coarse a node is. A level L node covers 2^L messages. Level 0 is single messages; each level up joins two neighbors into one summary."
+            "value": "How coarse a node is: a level L node covers 2^L messages. Level 0 is single messages; each level up joins two neighbors."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "مدى شمول العقدة. تغطي عقدة المستوى L عدد 2^L من الرسائل. المستوى 0 هو الرسائل المفردة؛ وكل مستوى أعلى يدمج عقدتين متجاورتين في ملخّص واحد."
+            "value": "مدى خشونة العقدة: تغطي عقدة المستوى L عدد 2^L من الرسائل. المستوى 0 رسائل مفردة، وكل مستوى أعلى يدمج جارتين."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Koliko je čvor grub. Čvor nivoa L obuhvata 2^L poruka. Nivo 0 su pojedinačne poruke; svaki viši nivo spaja dva susjeda u jedan sažetak."
+            "value": "Koliko je čvor grub: čvor nivoa L pokriva 2^L poruka. Nivo 0 su pojedinačne poruke; svaki viši nivo spaja dva susjeda."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hvor grov en node er. En node på niveau L dækker 2^L beskeder. Niveau 0 er enkeltbeskeder; hvert niveau op samler to naboer i ét resumé."
+            "value": "Hvor grov en node er: en node på niveau L dækker 2^L beskeder. Niveau 0 er enkelte beskeder; hvert niveau op samler to naboer."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wie grob ein Knoten ist. Ein Knoten der Ebene L umfasst 2^L Nachrichten. Ebene 0 sind einzelne Nachrichten; jede Ebene darüber fasst zwei Nachbarn zu einer Zusammenfassung zusammen."
+            "value": "Wie grob ein Knoten ist: Ein Knoten der Ebene L umfasst 2^L Nachrichten. Ebene 0 sind einzelne Nachrichten; jede höhere Ebene fasst zwei Nachbarn zusammen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lo general que es un nodo. Un nodo de nivel L abarca 2^L mensajes. El nivel 0 son mensajes sueltos; cada nivel superior une dos vecinos en un solo resumen."
+            "value": "Lo grueso que es un nodo: un nodo de nivel L abarca 2^L mensajes. El nivel 0 son mensajes sueltos; cada nivel superior une dos vecinos."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le degré de regroupement d’un nœud. Un nœud de niveau L couvre 2^L messages. Le niveau 0 correspond aux messages seuls ; chaque niveau au-dessus réunit deux voisins en un seul résumé."
+            "value": "La finesse d’un nœud : un nœud de niveau L couvre 2^L messages. Le niveau 0, ce sont les messages seuls ; chaque niveau au-dessus réunit deux voisins."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quanto è ampio un nodo. Un nodo di livello L copre 2^L messaggi. Il livello 0 sono i singoli messaggi; ogni livello superiore unisce due vicini in un solo riassunto."
+            "value": "Quanto è grossolano un nodo: un nodo di livello L copre 2^L messaggi. Il livello 0 sono i singoli messaggi; ogni livello in più unisce due vicini."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ノードの粗さです。レベル L のノードは 2^L 件のメッセージをまとめます。レベル 0 は個々のメッセージで、レベルが1つ上がるごとに隣り合う2つが1つの要約にまとめられます。"
+            "value": "ノードの粗さです。レベル L のノードは 2^L 件のメッセージをまとめます。レベル 0 は個々のメッセージで、1つ上がるごとに隣り合う2つをまとめます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "កម្រិតរួមនៃថ្នាំង។ ថ្នាំងកម្រិត L គ្របដណ្តប់សារ 2^L។ កម្រិត 0 ជាសារនីមួយៗ ហើយកម្រិតខ្ពស់បន្ទាប់នីមួយៗបញ្ចូលថ្នាំងជិតគ្នាពីរជាសេចក្តីសង្ខេបមួយ។"
+            "value": "កម្រិតគ្រើមនៃថ្នាំង៖ ថ្នាំងកម្រិត L គ្របដណ្ដប់សារ 2^L។ កម្រិត 0 គឺសារតែមួយៗ ហើយកម្រិតខ្ពស់ជាងនីមួយៗរួមអ្នកជិតខាងពីរ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "노드가 얼마나 큰 단위인지 나타냅니다. 레벨 L 노드는 메시지 2^L개를 포함합니다. 레벨 0은 개별 메시지이고, 레벨이 하나 오를 때마다 이웃한 두 노드가 요약 하나로 합쳐집니다."
+            "value": "노드가 얼마나 거친지 나타냅니다. 레벨 L 노드는 2^L개의 메시지를 다룹니다. 레벨 0은 개별 메시지이며, 한 단계 올라갈 때마다 이웃 둘을 합칩니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hvor grov en node er. En node på nivå L dekker 2^L meldinger. Nivå 0 er enkeltmeldinger; hvert nivå opp slår sammen to naboer til ett sammendrag."
+            "value": "Hvor grov en node er: en node på nivå L dekker 2^L meldinger. Nivå 0 er enkeltmeldinger; hvert nivå opp slår sammen to naboer."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jak ogólny jest węzeł. Węzeł poziomu L obejmuje 2^L wiadomości. Poziom 0 to pojedyncze wiadomości; każdy wyższy poziom łączy dwóch sąsiadów w jedno podsumowanie."
+            "value": "Jak zgrubny jest węzeł: węzeł poziomu L obejmuje 2^L wiadomości. Poziom 0 to pojedyncze wiadomości; każdy poziom wyżej łączy dwóch sąsiadów."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O quanto um nó é amplo. Um nó de nível L cobre 2^L mensagens. O nível 0 são mensagens isoladas; cada nível acima junta dois vizinhos em um só resumo."
+            "value": "O quanto um nó é grosso: um nó de nível L cobre 2^L mensagens. O nível 0 são mensagens únicas; cada nível acima junta dois vizinhos."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Насколько крупный узел. Узел уровня L охватывает 2^L сообщений. Уровень 0 — отдельные сообщения; каждый уровень выше объединяет два соседних узла в одну сводку."
+            "value": "Насколько крупен узел: узел уровня L охватывает 2^L сообщений. Уровень 0 — отдельные сообщения; каждый уровень выше объединяет двух соседей."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ความหยาบของโหนด โหนดระดับ L ครอบคลุม 2^L ข้อความ ระดับ 0 คือข้อความเดี่ยว แต่ละระดับที่สูงขึ้นจะรวมโหนดข้างเคียงสองโหนดเป็นสรุปเดียว"
+            "value": "ความหยาบของโหนด: โหนดระดับ L ครอบคลุม 2^L ข้อความ ระดับ 0 คือข้อความเดี่ยว และแต่ละระดับที่สูงขึ้นจะรวมเพื่อนบ้านสองตัว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bir düğümün ne kadar kaba olduğu. L seviyesindeki bir düğüm 2^L mesajı kapsar. Seviye 0 tek tek mesajlardır; her üst seviye iki komşuyu tek bir özette birleştirir."
+            "value": "Bir düğümün ne kadar kaba olduğu: L düzeyindeki bir düğüm 2^L mesajı kapsar. Düzey 0 tek mesajlardır; her üst düzey iki komşuyu birleştirir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Наскільки великий вузол. Вузол рівня L охоплює 2^L повідомлень. Рівень 0 — окремі повідомлення; кожен рівень вище об’єднує два сусідні вузли в один підсумок."
+            "value": "Наскільки великий вузол: вузол рівня L охоплює 2^L повідомлень. Рівень 0 — окремі повідомлення; кожен рівень вище об’єднує двох сусідів."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mức độ gộp của một nút. Nút cấp L bao gồm 2^L tin nhắn. Cấp 0 là từng tin nhắn riêng; mỗi cấp cao hơn gộp hai nút liền kề thành một bản tóm tắt."
+            "value": "Mức thô của một nút: nút cấp L bao gồm 2^L tin nhắn. Cấp 0 là từng tin nhắn; mỗi cấp cao hơn gộp hai nút liền kề."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "节点的粗细程度。层级 L 的节点涵盖 2^L 条消息。层级 0 是单条消息；每上升一级，相邻的两个节点合并为一条摘要。"
+            "value": "节点的粗细程度：L 级节点涵盖 2^L 条消息。0 级是单条消息；每升一级就合并两个相邻节点。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "節點的粗細程度。層級 L 的節點涵蓋 2^L 則訊息。層級 0 是單則訊息；每上升一級，相鄰的兩個節點合併為一則摘要。"
+            "value": "節點的粗細程度：L 級節點涵蓋 2^L 則訊息。0 級是單則訊息；每升一級就合併兩個相鄰節點。"
           }
         }
       }
@@ -17732,127 +17732,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The agent's tool zoom(id, n): it opens line id+n into the two lines of n/2 messages it was made from. zoom(id, 1) gives message id in full. Click any line to do the same."
+            "value": "Tool zoom(id, n) splits line id+n into two n/2 halves; zoom(id, 1) shows message id whole. Clicking a line zooms too."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أداة الوكيل zoom(id, n): تفتح السطر id+n إلى السطرين المكوّنين له، في كل منهما n/2 من الرسائل. وتعرض zoom(id, 1) الرسالة id كاملة. انقر على أي سطر لتفعل الشيء نفسه."
+            "value": "أداة الوكيل zoom(id, n) تقسم السطر id+n إلى نصفيه، كل منهما n/2 رسالة؛ وzoom(id, 1) تعرض الرسالة id كاملة. انقر سطرًا لتكبيره."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agentov alat zoom(id, n): otvara red id+n u dva reda od po n/2 poruka od kojih je nastao. zoom(id, 1) daje cijelu poruku id. Kliknite bilo koji red da uradite isto."
+            "value": "Alat agenta zoom(id, n) dijeli red id+n na dvije polovine od po n/2 poruka; zoom(id, 1) prikazuje poruku id u cijelosti. Kliknite red da ga zumirate."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agentens værktøj zoom(id, n): åbner linje id+n i de to linjer med n/2 beskeder, den blev lavet af. zoom(id, 1) giver hele besked id. Klik på en linje for at gøre det samme."
+            "value": "Agentens værktøj zoom(id, n) deler linje id+n i dens to halvdele på n/2 beskeder; zoom(id, 1) viser besked id i fuld længde. Klik på en linje for at zoome."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Das Werkzeug zoom(id, n) des Agenten: Es öffnet die Zeile id+n in die zwei Zeilen mit je n/2 Nachrichten, aus denen sie entstand. zoom(id, 1) liefert Nachricht id vollständig. Klicke auf eine Zeile, um dasselbe zu tun."
+            "value": "Das Agent-Werkzeug zoom(id, n) teilt Zeile id+n in ihre zwei Hälften mit je n/2 Nachrichten; zoom(id, 1) zeigt Nachricht id vollständig. Zum Zoomen auf eine Zeile klicken."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La herramienta zoom(id, n) del agente: abre la línea id+n en las dos líneas de n/2 mensajes de las que salió. zoom(id, 1) devuelve el mensaje id completo. Haz clic en cualquier línea para hacer lo mismo."
+            "value": "La herramienta del agente zoom(id, n) divide la línea id+n en sus dos mitades de n/2 mensajes; zoom(id, 1) muestra el mensaje id completo. Haz clic en una línea para ampliarla."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "L’outil zoom(id, n) de l’agent : il ouvre la ligne id+n en deux lignes de n/2 messages dont elle est issue. zoom(id, 1) donne le message id en entier. Cliquez sur une ligne pour faire de même."
+            "value": "L’outil de l’agent zoom(id, n) scinde la ligne id+n en ses deux moitiés de n/2 messages ; zoom(id, 1) affiche le message id en entier. Cliquez sur une ligne pour zoomer."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lo strumento zoom(id, n) dell’agente: apre la riga id+n nelle due righe di n/2 messaggi da cui è nata. zoom(id, 1) restituisce il messaggio id completo. Fai clic su una riga per fare lo stesso."
+            "value": "Lo strumento dell’agente zoom(id, n) divide la riga id+n nelle sue due metà da n/2 messaggi; zoom(id, 1) mostra il messaggio id per intero. Fai clic su una riga per ingrandirla."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "エージェントのツール zoom(id, n) です。行 id+n を、その元になった n/2 件ずつの2行に展開します。zoom(id, 1) はメッセージ id の全文を返します。どの行もクリックすると同じことができます。"
+            "value": "ツール zoom(id, n) は、行 id+n を n/2 件ずつの2行に分けます。zoom(id, 1) はメッセージ id の全文を表示します。行をクリックしても同じです。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ឧបករណ៍ zoom(id, n) របស់ភ្នាក់ងារ៖ វាបើកបន្ទាត់ id+n ជាបន្ទាត់ពីរដែលមានសារ n/2 ដែលបង្កើតវា។ zoom(id, 1) ផ្តល់សារ id ពេញលេញ។ ចុចបន្ទាត់ណាមួយដើម្បីធ្វើដូចគ្នា។"
+            "value": "ឧបករណ៍ zoom(id, n) របស់ភ្នាក់ងារបំបែកបន្ទាត់ id+n ជាពាក់កណ្ដាលពីរ ដែលនីមួយៗមានសារ n/2។ zoom(id, 1) បង្ហាញសារ id ពេញលេញ។ ចុចបន្ទាត់ដើម្បីពង្រីក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "에이전트의 도구 zoom(id, n)입니다. 줄 id+n을 그것을 이루는 메시지 n/2개짜리 두 줄로 펼칩니다. zoom(id, 1)은 메시지 id 전체를 보여 줍니다. 아무 줄이나 클릭해도 같은 동작을 합니다."
+            "value": "에이전트 도구 zoom(id, n)은 줄 id+n을 n/2개 메시지로 된 두 줄로 나눕니다. zoom(id, 1)은 메시지 id 전체를 보여 줍니다. 줄을 클릭해도 확대됩니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agentens verktøy zoom(id, n): åpner linje id+n i de to linjene med n/2 meldinger den ble laget av. zoom(id, 1) gir hele melding id. Klikk på en linje for å gjøre det samme."
+            "value": "Agentens verktøy zoom(id, n) deler linje id+n i de to halvdelene på n/2 meldinger; zoom(id, 1) viser melding id i sin helhet. Klikk på en linje for å zoome."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Narzędzie agenta zoom(id, n): rozwija wiersz id+n w dwa wiersze po n/2 wiadomości, z których powstał. zoom(id, 1) zwraca całą wiadomość id. Kliknij dowolny wiersz, aby zrobić to samo."
+            "value": "Narzędzie agenta zoom(id, n) dzieli wiersz id+n na dwie połowy po n/2 wiadomości; zoom(id, 1) pokazuje całą wiadomość id. Kliknij wiersz, aby go powiększyć."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A ferramenta zoom(id, n) do agente: abre a linha id+n nas duas linhas de n/2 mensagens que a formaram. zoom(id, 1) traz a mensagem id completa. Clique em qualquer linha para fazer o mesmo."
+            "value": "A ferramenta do agente zoom(id, n) divide a linha id+n em suas duas metades de n/2 mensagens; zoom(id, 1) mostra a mensagem id inteira. Clique em uma linha para ampliar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Инструмент агента zoom(id, n): раскрывает строку id+n в две строки по n/2 сообщений, из которых она составлена. zoom(id, 1) возвращает сообщение id полностью. Нажмите на любую строку, чтобы сделать то же самое."
+            "value": "Инструмент агента zoom(id, n) делит строку id+n на две половины по n/2 сообщений; zoom(id, 1) показывает сообщение id целиком. Нажмите на строку, чтобы раскрыть её."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เครื่องมือ zoom(id, n) ของเอเจนต์: เปิดบรรทัด id+n ออกเป็นสองบรรทัดที่มี n/2 ข้อความซึ่งประกอบกันเป็นบรรทัดนั้น zoom(id, 1) ให้ข้อความ id แบบเต็ม คลิกบรรทัดใดก็ได้เพื่อทำแบบเดียวกัน"
+            "value": "เครื่องมือ zoom(id, n) ของเอเจนต์แยกบรรทัด id+n เป็นสองครึ่ง ครึ่งละ n/2 ข้อความ ส่วน zoom(id, 1) แสดงข้อความ id ทั้งหมด คลิกบรรทัดเพื่อซูม"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ajanın zoom(id, n) aracı: id+n satırını, oluştuğu n/2 mesajlık iki satıra açar. zoom(id, 1), id numaralı mesajın tamamını verir. Aynısını yapmak için herhangi bir satıra tıklayın."
+            "value": "Ajanın zoom(id, n) aracı id+n satırını n/2 mesajlık iki yarısına böler; zoom(id, 1) id mesajını tam gösterir. Yakınlaştırmak için bir satıra tıklayın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Інструмент агента zoom(id, n): розкриває рядок id+n у два рядки по n/2 повідомлень, з яких його створено. zoom(id, 1) повертає повідомлення id повністю. Натисніть будь-який рядок, щоб зробити те саме."
+            "value": "Інструмент агента zoom(id, n) ділить рядок id+n на дві половини по n/2 повідомлень; zoom(id, 1) показує повідомлення id повністю. Натисніть рядок, щоб розгорнути його."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Công cụ zoom(id, n) của tác tử: mở dòng id+n thành hai dòng, mỗi dòng n/2 tin nhắn, đã tạo nên nó. zoom(id, 1) trả về toàn bộ tin nhắn id. Nhấp vào bất kỳ dòng nào để làm điều tương tự."
+            "value": "Công cụ zoom(id, n) của tác tử tách dòng id+n thành hai nửa, mỗi nửa n/2 tin nhắn; zoom(id, 1) hiện toàn bộ tin nhắn id. Nhấp vào một dòng để phóng to."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "智能体的工具 zoom(id, n)：把行 id+n 展开为组成它的两行，各含 n/2 条消息。zoom(id, 1) 返回消息 id 的全文。点按任意一行即可执行相同操作。"
+            "value": "工具 zoom(id, n) 会把行 id+n 拆成各含 n/2 条消息的两半；zoom(id, 1) 显示消息 id 的全文。点按某一行效果相同。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "代理的工具 zoom(id, n)：把行 id+n 展開為組成它的兩行，各含 n/2 則訊息。zoom(id, 1) 會傳回訊息 id 的全文。按一下任一行即可執行相同操作。"
+            "value": "工具 zoom(id, n) 會把行 id+n 拆成各含 n/2 則訊息的兩半；zoom(id, 1) 顯示訊息 id 的全文。點按某一行效果相同。"
           }
         }
       }
@@ -18128,127 +18128,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When the view grows past its budget, two neighboring old lines are replaced by their parent node (one line covering both). The oldest lines for their size go first. A folded line never splits again."
+            "value": "When the view outgrows its budget, two neighboring old lines become their parent node. Oldest lines for their size go first; folded lines never split."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "عندما يتجاوز العرض ميزانيته، يُستبدل سطران قديمان متجاوران بعقدتهما الأصل (سطر واحد يغطي الاثنين). وتُطوى الأسطر الأقدم بالنسبة لحجمها أولًا. ولا يُقسم السطر المطوي مرة أخرى أبدًا."
+            "value": "عندما يتجاوز العرض ميزانيته، يصبح سطران قديمان متجاوران عقدتهما الأم. تُطوى الأسطر الأقدم بالنسبة إلى حجمها أولًا، ولا ينقسم السطر المطوي أبدًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kada prikaz pređe budžet, dva susjedna stara reda zamjenjuje njihov roditeljski čvor (jedan red za oba). Prvo se sklapaju redovi najstariji za svoju veličinu. Sklopljeni red se više nikad ne dijeli."
+            "value": "Kada prikaz pređe svoj budžet, dva susjedna stara reda postaju njihov roditeljski čvor. Najstariji redovi za svoju veličinu idu prvi; presavijeni redovi se nikad ne dijele."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Når visningen vokser ud over sit budget, erstattes to gamle nabolinjer af deres overordnede node (én linje, der dækker begge). De ældste linjer i forhold til deres størrelse går først. En sammenfoldet linje deles aldrig igen."
+            "value": "Når visningen vokser ud over sit budget, bliver to nabolinjer til deres overordnede node. De ældste linjer for deres størrelse går først; foldede linjer deles aldrig."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wächst die Ansicht über ihr Budget, werden zwei benachbarte alte Zeilen durch ihren übergeordneten Knoten ersetzt (eine Zeile für beide). Die für ihre Größe ältesten Zeilen kommen zuerst dran. Eine zusammengelegte Zeile wird nie wieder geteilt."
+            "value": "Wird die Ansicht größer als ihr Budget, werden zwei benachbarte alte Zeilen zu ihrem Elternknoten. Die für ihre Größe ältesten zuerst; gefaltete Zeilen teilen sich nie wieder."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuando la vista supera su presupuesto, dos líneas antiguas vecinas se sustituyen por su nodo padre (una línea que abarca ambas). Primero se pliegan las líneas más antiguas para su tamaño. Una línea plegada nunca vuelve a dividirse."
+            "value": "Cuando la vista supera su presupuesto, dos líneas antiguas vecinas pasan a ser su nodo padre. Primero las más antiguas para su tamaño; una línea plegada nunca se divide."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quand la vue dépasse son budget, deux anciennes lignes voisines sont remplacées par leur nœud parent (une ligne couvrant les deux). Les lignes les plus anciennes pour leur taille passent en premier. Une ligne repliée ne se scinde plus jamais."
+            "value": "Quand la vue dépasse son budget, deux anciennes lignes voisines deviennent leur nœud parent. Les plus anciennes pour leur taille d’abord ; une ligne repliée ne se divise jamais."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quando la vista supera il suo budget, due righe vecchie vicine vengono sostituite dal loro nodo padre (una riga che copre entrambe). Le righe più vecchie per la loro dimensione vengono prima. Una riga ripiegata non si divide più."
+            "value": "Quando la vista supera il budget, due vecchie righe vicine diventano il loro nodo padre. Prima le più vecchie per la loro dimensione; una riga ripiegata non si divide più."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ビューが容量を超えると、隣り合う古い2行がその親ノード（両方をまとめた1行）に置き換えられます。サイズのわりに最も古い行から先に折りたたまれます。折りたたまれた行が再び分かれることはありません。"
+            "value": "ビューが容量を超えると、隣り合う古い2行がその親ノードになります。サイズのわりに古い行から先に折りたたまれ、折りたたまれた行が再び分かれることはありません。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ពេលទិដ្ឋភាពលើសថវិកា បន្ទាត់ចាស់ពីរដែលនៅជាប់គ្នាត្រូវជំនួសដោយថ្នាំងមេ (បន្ទាត់មួយគ្របដណ្តប់ទាំងពីរ)។ បន្ទាត់ចាស់បំផុតតាមទំហំត្រូវបត់មុន។ បន្ទាត់ដែលបត់ហើយមិនបំបែកម្តងទៀតទេ។"
+            "value": "នៅពេលទិដ្ឋភាពលើសថវិការបស់វា បន្ទាត់ចាស់ពីរដែលនៅជាប់គ្នាក្លាយជាថ្នាំងមេរបស់វា។ បន្ទាត់ចាស់ជាងគេតាមទំហំត្រូវបត់មុន ហើយបន្ទាត់ដែលបានបត់មិនបំបែកវិញទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "뷰가 예산을 넘으면 이웃한 오래된 두 줄이 상위 노드(둘을 모두 포함하는 한 줄)로 바뀝니다. 크기에 비해 가장 오래된 줄부터 접힙니다. 접힌 줄은 다시 나뉘지 않습니다."
+            "value": "뷰가 한도를 넘으면 이웃한 오래된 두 줄이 부모 노드가 됩니다. 크기에 비해 오래된 줄부터 접히며, 접힌 줄은 다시 나뉘지 않습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Når visningen vokser forbi budsjettet, erstattes to nabolinjer med gamle meldinger av foreldrenoden (én linje som dekker begge). De eldste linjene for størrelsen går først. En sammenslått linje deles aldri igjen."
+            "value": "Når visningen vokser forbi budsjettet, blir to nabolinjer til sin overordnede node. De eldste linjene for størrelsen går først; brettede linjer deles aldri."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gdy widok przekroczy budżet, dwa sąsiednie stare wiersze zastępuje ich węzeł nadrzędny (jeden wiersz obejmujący oba). Najpierw zwijane są wiersze najstarsze jak na swój rozmiar. Zwinięty wiersz nigdy się już nie dzieli."
+            "value": "Gdy widok przekroczy budżet, dwa sąsiednie stare wiersze stają się ich węzłem nadrzędnym. Najpierw najstarsze względem rozmiaru; zwinięty wiersz nigdy się nie dzieli."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quando a visão passa do orçamento, duas linhas antigas vizinhas são substituídas pelo nó pai (uma linha que cobre ambas). As linhas mais antigas para o seu tamanho vão primeiro. Uma linha dobrada nunca se divide de novo."
+            "value": "Quando a visão passa do orçamento, duas linhas antigas vizinhas viram seu nó pai. As mais antigas para o tamanho vão primeiro; uma linha dobrada nunca se divide."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Когда представление превышает бюджет, две соседние старые строки заменяются их родительским узлом (одной строкой для обеих). Первыми сворачиваются самые старые для своего размера строки. Свёрнутая строка больше не разделяется."
+            "value": "Когда представление превышает бюджет, две соседние старые строки заменяются родительским узлом. Сначала самые старые для своего размера; свёрнутая строка больше не делится."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เมื่อมุมมองเกินงบ สองบรรทัดเก่าที่อยู่ติดกันจะถูกแทนด้วยโหนดแม่ (หนึ่งบรรทัดที่ครอบคลุมทั้งสอง) บรรทัดที่เก่าที่สุดตามขนาดจะถูกพับก่อน บรรทัดที่พับแล้วจะไม่แยกออกอีก"
+            "value": "เมื่อมุมมองเกินงบประมาณ สองบรรทัดเก่าที่อยู่ติดกันจะกลายเป็นโหนดแม่ บรรทัดที่เก่าที่สุดตามขนาดจะถูกพับก่อน และบรรทัดที่พับแล้วจะไม่แยกอีก"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Görünüm bütçesini aştığında, komşu iki eski satır üst düğümleriyle (ikisini de kapsayan tek satır) değiştirilir. Boyutlarına göre en eski satırlar önce gider. Katlanan bir satır bir daha bölünmez."
+            "value": "Görünüm bütçesini aştığında, iki komşu eski satır üst düğümlerine dönüşür. Boyutuna göre en eski satırlar önce katlanır; katlanan satır bir daha bölünmez."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Коли подання перевищує бюджет, два сусідні старі рядки замінюються батьківським вузлом (одним рядком для обох). Першими згортаються найстаріші для свого розміру рядки. Згорнутий рядок більше не розділяється."
+            "value": "Коли подання перевищує бюджет, два сусідні старі рядки замінюються батьківським вузлом. Спершу найстаріші для свого розміру; згорнутий рядок більше не ділиться."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Khi khung nhìn vượt ngân sách, hai dòng cũ liền kề được thay bằng nút cha (một dòng bao gồm cả hai). Những dòng cũ nhất so với kích thước sẽ được gộp trước. Dòng đã gộp không bao giờ tách ra lại."
+            "value": "Khi khung nhìn vượt ngân sách, hai dòng cũ liền kề trở thành nút cha của chúng. Dòng cũ nhất theo kích thước được gộp trước; dòng đã gộp không bao giờ tách lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当视图超出预算时，相邻的两行旧内容会被它们的父节点（涵盖两者的一行）取代。相对其大小最旧的行最先折叠。折叠后的行不会再拆分。"
+            "value": "视图超出预算时，两条相邻的旧行会变成它们的父节点。按大小而言最旧的行先折叠；折叠后的行不会再拆开。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "當視圖超出預算時，相鄰的兩行舊內容會被它們的父節點（涵蓋兩者的一行）取代。相對其大小最舊的行最先摺疊。摺疊後的行不會再拆分。"
+            "value": "視圖超出預算時，兩條相鄰的舊行會變成它們的父節點。依大小而言最舊的行先摺疊；摺疊後的行不會再拆開。"
           }
         }
       }
@@ -18392,127 +18392,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cache marks: at about 50k, 80k and 100k characters into the view, each moved back to the end of a line. In the cached layout the view up to the first mark goes into the system prompt."
+            "value": "Cache marks: about 50k, 80k and 100k view characters, at line ends. Cached layout: the view before the first mark goes in the system prompt."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "علامات التخزين المؤقت: عند نحو 50 ألف و80 ألف و100 ألف حرف من العرض، وتُرجع كل منها إلى نهاية سطر. في التخطيط المخزّن مؤقتًا يدخل العرض حتى العلامة الأولى في موجّه النظام."
+            "value": "علامات التخزين المؤقت: عند نحو 50 ألف و80 ألف و100 ألف حرف من العرض، عند نهايات الأسطر. في التخطيط المخزّن مؤقتًا: يدخل العرض قبل العلامة الأولى في موجّه النظام."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oznake keša: na oko 50.000, 80.000 i 100.000 znakova u prikazu, svaka vraćena na kraj reda. U keširanom rasporedu prikaz do prve oznake ide u sistemski upit."
+            "value": "Oznake keša: oko 50.000, 80.000 i 100.000 znakova prikaza, na krajevima redova. Keširani raspored: prikaz prije prve oznake ide u sistemski upit."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cachemærker: ved cirka 50.000, 80.000 og 100.000 tegn inde i visningen, hver flyttet tilbage til en linjeslutning. I cachet layout kommer visningen frem til første mærke ind i systemprompten."
+            "value": "Cachemærker: ved cirka 50.000, 80.000 og 100.000 visningstegn, ved linjeslutninger. Cachet layout: visningen før det første mærke kommer i systemprompten."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cache-Marken: etwa 50.000, 80.000 und 100.000 Zeichen in der Ansicht, jeweils zurück an ein Zeilenende verschoben. Im Cache-Layout kommt die Ansicht bis zur ersten Marke in den System-Prompt."
+            "value": "Cache-Marken: bei etwa 50.000, 80.000 und 100.000 Zeichen der Ansicht, an Zeilenenden. Cache-Layout: Die Ansicht vor der ersten Marke kommt in den System-Prompt."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Marcas de caché: a unos 50 000, 80 000 y 100 000 caracteres de la vista, cada una retrocedida hasta un final de línea. En el diseño con caché, la vista hasta la primera marca va en el prompt del sistema."
+            "value": "Marcas de caché: a unos 50 000, 80 000 y 100 000 caracteres de la vista, en finales de línea. Diseño con caché: la vista antes de la primera marca va en el prompt del sistema."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Marques de cache : vers 50 000, 80 000 et 100 000 caractères dans la vue, chacune ramenée à une fin de ligne. Dans la disposition en cache, la vue jusqu’à la première marque va dans le prompt système."
+            "value": "Marques de cache : vers 50 000, 80 000 et 100 000 caractères de la vue, en fin de ligne. Disposition en cache : la vue avant la première marque va dans le prompt système."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Segni di cache: a circa 50.000, 80.000 e 100.000 caratteri nella vista, ognuno spostato indietro a una fine riga. Nel layout con cache la vista fino al primo segno va nel prompt di sistema."
+            "value": "Segni di cache: a circa 50.000, 80.000 e 100.000 caratteri della vista, a fine riga. Layout con cache: la vista prima del primo segno va nel prompt di sistema."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "キャッシュマーク：ビューの先頭から約 5万、8万、10万文字の位置にあり、それぞれ直前の行末に合わせます。キャッシュ用レイアウトでは、最初のマークまでのビューがシステムプロンプトに入ります。"
+            "value": "キャッシュマーク：ビューの約 5万、8万、10万文字の位置にあり、行末に合わせます。キャッシュ用レイアウトでは、最初のマークより前のビューがシステムプロンプトに入ります。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "សញ្ញាឃ្លាំងសម្ងាត់៖ នៅប្រហែលតួអក្សរទី 50k, 80k និង 100k នៃទិដ្ឋភាព ហើយនីមួយៗត្រូវរំកិលថយទៅចុងបន្ទាត់។ ក្នុងប្លង់មានឃ្លាំងសម្ងាត់ ទិដ្ឋភាពរហូតដល់សញ្ញាទីមួយចូលទៅក្នុងប្រអប់បញ្ចូលប្រព័ន្ធ។"
+            "value": "សញ្ញាឃ្លាំងសម្ងាត់៖ នៅប្រហែលតួអក្សរទី 50k, 80k និង 100k នៃទិដ្ឋភាព នៅចុងបន្ទាត់។ ប្លង់មានឃ្លាំងសម្ងាត់៖ ទិដ្ឋភាពមុនសញ្ញាទីមួយចូលទៅក្នុងប្រអប់បញ្ចូលប្រព័ន្ធ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "캐시 표시: 뷰의 약 5만, 8만, 10만 번째 문자 위치에 있으며 각각 그 줄의 끝으로 당겨집니다. 캐시 레이아웃에서는 첫 표시까지의 뷰가 시스템 프롬프트에 들어갑니다."
+            "value": "캐시 표시: 뷰의 약 5만, 8만, 10만 번째 문자, 각각 줄 끝에 있습니다. 캐시 레이아웃에서는 첫 표시 앞의 뷰가 시스템 프롬프트에 들어갑니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hurtigbuffermerker: ved omtrent 50 000, 80 000 og 100 000 tegn inn i visningen, hvert flyttet tilbake til en linjeslutt. I bufret oppsett går visningen frem til første merke inn i systemledeteksten."
+            "value": "Buffermerker: ved omtrent 50 000, 80 000 og 100 000 visningstegn, ved linjeslutt. Bufret oppsett: visningen før det første merket går i systemledeteksten."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Znaczniki cache: około 50 tys., 80 tys. i 100 tys. znaków od początku widoku, każdy cofnięty do końca wiersza. W układzie z cache widok do pierwszego znacznika trafia do promptu systemowego."
+            "value": "Znaczniki cache: około 50 tys., 80 tys. i 100 tys. znaków widoku, na końcach wierszy. Układ z cache: widok przed pierwszym znacznikiem trafia do promptu systemowego."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Marcas de cache: em cerca de 50 mil, 80 mil e 100 mil caracteres da visão, cada uma recuada até o fim de uma linha. No layout em cache, a visão até a primeira marca vai para o prompt do sistema."
+            "value": "Marcas de cache: em cerca de 50 mil, 80 mil e 100 mil caracteres da visão, em fins de linha. Layout em cache: a visão antes da primeira marca vai para o prompt do sistema."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Метки кэша: примерно на 50 000, 80 000 и 100 000 символах представления, каждая сдвинута назад к концу строки. В кэш-раскладке представление до первой метки попадает в системный промпт."
+            "value": "Метки кэша: примерно на 50 000, 80 000 и 100 000 символах представления, по концам строк. В кэш-раскладке представление до первой метки попадает в системный промпт."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "จุดแคช: อยู่ที่ประมาณอักขระที่ 50k, 80k และ 100k ของมุมมอง แต่ละจุดเลื่อนกลับไปที่ท้ายบรรทัด ในเลย์เอาต์แบบแคช มุมมองจนถึงจุดแรกจะอยู่ในพรอมต์ระบบ"
+            "value": "จุดแคช: ที่ประมาณอักขระที่ 50k, 80k และ 100k ของมุมมอง ตรงท้ายบรรทัด เลย์เอาต์แบบแคช: มุมมองก่อนจุดแรกจะอยู่ในพรอมต์ระบบ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Önbellek işaretleri: görünümün yaklaşık 50 bin, 80 bin ve 100 bininci karakterinde, her biri bir satır sonuna geri çekilir. Önbellekli düzende, ilk işarete kadarki görünüm sistem istemine girer."
+            "value": "Önbellek işaretleri: görünümün yaklaşık 50 bin, 80 bin ve 100 bininci karakterinde, satır sonlarında. Önbellekli düzen: ilk işaretten önceki görünüm sistem istemine girer."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Мітки кешу: приблизно на 50 000, 80 000 і 100 000 символах подання, кожна зсунута назад до кінця рядка. У кеш-розкладці подання до першої мітки потрапляє в системний промпт."
+            "value": "Мітки кешу: приблизно на 50 000, 80 000 і 100 000 символах подання, у кінцях рядків. У кеш-розкладці подання до першої мітки потрапляє в системний промпт."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mốc bộ nhớ đệm: ở khoảng ký tự thứ 50 nghìn, 80 nghìn và 100 nghìn của khung nhìn, mỗi mốc lùi về cuối một dòng. Trong bố cục có bộ nhớ đệm, phần khung nhìn đến mốc đầu tiên nằm trong lời nhắc hệ thống."
+            "value": "Mốc bộ nhớ đệm: ở khoảng ký tự thứ 50 nghìn, 80 nghìn và 100 nghìn của khung nhìn, tại cuối dòng. Bố cục có bộ nhớ đệm: phần khung nhìn trước mốc đầu vào lời nhắc hệ thống."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "缓存标记：位于视图约第 5 万、8 万和 10 万个字符处，各自回退到所在行的末尾。在缓存布局中，视图从开头到第一个标记的部分放入系统提示词。"
+            "value": "缓存标记：位于视图约第 5 万、8 万和 10 万个字符处，落在行尾。缓存布局中，第一个标记之前的视图放入系统提示词。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "快取標記：位於視圖約第 5 萬、8 萬和 10 萬個字元處，各自退回到所在行的結尾。在快取版面中，視圖從開頭到第一個標記的部分放入系統提示詞。"
+            "value": "快取標記：位於視圖約第 5 萬、8 萬和 10 萬個字元處，落在行尾。快取版面中，第一個標記之前的視圖放入系統提示詞。"
           }
         }
       }
@@ -18524,127 +18524,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cuts every 4,096 characters, at a line end. After the first mark the view is sent as one block per grid piece, so an unchanged start keeps the same blocks next turn."
+            "value": "Cuts at a line end every 4,096 characters. After the first mark, each piece is one block, so an unchanged start keeps its blocks."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تقطيع كل 4096 حرفًا عند نهاية سطر. بعد العلامة الأولى يُرسل العرض كتلةً لكل قطعة، فتحتفظ البداية غير المتغيرة بالكتل نفسها في الدور التالي."
+            "value": "يقطع كل 4,096 حرفًا عند نهاية سطر. بعد العلامة الأولى، تصبح كل قطعة من الشبكة كتلة واحدة، فتحتفظ البداية غير المتغيرة بكتلها."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rezovi svakih 4.096 znakova, na kraju reda. Nakon prve oznake prikaz se šalje kao jedan blok po dijelu, pa nepromijenjen početak zadržava iste blokove u sljedećem potezu."
+            "value": "Reže svakih 4.096 znakova na kraju reda. Nakon prve oznake svaki dio mreže je jedan blok, pa nepromijenjeni početak zadržava svoje blokove."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Snit for hver 4.096 tegn ved en linjeslutning. Efter første mærke sendes visningen som én blok pr. stykke, så en uændret start beholder de samme blokke næste runde."
+            "value": "Skærer for hver 4.096 tegn ved en linjeslutning. Efter det første mærke er hvert gitterstykke én blok, så en uændret start beholder sine blokke."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Schnitte alle 4.096 Zeichen, jeweils an einem Zeilenende. Nach der ersten Marke wird die Ansicht als ein Block pro Abschnitt gesendet, sodass ein unveränderter Anfang in der nächsten Runde dieselben Blöcke behält."
+            "value": "Schneidet alle 4.096 Zeichen an einem Zeilenende. Nach der ersten Marke ist jedes Rasterstück ein Block, sodass ein unveränderter Anfang seine Blöcke behält."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cortes cada 4096 caracteres, en un final de línea. Tras la primera marca, la vista se envía como un bloque por tramo, así que un inicio sin cambios conserva los mismos bloques en el siguiente turno."
+            "value": "Corta cada 4096 caracteres en un final de línea. Tras la primera marca, cada trozo de la cuadrícula es un bloque, así que un inicio sin cambios conserva sus bloques."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Coupures tous les 4 096 caractères, en fin de ligne. Après la première marque, la vue est envoyée en un bloc par segment, si bien qu’un début inchangé garde les mêmes blocs au tour suivant."
+            "value": "Coupe tous les 4 096 caractères, en fin de ligne. Après la première marque, chaque morceau de grille forme un bloc : un début inchangé garde ses blocs."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tagli ogni 4.096 caratteri, a fine riga. Dopo il primo segno la vista viene inviata come un blocco per segmento, così un inizio invariato mantiene gli stessi blocchi al turno successivo."
+            "value": "Taglia ogni 4.096 caratteri a fine riga. Dopo il primo segno ogni pezzo della griglia è un blocco, così un inizio invariato mantiene i suoi blocchi."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "4,096 文字ごとに、行末で区切ります。最初のマーク以降、ビューは区切りごとに1ブロックとして送られるため、変化のない先頭部分は次のターンでも同じブロックのままです。"
+            "value": "4,096 文字ごとに行末で区切ります。最初のマーク以降は区切りごとに1ブロックになるため、変化のない先頭部分は同じブロックのままです。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "កាត់រាល់ 4,096 តួអក្សរ នៅចុងបន្ទាត់។ បន្ទាប់ពីសញ្ញាទីមួយ ទិដ្ឋភាពត្រូវផ្ញើជាប្លុកមួយក្នុងមួយផ្នែក ដូច្នេះផ្នែកដើមដែលមិនផ្លាស់ប្តូររក្សាប្លុកដដែលនៅវេនបន្ទាប់។"
+            "value": "កាត់រៀងរាល់ 4,096 តួអក្សរ នៅចុងបន្ទាត់។ បន្ទាប់ពីសញ្ញាទីមួយ ផ្នែកក្រឡានីមួយៗជាប្លុកមួយ ដូច្នេះផ្នែកដើមដែលមិនប្រែប្រួលរក្សាប្លុករបស់វា។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "4,096자마다 줄 끝에서 나눕니다. 첫 표시 이후에는 뷰를 구간마다 한 블록으로 보내므로, 바뀌지 않은 앞부분은 다음 턴에도 같은 블록을 유지합니다."
+            "value": "4,096자마다 줄 끝에서 자릅니다. 첫 표시 이후에는 격자 조각 하나가 블록 하나가 되므로, 바뀌지 않은 앞부분은 같은 블록을 유지합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kutt for hver 4096 tegn, ved en linjeslutt. Etter første merke sendes visningen som én blokk per bit, så en uendret start beholder de samme blokkene neste runde."
+            "value": "Kutter hvert 4 096. tegn ved en linjeslutt. Etter det første merket er hver rutebit én blokk, så en uendret start beholder blokkene sine."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cięcia co 4096 znaków, na końcu wiersza. Po pierwszym znaczniku widok jest wysyłany jako jeden blok na odcinek, więc niezmieniony początek zachowuje te same bloki w następnej turze."
+            "value": "Tnie co 4096 znaków na końcu wiersza. Po pierwszym znaczniku każdy fragment siatki to jeden blok, więc niezmieniony początek zachowuje swoje bloki."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cortes a cada 4.096 caracteres, no fim de uma linha. Depois da primeira marca, a visão é enviada como um bloco por trecho, então um início sem mudanças mantém os mesmos blocos no próximo turno."
+            "value": "Corta a cada 4.096 caracteres, no fim de uma linha. Depois da primeira marca, cada pedaço da grade é um bloco, então um início sem mudanças mantém seus blocos."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Разрезы каждые 4096 символов, в конце строки. После первой метки представление отправляется по одному блоку на отрезок, поэтому неизменное начало сохраняет те же блоки на следующем ходе."
+            "value": "Режет каждые 4096 символов по концу строки. После первой метки каждый кусок сетки — один блок, поэтому неизменное начало сохраняет свои блоки."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ตัดทุก 4,096 อักขระที่ท้ายบรรทัด หลังจุดแรก มุมมองจะถูกส่งเป็นหนึ่งบล็อกต่อหนึ่งช่วง ส่วนต้นที่ไม่เปลี่ยนจึงคงบล็อกเดิมในรอบถัดไป"
+            "value": "ตัดทุก 4,096 อักขระที่ท้ายบรรทัด หลังจุดแรก แต่ละชิ้นของกริดคือหนึ่งบล็อก ส่วนต้นที่ไม่เปลี่ยนจึงคงบล็อกเดิมไว้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Her 4.096 karakterde bir, satır sonunda kesilir. İlk işaretten sonra görünüm her parça için bir blok olarak gönderilir; böylece değişmeyen başlangıç sonraki turda aynı blokları korur."
+            "value": "Her 4.096 karakterde bir satır sonunda keser. İlk işaretten sonra her ızgara parçası bir bloktur; böylece değişmeyen başlangıç bloklarını korur."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Розрізи кожні 4096 символів, у кінці рядка. Після першої мітки подання надсилається по одному блоку на відрізок, тож незмінний початок зберігає ті самі блоки на наступному ході."
+            "value": "Ріже кожні 4096 символів у кінці рядка. Після першої мітки кожен шматок сітки — один блок, тож незмінний початок зберігає свої блоки."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cắt mỗi 4.096 ký tự, tại cuối dòng. Sau mốc đầu tiên, khung nhìn được gửi thành một khối cho mỗi đoạn, nên phần đầu không đổi giữ nguyên các khối ở lượt sau."
+            "value": "Cắt mỗi 4.096 ký tự tại cuối dòng. Sau mốc đầu tiên, mỗi phần lưới là một khối, nên phần đầu không đổi giữ nguyên các khối của nó."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每 4,096 个字符在行尾切分一次。第一个标记之后，视图按每段一个块发送，因此未变化的开头部分在下一轮次仍保持相同的块。"
+            "value": "每 4,096 个字符在行尾切分一次。第一个标记之后，每段网格就是一个块，因此未变的开头会保留原来的块。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "每 4,096 個字元在行尾切分一次。第一個標記之後，視圖按每段一個區塊傳送，因此未變化的開頭部分在下一回合仍保持相同的區塊。"
+            "value": "每 4,096 個字元在行尾切分一次。第一個標記之後，每段網格就是一個區塊，因此未變的開頭會保留原來的區塊。"
           }
         }
       }
@@ -18656,127 +18656,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Our cache breakpoint: Chief puts one cache_control on the last stable view block. The harness adds its own breakpoints on the system prompt and the last message."
+            "value": "Chief's cache breakpoint: one cache_control on the last stable view block. The harness adds its own on the system prompt and last message."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "نقطة التخزين المؤقت الخاصة بنا: يضع Chief علامة cache_control واحدة على آخر كتلة ثابتة في العرض. وتضيف البيئة نقاطها الخاصة على موجّه النظام وآخر رسالة."
+            "value": "نقطة توقف التخزين المؤقت الخاصة بـ Chief: علامة cache_control واحدة على آخر كتلة ثابتة في العرض. وتضيف البيئة نقاطها على موجّه النظام وآخر رسالة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Naša tačka prekida keša: Chief stavlja jedan cache_control na posljednji stabilni blok prikaza. Okruženje dodaje svoje tačke na sistemski upit i posljednju poruku."
+            "value": "Chiefova tačka prekida keša: jedan cache_control na posljednjem stabilnom bloku prikaza. Okruženje dodaje svoje na sistemski upit i posljednju poruku."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vores cachebrudpunkt: Chief sætter én cache_control på den sidste stabile visningsblok. Miljøet tilføjer sine egne brudpunkter på systemprompten og den sidste besked."
+            "value": "Chiefs cachebrudpunkt: én cache_control på den sidste stabile visningsblok. Miljøet tilføjer sine egne på systemprompten og den sidste besked."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unser Cache-Haltepunkt: Chief setzt ein cache_control auf den letzten stabilen Block der Ansicht. Die Harness fügt eigene Haltepunkte am System-Prompt und an der letzten Nachricht hinzu."
+            "value": "Chiefs Cache-Haltepunkt: ein cache_control auf dem letzten stabilen Ansichtsblock. Die Harness setzt eigene am System-Prompt und an der letzten Nachricht."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nuestro punto de corte de caché: Chief pone un cache_control en el último bloque estable de la vista. El entorno añade sus propios puntos de corte en el prompt del sistema y el último mensaje."
+            "value": "Punto de corte de caché de Chief: un cache_control en el último bloque estable de la vista. El entorno añade los suyos en el prompt del sistema y el último mensaje."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Notre point d’arrêt de cache : Chief place un cache_control sur le dernier bloc stable de la vue. Le harnais ajoute ses propres points d’arrêt sur le prompt système et le dernier message."
+            "value": "Point d’arrêt de cache de Chief : un cache_control sur le dernier bloc stable de la vue. Le harnais ajoute les siens sur le prompt système et le dernier message."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il nostro breakpoint di cache: Chief mette un cache_control sull’ultimo blocco stabile della vista. L’harness aggiunge i propri breakpoint sul prompt di sistema e sull’ultimo messaggio."
+            "value": "Breakpoint di cache di Chief: un cache_control sull’ultimo blocco stabile della vista. L’harness aggiunge i propri sul prompt di sistema e sull’ultimo messaggio."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chief 独自のキャッシュ区切りです。Chief は最後の安定したビューブロックに cache_control を1つ付けます。ハーネスはシステムプロンプトと最後のメッセージに独自の区切りを追加します。"
+            "value": "Chief のキャッシュ区切り：最後の安定したビューブロックに cache_control を1つ付けます。ハーネスはシステムプロンプトと最後のメッセージに独自の区切りを追加します。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ចំណុចបំបែកឃ្លាំងសម្ងាត់របស់យើង៖ Chief ដាក់ cache_control មួយលើប្លុកទិដ្ឋភាពស្ថិរភាពចុងក្រោយ។ បរិស្ថានបន្ថែមចំណុចបំបែករបស់ខ្លួនលើប្រអប់បញ្ចូលប្រព័ន្ធ និងសារចុងក្រោយ។"
+            "value": "ចំណុចបំបែកឃ្លាំងសម្ងាត់របស់ Chief៖ cache_control មួយលើប្លុកទិដ្ឋភាពស្ថិរភាពចុងក្រោយ។ បរិស្ថានបន្ថែមរបស់ខ្លួនលើប្រអប់បញ្ចូលប្រព័ន្ធ និងសារចុងក្រោយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "우리 캐시 중단점: Chief는 마지막으로 안정된 뷰 블록에 cache_control을 하나 둡니다. 하네스는 시스템 프롬프트와 마지막 메시지에 자체 중단점을 추가합니다."
+            "value": "Chief의 캐시 중단점: 마지막으로 안정된 뷰 블록에 cache_control 하나를 둡니다. 하네스는 시스템 프롬프트와 마지막 메시지에 자체 중단점을 추가합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vårt hurtigbufferpunkt: Chief setter én cache_control på den siste stabile visningsblokken. Miljøet legger til egne punkter på systemledeteksten og den siste meldingen."
+            "value": "Chiefs bufferpunkt: én cache_control på den siste stabile visningsblokken. Miljøet legger til egne på systemledeteksten og den siste meldingen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nasz punkt przerwania cache: Chief umieszcza jedno cache_control na ostatnim stabilnym bloku widoku. Środowisko dodaje własne punkty na prompcie systemowym i ostatniej wiadomości."
+            "value": "Punkt przerwania cache Chiefa: jedno cache_control na ostatnim stabilnym bloku widoku. Środowisko dodaje własne na prompcie systemowym i ostatniej wiadomości."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nosso ponto de quebra de cache: o Chief coloca um cache_control no último bloco estável da visão. O harness adiciona seus próprios pontos no prompt do sistema e na última mensagem."
+            "value": "Ponto de quebra de cache do Chief: um cache_control no último bloco estável da visão. O harness adiciona os seus no prompt do sistema e na última mensagem."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Наша точка кэширования: Chief ставит один cache_control на последний стабильный блок представления. Среда добавляет свои точки на системный промпт и последнее сообщение."
+            "value": "Точка кэширования Chief: один cache_control на последнем стабильном блоке представления. Среда добавляет свои на системный промпт и последнее сообщение."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "จุดตัดแคชของเรา: Chief ใส่ cache_control หนึ่งจุดที่บล็อกมุมมองที่คงที่บล็อกสุดท้าย ฮาร์เนสเพิ่มจุดตัดของตัวเองที่พรอมต์ระบบและข้อความสุดท้าย"
+            "value": "จุดตัดแคชของ Chief: cache_control หนึ่งจุดที่บล็อกมุมมองที่คงที่บล็อกสุดท้าย ฮาร์เนสเพิ่มจุดของตัวเองที่พรอมต์ระบบและข้อความสุดท้าย"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bizim önbellek kesme noktamız: Chief son kararlı görünüm bloğuna bir cache_control koyar. Çalıştırıcı, sistem istemine ve son mesaja kendi kesme noktalarını ekler."
+            "value": "Chief'in önbellek kesme noktası: son kararlı görünüm bloğunda bir cache_control. Çalıştırıcı, sistem istemine ve son mesaja kendi noktalarını ekler."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Наша точка кешування: Chief ставить один cache_control на останній стабільний блок подання. Середовище додає власні точки на системний промпт і останнє повідомлення."
+            "value": "Точка кешування Chief: один cache_control на останньому стабільному блоці подання. Середовище додає власні на системний промпт і останнє повідомлення."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Điểm ngắt bộ nhớ đệm của chúng ta: Chief đặt một cache_control lên khối khung nhìn ổn định cuối cùng. Môi trường thêm các điểm ngắt riêng vào lời nhắc hệ thống và tin nhắn cuối."
+            "value": "Điểm ngắt bộ nhớ đệm của Chief: một cache_control trên khối khung nhìn ổn định cuối cùng. Môi trường thêm điểm ngắt riêng vào lời nhắc hệ thống và tin nhắn cuối."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "我们的缓存断点：Chief 在最后一个稳定的视图块上放置一个 cache_control。运行环境会在系统提示词和最后一条消息上添加自己的断点。"
+            "value": "Chief 的缓存断点：在最后一个稳定的视图块上放一个 cache_control。运行环境会在系统提示词和最后一条消息上添加自己的断点。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "我們的快取斷點：Chief 在最後一個穩定的視圖區塊上放置一個 cache_control。執行環境會在系統提示詞和最後一則訊息上加入自己的斷點。"
+            "value": "Chief 的快取斷點：在最後一個穩定的視圖區塊上放一個 cache_control。執行環境會在系統提示詞和最後一則訊息上加入自己的斷點。"
           }
         }
       }
@@ -18788,127 +18788,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "First request of the turn: tokens read from the prompt cache (cheap and fast), tokens written into it (a prefix seen for the first time), and tokens sent uncached."
+            "value": "First request of the turn: tokens read from the prompt cache, tokens written to it, and tokens sent uncached."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الطلب الأول في الدور: الرموز المقروءة من ذاكرة الموجّه المؤقتة (رخيصة وسريعة)، والرموز المكتوبة فيها (بداية تُرى لأول مرة)، والرموز المُرسلة دون تخزين مؤقت."
+            "value": "أول طلب في الدور: الرموز المقروءة من ذاكرة التخزين المؤقت للموجّه، والرموز المكتوبة فيها، والرموز المرسلة دون تخزين مؤقت."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prvi zahtjev poteza: tokeni pročitani iz keša upita (jeftino i brzo), tokeni upisani u njega (početak viđen prvi put) i tokeni poslani bez keša."
+            "value": "Prvi zahtjev poteza: tokeni pročitani iz keša upita, tokeni upisani u njega i tokeni poslani bez keša."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rundens første anmodning: tokens læst fra promptcachen (billigt og hurtigt), tokens skrevet ind i den (en start set for første gang) og tokens sendt uden cache."
+            "value": "Turens første anmodning: tokens læst fra promptcachen, tokens skrevet til den og tokens sendt uden cache."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Erste Anfrage der Runde: aus dem Prompt-Cache gelesene Tokens (günstig und schnell), hineingeschriebene Tokens (ein erstmals gesehener Anfang) und ungecacht gesendete Tokens."
+            "value": "Erste Anfrage des Zugs: aus dem Prompt-Cache gelesene Tokens, in ihn geschriebene Tokens und ungecacht gesendete Tokens."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Primera solicitud del turno: tokens leídos de la caché del prompt (baratos y rápidos), tokens escritos en ella (un prefijo visto por primera vez) y tokens enviados sin caché."
+            "value": "Primera solicitud del turno: tokens leídos de la caché del prompt, tokens escritos en ella y tokens enviados sin caché."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Première requête du tour : jetons lus dans le cache de prompt (bon marché et rapides), jetons écrits dans le cache (un préfixe vu pour la première fois) et jetons envoyés hors cache."
+            "value": "Première requête du tour : jetons lus dans le cache du prompt, jetons écrits dedans et jetons envoyés hors cache."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prima richiesta del turno: token letti dalla cache del prompt (economici e veloci), token scritti nella cache (un prefisso visto per la prima volta) e token inviati senza cache."
+            "value": "Prima richiesta del turno: token letti dalla cache del prompt, token scritti al suo interno e token inviati senza cache."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ターンの最初のリクエストについて、プロンプトキャッシュから読み取ったトークン（安くて速い）、キャッシュに書き込んだトークン（初めて見る先頭部分）、キャッシュなしで送ったトークンを示します。"
+            "value": "ターンの最初のリクエスト：プロンプトキャッシュから読み取ったトークン、キャッシュに書き込んだトークン、キャッシュなしで送ったトークン。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "សំណើដំបូងនៃវេន៖ ថូខិនដែលអានពីឃ្លាំងសម្ងាត់ប្រអប់បញ្ចូល (ថោក និងលឿន) ថូខិនដែលសរសេរចូល (ផ្នែកដើមដែលឃើញជាលើកដំបូង) និងថូខិនដែលផ្ញើដោយគ្មានឃ្លាំងសម្ងាត់។"
+            "value": "សំណើដំបូងនៃវេន៖ ថូខឹនដែលអានពីឃ្លាំងសម្ងាត់ប្រអប់បញ្ចូល ថូខឹនដែលសរសេរចូលវា និងថូខឹនដែលផ្ញើដោយគ្មានឃ្លាំងសម្ងាត់។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "턴의 첫 요청에서 프롬프트 캐시에서 읽은 토큰(저렴하고 빠름), 캐시에 쓴 토큰(처음 보는 앞부분), 캐시 없이 보낸 토큰입니다."
+            "value": "턴의 첫 요청: 프롬프트 캐시에서 읽은 토큰, 캐시에 쓴 토큰, 캐시 없이 보낸 토큰입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rundens første forespørsel: tokens lest fra ledetekstbufferen (billig og raskt), tokens skrevet inn i den (en start sett for første gang) og tokens sendt ubufret."
+            "value": "Turens første forespørsel: tokener lest fra ledetekstbufferen, tokener skrevet til den og tokener sendt uten buffer."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pierwsze żądanie tury: tokeny odczytane z cache promptu (tanie i szybkie), zapisane do niego (początek widziany po raz pierwszy) i wysłane bez cache."
+            "value": "Pierwsze żądanie tury: tokeny odczytane z cache promptu, tokeny do niego zapisane i tokeny wysłane bez cache."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Primeira solicitação do turno: tokens lidos do cache de prompt (baratos e rápidos), tokens gravados nele (um prefixo visto pela primeira vez) e tokens enviados sem cache."
+            "value": "Primeira solicitação do turno: tokens lidos do cache do prompt, tokens gravados nele e tokens enviados sem cache."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Первый запрос хода: токены, прочитанные из кэша промпта (дёшево и быстро), записанные в него (впервые увиденное начало) и отправленные без кэша."
+            "value": "Первый запрос хода: токены, прочитанные из кэша промпта, записанные в него и отправленные без кэша."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "คำขอแรกของรอบ: โทเค็นที่อ่านจากแคชพรอมต์ (ถูกและเร็ว) โทเค็นที่เขียนลงแคช (ส่วนต้นที่เห็นครั้งแรก) และโทเค็นที่ส่งโดยไม่ผ่านแคช"
+            "value": "คำขอแรกของเทิร์น: โทเค็นที่อ่านจากแคชพรอมต์ โทเค็นที่เขียนลงแคช และโทเค็นที่ส่งโดยไม่ใช้แคช"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turun ilk isteği: istem önbelleğinden okunan tokenlar (ucuz ve hızlı), önbelleğe yazılan tokenlar (ilk kez görülen başlangıç) ve önbelleksiz gönderilen tokenlar."
+            "value": "Turun ilk isteği: istem önbelleğinden okunan, önbelleğe yazılan ve önbelleksiz gönderilen token'lar."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перший запит ходу: токени, прочитані з кешу промпту (дешево й швидко), записані в нього (уперше побачений початок) і надіслані без кешу."
+            "value": "Перший запит ходу: токени, прочитані з кешу промпту, записані в нього та надіслані без кешу."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yêu cầu đầu tiên của lượt: số token đọc từ bộ nhớ đệm lời nhắc (rẻ và nhanh), số token ghi vào đó (phần đầu lần đầu được thấy) và số token gửi không qua bộ nhớ đệm."
+            "value": "Yêu cầu đầu tiên của lượt: token đọc từ bộ nhớ đệm lời nhắc, token ghi vào đó và token gửi không qua bộ nhớ đệm."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "轮次的首次请求：从提示词缓存读取的 token（便宜且快速）、写入缓存的 token（首次出现的前缀），以及未经缓存发送的 token。"
+            "value": "本轮的第一个请求：从提示词缓存读取的 token、写入缓存的 token，以及未经缓存发送的 token。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "回合的首次請求：從提示詞快取讀取的 token（便宜且快速）、寫入快取的 token（首次出現的前綴），以及未經快取傳送的 token。"
+            "value": "本輪的第一個請求：從提示詞快取讀取的 token、寫入快取的 token，以及未經快取傳送的 token。"
           }
         }
       }
@@ -19041,138 +19041,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此視圖開頭與上一回合視圖完全相同的位元組：提示詞快取可以重複使用的部分。"
-          }
-        }
-      }
-    },
-    "inspector.glossary.placeholder": {
-      "comment": "Chief memory inspector glossary, shown when hovering the dotted word: a view line without a summary yet. The quoted English text is what such a line shows to the model: keep it in English, as written",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "\"(not summarized yet: zoom it)\": a line whose summary is not built yet. A turn never starts while one is in the view."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "”(not summarized yet: zoom it)“: سطر لم يُنشأ ملخّصه بعد. لا يبدأ أي دور ما دام في العرض سطر كهذا."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "„(not summarized yet: zoom it)“: red čiji sažetak još nije izgrađen. Nijedan potez ne počinje dok je takav red u prikazu."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”: en linje, hvis resumé ikke er bygget endnu. Ingen runde starter, så længe der er en i visningen."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "„(not summarized yet: zoom it)“: eine Zeile, deren Zusammenfassung noch nicht erstellt ist. Solange eine in der Ansicht steht, beginnt keine Runde."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "«(not summarized yet: zoom it)»: una línea cuyo resumen aún no se ha creado. Ningún turno empieza mientras haya una en la vista."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "« (not summarized yet: zoom it) » : une ligne dont le résumé n’est pas encore créé. Aucun tour ne commence tant qu’il y en a une dans la vue."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "«(not summarized yet: zoom it)»: una riga il cui riassunto non è ancora stato creato. Nessun turno inizia finché ce n’è una nella vista."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「(not summarized yet: zoom it)」：要約がまだ作成されていない行です。ビューにこの行がある間はターンは始まりません。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”៖ បន្ទាត់ដែលសេចក្តីសង្ខេបមិនទាន់បានបង្កើត។ វេនមិនចាប់ផ្តើមទេ ដរាបណានៅមានបន្ទាត់បែបនេះក្នុងទិដ្ឋភាព។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”: 아직 요약이 생성되지 않은 줄입니다. 뷰에 이런 줄이 있는 동안에는 턴이 시작되지 않습니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "«(not summarized yet: zoom it)»: en linje der sammendraget ikke er bygget ennå. Ingen runde starter så lenge det finnes en i visningen."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "„(not summarized yet: zoom it)”: wiersz, którego podsumowanie nie jest jeszcze utworzone. Dopóki taki wiersz jest w widoku, tura się nie zaczyna."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”: uma linha cujo resumo ainda não foi criado. Nenhum turno começa enquanto houver uma na visão."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "«(not summarized yet: zoom it)»: строка, сводка которой ещё не создана. Пока такая строка есть в представлении, ход не начнётся."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”: บรรทัดที่ยังไม่ได้สร้างสรุป รอบจะไม่เริ่มขณะที่ยังมีบรรทัดแบบนี้ในมุมมอง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”: özeti henüz oluşturulmamış bir satır. Görünümde böyle bir satır varken tur asla başlamaz."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "«(not summarized yet: zoom it)»: рядок, підсумок якого ще не створено. Поки такий рядок є в поданні, хід не почнеться."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”: một dòng chưa có bản tóm tắt. Lượt sẽ không bắt đầu khi còn dòng như vậy trong khung nhìn."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“(not summarized yet: zoom it)”：尚未生成摘要的行。视图中只要还有这样的行，轮次就不会开始。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「(not summarized yet: zoom it)」：尚未產生摘要的行。視圖中只要還有這樣的行，回合就不會開始。"
           }
         }
       }
@@ -19316,13 +19184,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cached: the system prompt holds the view's first 50k, then view blocks with one marker, then the messages (Claude harnesses). Blocks: view pieces then messages (other harnesses)."
+            "value": "Cached: system prompt holds the view's first 50k, then view blocks with one marker, then messages (Claude harnesses). Blocks: view pieces, then messages (other harnesses)."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "المخزّن مؤقتًا: يضم موجّه النظام أول 50 ألف حرف من العرض، ثم كتل العرض مع علامة واحدة، ثم الرسائل (بيئات Claude). الكتل: أجزاء العرض ثم الرسائل (البيئات الأخرى)."
+            "value": "مخزّن مؤقتًا: يحمل موجّه النظام أول 50 ألف حرف من العرض، ثم كتل العرض مع علامة واحدة، ثم الرسائل (بيئات Claude). كتل: أجزاء العرض ثم الرسائل (البيئات الأخرى)."
           }
         },
         "bs": {
@@ -19334,109 +19202,241 @@
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cachet: systemprompten indeholder visningens første 50.000 tegn, derefter visningsblokke med én markør og så beskederne (Claude-miljøer). Blokke: visningsstykker og så beskeder (andre miljøer)."
+            "value": "Cachet: systemprompten rummer visningens første 50.000 tegn, derefter visningsblokke med én markør, derefter beskeder (Claude-miljøer). Blokke: visningsstykker, derefter beskeder (andre miljøer)."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cache: Der System-Prompt enthält die ersten 50.000 Zeichen der Ansicht, dann Blöcke der Ansicht mit einer Markierung, dann die Nachrichten (Claude-Harnesses). Blöcke: Teile der Ansicht, dann Nachrichten (andere Harnesses)."
+            "value": "Gecacht: Der System-Prompt enthält die ersten 50.000 Zeichen der Ansicht, dann Ansichtsblöcke mit einer Markierung, dann Nachrichten (Claude-Harnesses). Blöcke: Ansichtsstücke, dann Nachrichten (andere Harnesses)."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Con caché: el prompt del sistema contiene los primeros 50 000 caracteres de la vista, luego bloques de la vista con un marcador y luego los mensajes (entornos de Claude). Por bloques: fragmentos de la vista y luego mensajes (otros entornos)."
+            "value": "Con caché: el prompt del sistema lleva los primeros 50 000 caracteres de la vista, luego bloques de vista con un marcador y luego mensajes (entornos de Claude). Bloques: trozos de vista y luego mensajes (otros entornos)."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "En cache : le prompt système contient les 50 000 premiers caractères de la vue, puis des blocs de vue avec un marqueur, puis les messages (harnais Claude). En blocs : des morceaux de vue, puis les messages (autres harnais)."
+            "value": "En cache : le prompt système contient les 50 000 premiers caractères de la vue, puis des blocs de vue avec un marqueur, puis les messages (harnais Claude). Blocs : morceaux de vue, puis messages (autres harnais)."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Con cache: il prompt di sistema contiene i primi 50.000 caratteri della vista, poi blocchi della vista con un marcatore, poi i messaggi (harness Claude). A blocchi: parti della vista, poi i messaggi (altri harness)."
+            "value": "Con cache: il prompt di sistema contiene i primi 50.000 caratteri della vista, poi blocchi della vista con un marcatore, poi i messaggi (harness Claude). Blocchi: pezzi della vista, poi messaggi (altri harness)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "キャッシュ用：システムプロンプトにビューの最初の 5万文字、続いてマーカー付きのビューブロック、最後にメッセージ（Claude のハーネス）。ブロック：ビューの断片、続いてメッセージ（その他のハーネス）。"
+            "value": "キャッシュ用：システムプロンプトにビューの最初の 5万文字、続いてマーカー1つ付きのビューブロック、最後にメッセージ（Claude のハーネス）。ブロック：ビューの断片、続いてメッセージ（その他のハーネス）。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មានឃ្លាំងសម្ងាត់៖ ប្រអប់បញ្ចូលប្រព័ន្ធមាន 50k តួអក្សរដំបូងនៃទិដ្ឋភាព បន្ទាប់មកប្លុកទិដ្ឋភាពដែលមានសញ្ញាមួយ រួចសារ (បរិស្ថាន Claude)។ ប្លុក៖ ផ្នែកទិដ្ឋភាព រួចសារ (បរិស្ថានផ្សេង)។"
+            "value": "មានឃ្លាំងសម្ងាត់៖ ប្រអប់បញ្ចូលប្រព័ន្ធផ្ទុក 50k ដំបូងនៃទិដ្ឋភាព បន្ទាប់មកប្លុកទិដ្ឋភាពដែលមានសញ្ញាសម្គាល់មួយ បន្ទាប់មកសារ (បរិស្ថាន Claude)។ ប្លុក៖ ផ្នែកទិដ្ឋភាព បន្ទាប់មកសារ (បរិស្ថានផ្សេងទៀត)។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "캐시: 시스템 프롬프트에 뷰의 처음 5만 자, 그다음 마커 하나가 있는 뷰 블록, 그다음 메시지(Claude 하네스). 블록: 뷰 조각 다음 메시지(그 밖의 하네스)."
+            "value": "캐시: 시스템 프롬프트에 뷰의 처음 5만 자, 그다음 마커 하나가 붙은 뷰 블록, 그다음 메시지(Claude 하네스). 블록: 뷰 조각, 그다음 메시지(기타 하네스)."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bufret: systemledeteksten inneholder de første 50 000 tegnene av visningen, så visningsblokker med én markør, så meldingene (Claude-miljøer). Blokker: visningsbiter, så meldinger (andre miljøer)."
+            "value": "Bufret: systemledeteksten har visningens første 50 000 tegn, så visningsblokker med én markør, så meldinger (Claude-miljøer). Blokker: visningsbiter, så meldinger (andre miljøer)."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z cache: prompt systemowy zawiera pierwsze 50 tys. znaków widoku, potem bloki widoku z jednym znacznikiem, a potem wiadomości (środowiska Claude). Blokowy: fragmenty widoku, potem wiadomości (inne środowiska)."
+            "value": "Z cache: prompt systemowy zawiera pierwsze 50 tys. znaków widoku, potem bloki widoku z jednym znacznikiem, potem wiadomości (środowiska Claude). Bloki: fragmenty widoku, potem wiadomości (inne środowiska)."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Em cache: o prompt do sistema contém os primeiros 50 mil caracteres da visão, depois blocos da visão com um marcador, depois as mensagens (harness Claude). Em blocos: trechos da visão e depois mensagens (outros harness)."
+            "value": "Em cache: o prompt do sistema traz os primeiros 50 mil caracteres da visão, depois blocos da visão com um marcador e depois as mensagens (harnesses do Claude). Blocos: pedaços da visão e depois mensagens (outros harnesses)."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Кэш: системный промпт содержит первые 50 000 символов представления, затем блоки представления с одним маркером, затем сообщения (среды Claude). Блоки: фрагменты представления, затем сообщения (другие среды)."
+            "value": "Кэш: системный промпт содержит первые 50 000 символов представления, затем блоки представления с одним маркером, затем сообщения (среды Claude). Блоки: куски представления, затем сообщения (другие среды)."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แบบแคช: พรอมต์ระบบมี 50k อักขระแรกของมุมมอง ตามด้วยบล็อกมุมมองที่มีตัวทำเครื่องหมายหนึ่งจุด แล้วจึงเป็นข้อความ (ฮาร์เนส Claude) แบบบล็อก: ชิ้นส่วนมุมมองตามด้วยข้อความ (ฮาร์เนสอื่น)"
+            "value": "แบบแคช: พรอมต์ระบบเก็บ 50k อักขระแรกของมุมมอง ตามด้วยบล็อกมุมมองที่มีมาร์กเกอร์หนึ่งจุด แล้วจึงเป็นข้อความ (ฮาร์เนส Claude) แบบบล็อก: ชิ้นส่วนมุมมอง แล้วจึงเป็นข้อความ (ฮาร์เนสอื่น)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Önbellekli: sistem istemi görünümün ilk 50 bin karakterini, ardından tek işaretli görünüm bloklarını, sonra mesajları içerir (Claude çalıştırıcıları). Blok: görünüm parçaları, ardından mesajlar (diğer çalıştırıcılar)."
+            "value": "Önbellekli: sistem istemi görünümün ilk 50 bin karakterini, ardından tek işaretçili görünüm bloklarını, sonra mesajları tutar (Claude çalıştırıcıları). Bloklar: görünüm parçaları, sonra mesajlar (diğer çalıştırıcılar)."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Кеш: системний промпт містить перші 50 000 символів подання, потім блоки подання з одним маркером, потім повідомлення (середовища Claude). Блоки: фрагменти подання, потім повідомлення (інші середовища)."
+            "value": "Кеш: системний промпт містить перші 50 000 символів подання, далі блоки подання з одним маркером, далі повідомлення (середовища Claude). Блоки: шматки подання, далі повідомлення (інші середовища)."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Có bộ nhớ đệm: lời nhắc hệ thống chứa 50 nghìn ký tự đầu của khung nhìn, rồi các khối khung nhìn với một điểm đánh dấu, rồi đến tin nhắn (môi trường Claude). Khối: các phần khung nhìn rồi đến tin nhắn (môi trường khác)."
+            "value": "Có bộ nhớ đệm: lời nhắc hệ thống chứa 50 nghìn ký tự đầu của khung nhìn, rồi các khối khung nhìn với một điểm đánh dấu, rồi tin nhắn (môi trường Claude). Khối: các phần khung nhìn, rồi tin nhắn (môi trường khác)."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "缓存布局：系统提示词包含视图的前 5 万个字符，然后是带一个标记的视图块，最后是消息（Claude 运行环境）。分块布局：先是视图片段，然后是消息（其他运行环境）。"
+            "value": "缓存布局：系统提示词包含视图的前 5 万个字符，然后是带一个标记点的视图块，最后是消息（Claude 运行环境）。分块布局：视图片段，然后是消息（其他运行环境）。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "快取版面：系統提示詞包含視圖的前 5 萬個字元，然後是帶一個標記的視圖區塊，最後是訊息（Claude 執行環境）。分塊版面：先是視圖片段，然後是訊息（其他執行環境）。"
+            "value": "快取版面：系統提示詞包含視圖的前 5 萬個字元，接著是帶一個標記點的視圖區塊，最後是訊息（Claude 執行環境）。分塊版面：視圖片段，接著是訊息（其他執行環境）。"
+          }
+        }
+      }
+    },
+    "inspector.glossary.unsummarized": {
+      "comment": "Chief memory inspector glossary, shown when hovering the dotted word: a view line without a summary yet. The quoted English text is what such a line shows to the model: keep it in English, as written",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"(not summarized yet: zoom it)\": a line whose summary is not built yet. A turn never starts while one is in the view."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "”(not summarized yet: zoom it)“: سطر لم يُنشأ ملخّصه بعد. لا يبدأ أي دور ما دام في العرض سطر كهذا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„(not summarized yet: zoom it)“: red čiji sažetak još nije izgrađen. Nijedan potez ne počinje dok je takav red u prikazu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”: en linje, hvis resumé ikke er bygget endnu. Ingen runde starter, så længe der er en i visningen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„(not summarized yet: zoom it)“: eine Zeile, deren Zusammenfassung noch nicht erstellt ist. Solange eine in der Ansicht steht, beginnt keine Runde."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«(not summarized yet: zoom it)»: una línea cuyo resumen aún no se ha creado. Ningún turno empieza mientras haya una en la vista."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« (not summarized yet: zoom it) » : une ligne dont le résumé n’est pas encore créé. Aucun tour ne commence tant qu’il y en a une dans la vue."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«(not summarized yet: zoom it)»: una riga il cui riassunto non è ancora stato creato. Nessun turno inizia finché ce n’è una nella vista."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「(not summarized yet: zoom it)」：要約がまだ作成されていない行です。ビューにこの行がある間はターンは始まりません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”៖ បន្ទាត់ដែលសេចក្តីសង្ខេបមិនទាន់បានបង្កើត។ វេនមិនចាប់ផ្តើមទេ ដរាបណានៅមានបន្ទាត់បែបនេះក្នុងទិដ្ឋភាព។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”: 아직 요약이 생성되지 않은 줄입니다. 뷰에 이런 줄이 있는 동안에는 턴이 시작되지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«(not summarized yet: zoom it)»: en linje der sammendraget ikke er bygget ennå. Ingen runde starter så lenge det finnes en i visningen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„(not summarized yet: zoom it)”: wiersz, którego podsumowanie nie jest jeszcze utworzone. Dopóki taki wiersz jest w widoku, tura się nie zaczyna."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”: uma linha cujo resumo ainda não foi criado. Nenhum turno começa enquanto houver uma na visão."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«(not summarized yet: zoom it)»: строка, сводка которой ещё не создана. Пока такая строка есть в представлении, ход не начнётся."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”: บรรทัดที่ยังไม่ได้สร้างสรุป รอบจะไม่เริ่มขณะที่ยังมีบรรทัดแบบนี้ในมุมมอง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”: özeti henüz oluşturulmamış bir satır. Görünümde böyle bir satır varken tur asla başlamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«(not summarized yet: zoom it)»: рядок, підсумок якого ще не створено. Поки такий рядок є в поданні, хід не почнеться."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”: một dòng chưa có bản tóm tắt. Lượt sẽ không bắt đầu khi còn dòng như vậy trong khung nhìn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“(not summarized yet: zoom it)”：尚未生成摘要的行。视图中只要还有这样的行，轮次就不会开始。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「(not summarized yet: zoom it)」：尚未產生摘要的行。視圖中只要還有這樣的行，回合就不會開始。"
           }
         }
       }

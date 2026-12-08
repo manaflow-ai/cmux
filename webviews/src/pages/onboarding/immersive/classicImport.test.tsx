@@ -173,5 +173,5 @@ test("the import stage and its hand-off card follow the app's language", async (
     "「フルディスクアクセス」で cmux をオンにしてください。 もう一方のディスプレイで開きました。",
   );
   expect(el.querySelector(".imm-primary-full")?.textContent).toContain(ja.t("onboarding.immersive.import.selected"));
-  expect(el.textContent).not.toMatch(/Import Selected|Skip for now|Waiting for you|I’m Done/);
+  expect(el.textContent).not.toMatch(/Import Selected|Skip for now|Waiting in|I’m Done/);
 });

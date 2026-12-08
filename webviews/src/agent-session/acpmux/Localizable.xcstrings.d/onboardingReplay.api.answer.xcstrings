@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fixed half-up tax rounding in `src/cart/totals.ts` using `Math.round` and verified **14/14 tests passing** via `cargo test --workspace`.\n\nThe local server is running on `127.0.0.1:8080` and ready to inspect below."
+            "value" : "Fixed tax rounding in `src/cart/totals.ts` with `Math.round`; **14/14 tests pass**. Preview it below on `127.0.0.1:8080`."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أصلحت تقريب الضريبة لأعلى عند النصف في `src/cart/totals.ts` باستخدام `Math.round`، وتحققت من **نجاح 14/14 اختبارًا** عبر `cargo test --workspace`.\n\nالخادم المحلي يعمل على `127.0.0.1:8080` وجاهز للفحص أدناه."
+            "value" : "أصلحتُ تقريب الضريبة في `src/cart/totals.ts` باستخدام `Math.round`؛ **نجحت 14/14 من الاختبارات**. اعرضه أدناه على `127.0.0.1:8080`."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ispravljeno zaokruživanje poreza naviše u `src/cart/totals.ts` pomoću `Math.round` i potvrđeno **14/14 testova prolazi** putem `cargo test --workspace`.\n\nLokalni server radi na `127.0.0.1:8080` i spreman je za provjeru ispod."
+            "value" : "Popravio sam zaokruživanje poreza u `src/cart/totals.ts` pomoću `Math.round`; **14/14 testova prolazi**. Pregledajte ispod na `127.0.0.1:8080`."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rettede momsafrundingen i `src/cart/totals.ts` med `Math.round` og bekræftede **14/14 beståede tests** med `cargo test --workspace`.\n\nDen lokale server kører på `127.0.0.1:8080` og er klar til at blive tjekket nedenfor."
+            "value" : "Rettede skatteafrundingen i `src/cart/totals.ts` med `Math.round`; **14/14 tests består**. Se den nedenfor på `127.0.0.1:8080`."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaufmännisches Runden der Steuer in `src/cart/totals.ts` mit `Math.round` behoben und **14/14 Tests bestanden** mit `cargo test --workspace` geprüft.\n\nDer lokale Server läuft auf `127.0.0.1:8080` und kann unten geprüft werden."
+            "value" : "Steuerrundung in `src/cart/totals.ts` mit `Math.round` korrigiert; **14/14 Tests bestanden**. Vorschau unten auf `127.0.0.1:8080`."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Corregí el redondeo de impuestos en `src/cart/totals.ts` con `Math.round` y verifiqué **14/14 pruebas superadas** con `cargo test --workspace`.\n\nEl servidor local se está ejecutando en `127.0.0.1:8080` y puedes revisarlo abajo."
+            "value" : "Corregí el redondeo de impuestos en `src/cart/totals.ts` con `Math.round`; **14/14 pruebas superadas**. Previsualízalo abajo en `127.0.0.1:8080`."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arrondi de taxe corrigé dans `src/cart/totals.ts` avec `Math.round`, et **14/14 tests réussis** vérifiés avec `cargo test --workspace`.\n\nLe serveur local tourne sur `127.0.0.1:8080`, prêt à être inspecté ci-dessous."
+            "value" : "Arrondi de la taxe corrigé dans `src/cart/totals.ts` avec `Math.round` ; **14/14 tests réussis**. Aperçu ci-dessous sur `127.0.0.1:8080`."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Corretto l’arrotondamento delle tasse in `src/cart/totals.ts` con `Math.round` e verificati **14/14 test superati** con `cargo test --workspace`.\n\nIl server locale è in esecuzione su `127.0.0.1:8080` ed è pronto da controllare qui sotto."
+            "value" : "Corretto l’arrotondamento delle imposte in `src/cart/totals.ts` con `Math.round`; **14/14 test superati**. Anteprima qui sotto su `127.0.0.1:8080`."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "`src/cart/totals.ts` の税金の丸めを `Math.round` で四捨五入に修正し、`cargo test --workspace` で **14/14 テスト成功** を確認しました。\n\nローカルサーバーは `127.0.0.1:8080` で動作中で、下で確認できます。"
+            "value" : "`src/cart/totals.ts` の税金の丸めを `Math.round` で修正しました。**14/14 テスト成功**。下の `127.0.0.1:8080` でプレビューできます。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "បានជួសជុលការបង្គត់ពន្ធក្នុង `src/cart/totals.ts` ដោយប្រើ `Math.round` ហើយផ្ទៀងផ្ទាត់ **តេស្ត 14/14 ជាប់** តាម `cargo test --workspace`។\n\nម៉ាស៊ីនមេមូលដ្ឋានកំពុងដំណើរការលើ `127.0.0.1:8080` ហើយរួចរាល់ដើម្បីពិនិត្យខាងក្រោម។"
+            "value" : "បានជួសជុលការបង្គត់ពន្ធក្នុង `src/cart/totals.ts` ដោយប្រើ `Math.round`; **តេស្ត 14/14 ជាប់**។ មើលជាមុនខាងក្រោមនៅ `127.0.0.1:8080`។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "`src/cart/totals.ts`의 세금 반올림을 `Math.round`로 고치고 `cargo test --workspace`로 **테스트 14/14 통과**를 확인했습니다.\n\n로컬 서버가 `127.0.0.1:8080`에서 실행 중이며 아래에서 확인할 수 있습니다."
+            "value" : "`src/cart/totals.ts`의 세금 반올림을 `Math.round`로 수정했습니다. **테스트 14/14 통과**. 아래 `127.0.0.1:8080`에서 미리 보세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rettet avrundingen av avgift i `src/cart/totals.ts` med `Math.round` og bekreftet **14/14 beståtte tester** med `cargo test --workspace`.\n\nDen lokale serveren kjører på `127.0.0.1:8080` og er klar til å sjekkes nedenfor."
+            "value" : "Rettet skatteavrundingen i `src/cart/totals.ts` med `Math.round`; **14/14 tester består**. Forhåndsvis nedenfor på `127.0.0.1:8080`."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Naprawiono zaokrąglanie podatku w `src/cart/totals.ts` za pomocą `Math.round` i potwierdzono **14/14 zaliczonych testów** przez `cargo test --workspace`.\n\nLokalny serwer działa na `127.0.0.1:8080` i można go sprawdzić poniżej."
+            "value" : "Poprawiłem zaokrąglanie podatku w `src/cart/totals.ts` za pomocą `Math.round`; **14/14 testów przechodzi**. Podgląd poniżej na `127.0.0.1:8080`."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Corrigi o arredondamento de imposto em `src/cart/totals.ts` com `Math.round` e verifiquei **14/14 testes aprovados** com `cargo test --workspace`.\n\nO servidor local está rodando em `127.0.0.1:8080` e pronto para inspeção abaixo."
+            "value" : "Corrigi o arredondamento de impostos em `src/cart/totals.ts` com `Math.round`; **14/14 testes passando**. Veja a prévia abaixo em `127.0.0.1:8080`."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Исправил округление налога в `src/cart/totals.ts` через `Math.round` и проверил: **14/14 тестов пройдено** через `cargo test --workspace`.\n\nЛокальный сервер работает на `127.0.0.1:8080`, его можно проверить ниже."
+            "value" : "Исправил округление налога в `src/cart/totals.ts` с помощью `Math.round`; **14/14 тестов пройдено**. Предпросмотр ниже на `127.0.0.1:8080`."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "แก้การปัดเศษภาษีใน `src/cart/totals.ts` ด้วย `Math.round` และยืนยัน **ผ่านการทดสอบ 14/14** ด้วย `cargo test --workspace`\n\nเซิร์ฟเวอร์ภายในเครื่องกำลังทำงานที่ `127.0.0.1:8080` และพร้อมให้ตรวจด้านล่าง"
+            "value" : "แก้การปัดเศษภาษีใน `src/cart/totals.ts` ด้วย `Math.round` แล้ว **ผ่านการทดสอบ 14/14** ดูตัวอย่างด้านล่างที่ `127.0.0.1:8080`"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "`src/cart/totals.ts` içindeki vergi yuvarlaması `Math.round` ile düzeltildi ve `cargo test --workspace` ile **14/14 test başarılı** doğrulandı.\n\nYerel sunucu `127.0.0.1:8080` üzerinde çalışıyor ve aşağıda incelenmeye hazır."
+            "value" : "`src/cart/totals.ts` içindeki vergi yuvarlaması `Math.round` ile düzeltildi; **14/14 test geçti**. Aşağıda `127.0.0.1:8080` üzerinde önizleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Виправив округлення податку в `src/cart/totals.ts` через `Math.round` і перевірив: **14/14 тестів пройдено** через `cargo test --workspace`.\n\nЛокальний сервер працює на `127.0.0.1:8080`, його можна перевірити нижче."
+            "value" : "Виправив округлення податку в `src/cart/totals.ts` за допомогою `Math.round`; **14/14 тестів пройдено**. Попередній перегляд нижче на `127.0.0.1:8080`."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đã sửa làm tròn thuế trong `src/cart/totals.ts` bằng `Math.round` và xác minh **14/14 bài kiểm thử đạt** bằng `cargo test --workspace`.\n\nMáy chủ cục bộ đang chạy trên `127.0.0.1:8080` và sẵn sàng để kiểm tra bên dưới."
+            "value" : "Đã sửa cách làm tròn thuế trong `src/cart/totals.ts` bằng `Math.round`; **14/14 bài kiểm thử đạt**. Xem trước bên dưới tại `127.0.0.1:8080`."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已用 `Math.round` 修复 `src/cart/totals.ts` 中的税费四舍五入，并通过 `cargo test --workspace` 确认 **14/14 项测试通过**。\n\n本地服务器正在 `127.0.0.1:8080` 上运行，可以在下方查看。"
+            "value" : "已用 `Math.round` 修复 `src/cart/totals.ts` 中的税费舍入问题，**14/14 项测试通过**。可在下方 `127.0.0.1:8080` 预览。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已用 `Math.round` 修正 `src/cart/totals.ts` 中的稅費四捨五入，並透過 `cargo test --workspace` 確認 **14/14 項測試通過**。\n\n本機伺服器正在 `127.0.0.1:8080` 上執行，可以在下方查看。"
+            "value" : "已用 `Math.round` 修正 `src/cart/totals.ts` 中的稅金四捨五入問題，**14/14 項測試通過**。可在下方 `127.0.0.1:8080` 預覽。"
           }
         }
       }

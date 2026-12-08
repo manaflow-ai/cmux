@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.layout.row.mobile.siteDataHandoff.title" : {
-      "comment" : "Settings > mobile > iPhone Connection: the title of the 'mobile.siteDataHandoff' setting row",
+    "settingsPage.githubCloud.addAnotherCli" : {
+      "comment" : "Settings › Accounts: help text on the action row that signs in one more GitHub CLI account, shown when one is already signed in.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Share Cookies and Site Data on iPhone"
+            "value" : "Add another GitHub CLI account"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مشاركة ملفات تعريف الارتباط وبيانات الموقع على iPhone"
+            "value" : "إضافة حساب GitHub CLI آخر"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dijeli kolačiće i podatke web-mjesta na iPhone"
+            "value" : "Dodaj još jedan GitHub CLI račun"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Del cookies og webstedsdata på iPhone"
+            "value" : "Tilføj en anden GitHub CLI-konto"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cookies und Websitedaten auf dem iPhone teilen"
+            "value" : "Weiteres GitHub CLI-Konto hinzufügen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Compartir cookies y datos del sitio en el iPhone"
+            "value" : "Añadir otra cuenta de GitHub CLI"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Partager les cookies et les données du site sur l’iPhone"
+            "value" : "Ajouter un autre compte GitHub CLI"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Condividi cookie e dati dei siti su iPhone"
+            "value" : "Aggiungi un altro account GitHub CLI"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPhone で Cookie とサイトデータを共有"
+            "value" : "別の GitHub CLI アカウントを追加"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ចែករំលែកខូគី និងទិន្នន័យគេហទំព័រនៅលើ iPhone"
+            "value" : "បន្ថែមគណនី GitHub CLI មួយទៀត"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPhone에서 쿠키 및 사이트 데이터 공유"
+            "value" : "다른 GitHub CLI 계정 추가"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Del informasjonskapsler og nettstedsdata på iPhone"
+            "value" : "Legg til en annen GitHub CLI-konto"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Udostępniaj pliki cookie i dane witryn na iPhonie"
+            "value" : "Dodaj kolejne konto GitHub CLI"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Compartilhar cookies e dados do site no iPhone"
+            "value" : "Adicionar outra conta do GitHub CLI"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Делиться файлами cookie и данными сайтов на iPhone"
+            "value" : "Добавить ещё один аккаунт GitHub CLI"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "แชร์คุกกี้และข้อมูลเว็บไซต์บน iPhone"
+            "value" : "เพิ่มบัญชี GitHub CLI อื่น"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çerezleri ve site verilerini iPhone’da paylaş"
+            "value" : "Başka bir GitHub CLI hesabı ekle"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ділитися файлами cookie та даними сайтів на iPhone"
+            "value" : "Додати ще один обліковий запис GitHub CLI"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chia sẻ cookie và dữ liệu trang web trên iPhone"
+            "value" : "Thêm tài khoản GitHub CLI khác"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 iPhone 上共享 Cookie 和网站数据"
+            "value" : "添加另一个 GitHub CLI 账户"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 iPhone 上分享 Cookie 與網站資料"
+            "value" : "加入另一個 GitHub CLI 帳號"
           }
         }
       }

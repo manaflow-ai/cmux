@@ -14090,5 +14090,16 @@
         ]
       }
     }
+  },
+  "inspector.timeline.status": {
+    "source": "Status",
+    "identityLocales": {
+      "de": {
+        "reason": "Status is the standard German word for a state column, as in macOS's own apps.",
+        "values": [
+          "Status"
+        ]
+      }
+    }
   }
 }

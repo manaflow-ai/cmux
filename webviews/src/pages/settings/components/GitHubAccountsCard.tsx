@@ -418,7 +418,7 @@ export function GitHubAccountsCard({
               <div className="row-main">
                 <div className="row-label">
                   {githubCliRows.length > 0 ? (
-                    <div className="row-help">Add another GitHub CLI account</div>
+                    <div className="row-help">{t("settingsPage.githubCloud.addAnotherCli")}</div>
                   ) : (
                     <>
                       <div className="row-title">GitHub CLI</div>

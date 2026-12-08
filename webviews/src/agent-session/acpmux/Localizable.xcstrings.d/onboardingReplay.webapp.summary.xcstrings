@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Added dark mode support across the dashboard:\n\n- Defined `--surface`, `--text-primary`, and `--border-subtle` tokens in `src/styles/theme.css`\n- Wired `prefers-color-scheme: dark` and live theme switching in `src/components/Header.tsx`\n- Verified **18/18 tests passing** via `bun test`\n\nReady to inspect contrast and interactive states in the live browser."
+            "value" : "Added dark mode:\n\n- Tokens in `src/styles/theme.css`\n- Theme switching in `src/components/Header.tsx`\n- **18/18 tests pass**\n\nSee it in the browser."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تمت إضافة دعم الوضع الداكن في لوحة المعلومات بالكامل:\n\n- عُرّفت الرموز `--surface` و`--text-primary` و`--border-subtle` في `src/styles/theme.css`\n- رُبط `prefers-color-scheme: dark` والتبديل المباشر للسمة في `src/components/Header.tsx`\n- تم التحقق من **نجاح 18/18 اختبارًا** عبر `bun test`\n\nجاهز لفحص التباين والحالات التفاعلية في المتصفح المباشر."
+            "value" : "أضفتُ الوضع الداكن:\n\n- رموز التصميم في `src/styles/theme.css`\n- تبديل السمة في `src/components/Header.tsx`\n- **نجحت 18/18 من الاختبارات**\n\nشاهده في المتصفح."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodana podrška za tamni način na cijeloj kontrolnoj tabli:\n\n- Definisani tokeni `--surface`, `--text-primary` i `--border-subtle` u `src/styles/theme.css`\n- Povezani `prefers-color-scheme: dark` i promjena teme uživo u `src/components/Header.tsx`\n- Potvrđeno **18/18 testova prolazi** putem `bun test`\n\nSpremno za provjeru kontrasta i interaktivnih stanja u pregledniku uživo."
+            "value" : "Dodan tamni način:\n\n- Tokeni u `src/styles/theme.css`\n- Promjena teme u `src/components/Header.tsx`\n- **18/18 testova prolazi**\n\nPogledajte ga u pregledniku."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tilføjede understøttelse af mørk tilstand i hele dashboardet:\n\n- Definerede tokenerne `--surface`, `--text-primary` og `--border-subtle` i `src/styles/theme.css`\n- Koblede `prefers-color-scheme: dark` og live temaskift på i `src/components/Header.tsx`\n- Bekræftede **18/18 beståede tests** med `bun test`\n\nKlar til at tjekke kontrast og interaktive tilstande i browseren."
+            "value" : "Tilføjede mørk tilstand:\n\n- Tokens i `src/styles/theme.css`\n- Temaskift i `src/components/Header.tsx`\n- **18/18 tests består**\n\nSe det i browseren."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dunkelmodus im gesamten Dashboard hinzugefügt:\n\n- Tokens `--surface`, `--text-primary` und `--border-subtle` in `src/styles/theme.css` definiert\n- `prefers-color-scheme: dark` und Live-Themenwechsel in `src/components/Header.tsx` verdrahtet\n- **18/18 Tests bestanden** mit `bun test` geprüft\n\nBereit, Kontrast und interaktive Zustände im Live-Browser zu prüfen."
+            "value" : "Dunkelmodus hinzugefügt:\n\n- Tokens in `src/styles/theme.css`\n- Designwechsel in `src/components/Header.tsx`\n- **18/18 Tests bestanden**\n\nSieh es dir im Browser an."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Añadí compatibilidad con el modo oscuro en todo el panel:\n\n- Definí los tokens `--surface`, `--text-primary` y `--border-subtle` en `src/styles/theme.css`\n- Conecté `prefers-color-scheme: dark` y el cambio de tema en vivo en `src/components/Header.tsx`\n- Verifiqué **18/18 pruebas superadas** con `bun test`\n\nListo para revisar el contraste y los estados interactivos en el navegador."
+            "value" : "Añadí el modo oscuro:\n\n- Tokens en `src/styles/theme.css`\n- Cambio de tema en `src/components/Header.tsx`\n- **18/18 pruebas superadas**\n\nMíralo en el navegador."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mode sombre ajouté à tout le tableau de bord :\n\n- Jetons `--surface`, `--text-primary` et `--border-subtle` définis dans `src/styles/theme.css`\n- `prefers-color-scheme: dark` et le changement de thème en direct branchés dans `src/components/Header.tsx`\n- **18/18 tests réussis** vérifiés avec `bun test`\n\nPrêt à inspecter le contraste et les états interactifs dans le navigateur."
+            "value" : "Mode sombre ajouté :\n\n- Jetons dans `src/styles/theme.css`\n- Changement de thème dans `src/components/Header.tsx`\n- **18/18 tests réussis**\n\nVoyez-le dans le navigateur."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aggiunto il supporto alla modalità scura in tutta la dashboard:\n\n- Definiti i token `--surface`, `--text-primary` e `--border-subtle` in `src/styles/theme.css`\n- Collegati `prefers-color-scheme: dark` e il cambio tema dal vivo in `src/components/Header.tsx`\n- Verificati **18/18 test superati** con `bun test`\n\nPronto per controllare contrasto e stati interattivi nel browser."
+            "value" : "Aggiunta la modalità scura:\n\n- Token in `src/styles/theme.css`\n- Cambio tema in `src/components/Header.tsx`\n- **18/18 test superati**\n\nGuardala nel browser."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ダッシュボード全体にダークモードを追加しました:\n\n- `src/styles/theme.css` に `--surface`、`--text-primary`、`--border-subtle` トークンを定義\n- `src/components/Header.tsx` で `prefers-color-scheme: dark` とテーマのライブ切り替えを接続\n- `bun test` で **18/18 テスト成功** を確認\n\nライブブラウザでコントラストとインタラクティブな状態を確認できます。"
+            "value" : "ダークモードを追加しました:\n\n- `src/styles/theme.css` にトークンを定義\n- `src/components/Header.tsx` でテーマを切り替え\n- **18/18 テスト成功**\n\nブラウザで確認できます。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "បានបន្ថែមរបៀបងងឹតទូទាំងផ្ទាំងគ្រប់គ្រង៖\n\n- បានកំណត់ token `--surface`, `--text-primary` និង `--border-subtle` ក្នុង `src/styles/theme.css`\n- បានភ្ជាប់ `prefers-color-scheme: dark` និងការប្តូររចនាប័ទ្មផ្ទាល់ក្នុង `src/components/Header.tsx`\n- បានផ្ទៀងផ្ទាត់ **តេស្ត 18/18 ជាប់** តាម `bun test`\n\nរួចរាល់ដើម្បីពិនិត្យកម្រិតពណ៌ និងស្ថានភាពអន្តរកម្មក្នុងកម្មវិធីរុករក។"
+            "value" : "បានបន្ថែមរបៀបងងឹត៖\n\n- Token ក្នុង `src/styles/theme.css`\n- ការប្ដូររចនាប័ទ្មក្នុង `src/components/Header.tsx`\n- **តេស្ត 18/18 ជាប់**\n\nមើលវានៅក្នុងកម្មវិធីរុករក។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "대시보드 전체에 다크 모드를 추가했습니다:\n\n- `src/styles/theme.css`에 `--surface`, `--text-primary`, `--border-subtle` 토큰 정의\n- `src/components/Header.tsx`에서 `prefers-color-scheme: dark`와 실시간 테마 전환 연결\n- `bun test`로 **테스트 18/18 통과** 확인\n\n라이브 브라우저에서 대비와 인터랙티브 상태를 확인할 준비가 되었습니다."
+            "value" : "다크 모드를 추가했습니다:\n\n- `src/styles/theme.css`에 토큰 정의\n- `src/components/Header.tsx`에서 테마 전환\n- **테스트 18/18 통과**\n\n브라우저에서 확인하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La til mørk modus i hele dashbordet:\n\n- Definerte tokenene `--surface`, `--text-primary` og `--border-subtle` i `src/styles/theme.css`\n- Koblet `prefers-color-scheme: dark` og direkte temabytte i `src/components/Header.tsx`\n- Bekreftet **18/18 beståtte tester** med `bun test`\n\nKlar til å sjekke kontrast og interaktive tilstander i nettleseren."
+            "value" : "La til mørk modus:\n\n- Tokens i `src/styles/theme.css`\n- Temabytte i `src/components/Header.tsx`\n- **18/18 tester består**\n\nSe det i nettleseren."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodano tryb ciemny w całym panelu:\n\n- Zdefiniowano tokeny `--surface`, `--text-primary` i `--border-subtle` w `src/styles/theme.css`\n- Podłączono `prefers-color-scheme: dark` i przełączanie motywu na żywo w `src/components/Header.tsx`\n- Potwierdzono **18/18 zaliczonych testów** przez `bun test`\n\nGotowe do sprawdzenia kontrastu i stanów interaktywnych w przeglądarce."
+            "value" : "Dodałem tryb ciemny:\n\n- Tokeny w `src/styles/theme.css`\n- Przełączanie motywu w `src/components/Header.tsx`\n- **18/18 testów przechodzi**\n\nZobacz go w przeglądarce."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adicionei suporte ao modo escuro em todo o painel:\n\n- Defini os tokens `--surface`, `--text-primary` e `--border-subtle` em `src/styles/theme.css`\n- Conectei `prefers-color-scheme: dark` e a troca de tema ao vivo em `src/components/Header.tsx`\n- Verifiquei **18/18 testes aprovados** com `bun test`\n\nPronto para inspecionar o contraste e os estados interativos no navegador."
+            "value" : "Adicionei o modo escuro:\n\n- Tokens em `src/styles/theme.css`\n- Troca de tema em `src/components/Header.tsx`\n- **18/18 testes passando**\n\nVeja no navegador."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавлена тёмная тема для всей панели:\n\n- Определены токены `--surface`, `--text-primary` и `--border-subtle` в `src/styles/theme.css`\n- Подключены `prefers-color-scheme: dark` и переключение темы на лету в `src/components/Header.tsx`\n- Проверено: **18/18 тестов пройдено** через `bun test`\n\nМожно проверить контраст и интерактивные состояния в браузере."
+            "value" : "Добавил тёмный режим:\n\n- Токены в `src/styles/theme.css`\n- Переключение темы в `src/components/Header.tsx`\n- **18/18 тестов пройдено**\n\nПосмотрите в браузере."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เพิ่มโหมดมืดทั่วทั้งแดชบอร์ดแล้ว:\n\n- กำหนดโทเค็น `--surface`, `--text-primary` และ `--border-subtle` ใน `src/styles/theme.css`\n- เชื่อม `prefers-color-scheme: dark` และการสลับธีมสดใน `src/components/Header.tsx`\n- ยืนยัน **ผ่านการทดสอบ 18/18** ด้วย `bun test`\n\nพร้อมตรวจคอนทราสต์และสถานะแบบโต้ตอบในเบราว์เซอร์"
+            "value" : "เพิ่มโหมดมืดแล้ว:\n\n- โทเค็นใน `src/styles/theme.css`\n- การสลับธีมใน `src/components/Header.tsx`\n- **ผ่านการทดสอบ 18/18**\n\nดูได้ในเบราว์เซอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Panonun tamamına karanlık mod desteği eklendi:\n\n- `src/styles/theme.css` içinde `--surface`, `--text-primary` ve `--border-subtle` belirteçleri tanımlandı\n- `src/components/Header.tsx` içinde `prefers-color-scheme: dark` ve canlı tema değiştirme bağlandı\n- `bun test` ile **18/18 test başarılı** doğrulandı\n\nKontrast ve etkileşimli durumlar canlı tarayıcıda incelenmeye hazır."
+            "value" : "Koyu mod eklendi:\n\n- `src/styles/theme.css` içinde token'lar\n- `src/components/Header.tsx` içinde tema geçişi\n- **18/18 test geçti**\n\nTarayıcıda görün."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Додано темну тему для всієї панелі:\n\n- Визначено токени `--surface`, `--text-primary` і `--border-subtle` у `src/styles/theme.css`\n- Під’єднано `prefers-color-scheme: dark` і перемикання теми наживо в `src/components/Header.tsx`\n- Перевірено: **18/18 тестів пройдено** через `bun test`\n\nМожна перевірити контраст та інтерактивні стани в браузері."
+            "value" : "Додав темний режим:\n\n- Токени в `src/styles/theme.css`\n- Перемикання теми в `src/components/Header.tsx`\n- **18/18 тестів пройдено**\n\nПерегляньте в браузері."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đã thêm chế độ tối cho toàn bộ bảng điều khiển:\n\n- Định nghĩa token `--surface`, `--text-primary` và `--border-subtle` trong `src/styles/theme.css`\n- Kết nối `prefers-color-scheme: dark` và chuyển giao diện trực tiếp trong `src/components/Header.tsx`\n- Xác minh **18/18 bài kiểm thử đạt** bằng `bun test`\n\nSẵn sàng kiểm tra độ tương phản và trạng thái tương tác trong trình duyệt."
+            "value" : "Đã thêm chế độ tối:\n\n- Token trong `src/styles/theme.css`\n- Chuyển chủ đề trong `src/components/Header.tsx`\n- **18/18 bài kiểm thử đạt**\n\nXem trong trình duyệt."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已为整个仪表盘添加深色模式：\n\n- 在 `src/styles/theme.css` 中定义了 `--surface`、`--text-primary` 和 `--border-subtle` 令牌\n- 在 `src/components/Header.tsx` 中接入 `prefers-color-scheme: dark` 和实时主题切换\n- 通过 `bun test` 确认 **18/18 项测试通过**\n\n可以在实时浏览器中检查对比度和交互状态了。"
+            "value" : "已添加深色模式：\n\n- 在 `src/styles/theme.css` 中定义令牌\n- 在 `src/components/Header.tsx` 中切换主题\n- **18/18 项测试通过**\n\n在浏览器中查看。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已為整個儀表板加入深色模式：\n\n- 在 `src/styles/theme.css` 中定義了 `--surface`、`--text-primary` 和 `--border-subtle` 權杖\n- 在 `src/components/Header.tsx` 中接上 `prefers-color-scheme: dark` 和即時主題切換\n- 透過 `bun test` 確認 **18/18 項測試通過**\n\n可以在即時瀏覽器中檢查對比度和互動狀態了。"
+            "value" : "已加入深色模式：\n\n- 在 `src/styles/theme.css` 中定義權杖\n- 在 `src/components/Header.tsx` 中切換主題\n- **18/18 項測試通過**\n\n在瀏覽器中查看。"
           }
         }
       }

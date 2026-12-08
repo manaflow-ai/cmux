@@ -519,7 +519,8 @@ export function AddDeviceSheetPage({
       const confirmLabel = busy
         ? t("addDevice.review.confirming")
         : invite.kind === "approveFailed"
-          ? t("addDevice.review.tryAgain")
+          ? // retry-prompt-ok: approving grants this device access to the Mac; the person must choose it again.
+            t("addDevice.review.tryAgain")
           : t("addDevice.review.confirm");
 
       return (
