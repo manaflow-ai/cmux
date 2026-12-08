@@ -159,6 +159,7 @@ jobs:
           # the gate's own removal commit when that sits right on the scanned tip.
           git push --force origin "$MARKER:refs/pr-media-privacy/scanned"
 
+      # Keep scanner findings visible in the run summary; fail only when content remains or was unreadable.
       - name: Fail when private names were found
         if: ${{ steps.scan.outputs.blocking == 'true' }}
         run: |
