@@ -1,16 +1,15 @@
-// Settings > Accounts: cmux Account, unified GitHub card (App + CLI), Teams, and Team agent keys.
+// Settings > Accounts: cmux Account, unified GitHub card (App + CLI), and Teams (one list; the active team is the checked row).
 // AI model providers (ChatGPT/Codex, Claude, Anthropic, Other providers, Local Models) are
 // intentionally excluded from Accounts so this page stays focused on personal & workspace accounts.
-import { memo, useCallback, useEffect, useId, useState } from "react";
-import { Button } from "../../../ui/Button";
+import { memo, useCallback, useEffect, useState } from "react";
 import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
-import { Select } from "../editors/Select";
-import type { AccountsButton, AccountsCmux, AccountsTeams } from "../ops";
-import { t } from "../strings";
+import type { AccountsCmux } from "../ops";
+import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
+import { CmuxAccountButtons } from "./CmuxAccountButtons";
+import { cmuxAccountView } from "./cmuxAccountView";
 import { TeamsGroup } from "./AccountsTeams";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
-import { TeamAgentKeysCard } from "./TeamAgentKeysCard";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 
 const accountsOf = (state: SettingsState) => state.accounts;
@@ -111,137 +110,63 @@ function AccountsBody() {
         </div>
       </section>
       <GitHubAccountsCard signIn={signIn} />
-      {accounts.teams && <ActiveTeam teams={accounts.teams} />}
-      {accounts.teamList && <TeamsGroup list={accounts.teamList} />}
-      <TeamAgentKeysCard />
+      {(accounts.teamList || accounts.teams) && (
+        <TeamsGroup list={accounts.teamList ?? null} teams={accounts.teams ?? null} />
+      )}
     </>
-  );
-}
-
-function ActiveTeam({ teams }: { teams: AccountsTeams }) {
-  const store = useStore();
-  const labelId = useId();
-  const active = teams.options.find((team) => team.active);
-  return (
-    <section className="group" data-accounts-teams="">
-      <div className="rows">
-        <div className="row accounts-teams">
-          <div className="row-main">
-            <div className="row-label">
-              <div className="row-title" id={labelId}>
-                {teams.title}
-              </div>
-              <div className="row-help">{teams.note ?? teams.help}</div>
-              {teams.error && (
-                <div className="row-error" role="alert">
-                  {teams.error}
-                </div>
-              )}
-            </div>
-            <div className="row-control">
-              <Select
-                value={active?.id ?? ""}
-                disabled={teams.disabled || teams.options.length < 2}
-                labelId={labelId}
-                onChange={(team) => void store.runAccounts({ action: "selectTeam", team })}
-              >
-                {teams.options.map((team) => (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
   );
 }
 
 function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const store = useStore();
-  const name = cmux.name?.trim() || null;
-  const detail = cmux.detail?.trim() || null;
-  const signedOut = cmux.statusKind !== "success" && !name && !detail;
-  const showStatus = cmux.busy && !signedOut;
-  const displayTitle = signedOut
-    ? cmux.busy
-      ? cmux.status || "Signing in…"
-      : t("settingsWindow.harnesses.notAuthenticated")
-    : name || detail || cmux.title;
-  const detailLine = !signedOut && name && detail && detail !== name ? detail : null;
-  const noteLine = signedOut && cmux.busy && cmux.note ? t("settingsWindow.models.waiting.browser") : cmux.note;
-  const subtitle = detailLine ?? noteLine;
-  const trailingNote = detailLine ? noteLine : null;
+  const view = cmuxAccountView(cmux);
   return (
     <div
       className="row accounts-row"
       data-account="cmux"
-      data-signed-out={signedOut ? "" : undefined}
+      data-phase={view.phase}
+      data-signed-out={view.phase === "signedOut" ? "" : undefined}
       data-busy={cmux.busy || undefined}
       aria-busy={cmux.busy || undefined}
     >
       <div className="row-main">
-        <CmuxAvatar cmux={cmux} />
-        <div className="row-label">
-          <div className="accounts-title-line">
-            <span className="row-title">{displayTitle}</span>
-            {showStatus && (
-              <span
-                className="accounts-status"
-                data-status={cmux.statusKind}
-                data-busy={cmux.busy || undefined}
-                aria-busy={cmux.busy}
-              >
-                {cmux.status}
-              </span>
-            )}
+        {/* Keyed on the phase: the mark and the words fade in together when the state changes (the new
+            account arriving after a switch), never a stale line beside a new one. */}
+        <span className="accounts-cmux-mark" key={`mark-${view.phase}`} data-phase-in="">
+          {view.mark === "progress" ? (
+            <span
+              className="accounts-service-icon accounts-service-icon-cmux accounts-avatar-progress"
+              data-account-avatar="progress"
+              aria-hidden="true"
+            >
+              <Spinner size={18} loading />
+            </span>
+          ) : (
+            <CmuxAvatar cmux={view.mark === "account" ? cmux : { ...cmux, avatar: null, initials: null }} />
+          )}
+        </span>
+        <div className="row-label accounts-cmux-label" key={`label-${view.phase}`} data-phase-in="" aria-live="polite">
+          <div className="row-title" data-account-title="">
+            {view.title}
           </div>
-          {subtitle && <div className="row-help">{subtitle}</div>}
-          {!trailingNote && cmux.error && (
-            <div className="row-error" data-outcome="danger">
-              {cmux.error}
+          {view.lines.map((line) => (
+            // visible-only-ok: at most two quiet lines under the title
+            <div className="row-help" key={line}>
+              {line}
+            </div>
+          ))}
+          {view.error && (
+            <div className="row-error" data-outcome="danger" role="alert">
+              {view.error}
             </div>
           )}
         </div>
         {cmux.buttons.length > 0 && (
           <div className="row-control accounts-buttons">
-            <Buttons buttons={cmux.buttons} onRun={(id) => void store.runAccounts({ action: id })} />
+            <CmuxAccountButtons buttons={cmux.buttons} onRun={(id) => void store.runAccounts({ action: id })} />
           </div>
         )}
       </div>
-      {trailingNote && (
-        <div className="accounts-body accounts-body-flush">
-          <div className="row-help">{trailingNote}</div>
-          {cmux.error && (
-            <div className="row-error" data-outcome="danger">
-              {cmux.error}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
-}
-
-function Buttons({ buttons, onRun }: { buttons: AccountsButton[]; onRun: (id: string) => void }) {
-  return buttons.map((button) => {
-    const primary = button.id === "cmux.signIn";
-    const danger = button.destructive || button.id === "cmux.cancelSignIn";
-    return (
-      <Button
-        danger={danger}
-        variant={primary ? "solid" : "subtle"}
-        type="button"
-        key={button.id}
-        className={danger ? "button danger" : primary ? "button accounts-primary-btn" : "button"}
-        disabled={button.disabled}
-        data-account-button={button.id}
-        onClick={() => onRun(button.id)}
-      >
-        {button.title}
-      </Button>
-    );
-  });
 }
