@@ -145,8 +145,8 @@ struct PageFactory {
     /// serves `settings.*`), `cmux.app.` to the native ops.
     func settingsPage(route: String?) -> PageWebView? {
         guard let settings = services.settings else { return nil }
-        let provider = SettingsPageProvider(settings: settings, domains: { [weak services] () -> [String: [String]] in
-            let themes: [String] = services?.themes.catalog.names ?? [], sounds: [String] = services?.notifications.soundGate.soundNames ?? [], recent: [String] = services?.settings?.recentFonts.families ?? []; return ["themes": themes, "font_families": TerminalFontSetting.installedFamilies, "ui_font_families": AppFontSetting.installedFamilies, "sounds": sounds, "recent_fonts": recent]
+        let provider = SettingsPageProvider(settings: settings, domains: { [weak services] in
+            ["themes": services?.themes.catalog.names ?? [], "font_families": TerminalFontSetting.installedFamilies, "ui_font_families": AppFontSetting.installedFamilies, "sounds": services?.notifications.soundGate.soundNames ?? [], "recent_fonts": services?.settings?.recentFonts.families ?? []]
         }, hostSections: services.settingsWindow.pageHostSections(), wideningGate: services.wideningGate)
         provider.removeDevice = { [weak services] id in await services?.devices.remove(id: id) }
         provider.setDeviceFullAccess = { [weak services] id, on in await services?.devices.setFullAccess(id: id, on: on) }

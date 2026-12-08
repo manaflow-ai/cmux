@@ -41,27 +41,20 @@ public struct PageStatusDebug {
         case "exit" where unresponsive: card?.onExit?(); pressed = true
         default: pressed = false
         }
-        let cef: CEFTab? = chrome.tab as? CEFTab
-        let pid: Int32? = (chrome.tab as? WebKitTab).flatMap { (tab: WebKitTab) -> Int32? in Self.webProcess(tab.webView) }
-        let pagePID: String = pid.map { (pid: Int32) -> String in String(pid) } ?? ""
-        let holes: [[CGFloat]] = (cef?.pageWindowHoles ?? []).map { (rect: CGRect) -> [CGFloat] in [rect.minX, rect.minY, rect.width, rect.height] }
-        let events: String = CEFEventTrace.recent(cef?.browserID).joined(separator: " | ")
-        let state = chrome.tab.state
-        let enginePage: Bool = state.loadError?.engineShowsPage == true
         fields = [
             "pressed": pressed ? "1" : "0",
             "can_go_back": chrome.tab.state.canGoBack ? "1" : "0",
             "can_go_forward": chrome.tab.state.canGoForward ? "1" : "0",
             "unresponsive": unresponsive ? "1" : "0",
             "gone_text": goneText,
-            "page_pid": pagePID,
+            "page_pid": (chrome.tab as? WebKitTab).flatMap { Self.webProcess($0.webView) }.map(String.init) ?? "",
             "error": error?.debugText ?? "",
             "certificate": warning ? "1" : "0",
             "gone": gone ? "1" : "0",
-            "enginePage": enginePage ? "1" : "0",
+            "enginePage": chrome.tab.state.loadError?.engineShowsPage == true ? "1" : "0",
             "title": chrome.tab.state.title ?? "",
-            "holes": "\(holes)",
-            "events": events,
+            "holes": "\(((chrome.tab as? CEFTab)?.pageWindowHoles ?? []).map { [$0.minX, $0.minY, $0.width, $0.height] })",
+            "events": CEFEventTrace.recent((chrome.tab as? CEFTab)?.browserID).joined(separator: " | "),
         ]
     }
 
