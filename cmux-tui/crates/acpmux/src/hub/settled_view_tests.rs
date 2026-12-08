@@ -57,7 +57,11 @@ fn a_key_is_the_newest_pages_shape_only() {
     assert_eq!(k.kinds, json!(["transcript"]));
     assert!(SettledKey::of_attach(&json!({"afterSeq": 3, "limit": 400})).is_none());
     assert!(SettledKey::of_attach(&json!({"beforeSeq": 3, "limit": 400})).is_none());
-    assert!(SettledKey::of_attach(&json!({"limit": 401})).is_none(), "more than one open page");
+    assert!(
+        SettledKey::of_attach(&json!({"limit": crate::hub::settled_view::MAX_RECORDS + 1}))
+            .is_none(),
+        "more than one open page"
+    );
     // The default limit (2000) is past what a view holds.
     assert!(SettledKey::of_attach(&json!({})).is_none());
 }
@@ -138,15 +142,18 @@ fn a_view_never_replaces_a_newer_one_and_a_turn_end_writes_it_again() {
 }
 
 #[test]
-fn a_chat_no_pane_opened_settled_writes_no_view_at_turn_end() {
-    let dir = root("none");
+fn a_chat_never_opened_writes_canonical_default_view_at_turn_end() {
+    let dir = root("default");
     let sessions = dir.join("sessions");
     let hub = hub(&sessions);
     let session = hub.resolve("chat").unwrap();
     turn(&hub, &session, 1, "completed");
     hub.settle_view_at_turn_end(&session);
-    assert!(!sessions.join("chat").join(FILE).exists());
-    assert!(hub.settled_view(&session).is_none());
+    assert!(sessions.join("chat").join(FILE).is_file());
+    let view = hub.settled_view(&session).expect("canonical default view written");
+    assert_eq!(view.key, SettledKey::default_local());
+    assert_eq!(view.last_seq, session.meta().last_seq);
+    assert!(view.answers(&session, &SettledKey::default_local()));
 }
 
 #[test]

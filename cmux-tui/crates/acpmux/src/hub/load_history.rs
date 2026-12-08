@@ -49,6 +49,12 @@ pub(super) struct LoadedTurn {
     pub prompt: String,
     /// Each update's kind as a live turn logs it, and its `session/update` message as sent.
     pub updates: Vec<(&'static str, Value)>,
+    /// Real turn start/end timestamps (Unix ms) when recovered from the harness store (e.g.
+    /// Antigravity SQLite). Absent for pure ACP replays whose wire stream carries no timestamps.
+    pub started_at: Option<u64>,
+    pub ended_at: Option<u64>,
+    /// Optional per-update Unix ms timestamps aligned with `updates`.
+    pub update_times: Vec<Option<u64>>,
 }
 
 /// The update of a logged `session/update` message.
@@ -136,38 +142,54 @@ pub(super) fn records(
     turn_id: &str,
     prompt_id: &str,
 ) -> Vec<TurnRecord> {
-    let record = |dir, kind, msg| TurnRecord { dir, kind, msg, at: None, names_turn: false };
+    let record = |dir, kind, msg, at| TurnRecord { dir, kind, msg, at, names_turn: false };
+    let started = turn.started_at;
+    let ended = match (started, turn.ended_at) {
+        (Some(s), Some(e)) => Some(e.max(s)),
+        (s, e) => e.or(s),
+    };
+    let timed = started.is_some() || ended.is_some();
     let mut out = vec![record(
         "mux",
         "turn_started",
         json!({"prompt": turn.prompt.chars().take(200).collect::<String>(), "client": "adopt", "promptId": prompt_id, "turnId": turn_id, "control": "local"}),
+        started,
     )];
     if !turn.prompt.is_empty() {
         out.push(record(
             "mux",
             "user_message",
             json!({"text": turn.prompt, "client": "adopt", "promptId": prompt_id, "turnId": turn_id}),
+            started,
         ));
     }
-    for (kind, msg) in &turn.updates {
-        out.push(record("in", kind, msg.clone()));
+    for (i, (kind, msg)) in turn.updates.iter().enumerate() {
+        let at = turn.update_times.get(i).copied().flatten().or(started);
+        out.push(record("in", kind, msg.clone(), at));
     }
     for id in unsettled(turn) {
         out.push(record(
             "in",
             "tool_call_update",
             json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed"}}}),
+            ended,
         ));
     }
-    let mut end = record("mux", "turn_end", json!({"stopReason": "end_turn", "turnId": turn_id}));
+    let mut end =
+        record("mux", "turn_end", json!({"stopReason": "end_turn", "turnId": turn_id}), ended);
     end.names_turn = true;
     out.push(end);
     // A settled turn: clients and restart recovery read `turn_result`, not `turn_end`.
-    let mut result = record(
-        "mux",
-        "turn_result",
-        json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id}),
-    );
+    // When the replay carried no real timestamps (and no local store enrichment supplied them),
+    // mark the turn `untimed: true` so clients never render synthetic 0s durations from the adopt
+    // loop's wall clock.
+    let mut result_msg = json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id});
+    if let (Some(s), Some(e)) = (started, ended) {
+        result_msg["durationMs"] = json!(e.saturating_sub(s));
+    } else if !timed {
+        result_msg["untimed"] = json!(true);
+    }
+    let mut result = record("mux", "turn_result", result_msg, ended);
     result.names_turn = true;
     out.push(result);
     out
@@ -263,19 +285,21 @@ impl Hub {
     /// becomes the turns the chat does not show yet (module docs). A chat that shows no message
     /// takes the replay's newest turns as its past (an adopt). A chat that shows some takes the
     /// turns after its own newest prompt, the ones a terminal ran while it had the conversation;
-    /// none when that prompt is not in the replay.
-    pub(super) fn show_loaded(&self, session: &Arc<Session>) {
+    /// none when that prompt is not in the replay. Returns whether any turns were logged.
+    pub(super) fn show_loaded(&self, session: &Arc<Session>) -> bool {
         let replayed = take(session);
         if replayed.is_empty() {
-            return;
+            return false;
         }
         let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
         if !self.shows_history(session) {
-            let turns = turns(replayed, &agent_sid, crate::adopt_replay::MAX_TURNS);
+            let mut turns = turns(replayed, &agent_sid, crate::adopt_replay::MAX_TURNS);
             if !turns.is_empty() {
+                super::antigravity_history::enrich_session(self, session, &agent_sid, &mut turns);
                 self.log_loaded(session, &turns, &agent_sid, "adopted");
+                return true;
             }
-            return;
+            return false;
         }
         // The chat's own newest prompts, as it shows them: a line the harness wrote into a turn
         // (`steer`) is no prompt of the person's.
@@ -292,23 +316,26 @@ impl Hub {
         });
         let mut turns = turns(replayed, &agent_sid, usize::MAX);
         if turns.is_empty() {
-            return;
+            return false;
         }
         let prompts: Vec<&str> = turns.iter().map(|t| t.prompt.as_str()).collect();
         let shown: Vec<String> = shown.into();
         let Some(first) = first_unshown(&prompts, &shown) else {
             // Said in the log, so a chat that misses a terminal's turns names why.
             self.append(session, "mux", "history_unplaced", json!({"turns": turns.len()}));
-            return;
+            return false;
         };
         turns.drain(..first.min(turns.len()));
         let skip = turns.len().saturating_sub(crate::adopt_replay::MAX_TURNS);
         turns.drain(..skip);
         if !turns.is_empty() {
+            super::antigravity_history::enrich_session(self, session, &agent_sid, &mut turns);
             // The log's place of this load names its turns: no two loads share one.
             let label = format!("loaded-{}", Self::revision(session));
             self.log_loaded(session, &turns, &agent_sid, &label);
+            return true;
         }
+        false
     }
 }
 

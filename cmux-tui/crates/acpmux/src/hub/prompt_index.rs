@@ -54,6 +54,12 @@ pub(crate) fn is_auto_resume_prompt_text(text: &str) -> bool {
 /// Whether a `user_message` record is hidden bookkeeping that renders no bubble in the transcript
 /// and must be excluded from the prompt index / timeline rail.
 pub(crate) fn is_hidden_prompt_record(msg: &Value) -> bool {
+    // Harness-injected work lines inside a turn (`_meta.lineOrigin != "person"`, e.g.
+    // `task-notification`, `peer`, `other`) are folded as turn work, never prompt rail ticks
+    // (matching `transcript.rs`, `stats.rs`, and `session_search.rs`).
+    if crate::adopt_replay::harness_row(msg) {
+        return true;
+    }
     let prov = msg.pointer("/_meta/provenance");
     let kind = prov.and_then(|p| p.get("kind")).and_then(Value::as_str);
     if kind.is_some_and(|k| HIDDEN_PROVENANCE_KINDS.contains(&k)) {
@@ -78,9 +84,9 @@ pub(crate) fn is_hidden_prompt_record(msg: &Value) -> bool {
     }
     let has_images = msg.get("images").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
     let has_non_text = |key: &str| {
-        msg.get(key)
-            .and_then(Value::as_array)
-            .is_some_and(|parts| parts.iter().any(|p| p.get("kind").and_then(Value::as_str) != Some("text")))
+        msg.get(key).and_then(Value::as_array).is_some_and(|parts| {
+            parts.iter().any(|p| p.get("kind").and_then(Value::as_str) != Some("text"))
+        })
     };
     let has_pasted = msg.get("pasted").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
     text.trim().is_empty()

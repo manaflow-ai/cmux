@@ -926,8 +926,8 @@ struct SubagentStart {
 #[path = "prompt_index.rs"]
 mod prompt_index;
 pub(super) use prompt_index::PROMPT_INDEX_TEXT_CHARS;
-pub(crate) use prompt_index::{is_auto_resume_prompt_text, is_hidden_prompt_record};
 use prompt_index::{PROMPT_INDEX_REPLY_CHARS, prompt_index_msg};
+pub(crate) use prompt_index::{is_auto_resume_prompt_text, is_hidden_prompt_record};
 
 #[path = "turn_window.rs"]
 mod turn_window;

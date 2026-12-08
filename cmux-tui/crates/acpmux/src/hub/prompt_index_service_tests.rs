@@ -713,3 +713,33 @@ fn hidden_bookkeeping_prompts_and_codex_dual_emissions_are_filtered() {
     ];
     assert_eq!(codex_native_cutoff(&native, 2000, "check PR #123", 0), 1);
 }
+
+#[test]
+fn harness_line_origin_rows_are_hidden_from_prompt_index_and_not_person_prompts() {
+    let peer = serde_json::json!({
+        "client": "adopt",
+        "promptId": "adopted-prompt-0-harness-27",
+        "steer": true,
+        "text": "Another Claude session sent a message:\n<agent-message from=\"aee09c\">READY</agent-message>",
+        "_meta": { "lineOrigin": "peer" }
+    });
+    let task_note = serde_json::json!({
+        "client": "adopt",
+        "promptId": "adopted-prompt-0-harness-0",
+        "steer": true,
+        "text": "<task-notification><task-id>b1</task-id></task-notification>",
+        "_meta": { "lineOrigin": "task-notification" }
+    });
+    let person = serde_json::json!({
+        "client": "adopt",
+        "promptId": "adopted-prompt-1",
+        "text": "real user prompt",
+        "_meta": { "lineOrigin": "person" }
+    });
+    assert!(crate::hub::paging::is_hidden_prompt_record(&peer));
+    assert!(crate::hub::paging::is_hidden_prompt_record(&task_note));
+    assert!(!crate::hub::paging::is_hidden_prompt_record(&person));
+    assert!(!crate::prompt_provenance::persons_prompt_record(&peer));
+    assert!(!crate::prompt_provenance::persons_prompt_record(&task_note));
+    assert!(crate::prompt_provenance::persons_prompt_record(&person));
+}

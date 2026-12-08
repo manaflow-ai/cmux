@@ -32,6 +32,10 @@ export type BackboneOverlay<T extends MinimapTick> = {
   readonly backbone: PromptHeads;
   readonly bound: ReadonlyMap<number, T>;
   readonly boundIndices: readonly number[];
+  /// When the loaded transcript window sits inside a single straddled turn whose opening prompt is
+  /// older than the loaded page (`boundIndices.length === 0`), names the backbone index owning the
+  /// displayed rows so the rail highlights that turn instead of snapping to index 0.
+  readonly ownerIndex?: number;
 };
 
 /// Logical rail rows:
@@ -49,6 +53,8 @@ export class RailRows<T extends MinimapTick> {
   readonly laterStart: number;
   /// Sorted backbone indices that currently have a mounted transcript row (backbone mode only).
   readonly boundIndices?: readonly number[];
+  /// Owning backbone index when mounted rows sit inside a straddled turn with no mounted prompt row.
+  readonly ownerIndex?: number;
   readonly backbone?: PromptHeads;
   private readonly bound?: ReadonlyMap<number, T>;
   private keys?: Map<string, number>;
@@ -66,6 +72,7 @@ export class RailRows<T extends MinimapTick> {
       this.backbone = overlay.backbone;
       this.bound = overlay.bound;
       this.boundIndices = overlay.boundIndices;
+      this.ownerIndex = overlay.ownerIndex;
       this.heldStart = overlay.boundIndices.length > 0 ? overlay.boundIndices[0]! : overlay.backbone.length;
       this.laterStart =
         overlay.boundIndices.length > 0
@@ -189,6 +196,7 @@ export function bindBackbone(
   loadedTurns: readonly MinimapTurn[],
   loadedTicks: readonly MinimapTick[],
   sessionId: string,
+  straddled?: { readonly hasRows: boolean; readonly firstRowSeq?: number; readonly laterCount?: number },
 ): { turns: BackboneOverlay<MinimapTurn>; ticks: BackboneOverlay<MinimapTick> } {
   const count = loadedTurns.length;
   const matched = new Int32Array(count).fill(-1);
@@ -294,9 +302,30 @@ export function bindBackbone(
   }
   boundIndices.sort((a, b) => a - b);
 
+  // When loaded transcript rows belong to a single straddled turn whose opening prompt is older
+  // than the loaded window (`boundIndices.length === 0`), resolve the owning backbone prompt by
+  // finding the last prompt at or before `firstRowSeq` (or falling back to `backbone.length - 1 -
+  // laterCount` when rows have no comparable seq, e.g. v2 opaque row ids).
+  let ownerIndex: number | undefined;
+  if (boundIndices.length === 0 && backbone.length > 0 && straddled?.hasRows) {
+    const seq = straddled.firstRowSeq;
+    if (seq !== undefined && Number.isFinite(seq)) {
+      let lo = 0;
+      let hi = backbone.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (PromptHeads.seq(backbone, mid) <= seq) lo = mid + 1;
+        else hi = mid;
+      }
+      ownerIndex = Math.max(0, lo - 1);
+    } else {
+      ownerIndex = Math.max(0, Math.min(backbone.length - 1, backbone.length - 1 - (straddled.laterCount ?? 0)));
+    }
+  }
+
   return {
-    turns: { backbone, bound: boundTurns, boundIndices },
-    ticks: { backbone, bound: boundTicks, boundIndices },
+    turns: { backbone, bound: boundTurns, boundIndices, ...(ownerIndex !== undefined ? { ownerIndex } : {}) },
+    ticks: { backbone, bound: boundTicks, boundIndices, ...(ownerIndex !== undefined ? { ownerIndex } : {}) },
   };
 }
 

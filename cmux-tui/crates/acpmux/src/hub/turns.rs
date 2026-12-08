@@ -909,7 +909,7 @@ impl Hub {
                     tracing::info!(session = %session.id, "agent start ended by the shutdown: {e}");
                     e = super::shutdown::shutting_down_error();
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -964,7 +964,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            
+
             drop(guard);
             return Err(e);
         }
@@ -977,7 +977,7 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -1110,7 +1110,7 @@ impl Hub {
                     child.kill().await;
                 }
                 self.forum_turn_end(session, &told, false);
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -1120,7 +1120,7 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -1144,7 +1144,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            
+
             drop(guard);
             return Err(e);
         }
@@ -1194,7 +1194,6 @@ impl Hub {
             confirm_team_write || delivers_context,
             None,
             || {
-                
                 if delivers_context {
                     let mut m =
                         session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1485,7 +1484,7 @@ impl Hub {
                 carried.as_deref(),
             )
             .await;
-        
+
         if let Some(c) = &carried {
             self.start_carried(session, &child, &turn_id, c, guard.take_slot(), install_turn);
         }

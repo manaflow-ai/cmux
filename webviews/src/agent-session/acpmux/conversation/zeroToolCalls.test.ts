@@ -12,11 +12,14 @@ import { BACKGROUND_END, footerLabel, turnSpan, turnView, WORKED, workedLabel } 
 
 // A background subagent's end draws in the transcript, not only in the hat's line look, which
 // takes such ends out (backgroundRuns.ts `withoutHatEnds`).
+let savedExperiments: Record<string, string> | undefined;
 beforeAll(() => {
+  savedExperiments = globalThis.cmuxExperiments;
   globalThis.cmuxExperiments = { "subagent-tray-fold-head": "groups" };
 });
 afterAll(() => {
-  delete globalThis.cmuxExperiments;
+  if (savedExperiments === undefined) delete globalThis.cmuxExperiments;
+  else globalThis.cmuxExperiments = savedExperiments;
 });
 
 const t: Translate = (key, values) => translate(key, values, "en");
@@ -219,4 +222,40 @@ test("a lone subagent's turn with no recorded time keeps its fold, and its foote
   ]);
   const footer = view.find((entry) => entry.kind === "turnSummary")!;
   expect(footerLabel(t, footer)).toBeUndefined();
+});
+
+test("an untimed replayed turn with work shows its tool-call count with a collapsible fold, never Worked for 0s", () => {
+  const calls = Array.from({ length: 9 }, (_, i) => ({
+    kind: "tool" as const,
+    text: "",
+    tool: { id: `c-${i}`, title: `Run ${i}`, kind: "execute", status: "completed" as const },
+  }));
+  const rows: AcpmuxRow[] = [
+    row("prompt", 1_796_548_240_000, "user", { text: "Check PR #75207" }),
+    row("act", 1_796_548_240_010, "activity", { toolCount: 9, items: calls }),
+    row("reply", 1_796_548_240_020, "assistant", { text: "All checks green." }),
+    row("summary", 1_796_548_240_030, "turnSummary", { status: "completed", toolCount: 9, untimed: true }),
+  ];
+  const view = turnView(rows, new Set(), { agentFamily: "antigravity" });
+  const worked = view.find((entry) => entry.kind === WORKED);
+  expect(worked).toBeDefined();
+  expect(worked!.foldEmpty).toBeUndefined();
+  expect(worked!.durationMs).toBeUndefined();
+  expect(workedLabel(t, worked!)).toBe("9 tool calls");
+});
+
+test("untimed or sub-second reply-only turns omit the static empty Worked for header", () => {
+  const untimedReply: AcpmuxRow[] = [
+    row("prompt", 1_796_548_240_000, "user", { text: "Hi" }),
+    row("reply", 1_796_548_240_020, "assistant", { text: "Hello!" }),
+    row("summary", 1_796_548_240_030, "turnSummary", { status: "completed", toolCount: 0, untimed: true }),
+  ];
+  expect(turnView(untimedReply, new Set(), { agentFamily: "antigravity" }).some((r) => r.kind === WORKED)).toBe(false);
+
+  const subSecondReply: AcpmuxRow[] = [
+    row("prompt", 1_796_548_240_000, "user", { text: "Hi" }),
+    row("reply", 1_796_548_240_120, "assistant", { text: "Hello!" }),
+    row("summary", 1_796_548_240_150, "turnSummary", { status: "completed", toolCount: 0, durationMs: 150 }),
+  ];
+  expect(turnView(subSecondReply, new Set(), { agentFamily: "claude" }).some((r) => r.kind === WORKED)).toBe(false);
 });

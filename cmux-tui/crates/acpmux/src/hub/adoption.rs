@@ -582,7 +582,7 @@ impl Hub {
     /// its transcript, None for a fork. Codex replays after its load
     /// ([`Hub::replay_adopted_own`]): a harness that sends its own history then keeps it.
     pub(super) async fn show_adopted_early(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         family: &str,
         early: Option<(&AdoptRequest, &PathBuf)>,
@@ -616,7 +616,7 @@ impl Hub {
     /// already and is not replayed again: [`Hub::replay_adopted`]'s own check reads messages
     /// only, and a past of tool calls alone has none.
     pub(super) async fn replay_adopted_own(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         family: &str,
         file: Option<PathBuf>,
@@ -632,7 +632,7 @@ impl Hub {
     /// history, unless the session already shows some (a harness that sent history after its load).
     /// True when it wrote turns.
     pub(super) async fn replay_adopted(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         family: &str,
         file: PathBuf,
@@ -682,6 +682,7 @@ impl Hub {
             let records = super::native_history::turn_records(turn, &agent_sid, &ids.0, &ids.1);
             self.append_past_turn(session, records);
         }
+        self.settle_view_at_turn_end(session);
         true
     }
 

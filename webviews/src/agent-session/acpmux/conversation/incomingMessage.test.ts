@@ -1268,3 +1268,21 @@ test("a sender whose harness has no mark draws its model's maker's logo, never a
   expect(senderMarkHarness("some-custom", "gpt-6")).toBe("openai");
   expect(senderMarkHarness(undefined, undefined)).toBeUndefined();
 });
+
+test("adopted From another agent envelopes parse as incoming messages and unwrap nested cmux messages", () => {
+  const body = "Confirm PR #75207 head SHA and checks.";
+  const raw = `From another agent (Chief), not the person:${rendered(body, { id: "msg_193c", from: "Chief (cli)" })}`;
+  expect(incomingPrompt(raw, adopted)).toEqual({
+    kind: "message",
+    message: { name: "Chief", msgId: "msg_193c", text: body, raw },
+  });
+
+  const plainRaw = "From another agent (optchat-2e448bc2-62234, claude), not the person:Review PR #75207.";
+  expect(incomingPrompt(plainRaw, adopted)).toEqual({
+    kind: "message",
+    message: { name: "optchat-2e448bc2-62234", harness: "claude", text: "Review PR #75207.", raw: plainRaw },
+  });
+
+  // Live prompts with the same text stay the person's.
+  expect(incomingPrompt(plainRaw, undefined)).toBeUndefined();
+});

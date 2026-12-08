@@ -2788,20 +2788,23 @@ function shapeTurn(
     const toolCount = messagesArm === "calls" && calls !== undefined ? calls + received : calls;
     const named = messagesArm === "messages" && sent() + received > 0;
     // Unknown stays unknown (the label counts calls): a turn whose prompt is in an older page starts
-    // at a row inside it, and the time since that row is too short.
+    // at a row inside it, and the time since that row is too short. Untimed replays (`summary.untimed`)
+    // never fabricate elapsed seconds from the adopt wall clock.
     const durationMs =
-      segments.length === 1
-        ? workedDurationMs
-        : first && user.kind !== "user"
-          ? undefined
-          : // The last fold ends at its own final answer: the turn's first one, before a steer, read
-            // "Worked for 0s" under the steer (cmux#66217).
-            Math.max(
-              0,
-              (segment.until ??
-                body.find((row) => isFinalAnswer(row) && row.at >= segment.anchor.at)?.at ??
-                summary.at) - segment.anchor.at,
-            );
+      summary.untimed === true
+        ? undefined
+        : segments.length === 1
+          ? workedDurationMs
+          : first && user.kind !== "user"
+            ? undefined
+            : // The last fold ends at its own final answer: the turn's first one, before a steer, read
+              // "Worked for 0s" under the steer (cmux#66217).
+              Math.max(
+                0,
+                (segment.until ??
+                  body.find((row) => isFinalAnswer(row) && row.at >= segment.anchor.at)?.at ??
+                  summary.at) - segment.anchor.at,
+              );
     // A fold with no time and nothing counted would read "0 tool calls" over, say, a lone subagent end:
     // it draws no fold, rows in place (`outside`); likewise a subagents-only turn with no time. A quick
     // one keeps "Worked for 0s" (`turnSpan`): its "Working for" stood while it ran, so the end swaps no
@@ -2826,9 +2829,14 @@ function shapeTurn(
         sent() + received === 0);
     // A person-sent turn that only replied (no calls, no steers) still ends on "Worked for": its
     // "Working for" stood over the reply from the first frame (shapeLiveTurn), and losing the header
-    // would pull the reply up. The closed line holds no rows.
+    // would pull the reply up. The closed line holds no rows. Skip it for untimed or sub-second
+    // reply-only turns so adopted/instant replies never draw a static "Worked for 0s" or blank line
+    // (matching `footerSays`).
     const holdsHeader =
       !foldsPrompt &&
+      !unlabeled &&
+      durationMs !== undefined &&
+      durationMs >= 1000 &&
       first &&
       segments.length === 1 &&
       style.conclusion &&
@@ -4413,7 +4421,10 @@ export function turnClock(
 
     return answer ? { start, durationMs: Math.max(0, answer.at - start), answered: true } : { start, answered: false };
   }
+  if (summary.untimed === true) return { start, durationMs: undefined, answered: false };
   const timed = summary.durationMs !== undefined;
+  if (!timed && (!hasTimestamp(start) || !hasTimestamp(summary.at)))
+    return { start, durationMs: undefined, answered: false };
   // Unknown stays unknown: a turn whose prompt is in an older page, with no recorded start or answer,
   // starts at a row inside it, and the time since that row is too short.
   if (!(start === opened && timed) && user.kind !== "user" && recorded === undefined)

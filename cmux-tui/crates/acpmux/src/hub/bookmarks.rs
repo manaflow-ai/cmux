@@ -9,6 +9,12 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// Bookmarks belonging to the prefix up to `fork_seq` (all negative native-history seqs plus
+/// logged seqs `<= fork_seq`).
+pub(super) fn bookmarks_through(bookmarks: &BTreeSet<i64>, fork_seq: u64) -> BTreeSet<i64> {
+    bookmarks.range(..=i64::try_from(fork_seq).unwrap_or(i64::MAX)).copied().collect()
+}
+
 impl Hub {
     /// The most bookmarks one chat keeps.
     /// Measured: every change writes the whole list, in its `bookmarks` record and the meta

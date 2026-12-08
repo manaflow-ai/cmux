@@ -22,6 +22,7 @@ import {
   zipRetarget,
   zipSettled,
   zipStep,
+  zipTargets,
 } from "./model";
 
 /// The custom property the bar (and bookmark dot) of each tick in the bump's reach carries: its
@@ -71,9 +72,36 @@ export class HoverWave {
     this.aimFocus(Math.floor(index) + 0.5);
   }
 
-  /// The list scrolled under a still pointer at `index`: a running wave follows the row now under it.
+  /// The list scrolled under a still pointer at `index`: snap focus directly onto `index` so the
+  /// wave stays locked under the pointer instead of trailing behind the scrolling ticks.
   followRow(index: number): void {
-    if (this.active) this.aimRow(index);
+    const rail = this.rail();
+    if (!this.list() || !rail) return;
+    if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
+    if (!this.active && reducedMotion()) return;
+    const focus = Math.max(0, Math.min(this.rows(), Math.floor(index) + 0.5));
+    this.target = focus;
+    this.focus = focus;
+    const now = performance.now();
+    if (!this.active) {
+      this.active = true;
+      this.startedAt = now;
+      this.lastAt = now;
+      rail.setAttribute(WAVE_ATTRIBUTE, "");
+    }
+    this.lastAt = now;
+    const grown = now - this.startedAt;
+    this.draw(waveAmplitude(grown));
+    if (grown >= WAVE_IN_MS) {
+      if (this.frame !== undefined) {
+        cancelAnimationFrame(this.frame);
+        this.frame = undefined;
+      }
+      rail.setAttribute(WAVE_STATE_ATTRIBUTE, "still");
+    } else if (this.frame === undefined) {
+      rail.setAttribute(WAVE_STATE_ATTRIBUTE, "moving");
+      this.frame = requestAnimationFrame(this.step);
+    }
   }
 
   private aimFocus(focus: number): void {
@@ -234,9 +262,26 @@ export class ZipperWave {
     this.paint(rail, now);
   }
 
-  /// The list scrolled under a still pointer at `row`: the hovered row follows it.
-  followRow(row: number): void {
-    if (this.hovered !== undefined) this.aimRow(row);
+  /// The list scrolled under a still pointer at `row`: lock the wave directly onto `row` and
+  /// clear distant ticks immediately so no detached shrinking ghost wave rides away with the
+  /// scrolling list.
+  followRow(index: number): void {
+    const rail = this.rail();
+    if (!this.list() || !rail) return;
+    if (this.on && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
+    if (!this.on && reducedMotion()) return;
+    const rows = this.rows();
+    if (rows <= 0) return;
+    const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
+    if (!this.on) {
+      this.on = true;
+      rail.setAttribute(WAVE_ATTRIBUTE, "");
+    }
+    this.hovered = row;
+    const now = zipClock();
+    this.motions.clear();
+    for (const [at, to] of zipTargets(row, rows)) this.motions.set(at, { from: to, to, start: now, ms: 0 });
+    this.paint(rail, now);
   }
 
   /// The list scrolled under a still pointer at `clientY`: the hovered row follows it.

@@ -319,6 +319,62 @@ test("a daemon with the row store's hold gets only the draft read early", async 
   expect(host.sent.map((frame) => JSON.parse(frame).method)).toEqual(["initialize", "_acpmux/draft_get"]);
 });
 
+test("a daemon advertising attach-hold-v1 with v2Surfaces lacking chat still sends early settled attach", async () => {
+  for (const v2Surfaces of [[], ["books"]]) {
+    delete scope[EARLY_OPEN_GLOBAL];
+    delete scope.cmuxAcpmuxTransport;
+    resetPageHostClientForTests();
+    const host = pageHost();
+    askEarlyOpen();
+    await settle();
+    push(
+      reply(EARLY_RPC_ID, {
+        protocolVersion: 1,
+        _meta: {
+          acpmux: {
+            origin: "local",
+            capabilities: ["attach-hold-v1", "settled-attach-v1"],
+            v2Surfaces,
+          },
+        },
+      }),
+    );
+    await settle();
+    expect(host.sent.map((frame) => JSON.parse(frame).method)).toEqual([
+      "initialize",
+      "_acpmux/attach",
+      "_acpmux/draft_get",
+    ]);
+    expect(JSON.parse(host.sent[1]!).params).toEqual(
+      JSON.parse(
+        JSON.stringify(
+          plainAttach("chat", { settled: true, visible: shown, local: true, maxBytes: OPEN_PAGE_BYTES }),
+        ),
+      ),
+    );
+  }
+});
+
+test("a daemon advertising attach-hold-v1 with chat in v2Surfaces defers attach to the bundle", async () => {
+  const host = pageHost();
+  askEarlyOpen();
+  await settle();
+  push(
+    reply(EARLY_RPC_ID, {
+      protocolVersion: 1,
+      _meta: {
+        acpmux: {
+          origin: "local",
+          capabilities: ["attach-hold-v1", "settled-attach-v1"],
+          v2Surfaces: ["books", "chat"],
+        },
+      },
+    }),
+  );
+  await settle();
+  expect(host.sent.map((frame) => JSON.parse(frame).method)).toEqual(["initialize", "_acpmux/draft_get"]);
+});
+
 test("once the bundle took the socket the boot sends nothing more", async () => {
   const host = pageHost();
   askEarlyOpen();

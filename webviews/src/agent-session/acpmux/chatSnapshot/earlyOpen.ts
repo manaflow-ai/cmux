@@ -203,7 +203,10 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
       wire.inbox.push(event);
       if (answered || wire.taken || !opensChat) return;
       for (const frame of event.frames ?? []) {
-        let reply: { id?: unknown; result?: { _meta?: { acpmux?: { capabilities?: unknown; origin?: unknown } } } };
+        let reply: {
+          id?: unknown;
+          result?: { _meta?: { acpmux?: { capabilities?: unknown; origin?: unknown; v2Surfaces?: unknown } } };
+        };
         try {
           reply = JSON.parse(frame);
         } catch {
@@ -216,10 +219,14 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
         if (!reply.result) return;
         const capabilities = Array.isArray(meta?.capabilities) ? meta.capabilities.map(String) : [];
         const requests: { method: string; params: Record<string, unknown> }[] = [];
-        // An acpmux with the row store's hold asks the app's switch before its attach (direct.ts
+        // An acpmux with the row store's hold AND `"chat"` enabled in `v2Surfaces` (or an older
+        // daemon that omits `v2Surfaces`) asks the app's switch before its attach (direct.ts
         // `sendAttachAfterSwitch`), whose answer picks the hold or the plain page: neither is known
-        // here, so only the draft read goes. Every other one sends the plain attach the bundle sends.
-        if (!capabilities.includes(HOLD_ATTACH_CAPABILITY)) {
+        // here, so only the draft read goes. When `v2Surfaces` is present without `"chat"` (the
+        // default), ChatSource refuses the switch synchronously and always sends the plain attach,
+        // so fire `_acpmux/attach` at 0-RTT here while the bundle finishes loading.
+        const v2ChatEnabled = Array.isArray(meta?.v2Surfaces) ? meta.v2Surfaces.includes("chat") : true;
+        if (!capabilities.includes(HOLD_ATTACH_CAPABILITY) || !v2ChatEnabled) {
           wire.session = sessionId;
           requests.push({
             method: "_acpmux/attach",

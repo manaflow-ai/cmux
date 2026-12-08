@@ -62,6 +62,33 @@ impl SettledKey {
     pub(crate) fn filter(&self) -> Result<EventFilter, RpcError> {
         Ok(EventFilter::parse(Some(&self.kinds))?.omitting_superseded(true))
     }
+
+    /// Canonical open page of the local pane (`attachParams.ts` `plainAttach` with
+    /// `local: true`, `OPEN_PAGE_BYTES = 256 KiB`, `limit = 400`), used to pre-populate
+    /// `settled-view.json` at turn end or after adoption even before any pane opens the chat.
+    pub(crate) fn default_local() -> Self {
+        Self {
+            kinds: json!([
+                "transcript",
+                "available_commands_update",
+                "usage_update",
+                "config_option_update",
+                "bookmarks",
+                "secret_request",
+                "secret_decision",
+                "subsession",
+                "queue_order",
+                "queue_updated",
+                "prompt_refused",
+                "elevation_request",
+                "elevation_decision",
+                "preset_approval_request",
+                "preset_approval_decision",
+            ]),
+            limit: 400,
+            max_bytes: 256 * 1024,
+        }
+    }
 }
 
 /// One settled view, as saved.
@@ -376,8 +403,9 @@ impl Hub {
         }
     }
 
-    /// At a turn's end (`turns.rs`): the chat's view is written again for the shape its pane
-    /// opens with, off the executor. A chat no pane opened with `settled` writes none.
+    /// At a turn's end (`turns.rs`) or after adoption: the chat's view is written for the shape
+    /// its pane opens with, or the canonical local default shape when no pane has opened it yet,
+    /// off the executor.
     pub(super) fn settle_view_at_turn_end(self: &Arc<Self>, session: &Arc<Session>) {
         if self.settled_view_path(session).is_none() {
             return;
@@ -385,9 +413,9 @@ impl Hub {
         let hub = self.clone();
         let session = session.clone();
         let write = move || {
-            if let Some(key) = hub.settled_view(&session).map(|v| v.key) {
-                hub.write_settled_view(&session, &key);
-            }
+            let key =
+                hub.settled_view(&session).map(|v| v.key).unwrap_or_else(SettledKey::default_local);
+            hub.write_settled_view(&session, &key);
         };
         match tokio::runtime::Handle::try_current() {
             Ok(rt) => {

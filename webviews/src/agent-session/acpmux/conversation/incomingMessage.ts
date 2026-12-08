@@ -727,6 +727,11 @@ function promptOf(
     return summary ? { kind: "notice", text: summary } : { kind: "hidden" };
   }
   if (!rest) return { kind: "hidden" };
+  // acpmux's own agent-attribution wrapper replayed from an adopted harness DB (`From another agent
+  // (<name>[, <harness>]), not the person:`): unwrap any nested `[cmux agent message]` envelope or
+  // notice so adopted Antigravity/OpenCode turns render as the sending agent's card, never the person's.
+  const attributed = attributedFirst(rest);
+  if (attributed) return { kind: "message", message: { ...attributed, raw: text } };
   // Claude Code's SendMessage from another session: `[from <name>] …` (sentFirst).
   const sent = sentFirst(rest);
   if (sent) return { kind: "message", message: { ...sent, raw: text } };
@@ -862,6 +867,46 @@ const COLON_PREFIX = /^([\w.@/-]+):\s+(\S[\s\S]*)$/;
 function colonFirst(text: string): { name: string; text: string } | undefined {
   const prefixed = COLON_PREFIX.exec(text);
   return prefixed ? { name: prefixed[1]!, text: prefixed[2]!.trim() } : undefined;
+}
+
+/// acpmux's agent-attribution lead written before another agent's message (hub/prompt_attribution.rs,
+/// hub/bridge.rs): `From another agent (NAME[, HARNESS]), not the person[…]:` followed by the body.
+const ATTRIBUTED_AGENT =
+  /^From another agent \(([^,)\n]{1,110})(?:,\s*([^)\n]{1,40}))?\),\s*not the (?:person|user)[^:\n]*:\s*([\s\S]+)$/;
+const RENDERED_MSG_ID = /^Message id: (\S+)$/;
+
+function attributedFirst(text: string): Omit<IncomingMessage, "raw"> | undefined {
+  const matched = ATTRIBUTED_AGENT.exec(text);
+  if (!matched) return undefined;
+  const name = matched[1]!.trim();
+  const harness = matched[2]?.trim();
+  const body = matched[3]!.trim();
+  if (!name || !body) return undefined;
+  const lines = body.split("\n");
+  const msgId = RENDERED_HEADER.test(lines[0] ?? "") ? RENDERED_MSG_ID.exec(lines[1] ?? "")?.[1] : undefined;
+  const unwrapped = msgId ? renderedBody(body, msgId) : undefined;
+  if (unwrapped !== undefined) {
+    return {
+      name,
+      ...(harness ? { harness } : {}),
+      ...(msgId ? { msgId } : {}),
+      text: unwrapped,
+    };
+  }
+  const automated = automatedNotice(body);
+  if (automated) {
+    return {
+      name: automated.notice.sender || name,
+      ...(harness ? { harness } : {}),
+      notice: automated.notice,
+      text: automated.body,
+    };
+  }
+  const signed = agentSigned(body, [name]);
+  return {
+    ...(signed ?? { name, text: body }),
+    ...(harness ? { harness } : {}),
+  };
 }
 
 /// Claude Code's SendMessage delivers another session's words as a user prompt `[from <name>] <text>`

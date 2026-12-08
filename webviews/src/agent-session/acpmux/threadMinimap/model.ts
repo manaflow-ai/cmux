@@ -1004,7 +1004,10 @@ export function currentTurn(
 /// `lit` is past `end`.
 export type TurnBand = { first: number; last: number; lit: number; end: number };
 export function visibleTurns(
-  turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at"> & { readonly boundIndices?: readonly number[] },
+  turns: Pick<ReadonlyArray<MinimapTurn>, "length" | "at"> & {
+    readonly boundIndices?: readonly number[];
+    readonly ownerIndex?: number;
+  },
   tops: RowTops,
   totalHeight: number,
   scrollTop: number,
@@ -1017,7 +1020,13 @@ export function visibleTurns(
   // so unloaded ticks before, between, or after mounted rows never distort the lit band.
   const bound = turns.boundIndices;
   if (bound !== undefined) {
-    if (bound.length === 0) return { first: 0, last: 0, lit: 0, end: -1 };
+    if (bound.length === 0) {
+      const owner = turns.ownerIndex;
+      if (owner !== undefined && owner >= 0 && owner < turns.length) {
+        return { first: owner, last: owner, lit: owner, end: owner };
+      }
+      return { first: 0, last: 0, lit: 0, end: -1 };
+    }
     const anchor = scrollTop + LANDING_OFFSET;
     let lo = 0;
     let hi = bound.length;

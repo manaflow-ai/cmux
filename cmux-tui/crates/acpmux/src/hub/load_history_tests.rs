@@ -162,6 +162,23 @@ fn a_turn_reads_as_a_live_one_and_a_tool_call_left_running_is_settled_as_failed(
     );
     assert!(out[6].names_turn && out[7].names_turn);
     assert_eq!(out[7].msg["status"], "completed");
+    assert_eq!(out[7].msg["untimed"], json!(true));
+    assert!(out[7].msg.get("durationMs").is_none());
+}
+
+#[test]
+fn timed_loaded_turn_emits_real_timestamps_and_duration_without_untimed() {
+    let mut got = turns(vec![person("check status"), agent("all good")], SID, 200);
+    got[0].started_at = Some(1_796_548_240_000);
+    got[0].ended_at = Some(1_796_548_434_000);
+    got[0].update_times = vec![Some(1_796_548_434_000)];
+    let out = records(&got[0], SID, "turn-0", "prompt-0");
+    assert_eq!(out[0].at, Some(1_796_548_240_000));
+    assert_eq!(out[1].at, Some(1_796_548_240_000));
+    let result = out.iter().find(|r| r.kind == "turn_result").unwrap();
+    assert_eq!(result.at, Some(1_796_548_434_000));
+    assert_eq!(result.msg["durationMs"], json!(194_000));
+    assert!(result.msg.get("untimed").is_none());
 }
 
 fn hub() -> Arc<Hub> {

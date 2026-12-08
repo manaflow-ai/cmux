@@ -338,14 +338,32 @@ export const PreviewCard = React.forwardRef<
     const now = [metadata?.failure, metadata?.failed, prompt, from, JSON.stringify(reply), row];
     const opening = placedFor.current.length === 0;
     const sameRow = !opening && Object.is(placedFor.current[5], row);
-    if (!opening && now.every((value, index) => Object.is(value, placedFor.current[index]))) {
+    const sameContent = !opening && now.every((value, index) => Object.is(value, placedFor.current[index]));
+    if (!sameContent) {
+      // Another turn centers again on its row; an async reply arriving for the SAME row grows downward
+      // from its current top (`lastTop`) instead of jumping the title upward under the pointer.
+      placedFor.current = now;
+      openTop.current = sameRow ? (openTop.current ?? lastTop.current) : undefined;
+    }
+    // When the rail origin is already cached (or there is no portal layer) and height is known,
+    // writing `transform` synchronously in the commit reads zero layout and keeps the card locked
+    // to its tick on the exact same frame during rapid rail scrolls and row switches. Any content
+    // height change still re-centers before paint via the ResizeObserver below.
+    const cachedOrigin = !layer
+      ? { x: 0, y: 0 }
+      : originAt.current && originAt.current.layer === layer && originAt.current.side === side
+        ? originAt.current
+        : null;
+    if (!opening && cachedOrigin && placedHeight.current >= 0) {
+      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
+      placeLater.current = { token: 0, frame: 0, beforePaint: false };
+      move(node, cachedOrigin, placedHeight.current);
+      return;
+    }
+    if (sameContent) {
       placeSoon(false);
       return;
     }
-    // Another turn centers again on its row; an async reply arriving for the SAME row grows downward
-    // from its current top (`lastTop`) instead of jumping the title upward under the pointer.
-    placedFor.current = now;
-    openTop.current = sameRow ? (openTop.current ?? lastTop.current) : undefined;
     if (!opening) {
       placeSoon(true);
       return;

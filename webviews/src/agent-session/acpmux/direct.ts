@@ -11316,6 +11316,7 @@ export class AcpmuxDirectClient {
             ...(turnId ? { turnId } : {}),
             ...(typeof msg.promptId === "string" && msg.promptId ? { promptId: msg.promptId } : {}),
             ...this.turnTotals(event.at, endedTurnStartedAt),
+            ...(msg.untimed === true ? { untimed: true as const, durationMs: undefined } : {}),
             ...(event.kind === "turn_result" && resultTokens ? { tokens: resultTokens } : {}),
             status,
             ...(continued ? { continued } : {}),
@@ -18258,9 +18259,16 @@ export class AcpmuxDirectClient {
             if (item?.steer === true && item?.others === true) continue;
             const promptId = typeof item?.promptId === "string" && item.promptId ? item.promptId : undefined;
             const rawText = String(item?.text ?? "");
-            // Defensively drop hidden bookkeeping prompts (auto_resume retries, bg-done notices)
+            // Defensively drop hidden bookkeeping prompts (auto_resume retries, bg-done notices,
+            // and harness-injected turn work like `<task-notification>` / `<agent-message>` peers)
             // even when talking to an older daemon that didn't filter them server-side.
-            if (promptId && (/~resume-\d+$/.test(promptId) || promptId.startsWith("bg-done-"))) continue;
+            if (
+              promptId &&
+              (/~resume-\d+$/.test(promptId) ||
+                promptId.startsWith("bg-done-") ||
+                /-harness-(?:\d+|[0-9a-f-]+)$/i.test(promptId))
+            )
+              continue;
             if (rawText.trimStart().startsWith("Your previous turn was cut off by ") && rawText.includes("Check what already"))
               continue;
             const rawNative = item?.native;

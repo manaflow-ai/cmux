@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { PromptHeads } from "../promptHeads";
 import { keptBand, type MinimapTurn, railFade, railScrollTop, type RowTops, rowTopsOf, visibleTurns } from "./model";
+import { bindBackbone, turnRows } from "./railRows";
 
 // A chat of 4 turns. A turn is a prompt (a box 40 high) and, a gap of 32 under it, a reply 1,000
 // high; the next prompt starts a gap of 28 under that, 1,100 under the prompt before it. A row
@@ -144,4 +146,30 @@ test("the rail's own list keeps a lit tick past the band in its view, clear of i
   const held = (last: number) => railScrollTop({ first: 60, last }, 200, 400, rest, 10);
   expect(held(60)).toBe(rest);
   expect(held(61)).toBeGreaterThan(rest);
+});
+
+test("straddled tail turn with no mounted prompt row highlights the owning bottom backbone tick", () => {
+  // Reproduces a long Claude adopted session where native history holds prompts [0..2] (negative
+  // seqs) and the loaded bottom page (seq 760..905) contains only harness steers and the final
+  // assistant answer (boundIndices = []). The rail must light the last tick (2), not tick 0.
+  const backbone = PromptHeads.of([
+    { seq: -300, at: 1000, text: "First native prompt" },
+    { seq: -200, at: 2000, text: "Second native prompt" },
+    { seq: -100, at: 3000, text: "Last native prompt opening adopted-0" },
+  ]);
+  const overlay = bindBackbone(backbone, [], [], "s1", { hasRows: true, firstRowSeq: 760, laterCount: 0 });
+  const rows = turnRows([], 0, "s1", PromptHeads.EMPTY, PromptHeads.EMPTY, overlay.turns);
+  const at = visibleTurns(rows, rowTopsOf(geometry()), TOTAL, 3000, VIEW);
+  expect(at).toEqual({ first: 2, last: 2, lit: 2, end: 2 });
+
+  // When scrolled into an earlier straddled turn whose firstRowSeq is between backbone[0] and [1],
+  // lights tick 0 (the prompt that owns that turn).
+  const midOverlay = bindBackbone(backbone, [], [], "s1", { hasRows: true, firstRowSeq: -150, laterCount: 1 });
+  const midRows = turnRows([], 0, "s1", PromptHeads.EMPTY, PromptHeads.EMPTY, midOverlay.turns);
+  expect(visibleTurns(midRows, rowTopsOf(geometry()), TOTAL, 500, VIEW)).toEqual({ first: 1, last: 1, lit: 1, end: 1 });
+
+  // Without any loaded rows yet, no tick is lit (matches legacy empty-load behavior).
+  const emptyOverlay = bindBackbone(backbone, [], [], "s1");
+  const emptyRows = turnRows([], 0, "s1", PromptHeads.EMPTY, PromptHeads.EMPTY, emptyOverlay.turns);
+  expect(lit(visibleTurns(emptyRows, rowTopsOf(geometry()), TOTAL, 0, VIEW))).toEqual([]);
 });

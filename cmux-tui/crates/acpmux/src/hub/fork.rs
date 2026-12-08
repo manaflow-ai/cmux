@@ -1107,11 +1107,7 @@ impl Hub {
             // The chat's marks on the history the fork shows by reference, under their own seqs;
             // a copy fills them below with the fork's seqs of the marked prompts it copies.
             bookmarks: if referenced {
-                parent_meta
-                    .bookmarks
-                    .range(..=i64::try_from(fork_seq).unwrap_or(i64::MAX))
-                    .copied()
-                    .collect()
+                bookmarks::bookmarks_through(&parent_meta.bookmarks, fork_seq)
             } else {
                 Default::default()
             },

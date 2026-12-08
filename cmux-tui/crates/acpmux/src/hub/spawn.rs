@@ -147,9 +147,7 @@ impl Hub {
                 .cmux_context
                 .as_deref()
                 .is_some_and(|parts| parts.iter().any(|p| p.source == crate::agent_card::SOURCE));
-            (has && !m.remote_origin).then(|| {
-                (m.harness.clone(), m.cwd.clone(), false)
-            })
+            (has && !m.remote_origin).then(|| (m.harness.clone(), m.cwd.clone(), false))
         }) else {
             return;
         };
