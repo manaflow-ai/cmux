@@ -12,6 +12,31 @@ struct StripLandingTests {
         #expect(StripLivePages.indices(count: 0, active: 0).isEmpty)
     }
 
+    /// Right after a page opens no page beside it is mounted; the next tab comes first, then the
+    /// previous one. A page the strip moves toward, or a tapped chip's, mounts whatever `sides` says.
+    @Test func sidePagesWaitForTheOpenToSettle() {
+        #expect(StripLivePages.indices(count: 6, active: 2, sides: 0) == [2])
+        #expect(StripLivePages.indices(count: 6, active: 2, sides: 1) == [2, 3])
+        #expect(StripLivePages.indices(count: 6, active: 2, sides: 2) == [1, 2, 3])
+        #expect(StripLivePages.indices(count: 6, active: 2, position: 2.2, sides: 0) == [2, 3])
+        #expect(StripLivePages.indices(count: 6, active: 2, position: 1.7, sides: 0) == [1, 2])
+        #expect(StripLivePages.indices(count: 6, active: 2, target: 5, sides: 0) == [2, 5])
+    }
+
+    /// The wake raises the sides 0, 1, 2 after the delay and the spacing; a cancel stops it where it is.
+    @MainActor @Test func theWakeMountsOneSideAtATime() async {
+        var steps: [Int] = []
+        var slept: [Duration] = []
+        await StripNeighbourWake.run({ steps.append($0) }, sleep: { slept.append($0) })
+        #expect(steps == [0, 1, 2])
+        #expect(slept == [StripNeighbourWake.delay, StripNeighbourWake.spacing])
+        #expect(StripNeighbourWake.delay >= .milliseconds(400), "past the push and the open's first settle")
+
+        var cancelled: [Int] = []
+        await StripNeighbourWake.run({ cancelled.append($0) }, sleep: { _ in throw CancellationError() })
+        #expect(cancelled == [0])
+    }
+
     /// While the strip moves both pages it is between are live, and a tapped chip's page too.
     @Test func livePagesFollowTheStripAndATappedTarget() {
         #expect(StripLivePages.indices(count: 6, active: 1, position: 2.4) == [0, 1, 2, 3])

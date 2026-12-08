@@ -1,7 +1,7 @@
 // A hover card never covers the row text it describes (ui/Tooltip.tsx Tooltip and AnchoredCard, the
 // shared layer under SubagentChipPreview, chips/FactsHoverCard.tsx WithFacts and every plain
 // tooltip). Leo, 2026-11-22, on a restored chat whose subagent hover card sat on the row's words:
-// "and more bullshit somehow happened here". It opens above or below the row's line, flips to the
+// "and more nonsense somehow happened here". It opens above or below the row's line, flips to the
 // other side when there is no room, and is never placed beside its chip on the row itself.
 //
 // test/browser/hover-card-cover.harness.tsx: a scrolled transcript of one-line rows, a chip in the

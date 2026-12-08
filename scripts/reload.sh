@@ -54,6 +54,12 @@ AUTH_PROFILE=""
 AUTH_EXPECTED_ACCOUNT=""
 CLI_PATH=""
 NO_GLOBAL_CLI_LINKS="${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-0}"
+# A fleet CI step (the worker sets CI_SHARED_CACHE_DIR) shares /tmp with other GUI accounts on the Mac: the global CLI
+# links and last-* pointers there are one account's, so the next account's step died on "Permission denied" (scale
+# fixture). Such a step publishes none unless CMUX_RELOAD_NO_GLOBAL_CLI_LINKS=0 says so.
+if [[ -z "${CMUX_RELOAD_NO_GLOBAL_CLI_LINKS:-}" && -n "${CI_SHARED_CACHE_DIR:-}" ]]; then
+  NO_GLOBAL_CLI_LINKS=1
+fi
 # Matches CmuxStateDirectory (non-TCC ~/.local/state/cmux) where the app/CLI now
 # read the last-socket-path markers (https://github.com/manaflow-ai/cmux/issues/5146).
 # Resolve the real account home via getpwuid (the same syscall
@@ -1529,7 +1535,7 @@ else
 fi
 
 # Release reloads build the helper binaries universal: Release is universal
-# (ONLY_ACTIVE_ARCH = NO), and Bundle acpmux and Bundle optchat-chief need every
+# (ONLY_ACTIVE_ARCH = NO), and Bundle optchat-chief needs every
 # app architecture in their binaries, while both build scripts default to the
 # host. A fleet --release build failed on "acpmux has architectures arm64, but
 # the app needs arm64 x86_64" (job f03724be4852). An explicit choice wins.
@@ -1546,16 +1552,17 @@ if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="${CMUX_NEXT_OPTCHAT_CHIEF_ARCHS:-$RELOAD_HELPER_ARCHS}"
 fi
 
-# cmux-next's agent pane starts the acpmux daemon from Resources/bin. A miss
-# builds it on a build host (CI, fleet, nx-remote: build-acpmux.sh
-# --check-build-allowed decides); anywhere else it fetches the acpmux published
-# for this checkout's cmux-tui tree, and never runs Cargo (resolve-acpmux.sh).
+# cmux-next's agent pane starts the acpmux daemon from Resources/bin/acpmux, which the Bundle acpmux
+# phase (bundle-acpmux.sh) makes a relative link to bin/cmux, the one multi-call cmux-tui binary
+# (#21515, 2026-10-18; the fleet's verify-cmux-bundle.py refuses anything else). No separately built
+# acpmux goes into the app, so a reload resolves none: before, a build host (CI, a fleet build,
+# nx-remote) ran a whole acpmux Cargo build here (resolve-acpmux.sh) whose binary the bundle then
+# dropped, a Rust compile longer than the app's Swift compile.
+# Leo (2026-12-08) asked why the debug build still compiles Rust and to split the Swift from the Rust
+# now. A caller's CMUX_NEXT_ACPMUX_BIN still names the provenance
+# (its .ref) that bundle-acpmux.sh writes to acpmux.version.
 if [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" ]]; then
-  echo "==> cmux-next: bundling acpmux from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN"
-elif [[ -x "$PWD/scripts/cmux-next/resolve-acpmux.sh" ]]; then
-  CMUX_NEXT_ACPMUX_BIN="$("$PWD/scripts/cmux-next/resolve-acpmux.sh" --repo "$PWD")" || exit 1
-  export CMUX_NEXT_ACPMUX_BIN
-  echo "==> cmux-next: bundling acpmux from $CMUX_NEXT_ACPMUX_BIN"
+  echo "==> cmux-next: acpmux provenance from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN (bin/acpmux is the link to bin/cmux)"
 fi
 
 # The Home Chief's brain host (Native/OptChat/optchat-chief, see
@@ -1972,6 +1979,19 @@ fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi
+# Extra build settings for this one build, space-separated SETTING=VALUE words (no spaces inside a value):
+# scripts/measure/dev-loop/debug_link.sh A/Bs Debug link and compile settings through it on one Mac.
+if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
+  read -ra _reload_extra_settings < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_SETTINGS")
+  for _setting in "${_reload_extra_settings[@]}"; do
+    if [[ "$_setting" != *=* ]]; then
+      echo "error: CMUX_RELOAD_XCODEBUILD_SETTINGS: '$_setting' is not SETTING=VALUE" >&2
+      exit 1
+    fi
+    XCODEBUILD_ARGS+=("$_setting")
+  done
+  echo "==> extra build settings: $CMUX_RELOAD_XCODEBUILD_SETTINGS"
+fi
 XCODEBUILD_ARGS+=(build)
 
 if [[ -n "$BUILD_PRODUCTS_DEBUG_DIR" ]]; then
@@ -2297,6 +2317,8 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $APP_NAME" "$INFO_PLIST"
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$INFO_PLIST" 2>/dev/null \
       || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $BUNDLE_ID" "$INFO_PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${BUNDLE_ID}/Chromium" "$INFO_PLIST" 2>/dev/null \
+      || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${BUNDLE_ID}/Chromium" "$INFO_PLIST"
     # The commit the build was made from, as the nightly stamps it, plus whether tracked files had
     # local changes then. try-pr sorts a PR against it (scripts/cmux-next/try-pr.sh), and crash
     # reports name it (CrashReportIdentity).
@@ -2312,8 +2334,10 @@ if [[ -n "$TAG" && "$APP_NAME" != "$SEARCH_APP_NAME" ]]; then
       CMUX_SOCKET_PATH_VALUE="/tmp/cmux-debug-${TAG_SLUG}.sock"
       CMUX_DEBUG_LOG="/tmp/cmux-debug-${TAG_SLUG}.log"
       CMUX_AUTH_CALLBACK_SCHEME_VALUE="cmux-dev-${TAG_SLUG}"
-      if [[ "$BUILD_ONLY" -ne 1 ]]; then
-        echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path || true
+      if [[ "$BUILD_ONLY" -ne 1 && "$NO_GLOBAL_CLI_LINKS" != "1" ]]; then
+        # Best effort and quiet: another account's file here (fleet Macs run jobs as separate GUI users sharing /tmp)
+        # is "Permission denied", which is not this build's failure.
+        { echo "$CMUX_DEBUG_LOG" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
       fi
       /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "$INFO_PLIST" 2>/dev/null || true
       set_plist_url_scheme "$INFO_PLIST" "$CMUX_AUTH_CALLBACK_SCHEME_VALUE"
@@ -2734,8 +2758,8 @@ if [[ "$LAUNCH" -eq 1 ]]; then
       exit 1
     fi
   else
-    echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path || true
-    echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path || true
+    { echo "/tmp/cmux-debug.sock" > /tmp/cmux-last-socket-path; } 2>/dev/null || true
+    { echo "/tmp/cmux-debug.log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
     if [[ -n "${CMUX_SOCKET_PATH_VALUE:-}" ]]; then
       # Ensure explicit socket paths win even if the caller has CMUX_* overrides.
       LAUNCH_CMD=("${OPEN_CLEAN_ENV[@]}" "${TAG_LAUNCH_ENV[@]}" CMUX_SOCKET_PATH="$CMUX_SOCKET_PATH_VALUE" CMUXD_UNIX_PATH="$CMUXD_SOCKET" open -g "$APP_PATH")

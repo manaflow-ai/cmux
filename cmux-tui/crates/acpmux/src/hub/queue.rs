@@ -133,13 +133,20 @@ impl QueuedPrompt {
         self.held || self.awaiting_owner
     }
 
-    /// Another agent's message, or acpmux's inbox notice of such messages (`inbox.rs`): no
-    /// prompt of the person's, so a failed turn's hold lets it go by itself (`digest.rs`
-    /// `retry_held_agent_messages`) and never waits for the person's Resume. A notice held
-    /// as the person's prompt sat under "Paused after an error" until Resume (Leo, 2026-11-05:
-    /// "Why is the thing still queued? ... don't show these kinds of things").
+    /// Another agent's message, acpmux's inbox notice of such messages (`inbox.rs`), or a surge
+    /// digest of them (`surge_triage.rs`): no prompt of the person's, so a failed turn's hold lets
+    /// it go by itself (`digest.rs` `retry_held_agent_messages`) and never waits for the person's
+    /// Resume. A notice held as the person's prompt sat under "Paused after an error" until Resume
+    /// (Leo, 2026-11-05: "Why is the thing still queued? ... don't show these kinds of things").
+    /// A surge digest has no agent sender, so it was held as the person's prompt: a coordinator
+    /// whose turns hit "429 no non-exhausted claude accounts" spent its three retries and then
+    /// sat on "queue paused" for 19 hours with the digest undelivered (2026-11-30
+    /// 03:24Z; Leo: the coordinators were "stuck ... doing nothing").
     pub(super) fn goes_in_by_itself(&self) -> bool {
-        self.run.agent.is_some() || super::inbox::is_notice(self.run.provenance.as_ref())
+        let provenance = self.run.provenance.as_ref();
+        self.run.agent.is_some()
+            || super::inbox::is_notice(provenance)
+            || super::surge_triage::is_digest(provenance)
     }
 
     /// Whether a failed turn's hold of it waits for the person's Resume (`queue_paused`). Another
@@ -251,9 +258,8 @@ pub(super) enum Wait<'a> {
 /// another daemon (`transfer_out.rs`). One whose move committed keeps its move's mark for good
 /// (`MOVED_AWAY` after a restart), and answers where it went: no move of it is under way.
 pub(super) fn moving_error(session: &Session) -> RpcError {
-    // Auto mode froze it (`auto_hold.rs`): no move is under way.
     if session.moving().as_deref() == Some(super::AUTO_AWAY) {
-        return super::auto_hold::away_error(session);
+        return RpcError::new(-32000, "auto_session: this chat is held on another machine");
     }
     match session.read_meta(|m| m.moved_to.clone()) {
         Some(to) => super::transfer_out::moved_error(&to),
@@ -374,11 +380,7 @@ impl Hub {
                 if let Some(refused) = self.takes_no_prompt(session, &p) {
                     return Err(Err(refused));
                 }
-                // A Cloud turn is prepared and captured before the prompt arrives. Reuse its
-                // immutable id so the platform fence covers exactly the turn that runs.
-                let turn_id = session
-                    .prepared_turn_id(p.prompt_id)
-                    .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+                let turn_id = uuid::Uuid::now_v7().to_string();
                 // Another agent's message never overtakes the ones a failed turn held: they run
                 // again and it waits behind them, to go in with them (`digest.rs`).
                 // While a person's Stop holds them (`cancel.rs`), it waits with them, held.
@@ -651,7 +653,6 @@ impl Hub {
                                 message_id: message_opts.message_id,
                                 message_sender: message_opts.message_sender,
                             };
-                            session.accept_prepared(p.prompt_id, &turn_id);
                             return Ok((
                                 turn_id,
                                 false,
@@ -669,7 +670,6 @@ impl Hub {
                             session.queued.fetch_add(1, Ordering::SeqCst);
                             let (waits, position) =
                                 self.enqueue_or_refuse(session, &p, &turn_id, limits)?;
-                            session.accept_prepared(p.prompt_id, &turn_id);
                             accept(
                                 json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position, "waitsForSlot": true}),
                             );
@@ -1857,6 +1857,12 @@ pub(crate) struct QueueCarry {
     pub(crate) held: Vec<String>,
     pub(crate) retrying: Vec<String>,
     pub(crate) order: Value,
+    /// The pair records a load past the point still reads: held messages still owed and each
+    /// peer's last pause or resume (`agent_pairs.rs` `carried_records`). A chat another agent
+    /// paused a pair with holds them for weeks; they are carried, not a reason to read its log
+    /// whole at every start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pairs: Vec<crate::store::EventRecord>,
 }
 
 /// The `queue_removed` record of `removed`, with the fields of `why`.

@@ -42,6 +42,8 @@ pub struct TerminalSpawnOptions {
     /// `split-around-v1`: the split (handle) the new split wraps whole,
     /// instead of the target pane alone. Only `split` reads it.
     pub around: Option<crate::SplitId>,
+    /// `split-sizing-policy-v1`: atomic split sizing policy (`even` | `halve`).
+    pub sizing: Option<crate::SplitSizingPolicy>,
 }
 
 impl TerminalSpawnOptions {

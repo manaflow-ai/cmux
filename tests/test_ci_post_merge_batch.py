@@ -823,7 +823,7 @@ class WiringTest(unittest.TestCase):
         callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
         jobs = callee["jobs"]
         self.assertIn("inputs.only == 'ios-macos'", jobs["ios-macos"]["if"])
-        for other in ("ios-runner", "ios", "kit-sim-fleet"):
+        for other in ("ios", "kit-sim-fleet"):
             self.assertNotIn("'ios-macos'", jobs[other]["if"], other)
 
     def test_each_callee_takes_sha_and_only_and_gates_its_jobs(self) -> None:
@@ -837,7 +837,21 @@ class WiringTest(unittest.TestCase):
                 callee_id = job_id if job_id in callee["jobs"] else f"{job_id}-fleet"
                 gate = str(callee["jobs"][callee_id].get("if", ""))
                 self.assertIn(f"inputs.only == '{job_id}'", gate, f"{key}/{job_id}")
+            for job_id, job in callee["jobs"].items():
+                display = job.get("name", job_id)
+                if "${{" in display or f"inputs.only == '{job_id}'" not in str(job.get("if", "")):
+                    continue
+                # A static job with its own selector must have a manifest route from its display name.
+                self.assertEqual(suite.job_id(display), job_id, f"{key}/{display}")
             self.assertIn("inputs.sha", (WORKFLOW.parent / suite.workflow).read_text(), key)
+
+    def test_tui_spec_probes_target_each_selectable_job(self) -> None:
+        suite = self.suites["cmux-tui-spec"]
+        callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+        for job_id, job in callee["jobs"].items():
+            if f"inputs.only == '{job_id}'" in job.get("if", ""):
+                with self.subTest(job=job_id):
+                    self.assertEqual(suite.probe_only(job.get("name", job_id)), job_id)
 
     def test_root_probe_runs_the_red_workspace_alone(self) -> None:
         """A probe of `rust-workspaces / cmux-tui/crates/cmux-app-ffi` runs only=workspace=ROOT, and rust-workspaces.yml
@@ -950,7 +964,7 @@ class GuardTest(unittest.TestCase):
         # Goal base-batch-reverts-culprit: "reverts it with no person". The label is next_autoland's hand-off.
         calls = []
         line = pmb.hand_off("o/r", 12, "", api=lambda path, **kw: calls.append((path, kw)))
-        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land"]}})])
+        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land", "nightly-blocker"]}})])
         self.assertIn("ready-to-land", line)
         calls.clear()
         self.assertIn("Held for lucasr1b", pmb.hand_off("o/r", 12, "lucasr1b", api=lambda path, **kw: calls.append(path)))
@@ -1192,6 +1206,55 @@ class DispatchProbeRetryTests(unittest.TestCase):
         with self.assertRaises(RuntimeError), unittest.mock.patch("sys.stderr"):
             pmb.dispatch_probe("o/r", "feat-cmux-next", self.probe, api=api, sleep=lambda s: None)
         self.assertEqual(calls.count("POST"), 3)
+
+
+class DispatchBudgetTests(unittest.TestCase):
+    def test_dispatch_with_job_quota_spent(self) -> None:
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        dispatches = (
+            ("judge-early", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py judge", "probe"),
+            ("judge", "post_merge_batch.py tick", "batch"),
+            ("revert", "post_merge_batch.py revert", "probe"),
+        )
+        for job, command, mode in dispatches:
+            with self.subTest(job=job, mode=mode):
+                steps = jobs[job]["steps"]
+                dispatch = next(step for step in steps if command in step.get("run", ""))
+                mint = next((step for step in steps if step.get("id") == "dispatch-token"), {})
+                tokens = {
+                    "${{ github.token }}": "job",
+                    "${{ steps.app-token.outputs.token || github.token }}": "revert",
+                    "${{ steps.dispatch-token.outputs.token || github.token }}": "app" if mint else "job",
+                }
+                env = {name: tokens[expr] for name, expr in dispatch["env"].items()
+                       if name in {"DISPATCH_TOKEN", "GH_TOKEN"}}
+                sent: list[str] = []
+
+                def run_api(argv, *, env, **_):
+                    self.assertEqual(argv[2:5], ["-X", "POST", f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches"])
+                    token = env["GH_TOKEN"]
+                    sent.append(token)
+                    if token == "job":
+                        return subprocess.CompletedProcess(argv, 1, "", "API rate limit exceeded for installation")
+                    return subprocess.CompletedProcess(argv, 0, "", "")
+
+                def api(*args, **kwargs):
+                    return pmb.gh_api(*args, **kwargs, run=run_api, clock=lambda: 1000.0, reset_at=lambda: 1400.0)
+
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.dict(pmb.API_WAIT_BUDGET, seconds=900), \
+                        mock.patch.dict(pmb.JUDGE_DEFER, seconds=180):
+                    if mode == "probe":
+                        pmb.dispatch_probe("o/r", "feat-cmux-next", DispatchProbeRetryTests.probe, api=api)
+                    else:
+                        api(f"repos/o/r/actions/workflows/{pmb.WORKFLOW}/dispatches", method="POST")
+                self.assertEqual(sent, ["app"])
+                self.assertEqual(mint["with"]["repositories"], "${{ github.event.repository.name }}")
+                self.assertEqual({key: value for key, value in mint["with"].items() if key.startswith("permission-")},
+                                 {"permission-actions": "write"})
+                self.assertIn("github.ref_name == 'feat-cmux-next'", mint["if"])
+                self.assertTrue(mint["continue-on-error"])
 
 
 class EarlyJudgeTest(unittest.TestCase):
@@ -2090,6 +2153,61 @@ class ListRunsLookbackTest(unittest.TestCase):
         calls: list = []
         self.assertEqual(len(pmb.list_runs("o/r", "feat", api=self.runs_api("p" * 250, calls))), 100)
         self.assertEqual(len(calls), 1)
+
+
+class RunJobsPagingTest(unittest.TestCase):
+    """A run's jobs are read JOBS_PAGE a page; a page GitHub keeps answering with a 5xx is read in halves (2026-12-03:
+    every tick failed on batch run 47012618671's 135 jobs at per_page=100, so no batch started for a day)."""
+
+    def jobs_api(self, count: int, calls: list, fails_from: int | None = None, error: str = "gh: Server Error (HTTP 502)",
+                 from_page: int = 1):
+        jobs = [{"id": i, "name": f"job {i}"} for i in range(count)]
+
+        def api(path, **_kw):
+            calls.append(path)
+            size = int(path.split("per_page=")[1].split("&")[0])
+            page = int(path.rpartition("&page=")[2])
+            if fails_from is not None and size >= fails_from and page >= from_page:
+                raise RuntimeError(f"gh api GET {path}: {error}")
+            return {"jobs": jobs[(page - 1) * size: page * size]}
+        return api
+
+    def test_reads_every_job_a_page_at_a_time(self) -> None:
+        calls: list = []
+        got = pmb.run_jobs("o/r", 7, api=self.jobs_api(135, calls))
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(f"per_page={pmb.JOBS_PAGE}&" in c for c in calls))
+
+    def test_a_page_that_keeps_failing_is_read_in_halves(self) -> None:
+        calls: list = []
+        got = pmb.run_jobs("o/r", 47012618671, api=self.jobs_api(135, calls, fails_from=pmb.JOBS_PAGE))
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertIn(f"per_page={pmb.JOBS_PAGE // 2}&", calls[-1])
+
+    def test_a_later_page_that_fails_starts_over_without_repeating_a_job(self) -> None:
+        calls: list = []
+        got = pmb.run_jobs("o/r", 7, api=self.jobs_api(135, calls, fails_from=pmb.JOBS_PAGE, from_page=2))
+        self.assertEqual([j["id"] for j in got], list(range(135)))
+        self.assertIn(f"per_page={pmb.JOBS_PAGE}&page=2", calls[1])
+        self.assertIn(f"per_page={pmb.JOBS_PAGE // 2}&page=1", calls[2])
+
+    def test_a_refusal_that_is_not_transient_is_raised(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+            pmb.run_jobs("o/r", 7, api=self.jobs_api(135, [], fails_from=1, error="gh: Not Found (HTTP 404)"))
+
+    def test_no_page_size_reads_it_gives_the_error(self) -> None:
+        calls: list = []
+        with self.assertRaisesRegex(RuntimeError, "HTTP 502"):
+            pmb.run_jobs("o/r", 7, api=self.jobs_api(135, calls, fails_from=1))
+        self.assertIn(f"per_page={pmb.JOBS_PAGE_MIN}&", calls[-1])
+
+    def test_stops_at_the_cap(self) -> None:
+        calls: list = []
+        self.assertEqual(len(pmb.run_jobs("o/r", 7, api=self.jobs_api(2000, calls))), pmb.JOBS_MAX)
+        # A halved size that does not divide the cap stops at it too (12 a page: 42 pages hold 504).
+        got = pmb.run_jobs("o/r", 7, api=self.jobs_api(2000, [], fails_from=13))
+        self.assertEqual([j["id"] for j in got], list(range(pmb.JOBS_MAX)))
 
 
 class SameRedTest(unittest.TestCase):

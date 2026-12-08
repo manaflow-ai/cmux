@@ -63,7 +63,7 @@ import Testing
     }
 
     /// The group menu had Move to Top and a Move ▸ with Up, Down, Bottom (Lawrence 2026-10-20). #50116 (Leo
-    /// 2026-11-22: "pick a f***ing option") left each reordering verb to the drag: no menu offers it, its catalog
+    /// 2026-11-22: "pick a option") left each reordering verb to the drag: no menu offers it, its catalog
     /// row says why (`dragGesture`), and the group menu's Move ▸ keeps only the moves a drag in the list cannot make.
     @Test func reorderingVerbsLeaveEveryMenuForTheDrag() throws {
         let shown = Set(ActionMenuContext.allCases.flatMap { ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: $0)) })

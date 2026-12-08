@@ -5,9 +5,9 @@
     "snapshot": "freestyle/ubuntu-sm",
     "fingerprint": {
       "kernelRelease": "6.1.102",
-      "dpkgListSha256": "7f7f87283969d8d2c24c5874c25b942e4ce407a74f3cd51466260351bd3d8838",
+      "dpkgListSha256": "f98ea9790ee9bd30799c9f75c3af119266f55b010efe289f5636b34b812b3e6a",
       "dpkgPackageCount": 419,
-      "recordedAt": "2026-11-22T13:06:24Z"
+      "recordedAt": "2026-12-08T18:05:00Z"
     },
     "runtimes": {
       "node": "v26.13.1",
@@ -786,27 +786,27 @@
   "programs": [
     {
       "name": "cmux-tui",
-      "version": "e62535e4879daa62b9ef9aac8b0babd52c2f6a0e",
-      "url": "https://files.cmux.com/cmux-tui/e62535e4879daa62b9ef9aac8b0babd52c2f6a0e/machine/cmux-tui-x86_64-unknown-linux-musl",
-      "sha256": "f0085c8099bf9d0f5d21c7259ebf0e6096b14ce847d5cdb8fb1c83b68a17dfe3",
-      "size": 241875592,
+      "version": "c539a92c3c2e7018b2a85aaf6c85d2490913f573",
+      "url": "https://files.cmux.com/cmux-tui/c539a92c3c2e7018b2a85aaf6c85d2490913f573/machine/cmux-tui-x86_64-unknown-linux-musl",
+      "sha256": "413b1d903900a074f99883dedfc737672d050d4fb1bbef823b511ba63de6187b",
+      "size": 242219208,
       "format": "raw",
       "fileName": "cmux-tui",
       "bin": { "acpmux": "cmux-tui", "cmux": "cmux-tui", "cmux-tui": "cmux-tui" },
       "versionArgs": ["--version"],
-      "source": "https://files.cmux.com/cmux-tui/e62535e4879daa62b9ef9aac8b0babd52c2f6a0e/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/c539a92c3c2e7018b2a85aaf6c85d2490913f573/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "cmux-tui-hook",
-      "version": "e62535e4879daa62b9ef9aac8b0babd52c2f6a0e",
-      "url": "https://files.cmux.com/cmux-tui/e62535e4879daa62b9ef9aac8b0babd52c2f6a0e/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
-      "sha256": "f250211fd9e3a0d655233b2bb07b9e9dafb94b88e921f38499da003dfa7a79c9",
-      "size": 7367592,
+      "version": "c539a92c3c2e7018b2a85aaf6c85d2490913f573",
+      "url": "https://files.cmux.com/cmux-tui/c539a92c3c2e7018b2a85aaf6c85d2490913f573/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
+      "sha256": "0411c9ba90695675b925815fcfee22572a01263f7c714f568c9de7236fc006bf",
+      "size": 7470296,
       "format": "raw",
       "fileName": "cmux-tui-hook",
       "bin": { "cmux-tui-hook": "cmux-tui-hook" },
       "versionArgs": [],
-      "source": "https://files.cmux.com/cmux-tui/e62535e4879daa62b9ef9aac8b0babd52c2f6a0e/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/c539a92c3c2e7018b2a85aaf6c85d2490913f573/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "optchat-chief",

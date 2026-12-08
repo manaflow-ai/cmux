@@ -31,8 +31,14 @@ commit="$(sed -n 's/^commit=//p' "$version" | head -n 1)"
 from="$(sed -n 's/^tree_from=//p' "$version" | head -n 1)"
 app_commit="$(git -C "$root" rev-parse --verify "$rev^{commit}")" || fail "cannot resolve the app commit $rev"
 serves="$(sed -n 's/^contract_serves=//p' "$version" | head -n 1)"
+# NIGHTLY_TREE_MATCH (nightly.yml env, repository variable; default on): no exemption, the app ships only its
+# own tree's binaries. The cmux-tui client and its companions (acpmux, the browser and app hosts, the agent
+# screen detector, the launch reader) install from that one tree key, so its key proves them all. NIGHTLY
+# 8e1a9c6 (run 47451759537) passed here on the contract's proof with every binary from 1755554b, without
+# the app's own fix (#74401). NIGHTLY_TREE_MATCH=off accepts the contract's proof again.
 contract_proved() {
   local want
+  [[ "${NIGHTLY_TREE_MATCH:-on}" == off ]] || return 1
   [[ "$serves" =~ ^[0-9a-f]{64}$ && -f "$root/scripts/ci/app_client_contract.py" ]] || return 1
   want="$(python3 -I "$root/scripts/ci/app_client_contract.py" digest --repo "$root" --rev "$app_commit" 2>/dev/null)" || return 1
   [[ "$want" == "$serves" ]]
@@ -50,4 +56,5 @@ if contract_proved; then
   echo "cmux-tui tree: bundled tree $key (client of ${commit:0:12}) is not app ${app_commit:0:12}'s own; it serves every cmux subcommand that app spawns (contract_serves=${serves:0:12}, cmux --contract)"
   exit 0
 fi
+[[ "${NIGHTLY_TREE_MATCH:-on}" == off ]] || fail "the bundled cmux-tui tree $key (client of ${commit:-?}) is not app $app_commit's tree (v2 ${want[0]}); with NIGHTLY_TREE_MATCH on, a Nightly ships only its own commit's cmux-tui and companions"
 fail "the bundled cmux-tui tree $key (client of ${commit:-?}) is not app $app_commit's tree (v2 ${want[0]}) and has no contract_serves= proof for that app's list; a Nightly ships another commit's cmux-tui only when it serves every subcommand the app spawns"

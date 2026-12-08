@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "file_section.rs"]
+mod file_section;
+
 impl Config {
     /// Whether the hub carrier binds its iroh path (`hub_carrier_iroh.rs`): `irohDirect` when it
     /// is set, else on exactly where `directPort` names a port (not 0).
@@ -457,9 +460,20 @@ impl Config {
     /// always win) and sets the automatic Claude fallbacks and preference.
     pub fn join_discovered(&mut self, discovered: BTreeMap<String, HarnessProfile>) {
         let cfg = self;
+        // The built-in cmux models harness (`add_cmux_models`) stands aside for a person's own
+        // cmux models endpoint under any id (Settings' add names it `cmux-models`): one cmux entry.
+        let own_cmux_models = cfg.harnesses.values().any(|profile| {
+            profile
+                .env
+                .get("ANTHROPIC_BASE_URL")
+                .is_some_and(|base| crate::byo_endpoint::is_cmux_models_url(base))
+        });
         // Harnesses found on PATH join the configured ones, so installing an
         // adapter such as pi-acp is enough; configured entries always win.
         for (name, profile) in discovered {
+            if name == super::CMUX_MODELS_PROFILE && own_cmux_models {
+                continue;
+            }
             if !cfg.harnesses.contains_key(&name) {
                 cfg.discovered.insert(name.clone());
                 cfg.harnesses.insert(name, profile);

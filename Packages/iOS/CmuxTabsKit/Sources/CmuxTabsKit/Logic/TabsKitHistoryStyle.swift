@@ -87,9 +87,12 @@ struct PageHistoryControls: Equatable, Sendable {
         forwardEnabled = hasHistory && canGoForward
     }
 
-    init(style: TabsKitHistoryStyle, tab: TabsKitTab?, editing: Bool) {
+    /// `accessoryOwnsHistory`: the paged strip is in the top bar, so a tab whose accessory row
+    /// draws its ‹ › (`TabsKitTabFeatures.accessoryHistory`) gets no Thumb Dock.
+    init(style: TabsKitHistoryStyle, tab: TabsKitTab?, editing: Bool, accessoryOwnsHistory: Bool = false) {
         self.init(style: style, hasHistory: tab?.features.contains(.history) == true,
                   canGoBackInPage: tab?.navigation.canGoBackInPage == true,
                   canGoForward: tab?.navigation.canGoForward == true, editing: editing)
+        if accessoryOwnsHistory, tab?.features.contains(.accessoryHistory) == true { dock = false }
     }
 }

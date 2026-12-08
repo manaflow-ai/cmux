@@ -6,7 +6,7 @@ import Testing
 @testable import CmuxNextAgentPane
 
 /// The page's floating glass drawn by the App under the page (AgentPaneHostGlass.swift,
-/// AgentPaneView+HostGlass.swift; Leo, 2026-11-06: "why the fuck is this not glass? Like the way the
+/// AgentPaneView+HostGlass.swift; Leo, 2026-11-06: "why is this not glass? Like the way the
 /// native menus are"). The report decodes and refuses bad ones, each surface gets the App's own glass
 /// under the page at its box, and the glass goes with the surface and with the page.
 @Suite(.serialized, .closesItsWindows)

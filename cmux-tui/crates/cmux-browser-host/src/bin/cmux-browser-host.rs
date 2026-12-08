@@ -15,6 +15,10 @@
 
 #[cfg(unix)]
 fn main() {
+    // The standalone release sets CMUX_BUILD_SHA; a cmux build sets CMUX_TUI_BUILD_COMMIT.
+    cmux_browser_host::cli::install_build(
+        option_env!("CMUX_BUILD_SHA").or(option_env!("CMUX_TUI_BUILD_COMMIT")),
+    );
     std::process::exit(cmux_browser_host::cli::run(std::env::args().skip(1).collect()));
 }
 

@@ -164,6 +164,19 @@ class HeadCompileTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(out.read_text())["verdict"], "none")
 
+    def test_a_no_verdict_shows_the_checks_own_words(self):
+        # Run 47461419992 (944edb5383c) reported only "No verdict ... (the check did not finish)" after 30 min, while
+        # its fleet app check had finished red: the check's own words now reach the job log and the report.
+        head = self.repo.commit("x (#70000)", {SUPERVISOR: "fn b() {}\n"})
+        out = Path(self.tmp.name) / "v.json"
+        result = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "run", "--repo", str(self.repo.root), "--base", self.base,
+             "--head", head, "--check", "echo 'linux: queue timeout'; exit 75", "--json", str(out)],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("linux: queue timeout", result.stderr)
+        self.assertIn("linux: queue timeout", self.hc.report(json.loads(out.read_text())))
+
     def test_plan_reads_which_checks_a_change_needs(self):
         plan = self.hc.plan
         self.assertEqual(plan(["README.md", "docs/x.md"]), set())

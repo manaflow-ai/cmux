@@ -211,3 +211,140 @@ test("a start that fails after the person moved on leaves no notice in their cha
     client.close?.();
   }
 });
+
+// In that window the chat is on screen with a live composer, but the host does not count it as the
+// pane's yet and acpmux still sets it up. `adoptStarting` is what a send and a draft request wait on.
+test("the chat drawn early says it still starts until the start answers and the tab keeps it", async () => {
+  const { start, release } = gate();
+  const { client, now } = await open({ early: true, start });
+  try {
+    const resumed = client.resume(adopt);
+    await settle(() => now().sessionId === "adopted-1");
+    const starting = client.adoptStarting("adopted-1");
+    expect(starting).toBeInstanceOf(Promise);
+    expect(client.adoptStarting("other")).toBeUndefined();
+    expect(client.adoptStarting(undefined)).toBeUndefined();
+    let over = false;
+    void starting!.then(() => (over = true));
+    await settle(() => false);
+    expect(over).toBe(false);
+    release();
+    await starting;
+    expect(client.adopted).toBe("adopted-1");
+    expect(await resumed).toBe("adopted-1");
+    expect(client.adoptStarting("adopted-1")).toBeUndefined();
+  } finally {
+    client.close?.();
+  }
+});
+
+test("a chat not drawn early never says it still starts", async () => {
+  const { start, release } = gate();
+  const { client } = await open({ early: false, start });
+  try {
+    const resumed = client.resume(adopt);
+    await settle(() => false);
+    expect(client.adoptStarting("adopted-1")).toBeUndefined();
+    release();
+    await resumed;
+    expect(client.adoptStarting("adopted-1")).toBeUndefined();
+  } finally {
+    client.close?.();
+  }
+});
+
+test("a start that fails after the early draw rejects what waits on it", async () => {
+  const { start, fail } = gate();
+  const { client, now } = await open({ early: true, start });
+  try {
+    const resumed = client.resume(adopt);
+    await settle(() => now().sessionId === "adopted-1");
+    const starting = client.adoptStarting("adopted-1");
+    expect(starting).toBeInstanceOf(Promise);
+    fail(Object.assign(new Error("claude did not start"), { data: { reason: "spawn.failed" } }));
+    // No words of the daemon's: the pane's notice says why.
+    const refusal = await starting!.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refusal).toBeInstanceOf(Error);
+    expect((refusal as Error).message).not.toContain("claude did not start");
+    await resumed;
+    expect(client.adoptStarting("adopted-1")).toBeUndefined();
+  } finally {
+    client.close?.();
+  }
+});
+
+test("a person who moved on after the early draw rejects what waits on the start", async () => {
+  const { start, release } = gate();
+  const { client, other, now } = await open({ early: true, start });
+  try {
+    const resumed = client.resume(adopt);
+    await settle(() => now().sessionId === "adopted-1");
+    const starting = client.adoptStarting("adopted-1");
+    await client.select(other());
+    release();
+    await resumed;
+    expect(
+      await starting!.then(
+        () => "started",
+        () => "failed",
+      ),
+    ).toBe("failed");
+  } finally {
+    client.close?.();
+  }
+});
+
+test("a draft read of the chat drawn early goes to acpmux only once the start answered", async () => {
+  const { start, release } = gate();
+  const { client, methods, now } = await open({ early: true, start });
+  try {
+    const resumed = client.resume(adopt);
+    await settle(() => now().sessionId === "adopted-1");
+    const reads = () => methods.filter((method) => method === "_acpmux/draft_get:adopted-1").length;
+    const writes = () => methods.filter((method) => method === "_acpmux/draft_set:adopted-1").length;
+    const before = reads();
+    const read = client.readDraft("adopted-1").catch(() => undefined);
+    const chips = client.readDraftAttachments("adopted-1").catch(() => undefined);
+    const write = client.writeDraft("adopted-1", "typed while it starts").catch(() => undefined);
+    await settle(() => false);
+    expect(reads()).toBe(before);
+    expect(writes()).toBe(0);
+    release();
+    await resumed;
+    await Promise.all([read, chips, write]);
+    expect(reads()).toBe(before + 2);
+    expect(writes()).toBe(1);
+    // In the order they were made.
+    const drafts = methods.filter((method) => method.startsWith("_acpmux/draft_") && method.endsWith(":adopted-1"));
+    expect(drafts.slice(-3)).toEqual([
+      "_acpmux/draft_get:adopted-1",
+      "_acpmux/draft_get:adopted-1",
+      "_acpmux/draft_set:adopted-1",
+    ]);
+  } finally {
+    client.close?.();
+  }
+});
+
+test("a draft read of the chat drawn early still goes to acpmux after a failed start", async () => {
+  const { start, fail } = gate();
+  const { client, methods, now } = await open({ early: true, start });
+  try {
+    const resumed = client.resume(adopt);
+    await settle(() => now().sessionId === "adopted-1");
+    const reads = () => methods.filter((method) => method === "_acpmux/draft_get:adopted-1").length;
+    const before = reads();
+    const read = client.readDraft("adopted-1").catch(() => undefined);
+    await settle(() => false);
+    expect(reads()).toBe(before);
+    fail(Object.assign(new Error("claude did not start"), { data: { reason: "spawn.failed" } }));
+    await resumed;
+    await read;
+    expect(reads()).toBe(before + 1);
+  } finally {
+    client.close?.();
+  }
+});

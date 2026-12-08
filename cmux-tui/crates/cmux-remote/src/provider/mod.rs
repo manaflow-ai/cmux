@@ -59,8 +59,9 @@ pub use machine_pipe::{
 pub use relay::{
     BoundCredential, EARLY_CONNECT_NOT_INLINE, RegistrationState, RelayClientConfig,
     RelayCredentialSource, RelayDaemonConfig, RelayDaemonRegistration, RelayIncoming,
-    RelayProvider, RelayTls, register_relay_daemon, register_relay_daemon_with_credentials,
-    register_relay_daemon_with_tls, spawn_relay_daemon_registration,
+    RelayProvider, RelayTls, announce_registrations_pausing, register_relay_daemon,
+    register_relay_daemon_with_credentials, register_relay_daemon_with_tls,
+    spawn_relay_daemon_registration,
 };
 pub use ssh::{
     REMOTE_LINK_MUX_SOCKET_CAPABILITY, REMOTE_LINK_STRICT_FLAGS_CAPABILITY, SSH_STDERR_MARK,

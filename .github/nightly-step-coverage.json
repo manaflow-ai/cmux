@@ -680,6 +680,10 @@
         "Bundle the cmux-tui client": {"pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"},
         "Pack the prebuilt app": {"plumbing": true}
       },
+      "place-nightly-next-hedge": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
+        "Place the hedge off nightly-next-one's Mac": {"nightly_only": "reads this run's jobs until nightly-next-one has a signer Mac, then pins the hedge elsewhere; pull requests run neither (tests/test_nightly_next_hedge_place.py exercises it with fixtures)"}
+      },
       "nightly-next-hedge-verdict": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Write one row per signer and flag a split verdict": {"nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"}
@@ -879,6 +883,7 @@
         "Wait through GitHub API rate limits in this job's gh calls": {"pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"},
         "Start the span at the newest published notes": {"pr": "ci-guards.yml:workflow-guard-tests:Test What's New highlights and release notes"},
         "Fetch the commits since the newest published notes": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release notes fetch (published span only)"},
+        "OpenSSL with ML-DSA-87 (signed update envelopes)": {"pr": "cmux-next.yml:checks:OpenSSL with ML-DSA-87 (signed update envelopes)", "note": "scripts/ci/ensure-openssl-pq.sh also runs on pull requests in cmux-next.yml checks; tests/test_ensure_openssl_pq.py pins its release SHA-256 and checks every envelope job runs it first"},
         "Build and sign the release notes": {"nightly_only": "signs notes with content key"}},
       "publish-release-notes": {
         "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},

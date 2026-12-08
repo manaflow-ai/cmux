@@ -11,7 +11,42 @@ end_build_daemons() {
     python3 "$end_build_daemons_script" --end-build-daemons || true
   fi
 }
-trap end_build_daemons EXIT
+hedge_watcher=""
+trap 'end_build_daemons; [[ -z "$hedge_watcher" ]] || kill "$hedge_watcher" 2>/dev/null || true' EXIT
+# Fail fast (Leo, 2026-12-04: "why couldnt we fail faster there?"): a Release compile that fails on a compiler error
+# alerts at once, naming the error line and the merged PRs since the last golden commit (nightly_golden.py), and the
+# hedge, which builds the same commit and would fail the same way, ends its build when the primary did. The macOS
+# matrix is another job and runs on.
+nightly_fail_fast() { # LOG
+  [[ "${BUILD_TRACK:-}" == nightly-next && "${GITHUB_JOB:-}" == nightly-next-one && -f scripts/ci/nightly_golden.py ]] || return 0
+  python3 -I scripts/ci/nightly_golden.py error-line --log "$1" | grep -q . || return 0
+  python3 -I scripts/ci/nightly_golden.py alert --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
+    --log "$1" --source "nightly primary build" || true
+}
+kill_descendants() { # PID
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do
+    [[ "$c" == "$hedge_watcher" ]] && continue
+    kill_descendants "$c"
+    kill -TERM "$c" 2>/dev/null || true
+  done
+}
+hedge_marker="${RUNNER_TEMP:-/tmp}/hedge-primary-compile-failed"
+rm -f "$hedge_marker"
+if [[ "${GITHUB_JOB:-}" == nightly-next-hedge && -f scripts/ci/nightly_golden.py ]]; then
+  main_pid=$$
+  (
+    while sleep 20; do
+      if python3 -I scripts/ci/nightly_golden.py watch-primary; then
+        echo "::warning title=hedge build ended::the primary build failed on a compiler error; this build has the same input and the same error"
+        : > "$hedge_marker"
+        kill_descendants "$main_pid"
+        exit 0
+      fi
+    done
+  ) &
+  hedge_watcher=$!
+fi
 # cx-f58x: compile out browser-import code as `decide` chose (the
 # notary tests, and every nightly-next build when nightly.yml sets
 # NIGHTLY_NEXT_BROWSER_DATA_IMPORT=compiled-out).
@@ -32,11 +67,14 @@ if [[ "${BUILD_TRACK:-}" == nightly-next ]]; then
   # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
   source scripts/cmux-next/lib/nightly-swift-defines.sh
   swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
-  # Never ship a nightly-next build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
+fi
+if [[ "${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc ]]; then
+  # Never ship a nightly-next or cmux-next RC build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
   # (2026-12-02: Nightly linked an old fallback_op after #72273 merged and broke move-to-cloud).
   # The committed pin trails the tip by a release by design (pin-app-ffi-on-base.sh), so this check alone failed every
-  # nightly from its merge (2026-12-03 02:32Z to 05:14Z, none published): a stale pin is moved, in this build's tree
-  # only, to the published release of HEAD's own FFI sources (nightly-app-ffi-tip-pin.sh), and the check runs again.
+  # nightly from its merge (2026-12-03 02:32Z to 05:14Z, none published). A stale pin is moved, in this build's tree
+  # only, to the published release of HEAD's FFI sources, or, when that release is not out, to a CCmuxAppFFI this
+  # build compiles from the checkout (nightly-app-ffi-tip-pin.sh). The check runs again.
   if [[ "${CMUX_SKIP_APP_FFI_OP_PIN:-0}" != 1 ]]; then
     if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
       bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
@@ -69,7 +107,7 @@ fi
 # cmux NEXT Nightly's Release Swift for size, hot targets at -O (scripts/cmux-next/lib/swift-size-opt.sh).
 # The classic tracks keep their optimization, and the live code variant sets its own.
 size_opt_args=()
-if [[ "${BUILD_TRACK:-}" == nightly-next && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
+if [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
   # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
   source scripts/cmux-next/lib/swift-size-opt.sh
   while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
@@ -87,7 +125,7 @@ fi
 # a failed prebuild leaves the work to the phases. Cargo, rustup and CEF
 # roots come from the job's HOME so the bytes match a Blacksmith build
 # (build 74986f8b recorded /Users/cmux paths).
-if [ "${BUILD_TRACK:-}" = nightly-next ]; then
+if [ "${BUILD_TRACK:-}" = nightly-next ] || [ "${BUILD_TRACK:-}" = rc ]; then
   export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
   export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
   CMUX_CEF_CACHE_DIR="${CMUX_CEF_CACHE_DIR:-$(scripts/cmux-next/cef-cache-root.sh)}"
@@ -147,6 +185,22 @@ source scripts/ci/nightly-steps/app-host-build-root.sh
 # shellcheck source=scripts/ci/github-egress-direct.sh
 source scripts/ci/github-egress-direct.sh
 github_egress_probe >&2
+# Seed the build root's own SwiftPM cache before any resolve. The resolve and the build pass -packageCachePath
+# BUILD_ROOT/.spm-cache/.package-cache, so SwiftPM reads that directory's artifacts/, never the account's default
+# cache. A CCmuxAppFFI compiled from the checkout (nightly-app-ffi-tip-pin.sh) is pinned to a release URL that does
+# not exist yet: seeded only into the default cache, the resolve downloaded it, got 404 and the nightly stopped
+# (run 47487073551, cmux30, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
+# seed links every binary artifact of the graph (that one, WebRTC, GhosttyNextKit, ...) from the store into the
+# build root's cache: hard links, no download when the store has them. It never fails the step; the resolve below
+# fetches whatever it missed.
+seed_build_root_package_cache() {
+  local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
+  [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
+  echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
+  python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
+    --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+}
+seed_build_root_package_cache >&2
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"
 spm_artifact_preflight() (
   cd "$build_root"
@@ -227,6 +281,10 @@ set +e
 run_release_build 0 2>&1 | tee "$RUNNER_TEMP/nightly-release-build.log"
 release_status=${PIPESTATUS[0]}
 set -e
+if [[ -e "$hedge_marker" ]]; then fail_host_build "$release_status"; exit 3; fi
+# A compiler error is the commit's, so the alert goes out now, before the one retry below (a retry on another cache
+# fails the same way on a real error).
+[[ "$release_status" -eq 0 ]] || nightly_fail_fast "$RUNNER_TEMP/nightly-release-build.log"
 release_retry=""
 retry_mode=1
 # Status 124: run-xcodebuild-with-diagnostics.sh ended a build that had stopped. In run 43673773157 the build
@@ -256,6 +314,7 @@ if [[ -n "$release_retry" ]]; then
   run_release_build "$retry_mode" 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"
   retry_status=${PIPESTATUS[0]}
   set -e
+  if [[ -e "$hedge_marker" ]]; then fail_host_build "$retry_status"; exit 3; fi
   if [[ "$retry_status" -eq 124 ]]; then
     stall_samples="$(find "$CMUX_XCODEBUILD_STALL_DIR" -name '*.sample.txt' 2>/dev/null | sort | paste -sd' ' - || true)"
     echo "::error::the Release build stalled again on its retry, with a new build service; the build service's stacks: ${stall_samples:-none taken (see $CMUX_XCODEBUILD_STALL_DIR)}"

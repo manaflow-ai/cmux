@@ -476,8 +476,10 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   expect(choice("copilot")?.getAttribute("aria-disabled")).toBeNull();
   expect(catalog().textContent).not.toContain("Soon");
   for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity", "gemini"])
+  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity"])
     expect(Boolean(choice(id))).toBe(true);
+  // Antigravity covers the Google models: the picker has no Gemini plan (listedInConnectPicker).
+  expect(Boolean(choice("gemini"))).toBe(false);
 });
 
 test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reordering", async () => {
@@ -687,14 +689,20 @@ test("Cloud picker routes open the existing connection forms, including a repeat
   expect(panel()?.querySelector('[data-models-way="chatgpt"]')).not.toBeNull();
 });
 
-test("a member sees team keys without admin controls or member rules", async () => {
+test("a member sees no team connections section or member rules", async () => {
   const rendered = await render(mockModels.member);
   expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
-  const organization = card(rendered).querySelector<HTMLElement>('[data-models-section="organization"]')!;
-  expect(action(organization, "orgAdd")).toBeNull();
-  expect(action(organization, "orgRemove")).toBeNull();
-  expect(organization.textContent).toContain("Team connections");
-  expect(organization.querySelector('[data-org-key="claude"]')?.textContent).toContain("Shared Claude key");
+  expect(card(rendered).querySelector('[data-models-section="organization"]')).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Team connections");
+  expect(card(rendered).textContent).not.toContain("Owners and admins manage these.");
+});
+
+test("an owner sees no team connections section", async () => {
+  const rendered = await render(mockModels.macLogins);
+  expect(card(rendered).querySelector('[data-models-section="organization"]')).toBeNull();
+  expect(card(rendered).querySelector("[data-org-key]")).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Shared model keys for this team.");
+  expect(card(rendered).textContent).not.toContain("No organization connections yet.");
 });
 
 test("an owner's members switch sends the policy change", async () => {
@@ -1987,7 +1995,7 @@ test("older local account links retain their exact Models row", async () => {
   expect(rendered.container.querySelector("[data-link-missing]")).toBeNull();
 });
 
-// Leo, 2026-11-30: "it keeps trying to send me to the fucking gemini cli which has long since been deprecated in
+// Leo, 2026-11-30: "it keeps trying to send me to the gemini cli which has long since been deprecated in
 // favour of antigravity" (paraphrased in the PR). Connect with Antigravity on this Mac runs agy's own sign-in.
 test("Antigravity on this Mac signs in with agy, never Gemini CLI or an Accounts reauth", async () => {
   const rendered = await renderPage({

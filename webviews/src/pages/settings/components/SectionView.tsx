@@ -11,6 +11,7 @@ import {
   BACKDROP_ROWS,
   CHIEF_PET_ROWS,
   CHIEFS_ROWS,
+  CLOUD_SECTION_ROWS,
   COMPUTER_USE_ROWS,
   FAVORITE_THEMES_KEY,
   HIGHLIGHT_COLOR_KEY,
@@ -41,6 +42,7 @@ export function SectionView({
   target = null,
   targetRequired = false,
   missing = null,
+  landingKey,
 }: {
   section: string;
   focus: string | null;
@@ -53,8 +55,10 @@ export function SectionView({
   targetRequired?: boolean;
   /** The part of the link nothing matched, named at the top of the page. */
   missing?: string | null;
+  /** Per-navigation key so jumping to the same setting twice replays the spotlight. */
+  landingKey?: string;
 }) {
-  const absent = useLinkLanding(target, targetRequired);
+  const absent = useLinkLanding(target, targetRequired, targetRequired, landingKey);
   const unmatched = missing ?? (absent && target ? linkName(target) : null);
   const category = categoryById(section);
   const phase1Cards = PHASE1_CARDS[category.id];
@@ -91,6 +95,8 @@ export function SectionView({
   const densityCard = [...lead, ...trail].includes("density");
   // The Computer Use card draws every computerUse.* row (mode, denied apps, switches) itself.
   const computerUseCard = [...lead, ...trail].includes("computerUse");
+  // CloudSectionCards draws cloud.useMyGitHubLogin inside its GitHub card.
+  const cloudSectionCard = [...lead, ...trail].includes("cloudModels");
   // The Machines card draws appearance.machineColors: a color well on each machine's row.
   const machinesCard = [...lead, ...trail].includes("machines");
   // With one space no row names spaces (Hide Spaces); a second space brings them back.
@@ -111,12 +117,15 @@ export function SectionView({
           !(machinesCard && row.key === MACHINE_COLORS_KEY) &&
           !(!severalSpaces && SPACE_ROWS.has(row.key)) &&
           !(computerUseCard && COMPUTER_USE_ROWS.has(row.key)) &&
+          !(cloudSectionCard && CLOUD_SECTION_ROWS.has(row.key)) &&
           !(densityCard && DENSITY_CARD_ROWS.has(row.key)),
       ),
     }))
     .filter((group) => group.rows.length > 0);
   // Each row's level and the merged cards (rowLevels.ts).
   const cards = arrangeGroups(category.id, groups, focus);
+  // Keyboard renders its Open Keyboard Shortcuts action inline as the first row of Shortcuts and Layout.
+  const trailingActions = category.id === "keyboard" ? [] : actions;
   return (
     <div className="section" data-section={category.id}>
       <h1 className="section-title">{text(category.title)}</h1>
@@ -142,7 +151,7 @@ export function SectionView({
       {trail.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
       ))}
-      {actions.map((id) => (
+      {trailingActions.map((id) => (
         <SectionActions key={id} section={id} />
       ))}
       {APPEARANCE_CATEGORIES.includes(category.id) && !phase1Cards?.hideAppearanceBar && (

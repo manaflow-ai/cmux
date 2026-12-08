@@ -94,14 +94,18 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
   server: () =>
     import("./ServerCard").then(({ ServerCard }) => () => <ServerCard />),
   cloudEnvironments: () =>
-    import("./CloudEnvironmentsCard").then(({ CloudEnvironmentsCard }) => () => <CloudEnvironmentsCard />),
+    import("./CloudEnvironmentsCard").then(({ CloudEnvironmentsCard }) => (focus) => (
+      <CloudEnvironmentsCard focus={focus} />
+    )),
+  environmentVault: () =>
+    import("./EnvironmentVaultCard").then(({ EnvironmentVaultCard }) => () => <EnvironmentVaultCard />),
   cloudCompute: () =>
     import("./CloudComputeCard").then(({ CloudComputeCard }) => () => <CloudComputeCard />),
   billing: () =>
     import("./BillingCard").then(({ BillingCard }) => () => <BillingCard />),
   cloudModels: () =>
-    import("./ModelsCard").then(({ CloudModelsCard }) => (focus, _workspace, reveal) => (
-      <CloudModelsCard focus={focus} reveal={reveal} />
+    import("./CloudSectionCards").then(({ CloudSectionCards }) => (focus, _workspace, reveal) => (
+      <CloudSectionCards focus={focus} reveal={reveal} />
     )),
   sharedLinks: () =>
     import("./SharedLinksCard").then(({ SharedLinksCard }) => (_focus, _workspace, reveal) => (

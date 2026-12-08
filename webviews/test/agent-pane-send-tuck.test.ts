@@ -231,7 +231,7 @@ await requireBrowserLane("agent-pane-send-tuck.test.ts", async () => {
       return value.endsWith("ms") ? amount : value.endsWith("s") ? amount * 1000 : MOTION_SEND_MS;
     });
 
-  /// The reader's "Scroll to bottom when I send" choice, as the composer's menu sets it.
+  /// The reader's "Scroll to Bottom When I Send" choice, as the composer's menu sets it.
   const setRide = (page: Page, rides: boolean) =>
     page.evaluate(async (rides) => {
       // The pane's own module (the dev server serves the pane's folder at /).

@@ -5,6 +5,7 @@
 #   Contents/Library/LaunchDaemons/com.cmux.server.helper.plist
 #   Contents/Library/LaunchAgents/com.cmux.server.plist     the server (`cmux host run`)
 #   Contents/Library/LaunchAgents/com.cmux.launch-preread.plist  the login-time pre-read (stamp_preread)
+#   Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist  starting cmux from a phone (stamp_standby)
 #
 # Two modes:
 #   bundle-server-helper.sh                 Xcode phase "Bundle server helper": compiles the
@@ -75,6 +76,7 @@ stamp() {
   stamp_helper "$contents" "$bundle_id" "$drop"
   stamp_agent "$contents" "$bundle_id" "$drop"
   stamp_preread "$contents" "$bundle_id"
+  stamp_standby "$contents" "$bundle_id"
 }
 
 # Starts a plist at $1.tmp with Label $2, BundleProgram $3 (relative to the app
@@ -179,6 +181,42 @@ stamp_preread() {
   plutil -insert ProcessType -string Background "$plist.tmp"
   plutil -insert LowPriorityIO -bool YES "$plist.tmp"
   plutil -insert Nice -integer 10 "$plist.tmp"
+  plist_commit "$plist"
+  echo "bundle-server-helper: $label"
+}
+
+# Starting cmux from a phone (mobile.startFromPhone, off by default; cmux-next-ios PROTOCOL.md and
+# SECURITY.md "Starting cmux from a phone"): Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist
+# runs the bundled Contents/Resources/bin/cmux-mobile-host as `standby --bundle-id <bundle id>` at load
+# (login, once the app registered it: MobileStandbyAgent, only while the setting applies) and after a
+# failure. The helper holds only the standby key in
+# ~/Library/Application Support/cmux-mobile-standby/<bundle id>; it keeps this Mac listed for paired
+# phones while the app is not open and starts the app hidden (open -g -j) for a paired phone's signed
+# request. Its folder empty (the setting off), it holds no socket. Background, so it never competes
+# with the person's work. Label `<bundle id>.mobile-standby`: each build has its own, and every
+# channel carries it when hostd is bundled (it is opt-in). No StandardOutPath: the helper logs to the
+# system log and records each wake in its folder.
+stamp_standby() {
+  local contents="$1" bundle_id="$2" program="Contents/Resources/bin/cmux-mobile-host" plist label
+  plist="$contents/Library/LaunchAgents/com.cmux.mobile-standby.plist"
+  if [[ ! -f "${contents%/Contents}/$program" ]]; then
+    rm -f "$plist"
+    rmdir "$contents/Library/LaunchAgents" 2>/dev/null || true
+    echo "bundle-server-helper: no mobile standby helper in $bundle_id"
+    return 0
+  fi
+  label="$bundle_id.mobile-standby"
+  mkdir -p "$(dirname "$plist")"
+  plist_begin "$plist" "$label" "$program" "$bundle_id"
+  plutil -insert ProgramArguments -string "$program" -append "$plist.tmp"
+  plutil -insert ProgramArguments -string standby -append "$plist.tmp"
+  plutil -insert ProgramArguments -string --bundle-id -append "$plist.tmp"
+  plutil -insert ProgramArguments -string "$bundle_id" -append "$plist.tmp"
+  plutil -insert RunAtLoad -bool YES "$plist.tmp"
+  plutil -insert KeepAlive -dictionary "$plist.tmp"
+  plutil -insert KeepAlive.SuccessfulExit -bool NO "$plist.tmp"
+  plutil -insert ThrottleInterval -integer 10 "$plist.tmp"
+  plutil -insert ProcessType -string Background "$plist.tmp"
   plist_commit "$plist"
   echo "bundle-server-helper: $label"
 }

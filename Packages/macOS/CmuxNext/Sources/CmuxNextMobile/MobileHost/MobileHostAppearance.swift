@@ -128,3 +128,14 @@ extension MobileHostLaunch {
         return anyLine(object)
     }
 }
+
+extension MobileHostSupervisor {
+    /// This Mac's theme and wallpaper (ask-87d30da8e5): kept for each new hostd and sent to the
+    /// running one when it changed. hostd serves it to phones (`appearance.rs`).
+    public func setAppearance(_ appearance: MobileHostAppearance) {
+        let line = MobileHostLaunch.appearanceLine(appearance)
+        guard appearanceLine != line else { return }
+        appearanceLine = line
+        process?.send(line)
+    }
+}

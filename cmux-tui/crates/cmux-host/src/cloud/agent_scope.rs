@@ -114,7 +114,8 @@ holds off the idle pause for up to 24 h, billed while it runs; `--hours 0` ends 
     },
     Verb {
         id: "move-chat",
-        line: "Move this chat: `cmux chat move --on local|cloud|auto` (or move_chat); the \
+        // `--on auto` (AutoCloud) is behind the `labs.autoCloud` flag, not ready for launch.
+        line: "Move this chat: `cmux chat move --on local|cloud` (or move_chat); the \
 conversation and the folder follow.",
         cli: &["chat move"],
         mcp: &["move_chat"],
@@ -271,10 +272,10 @@ pub const PLUMBING: &[Plumbing] = &[
         platform: &[],
     },
     Plumbing {
-        what: "a chat's start: its agent home pull and the hand-off report of a moved chat",
+        what: "a chat's start: its agent home pull",
         cli: &[],
-        socket: &["agent_home_pull", "handoff_report"],
-        platform: &["/v1/handoffs/{id}/report"],
+        socket: &["agent_home_pull"],
+        platform: &[],
     },
     Plumbing {
         what: "the session host's relay tickets and keys",
@@ -283,13 +284,7 @@ pub const PLUMBING: &[Plumbing] = &[
         platform: &["/v1/cloud/machines/{machine}/carrier", "/v1/cloud/keyset"],
     },
     Plumbing {
-        what: "AutoCloud's chat moves",
-        cli: &[],
-        socket: &["auto_session", "pausing"],
-        platform: &["/v1/auto-sessions"],
-    },
-    Plumbing {
-        what: "the machine agent's own reports, sign-in and transcripts (never an agent's ask)",
+        what: "the machine agent's own reports, sign-in and vault (never an agent's ask)",
         cli: &[],
         socket: &[],
         platform: &[
@@ -302,7 +297,6 @@ pub const PLUMBING: &[Plumbing] = &[
             "/v1/read",
             "/v1/install-counts/additions",
             "/v1/cloud/vault/machine",
-            "/v1/cloud/machines/{machine}/trajectories/{action}",
         ],
     },
 ];

@@ -35,6 +35,7 @@ import { autoSizeRowsOf } from "../autosize/autosizeModel";
 import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
 import { HybridChip } from "../hybrid/HybridMounts";
 import { setExperimentSwitches } from "../../../experiments/switches";
+import { setChatDisplay } from "../chatDisplay";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -67,7 +68,11 @@ function installDom(): HTMLElement {
   return dom.window.document.getElementById("root")!;
 }
 
-beforeEach(() => resetHeaderStateForTests());
+beforeEach(() => {
+  resetHeaderStateForTests();
+  // AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on. The flag-off test turns it off.
+  setChatDisplay({ "labs.autoCloud": true });
+});
 afterEach(async () => {
   resetHeaderStateForTests();
   if (root) await act(async () => root!.unmount());
@@ -400,6 +405,22 @@ test("the control offers Local, Cloud and Auto, marks the choice, and a pick cal
   expect(text(container)).toContain(translate("placeAuto.rule"));
   await act(async () => container.querySelector<HTMLElement>('[data-testid="place-cloud"]')!.click());
   expect(picks).toEqual(["cloud"]);
+});
+
+test("with AutoCloud's feature flag off (labs.autoCloud, the default), no place control offers Auto", async () => {
+  setChatDisplay({});
+  setExperimentSwitches({});
+  // A chat whose app offers Local and AutoCloud only: dropping AutoCloud leaves nothing to pick, so no chip.
+  setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } });
+  const chip = await draw(<PlaceChip session="s1" />);
+  expect(chip.textContent).toBe("");
+  await act(async () => root!.unmount());
+  root = undefined;
+  // The control itself: Local and Cloud, no Auto, even for a chat the app offers all three.
+  const container = await draw(<PlaceControl place={PLACES.autoLocal} look="segmented" onMode={() => {}} />);
+  const radios = [...container.querySelectorAll<HTMLElement>('[role="radio"]')];
+  expect(radios.map((radio) => radio.textContent)).toEqual(["Local", "Cloud"]);
+  expect(container.querySelector('[data-testid="place-auto"]')).toBeNull();
 });
 
 test("the rule of Auto is one line and says what moves it", () => {
