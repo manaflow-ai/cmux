@@ -98,7 +98,9 @@ struct Host {
     phone: Link,
     host: tokio::task::JoinHandle<()>,
     daemon: tokio::task::JoinHandle<()>,
+    chief: tokio::task::JoinHandle<()>,
     seen: Seen,
+    chief_seen: Seen,
     _sockets: tempfile::TempDir,
 }
 
@@ -106,6 +108,10 @@ async fn host(mark_ok: bool) -> Host {
     let sockets = tempfile::tempdir().unwrap();
     let listener = tokio::net::UnixListener::bind(sockets.path().join("main.sock")).unwrap();
     let (seen, daemon) = fake_daemon(listener, mark_ok);
+    // The Chief's owner is a daemon of its own, on its own socket (`daemon` refuses that path).
+    let chief_socket = sockets.path().join("chief").join("owner.sock");
+    std::fs::create_dir_all(chief_socket.parent().unwrap()).unwrap();
+    let (chief_seen, chief) = fake_daemon(tokio::net::UnixListener::bind(&chief_socket).unwrap(), mark_ok);
     let config = Arc::new(ServiceConfig {
         tui_socket_dir: sockets.path().to_owned(),
         default_session: "main".into(),
@@ -115,7 +121,7 @@ async fn host(mark_ok: bool) -> Host {
         pairing: None,
         agent_tab_host: None,
         uploads_dir: sockets.path().join("uploads"),
-        chief_socket: None,
+        chief_socket: Some(chief_socket),
         browser: cmux_mobile_host::browser::BrowserConfig::new(None, 1),
         surface: cmux_mobile_host::surface::SurfaceConfig::new(None, 1),
     });
@@ -138,26 +144,37 @@ async fn host(mark_ok: bool) -> Host {
             .await;
         }
     });
-    Host { phone, host, daemon, seen, _sockets: sockets }
+    Host { phone, host, daemon, chief, seen, chief_seen, _sockets: sockets }
+}
+
+/// The connection of `seen` that carried the phone's request `id`.
+fn carried(seen: &Seen, id: &str) -> Option<Arc<Mutex<Connection>>> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .find(|connection| connection.lock().unwrap().lines.iter().any(|(line, _)| line["id"] == id))
+        .cloned()
 }
 
 impl Host {
-    /// The connection that carried the phone's request `id`.
+    /// The daemon connection that carried the phone's request `id`.
     fn connection_with(&self, id: &str) -> Option<Arc<Mutex<Connection>>> {
-        self.seen
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|connection| connection.lock().unwrap().lines.iter().any(|(line, _)| line["id"] == id))
-            .cloned()
+        carried(&self.seen, id)
+    }
+
+    /// The Chief owner's connection that carried the phone's request `id`.
+    fn chief_connection_with(&self, id: &str) -> Option<Arc<Mutex<Connection>>> {
+        carried(&self.chief_seen, id)
     }
 
     async fn stop(self) {
         self.phone.close("test complete");
         self.host.abort();
         self.daemon.abort();
+        self.chief.abort();
         let _ = self.host.await;
         let _ = self.daemon.await;
+        let _ = self.chief.await;
     }
 }
 
@@ -229,5 +246,44 @@ async fn a_refused_mark_closes_the_channel_before_any_phone_line() {
     };
     assert_eq!(code, "unavailable");
     assert!(host.connection_with("p1").is_none(), "the phone's line reached a daemon that refused the mark");
+    host.stop().await;
+}
+
+/// T45: a phone's Chief lane is marked that phone's lane (its device id and `phone-lane-v1`,
+/// without `remote`) before the phone's first line, so the Chief's owner names the phone on each
+/// link it opens to acpmux for the lane's agent verbs, as the daemon lane does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_chief_lane_is_marked_the_phones_lane_before_its_first_line() {
+    let host = host(true).await;
+    let mut channel = host.phone.open("chief", json!({})).await.unwrap();
+    channel.send(Bytes::from_static(b"{\"id\":\"c1\",\"cmd\":\"conversation-list\"}\n")).await.unwrap();
+    let mut buffer = Vec::new();
+    let mut received = Vec::new();
+    while !received.iter().any(|line: &Value| line["id"] == "c1") {
+        if let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=end).collect();
+            received.push(serde_json::from_slice::<Value>(&line).unwrap());
+            continue;
+        }
+        match next_event(&mut channel).await {
+            Some(ChannelEvent::Data(data)) => buffer.extend_from_slice(&data),
+            other => panic!("the chief channel ended before the phone's answer: {other:?} {received:?}"),
+        }
+    }
+    assert!(received.iter().all(|line| line["id"] != REMOTE_MARK_ID), "{received:?}");
+    let connection = host.chief_connection_with("c1").expect("the phone's line reached the Chief's owner");
+    let (lines, answered) = {
+        let connection = connection.lock().unwrap();
+        (connection.lines.clone(), connection.mark_answered)
+    };
+    assert_eq!(
+        lines[0].0,
+        json!({"cmd": "set-client-info", "id": REMOTE_MARK_ID, "device_id": "t45-phone",
+            "capabilities": ["phone-lane-v1"]}),
+        "the connection's first line is hostd's mark of the phone's lane"
+    );
+    let (_, phone_arrived) = lines.iter().find(|(line, _)| line["id"] == "c1").unwrap();
+    assert!(*phone_arrived >= answered.expect("the mark was answered"));
+    channel.close("eof", "").await;
     host.stop().await;
 }

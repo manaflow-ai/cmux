@@ -36,7 +36,7 @@ use super::{
 use crate::Mux;
 use crate::git_ops::checkpoint::ledger;
 use crate::git_ops::checkpoint::store::{hex, private_directory, read_json, write_json};
-use crate::mux::agent_message_pump::Handover;
+use crate::mux::agent_message_pump::{Handover, PHONE_REMOVED};
 use crate::resource::ResourceError;
 use crate::resource_router::ParsedResourceRequest;
 
@@ -131,6 +131,11 @@ pub(super) fn send_with(
                 release(&reservation);
                 return Err(failed("send_failed", format!("acpmux refused the prompt: {error}")));
             }
+            Handover::PhoneRemoved => {
+                release(&reservation);
+                let message = format!("acpmux refused the prompt: {PHONE_REMOVED}");
+                return Err(failed("send_failed", message));
+            }
             // The key stays bound to this request: only the same send may retry it.
             Handover::Unsettled(why) => {
                 let message = format!(
@@ -146,7 +151,8 @@ pub(super) fn send_with(
                 let marked = thread::mark_sent(file, &carried, &prompt_id);
                 // What it carried now awaits this session's answer (`chase.rs`).
                 let ids: Vec<String> = carried.iter().map(|thread| thread.id.clone()).collect();
-                chase::mark_awaiting(file, &ids, acp_session, super::now_ms());
+                let lane = request.phone_lane.as_deref();
+                chase::mark_awaiting(file, &ids, acp_session, lane, super::now_ms());
                 Ok((json!({"sent": sent, "cleared": [], "threads": marked}), true))
             })?;
             chase::arm(mux, store.directory.clone(), root.to_owned());

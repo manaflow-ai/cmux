@@ -69,10 +69,16 @@ pub(crate) struct AgentMessagePump {
 }
 
 /// How one hand-over to acpmux went.
+/// A removed phone's refused hand-over, as a delivery's error says it.
+pub(crate) const PHONE_REMOVED: &str = "this phone was removed from this Mac (device.revoked)";
+
 pub(crate) enum Handover {
     Delivered,
     /// acpmux refused the prompt: its error.
     Failed(String),
+    /// acpmux refused the link of the paired phone that sent it: the person removed the phone
+    /// from this Mac (`device.revoked`). It never runs, on that link or any other.
+    PhoneRemoved,
     /// acpmux is down, runs no such session or moves it: nothing went out.
     Unreachable,
     /// The prompt went out and acpmux never accepted it: why.
@@ -271,6 +277,7 @@ impl Mux {
         let (state, error) = match handover {
             Handover::Delivered => ("delivered", None),
             Handover::Failed(error) => ("failed", Some(clip(&error, ERROR_MAX))),
+            Handover::PhoneRemoved => ("failed", Some(PHONE_REMOVED.to_owned())),
             Handover::Unreachable => return Pumped::Unreachable,
             Handover::Unsettled(error) => {
                 let noted = self.note_agent_message_attempt(id, recipient, &error).is_ok();

@@ -92,14 +92,25 @@ impl Link {
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params).await;
+        self.reply(id).await
+    }
+
+    /// Sends a request without waiting for its answer: its id.
+    async fn send(&mut self, method: &str, params: Value) -> i64 {
         self.next += 1;
         let id = self.next;
         let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         self.write.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+        id
+    }
+
+    /// The answer to request `id`.
+    async fn reply(&mut self, id: i64) -> Value {
         loop {
             let mut text = String::new();
             let read = tokio::time::timeout(WAIT, self.read.read_line(&mut text)).await.unwrap();
-            assert!(read.unwrap() > 0, "{method}: the link ended before its answer");
+            assert!(read.unwrap() > 0, "request {id}: the link ended before its answer");
             let v: Value = serde_json::from_str(&text).unwrap();
             if v.get("id").and_then(Value::as_i64) == Some(id) && v.get("method").is_none() {
                 return v;
@@ -331,4 +342,64 @@ async fn a_link_that_names_no_phone_is_unchanged() {
     let r = link.prompt(&s, "the Mac").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Only a phone id as the link gives it (ASCII letters, digits and `-`, at most 74) names a lane:
+/// any other id could map onto another phone's pairing name (a character dropped, a long id cut),
+/// so it is refused, and the daemon treats the refusal as it treats a removed phone's.
+#[tokio::test]
+async fn a_lane_naming_a_phone_id_that_is_not_canonical_is_refused() {
+    let d = dir("canonical");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    paired(&hub, true);
+    let accented = format!("{}\u{e9}", &PHONE[..PHONE.len() - 1]);
+    let long = format!("{PHONE}-{}", "a".repeat(74 - PHONE.len()));
+    for device in [accented.as_str(), long.as_str(), "4F1C/2B7A", ""] {
+        let (_, answer) = Link::phone(&path, device).await;
+        assert_eq!(answer["error"]["code"], -32602, "{device:?}: {answer}");
+        assert_eq!(reason(&answer), "device.invalid", "{device:?}: {answer}");
+    }
+    let (_, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "local", "the phone's own id: {answer}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A turn the phone's lane started with Full access on, in a mode that does not ask, ends when the
+/// person turns that phone's Full access off or removes the phone, as a turn its own credential
+/// started does (#76046): the lane's turn carries the phone (`remote_guard::sending_device`),
+/// which `Hub::hold_policies_again` reads. Ending the lane alone would leave the turn running.
+#[tokio::test]
+async fn turning_full_access_off_or_removing_the_phone_ends_its_lanes_running_turn() {
+    for (tag, removed) in [("lane-turn-off", false), ("lane-turn-removed", true)] {
+        let d = dir(tag);
+        let hub = hub(&d);
+        let path = socket(&hub, &d);
+        let mut mac = Local::new(&hub);
+        let s = mac.mac_chat(&d).await;
+        let id = paired(&hub, true);
+        let (mut lane, answer) = Link::phone(&path, PHONE).await;
+        assert_eq!(answer["result"]["origin"], "local", "{tag}: {answer}");
+        let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "long-step"}]});
+        let turn = lane.send("session/prompt", p).await;
+        let running = tokio::time::timeout(WAIT, async {
+            while mac.call("_acpmux/info", json!({"sessionId": s})).await["result"]["turn"]
+                .is_null()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        running.await.unwrap_or_else(|_| panic!("{tag}: the phone's turn never started"));
+        let r = if removed {
+            mac.call("_acpmux/pair_revoke", json!({"id": id})).await
+        } else {
+            mac.call("_acpmux/pair_set", json!({"id": id, "fullAccess": false})).await
+        };
+        assert!(r.get("error").is_none(), "{tag}: {r}");
+        let r = tokio::time::timeout(Duration::from_secs(10), lane.reply(turn))
+            .await
+            .unwrap_or_else(|_| panic!("{tag}: the phone's turn still runs"));
+        assert_eq!(r["result"]["stopReason"], "cancelled", "{tag}: {r}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

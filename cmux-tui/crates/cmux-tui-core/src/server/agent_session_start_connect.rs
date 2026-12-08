@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::super::agent_session_link::{AcpmuxLink, AcpmuxSocket, lane_refused};
+use super::super::agent_session_link::{AcpmuxLink, AcpmuxSocket, lane_refusal};
 use super::Refusal;
 use crate::mux::Mux;
 
@@ -23,7 +23,7 @@ pub(super) fn connect_noting(
     socket: &AcpmuxSocket,
 ) -> Result<(Arc<AcpmuxLink>, bool), Refusal> {
     connect_starting(mux, socket).map_err(|failed| match failed {
-        Unopened::RefusedLane => Refusal::NotTrusted,
+        Unopened::RefusedLane(refusal) => refusal,
         Unopened::Down(_) => Refusal::AcpmuxUnavailable,
     })
 }
@@ -36,15 +36,15 @@ pub(in crate::server) fn connect_with_cause(
 ) -> Result<Arc<AcpmuxLink>, Option<String>> {
     let own = AcpmuxSocket::local(socket.to_path_buf());
     connect_starting(mux, &own).map(|(link, _)| link).map_err(|failed| match failed {
-        Unopened::RefusedLane => None,
+        Unopened::RefusedLane(_) => None,
         Unopened::Down(cause) => cause,
     })
 }
 
 /// Why [`connect_starting`] has no link.
 enum Unopened {
-    /// acpmux refused a phone's lane ([`lane_refused`]): never retried as the daemon's own.
-    RefusedLane,
+    /// acpmux refused a phone's lane ([`lane_refusal`]): never retried as the daemon's own.
+    RefusedLane(Refusal),
     /// acpmux did not answer: the starter's own error when it ran and failed.
     Down(Option<String>),
 }
@@ -52,12 +52,11 @@ enum Unopened {
 fn connect_starting(mux: &Mux, socket: &AcpmuxSocket) -> Result<(Arc<AcpmuxLink>, bool), Unopened> {
     let open = || match AcpmuxLink::open(socket, |_| {}) {
         Ok(link) => Ok(link),
-        Err(error) if lane_refused(&error) => Err(Unopened::RefusedLane),
-        Err(_) => Err(Unopened::Down(None)),
+        Err(error) => Err(lane_refusal(&error).map_or(Unopened::Down(None), Unopened::RefusedLane)),
     };
     match open() {
         Ok(link) => return Ok((link, false)),
-        Err(Unopened::RefusedLane) => return Err(Unopened::RefusedLane),
+        Err(refused @ Unopened::RefusedLane(_)) => return Err(refused),
         Err(Unopened::Down(_)) => {}
     }
     let starts = &mux.control_clients().agent_sessions.starts;
@@ -66,7 +65,7 @@ fn connect_starting(mux: &Mux, socket: &AcpmuxSocket) -> Result<(Arc<AcpmuxLink>
     // Another start may have brought acpmux up while this one waited.
     match open() {
         Ok(link) => return Ok((link, false)),
-        Err(Unopened::RefusedLane) => return Err(Unopened::RefusedLane),
+        Err(refused @ Unopened::RefusedLane(_)) => return Err(refused),
         Err(Unopened::Down(_)) => {}
     }
     starter().map_err(|cause| Unopened::Down(Some(cause)))?;

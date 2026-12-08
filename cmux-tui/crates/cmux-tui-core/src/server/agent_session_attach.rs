@@ -51,6 +51,7 @@ mod inventory_socket;
 #[path = "agent_session_refusal.rs"]
 mod refusal;
 pub(crate) use refusal::Refusal;
+use refusal::Refused;
 #[path = "agent_session_side.rs"]
 mod side;
 #[path = "agent_session_side_known.rs"]
@@ -1853,12 +1854,12 @@ fn setting(
     valid: bool,
     method: &str,
     mut params: Value,
-) -> Result<Value, Refusal> {
+) -> Result<Value, Refused> {
     if !valid {
-        return Err(Refusal::BadRequest);
+        return Err(Refusal::BadRequest.into());
     }
     params.insert("sessionId", json!(attachment.session));
-    attachment.link.call(method, attachment.stamp(params), CALL_TIMEOUT).map_err(Refusal::of)
+    attachment.link.call(method, attachment.stamp(params), CALL_TIMEOUT).map_err(Refused::of_link)
 }
 
 /// Only content fields, never ACP routing or provenance. Preserve the ordered blocks verbatim.
@@ -2026,54 +2027,8 @@ fn submit_steering_prompt(
                 .unwrap_or_else(|| attachment.author.as_ref().is_some_and(|author|
                     proxy::is_guest(author) && author.get("role").and_then(Value::as_str) != Some("drive"))),
         })),
-        Ok(Err(error)) => Err(Refused::of_prompt(error)),
+        Ok(Err(error)) => Err(Refused::of_link(error)),
         Err(_) => Err(Refusal::Timeout.into()),
-    }
-}
-
-/// A prompt's refusal, with acpmux's reason code when it gave one (`data.reason`, such as
-/// `remote.local_claude_session`), so the client can say why acpmux did not take the prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Refused {
-    pub(super) refusal: Refusal,
-    pub(super) reason: Option<String>,
-}
-
-impl From<Refusal> for Refused {
-    fn from(refusal: Refusal) -> Self {
-        Self { refusal, reason: None }
-    }
-}
-
-impl Refused {
-    /// The `session/prompt` reply's error. Only a short code of acpmux's is passed on, never
-    /// its message text.
-    fn of_prompt(error: LinkError) -> Self {
-        let reason = match &error {
-            LinkError::Rpc(_, data) => data.get("reason").and_then(Value::as_str).filter(|code| {
-                (1..=64).contains(&code.len())
-                    && code.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            }),
-            _ => None,
-        };
-        Self { reason: reason.map(str::to_owned), refusal: Refusal::of(error) }
-    }
-
-    /// The refusal as the reply to request `id`: its code, its text with acpmux's reason, and
-    /// that reason as `data.reason`.
-    fn send(self, writer: &MessageWriter, id: Option<Value>) -> bool {
-        let Some(reason) = self.reason else { return refuse(writer, id, self.refusal) };
-        send_response(
-            writer,
-            Response {
-                id,
-                ok: false,
-                data: Some(json!({"reason": reason})),
-                error: Some(format!("{} ({reason})", self.refusal.message())),
-                error_code: Some(self.refusal.code().to_string()),
-                error_delivery: None,
-            },
-        )
     }
 }
 
@@ -2092,6 +2047,9 @@ fn ok(writer: &MessageWriter, id: Option<Value>, data: Value) -> bool {
 }
 
 fn refuse(writer: &MessageWriter, id: Option<Value>, refusal: Refusal) -> bool {
+    if let Some(reason) = refusal.reason() {
+        return refuse_with_data(writer, id, refusal, json!({"reason": reason}));
+    }
     send_response(
         writer,
         Response {

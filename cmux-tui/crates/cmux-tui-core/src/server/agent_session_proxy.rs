@@ -89,10 +89,22 @@ pub(super) fn scope(
         return Some(session_of(mux, client, std::mem::take(object), author.is_some(), writer));
     }
     if cmd.starts_with("agent-session-share-") {
-        let object = std::mem::take(object);
+        let mut object = std::mem::take(object);
+        // A Drive guest prompts with no owner approval, on the daemon's own link (the Mac app's
+        // rules): a phone's lane grants Drive only while acpmux serves it as the Mac app.
+        if object.get("role").and_then(Value::as_str) == Some("drive") && !mac_rules(mux, client) {
+            return Some(shares::fail(writer, object.remove("id"), "share.not_trusted"));
+        }
         return Some(shares::handle(mux, client, &cmd, object, author.is_some(), writer));
     }
     None
+}
+
+/// Whether `client`'s acpmux links are served as the Mac app: any connection but a phone's lane,
+/// and a phone's while acpmux serves it with Full access ([`AcpmuxSocket::served_as_the_mac`]).
+fn mac_rules(mux: &Mux, client: u64) -> bool {
+    mux.control_clients().phone_lane_device(client).is_none()
+        || AcpmuxSocket::of_client(mux, client).is_some_and(|socket| socket.served_as_the_mac())
 }
 
 pub(super) fn author(mux: &Mux, client: u64) -> Option<Value> {

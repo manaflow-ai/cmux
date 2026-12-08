@@ -1869,7 +1869,7 @@ fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, &'static st
     serde_json::from_value(params).map_err(|_| "share.bad_request")
 }
 
-fn fail(writer: &MessageWriter, id: Option<Value>, code: &str) -> bool {
+pub(super) fn fail(writer: &MessageWriter, id: Option<Value>, code: &str) -> bool {
     let message = match code {
         "share.unknown" => "no such share or guest",
         "share.secret" => "the link's secret does not match",

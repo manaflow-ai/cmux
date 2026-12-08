@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refused};
+use super::super::Refusal;
+use super::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal};
 use crate::agent_message_prompt::{provenance, render};
 use crate::mux::agent_message_pump::Handover;
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn, clip};
@@ -121,8 +122,13 @@ impl crate::mux::Mux {
         }) {
             Ok(link) => link,
             // The phone was removed (or this acpmux serves no phone lane): it never runs.
-            Err(error) if lane_refused(&error) => return Handover::Failed(error.to_string()),
-            Err(_) => return Handover::Unreachable,
+            Err(error) => {
+                return match lane_refusal(&error) {
+                    Some(Refusal::PhoneRemoved) => Handover::PhoneRemoved,
+                    Some(_) => Handover::Failed(error.to_string()),
+                    None => Handover::Unreachable,
+                };
+            }
         };
         // Only a session acpmux runs, by its exact id, takes the prompt. The lookup is a read on
         // the daemon's own link: a phone's lane held to the Web's rules may read less.
@@ -170,6 +176,12 @@ impl crate::mux::Mux {
                         .is_some_and(|reason| reason.starts_with("transfer.")) =>
             {
                 Handover::Unreachable
+            }
+            // The phone was removed after its lane opened (acpmux `pairing::gate`).
+            Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
+                if socket.phone().is_some() && data["reason"] == "device.revoked" =>
+            {
+                Handover::PhoneRemoved
             }
             Ok(Heard::Answered(Err(
                 LinkError::Rpc(message, _)

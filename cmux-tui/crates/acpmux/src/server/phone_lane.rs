@@ -35,8 +35,17 @@ use tokio::sync::{mpsc, oneshot};
 /// other connection, it is unknown).
 pub(super) const METHOD: &str = "_acpmux/phone_lane";
 
-/// The longest phone id a lane may name.
-const MAX_DEVICE_BYTES: usize = 256;
+/// The longest phone id a lane may name: the most of it the phone's pairing name keeps
+/// (`pairing::phone_record_name`).
+const MAX_DEVICE_BYTES: usize = 74;
+
+/// Whether `device` is a phone id as the link gives it (a UUID): ASCII letters, digits and `-`,
+/// at most [`MAX_DEVICE_BYTES`]. Only such an id has one pairing name, the one the Mac app
+/// issues the phone's credential under; any other id names no lane.
+fn canonical_device(device: &str) -> bool {
+    (1..=MAX_DEVICE_BYTES).contains(&device.len())
+        && device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
 
 /// How long the lane's end waits for its own tasks (each already aborted or done).
 const CLOSE_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
@@ -86,12 +95,12 @@ pub(super) async fn serve<R, W>(
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
 {
-    let device = params
-        .get("device")
-        .and_then(Value::as_str)
-        .filter(|d| !d.is_empty() && d.len() <= MAX_DEVICE_BYTES);
+    let device = params.get("device").and_then(Value::as_str).filter(|d| canonical_device(d));
     let Some(device) = device else {
-        let error = RpcError::invalid_params("_acpmux/phone_lane takes {device}, the phone's id");
+        let error = RpcError::invalid_params(
+            "_acpmux/phone_lane takes {device}, the phone's id: ASCII letters, digits and -, at most 74",
+        )
+        .with_data(json!({"reason": "device.invalid"}));
         let _ = writer.write_all(Message::err(id, error).to_line().as_bytes()).await;
         return;
     };

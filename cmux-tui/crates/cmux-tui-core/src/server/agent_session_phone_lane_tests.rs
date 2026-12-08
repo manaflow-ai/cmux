@@ -44,6 +44,8 @@ enum Served {
     Off { roots: Vec<String> },
     /// The phone was removed: the lane's first line is refused (`device.revoked`).
     Removed,
+    /// An acpmux older than the lane: its first line is an unknown method (-32601).
+    Outdated,
 }
 
 /// A Mac daemon whose acpmux answers a start and folder trust (the folder trusted), behind a
@@ -113,6 +115,8 @@ fn lane_answer(served: &Served, id: &Value) -> Value {
         }
         Served::Removed => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32003,
             "message":"refused","data":{"reason":"device.revoked"}}}),
+        Served::Outdated => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,
+            "message":"method not found: _acpmux/phone_lane"}}),
     }
 }
 
@@ -124,6 +128,10 @@ fn web_refusal(served: &Served, frame: &Value) -> Option<Value> {
         Some("acp.trust.set") => Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,
             "message":"trust.remote: the folder's trust is answered only in the app or over the local unix socket",
             "data":{"reason":"trust.remote"}}})),
+        Some("session/set_mode") if frame["params"]["modeId"] == "bypassPermissions" => {
+            Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32003,
+                "message":"Full access is off for this phone","data":{"reason":"remote.mode_not_asking"}}}))
+        }
         Some("session/new")
             if !roots.iter().any(|root| {
                 frame["params"]["cwd"].as_str().is_some_and(|c| c.starts_with(root))
@@ -154,7 +162,7 @@ fn pass(client: UnixStream, upstream: &Path, served: &Served, frames: &Sender<Va
     if lane.is_some() {
         let _ = frames.send(opening.clone());
         say(&lane_answer(served, &opening["id"]));
-        if matches!(served, Served::Removed) {
+        if matches!(served, Served::Removed | Served::Outdated) {
             let _ = client.shutdown(Shutdown::Both);
             return;
         }
@@ -201,6 +209,14 @@ impl Mac {
     fn mark_phone(&mut self, device: &str) {
         let marked = self.client.request(json!({"cmd": "set-client-info", "remote": true,
             "device_id": device, "capabilities": ["phone-lane-v1"]}));
+        assert_eq!(marked["ok"], json!(true), "{marked}");
+    }
+
+    /// The mobile host's mark on a phone's Chief lane: the phone's lane, not a remote device's
+    /// (cmux-mobile-host `services.rs` `Lane::Chief`).
+    fn mark_chief_lane(&mut self, device: &str) {
+        let marked = self.client.request(json!({"cmd": "set-client-info", "device_id": device,
+            "capabilities": ["phone-lane-v1"]}));
         assert_eq!(marked["ok"], json!(true), "{marked}");
     }
 
@@ -311,16 +327,25 @@ fn a_phones_trust_answer_goes_on_its_lane() {
     }
 }
 
-/// A phone acpmux no longer serves (removed in Settings) starts nothing: the start is refused,
-/// never run on the daemon's own link instead, and the tab stays unbound.
+/// A phone acpmux no longer serves (removed in Settings) starts nothing: the start, the trust
+/// answer and an attach are refused, never run on the daemon's own link instead, and each reply
+/// says the phone was removed (`agent_session.not_trusted`, `data.reason: device.revoked`).
 #[test]
 fn a_removed_phones_start_and_trust_are_refused_and_reach_nothing() {
     let mut mac = mac("lane-removed", Served::Removed);
     mac.mark_phone(PHONE);
     let surface = mac.tab();
     let cwd = folder("removed");
-    assert_code(&mac.start(surface, &cwd), "agent_session.not_trusted");
-    assert_code(&mac.trust(surface, &cwd, Some("trusted")), "agent_session.not_trusted");
+    let attachable = agent_tab(&mac.mux, Some(SESSION));
+    for reply in [
+        mac.start(surface, &cwd),
+        mac.trust(surface, &cwd, Some("trusted")),
+        mac.client.request(json!({"cmd":"agent-session-attach","surface":attachable,
+            "limit":400,"kinds":["transcript"]})),
+    ] {
+        assert_code(&reply, "agent_session.not_trusted");
+        assert_eq!(reply["data"]["reason"], json!("device.revoked"), "{reply}");
+    }
     let frames = mac.sent();
     assert!(!lanes(&frames).is_empty(), "{frames:?}");
     let methods: Vec<&str> = frames.iter().filter_map(|f| f["method"].as_str()).collect();
@@ -463,4 +488,103 @@ fn an_off_phones_start_outside_the_web_roots_is_refused_with_acpmuxs_reason() {
     assert_eq!(started["ok"], json!(false), "{started}");
     assert_eq!(started["error_code"], json!("agent_session.refused"), "{started}");
     assert_eq!(started["data"]["reason"], json!("remote.cwd_outside_roots"), "{started}");
+}
+
+/// Full access off: a mode switch on the phone's attachment out of the asking modes is refused by
+/// acpmux's Web rule, and the reply keeps acpmux's reason (`data.reason: remote.mode_not_asking`).
+#[test]
+fn an_off_phones_mode_switch_keeps_acpmuxs_reason() {
+    let mut mac = mac("lane-off-mode", Served::Off { roots: vec!["/".into()] });
+    mac.mark_phone(PHONE);
+    let surface = agent_tab(&mac.mux, Some(SESSION));
+    let attached = mac.client.request(json!({"cmd":"agent-session-attach","surface":surface,
+        "limit":400,"kinds":["transcript"]}));
+    assert_eq!(attached["ok"], json!(true), "{attached}");
+    let switched = mac.answered_promptly(json!({"cmd":"agent-session-set-mode","surface":surface,
+        "mode_id":"bypassPermissions"}));
+    assert_code(&switched, "agent_session.refused");
+    assert_eq!(switched["data"]["reason"], json!("remote.mode_not_asking"), "{switched}");
+}
+
+/// The Chief's owner runs the agent verbs a phone's Chief lane sends (an app tab start, a mobile
+/// chat send) on links that name the phone, as the daemon lane's are: the mobile host marks that
+/// lane the phone's, without `remote`.
+#[test]
+fn a_phones_chief_lane_start_and_mobile_chat_send_go_on_its_link() {
+    let mut mac = mac("lane-chief", Served::On);
+    mac.mark_chief_lane(PHONE);
+    let surface = mac.tab();
+    let started = mac.start(surface, &folder("chief"));
+    assert_eq!(started["ok"], json!(true), "{started}");
+    let sent = mac.client.request(json!({"cmd": "mobile-chat-send", "session_id": SESSION,
+        "text": "from the phone", "prompt_id": "chief-1"}));
+    assert_eq!(sent["ok"], json!(true), "{sent}");
+    let frames = mac.sent();
+    let lanes = lanes(&frames);
+    assert!(!lanes.is_empty() && lanes.iter().all(|d| d == PHONE), "{frames:?}");
+    for method in ["session/new", "session/prompt"] {
+        let calls = named(&frames, method);
+        assert_eq!(calls.len(), 1, "{method}: {frames:?}");
+        assert_eq!(calls[0]["_lane"], json!(PHONE), "{method}: {calls:?}");
+    }
+}
+
+/// A removed phone's mobile chat send on its Chief lane says the phone was removed
+/// (`not_trusted`, `data.reason: device.revoked`), never acpmux unavailable.
+#[test]
+fn a_removed_phones_mobile_chat_send_says_it_was_removed() {
+    let mut mac = mac("lane-chief-removed", Served::Removed);
+    mac.mark_chief_lane(PHONE);
+    let sent = mac.client.request(json!({"cmd": "mobile-chat-send", "session_id": SESSION,
+        "text": "from the phone", "prompt_id": "chief-2"}));
+    assert_eq!(sent["error_code"], json!("not_trusted"), "{sent}");
+    assert_eq!(sent["data"]["reason"], json!("device.revoked"), "{sent}");
+    assert!(named(&mac.sent(), "session/prompt").is_empty());
+}
+
+/// A Drive invite lets its guest prompt with no owner approval, on the daemon's own link (the Mac
+/// app's rules): a phone's lane gives one while acpmux serves it with Full access, and an off or
+/// removed phone's is refused (`share.not_trusted`) before any share is read. A Talk invite, whose
+/// guest's prompts wait for an approval acpmux judges on the approver's link, passes the lane.
+#[test]
+fn a_phones_drive_invite_needs_its_full_access() {
+    let off = Served::Off { roots: vec!["/".into()] };
+    for (served, drive) in [(Served::On, true), (off, false), (Served::Removed, false)] {
+        let mut mac = mac("lane-share", served);
+        mac.mark_phone(PHONE);
+        for role in ["drive", "talk"] {
+            let reply = mac.client.request(json!({"cmd": "agent-session-share-invite",
+                "share_id": "share-1", "account": "ann@example.com", "role": role}));
+            let lane_refuses = role == "drive" && !drive;
+            let expected = if lane_refuses { "share.not_trusted" } else { "share.unknown" };
+            assert_code(&reply, expected);
+        }
+        let lanes = lanes(&mac.sent());
+        assert!(!lanes.is_empty() && lanes.iter().all(|d| d == PHONE), "{lanes:?}");
+    }
+}
+
+/// An acpmux older than the daemon serves no phone lane (method-not-found on its first line): a
+/// phone's start and mobile chat send are refused at once with a reason the phone can show
+/// (`agent_session.not_trusted` / `not_trusted`, `data.reason: acpmux.outdated`), and nothing runs
+/// on the daemon's own link instead.
+#[test]
+fn an_outdated_acpmux_refuses_a_phones_lane_with_its_reason() {
+    let mut mac = mac("lane-outdated", Served::Outdated);
+    mac.mark_phone(PHONE);
+    let surface = mac.tab();
+    let started = mac.answered_promptly(json!({"cmd": "agent-session-start", "app_host": APP,
+        "surface": surface, "cwd": folder("outdated")}));
+    assert_code(&started, "agent_session.not_trusted");
+    assert_eq!(started["data"]["reason"], json!("acpmux.outdated"), "{started}");
+    assert!(started["error"].as_str().is_some_and(|e| e.contains("older cmux")), "{started}");
+    let sent = mac.answered_promptly(json!({"cmd": "mobile-chat-send", "session_id": SESSION,
+        "text": "from the phone", "prompt_id": "outdated-1"}));
+    assert_eq!(sent["error_code"], json!("not_trusted"), "{sent}");
+    assert_eq!(sent["data"]["reason"], json!("acpmux.outdated"), "{sent}");
+    let frames = mac.sent();
+    assert!(!lanes(&frames).is_empty(), "{frames:?}");
+    for method in ["session/new", "session/prompt"] {
+        assert!(named(&frames, method).is_empty(), "{method}: {frames:?}");
+    }
 }

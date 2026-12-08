@@ -108,6 +108,18 @@ impl AcpmuxSocket {
     pub(crate) fn phone(&self) -> Option<&str> {
         self.phone.as_deref()
     }
+
+    /// Whether acpmux serves a link to this socket as the Mac app: the daemon's own, or a phone's
+    /// while its Full access is on. A phone held to the Web's rules, a removed one, one this
+    /// acpmux cannot serve, and a socket that does not answer are not.
+    pub(crate) fn served_as_the_mac(&self) -> bool {
+        let Some(phone) = self.phone() else { return true };
+        let asked = UnixStream::connect(&self.path).and_then(|mut stream| {
+            stream.set_write_timeout(Some(CONNECT_TIMEOUT))?;
+            name_phone(&mut stream, phone)
+        });
+        asked.unwrap_or(false)
+    }
 }
 
 /// Largest acpmux line the daemon reads: an attach or events page of
@@ -183,9 +195,40 @@ pub(crate) fn lane_refused(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported)
 }
 
+/// The refusal a reply carries when acpmux refused a phone's lane ([`lane_refused`]): a removed
+/// phone's (`device.revoked`), an acpmux older than this daemon's (`acpmux.outdated`), else not
+/// trusted. `None`: not a lane refusal.
+pub(crate) fn lane_refusal(error: &std::io::Error) -> Option<super::Refusal> {
+    let removed = error.get_ref().is_some_and(|inner| inner.is::<PhoneRemoved>());
+    let refusal = match error.kind() {
+        _ if removed => super::Refusal::PhoneRemoved,
+        std::io::ErrorKind::Unsupported => super::Refusal::PhoneLaneOutdated,
+        _ => super::Refusal::NotTrusted,
+    };
+    lane_refused(error).then_some(refusal)
+}
+
+/// What a phone is told while this Mac's acpmux is older than its daemon and serves no phone lane
+/// (until the app replaces it, normally seconds after an update).
+pub(crate) const PHONE_LANE_OUTDATED: &str =
+    "this Mac's agent service is from an older cmux and takes this phone's chats once it updates";
+
+/// acpmux's answer that the lane's phone was removed from this Mac (`device.revoked`).
+#[derive(Debug)]
+struct PhoneRemoved;
+
+impl std::fmt::Display for PhoneRemoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this phone was removed from this Mac (device.revoked)")
+    }
+}
+
+impl std::error::Error for PhoneRemoved {}
+
 /// The phone lane's first line on `stream` and acpmux's answer, read before the link's reader
-/// starts (one short line, read byte by byte so nothing after it is taken).
-fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<()> {
+/// starts (one short line, read byte by byte so nothing after it is taken): whether acpmux serves
+/// the lane as the Mac app (`origin: local`, the phone's Full access on).
+fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<bool> {
     use std::io::{Error, ErrorKind, Read as _};
     let frame = json!({"jsonrpc": "2.0", "id": 0, "method": PHONE_LANE_METHOD,
         "params": {"device": phone}});
@@ -203,17 +246,14 @@ fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<()> {
     stream.set_read_timeout(None)?;
     let answer: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
     if answer.get("result").is_some_and(Value::is_object) {
-        return Ok(());
+        return Ok(answer["result"]["origin"] == "local");
     }
     let error = &answer["error"];
     if error["data"]["reason"] == "device.revoked" {
-        return Err(Error::new(
-            ErrorKind::PermissionDenied,
-            "this phone was removed from this Mac",
-        ));
+        return Err(Error::new(ErrorKind::PermissionDenied, PhoneRemoved));
     }
     if error["code"] == METHOD_NOT_FOUND {
-        return Err(Error::new(ErrorKind::Unsupported, "acpmux serves no phone lane"));
+        return Err(Error::new(ErrorKind::Unsupported, PHONE_LANE_OUTDATED));
     }
     Err(Error::new(ErrorKind::PermissionDenied, "acpmux refused this phone's lane"))
 }

@@ -1,6 +1,6 @@
 //! Attach replay and live-stream delivery, shared by every native attach caller.
 use super::agent_session_link::list_gate::SessionListFilter;
-use super::agent_session_link::list_source;
+use super::agent_session_link::{lane_refusal, list_source};
 use super::*;
 use crate::panic_free::JsonFields;
 use cmux_json::JsonSet as _;
@@ -45,9 +45,10 @@ pub(super) fn connect_and_attach(
     });
     let link = match link {
         Ok(link) => link,
-        Err(_) => {
+        Err(error) => {
             release(sessions);
-            refuse(&writer, id, Refusal::Unavailable);
+            // A phone's lane acpmux refused says so (a removed phone: `device.revoked`).
+            refuse(&writer, id, lane_refusal(&error).unwrap_or(Refusal::Unavailable));
             return;
         }
     };

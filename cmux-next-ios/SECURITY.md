@@ -45,7 +45,9 @@ What stays, and why:
   Mac's approver key) and the folders other remote clients start chats in stay settings the
   person changes on the Mac.
 - **The person's own choices on the Mac.** The per-phone Full access switch (Settings > Devices; on
-  by default; a phone whose Full access the person turned off gets acpmux's Web rules), the per-chat
+  by default; a phone whose Full access the person turned off gets acpmux's Web rules, on its
+  `daemon` and `chief` lanes too, and says so with copy it has: a refused folder trust answer reads
+  as Not Now, a start outside the Web roots as a folder a chat can't start in), the per-chat
   Remote Control switch (every chat exposed by default), the organization's
   `sessions.allowFullAccess = false` (MDM), and incognito workspaces, which no remote device lists.
   Other switches that let a phone act (`mobile.siteDataHandoff`, `mobile.startFromPhone`,
@@ -182,6 +184,23 @@ every resource operation, on any of the person's machines and sessions.
   own link. Daemon work that is not the phone's chat stays on the daemon's
   own link: agent updates and moves, the agent inventory, chat marks, the
   Feed mailbox, taking back a queued message, and projection notices.
+  A review's threads keep the phone that sent them (`sentBy`): the chase that
+  sends an unanswered thread again goes on that phone's link, drops a removed
+  phone's threads, and skips a thread edited since it was sent. A turn the
+  lane started ends when the phone's Full access goes off or the phone is
+  removed, as a turn on its own `acpmux` service does. acpmux takes the lane
+  only for a canonical device id (ASCII letters, digits and `-`, at most 74
+  bytes; else `invalid_params` with `device.invalid`). Replies keep acpmux's
+  reason in `data.reason`, on `agent-session-*` and `mobile-chat-*` alike: a
+  removed phone's `device.revoked`, and with Full access off acpmux's own
+  (`trust.remote`, `remote.*`). An acpmux older than the daemon serves no
+  phone lane: the phone's agent verbs are refused at once
+  (`data.reason` `acpmux.outdated`), never run on the daemon's own link,
+  until the app replaces that acpmux. A link share's Drive role, whose guests
+  prompt with no owner approval on the daemon's own link, is granted from
+  this lane only while acpmux serves it with Full access (otherwise
+  `share.not_trusted`); View and Talk grants are unchanged, since a Talk
+  guest's prompt waits for an approval acpmux judges on the approver's link.
 - The daemon keeps incognito workspaces from a remote device
   (`incognito_remote.rs`): a request that names one, or its sidebar item,
   gets the unknown-object answer; replies leave them out (session snapshot,
@@ -227,8 +246,18 @@ every resource operation, on any of the person's machines and sessions.
   `trust.remote` and `remote.cwd_outside_roots`),
   cmux-tui `tests/agent_message_phone_lane.rs` (a message on, off and
   removed; the Mac's own unchanged), cmux-tui-core `send_tests.rs` (a review),
-  hostd `services.rs` and `tests/remote_mark.rs` (the mark), and
-  `host.rs` (a removal closes the phone's link).
+  hostd `services.rs` and `tests/remote_mark.rs` (the mark, the Chief lane's
+  included), and `host.rs` (a removal closes the phone's link). Also: acpmux
+  `turning_full_access_off_or_removing_the_phone_ends_its_lanes_running_turn`
+  and `a_lane_naming_a_phone_id_that_is_not_canonical_is_refused`;
+  cmux-tui-core `a_phones_chief_lane_start_and_mobile_chat_send_go_on_its_link`,
+  `a_removed_phones_mobile_chat_send_says_it_was_removed`,
+  `an_off_phones_mode_switch_keeps_acpmuxs_reason`,
+  `a_phones_drive_invite_needs_its_full_access`,
+  `an_outdated_acpmux_refuses_a_phones_lane_with_its_reason`, and the chase's
+  `a_phones_thread_is_chased_on_the_phones_link`,
+  `a_removed_phones_threads_are_dropped_from_the_chase` and
+  `an_edited_thread_is_not_chased_until_it_is_sent_again`.
 
 ## `acpmux`: a splice to the app's acpmux WebSocket
 
@@ -415,6 +444,15 @@ checks only identity:
 - A machine peer keeps the pre-T45 rules (`ChiefPolicy::for_machine()`,
   `chief_policy/machine.rs`): default deny, exact command and parameter
   lists, and only conversations between the owner and agents.
+- Agent verbs on this lane follow the phone's own Full access, as on
+  `daemon`: before the phone's first line hostd marks the connection the
+  phone's lane (`set-client-info` with the link's device id and
+  `phone-lane-v1`, without `remote`), and the owner opens the acpmux links
+  for the phone's `agent-session-*` and `mobile-chat-*` verbs naming the
+  phone. The owner normally reaches the Mac app's acpmux and pairing store;
+  an owner another build started reaches that build's acpmux, which serves
+  the lane by its own record of the phone, or under the dashboard's Web
+  rules when it has none. A machine peer's Chief lane is not marked.
 
 | Rule 2 question | Answer |
 | --- | --- |

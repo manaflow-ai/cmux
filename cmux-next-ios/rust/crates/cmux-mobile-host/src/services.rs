@@ -564,7 +564,9 @@ enum LinePolicy {
     Daemon(DaemonPolicy),
     /// A machine peer's daemon lane.
     Machine(crate::machine_policy::MachinePolicy),
-    Chief(ChiefPolicy),
+    /// The Chief lane, and the paired phone it serves (`None` for a machine peer), which hostd
+    /// marks as that phone's lane before its first line ([`Lane::Chief`]).
+    Chief(ChiefPolicy, Option<String>),
 }
 
 impl LinePolicy {
@@ -576,7 +578,7 @@ impl LinePolicy {
         match self {
             Self::Daemon(policy) => (policy.evaluate(line), None),
             Self::Machine(policy) => (policy.evaluate(line), None),
-            Self::Chief(policy) => {
+            Self::Chief(policy, _) => {
                 let verdict = policy.evaluate(line);
                 let canonical = matches!(verdict, Verdict::Forward)
                     .then(|| {
@@ -593,7 +595,7 @@ impl LinePolicy {
     fn reply(&self, line: Vec<u8>) -> Option<Vec<u8>> {
         match self {
             Self::Daemon(_) | Self::Machine(_) => Some(line),
-            Self::Chief(policy) => {
+            Self::Chief(policy, _) => {
                 let body = line.strip_suffix(b"\n").unwrap_or(&line);
                 let mut out = policy.filter_reply(body)?;
                 out.push(b'\n');
@@ -692,7 +694,10 @@ async fn chief(
         None => ChiefPolicy::new(),
     };
     let policy = if machine { policy.for_machine() } else { policy };
-    splice(&path, "chief", LinePolicy::Chief(policy), None, sender, receiver, None).await
+    // A phone's Chief lane names the phone to the Chief's owner, whose agent verbs then reach
+    // acpmux as that phone (T45), as on its daemon lane. A machine peer is no phone.
+    let phone = (!machine).then(|| peer.device_id.clone());
+    splice(&path, "chief", LinePolicy::Chief(policy, phone), None, sender, receiver, None).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -744,6 +749,11 @@ enum Lane {
     Phone,
     /// A paired machine peer's.
     Machine,
+    /// A paired phone's Chief lane: [`PHONE_LANE_CAPABILITY`] and the phone's id, without
+    /// `remote` (the Chief's owner keeps no incognito workspace, and its conversations stay as
+    /// the phone sees them today). The owner's agent verbs (`agent-session-*`, `mobile-chat-*`,
+    /// an agent message or a review) then reach acpmux as the phone, by its own Full access.
+    Chief,
 }
 
 /// [`mark_remote`], waiting at most `wait` for the daemon's answer (tests shorten it).
@@ -763,10 +773,12 @@ where
     let mut request = serde_json::json!({
         "cmd": "set-client-info",
         "id": REMOTE_MARK_ID,
-        "remote": true,
         "device_id": device,
     });
-    if lane == Lane::Phone {
+    if lane != Lane::Chief {
+        request["remote"] = Value::Bool(true);
+    }
+    if lane != Lane::Machine {
         request["capabilities"] = serde_json::json!([PHONE_LANE_CAPABILITY]);
     }
     let mut request = request.to_string();
@@ -814,7 +826,7 @@ async fn splice(
     let reply_phone = match &policy {
         LinePolicy::Daemon(daemon) => Some((daemon.device_id().to_owned(), Lane::Phone)),
         LinePolicy::Machine(machine) => Some((machine.device_id().to_owned(), Lane::Machine)),
-        LinePolicy::Chief(_) => None,
+        LinePolicy::Chief(_, phone) => phone.clone().map(|phone| (phone, Lane::Chief)),
     };
     let socket = UnixStream::connect(path)
         .await
@@ -822,9 +834,9 @@ async fn splice(
     let (daemon_read, mut daemon_write) = socket.into_split();
     let mut daemon_reader = BufReader::with_capacity(64 * 1024, daemon_read);
     // A phone's or a machine's lane is a remote device's before its first line reaches the daemon.
-    // The Chief lane is unmarked: it reaches the Chief's conversation owner (`cmux-chief-*`,
-    // chief_policy.rs), a session of conversations the person opens as on the Mac, never the
-    // Mac's workspaces where an incognito one lives.
+    // A phone's Chief lane is marked that phone's lane only, not a remote device's: it reaches the
+    // Chief's conversation owner (`cmux-chief-*`, chief_policy.rs), a session of conversations
+    // the person opens as on the Mac, never the Mac's workspaces where an incognito one lives.
     if let Some((device, lane)) = &reply_phone {
         mark_remote(&mut daemon_reader, &mut daemon_write, device, *lane, label).await?;
     }
@@ -2568,6 +2580,23 @@ mod tests {
 
     /// T45: a machine peer's lane is marked remote with its device id, never as a phone's lane:
     /// acpmux has no phone record for it, and the daemon names no phone on its links.
+    /// T45: a phone's Chief lane is marked that phone's lane before its first line, so the
+    /// Chief's owner names the phone on each acpmux link for its agent verbs; it is not marked a
+    /// remote device's (the Chief's owner keeps no incognito workspace).
+    #[tokio::test]
+    async fn a_phones_chief_lane_is_marked_its_lane_but_not_remote() {
+        let answered = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":true,"data":{}}));
+        let mut read = std::io::Cursor::new(answered.into_bytes());
+        let mut write = Vec::new();
+        mark_remote(&mut read, &mut write, "phone-7", Lane::Chief, "chief").await.unwrap();
+        let sent: Value = serde_json::from_str(String::from_utf8(write).unwrap().trim()).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({"cmd":"set-client-info","id":REMOTE_MARK_ID,"device_id":"phone-7",
+                "capabilities":["phone-lane-v1"]})
+        );
+    }
+
     #[tokio::test]
     async fn a_machine_lanes_mark_declares_no_phone_lane() {
         let answered = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":true,"data":{}}));

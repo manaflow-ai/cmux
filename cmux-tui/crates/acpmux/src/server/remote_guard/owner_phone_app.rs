@@ -35,6 +35,21 @@ pub(in crate::server) fn is(
     origin == Origin::LocalApp && auth == ConnAuth::Device && hub.owner_phone_as_app(sender)
 }
 
+/// The phone a paired phone's daemon lane (`phone_lane.rs`) is served as, with its Full access on:
+/// what the lane sends is that phone's, as what its own credential sends is
+/// (`remote_guard::sending_device`), so a turn it started ends when the setting goes off or the
+/// phone is removed (`Hub::hold_policies_again`, #76046). Read only for a request not held to the
+/// Web's rules: a Cloud mobile prompt on the lane stays at that floor, as on the daemon's own link.
+pub(in crate::server) fn lane_phone(conn: &Conn) -> Option<String> {
+    match &conn.transport {
+        crate::server::Transport::PhoneLane {
+            served: crate::pairing::PhoneLane::Phone { id, full_access: true },
+            ..
+        } => Some(id.clone()),
+        _ => None,
+    }
+}
+
 /// A method the person rule (`Hub::person_check`) still judges for the owner's phone as the app:
 /// an answer to a permission or a group of them (an allow carries the person's proof or the
 /// phone's signed approver decision), who may sign one, this Mac's approver key, and the folders
