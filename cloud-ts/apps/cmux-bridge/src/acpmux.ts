@@ -51,7 +51,12 @@ export const PORTABLE_MAX_PATH_BYTES = 103;
  * the OS cannot bind (an absolute `ACPMUX_SOCKET` past 103 bytes, a home whose socket is 96 or more)
  * is acpmux's short alias `/tmp/acpmux-<uid>/<fnv1a64>.sock`, or connect fails EINVAL. */
 export function socketPath(env: Record<string, string | undefined> = process.env, uid: number = process.getuid?.() ?? 0): string {
-  if (env.ACPMUX_SOCKET) return socketFor(env.ACPMUX_SOCKET, uid);
+  const configured = env.ACPMUX_SOCKET;
+  // As `environment::socket_path` reads it: only an absolute path past the limit is aliased; any other is used as given.
+  if (configured) {
+    if (process.platform === "win32" || !configured.startsWith("/") || Buffer.byteLength(configured) <= PORTABLE_MAX_PATH_BYTES) return configured;
+    return shortAlias(configured, uid);
+  }
   const home = resolve(env.ACPMUX_HOME || join(homedir(), ".acpmux"));
   const preferred = join(home, "acpmux.sock");
   if (process.platform === "win32" || Buffer.byteLength(preferred) < 96) return preferred;
