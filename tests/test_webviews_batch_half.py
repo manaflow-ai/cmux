@@ -36,3 +36,17 @@ def test_ci_web_wires_the_half_for_batch_only():
     wf = (ROOT / ".github/workflows/ci-web.yml").read_text()
     assert "CI_BATCH_REACT_HALF: ${{ vars.CI_BATCH_REACT_HALF || '1' }}" in wf
     assert '[ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$CALL_ONLY" ]' in wf
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

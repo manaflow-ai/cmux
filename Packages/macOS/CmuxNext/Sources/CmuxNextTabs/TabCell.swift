@@ -179,7 +179,9 @@ final class TabCell {
     var badgeLayer: CALayer?
     var statusGlyphLayer: StatusIndicatorLayer? // a status icon set's badge mark (TabCell+StatusBadge)
     var closeBackgroundLayer: CALayer?
-    var closeGlyphLayer: CAShapeLayer?
+    var closeGlyphLayer: CALayer?
+    /// Last tint applied to `closeGlyphLayer` (rest: `Palette.textSecondary`, hovered/pressed: `Palette.textPrimary`).
+    var closeGlyphTint: NSColor?
     /// The machine badge, created while the item names a remote machine.
     var machineLayer: ChromeTextLayer?
     /// The machine badge as a glyph (`TabItem.machineBadgeIcon`), in place of `machineLayer`.
@@ -358,12 +360,12 @@ final class TabCell {
         let token = animated ? ChromeHover.fade(showing: showing ?? (isLifted || fillsSelection || isMultiSelected || isHovered)) : nil
         // An instant change also ends a fill still easing in.
         if (token.map(Motion.tabs.duration) ?? 0) == 0 {
-            for layer in [backgroundLayer, closeBackgroundLayer, audioBackgroundLayer].compactMap({ $0 }) { layer.removeAnimation(forKey: "backgroundColor") }
+            for layer in [backgroundLayer, audioBackgroundLayer].compactMap({ $0 }) { layer.removeAnimation(forKey: "backgroundColor") }
         }
-        Motion.tabs.transaction(token) { applyColors() }
+        Motion.tabs.transaction(token) { applyColors(animated: animated) }
     }
 
-    private func applyColors() {
+    private func applyColors(animated: Bool) {
         themeScope.perform {
             backgroundLayer.shadowColor = Palette.shadow.cgColor
             let multi = isMultiSelected && !isSelected
@@ -416,7 +418,7 @@ final class TabCell {
             applyGlass()
             applySeparatorColor()
         }
-        applyCloseColors()
+        applyCloseColors(animated: animated)
         applyBadgeColor()
     }
 
@@ -472,6 +474,7 @@ final class TabCell {
             layoutParts(slotWidth: bounds.width, onPath: false)
             if wasOnPath { updateMarquee() }
         }
+        Motion.tabs.settleTitleRoll(titleLayer) // one title: a rename's outgoing copy stays only where the title still is
     }
 
     /// The icon's leading x in a pill `pillWidth` wide for `form`: the content inset beside a title,
@@ -594,22 +597,18 @@ final class TabCell {
         if let closeRect {
             let appearing = !hasCloseLayers
             let (closeBackgroundLayer, closeGlyphLayer) = makeCloseLayers()
-            // Helium's plate, centered on the x's square (tab_close_button.cc's highlight around its contents or its
-            // whole button): 14 pt on a tab under 32 pt, 24 pt from 32 pt, with its 4 pt corner. It stays inside the
-            // pill and a point clear of a favicon shown before it, so a narrow tab shrinks it, centered still.
+            // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose`): a `closePlateSide` square
+            // with its continuous proportional corner, centered on `closeRect`, kept inside the pill and clear of the icon.
             var plateSide = min(m.closePlateSide, bounds.height, 2 * (bounds.width - closeRect.midX))
             if visibility.showsIcon, iconFrame.maxX <= closeRect.minX { plateSide = min(plateSide, 2 * (closeRect.midX - iconFrame.maxX - 1)) }
             plateSide = max(closeRect.width, plateSide)
             let plate = CGRect(x: pixel(closeRect.midX - plateSide / 2), y: pixel(midY - plateSide / 2), width: plateSide, height: plateSide)
             closeBackgroundLayer.frame = plate
             closeBackgroundLayer.cornerRadius = min(m.closeCornerRadius, plateSide / 2)
-            closeGlyphLayer.lineWidth = m.closeGlyphLineWidth
-            let ink = m.closeGlyphInk, inset = m.closeGlyphPathInset
-            let glyph = CGRect(x: pixel(plate.midX - ink / 2), y: pixel(plate.midY - ink / 2), width: ink, height: ink)
-                .insetBy(dx: inset, dy: inset)
-            // The glyph's layer is its own rect, so a strip move animates where it is, not its path.
+            let glyphSide = min(m.closeGlyphSize, plateSide)
+            let glyph = CGRect(x: pixel(plate.midX - glyphSide / 2), y: pixel(plate.midY - glyphSide / 2), width: glyphSide, height: glyphSide)
             closeGlyphLayer.frame = glyph
-            closeGlyphLayer.path = Self.closeGlyphPath(in: CGRect(origin: .zero, size: glyph.size))
+            if let mask = closeGlyphLayer.mask { mask.frame = CGRect(origin: .zero, size: glyph.size) }
             if onPath {
                 closeBackgroundLayer.opacity = 1
                 closeGlyphLayer.opacity = 1
