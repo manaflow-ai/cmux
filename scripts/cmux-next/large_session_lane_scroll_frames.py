@@ -42,6 +42,8 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   stress_still                   the control: 15 s under the same load with no scroll event, the list untouched. What
                                  the load alone costs in frames (it runs last: the load grows over its window, so it
                                  is compared with the scenarios beside it, not with the first)
+  stress_wheel_fling_filmed      scroll-only runs: the stressed wheel fling once more with the app's own window recorder
+                                 on (`debug.motion` `record_*`), the movie beside the report; told, never gated
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
   pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
   after_relaunch.launch_flick    the flick as soon as the relaunched app lists the session (the relaunch phase)
@@ -402,8 +404,51 @@ def still(times, delivered, arm, seconds=15.0):
     time.sleep(seconds)  # the length of the window: nothing is sent
 
 
+def filmed(arm, name: str, run_scenario) -> dict:
+    """`run_scenario()` with the app's own window recorder on (`debug.motion` `record_*`: every frame the window
+    server composites for the app's windows, as a movie, with no main-thread work per frame and no screen-recording
+    grant). The movie is `<arm.out>/scroll-<name>.mov`; the scenario's row says what the recorder counted. A filmed
+    scenario is for a person's eyes: its numbers are told and never gated (the recorder's own encoder runs beside it)."""
+    path = os.path.join(arm.out, f"scroll-{name}.mov")
+    read = lambda: arm.call("debug.motion", {"action": "record_read"}, timeout=60) or {}
+    movie = {"path": path}
+    try:
+        started = arm.call("debug.motion", {"action": "record_start", "path": path, "seconds": 90, "mbps": 8, "rows": [], "columns": []}, timeout=60) or {}
+        deadline = time.monotonic() + 10
+        state = started
+        while not started.get("error") and time.monotonic() < deadline:
+            state = read()
+            if state.get("capturing") or state.get("error"):
+                break
+            time.sleep(0.1)
+        movie["capturing"], movie["start_error"] = bool(state.get("capturing")), started.get("error") or state.get("error")
+    except Exception as failure:  # noqa: BLE001  a recorder that is not there must not lose the scenario
+        movie["start_error"] = f"{type(failure).__name__}: {failure}"[:200]
+    try:
+        run_scenario()
+    finally:
+        try:
+            arm.call("debug.motion", {"action": "record_stop"}, timeout=60)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                state = read()
+                if state.get("written") or state.get("error"):
+                    break
+                time.sleep(0.25)
+            movie.update({key: state.get(key) for key in ("written", "frames", "complete", "idle", "encoder_not_ready", "stopped_by",
+                                                          "filter", "movie_status", "error") if key in state})
+            movie["bytes"] = os.path.getsize(path) if os.path.exists(path) else None
+            if os.path.exists(path + ".scan"):
+                os.remove(path + ".scan")  # the recorder's pixel rows: not asked for, not kept
+        except Exception as failure:  # noqa: BLE001
+            movie["stop_error"] = f"{type(failure).__name__}: {failure}"[:200]
+    return movie
+
+
 # Scenarios whose events are not one-per-call wheel events: no clip move is asked of them.
 UNPACED = ("stress_burst", "stress_still")
+# The filmed scenario of a scroll-only run: the stressed wheel fling once more, with the window recorder on.
+FILMED = "stress_wheel_fling_filmed"
 
 
 class Load:
@@ -513,13 +558,21 @@ def run(arm) -> dict:
         scenario("idle_flick", flick)
         scenario("idle_slow", slow)
         if arm.report["agents"].get("chats"):
-            load = Load(arm, 420 if spec else 220)  # a loaded Mac takes longer over the same events
+            # The chats take turns for the whole stressed block: longer on a loaded Mac (the same events take longer)
+            # and in a scroll-only run (two scenarios more: the control and the filmed one).
+            load = Load(arm, 420 if spec else 300 if getattr(arm.opts, "scroll_only", False) else 220)
             try:
                 time.sleep(4)  # the first turns have started
                 for name, body in (("stress_wheel_fling", wheel_fling), ("stress_wheel_fling_pointer", wheel_fling_pointer),
                                    ("stress_flick", flick), ("stress_slow", slow), ("stress_burst", burst), ("stress_still", still)):
                     scenario(name, body)
                     rows[name]["turns_still_running"] = load.driver.poll() is None  # the chats were taking turns to its end
+                if getattr(arm.opts, "scroll_only", False):
+                    # A scroll-only run is an investigation: its last stressed scenario is the headline again, filmed.
+                    movie = filmed(arm, FILMED, lambda: scenario(FILMED, wheel_fling))
+                    if FILMED in rows:
+                        rows[FILMED]["movie"] = movie
+                        rows[FILMED]["turns_still_running"] = load.driver.poll() is None
             finally:
                 out["load"] = load.end()
         else:
@@ -556,7 +609,7 @@ def run(arm) -> dict:
         json.dump(out, handle)
     # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
     for name, row in rows.items():
-        if name not in ("stress_wheel_fling", "stress_wheel_fling_pointer", "idle_wheel_fling"):
+        if name not in ("stress_wheel_fling", "stress_wheel_fling_pointer", "idle_wheel_fling", FILMED):
             row.pop("per_frame", None)
     out["summary"] = summary(rows)
     return out
@@ -565,7 +618,7 @@ def run(arm) -> dict:
 def summary(rows: dict) -> dict:
     """The gated numbers of each scenario, flat (pure)."""
     return {name: {} if row.get("error") else {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
-            for name, row in rows.items() if isinstance(row, dict)}
+            for name, row in rows.items() if isinstance(row, dict) and name != FILMED}
 
 
 def after_relaunch(arm, began) -> dict:

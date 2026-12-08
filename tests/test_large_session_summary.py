@@ -331,6 +331,24 @@ class ScrollLane(unittest.TestCase):
         self.assertEqual(step(4, disk=34.9), "quit")
         self.assertGreaterEqual(load.DISK_FLOOR_GIB, 35)
 
+    def test_the_filmed_scenario_is_told_and_never_gated(self):
+        lane = self.lane
+        flat = lane.summary({"stress_wheel_fling": {"frames": 900, "dropped_pct": 3.0}, lane.FILMED: {"frames": 800, "dropped_pct": 9.0}})
+        self.assertEqual(sorted(flat), ["stress_wheel_fling"])
+
+    def test_a_recorder_that_fails_does_not_lose_the_scenario(self):
+        class Arm:
+            out = tempfile.gettempdir()
+
+            def call(self, method, params=None, timeout=120):
+                raise RuntimeError("unknown method")
+
+        ran = []
+        movie = self.lane.filmed(Arm(), "x", lambda: ran.append(1))
+        self.assertEqual(ran, [1])
+        self.assertIn("unknown method", movie["start_error"])
+        self.assertIn("unknown method", movie["stop_error"])
+
     def test_a_window_with_no_frame_is_unmeasured_not_zero(self):
         row = self.lane.frame_metrics({"error": "unknown method"})
         self.assertIsNone(row["frames"])
