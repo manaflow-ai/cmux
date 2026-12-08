@@ -2679,13 +2679,43 @@ jobs:
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+      # Why: the R2 seed's key hashes the workspace path, and every elastic runner slot has its own, so this job
+      # missed the seed and compiled about 690 crates cold: 45 min and cut on a loaded runner (nightly runs
+      # 48096817891 and 48114731212, 2026-12-08). The runner's stable target dir (scripts/ci/fleet-rust-cache.sh,
+      # as reload-build.yml uses) and a CARGO_HOME beside it keep the last nightly's build on the runner, so the
+      # next build commit compiles only what changed. Before the seed restore: a warm target takes no R2 target,
+      # and the registry lands in the stable CARGO_HOME. Detector: tests/test_ci_nightly_shelf_warm_target.py.
+      - name: Keep the shelf build in the runner's stable target dir
+        if: ${{ runner.environment == 'self-hosted' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d cmux-tui/target/debug/deps && ! -L cmux-tui/target ]]; then
+            echo "shelf: this workspace already holds a build; kept"
+            exit 0
+          fi
+          # shellcheck disable=SC1091
+          source scripts/ci/fleet-rust-cache.sh
+          dir="$(fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui")"
+          mkdir -p "$dir/target" "$dir/cargo-home"
+          # An empty target dir left in the workspace would take the link inside it.
+          if [[ -e cmux-tui/target && ! -L cmux-tui/target ]]; then
+            mv cmux-tui/target "$RUNNER_TEMP/shelf-target-empty-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fi
+          ln -sfn "$dir/target" cmux-tui/target
+          echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"
+          echo "shelf: warm target dir $dir ($(find "$dir/target" -maxdepth 3 -name deps -type d | wc -l) profile dirs)"
       # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
         timeout-minutes: 8
         continue-on-error: true
         uses: ./.github/actions/shelf-cargo-seed
+      # Bounded below the job's 45: a build that has not finished by then is a cold one on a loaded runner, and the
+      # job held its runner slot for the whole 45 (2026-12-08). This check does not block publishing.
       - name: Every Discover listing installs and shows something, on the build commit
         id: shelf
+        timeout-minutes: 30
         run: bash scripts/ci/app-store-shelf-check.sh
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-27-check-nightly-app-store-shelf-1.md
