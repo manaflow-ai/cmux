@@ -494,6 +494,15 @@ async function stripeNextPlanCheckout(
     const stackUserId = checkoutPrincipalId(user.id, "user");
     captureCheckoutAuthenticated(request, user.id, plan, attribution);
 
+    // Same rule as classic checkout: an App Store NEXT subscription that may
+    // still charge manages its plan in the App Store, and a Stripe NEXT
+    // subscription next to it would bill twice. A failed read throws: fail closed.
+    const appStoreSubscription = await appleSubscriptionBlockingStripeCheckout(user.id, { family: "next" });
+    if (appStoreSubscription) {
+      captureCheckoutDecision(user.id, plan, appStoreSubscription.planId, "app_store_managed", attribution, interval);
+      return NextResponse.redirect(new URL("/dashboard/billing", requestOrigin(request)));
+    }
+
     const activeNextPlan = await activeNextPlanForUser(cloudDb(), stackUserId);
     if (activeNextPlan && nextPlanRank(activeNextPlan) >= nextPlanRank(plan)) {
       captureCheckoutDecision(user.id, plan, activeNextPlan, "already_active", attribution, interval);
