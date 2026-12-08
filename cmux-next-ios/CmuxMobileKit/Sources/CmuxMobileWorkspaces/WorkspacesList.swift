@@ -205,7 +205,9 @@ public struct WorkspacesList: View {
     }
 
     /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
-    var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
+    var isRefreshing: Bool {
+        store.teamDataState == .loading || inbox.isUpdating || macs.contains { store.macListReading.contains($0.id) }
+    }
 
     /// A refresh runs over the rows: not the first load or a failure (the page says those), not
     /// over the list's own placeholder rows, not while a Mac says it is starting (its words show).
@@ -213,6 +215,18 @@ public struct WorkspacesList: View {
     var updatesOverRows: Bool {
         guard isRefreshing, launchState.allowsUpdatingNotice, startingWait == nil else { return false }
         return !Self.listShowsPlaceholder(inbox)
+    }
+
+    /// A Mac shows only part of its list while the rest is read: "Updating…" shows at once (the
+    /// slow-refresh wait is for a whole list refreshed under the person, never for a part).
+    var showsPartialList: Bool {
+        macs.contains { store.macListPartial.contains($0.id) && store.macListReading.contains($0.id) }
+    }
+
+    /// Whether the top toast says "Updating…": a refresh over the rows past the quiet bound, or at
+    /// once over a part of a list.
+    static func showsUpdating(gateShown: Bool, updatesOverRows: Bool, partial: Bool) -> Bool {
+        gateShown || (updatesOverRows && partial)
     }
 
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
@@ -1507,7 +1521,8 @@ struct WorkspacesRefreshWatch: View {
     var body: some View {
         Color.clear
             .onChange(of: host.updatesOverRows, initial: true) { _, on in gate.update(down: on) }
-            .onChange(of: gate.isShown, initial: true) { _, shown in
+            .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
+                                                       partial: host.showsPartialList), initial: true) { _, shown in
                 if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }
             }
     }
