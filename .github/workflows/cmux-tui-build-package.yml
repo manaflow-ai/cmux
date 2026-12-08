@@ -145,6 +145,14 @@ on:
         required: false
         default: false
         type: boolean
+      reuse_by_tree:
+        description: >-
+          A test or check caller: a leg may reuse the stored result of another commit with the same cmux-tui
+          source tree (scripts/ci/build_result.py). Off for anything that ships (npm, PyPI, attestations, the
+          nightly, release and machine channel builds), whose binaries keep their own commit as their identity.
+        required: false
+        default: false
+        type: boolean
       build_agent_plugin:
         description: "Build and upload the Unix userland agent screen-detection plugin"
         required: false
@@ -463,7 +471,7 @@ jobs:
           RESULT_DIR: ${{ runner.temp }}/build-result
           RESULT_KEY: ${{ steps.stored-key.outputs.key }}
         shell: bash
-        run: python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
+        run: BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
 
       # Runs only on a verified hit, so its success is the hit count (the reuse hit rate counts this step by name).
       - name: Reuse the stored build result
