@@ -528,8 +528,15 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
-        // The preceding turn can install a fallback while this prompt is in the queue.
-        // Check after claiming the turn, including for a prompt restored after admission defers.
+        // A provider-requested fallback follows retries of the previous prompt. Restore before
+        // checking for a required restart so this prompt's child uses the selected model.
+        if after_turn.is_none()
+            && let Err(e) = Box::pin(self.restore_asked_capacity_fallback(session)).await
+        {
+            self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
+            return Err(e);
+        }
+        // The preceding turn can require a restart while this prompt is in the queue.
         if session.respawn_required.load(Ordering::SeqCst) {
             let restart = async {
                 self.wait_required_prompt_restart(
@@ -909,7 +916,7 @@ impl Hub {
                     tracing::info!(session = %session.id, "agent start ended by the shutdown: {e}");
                     e = super::shutdown::shutting_down_error();
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -964,7 +971,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            
+
             drop(guard);
             return Err(e);
         }
@@ -977,7 +984,7 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -1110,7 +1117,7 @@ impl Hub {
                     child.kill().await;
                 }
                 self.forum_turn_end(session, &told, false);
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -1120,23 +1127,14 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
         };
-        // The remote floor fired before the prompt went out (a mode write
-        // in the gap): the prompt is not sent. After this point the floor's
-        // cancel reaches the agent after the prompt (`remote_floor.rs`).
-        // A machine's Full access that ended since the dispatch check (`full_access_hold`).
-        let full_access_ended = || {
-            self.full_access_hold(&session.meta(), control, device.as_deref())
-                .err()
-                .map(|_| "remote.full_access_device")
-        };
-        if control == Control::Web
-            && let Some(reason) = self.remote_floor_breach(session).or_else(full_access_ended)
-        {
+        // The floor fired, or a sender's Full access ended, since the dispatch check: the
+        // prompt is not sent (`remote_floor.rs` `floor_before_prompt`).
+        if let Some(reason) = self.floor_before_prompt(session, control, device.as_deref()) {
             let e = RpcError::new(-32000, "the remote floor cancelled this turn before its prompt")
                 .with_data(json!({"reason": reason}));
             self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined, &rules);
@@ -1144,7 +1142,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            
+
             drop(guard);
             return Err(e);
         }
@@ -1194,7 +1192,6 @@ impl Hub {
             confirm_team_write || delivers_context,
             None,
             || {
-                
                 if delivers_context {
                     let mut m =
                         session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1485,7 +1482,7 @@ impl Hub {
                 carried.as_deref(),
             )
             .await;
-        
+
         if let Some(c) = &carried {
             self.start_carried(session, &child, &turn_id, c, guard.take_slot(), install_turn);
         }
@@ -1524,14 +1521,12 @@ impl Hub {
         if result.is_ok() && !detached {
             self.capacity_gate_answered(session);
         }
-        // A turn that ended well on a capacity fallback puts the chat's own model back
-        // (`auto_resume/capacity_failover.rs`).
-        if !detached
-            && result
-                .as_ref()
-                .is_ok_and(|v| v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
-        {
-            self.restore_after_capacity(session);
+        // A finished retry puts the chat's own model back once it has no continuation left.
+        let answered = result
+            .as_ref()
+            .is_ok_and(|v| v.get("stopReason").and_then(Value::as_str) != Some("cancelled"));
+        if !detached && (answered || (carried.is_none() && !self.continuation_pending(session))) {
+            self.restore_after_capacity(session, answered);
         }
         // The agent a Stop ended starts again on the same conversation now, while this turn's
         // lock is still held: the next queued turn finds it running (`cancel.rs`).

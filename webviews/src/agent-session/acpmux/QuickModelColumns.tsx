@@ -173,11 +173,13 @@ function markFades(list: HTMLElement) {
 /// Keeps the rail's highlighted tab in view as the keyboard moves it. The models column keeps its own
 /// (ModelRowWindow), from the rows' heights, not the row's drawn place: a row gliding up from far below
 /// scrolled the list down to its old place and it stayed there (Lucas 2026-11-25, a search for "pi").
+/// The effect returns nothing: Chromium's scroll methods return a Promise (Chrome 158, CEF 159), and React
+/// calls a returned value as the effect's cleanup. The Promise threw on the next tab or on unmount, and the
+/// pane's boundary reloaded the page (a New Tab Send unmounts the picker).
 function useRowInView(list: React.RefObject<HTMLDivElement | null>, key: unknown) {
-  useLayoutEffect(
-    () => list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" }),
-    [list, key],
-  );
+  useLayoutEffect(() => {
+    list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" });
+  }, [list, key]);
 }
 
 type QuickSurfaceProps = React.ComponentProps<typeof QuickModelMenu>;
