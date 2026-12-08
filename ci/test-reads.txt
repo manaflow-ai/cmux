@@ -452,7 +452,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateHighlights.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/WebUpdates/WebUpdater.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/PaletteMenuVocabularyTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentChatActionFixture.swift
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudStartSessionTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KillSwitchesTests.swift
