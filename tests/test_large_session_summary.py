@@ -1034,7 +1034,8 @@ Total number in stack (recursive counted multiple, when >=5):
         body["arms"]["large"]["competitors"] = {"scroll_frames": out}
         made = summary.summarize([{"side": "head", "n": 1, "report": body}])
         text = summary.page(dict(made, launch={}))
-        for word in ("app path</small>", "30 of 30", "The New Tab spare pool's stalls placed against", "NewTabSparePool.fit 1 (80 ms)"):
+        for word in ("app path</small>", "30 of 30", "The New Tab spare pool's stalls placed against", "NewTabSparePool.fit 1 (80 ms)",
+                     "</table><p>The app answers every call of the lane before the next is sent, so a scenario's first scroll event cannot land in a block"):
             test.assertIn(word, text)
         test.assertNotIn("short path</small>", text)
 

@@ -595,10 +595,11 @@ def scroll_section(runs: list) -> str:
             if pools:
                 inner.append("<p>The New Tab spare pool's stalls placed against each scenario's scroll, by the stall journal's clock: begun before "
                              "the first scroll event (and how much of them the scroll then waited behind), during the scroll (and how soon after an "
-                             "event the soonest began: on the app path every scroll pushes the pool's warm back), or after the last. The lane sends "
-                             "its first event when the app has just answered a call, so it cannot begin a scroll in the middle of a block as a hand "
-                             "can.</p>" + table(["scenario", "pool stalls", "ms", "scroll s", "begun before the scroll", "begun during it", "soonest ms after an event",
-                                                 "inside a scroll event's handling", "begun after it", "journal tag", "started by"], pools))
+                             "event the soonest began: on the app path every scroll pushes the pool's warm back), or after the last.</p>"
+                             + table(["scenario", "pool stalls", "ms", "scroll s", "begun before the scroll", "begun during it", "soonest ms after an event",
+                                      "inside a scroll event's handling", "begun after it", "journal tag", "started by"], pools)
+                             + "<p>The app answers every call of the lane before the next is sent, so a scenario's first scroll event cannot land in a "
+                               "block that is already running, as a hand's can.</p>")
             for name in names:
                 row = block.get(name) or {}
                 if row.get("slices"):
