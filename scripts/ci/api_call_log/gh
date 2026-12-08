@@ -60,6 +60,9 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 {
   cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" repo="" other="" rawep=""
   for a in "$@"; do
+    # Check raw arguments before consuming flag values. A positional URL
+    # can override the repository selected by --repo.
+    case $a in *://* | //*) other=1 ;; esac
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
       [ "$take" = repo ] && repo=$a
@@ -78,11 +81,12 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       -F | --field) skip=1 take=field fields=1; continue ;;
       -f | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
-      -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview) skip=1; continue ;;
+      -p) [ "$cmd" != api ] || skip=1; continue ;;
+      -H | --header | -q | --jq | -t | --template | --hostname | --cache | --preview | -i | --interval | --json | --color)
+        skip=1; continue ;;
       -[!-]?*) other=1; continue ;;
       -*) continue ;;
     esac
-    case $a in *://* | //*) other=1 ;; esac
     n=$((n + 1))
     if [ $n = 1 ]; then
       cmd=$a
@@ -152,8 +156,9 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       case $repo in https://github.com/*) repo=${repo#https://github.com/} ;; esac
       if [ "$repo" = "$GITHUB_REPOSITORY" ]; then
         case "$cmd $sub" in
-          "pr view" | "pr list" | "pr diff" | "pr checks" | "issue view" | "issue list" | "run view" | "run list" | \
-            "release view" | "release list" | "label list" | "workflow list" | "workflow view") readcall=1 ;;
+          "pr view" | "pr diff" | "pr checks" | "issue view") [ "$n" = 3 ] && readcall=1 ;;
+          "pr list" | "issue list" | "run view" | "run list" | "release view" | "release list" | \
+            "label list" | "workflow list" | "workflow view") readcall=1 ;;
         esac
       fi
     fi
