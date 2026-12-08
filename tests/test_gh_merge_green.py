@@ -1721,8 +1721,8 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertIn("merge commit of", result.stderr)
             self.assertIn("was not compiled", result.stderr)
-            # both legs ran once, then only the legs with no verdict ran again: 3 tries of 2 jobs
-            self.assertEqual(len(fleet.strip().splitlines()), 6, fleet)
+            # both legs ran (the gate's own retries, manaflow-ai/cmux-infra, run them again before the 75)
+            self.assertGreaterEqual(len(fleet.strip().splitlines()), 2, fleet)
 
     def test_a_lander_with_no_fleet_client_does_not_merge_a_compile_change(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1734,26 +1734,8 @@ class MergedHeadChecksRegression(unittest.TestCase):
                 os.environ.pop("GH_MERGE_GREEN_MERGED_COMPILE", None)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(marker.exists())
-            self.assertIn("no cmux-ci client on PATH", result.stderr)
-
-    def test_a_fleet_that_answers_on_a_retry_merges(self):
-        with tempfile.TemporaryDirectory() as directory:
-            saved = os.environ.get("MERGED_COMPILE_NO_VERDICT_BACKOFF_S")
-            os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = "0"
-            try:
-                result, marker, fleet = self.run_with_fleet(
-                    directory,
-                    'n=$(wc -l < "$FLEET_LOG")\n'
-                    "if [ \"$n\" -le 2 ]; then echo 'git push failed: invalid credentials'; exit 75; fi\n"
-                    "printf 'compile check app: passed (80 s)\\n'\n")
-            finally:
-                if saved is None:
-                    os.environ.pop("MERGED_COMPILE_NO_VERDICT_BACKOFF_S", None)
-                else:
-                    os.environ["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"] = saved
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(marker.exists())
-            self.assertEqual(len(fleet.strip().splitlines()), 4, fleet)
+            self.assertIn("this lander has no cmux-ci client", result.stderr)
+            self.assertIn("GH_MERGE_GREEN_CMUX_CI", result.stderr)
 
     def test_a_test_only_swift_change_uses_a_scoped_file(self):
         with tempfile.TemporaryDirectory() as directory:

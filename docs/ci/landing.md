@@ -185,7 +185,7 @@ Where things are:
   skips a pinned docs-only PR in any repo (`docs_only`); for any other stuck or irrelevant check, merge
   past it with `LAND_JUDGE_OVERRIDE="<reason>" gh pr merge N --squash --match-head-commit <full head sha>`.
   The override is logged and stays pinned; never `--admin`. `MERGE_HOLD_OVERRIDE` is the same switch
-  under its old name. It never passes the merged compile gate below: no verdict there is no merge.
+  under its old name. Never use it to merge past the merged compile gate below: no verdict there is no merge.
 - **Into `feat-cmux-next`, merge it yourself** with a squash pinned to the head
   (`gh pr merge N --squash --match-head-commit <full head sha>`). The `ready-to-land` label is only a
   fallback hand-off for a PR its owner can't land: a label older than the head's last push doesn't count.
