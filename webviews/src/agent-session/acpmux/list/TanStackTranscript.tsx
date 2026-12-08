@@ -901,9 +901,24 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (idx === undefined) return false;
       const measurements = virtualApi.getMeasurements();
       const item = idx < measurements.length ? measurements[idx] : undefined;
-      if (!item) return false;
       const host = thread.current;
       const row = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(anchor.rowId)}"]`);
+      // A prepend can leave TanStack's internal offset at the old tail while the browser clamps the
+      // native scroller to zero. Expose the saved index for one frame with the measured offset, then
+      // let the next retry use the mounted row's screen geometry for the exact correction. Calling
+      // `scrollToIndex` here starts TanStack's persistent retry command, which fights that correction.
+      if (!row) {
+        const range = virtualApi.getOffsetForIndex(idx, "start");
+        const rangeOffset = range?.[0];
+        if (rangeOffset !== undefined) {
+          virtualApi.cancelScroll();
+          const landed = writeProgrammaticScrollTop(el, Math.max(0, rangeOffset), "anchor");
+          virtualApi.syncOffset(landed > 0 || rangeOffset === 0 ? landed : rangeOffset);
+          minimapPlaced.current?.(landed);
+        }
+        return false;
+      }
+      if (!item) return false;
       const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
       const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
       const floor = olderRoomRef.current;
