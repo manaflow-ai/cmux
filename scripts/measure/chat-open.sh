@@ -38,10 +38,28 @@ require_chromium="$(measure_chromium_required "$@")"
 ask_engine="$(measure_engine_asked "$@")"
 tag="chatopen"
 out="$(mktemp -d)"
-# Remove the scratch folder on every exit (a failed build, a TERM), not only at the end: a leaked one holds a build.
+reload_log=""
+chat_open_interrupt() {
+  local status="$1" detail_log=""
+  if [[ -n "$reload_log" ]]; then
+    printf 'chat-open: interrupted while building the app.\n' >&2
+    if [[ -s "$reload_log" ]]; then
+      # The wrapper records the path actually opened by reload.sh, including its per-user fallback.
+      # Read a bounded window. If reload already began dumping the detail log, the wrapper has its tail.
+      detail_log="$(tail -c 65536 "$reload_log" | sed -nE 's@^==> reload starting \(tag: [^,]+, log: (/.*)\)$@\1@p' | tail -n 1)" || true
+      if [[ ! -f "$detail_log" || ! -s "$detail_log" || -L "$detail_log" ]]; then
+        detail_log="$reload_log"
+      fi
+      tail -c 4096 "$detail_log" >&2 || true
+      printf '\n' >&2
+    fi
+  fi
+  exit "$status"
+}
+# Remove the scratch folder on every exit (a failed build, a TERM), after any cancellation breadcrumb.
 trap 'measure_remove_scratch "$out"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'chat_open_interrupt 130' INT
+trap 'chat_open_interrupt 143' TERM
 reload_config=(--config bench) reload_args=() bench_args=() app="" skip_build=0 build_at=""
 for arg in "$@"; do
   case "$arg" in
@@ -89,6 +107,10 @@ if [[ -n "$app" ]]; then
     exit 1
   fi
 else
+  reload_log="$out/reload.log"
+  if [[ -n "$build_at" ]]; then
+    reload_log="$out/at.reload.log"
+  fi
   # A step's checkout has empty submodules: reload.sh needs Ghostty's headers (GhosttyKit itself comes
   # from the pinned cache) and ghostty-next for the bundled cmux-tui.
   git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
@@ -102,22 +124,23 @@ else
     app="$(CMUX_NEXT_REQUIRE_CEF="$require_chromium" measure_app_at_commit "$build_at" "$tag" "$out/at" \
       "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"})" || reload_status=$?
     if [[ "$reload_status" -ne 0 ]]; then
-      measure_chromium_failure chat-open "$out/at.reload.log" || true
+      measure_chromium_failure chat-open "$reload_log" || true
       exit "$reload_status"
     fi
   else
-    CMUX_NEXT_REQUIRE_CEF="$require_chromium" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"} 2>&1 | tee "$out/reload.log" || reload_status=$?
+    CMUX_NEXT_REQUIRE_CEF="$require_chromium" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"} 2>&1 | tee "$reload_log" || reload_status=$?
     if [[ "$reload_status" -ne 0 ]]; then
-      measure_chromium_failure chat-open "$out/reload.log" || true
+      measure_chromium_failure chat-open "$reload_log" || true
       exit "$reload_status"
     fi
-    app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
+    app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$reload_log" | tail -n 1)"
     if [[ -z "$app" || ! -d "$app" ]]; then
       echo "chat-open: the tagged reload printed no app path" >&2
-      grep -E "error:|BUILD FAILED" "$out/reload.log" | head -n 60 >&2 || true
+      grep -E "error:|BUILD FAILED" "$reload_log" | head -n 60 >&2 || true
       exit 1
     fi
   fi
+  reload_log=""
   mkdir -p .build
   printf '%s %s\n' "$build_id" "$app" >"$last_build"
 fi
