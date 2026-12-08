@@ -66,18 +66,61 @@ new_reds() {
 
 out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-out.XXXXXX")"
 [[ "$out" == /* ]] || out="$PWD/$out"
-trap 'rm -f "$out" "${base_out:-}"' EXIT
-( unset CMUX_NEW_RED_ONLY_HEAD_OUT; "$@" ) 2>&1 | tee "$out"
-rc=${PIPESTATUS[0]}
+checkpoint=
+head=
+base=
+receipt_key=
+# ci_steps.py gives each routed job a private CI_TOOLS directory and retries a contended step there after
+# killing it. Bind a completed Python head pass to that job's checkout, command and routing inputs.
+comparison_key() {
+  local interpreter wrapper_sum interpreter_sum paths_sum=
+  interpreter="$(command -v "$1")" || return 1
+  wrapper_sum="$(cksum < "$0")" || return 1
+  interpreter_sum="$(cksum < "$interpreter")" || return 1
+  if [[ -n "${CI_PATHS_FILE:-}" ]]; then
+    paths_sum="$(cksum < "$CI_PATHS_FILE")" || return 1
+  fi
+  printf 'v1'
+  printf ' %q' "$head" "$base" "$name" "$wrapper_sum" "$interpreter" "$interpreter_sum" "$PATH" "$paths_sum" "$@"
+}
+if [[ "$name" == python-tests-reading-changes && -n "${CI_TOOLS:-}" && -d "$CI_TOOLS" ]]; then
+  checkpoint="$CI_TOOLS/python-tests-reading-changes-head"
+  head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+  base="$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)"
+  if [[ -n "$head" && -n "$base" ]] && git diff --quiet HEAD --; then
+    receipt_key="$(comparison_key "$@")" || receipt_key=
+  fi
+fi
+clean_output() {
+  rm -f "$out" "${base_out:-}"
+  [[ -z "$checkpoint" ]] || rm -f "$checkpoint" "$checkpoint.part"
+}
+complete_red_head() {
+  grep -Eq '^==> [0-9]+ tests in [0-9.]+s \(jobs=[0-9]+, serial=[0-9]+\); [1-9][0-9]* failed$' "$out"
+}
+trap clean_output EXIT
+save_head=false
+if [[ "${CMUX_NEW_RED_ONLY_RESUME:-}" == 1 && -n "$receipt_key" && -f "$checkpoint" ]] &&
+    { IFS= read -r saved && [[ "$saved" == "$receipt_key" ]] && cat > "$out"; } < "$checkpoint" && complete_red_head; then
+  rc=1
+  echo "Resuming $name base comparison with the completed head results for ${head:0:12}."
+else
+  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT; "$@" ) 2>&1 | tee "$out"
+  status=("${PIPESTATUS[@]}")
+  rc=${status[0]}
+  if [[ -n "$receipt_key" && "$rc" == 1 && "${status[1]}" == 0 ]] && complete_red_head; then
+    save_head=true
+  fi
+fi
 (( rc == 0 )) && exit 0
 
-base="$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)"
+base="${base:-$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)}"
 if [[ -z "$base" ]]; then
   echo "::error title=$name::red (exit $rc), and no base commit (HEAD^1) to tell whether the base is red too"
   exit "$rc"
 fi
 tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
-cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -f "$out" "${base_out:-}"; }
+cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; clean_output; }
 trap cleanup EXIT
 if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
   echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
@@ -90,8 +133,12 @@ echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:
 # Also pass CMUX_NEW_RED_ONLY_HEAD_OUT pointing to the head run's captured output so multi-file runners
 # (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
 # of passing tests twice inside one step timeout.
-head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+head="${head:-$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)}"
 base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
+if "$save_head"; then
+  { printf '%s\n' "$receipt_key" && cat "$out"; } > "$checkpoint.part" &&
+    mv -f "$checkpoint.part" "$checkpoint" || true
+fi
 ( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" "$@" ) 2>&1 | tee "$base_out"
 base_rc=${PIPESTATUS[0]}
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then

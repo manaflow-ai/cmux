@@ -1162,6 +1162,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
         # The change's paths, one a line, for a step whose own router is finer than path globs (a web subarea):
         # unset when the change is unknown, which a step reads as "everything changed".
         env.pop("CI_PATHS_FILE", None)
+        env.pop("CMUX_NEW_RED_ONLY_RESUME", None)
         if paths is not None:
             listed = Path(tools) / "changed-paths.txt"
             listed.write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
@@ -1260,7 +1261,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
                 if contended:
-                    results = contended_retries(results, lambda s: run_step(s, env), out)
+                    retry_env = dict(env, CMUX_NEW_RED_ONLY_RESUME="1")
+                    results = contended_retries(results, lambda s: run_step(s, retry_env), out)
                     for r in results:
                         if r.code is None and r.step.blocks:
                             if fail_fast and not red.is_set():

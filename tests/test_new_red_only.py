@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,82 @@ class WrapperTest(unittest.TestCase):
         self.assertTrue(head_marker.is_file(), "head pass must unset inherited CMUX_NEW_RED_ONLY_HEAD_OUT")
         self.assertTrue(base_marker.is_file(), "expected CMUX_NEW_RED_ONLY_HEAD_OUT to be passed to the base run")
         self.assertIn("FAILED: tests/test_a.py (exit 1)", base_marker.read_text())
+
+
+class PythonComparisonRetry(unittest.TestCase):
+    def run_retry(self, *, added_failure=False, incomplete=False, moved_head=False, changed_args=False,
+                  changed_paths=False):
+        with tempfile.TemporaryDirectory(prefix="nro-retry.") as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+            tools = root / "tools"
+            tools.mkdir()
+            (root / "kill-base").touch()
+            git(repo, "init", "-q")
+            (repo / "check.sh").write_text(
+                'if [[ -n "${CMUX_GUARDS_HEAD_SHA:-}" ]]; then\n'
+                '  echo base >> "$FIXTURE/calls"\n'
+                '  if [[ -f "$FIXTURE/kill-base" ]]; then\n'
+                '    mv "$FIXTURE/kill-base" "$FIXTURE/killed-base"\n'
+                '    kill -KILL 0\n'
+                '  fi\n'
+                'else\n'
+                '  echo head >> "$FIXTURE/calls"\n'
+                'fi\n'
+                'cat failures\n'
+                'echo "==> 2 tests in 0.2s (jobs=2, serial=0); 1 failed"\n'
+                'exit 1\n'
+            )
+            shared = "FAIL: shared (example.Case)\n"
+            (repo / "failures").write_text(shared)
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "base")
+            (repo / "failures").write_text(shared + ("FAIL: added (example.Case)\n" if added_failure else ""))
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "head")
+            argv = ["bash", str(WRAPPER), "python-tests-reading-changes", "--", "bash", "check.sh"]
+            paths = tools / "changed-paths.txt"
+            paths.write_text("a.yml\n")
+            env = {**ENV, "CI_TOOLS": str(tools), "RUNNER_TEMP": str(root), "FIXTURE": str(root),
+                   "CI_PATHS_FILE": str(paths)}
+            first = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True,
+                                   start_new_session=True, timeout=15)
+            self.assertEqual(first.returncode, -signal.SIGKILL, first.stdout + first.stderr)
+            checkpoint = tools / "python-tests-reading-changes-head"
+            if incomplete and checkpoint.exists():
+                checkpoint.write_text(checkpoint.read_text().splitlines()[0] + "\n" + shared)
+            if moved_head:
+                git(repo, "reset", "--soft", "HEAD^1")
+                git(repo, "commit", "-q", "--allow-empty", "-m", "different head")
+            if changed_paths:
+                paths.write_text("b.yml\n")
+            if changed_args:
+                argv.append("different")
+            retry_env = {**env, "CMUX_NEW_RED_ONLY_RESUME": "1"}
+            second = subprocess.run(argv, cwd=repo, env=retry_env, capture_output=True, text=True,
+                                    start_new_session=True, timeout=15)
+            self.assertFalse(checkpoint.exists())
+            return second, (root / "calls").read_text().splitlines()
+
+    def test_retry_runs_only_base_after_a_completed_head(self):
+        result, calls = self.run_retry()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "base"])
+        self.assertIn("Resuming python-tests-reading-changes base comparison", result.stdout)
+
+    def test_retry_still_rejects_a_new_failure(self):
+        result, calls = self.run_retry(added_failure=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "base"])
+        self.assertIn("FAIL: added", result.stdout)
+
+    def test_retry_rechecks_an_incomplete_or_stale_head(self):
+        for kwargs in ({"incomplete": True}, {"moved_head": True}, {"changed_args": True}, {"changed_paths": True}):
+            with self.subTest(**kwargs):
+                result, calls = self.run_retry(**kwargs)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(calls, ["head", "base", "head", "base"])
 
 
 class OptOutsTest(unittest.TestCase):
