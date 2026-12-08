@@ -1979,6 +1979,19 @@ fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi
+# Extra build settings for this one build, space-separated SETTING=VALUE words (no spaces inside a value):
+# scripts/measure/dev-loop/debug_link.sh A/Bs Debug link and compile settings through it on one Mac.
+if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
+  read -ra _reload_extra_settings < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_SETTINGS")
+  for _setting in "${_reload_extra_settings[@]}"; do
+    if [[ "$_setting" != *=* ]]; then
+      echo "error: CMUX_RELOAD_XCODEBUILD_SETTINGS: '$_setting' is not SETTING=VALUE" >&2
+      exit 1
+    fi
+    XCODEBUILD_ARGS+=("$_setting")
+  done
+  echo "==> extra build settings: $CMUX_RELOAD_XCODEBUILD_SETTINGS"
+fi
 XCODEBUILD_ARGS+=(build)
 
 if [[ -n "$BUILD_PRODUCTS_DEBUG_DIR" ]]; then

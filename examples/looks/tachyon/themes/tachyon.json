@@ -51,7 +51,7 @@
 
   // Layout: two tones (the top bar, tab strip and sidebar shaded apart from the content), hairline
   // dividers, and the focused pane shown by its tab (a teal underline), not a ring.
-  "appearance.chromeStyle": "two-tone",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.titleAreaContrast": 1,
