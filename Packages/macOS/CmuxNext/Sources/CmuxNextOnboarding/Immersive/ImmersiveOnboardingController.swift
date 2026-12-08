@@ -113,10 +113,10 @@ public final class ImmersiveOnboardingController {
     private var lastScrubBeat1Phase: Int = -1
     private var layoutGeneration: Int = 0
 
-    /// Stay above the Dock and Menu Bar even if the user clicks another display; only yield
-    /// floating level during Permissions so System Settings can open cleanly in front.
+    /// Stay above the Dock and Menu Bar even if the user clicks another display; yield floating
+    /// level during Permissions, Pricing Wall, or Cloud so System Settings or browser checkout can open in front.
     private var shouldFloatAboveDock: Bool {
-        isAppActive || state.stage != .permissions
+        isAppActive || (state.stage != .permissions && state.stage != .pricingWall && state.stage != .cloud)
     }
 
     public init(
@@ -1072,7 +1072,7 @@ public final class ImmersiveOnboardingController {
             }
             syncOnboardingFocusAndRing(stage: .splash, beat: beat)
 
-        case .agents, .permissions, .importData, .welcomeCard:
+        case .agents, .permissions, .mobileQR, .importData, .pricingWall, .cloud, .welcomeCard:
             isAnimatingSplashExpansion = false
             beat4RowTrackTask?.cancel()
             beat4RowTrackTask = nil
@@ -1874,7 +1874,7 @@ public final class ImmersiveOnboardingController {
     public func handleAppDidResignActive() {
         guard isPresented else { return }
         isAppActive = false
-        guard state.stage == .permissions || state.stage == .importData else {
+        guard state.stage == .permissions || state.stage == .importData || state.stage == .pricingWall || state.stage == .cloud else {
             return
         }
         syncPresentationOptions(for: state.stage)
@@ -2306,26 +2306,13 @@ public final class ImmersiveOnboardingController {
                 case "r" where state.showDevBar:
                     state.replayCurrentBeat()
                     return true
-                case "1" where state.showDevBar:
-                    state.goTo(stage: .splash)
-                    return true
-                case "2" where state.showDevBar:
-                    state.goTo(stage: .tour, beat: .chat)
-                    return true
-                case "3" where state.showDevBar:
-                    state.goTo(stage: .agents)
-                    return true
-                case "4" where state.showDevBar:
-                    state.goTo(stage: .permissions)
-                    return true
-                case "5" where state.showDevBar:
-                    state.goTo(stage: .importData)
-                    return true
-                case "6" where state.showDevBar:
-                    state.goTo(stage: .personalize)
-                    return true
-                case "7" where state.showDevBar:
-                    state.goTo(stage: .welcomeCard)
+                case "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" where state.showDevBar:
+                    let digit = ch == "0" ? 10 : (Int(ch) ?? 0)
+                    let stages = state.activeStages
+                    if digit >= 1, digit <= stages.count {
+                        let target = stages[digit - 1]
+                        state.goTo(stage: target, beat: target == .tour ? .chat : nil)
+                    }
                     return true
                 default:
                     break

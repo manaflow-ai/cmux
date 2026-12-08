@@ -1887,6 +1887,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_tree_checkout_retry.py
 
+      - name: Validate registered ci build result reuse
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_build_result.py
+
       - name: Validate registered cmux next media defer keeps clips
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_media_defer_keeps_clips.py
@@ -2106,6 +2110,10 @@ jobs:
       - name: Validate registered migrate journey verdict
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_migrate_journey_verdict.py
+
+      - name: Validate nightly prebuild handoff
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_prebuild.py
 
       - name: Validate registered nightly release product key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
