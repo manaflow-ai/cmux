@@ -102,8 +102,8 @@ function setRefCurrent<T>(ref: React.RefObject<T>, value: T) {
   ref.current = value;
 }
 
-/// Plain helper so React Compiler does not misclassify `QuickFamilies.current` / `QuickEffort.current`
-/// (domain string fields, not React refs) as ref reads during render.
+/// Plain helper so React Compiler does not misclassify `QuickMenu.current` / `QuickFamilies.current` /
+/// `QuickEffort.current` (domain string fields, not React refs) as ref reads during render.
 function readCurrent(value: { current?: string } | undefined): string | undefined {
   return value?.current;
 }
@@ -247,7 +247,8 @@ function ColumnsPopoverSession({
   onOpenAdd(): void;
 }) {
   const t = useT();
-  const { families, current, effort, fast, auth, search, setup } = menu;
+  const { families, effort, fast, auth, search, setup } = menu;
+  const current = readCurrent(menu);
   const currentFamily = readCurrent(families);
   const currentEffort = readCurrent(effort);
   const account = menu.ownModel ? undefined : menu.account;
