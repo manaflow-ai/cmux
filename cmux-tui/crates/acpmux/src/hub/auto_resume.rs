@@ -1882,8 +1882,17 @@ impl Hub {
             return;
         }
         // A sustained overload: this attempt runs on a smaller model (`capacity_failover.rs`).
+        // Serialize the model change with the prompt that can supersede this attempt.
         if reason == "capacity" {
-            self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            let _turn = session.turn_lock.lock().await;
+            if session.auto_resume.current(fired_gen)
+                && still_cut_by(session, cut_turn, rate)
+                && session.status() != SessionStatus::Closed
+                && session.moving().is_none()
+                && !self.shutting_down()
+            {
+                self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            }
         }
         let held = self.held_by(session, root, cut_turn);
         // At a rate limit's reset, what queued meanwhile goes in as the one next turn, carrying
