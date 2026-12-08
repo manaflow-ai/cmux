@@ -12,19 +12,28 @@
 # answering, every name fails, github.com and the Cloud API included, and the bind agent never
 # reaches the API (image roll runs 45779971043 and 45774103440, 2026-11-26).
 #
-# This keeps the edge resolver first for every name and only resolver for *.cmux.internal, and
-# adds the public resolvers behind it:
-#   - /run/systemd/resolved.conf.d/62-cmux-dns-scope.conf: `DNS=<edge> <public...>`, `Domains=~.`.
-#     systemd-resolved asks the first server and moves to the next only when it does not answer.
+# The public resolvers behind the edge one come from the image's own drop-in
+# (65-cmux-dns-second-provider.conf, baked): its DNS= line adds to the list after the provider's
+# reset, so systemd-resolved asks the edge resolver first and moves on only when it does not answer.
+# This script adds what a drop-in cannot, and never restarts or reloads systemd-resolved:
 #   - the default-route link gets the edge resolver with routing domain ~cmux.internal, so the
 #     edge's own names never reach a public resolver (which would answer NXDOMAIN).
 #   - /etc/resolv.conf is linked back to the stub when it is the provider's plain file, so every
 #     program asks systemd-resolved.
-# A machine without 61-freestyle-tls.conf is left as it is (and loses this drop-in if it had one).
+# A machine without 61-freestyle-tls.conf is left as it is.
+#
+# Why no restart: this used to write its own drop-in (/run/.../62-cmux-dns-scope.conf) and call
+# `systemctl try-reload-or-restart systemd-resolved`. The base's resolved cannot reload, so each
+# call was a stop and a start; the provider's agent rewriting its drop-in (gone for a moment, then
+# back) cost two, on top of the agent's own, and five starts in 10 s is resolved's start limit.
+# A new machine then had no resolver process for about 25 s and no name resolved (path probe,
+# 2026-12-01: "no address ... systemd-resolved restarted 20.3 s ago"). Link settings are set at
+# runtime with resolvectl, so nothing here needs resolved to start again.
 #
 # Run by cmux-dns-scope.path whenever 61-freestyle-tls.conf, /etc/resolv.conf or resolved's stub
-# file changes (resolved rewrites the stub when it restarts, which also drops runtime link
-# settings), and once at boot. Idempotent: a pass that finds everything in place changes nothing.
+# file changes (resolved rewrites the stub when something else restarts it, which also drops
+# runtime link settings), and once at boot. Idempotent: a pass that finds everything in place
+# changes nothing.
 #
 # Usage: cmux-dns-scope   Output: one line per change made; exit 0 unless a change failed.
 
@@ -38,11 +47,8 @@ resolv_conf="${CMUX_DNS_RESOLV_CONF:-/etc/resolv.conf}"
 stub="${CMUX_DNS_STUB:-/run/systemd/resolve/stub-resolv.conf}"
 
 edge_conf="$conf_dir/61-freestyle-tls.conf"
-public_conf="$conf_dir/60-freestyle-vms.conf"
 ours="$run_dir/62-cmux-dns-scope.conf"
 edge_domains="~cmux.internal"
-# The public resolvers 60-freestyle-vms.conf names on today's base, for a base that has none.
-default_public="2606:4700:4700::1111 2001:4860:4860::8888 8.8.8.8 8.8.4.4"
 
 failed=0
 
@@ -65,51 +71,22 @@ default_link() {
   printf '%s' "$dev"
 }
 
-if [ ! -f "$edge_conf" ]; then
-  if [ -e "$ours" ]; then
-    if rm -f "$ours" && systemctl try-reload-or-restart systemd-resolved.service; then
-      echo "removed $ours: no 61-freestyle-tls.conf"
-    else
-      echo "could not remove $ours" >&2; failed=1
-    fi
-  fi
-  exit "$failed"
+# An earlier version's drop-in, on a machine made before this one: removed without telling
+# resolved, which keeps the servers it has until something else restarts it. Same servers either
+# way (the image's drop-in names them), so nothing is lost by waiting.
+if [ -e "$ours" ]; then
+  if rm -f "$ours"; then echo "removed $ours: the image's drop-in names the public resolvers"; else echo "could not remove $ours" >&2; failed=1; fi
 fi
+
+# The provider's agent can rewrite its drop-in as a delete then a create, so a pass may see the
+# moment between: it changes nothing, and the pass the create starts finds the link as it was.
+[ -f "$edge_conf" ] || exit "$failed"
 
 edge="$(servers_of "$edge_conf")"
 [ -n "$edge" ] || exit 0
-public="$(servers_of "$public_conf")"
-[ -n "$public" ] || public="$default_public"
-fallback=""
-for s in $public; do
-  case " $edge " in *" $s "*) ;; *) fallback="$fallback $s" ;; esac
-done
 
-want="# Written by cmux-dns-scope (/usr/local/sbin/cmux-dns-scope): the TLS-edge resolver first, the
-# public resolvers behind it, so a stalled edge resolver does not take every name with it.
-[Resolve]
-DNS=
-DNS=$edge$fallback
-Domains=~.
-"
-
-if [ "$(cat "$ours" 2>/dev/null)" != "$(printf '%s' "$want")" ]; then
-  # A reload, not a restart: resolved re-reads its drop-ins on a reload while its stub listener
-  # stays up and keeps its link settings, so names resolve throughout. A restart closed the stub
-  # for the moment resolved took to come back, while the provider's agent, acpmux and the first
-  # programs of a just-started machine were already asking for names: the Cloud path probe's
-  # first row on an edge-rule clone saw systemd-resolved seconds old, one name fail and one connect
-  # wait 5 s (run 46272701994, 2026-11-29). try-reload-or-restart restarts only a resolved that
-  # cannot reload.
-  if mkdir -p "$run_dir" && printf '%s' "$want" > "$ours.tmp" && mv -f "$ours.tmp" "$ours" && systemctl try-reload-or-restart systemd-resolved.service; then
-    echo "wrote $ours: DNS=$edge$fallback"
-  else
-    echo "could not write $ours or reload systemd-resolved" >&2; failed=1
-  fi
-fi
-
-# Runtime link settings: a reload keeps them; resolved forgets them when it restarts (cmux-dns-check
-# --restart, machine-health's heal, the provider's agent), and the path unit runs this again.
+# Runtime link settings: resolved forgets them when it restarts (cmux-dns-check --restart,
+# machine-health's heal, the provider's agent), and the path unit runs this again.
 link="$(default_link)"
 if [ -n "$link" ]; then
   have_dns="$(resolvectl dns "$link" 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//')"
@@ -126,8 +103,8 @@ fi
 
 # The provider's plain resolv.conf names only the edge resolver and bypasses resolved; the stub
 # goes back only when resolved has a nameserver in it, so the machine is never left without one.
-# resolved rewrites the stub after a restart (the provider's own on resume, or the fallback above
-# on a resolved that cannot reload), so it can be missing or empty for a moment. Its change event lands while this oneshot
+# resolved rewrites the stub after a restart (the provider's own on resume), so it can be missing
+# or empty for a moment. Its change event lands while this oneshot
 # still runs and does not start it again, so a pass that read it then left the plain file for good:
 # image roll 45939027983 (2026-11-27), every name failed with the edge resolver silent. Wait for
 # it, bounded (CMUX_DNS_STUB_WAIT_S, default 10 s).

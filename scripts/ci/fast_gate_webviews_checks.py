@@ -33,7 +33,9 @@ landed after the pull request's CI runs on it before it merges (2026-10-21: #229
 the new check:fixed-waits; replayed, #22975 merged with 01ea78b3 adds
 "test/agent-pane-queued-images.test.ts: 2 fixed waits, baseline 0" to the two findings the base already had).
 
-The nightly passes --advisory-out FILE: a failed check of class `lint` (CHECK_CLASSES) is a warning written to FILE
+The nightly passes --advisory-out FILE and runs only the `blocks` checks (CHECK_CLASSES): a lint-class check is
+PR-time (the fast gates, ci-web's push loop), so the nightly leaves it out unless --only names it. A failed check of
+class `lint` named by --only, or a type error only in files the app never ships, is a warning written to FILE
 (JSON, {"failed": [{"check", "findings"}]}) for nightly_fix_forward_issue.py, and only a `blocks` check fails the
 step. Leo, 2026-11-20, after check:design-tokens held the NEXT nightly for 15 h: "aren't these a bit bad to halt the
 nightly on? what about the fixit/ignoring and fixing forward for things?" Without the flag every check counts.
@@ -51,6 +53,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_scratch  # noqa: E402
 
 CHECKS = (
     "check:effect-cleanup",
@@ -264,7 +269,11 @@ def crash_retried(webviews: Path, check: str, code: int, output: str, fixit: boo
 
 
 def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
-    argv = niced(["bun", "run", check], check)
+    argv = ["bun", "run", check]
+    if check == "check:bundle-matrix":
+        # Both trees have prepared dependencies. The matrix still generates strings and protocol code.
+        argv.append("--no-install")
+    argv = niced(argv, check)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
         result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
         return result.returncode, result.stdout + result.stderr
@@ -435,14 +444,8 @@ HOLDER_PREFIX = "fast-gate-webviews-base-"
 
 
 def sweep_dead_holders(prefix: str) -> int:
-    """cmux_next_fast_gates.sweep_dead_holders (one sweep for every holder of this kind), with its worktree prune."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import cmux_next_fast_gates  # noqa: PLC0415  (scripts/ci/cmux_next_fast_gates.py)
-
-    removed = cmux_next_fast_gates.sweep_dead_holders(prefix)
-    if removed:
-        subprocess.run(["git", "worktree", "prune"], capture_output=True, check=False)
-    return removed
+    """ci_scratch.sweep (one sweep for every holder of this kind), with its worktree prune."""
+    return ci_scratch.sweep(prefix)
 
 
 class BaseTree:
@@ -455,9 +458,8 @@ class BaseTree:
 
     def webviews(self) -> Path | None:
         if self.path is None:
-            sweep_dead_holders(HOLDER_PREFIX)
-            holder = Path(tempfile.mkdtemp(prefix=HOLDER_PREFIX))
-            (holder / ".owner-pid").write_text(str(os.getpid()))
+            ci_scratch.sweep(HOLDER_PREFIX, self.repo)
+            holder = ci_scratch.make_holder(HOLDER_PREFIX, self.repo)
             made = subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "--quiet", "--detach",
                                    str(holder / "base"), self.base], capture_output=True, text=True)
             if made.returncode != 0:
@@ -503,6 +505,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.advisory_out is not None and "check:bundle-matrix" not in args.only:
         # The nightly builds every bundle in its next step; the matrix is for the pull request and the push.
         checks = [c for c in checks if c != "check:bundle-matrix"]
+    if args.advisory_out is not None:
+        # The nightly runs only the checks that block it. A lint-class check is PR-time: the fast gates run it on
+        # every pull request and ci-web on every push, so on the nightly it only repeated them and flooded the run's
+        # annotations (run 47727630581: UI review hand-set-role, narration, mixed-row-weight). Leo, 2026-12-06,
+        # flagged that run and asked why every check runs on every build.
+        checks = [c for c in checks if CHECK_CLASSES[c][0] != "lint" or c in args.only]
     repo = args.repo.resolve()
     webviews = repo / "webviews"
     if not args.no_install and bun_install(webviews) != 0:

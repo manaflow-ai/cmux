@@ -67,7 +67,7 @@ await requireBrowserLane("composer-hat-tucked-band-still-browser.test.ts", async
   /// Tucks the hat as the host's display setting does (chatDisplay.ts TRAY_TUCKED_KEY).
   const tuck = (page: Page, tucked: boolean) =>
     page.evaluate(async (tucked) => {
-      const display = (await import(/* @vite-ignore */ "/chatDisplay.ts")) as {
+      const display = (await import(/* @vite-ignore */ `${location.origin}/chatDisplay.ts`)) as {
         setChatDisplay(value: unknown): void;
       };
       display.setChatDisplay(tucked ? { "agentPane.display.trayTucked": true } : {});

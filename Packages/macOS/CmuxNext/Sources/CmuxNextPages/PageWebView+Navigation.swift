@@ -24,6 +24,7 @@ extension PageWebView {
     /// change reloaded every chat at once on a loaded Mac, the documents took 44 s and 72 s, and health reloaded
     /// them 8 s in and then restarted their renderer (cosmic-gray, 2026-11-22 06:41:33Z).
     func documentStarted() {
+        navigationPending = true
         healthFeed?.pageNavigationStarted(self)
     }
 
@@ -37,12 +38,16 @@ extension PageWebView {
         // painted yet.
         router.reset()
         _ = claimState.end()
+        navigationPending = false
         loaded = false
         paintedUptime = nil
         repaintsAtNextLayout = false
         let scripts = scripts
         router.send = { envelope in scripts.send(envelope) }
         watchOverlayStart()
+        // If this view joined a workspace/room scope mid-navigation, push its current theme at commit
+        // instead of waiting for `didFinish` (Chromium already refreshed its document-start scripts).
+        if chromiumSession == nil { evaluateInPage(currentTheme().applyScript) }
         onDocumentWillChange?(.committed)
     }
 

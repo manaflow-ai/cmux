@@ -9,12 +9,16 @@ struct TabStripGroupState {
         var memberIDs: [TabID]
         var grabOffset: CGFloat
         var originalTabIndex: Int
-        var currentTabIndex: Int
+        var currentTabIndex: Int {
+            didSet { haptics.update(currentTabIndex) }
+        }
         /// Content x of the chip's leading edge (follows the pointer).
         var blockX: CGFloat
         var lastPoint: CGPoint
         /// Press y in the clip (flipped); with `grabOffset`, the grabbed point.
         var grabY: CGFloat = 0
+        /// The trackpad tick each time the other tabs make way for the group (the lift's slot is quiet).
+        var haptics = DragReorderHaptics<Int>()
     }
 
     struct Press {

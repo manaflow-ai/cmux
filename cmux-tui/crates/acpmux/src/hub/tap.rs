@@ -75,6 +75,31 @@ fn from_the_model(msg: &Message) -> bool {
     }
 }
 
+/// Whether Claude Code's `system/status` line says it sent its model request (`requesting`).
+fn requesting(line: &Value) -> bool {
+    line.get("status").and_then(Value::as_str) == Some("requesting")
+}
+
+/// Whether a logged record is its harness's beat on the turn's model request
+/// (`stalled_turn.rs` `harness_beat`): Claude's `requesting` status, its retry or API error
+/// line, or the retry acpmux logged (`turn_retrying`, Claude's or Codex's). An adopted turn's
+/// stalled count runs from its last one as from a sign of the model (`hosts/journal.rs`).
+pub(super) fn logged_harness_beat(e: &crate::store::EventRecord) -> bool {
+    match (e.dir.as_str(), e.kind.as_str()) {
+        ("in", "claude.system.status") => requesting(&e.msg),
+        ("in", "claude.system.api_retry" | "claude.system.api_error") => true,
+        ("mux", "turn_retrying") => true,
+        _ => false,
+    }
+}
+
+/// Whether a logged record shows its turn alive (`hosts/journal.rs`, an adopted turn's stalled
+/// count): a sign of the model ([`logged_from_the_model`]) or a beat of its harness on the model
+/// request ([`logged_harness_beat`]).
+pub(super) fn logged_alive_sign(e: &crate::store::EventRecord) -> bool {
+    logged_from_the_model(e) || logged_harness_beat(e)
+}
+
 /// Whether a logged record shows the model at work, as `from_the_model` judged it when it came
 /// in (`stalled_turn.rs` reads an adopted turn's last one): the update and line kinds above, or a
 /// request the agent made. A history replay (`*.replay`) is not.
@@ -153,9 +178,6 @@ impl Hub {
                 if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
                     tap_hub.model_answered(&tap_session);
                 }
-                if !tap_session.loading.load(Ordering::Relaxed) {
-                    crate::send_trace::first_update(&tap_session.id);
-                }
                 tap_hub.heard_now(&tap_session);
                 tap_session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
                 tap_hub.heard_after_silence(&tap_session);
@@ -163,22 +185,6 @@ impl Hub {
                 if !tap_session.loading.load(Ordering::SeqCst) && shows_work(msg) {
                     tap_hub.unstick_on_work(&tap_session);
                 }
-            } else if !muted
-                && matches!(dir, Direction::In)
-                && !tap_session.loading.load(Ordering::Relaxed)
-            {
-                // What the agent says before its model does, for a traced prompt's first_token
-                // span (`send_trace.rs` `Heard`): one atomic load when none is traced.
-                let said = match msg {
-                    Message::Notification { method, .. } if method == crate::agent::HOST_STDERR => {
-                        crate::send_trace::Said::Stderr
-                    }
-                    Message::Notification { method, .. } => {
-                        crate::send_trace::Said::Other(Some(method.as_str()))
-                    }
-                    _ => crate::send_trace::Said::Other(None),
-                };
-                crate::send_trace::agent_said(&tap_session.id, said);
             }
             if !muted
                 && matches!(dir, Direction::In)
@@ -310,6 +316,11 @@ impl Hub {
                                 }
                                 "claude.system.background_tasks_changed" => {
                                     tap_hub.subagent_tasks_changed(&tap_session, line)
+                                }
+                                // Claude Code sent its model request: an open request upstream
+                                // is work, not a stall (`stalled_turn.rs` `harness_beat`).
+                                "claude.system.status" if requesting(line) => {
+                                    tap_hub.harness_beat(&tap_session)
                                 }
                                 _ => {}
                             }
@@ -488,6 +499,7 @@ impl Hub {
                 };
                 let mut tree = tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner());
                 tree.set_own(own.as_deref());
+                tree.set_chat(&tap_session.id);
                 let before = tree.background_running();
                 let running_before = tree.running_count();
                 let recent_before = tree.recent_revision();
@@ -560,6 +572,8 @@ impl Hub {
             // A load's replay of the chat's history is kept nowhere, but for the modes and options
             // it reports and the end of a tool call the live log left open (`unread_records.rs`).
             if d == "in" && crate::unread_records::unread_replay(&kind) {
+                // A chat that shows its past from this replay holds it for the load's length.
+                super::load_history::keep(&tap_session, &kind, &value);
                 let closes = crate::unread_records::replayed_tool_end(&value).filter(|(id, _)| {
                     tap_session
                         .unclosed_tools
@@ -585,6 +599,11 @@ impl Hub {
                 value = kept;
             } else if live_update {
                 note_live_tool(&tap_session, value.pointer("/params/update"));
+                // An ACP agent's command past its foreground wait, logged first
+                // (`acp_background.rs`).
+                if let Some(params) = value.get("params") {
+                    tap_hub.acp_background(&tap_session, params);
+                }
             }
             // A state update that repeats what the log last kept is not logged again; the
             // session's meta took it already (`update_repeats.rs`).

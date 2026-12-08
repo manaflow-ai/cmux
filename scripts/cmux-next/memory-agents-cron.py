@@ -15,7 +15,7 @@ app, one idle chat per workspace on the acpmux test agent (its first turn answer
 - memory.app_agents.ratio_vs_empty: the highest N's total / the empty total, both from this one run.
 - memory.app_agents.idle_gpu_device_pct and .idle_disk_write_mb_per_h (goal idle-gpu-disk, idle_rows): the worst idle
   window's GPU Device Utilization % over the same Mac with no app open, and its disk bytes written per hour, read
-  from the settled samples below (past the launch), not the --settle ones.
+  from the settled empty app and ten open agent chats. Ten chats are eleven workspaces with the launch workspace.
 These sample --settle seconds (20) after the launch and after the last open, before hidden chat pages are released
 (60 s) and idle harnesses hibernate (120 s). So the run samples the empty app and each count once more, --settled-at
 seconds (150) after the launch and after the last open (bench_memory's settled-launch and settled-N), and writes the
@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -92,6 +93,9 @@ BREAKDOWN_PREFIX = "memory.app_agents.breakdown."
 # Goal idle-gpu-disk (cmuxterm-hq goals/idle-gpu-disk.md): the same idle windows' GPU and disk writes.
 GPU_ROW = "memory.app_agents.idle_gpu_device_pct"
 DISK_ROW = "memory.app_agents.idle_disk_write_mb_per_h"
+IDLE_COVERAGE_ROW = BREAKDOWN_PREFIX + "idle_gpu_disk_settled_windows"
+IDLE_GOAL_WORKSPACES = 11  # the launch workspace plus ten agent chats
+IDLE_GOAL_LABELS = {"settled-launch": 1, f"settled-{IDLE_GOAL_WORKSPACES}": IDLE_GOAL_WORKSPACES}
 GPU_FLOOR_PCT = 1.0  # ioreg's Device Utilization % is a whole number: one step of it is noise, not a regression
 DISK_FLOOR_MB_PER_H = 1.0  # the goal's own line: below it a change is not one a person's disk sees
 
@@ -154,16 +158,47 @@ def idle_files_written(report: dict) -> dict | None:
     return {"window": label, **next(s for s in windows if s["label"] == label)["files_written"]}
 
 
-def idle_rows(report: dict) -> list[dict]:
-    """Goal idle-gpu-disk's rows from bench_memory.py's report (pure), the worst idle window of the run (the empty
-    app and each count whose chats all opened):
+def gpu_pct(summary: dict) -> float | None:
+    value = summary.get("device_utilization_pct")
+    samples = summary.get("samples")
+    if (type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 100
+            and type(samples) is int and samples > 0):
+        return value
+    return None
+
+
+def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, float, float]]:
+    """The required settled windows' (label, incremental GPU %, physical MB/h), or none for partial coverage."""
+    if base is None or engine_missing(report):
+        return []
+    scored = []
+    for s in idle_windows(report, "settled"):
+        label = s["label"]
+        if label not in IDLE_GOAL_LABELS or s.get("workspaces") != IDLE_GOAL_LABELS[label] or s.get("pane_failures") != 0:
+            continue
+        gpu = gpu_pct(s.get("gpu") or {})
+        seconds = s["measure_s"]
+        processes = s.get("processes") or []
+        writes = [p.get("disk_write_bytes") for p in processes]
+        if (gpu is None or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+                or s.get("disk_write_unmeasured_pids") != []
+                or not any(p.get("kind") == "app" for p in processes)
+                or not any(str(p.get("kind", "")).startswith("cef-") for p in processes)
+                or any(type(v) is not int or v < 0 for v in writes)):
+            continue
+        scored.append((label, max(round(gpu - base, 2), 0.0), sum(writes) * 3600 / seconds / 1_000_000))
+    return scored if sorted(label for label, _, _ in scored) == sorted(IDLE_GOAL_LABELS) else []
+
+
+def idle_rows(report: dict, *, score: bool = True) -> list[dict]:
+    """Goal idle-gpu-disk's rows from bench_memory.py's report (pure), scored only with both required settled windows:
     - GPU_ROW: the Mac's GPU Device Utilization % over the window (ioreg, whole Mac) minus the same Mac's with no app
       open (bench_memory's gpu_no_app, measured just before the launch), at least 0. No baseline, no row: a whole-Mac
       reading alone would count whatever else the Mac draws.
     - DISK_ROW: bytes the app's processes wrote to the storage device (proc_pid_rusage ri_diskio_byteswritten, every
       process bench_memory.owned counts) over the window, as MB per hour.
-    The windows are the settled samples (--settled-at, 150 s after the launch and after the last open) when the run
-    took them, else the --settle ones. A --settle window starts 20 s after the launch, inside it: on cmux17
+    Diagnostics still use the worst settled sample the run took, or the --settle samples when none settled.
+    A --settle window starts 20 s after the launch, inside it: on cmux17
     (2026-11-26, step 6b4a829c) its 30 s read 577.5 MB/h, a fresh profile's first fill (the built-in uBlock Origin's
     lists, Chromium's databases and shader caches), which no idle hour repeats. Those launch writes stay in the
     report as the breakdown row launch_disk_write_mb_per_h, so a launch that writes more is still seen.
@@ -174,7 +209,8 @@ def idle_rows(report: dict) -> list[dict]:
     disks = [(v, label) for v, label in disks if v is not None]
     if disks:
         value, label = max(disks)
-        rows.append({"name": DISK_ROW, "p50": value, "p95": value, "unit": "MB/h", "floor": DISK_FLOOR_MB_PER_H,
+        rows.append({"name": BREAKDOWN_PREFIX + "idle_disk_write_mb_per_h", "p50": value, "p95": value,
+                     "unit": "MiB/h", "floor": DISK_FLOOR_MB_PER_H,
                      "window": label})
         rows += disk_kind_rows(next(s for s in windows if s["label"] == label))
     launch = [(window_disk(s), s["label"]) for s in idle_windows(report, "idle")]
@@ -183,19 +219,28 @@ def idle_rows(report: dict) -> list[dict]:
         value, label = max(launch)
         rows.append({"name": BREAKDOWN_PREFIX + "launch_disk_write_mb_per_h", "p50": value, "p95": value,
                      "unit": "MB/h", "floor": DISK_FLOOR_MB_PER_H, "window": label})
-    base = (report.get("gpu_no_app") or {}).get("device_utilization_pct")
-    gpus = [((s.get("gpu") or {}).get("device_utilization_pct"), s["label"]) for s in windows]
-    gpus = [(v, label) for v, label in gpus if isinstance(v, (int, float))]
+    base = gpu_pct(report.get("gpu_no_app") or {})
+    gpus = [(gpu_pct(s.get("gpu") or {}), s["label"]) for s in windows]
+    gpus = [(v, label) for v, label in gpus if v is not None]
     if gpus:
         raw, label = max(gpus)
         rows.append({"name": BREAKDOWN_PREFIX + "gpu_device_pct_raw", "p50": raw, "p95": raw, "unit": "pct",
                      "floor": GPU_FLOOR_PCT, "window": label})
-        if isinstance(base, (int, float)):
+        if base is not None:
             rows.append({"name": BREAKDOWN_PREFIX + "gpu_no_app_pct", "p50": base, "p95": base, "unit": "pct",
                          "floor": GPU_FLOOR_PCT})
             value = round(max(raw - base, 0.0), 2)
-            rows.append({"name": GPU_ROW, "p50": value, "p95": value, "unit": "pct", "floor": GPU_FLOOR_PCT,
+            rows.append({"name": BREAKDOWN_PREFIX + "idle_gpu_device_pct", "p50": value, "p95": value,
+                         "unit": "pct", "floor": GPU_FLOOR_PCT,
                          "window": label})
+    scored = scored_idle_windows(report, base) if score else []
+    if scored:
+        for index, (name, unit, floor) in enumerate(((GPU_ROW, "pct", GPU_FLOOR_PCT),
+                                                    (DISK_ROW, "MB/h", DISK_FLOOR_MB_PER_H)), start=1):
+            worst = max(scored, key=lambda s: s[index])
+            rows.append({"name": name, "p50": worst[index], "p95": worst[index], "unit": unit, "floor": floor,
+                         "window": worst[0]})
+        rows.append({"name": IDLE_COVERAGE_ROW, "p50": len(scored), "p95": len(scored), "unit": "windows"})
     return rows
 KIND_FLOOR_MB = 1.0  # kinds under this at every sample fold into "other": a row each would only be noise
 
@@ -211,7 +256,9 @@ def engine_missing(report: dict) -> str | None:
     if not kinds or any(str(k).startswith("cef-") for k in kinds):
         return None
     webkit = (kinds.get("webkit-webcontent") or {}).get("count") if isinstance(kinds.get("webkit-webcontent"), dict) else None
-    return (f"no Chromium in the empty app (0 cef processes, {webkit or 0} webkit-webcontent): pages ran in the "
+    why = ((empty or {}).get("cef") or {}).get("unavailable")
+    because = f", debug.cef unavailable: {json.dumps(why)}" if why else ""
+    return (f"no Chromium in the empty app (0 cef processes, {webkit or 0} webkit-webcontent{because}): pages ran in the "
             "WebKit fallback, so ratio_vs_empty is not the app's")
 
 
@@ -369,7 +416,10 @@ def bench_cmd(args: argparse.Namespace, raw: str) -> list[str]:
     """bench_memory.py's command for this part (pure). The empty app process's own split (--app-vm) is on unless
     --no-app-vm: the app process is the largest kind of the empty app (ram-baseline, CMUX-571), and only a stored
     vmmap says which of its regions grew."""
-    cmd = [sys.executable, os.path.join(HERE, "bench_memory.py"), "--app", args.app, "--workspaces", args.agents,
+    counts = args.agents
+    if goal_adds_workspace(args):
+        counts += f",{IDLE_GOAL_WORKSPACES}"
+    cmd = [sys.executable, os.path.join(HERE, "bench_memory.py"), "--app", args.app, "--workspaces", counts,
            "--mix", "terminal+chat", "--fake-agent", os.path.join(ROOT, FAKE_AGENT), "--settle", args.settle,
            "--measure", args.measure, "--top", "8", "--js-heap", "--gpu", "--out", raw]
     if float(args.settled_at or 0) > 0:
@@ -381,6 +431,12 @@ def bench_cmd(args: argparse.Namespace, raw: str) -> list[str]:
     for pair in getattr(args, "env", None) or []:
         cmd += ["--env", pair]
     return cmd
+
+
+def goal_adds_workspace(args: argparse.Namespace) -> bool:
+    counts = {int(n) for n in args.agents.split(",") if n.strip().isdigit()}
+    return (float(args.settled_at or 0) > 0 and IDLE_GOAL_WORKSPACES - 1 in counts
+            and IDLE_GOAL_WORKSPACES not in counts)
 
 
 def chat_counts(report: dict, agents: str, phase: str = "idle") -> list[dict]:
@@ -424,14 +480,20 @@ def main(argv: list[str] | None = None) -> int:
     os.makedirs(out_dir, exist_ok=True)
     launch_values = launch_gates(args.env)
     print(gate_line("launch", launch_values), flush=True)  # the run's first line
-    off = [name for name, on in gate_states(launch_values).items() if not on]
-    if off and not args.allow_gate_off:
-        why = f"gate off at launch: {', '.join(off)} (--allow-gate-off for an A/B run): no rows"
+    launch_off = [name for name, on in gate_states(launch_values).items() if not on]
+    if launch_off and not args.allow_gate_off:
+        why = f"gate off at launch: {', '.join(launch_off)} (--allow-gate-off for an A/B run): no rows"
         with open(args.json, "w") as f:
             json.dump({"rows": [], "agents": args.agents, "gates": {"launch": launch_values}, "incomplete": [why]}, f, indent=1)
         print("memory-agents: FAILED: " + why, file=sys.stderr)
         return 2
     raw = os.path.join(out_dir, "memory-agents.json")
+    if os.path.abspath(raw) == os.path.abspath(args.json):
+        raw = os.path.join(out_dir, "memory-agents.raw.json")
+    try:
+        os.unlink(raw)
+    except FileNotFoundError:
+        pass
     cmd = bench_cmd(args, raw)
     status = subprocess.run(cmd, cwd=ROOT).returncode
     try:
@@ -441,18 +503,24 @@ def main(argv: list[str] | None = None) -> int:
         report = {}
     app_read = report.get("app_gates") or {}
     app_values = app_read.get("values") if isinstance(app_read.get("values"), dict) else None
+    app_off = []
     if app_values is not None:
         print(gate_line(f"app, {app_read.get('source', '?')}", app_values), flush=True)
-        off = [name for name, on in gate_states(app_values).items() if not on]
-        if off and not args.allow_gate_off:
+        app_off = [name for name, on in gate_states(app_values).items() if not on]
+        if app_off and not args.allow_gate_off:
             report = {"app_gates": app_read}  # no samples: no rows from a run with the feature off
-            print(f"memory-agents: FAILED: gate off in the app: {', '.join(off)}: rows dropped", file=sys.stderr)
+            print(f"memory-agents: FAILED: gate off in the app: {', '.join(app_off)}: rows dropped", file=sys.stderr)
             status = status or 2
-    rows = rows_from(report)
-    breakdown, breakdown_rows = breakdown_from(report)
-    settled_rows = rows_from(report, "settled")
-    settled, settled_breakdown_rows = breakdown_from(report, "settled")
-    rows += idle_rows(report)
+    memory_report = report
+    if goal_adds_workspace(args):
+        goal_labels = {f"idle-{IDLE_GOAL_WORKSPACES}", f"settled-{IDLE_GOAL_WORKSPACES}"}
+        memory_report = {**report, "samples": [s for s in report.get("samples") or []
+                                              if isinstance(s, dict) and s.get("label") not in goal_labels]}
+    rows = rows_from(memory_report)
+    breakdown, breakdown_rows = breakdown_from(memory_report)
+    settled_rows = rows_from(memory_report, "settled")
+    settled, settled_breakdown_rows = breakdown_from(memory_report, "settled")
+    rows += idle_rows(report, score=not (launch_off or app_off))
     out = {"rows": rows + breakdown_rows + settled_rows + settled_breakdown_rows, "agents": args.agents,
            "bench_status": status, "gates": {"launch": launch_values, "app": app_read or None}}
     if report.get("gpu_no_app"):
@@ -473,7 +541,7 @@ def main(argv: list[str] | None = None) -> int:
     engine = engine_missing(report)
     if engine:
         missing.append(engine)
-    out["chats"] = chat_counts(report, args.agents)
+    out["chats"] = chat_counts(memory_report, args.agents)
     for c in out["chats"]:
         n = c["expected"]
         print(f"memory-agents: chats opened {c['opened']} of {n} expected (pane failures {c['pane_failures']})")

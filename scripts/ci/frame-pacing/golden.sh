@@ -74,9 +74,30 @@ fi
 
 printf '{}\n' > "$out/cmux-next.json"
 rm -f "$socket"
-env CMUX_TAG="$tag" CMUX_NEXT_AGENT_PANE_MOCK=1 CMUX_NEXT_SOCKET_MODE=automation CMUX_NEXT_NO_ACTIVATE=1 \
-  CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_AGENT_PANE_FULL_RATE=1 CMUX_NEXT_CONFIG_FILE="$out/cmux-next.json" \
-  CMUX_NEXT_TEST_WINDOW_SCREEN=last CMUX_NEXT_TEST_WINDOW_FRAME=80,80,1100,720 \
+# In-tree Chromium pages (on by default): browser_resize and split_resize time a page with the page sampler
+# (debug.motion, CEFHostView+MotionSample), which finds a page by its child window or a layer-hosted root, and in tree
+# there is neither, so those gestures would time nothing. One launch drives every scenario, so a run that drives either
+# (every step, the default, or GOLDEN_ONLY naming one) is off. A run of other steps only (GOLDEN_ONLY=motion_frames:
+# the composited window around Chromium panes, no page sampler) keeps the build's mode, the pages people get.
+# in-tree.json records the mode asked for, the one the app reports at launch (debug.cef in_tree; null from a build
+# before in-tree pages, which has only child windows; "unread" when the socket answered no result) and the one it
+# reports after the drive (in_tree_after: at launch the engine may not have loaded yet, so a keep run reads
+# "pending"). An off run whose app reports another mode, or none it could read, is not driven.
+# plans/cmux-next/in-tree-pages.md, follow-ups.
+in_tree_requested=off
+golden_only="${GOLDEN_ONLY:-}"
+named_step=
+page_step=
+for step in ${golden_only//,/ }; do  # golden.py only_steps: comma separated, empty names dropped
+  named_step=1
+  case "$step" in browser_resize|split_resize) page_step=1 ;; esac
+done
+[ -n "$named_step" ] && [ -z "$page_step" ] && in_tree_requested=keep
+in_tree_env=()
+[ "$in_tree_requested" = off ] && in_tree_env=(CMUX_IN_TREE_PAGES=0)
+env ${in_tree_env[@]+"${in_tree_env[@]}"} CMUX_TAG="$tag" CMUX_NEXT_AGENT_PANE_MOCK=1 CMUX_NEXT_SOCKET_MODE=automation \
+  CMUX_NEXT_NO_ACTIVATE=1 CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_AGENT_PANE_FULL_RATE=1 \
+  CMUX_NEXT_CONFIG_FILE="$out/cmux-next.json" CMUX_NEXT_TEST_WINDOW_SCREEN=last CMUX_NEXT_TEST_WINDOW_FRAME=80,80,1100,720 \
   "$binary" >"$out/app.log" 2>&1 </dev/null &
 app_pid=$!
 for _ in $(seq 90); do [ -S "$socket" ] && break; sleep 1; done
@@ -84,5 +105,19 @@ if [ ! -S "$socket" ]; then
   echo "error: no socket at $socket" | tee "$out/error.txt"
   exit 0
 fi
+python3 "$here/app-rpc.py" "$socket" debug.cef 2>/dev/null \
+  | python3 -c 'import json, sys; print(json.dumps({"in_tree_requested": sys.argv[1], "in_tree": json.load(sys.stdin).get("in_tree")}))' "$in_tree_requested" \
+  >"$out/in-tree.json" || printf '{"in_tree_requested": "%s", "in_tree": "unread"}\n' "$in_tree_requested" >"$out/in-tree.json"
+# "off" at once with the switch off (the engine is not waited for); "pending" or "on" means the switch did not land.
+# null: a build before in-tree pages (the bench is the workflow's, the app the ref's), child windows only.
+if [ "$in_tree_requested" = off ] && ! python3 -c 'import json, sys; m = json.load(open(sys.argv[1])).get("in_tree"); sys.exit(0 if m is None or m == "off" or str(m).startswith("unsupported_fork") else 1)' "$out/in-tree.json"; then
+  echo "error: the app reports in-tree pages $(cat "$out/in-tree.json"), not off: the Chromium gestures would time nothing" | tee "$out/error.txt"
+  exit 0
+fi
 # golden.py drive waits for the window and for the launch layout to settle before its first scenario.
 python3 "$here/golden.py" drive "$socket" "$out"
+drive_status=$?
+python3 "$here/app-rpc.py" "$socket" debug.cef 2>/dev/null \
+  | python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["in_tree_after"] = json.load(sys.stdin).get("in_tree"); json.dump(d, open(p, "w"))' "$out/in-tree.json" \
+  || true
+exit "$drive_status"

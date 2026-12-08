@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample lanes, messages and commands), not shipped UI.
-// Leo, 2026-11-21: "the spacing is just insanely shit here. way too close. no way. we can measure all of these."
+// Leo, 2026-11-21: "the spacing is just insanely stuff here. way too close. no way. we can measure all of these."
 // His two captures of one coordinator chat: a "Sent to ..." row running straight into another agent's chip row and
 // "Worked for" with no gap, and a blank band between a closed group and the run under it; then the same group
 // opened, with uneven bands above its first child and between children. test/chat-row-spacing.test.ts measures each
@@ -18,7 +18,7 @@ import {
 } from "../../../gallery/fixtures/acpmux";
 import type { AcpmuxActivity, AcpmuxSnapshot } from "../model";
 
-const PEER = "gcp-codex-lane-11";
+const PEER = "box-codex-lane-11";
 const send = (to: string, message: string): AcpmuxActivity =>
   tool("SendMessage", "other", "completed", {
     inputSummary: JSON.stringify({ to, message }),
@@ -66,7 +66,7 @@ function leoChat(): AcpmuxSnapshot {
       activity([send("goal-next-code-shrinks", "cmux#48016: don't wait for the required checks.")], 15, {
         id: "crs-work-2",
       }),
-      assistant("gcp-agent-lane-4 still can't push its leftover edits back. I sent this back with a 1-hour stop.", 14, {
+      assistant("box-agent-lane-4 still can't push its leftover edits back. I sent this back with a 1-hour stop.", 14, {
         id: "crs-reply-2",
       }),
       summary(13.9, { id: "crs-footer-2", status: "completed", durationMs: 29_000, toolCount: 4 }),

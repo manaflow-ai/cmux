@@ -80,6 +80,7 @@ pub(super) fn cli_family(row: &HarnessHealth) -> Option<&'static str> {
         "cursor-agent" => Some("cursor"),
         "hermes" => Some("hermes"),
         "openclaw" => Some("openclaw"),
+        "agy" => Some("antigravity"),
         _ => None,
     };
     let package = match (row.channel, row.package.as_deref()) {
@@ -91,6 +92,7 @@ pub(super) fn cli_family(row: &HarnessHealth) -> Option<&'static str> {
             "@google/gemini-cli" => Some("gemini"),
             "@sourcegraph/amp" => Some("amp"),
             "@github/copilot" => Some("copilot"),
+            super::channel::ANTIGRAVITY_PACKAGE => Some("antigravity"),
             _ => None,
         },
         (Channel::Brew | Channel::BrewCask, Some(package)) => match package {

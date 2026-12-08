@@ -37,6 +37,11 @@ pub trait FrameLink: Send + Sync {
     fn terminal_control_drain_active(&self) -> bool {
         false
     }
+    /// The CMXR version this link's frames are encoded at: what its handshake negotiated
+    /// (hq RFD 0224). A link with no handshake of its own speaks this build's newest.
+    fn frame_version(&self) -> u8 {
+        cmux_remote_protocol::REMOTE_PROTOCOL_VERSION
+    }
     /// Who ended the link and why, once `receive` answered `None` for it, when the transport
     /// says (a relay's Close frame: its code and reason). A handshake that ends on it names it
     /// (`CryptoError::UnexpectedEof`) instead of a bare "link closed during handshake".
@@ -898,6 +903,15 @@ impl FrameLink for LaneMuxLink {
         self.lifecycle.terminal_control_drain_active()
     }
 
+    /// Every physical link of one mux runs the same handshake config; the oldest is the safe one.
+    fn frame_version(&self) -> u8 {
+        self.links
+            .iter()
+            .map(|link| link.frame_version())
+            .min()
+            .unwrap_or(cmux_remote_protocol::REMOTE_PROTOCOL_VERSION)
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         if let Some(error) = self.lifecycle.error() {
             return Err(error);
@@ -1010,6 +1024,10 @@ impl FrameLink for EarlyFrames {
 
     fn terminal_control_drain_active(&self) -> bool {
         self.link.terminal_control_drain_active()
+    }
+
+    fn frame_version(&self) -> u8 {
+        self.link.frame_version()
     }
 
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {

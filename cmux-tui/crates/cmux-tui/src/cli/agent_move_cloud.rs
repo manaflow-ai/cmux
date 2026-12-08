@@ -55,6 +55,9 @@ pub(super) struct Facts {
     pub signed_in: Option<bool>,
     /// Whether the app has loaded its Cloud machines (`loaded: false` lists none, which says nothing).
     pub loaded: bool,
+    /// Why the list cannot say a machine is missing (`cloud_machines::unread_why`): not loaded,
+    /// the app's `last_error`, or no rows; none when it can.
+    pub unread: Option<String>,
     /// The account's Cloud machines; none when not read.
     pub machines: Option<Vec<CloudMachine>>,
 }
@@ -200,6 +203,20 @@ pub(super) fn route(
         return Ok(found(machine));
     }
     if !cloud {
+        // A degraded list says nothing about a machine missing from it: never "unknown".
+        let unread = facts.unread.clone().or_else(|| {
+            (!facts.loaded).then(|| "the cmux app has not loaded its Cloud machines yet".into())
+        });
+        if let Some(why) = unread {
+            return Err(refuse(
+                "cloud.list_unread",
+                format!(
+                    "can't tell whether {} is one of this account's Cloud machines: {why}; run \
+                     this command again in a moment",
+                    named.unwrap_or(target)
+                ),
+            ));
+        }
         return Err(refuse(
             "cloud.machine_unknown",
             format!(
@@ -272,6 +289,7 @@ pub(super) fn chats_of(topology: &Value) -> HashMap<String, ChatTab> {
 pub(super) fn read_list(listed: &Value, facts: &mut Facts) {
     facts.signed_in = listed.pointer("/account/signed_in").and_then(Value::as_bool);
     facts.loaded = listed.get("loaded").and_then(Value::as_bool) != Some(false);
+    facts.unread = super::cloud_machines::unread_why(listed);
     let rows = listed.get("machines").and_then(Value::as_array).into_iter().flatten();
     let machines = rows
         .filter_map(|row| {
@@ -352,6 +370,18 @@ pub(super) fn human_line(described: &Value, dry_run: bool) -> String {
         String::new()
     };
     format!("{session}: {verb}{how}")
+}
+
+/// The line `cmux move` says the moment it hands a route to the app, before the app answers (a
+/// move is seconds to minutes; a silent terminal reads as a hang).
+pub(super) fn start_line(described: &Value) -> String {
+    let text = |key: &str| described.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (session, machine) = (text("session_id"), text("machine"));
+    if text("path") == "cloud_move" {
+        format!("{session}: moving to Cloud machine {machine}: started")
+    } else {
+        format!("{session}: coming back here from Cloud machine {machine}: started")
+    }
 }
 
 /// Options of acpmux's move that the app's move does not take, with why.
@@ -488,6 +518,9 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         let mut route_global = global.clone();
         route_global.idempotency_key = Some(key);
         let started = Instant::now();
+        if global.output == OutputMode::Human {
+            eprintln!("{}", start_line(&described));
+        }
         let ran = super::cloud_start_chat::app_step(&route_global, &action_words(route));
         let app_ms = started.elapsed().as_millis() as u64;
         if let Err(error) = &ran {

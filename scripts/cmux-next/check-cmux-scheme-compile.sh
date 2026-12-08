@@ -14,8 +14,9 @@
 # Bundle cmux-tui phase copies instead of building it from source.
 #
 # Usage: scripts/cmux-next/check-cmux-scheme-compile.sh [derived-data-path]
-#   default derived data: a new directory in $TMPDIR (per fleet step),
-#   removed when the script ends. Never a host-shared fixed path: explicit
+#   default derived data: a new directory (in a fleet step in its job directory
+#   on the work volume, else in $TMPDIR: lib/build-scratch.sh), removed when
+#   the script ends. Never a host-shared fixed path: explicit
 #   precompiled modules are keyed by compile arguments, not header content, so
 #   a kept host-wide DerivedData reused modules built from an older xcframework
 #   header (check-release-compile.sh failed this way on cmuxs-Mac-mini-4,
@@ -58,6 +59,8 @@ case "$configuration" in
 esac
 case "$compilation_cache" in 0|1) ;; *) echo "check-cmux-scheme-compile: CMUX_NEXT_COMPILATION_CACHE must be 0 or 1, not '$compilation_cache'" >&2; exit 2 ;; esac
 case "$swift_compilation_mode" in ""|wholemodule|singlefile) ;; *) echo "check-cmux-scheme-compile: unsupported CMUX_NEXT_SWIFT_COMPILATION_MODE '$swift_compilation_mode'" >&2; exit 2 ;; esac
+# shellcheck source=lib/build-scratch.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/build-scratch.sh"
 kept_path=0
 if [[ -n "${1:-}" ]]; then
   derived_data="$1"
@@ -67,8 +70,10 @@ elif [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
   derived_data="$CMUX_DERIVED_DATA_SLOT"
   kept_path=1
 else
-  derived_data="$(mktemp -d "${TMPDIR:-/tmp}/cmux-scheme-compile.XXXXXX")"
+  # In a fleet step on the work volume, not in its small TMPDIR image (lib/build-scratch.sh).
+  derived_data="$(cmux_next_build_scratch_dir cmux-scheme-compile)"
 fi
+echo "check-cmux-scheme-compile: DerivedData $derived_data ($(cmux_next_free_space_line "$derived_data"))"
 
 echo "check-cmux-scheme-compile: $(xcodebuild -version | tr '\n' ' ')"
 cd "$repo_root"

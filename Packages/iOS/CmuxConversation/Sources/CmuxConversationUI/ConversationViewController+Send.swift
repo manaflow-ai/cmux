@@ -29,6 +29,8 @@ extension ConversationViewController: ConversationComposerViewDelegate {
     }
 
     func composerDidTapSend(_ composer: ConversationComposerView) {
+        // A video still preparing holds every send (Send stays gray until it is ready).
+        guard !composer.isPreparingAttachments else { return }
         // Every typed send comes here (Send, Return, the effect picker): the gate sees each.
         let heldEffect = effects.pendingSendEffect
         guard sendGateAllows(retry: { [weak self, weak composer] in
@@ -58,7 +60,9 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         }
         let files = attachments.compactMap(\.file)
         // Create the flight before the row exists so the row inserts hidden.
-        let flight = SendFlight(text: text, attachments: photos.map(\.image), fieldFrame: fieldFrame, textFrame: textFrame)
+        // The bubble stacks photos, then videos by their posters (the store's order).
+        let media = photos + attachments.filter { $0.video != nil }
+        let flight = SendFlight(text: text, attachments: media.map(\.image), fieldFrame: fieldFrame, textFrame: textFrame)
         // A bubble effect replaces the flight: the bubble makes its entrance in
         // place. A reply joins the open thread instead (`refreshReplyThread`).
         // Reduce Motion: no flight; the row lands in its slot at once.
@@ -77,12 +81,6 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         pendingFlightRowIDs = []
         if flies { launch(flight, rowID: rowID) }
         if effect != nil { playSentEffect(rowID: rowID) }
-        if dismissesKeyboardAfterSend?() == true {
-            // The person's setting: the keyboard closes once the message is on its way (iOS
-            // release bar read-back, 2026-11-22, shot 17: Chief kept it up).
-            composer.textView.resignFirstResponder()
-            return
-        }
         // The send button leaves with the text; VoiceOver stays in the field.
         UIAccessibility.post(notification: .layoutChanged, argument: composer.textView)
     }
@@ -97,7 +95,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             flyingRowIDs.remove(rowID)
             return
         }
-        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin)
+        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins)
         // Final position uses the model (post-animation) scroll offset.
         let cellOrigin = CGPoint(x: cellFrame.minX, y: cellFrame.minY - collectionView.bounds.minY + collectionView.frame.minY)
         let container = UIView(frame: view.bounds)
@@ -118,7 +116,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             imageView.contentMode = .scaleAspectFill
             let to = imageFrame.offsetBy(dx: cellOrigin.x, dy: cellOrigin.y)
             imageView.frame = to
-            let tailed = model.showsTail && offset == cellLayout.imageFrames.count - 1 && model.message.text.isEmpty
+            let tailed = model.showsTail && offset == cellLayout.imageFrames.count - 1 && cellLayout.lastPiece == .image
             var maskRect = imageView.bounds
             if tailed { maskRect.size.height -= ConversationTheme.tailDrop }
             let mask = CAShapeLayer()
@@ -140,7 +138,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             let textTo = textFrame.offsetBy(dx: cellOrigin.x, dy: cellOrigin.y)
             let bubble = BubbleBackgroundView()
             bubble.side = .trailing
-            bubble.hasTail = model.showsTail
+            bubble.hasTail = model.showsTail && cellLayout.lastPiece == .bubble
             bubble.fillColor = ConversationTheme.sentFill
             // The landed bubble's screen-fixed gradient, sampled where it lands,
             // so the color doesn't change at the hand-off to the cell.
@@ -158,7 +156,8 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             mover.isUserInteractionEnabled = false
             mover.addSubview(bubble)
             mover.addSubview(clip)
-            container.addSubview(mover)
+            // The photos land under the text (ConversationMessage.bubbleParts): the text flies beneath them, never over.
+            if let photo = imageFlights.first { container.insertSubview(mover, belowSubview: photo) } else { container.addSubview(mover) }
             // Start at the field's width, trailing edge at the bubble's and
             // bottom-aligned with the field, but already the bubble's full
             // height: ChatKit's throw balloon never changes height, so a

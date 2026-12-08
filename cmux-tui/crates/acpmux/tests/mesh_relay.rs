@@ -231,6 +231,7 @@ impl MeshHub for FakeHub {
             Ok(HeartbeatReply {
                 daemon_id: "inst_b".into(),
                 ttl_seconds: self.ttl_seconds.unwrap_or(90),
+                ..Default::default()
             })
         })
     }
@@ -615,20 +616,7 @@ async fn a_send_through_the_hub_from_no_session_carries_its_relay_record() {
         session_id: "s-b".into(),
         harness: "fake".into(),
         state: "ready".into(),
-        stuck_reason: None,
-        team_address: None,
-        cwd: None,
-        title: None,
-        title_source: None,
-        name_given: None,
-        model: None,
-        agent_session_id: None,
-        host_build: None,
-        handle: None,
-        former_names: Vec::new(),
-        roles: Vec::new(),
-        tags: None,
-        updated_at: None,
+        ..Default::default()
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {
@@ -1590,20 +1578,7 @@ async fn a_send_through_the_hub_names_its_proven_session_not_a_claimed_one() {
         session_id: "s-b".into(),
         harness: "fake".into(),
         state: "ready".into(),
-        stuck_reason: None,
-        team_address: None,
-        cwd: None,
-        title: None,
-        title_source: None,
-        name_given: None,
-        model: None,
-        agent_session_id: None,
-        host_build: None,
-        handle: None,
-        former_names: Vec::new(),
-        roles: Vec::new(),
-        tags: None,
-        updated_at: None,
+        ..Default::default()
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {
@@ -1642,20 +1617,7 @@ async fn the_sender_of_a_direct_send_through_the_hub_reads_its_status_and_no_oth
         session_id: "s-b".into(),
         harness: "fake".into(),
         state: "ready".into(),
-        stuck_reason: None,
-        team_address: None,
-        cwd: None,
-        title: None,
-        title_source: None,
-        name_given: None,
-        model: None,
-        agent_session_id: None,
-        host_build: None,
-        handle: None,
-        former_names: Vec::new(),
-        roles: Vec::new(),
-        tags: None,
-        updated_at: None,
+        ..Default::default()
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {
@@ -1713,20 +1675,7 @@ async fn a_send_through_the_hub_carries_its_sender_claim() {
         session_id: "s-b".into(),
         harness: "fake".into(),
         state: "ready".into(),
-        stuck_reason: None,
-        team_address: None,
-        cwd: None,
-        title: None,
-        title_source: None,
-        name_given: None,
-        model: None,
-        agent_session_id: None,
-        host_build: None,
-        handle: None,
-        former_names: Vec::new(),
-        roles: Vec::new(),
-        tags: None,
-        updated_at: None,
+        ..Default::default()
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {

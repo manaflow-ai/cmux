@@ -4,7 +4,7 @@
 //! Keychain, asks here, and acts on the answer; the `cmux vm` CLI links the
 //! same rules in process. Served to the app over the app FFI's JSON channel
 //! (`cmux-layout-reducer-ffi`, ops `cloud_config_*`, `cloud_auth_*`,
-//! `cloud_identity_*`, `cloud_vm_agent_key_*`, `cloud_handoff_*`).
+//! `cloud_identity_*`, `cloud_vm_agent_key_*`, `cloud_handoff_*`, `cloud_handoff_web_*`).
 //!
 //! - [`config`]: which Cloud a build talks to, from the runtime selection (the
 //!   backend, the callback scheme, the token store's names, the sign-in URL,
@@ -42,6 +42,8 @@
 //! - [`shared_session_store`]: the token store of a Team-signed production build that shares its
 //!   session ([`config::shared_session`]): its own session wins, a signed-out launch imports the
 //!   shared item read-only in memory, and only its own session is written to or withdrawn from it.
+//! - [`web_session`]: opening cmux's own site signed in: whether a page gets the app's session handed
+//!   to the browser first (a new session, traded at the web's `/handler/app-session-handoff` for cookies).
 //! - [`agent_key`]: `vm.agent_key.create` and `cmux vm token create`: the
 //!   request a VM agent key is minted with and how the VM API's answer reads.
 
@@ -62,3 +64,4 @@ pub mod screen_picker;
 pub mod shared_session_store;
 pub mod signin;
 pub mod stack_redirects;
+pub mod web_session;

@@ -1,0 +1,20 @@
+{
+  "id": "terminal-composer-always",
+  "title": "A terminal page's key row and composer are whole from the first frame in every state of its link (cold launch before the Mac's session, connecting, reattaching, offline, failed, attached, shell ended, paged in, back from the background), drawn over the page's kept frame, the composer with its +, and typing before the attach reaches the Mac",
+  "source": ["pr:74240"],
+  "kit": ["CmuxMobileTerminalTests/TerminalShowsCacheTests", "CmuxMobileTerminalTests/TerminalSessionChoiceTests", "CmuxMobileShellTests/TerminalPlaceholderTypingTests"],
+  "ui": ["TerminalComposerAlwaysUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalConnectingView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel+Draft.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/PendingTerminalSession.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+TerminalStates.swift",
+    "cmux-next-ios/UITests/TerminalComposerAlwaysUITests.swift"
+  ]
+}

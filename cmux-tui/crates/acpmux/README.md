@@ -192,13 +192,23 @@ WebSocket token, checked at the upgrade; a missing or wrong token gets 401 and n
 launch's peer token). A connection with no proof (`none`) gets error -32001 for its first
 request and is closed. The mode rule reads `ConnAuth::authenticated`, not the transport.
 
-A WebSocket connection other than the app's own pane (the dashboard, a paired or relayed
-device, a peer daemon) works only inside folders that are known projects (the cwds of local
-sessions) or listed in `webRoots`, and only in modes that ask before they act: the reviewed
-per-harness table in `src/server/remote_guard.rs` plus what `webAskingModes` adds, for example
-`"webAskingModes": {"myharness": ["ask"]}`. Both live in `config.json` and are never written over
-a WebSocket. **Warning: a mode that you add to `webAskingModes` lets paired devices start that
-mode without a per-action prompt.** See `plans/cmux-next/acp-remote-guard.md`.
+The owner's paired phone, on its own phone credential (pairing role `phone`, which only the
+person issues) with that phone's Full access on (the default; Settings > Devices on the Mac), has
+the app's rights: any folder, mode, policy and lasting grant the app may use (T45, 2026-12-06;
+cmux-next-ios/SECURITY.md "An approved phone has the Mac app's rights"). An MDM or team
+`sessions.allowFullAccess = false` still binds it, as it binds the app. Kept as identity: a
+permission group's allow from it counts only as an enrolled Mac's signed one-time allow of every
+member, and who may sign an allow, the Web roots, `pair_set` and `pair_issue` stay the person's.
+
+Every other WebSocket connection other than the app's own pane (the dashboard token, a browser
+or `/app/ws` device, a read-only machine, a Cloud teammate, a peer forwarding for its own Web
+client) and a phone whose Full access the person turned off work only inside folders that are
+known projects (the cwds of local sessions) or listed in `webRoots`, and only in modes that ask
+before they act: the reviewed per-harness table in `src/server/remote_guard.rs` plus what
+`webAskingModes` adds, for example `"webAskingModes": {"myharness": ["ask"]}`. Both live in
+`config.json` and are never written over a WebSocket. **Warning: a mode that you add to
+`webAskingModes` lets those connections start that mode without a per-action prompt.** See
+`plans/cmux-next/acp-remote-guard.md`.
 
 A connection proven a peer (the peer token above) reads this daemon's session summaries with
 their text masked (`src/server/peer_text.rs`): a token pasted into a prompt shows as
@@ -565,8 +575,14 @@ turn's count and start come from its log) ends as failed, `turn_result` `detail`
 with `stalledMs` and `errorSource` `acpmux`. The agent gets the cancel and the turn ends even
 if it never answers. Only a turn nobody holds: no client that shows the chat, no permission or
 secret waiting, and its recorded owner (a sub-session's parent, the session a `spawnedBy` tag
-names) not running or waiting. The chat stays open and its idle agent exits as any unused one
-does; the next prompt resumes it.
+names) not running or waiting. A turn whose model never answered its prompt is cut sooner: after
+10 min when its harness never began the model request, after 40 min of total silence when it did
+(Claude's `requesting` status; every retry of the request, Claude's or Codex's, starts the count
+again, so a harness waiting on a slow or retrying provider is never cut). The chat stays open, its
+queue is not paused, its agent restarts at its next quiet gap, and the turn goes on by itself once
+(the `autoResumeDelaysMs` loop's first wait, reason `agent_exited`; a chat whose goal is open keeps
+the whole loop). Clients draw a stalled end as a stop, with no error card, paused queue or failed
+tab mark.
 Files dropped into a chat (`_acpmux/file_put`, under `<home>/uploads/<session>/`) are
 deleted with the chat (`_acpmux/kill` with purge) and once older than `uploadsMaxAgeDays`
 (default 30; 0 keeps them), checked at the daemon's start and daily.
@@ -953,7 +969,8 @@ one use ASCII letters, digits, `-`, `_` and `.`.
 A connection from the WebSocket listener (peer daemons, remote clients) is remote-origin:
 remote chains build their settings from scratch, so it never starts a session with, sets,
 changes or clears a preset that carries `args` or a `systemPrompt`, and a session it created
-never spawns with one later.
+never spawns with one later. The owner's paired phone with Full access on is not a remote chain
+here: it starts and changes sessions as the app does (T45).
 
 A session that takes over another's work keeps that session's harness. `cmux agent new` and
 `acpmux ensure` find the predecessor from a `succeeds=P` tag, `--report-to P` or the starting
@@ -1782,10 +1799,10 @@ Extensions:
 | `_acpmux/queue_approve {promptId, turnId, revision}`, `_acpmux/queue_decline {promptId}` | The owner's answer to a person's prompt that waits for them (`_meta.acpmux.author.approval: "owner"`, a link guest's): approve runs it in its place in the queue (never as a steer), for the queued `turnId` and `revision` the owner saw, else `queue.stale`; once approved it runs under the stricter rules of its sender and its approver (an approval from the Web runs it as a Web prompt, checked again at dispatch); decline drops it, and its `session/prompt` answers `queue.declined`. A request with an author gets `queue.owner_only`; an answer to a prompt that no longer waits gets `queue.not_found` with `decided`. The log records `queue_approved` (with the `control` and `trustGate` it runs under) or `queue_declined`. Capability `queue-approval-v1` ([hub/queue_approve.rs](src/hub/queue_approve.rs)). |
 | `_acpmux/queue_text {promptId}` | One queued prompt read whole: `{promptId, turnId, text, prompt, fromAgent, fromSessionId, fromHarness}`. The queue list carries a 200-character `prompt` preview per row; this reads one on demand. A read for whoever may read the log; `queue.not_found` once it left the queue. Capability `queue-text-v1`. |
 | `_acpmux/queue_get {promptId}` | The owner reads a queued prompt whole before answering it: `{promptId, turnId, revision, text, prompt, inlineParts, author, provenance, awaitingOwner}`, `prompt` the full blocks as it would run now. Owner only (`queue.owner_only`); `queue.not_found` with `decided` once it left the queue. Capability `queue-get-v1`, feature `queueGet`, which a peer must list to be forwarded it. |
-| `_acpmux/permission_respond {sessionId, permissionId, optionId \| choiceId}` | Answer a request announced by `_acpmux/permission_pending`, with one of its options or one of its one-tap choices (`choiceId`: at most three, stable for the ask's life, the ones a Cloud chat's attention event carries; `src/hub/ask_choices.rs`). Any client may deny or cancel; only the cmux app's connection (it presents the app's per-launch person key) may allow. Others get `permission.person_required` ("approve this on the Mac app") and the request stays pending. The same rule guards every grant that widens what runs without asking (policy, rules, modes, defaults). |
+| `_acpmux/permission_respond {sessionId, permissionId, optionId \| choiceId}` | Answer a request announced by `_acpmux/permission_pending`, with one of its options or one of its one-tap choices (`choiceId`: at most three, stable for the ask's life, the ones a Cloud chat's attention event carries; `src/hub/ask_choices.rs`). Any client may deny or cancel; only the cmux app's connection (it presents the app's per-launch person key) and the owner's paired phone with Full access on (its answer carries its signed approver decision; T45) may allow, a lasting option included (a permission group's lasting option stays the Mac's: a group allow from the phone counts only as an enrolled Mac's signed one-time allow). Others get `permission.person_required` ("approve this on the Mac app") and the request stays pending. The same rule guards every grant that widens what runs without asking (policy, rules, modes, defaults). |
 | `_acpmux/export {sessionId, dest}`, `_acpmux/import {path, name}` | Bundles. |
-| `_acpmux/file_put {sessionId, fileName, data}` | Save a file the person dropped into the chat (base64, at most 10 MiB) on the machine that runs it, owner-only under `<ACPMUX_HOME>/uploads/<sessionId>/<random>/<fileName>`, and answer `{path}`. A peer's chat is forwarded there (only to a peer whose `initialize` features list `filePut`; else `Method not found`, `data.reason: "filePut.unsupported"`). Not from a Web connection (`filePut.remote`). Nothing deletes uploads yet. |
-| `_acpmux/media_open {sessionId, path}` | Open an image or video the chat names, on the machine that runs it, and answer `{handle, size, mimeType, identity}`. Relative paths start in the chat folder; absolute paths may be inside that folder, `/tmp`, the user's home, or the chat uploads. Every component is opened with `O_NOFOLLOW`, the opened file must be a regular file with one link, inside those roots and not a dot name, key file or `~/Library` path, and its bytes must be png, jpeg, gif or webp (at most 10 MiB) or mp4, mov, m4v or webm (at most 200 MiB). At most 8 handles per connection, each closed after 2 minutes idle and all at disconnect. A peer chat goes to the peer only when its `initialize` features list `mediaRead` (else `mediaRead.unsupported`); never from a Web connection (`mediaRead.remote`). |
+| `_acpmux/file_put {sessionId, fileName, data}` | Save a file the person dropped into the chat (base64, at most 10 MiB) on the machine that runs it, owner-only under `<ACPMUX_HOME>/uploads/<sessionId>/<random>/<fileName>`, and answer `{path}`. A peer's chat is forwarded there (only to a peer whose `initialize` features list `filePut`; else `Method not found`, `data.reason: "filePut.unsupported"`). Not from a Web connection (`filePut.remote`), except the owner's paired phone with Full access on (T45). Nothing deletes uploads yet. |
+| `_acpmux/media_open {sessionId, path}` | Open an image or video the chat names, on the machine that runs it, and answer `{handle, size, mimeType, identity}`. Relative paths start in the chat folder; absolute paths may be inside that folder, `/tmp`, the user's home, or the chat uploads. Every component is opened with `O_NOFOLLOW`, the opened file must be a regular file with one link, inside those roots and not a dot name, key file or `~/Library` path, and its bytes must be png, jpeg, gif or webp (at most 10 MiB) or mp4, mov, m4v or webm (at most 200 MiB). At most 8 handles per connection, each closed after 2 minutes idle and all at disconnect. A peer chat goes to the peer only when its `initialize` features list `mediaRead` (else `mediaRead.unsupported`); never from a Web connection (`mediaRead.remote`) except the owner's paired phone with Full access on (T45). |
 | `_acpmux/media_range {sessionId, handle, offset, length}` | Read 1 to 6 MiB of an open handle and answer `{offset, size, identity, data}` (base64), `size` and `identity` repeating the open. A file changed since the open (device, inode, size or mtime) is refused (`media.changed`) and its handle closed; the range that reaches the end closes it too. |
 | `_acpmux/peers`, `_acpmux/peer_add {name, url, token}`, `_acpmux/peer_remove {name}` | Mirror remote daemons. |
 | `_acpmux/shutdown` | Stop the daemon. `reason` (optional) names the client's trigger; the daemon logs it with the client's executable (`a client asked this daemon to stop ... reason=...`). |

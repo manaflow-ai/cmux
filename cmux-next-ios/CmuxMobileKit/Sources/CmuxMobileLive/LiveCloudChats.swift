@@ -6,7 +6,7 @@ import Foundation
 import Observation
 
 /// An authenticated directory entry from the paired Mac's current Cloud registry.
-public struct CloudChatMachine: Codable, Hashable, Identifiable, Sendable {
+public struct CloudChatMachine: Decodable, Hashable, Identifiable, Sendable {
     public let machineID: String
     public let teamID: String
     public let name: String
@@ -75,9 +75,6 @@ public struct CloudDirectory: Decodable, Hashable, Sendable {
 /// Why a Cloud chat did not start, as copy for the person.
 public struct CloudChatStartError: Error {
     public let message: String
-    /// The machine has no GitHub access to the start's repository (`seed.needs_github`): the
-    /// start offers Sign in with GitHub, then starts again.
-    public var github: GitHubSignInNeed? = nil
 }
 
 /// One Cloud machine's ACP channel over a paired Mac. The existing chat hub
@@ -86,7 +83,8 @@ public struct CloudChatStartError: Error {
 public final class CloudChatRelay {
     public let machine: CloudChatMachine
     public let macID: String
-    public private(set) var hub = AcpmuxHub()
+    /// Not capped (``AcpmuxHub/capsSessions``): Cloud chats draws its list from every row it holds.
+    public private(set) var hub = CloudChatRelay.uncappedHub()
     public private(set) var error: String?
     public private(set) var isRetired = false
     @ObservationIgnored private var linkID: ObjectIdentifier?
@@ -94,10 +92,15 @@ public final class CloudChatRelay {
     @ObservationIgnored private var binding: Task<Void, Never>?
     @ObservationIgnored private var stores: [String: AgentChatStore] = [:]
 
+    static func uncappedHub() -> AcpmuxHub {
+        let hub = AcpmuxHub()
+        hub.capsSessions = false
+        return hub
+    }
+
     init(machine: CloudChatMachine, macID: String) {
         self.machine = machine
         self.macID = macID
-        hub.onSubmit = { CloudWakeOnIntent.shared.input(machine: machine.machineID) }
     }
 
     func bind(_ link: any MacLink, force: Bool = false) {
@@ -107,7 +110,6 @@ public final class CloudChatRelay {
         let generation = generation
         linkID = ObjectIdentifier(link)
         error = nil
-        hub.onStall = nil
         binding?.cancel()
         binding = Task { [weak self] in
             guard let self, self.generation == generation, !Task.isCancelled else { return }
@@ -123,17 +125,12 @@ public final class CloudChatRelay {
                 }
                 // Files on this VM must never use the relay Mac's file/upload
                 // services. Leave macLink unset; ACP still carries chat text.
-                hub.onStall = { [weak self] in
-                    guard let self, !self.isRetired, self.generation == generation else { return }
-                    self.bind(link, force: true)
-                    await self.binding?.value
-                }
                 await hub.bind(channel)
                 guard self.generation == generation else { return }
-                if !hub.isReady { error = "Couldn't connect." }
+                if !hub.isReady { error = "Couldn't connect. Try again." }
             } catch {
                 guard self.generation == generation else { return }
-                self.error = "Couldn't connect."
+                self.error = "Couldn't connect. Try again."
             }
             if self.generation == generation { binding = nil }
         }
@@ -143,7 +140,6 @@ public final class CloudChatRelay {
         generation += 1
         let generation = generation
         linkID = nil
-        hub.onStall = nil
         binding?.cancel()
         binding = nil
         hub.cancelWaiters()
@@ -160,7 +156,7 @@ public final class CloudChatRelay {
         disconnect()
         isRetired = true
         stores.removeAll()
-        hub = AcpmuxHub()
+        hub = Self.uncappedHub()
     }
 
     /// How long the phone waits for `session/new`: past hostd's whole start (list, workspace and tab
@@ -178,20 +174,12 @@ public final class CloudChatRelay {
                 "_meta": .object(["acpmux": .object(["harness": .string("claude"), "policy": .string("ask")])]),
             ]), timeout: Self.startTimeout)
         } catch {
-            throw CloudChatStartError(message: AcpmuxSessionSource.message(error), github: Self.gitHubNeed(error))
+            throw CloudChatStartError(message: AcpmuxSessionSource.message(error))
         }
         guard let session = reply["sessionId"]?.stringValue, !session.isEmpty else {
             throw CloudChatStartError(message: "The Cloud machine didn't start the chat.")
         }
         return session
-    }
-
-    /// A start refused for want of GitHub on the machine: `seed.needs_github` as the reply's
-    /// reason or code, with its details.
-    nonisolated static func gitHubNeed(_ error: any Error) -> GitHubSignInNeed? {
-        guard let rpc = error as? AcpmuxConnection.RPCError else { return nil }
-        let code = [rpc.reason, rpc.dataCode].first { $0 == GitHubSignInNeed.cloneCode } ?? nil
-        return GitHubSignInNeed(startCode: code, details: rpc.details)
     }
 
     /// The exact session listed on this machine, without a local-Mac fallback.
@@ -219,7 +207,7 @@ extension LiveCoordinator {
         guard await waitUntil(within: .seconds(20), { [weak self] in
             self?.sessions[macID]?.workspaces.daemon != nil
         }), let session = sessions[macID], !stopped else {
-            throw LinkError(code: "offline", message: "Couldn't connect to your Mac.")
+            throw LinkError(code: "offline", message: "Couldn't connect. Try again.")
         }
         let link = try await pairedLink(session)
         guard !stopped, sessions[macID] === session else { throw LinkError(code: "offline", message: "Connect your Mac.") }
@@ -244,7 +232,7 @@ extension LiveCoordinator {
         }
         await channel.close(code: "eof", reason: "directory read")
         guard !stopped, sessions[macID] === session, session.currentLink === link else {
-            throw LinkError(code: "offline", message: "The connection to your Mac changed.")
+            throw LinkError(code: "offline", message: "Connection changed. Try again.")
         }
         return directory
     }
@@ -342,7 +330,7 @@ public enum CloudChatDirectory {
                 group.addTask {
                     try await Task.sleep(for: .seconds(20))
                     await channel.close(code: "timeout", reason: "directory timed out")
-                    throw LinkError(code: "timeout", message: "Couldn't load Cloud machines.")
+                    throw LinkError(code: "timeout", message: "Couldn't load Cloud machines. Try again.")
                 }
                 defer { group.cancelAll() }
                 return try await group.next() ?? CloudDirectory(paid: false, machines: [])

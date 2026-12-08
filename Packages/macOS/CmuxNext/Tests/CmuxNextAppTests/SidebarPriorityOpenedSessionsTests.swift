@@ -24,7 +24,7 @@ struct SidebarPriorityOpenedSessionsTests {
         var shown = true
         let feed = SidebarPriorityFeed(settings: .init(enabled: { true }, shown: { shown }),
                                        hooks: .init(shortcut: { nil }, open: { _ in }, rowAction: { _ in }, toggleShown: {},
-                                                    openedSessions: { opened }), chats: chats)
+                                                    isOpened: { opened.contains($0) }), chats: chats)
         #expect(feed.panel()?.entries.map(\.id) == ["personal"])
         #expect(chats.snapshot().lanes.count == 2, "visibility must not prune the underlying session or its marks")
         opened = ["child"]

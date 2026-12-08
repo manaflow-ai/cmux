@@ -19,6 +19,8 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::PaneId;
 use crate::mux::DaemonHandoffRequest;
+#[cfg(unix)]
+use crate::server::phone_carrier::MuxPhoneCarrierExt;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
@@ -130,6 +132,7 @@ pub(super) fn shutdown_daemon(
     keep_layout: bool,
     restart: Option<bool>,
     if_idle: bool,
+    hand_listener_to: Option<std::path::PathBuf>,
 ) -> anyhow::Result<Value> {
     anyhow::ensure!(
         end_terminals || !keep_layout,
@@ -144,6 +147,12 @@ pub(super) fn shutdown_daemon(
         return Err(busy);
     }
     mux.control_clients().set_daemon_handoff_restart(client, restart);
+    // Where to send the listening socket once the handoff commits
+    // (`takeover.rs`); a stop or an older caller leaves it unset.
+    #[cfg(unix)]
+    super::takeover::set_target(mux, hand_listener_to.filter(|_| !end_terminals));
+    #[cfg(not(unix))]
+    let _ = hand_listener_to;
     // The fenced handoff reservation is held, so no second shutdown
     // can start while the hosts end. A failure releases it and keeps
     // this daemon serving.
@@ -253,7 +262,8 @@ pub(super) fn set_client_info(
     let identity =
         ClientIdentityWire { user_id, display_name, device_kind, device_name, device_id };
     let identity_changed = !identity.is_empty();
-    let (name, kind) = mux.control_clients().set_info(client, name, kind, capabilities)?;
+    let (name, kind) =
+        mux.control_clients().set_info_with_remote(client, name, kind, capabilities, remote)?;
     if identity_changed {
         mux.control_clients().set_sizing_identity(client, identity);
     }

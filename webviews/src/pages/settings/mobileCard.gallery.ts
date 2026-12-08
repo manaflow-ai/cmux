@@ -34,12 +34,15 @@ const base: IPhoneHostState = {
   blocked_help: "",
 };
 const shown: PageFixtureStep = { selector: '[data-card="mobile"]', action: "wait" };
-const variant = (iphone: IPhoneHostState, note: string): SettingsPageVariant => ({
+const variant = (iphone: IPhoneHostState, note: string, height?: number): SettingsPageVariant => ({
   section: "mobile",
   host: { iphone },
   steps: [shown],
   note,
+  ...(height === undefined ? {} : { height }),
 });
+/** The standby and sleep lines sit at the bottom of the Connection card, below the entry's 960 px stage. */
+const STANDBY_STAGE_HEIGHT = 1400;
 
 export default settingsPageEntry({
   id: "pages.settings-mobile",
@@ -81,6 +84,66 @@ export default settingsPageEntry({
         ],
       },
       "A phone already connected: the same How to Connect line stays for a second phone.",
+    ),
+    "start-from-phone-on": variant(
+      {
+        ...base,
+        status: "Online · Phones connected: 0",
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line:
+            "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.",
+          state: "on",
+          sleep_title: "When This Mac Sleeps",
+          sleep:
+            "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is on, which helps only devices on the same network.",
+        },
+      },
+      "Let Your Phone Start cmux on (mobile.startFromPhone): the login item runs, and the last phone that started cmux is named. The sleep line says plainly that a phone cannot wake a sleeping Mac.",
+      STANDBY_STAGE_HEIGHT,
+    ),
+    "start-from-phone-needs-approval": variant(
+      {
+        ...base,
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line: "Waiting for you to allow cmux in System Settings > General > Login Items.",
+          state: "needs_approval",
+          sleep_title: "When This Mac Sleeps",
+          sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
+        },
+      },
+      "The setting is on but macOS has cmux's login item turned off: the line says where to allow it.",
+      STANDBY_STAGE_HEIGHT,
+    ),
+    "start-from-phone-not-working-yet": variant(
+      {
+        ...base,
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line: "Not working yet. cmux keeps trying while this setting is on.",
+          state: "failed",
+          sleep_title: "When This Mac Sleeps",
+          sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
+        },
+      },
+      "Setting up failed for now (the service did not take the key, or macOS refused the login item): the app and hostd retry every 30 s on their own, so the line asks nothing of the person.",
+      STANDBY_STAGE_HEIGHT,
+    ),
+    "start-from-phone-refused": variant(
+      {
+        ...base,
+        standby: {
+          title: "Starting cmux From Your Phone",
+          line:
+            "On. When cmux isn't open, your paired phones can start it in the background. The last request, from “Old iPhone”, was refused.",
+          state: "on",
+          sleep_title: "When This Mac Sleeps",
+          sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it.",
+        },
+      },
+      "A refused wake (an unpaired or stale request) is named, so the person sees who asked.",
+      STANDBY_STAGE_HEIGHT,
     ),
   },
 });

@@ -164,8 +164,17 @@ fn read() -> Res<Permissions> {
     Err("permission probing is supported only on macOS".into())
 }
 
+/// Whether Screen Recording is granted to the process responsible for this one, never prompting
+/// (`__browser-capture`'s `permissions` line: a fresh worker reads a grant made after the last one).
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+pub(crate) fn screen_recording_granted() -> Res<bool> {
+    platform::cg::available()?;
+    // SAFETY: resolved above; no arguments, returns a plain bool, never prompts.
+    Ok(unsafe { platform::cg::CGPreflightScreenCaptureAccess() })
+}
+
 #[cfg(target_os = "macos")]
-fn request(grant: Grant) -> Res<()> {
+pub(crate) fn request(grant: Grant) -> Res<()> {
     use platform::{ax, cf, cg};
     match grant {
         Grant::ScreenRecording => {

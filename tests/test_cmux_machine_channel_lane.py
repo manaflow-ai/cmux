@@ -92,5 +92,49 @@ class Pick(unittest.TestCase):
         self.assertIn(f"GITHUB_RUN_NUMBER % {lane.LANES}", wf)
 
 
+class QuotaFallback(unittest.TestCase):
+    """QUOTA_FALLBACK: a spent App quota asks once on the run token, at once, instead of run_number % 3."""
+
+    def serve(self, refuse):
+        seen = []
+
+        def request(req, seconds, **kw):
+            tok = req.get_header("Authorization").split()[-1]
+            seen.append((tok, kw.get("tries")))
+            if tok in refuse:
+                raise urllib.error.HTTPError(req.full_url, refuse[tok], "", {}, None)
+            return 200, b'{"workflow_runs": []}', {}
+
+        old = lane.gh_http.request
+        lane.gh_http.request = request
+        self.addCleanup(setattr, lane.gh_http, "request", old)
+        return seen
+
+    def test_a_rate_limited_app_token_asks_the_run_token_once(self):
+        seen = self.serve({"app": 403})
+        api = lane.github_api("o/r", "app", "run")
+        self.assertEqual(lane.pick(api, "feat-cmux-next", OWN, 7), 0)
+        self.assertEqual(seen, [("app", 1), ("run", 1)])
+
+    def test_both_spent_still_falls_back_to_parity(self):
+        self.serve({"app": 429, "run": 403})
+        api = lane.github_api("o/r", "app", "run")
+        self.assertEqual(lane.pick(api, "feat-cmux-next", OWN, 7), 7 % lane.LANES)
+
+    def test_no_fallback_keeps_the_retrying_read(self):
+        seen = self.serve({})
+        lane.github_api("o/r", "app")("x")
+        self.assertEqual(seen, [("app", lane.gh_http.TRIES)])
+
+    def test_workflow_passes_the_run_token_to_the_lane_and_twin_reads_only(self):
+        wf = (ROOT / ".github/workflows/cmux-machine-channel.yml").read_text()
+        self.assertIn("RUN_TOKEN: ${{ github.token }}", wf)
+        for script in ("cmux_machine_channel_lane.py pick", "cmux_machine_channel_twin.py find"):
+            line = next(l for l in wf.splitlines() if script in l)
+            self.assertIn('GH_FALLBACK_TOKEN="$RUN_TOKEN"', line)
+        line = next(l for l in wf.splitlines() if "cmux_machine_channel_pr_head.py find" in l)
+        self.assertNotIn("FALLBACK", line)  # the 25-min poll stays on the App's budget
+
+
 if __name__ == "__main__":
     unittest.main()

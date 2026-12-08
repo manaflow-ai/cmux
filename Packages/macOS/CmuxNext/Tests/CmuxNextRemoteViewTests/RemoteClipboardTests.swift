@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Screen share input, copy and paste (Leo, 2026-11-19: "did you fucking test it?"): text set on
+/// Screen share input, copy and paste (Leo, 2026-11-19: "did you test it?"): text set on
 /// either side shows on the other once the viewer carries the clipboard (cap `clipboard.text`).
 @Suite struct RemoteClipboardPolicyTests {
     @Test func theSettingAndTheOwnDeviceRuleDecide() {

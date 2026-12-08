@@ -35,6 +35,7 @@ Writes DIR/results.json. Exit 0: every check passed; 1: a check failed; 2: incon
 page did not freeze in a hide past the threshold). It never activates the app or posts system-wide input.
 """
 import argparse, http.server, json, os, subprocess, sys, threading, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)

@@ -98,6 +98,16 @@ public nonisolated enum OmnibarInput: Equatable, Sendable {
     case pageURLChanged(URL?)
     /// `browser.omnibar.showFullURLs` changed (`OmnibarState.showsFullURLs`).
     case showFullURLsChanged(Bool)
+
+    /// Whether reducing this input may match an extension omnibox keyword (``.fieldChanged(_, .insert)`` or ``.key(.tab)``).
+    /// Non-keyword inputs (focus, URL change, search-engine change, suggestions) skip the synchronous Chromium extension
+    /// keyword query so opening or focusing a browser tab never blocks the main thread on `cmux_shim_omnibox_keywords`.
+    var mayMatchExtensionKeyword: Bool {
+        switch self {
+        case .fieldChanged(_, .insert?), .key(.tab): true
+        default: false
+        }
+    }
     case searchEngineChanged
     case pasteAndGo(String)
     /// A URL or text dropped on the focused omnibar (Chromium

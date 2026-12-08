@@ -68,7 +68,7 @@ gv_latency() {
     return 1
   fi
   # origin X,Y cell C at X,Y
-  read -r _ origin _ cell _ at <<<"$place"
+  read -r _ origin _ cell _ at < <(printf '%s\n' "$place")
   echo "gui-viewer: $name pid $pid window $window marker $place" >>"$EVAL_STATE/view.log"
   if ! "$EVAL_BIN/cmux-rd" observe --pid "$pid" --window "$window" --input "$kind" --samples "$samples" \
     --cell-size "$cell" --marker-origin "$origin" --at "$at" >"$raw.observe" 2>"$EVAL_STATE/observe-$input.err"; then

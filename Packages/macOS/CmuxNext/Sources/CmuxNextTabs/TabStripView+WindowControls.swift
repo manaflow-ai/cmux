@@ -56,8 +56,9 @@ extension TabStripView {
         guard let window else { return 0 }
         let host = window as? TitlebarAccessoryHosting
         let (strip, shown, moving) = restingWindowRect()
+        let padding = (isPaneTabRow && CornerFlush.isShellActive) ? 0 : metrics.endGap(scale: window.backingScaleFactor)
         let resting = Self.windowControlsInset(strip: strip, shown: shown, lights: WindowTitlebar.trafficLightsFrame(in: window),
-                                               accessory: host?.titlebarAccessoryFrame, padding: metrics.stripHorizontalPadding)
+                                               accessory: host?.titlebarAccessoryFrame, padding: padding)
         // On the way, the larger of the inset it shows and the one it rests with: a column leaving
         // the traffic lights keeps its tabs clear of them until it rests (off screen by then), and
         // one arriving clears them from the start (while still off screen), so neither jumps in view.

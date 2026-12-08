@@ -470,8 +470,7 @@ impl Session {
     }
 
     fn end(self, mux: Arc<Mux>, holder: StandIn) {
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         drop(holder);
         let _ = std::fs::remove_dir_all(&self.root);
     }
@@ -695,8 +694,7 @@ fn a_start_ends_a_terminal_whose_holder_is_gone() {
         (TerminalLifecycle::Exited, true),
         "(lifecycle, recorded end): a refused connect means no holder runs the shell"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&session.root);
 }
 

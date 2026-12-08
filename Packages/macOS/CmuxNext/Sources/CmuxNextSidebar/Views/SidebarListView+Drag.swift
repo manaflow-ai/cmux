@@ -137,7 +137,16 @@ extension SidebarListViewComponents {
         guard target != drag.target else { return }
         drag.target = target
         drag.lift.setRefused(target == nil)
+        if target != nil {
+            drag.hasLeftOrigin = true
+            performReorderHaptic()
+        }
         showDragLayout()
+    }
+
+    /// Plays the trackpad alignment click when a vertical sidebar drag snaps to a new drop slot.
+    func performReorderHaptic() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
     /// The drag's base layout (no gap) and its drop rules in the Rust reducer, made again only when the rows or their
     /// look change: a move builds no options, lays out nothing and crosses into Rust with the card's points only, so its
@@ -272,6 +281,8 @@ extension SidebarListViewComponents {
             drag.lift.setRefused(false)
             guard drag.target != .position(move) || drag.blockTarget != nil else { return }
             (drag.target, drag.blockTarget) = (.position(move), nil)
+            drag.hasLeftOrigin = true
+            performReorderHaptic()
             showDragLayout()
             return morphLift(drag, point: point)
         }
@@ -294,6 +305,13 @@ extension SidebarListViewComponents {
         guard target != drag.target || blockTarget != drag.blockTarget else { return }
         drag.target = target
         drag.blockTarget = blockTarget
+        if target != nil || blockTarget != nil {
+            let keepsPlace = drag.docTarget.map { dropKeepsPlace(drag.docItems ?? [], $0) } ?? false
+            if drag.hasLeftOrigin || !keepsPlace {
+                drag.hasLeftOrigin = true
+                performReorderHaptic()
+            }
+        }
         showDragLayout()
         morphLift(drag, point: point)
     }
@@ -342,8 +360,8 @@ extension SidebarListViewComponents {
     }
     /// Flies the lifted view to its row's current frame (or `slot`, the
     /// band slot of a pin drop), then swaps it out and runs `then`.
-    func land(_ drag: Drag, at slot: NSRect? = nil, then: (@MainActor () -> Void)? = nil) {
-        let tile = drag.tileSource.flatMap { source in drag.tileRegion?.itemView(source.item).map { convert($0.bounds, from: $0).clippedX(to: bounds) } } // as `dragTile` cut it
+    func land(_ drag: Drag, at slot: NSRect? = nil, then: (@MainActor () -> Void)? = nil, alongside: (@MainActor () -> Void)? = nil) {
+        let tile = drag.tileSource.flatMap { source in drag.tileRegion?.itemView(source.item).map { convert($0.fillFrame, from: $0).clippedX(to: bounds) } } // as `dragTile` cut it
         // The dragged rows where the layout just applied puts them (their views' model frames), not the
         // `displayed` geometry: on the document path that can lag the views a held drag moved (ptr5: 36 pt pops).
         // A group's card also covers its members' line, as it did when it lifted (SidebarListLift.blockFrame).
@@ -357,7 +375,7 @@ extension SidebarListViewComponents {
         drag.flightStart = drag.flightStart.map { $0.union(drag.lift.frame) } ?? drag.lift.frame
         // A row the drop took away (an emptied group's header) goes now if the card is over it or lands on it.
         dropLeavingRows(under: [drag.lift.frame, destination])
-        SidebarReorderLift.land(drag.lift, at: destination) { [weak self] in
+        SidebarReorderLift.land(drag.lift, at: destination, alongside: alongside) { [weak self] in
             guard let self else {
                 drag.lift.removeFromSuperview()
                 then?()
@@ -517,7 +535,7 @@ extension SidebarListViewComponents {
     /// The frame `views` cover in the list once their springs end: their model frames (additive springs leave
     /// the model at the final value; the presentation may still move), unioned. Nil without a view in the list.
     func settledFrame(_ views: [NSView]) -> NSRect? {
-        let frames = views.filter { $0.isDescendant(of: self) }.map { convert($0.bounds, from: $0) }
+        let frames = views.filter { $0.isDescendant(of: self) }.map { convert(($0 as? SidebarItemRowView)?.fillFrame ?? $0.bounds, from: $0) } // a band row: its fill, as it lifted
         guard let first = frames.first else { return nil }
         return frames.dropFirst().reduce(first) { $0.union($1) }.clippedX(to: bounds) // a band row runs past the edge by its trim
     }

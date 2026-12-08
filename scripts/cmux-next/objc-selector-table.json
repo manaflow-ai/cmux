@@ -5,7 +5,8 @@
   "26.6",
   "26.7",
   "27.0",
-  "27.0.1"
+  "27.0.1",
+  "27.2.1"
  ],
  "keys": {
   "CALayer call:layoutSublayers/0": {
@@ -94,6 +95,10 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
+   "26.6": true
+  },
+  "NSApplication call:sendAction/3:to,from": {
+   "27.0.1": true,
    "26.6": true
   },
   "NSApplication call:sendEvent/1": {
@@ -562,7 +567,7 @@
    "27.0": true,
    "26.6": true
   },
-  "NSImageView call:viewWillMove/1": {
+  "NSImageView get:firstBaselineOffsetFromTop/0": {
    "26.5.2": true,
    "26.7": true,
    "27.0": true,
@@ -570,12 +575,8 @@
    "26.5.1": true,
    "26.6": true
   },
-  "NSImageView get:firstBaselineOffsetFromTop/0": {
-   "26.5.2": true,
-   "26.7": true,
-   "27.0": true,
+  "NSMenuItem call:copy/1": {
    "27.0.1": true,
-   "26.5.1": true,
    "26.6": true
   },
   "NSObject call:forwardingTarget/1": {
@@ -608,6 +609,10 @@
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
+   "26.6": true
+  },
+  "NSPanel call:close/0": {
+   "27.0.1": true,
    "26.6": true
   },
   "NSPanel call:endSheet/1": {
@@ -706,7 +711,8 @@
    "26.6": true
   },
   "NSPanel call:setFrame/2:display": {
-   "26.6": true
+   "26.6": true,
+   "27.0.1": true
   },
   "NSPopUpButton call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -793,6 +799,10 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
+   "26.6": true
+  },
+  "NSSearchFieldCell call:fieldEditor/1": {
+   "27.0.1": true,
    "26.6": true
   },
   "NSSecureTextField call:becomeFirstResponder/0": {
@@ -1126,6 +1136,10 @@
    "27.0": true,
    "26.6": true
   },
+  "NSTextFieldCell call:fieldEditor/1": {
+   "27.0.1": true,
+   "26.6": true
+  },
   "NSTextView call:copy/1": {
    "26.5.2": true,
    "26.7": true,
@@ -1166,12 +1180,19 @@
    "27.0": true,
    "26.6": true
   },
+  "NSTextView call:draw/1": {
+   "27.0.1": true,
+   "26.6": true
+  },
   "NSTextView call:keyDown/1": {
    "26.5.2": true,
    "26.7": true,
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
+   "26.6": true
+  },
+  "NSTextView call:layout/0": {
    "26.6": true
   },
   "NSTextView call:mouseDown/1": {
@@ -1206,6 +1227,10 @@
    "27.0": true,
    "26.6": true
   },
+  "NSTextView call:performKeyEquivalent/1": {
+   "27.0.1": true,
+   "26.6": true
+  },
   "NSTextView call:resignFirstResponder/0": {
    "26.5.2": true,
    "26.7": true,
@@ -1225,6 +1250,9 @@
   "NSTextView call:scrollRangeToVisible/1": {
    "27.0.1": true,
    "27.0": true,
+   "26.6": true
+  },
+  "NSTextView call:setFrameSize/1": {
    "26.6": true
   },
   "NSTextView call:setMarkedText/3:selectedRange,replacementRange": {
@@ -1270,6 +1298,9 @@
   "NSTextView call:viewDidChangeEffectiveAppearance/0": {
    "27.0": true,
    "27.0.1": true,
+   "26.6": true
+  },
+  "NSTextView call:viewDidMoveToSuperview/0": {
    "26.6": true
   },
   "NSTextView get:textContainerOrigin/0": {
@@ -1320,6 +1351,11 @@
    "26.5.2": true,
    "26.7": true,
    "26.5.1": true,
+   "26.6": true
+  },
+  "NSView call:addSubview/1": {
+   "27.0.1": true,
+   "27.2.1": true,
    "26.6": true
   },
   "NSView call:addSubview/3:positioned,relativeTo": {
@@ -1797,12 +1833,26 @@
    "26.5.1": true,
    "26.6": true
   },
+  "NSWindow call:removeChildWindow/1": {
+   "27.0.1": true,
+   "26.6": true
+  },
   "NSWindow call:resignKey/0": {
    "26.5.2": true,
    "26.7": true,
    "27.0": true,
    "27.0.1": true,
    "26.5.1": true,
+   "26.6": true
+  },
+  "NSWindow call:selectNextKeyView/1": {
+   "27.0.1": true,
+   "27.2.1": true,
+   "26.6": true
+  },
+  "NSWindow call:selectPreviousKeyView/1": {
+   "27.0.1": true,
+   "27.2.1": true,
    "26.6": true
   },
   "NSWindow call:sendEvent/1": {

@@ -45,12 +45,11 @@ mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
 pub mod author;
-/// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
-pub mod auto_session;
 pub mod autocloud_enroll;
 /// One budget and background priority for the agent CLIs the daemon starts unasked.
 pub mod background_cli;
 pub mod beads;
+pub mod bg_exit_masking;
 pub mod bg_hook;
 pub mod bg_run;
 #[cfg(unix)]
@@ -83,12 +82,10 @@ pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
-pub mod cloud_folder;
 pub mod cloud_host;
 pub mod cloud_model_plane;
 pub mod cloud_readme;
 pub mod cloud_repo_mcp;
-pub mod cloud_rewind;
 /// The pinned cmux-rd a joined Linux machine installs, and its `linux-host enable` (`cmux_rd.rs`).
 pub mod cmux_rd;
 /// The cmux-tui remote daemon this machine serves to its other machines (`cmux_tui_service.rs`).
@@ -103,8 +100,12 @@ mod codex_cloud_auth;
 pub mod codex_cmux_entry;
 pub mod codex_dedupe;
 pub mod codex_desktop;
+mod codex_device_sign_in;
+/// One shared `codex app-server` per login and launch; each chat a thread on it.
+pub mod codex_pool;
 pub mod codex_repo_gate;
 mod codex_signed_out;
+pub mod collate;
 pub mod complete;
 pub mod compose_wake;
 pub mod computer_use;
@@ -222,6 +223,7 @@ pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
 pub mod hosted_mcp;
+pub mod hosted_mcp_select;
 pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -247,6 +249,8 @@ pub mod working_set;
 pub use joined_model_plane::install_github_source;
 pub mod chat_secrets;
 pub mod exit_record;
+/// When git on a Cloud machine cannot reach GitHub, told to the agent that starts or arrives there.
+pub mod github_arrival;
 /// Hot paths for the instruction-count bench (`benches/icount.rs`); not an API.
 #[doc(hidden)]
 pub mod icount;
@@ -281,10 +285,13 @@ pub(crate) mod machine_consent;
 /// File and command actions for another of the person's machines (`machine_call_service.rs`).
 pub mod machine_files;
 pub(crate) mod machine_info;
+/// Read grants: one folder here another of the person's machines may read (`machine_read_grant.rs`).
+pub mod machine_read_grant;
 pub(crate) mod machine_record;
 /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod machine_routes;
+pub mod machine_self;
 pub mod machine_tunnel;
 pub mod machine_wake;
 pub mod mailbox;
@@ -355,6 +362,8 @@ pub mod placement;
 // `acpmux machine cells`: lane hosts against their caps and the registry (RFD 0181 B2).
 pub mod care_machine;
 pub mod cell_report;
+pub(crate) mod host_drain;
+pub(crate) mod host_drain_hold;
 pub mod plan_build_records;
 #[cfg(not(unix))]
 mod platform;
@@ -392,7 +401,6 @@ pub(crate) mod replay_rules;
 pub mod request_cancel;
 pub mod resume;
 pub mod review_box;
-pub mod review_brief;
 pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
@@ -408,7 +416,6 @@ pub mod secret_mcp;
 pub mod secret_scan;
 pub mod self_command;
 pub mod send_fanout;
-pub mod send_trace;
 pub(crate) mod sender_env;
 pub mod sender_harness;
 pub mod sender_program;
@@ -440,6 +447,8 @@ pub mod share_approval;
 pub mod share_host;
 pub(crate) mod single_flight;
 mod stamp_pool;
+/// The manifest a move asks its target about before it freezes anything (`transfer_preflight.rs`).
+pub mod transfer_preflight;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
@@ -447,7 +456,6 @@ pub mod usage_limit;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).
 pub mod memory_inbox;
-pub mod prompt_coach;
 pub mod shadow_admission;
 pub(crate) mod shell_readonly;
 pub mod shell_words;
@@ -516,6 +524,7 @@ pub mod trust_auto;
 pub mod tui_entry;
 pub mod turn_attestation;
 pub(crate) mod turn_errors;
+pub use turn_errors::failure_cause;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
 pub(crate) mod update_caller;

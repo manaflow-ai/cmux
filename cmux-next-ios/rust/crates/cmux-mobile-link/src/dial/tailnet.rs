@@ -37,22 +37,6 @@ use super::{
 };
 use crate::signaling::{SessionEvent, SignalEnvelope, SignalPayload, SignalingClient};
 
-/// The capability id gating the Tailscale-only link's wire names. Only a phone with Tailscale only on
-/// sends `tailnet-init`; a Mac answers `tailnet-resp` only to that, and an older Mac ignores the kind
-/// (the phone shows `tailscale_no_answer`). See PROTOCOL.md "Tailscale-only links".
-pub const CAPABILITY: &str = "tailnet-v1";
-/// The wire names [`CAPABILITY`] gates: the two signal kinds, their fields and the hub forwarding them.
-pub const WIRE_NAMES: &[&str] = &[
-    "control:worker-forward/tailnet-init",
-    "control:worker-forward/tailnet-resp",
-    "event:tailnet-init",
-    "event:tailnet-resp",
-    "field:tailnet-init#lanes",
-    "field:tailnet-init#token",
-    "field:tailnet-resp#endpoints",
-    "field:tailnet-resp#lanes",
-];
-
 /// The hello's first bytes.
 const MAGIC: &[u8; 6] = b"CMXTN1";
 /// The token's length in bytes (64 hex characters on the wire).
@@ -339,24 +323,22 @@ fn dialed(
 ) -> Dialed {
     let (path_tx, path) = watch::channel(LinkPath::Direct);
     let (peer_tx, peer_rx) = watch::channel(Some(peer.ip()));
+    let tailnet = Some(crate::link_report::CandidateKind::Tailnet);
+    let (route_tx, route) =
+        watch::channel(crate::link_report::CandidatePair { local: tailnet, remote: tailnet });
     Dialed {
         stream: Box::new(stream),
         path,
         peer: peer_rx,
+        route,
         // The watch senders live as long as the link: a dropped sender would
         // read as "changed" to whoever follows the path.
-        guard: Box::new((path_tx, peer_tx)),
+        guard: Box::new((path_tx, peer_tx, route_tx)),
         lane,
         media: None,
         webrtc_media: false,
-        hold: None,
-        liveness: None,
         // The tailnet's keys belong to Tailscale, not to this link.
         tunnel_keys: None,
-        on_link: None,
-        overlay: None,
-        // TCP over the tailnet is already reliable; the tailnet lists no reliable lane.
-        reliable: false,
     }
 }
 

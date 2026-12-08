@@ -35,7 +35,7 @@ for entry in $repos; do
     continue
   fi
   args=(repo-archive-publish --source "$source" --url "https://github.com/$repo.git" --default "${branches%%,*}")
-  IFS=, read -r -a list <<<"$branches"
+  IFS=, read -r -a list < <(printf '%s\n' "$branches")
   for branch in "${list[@]}"; do args+=(--branch "$branch"); done
   # The mirror's own lock keeps `wt`'s fetch from repacking under the read.
   if [ -e "$source.fetch.lock" ] && command -v flock >/dev/null; then

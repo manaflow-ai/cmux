@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers"
 import { expect, vi } from "vitest"
+import { useChiefVmPlatform } from "./chief-vm-platform-fake.ts"
 
 const worker = (exports as unknown as { default: Fetcher }).default
 
@@ -19,6 +20,8 @@ export const fakeCloud = (answer: (prompt: string, n: number) => Answer, during?
   const events: Array<{ name: string; at: number }> = []
   const wait = (ms: number | undefined) => (ms ? new Promise((r) => setTimeout(r, ms)) : undefined)
   const real = globalThis.fetch
+  // The turn machine's calls go through the platform (vm.ts), which makes the HTTP requests faked below.
+  useChiefVmPlatform()
   const made: Array<{ id: string; body: any }> = []
   const deleted: Array<string> = []
   const boots: Array<{ vm: string; stdin: string }> = []

@@ -7,12 +7,19 @@ set -euo pipefail
 verb=$1
 shift
 package="$EVAL_ROOT/Packages/Shared/CmuxVNCWebRTC"
+# The host's input rules (see build_host).
+rules_dylib() { echo "$EVAL_BIN/libcmux_rd_screen.dylib"; }
 
 now_ms() {
   python3 -c 'import time; print(time.time_ns() // 1_000_000)'
 }
 
 host_start() {
+  # A host without its rules streams video and drops every input, which reads as "lost 200".
+  grep -q CMUX_RD_SCREEN_DYLIB "$EVAL_BIN/cmux-vnc-host" && [[ -f "$(rules_dylib)" ]] || {
+    echo "webrtc: cmux-vnc-host has no input rules ($(rules_dylib)): it would drop every key and click" >&2
+    return 1
+  }
   # Its pairing (a secret) lives in a home of its own inside the target's state directory.
   mkdir -p "$EVAL_STATE/home"
   chmod 700 "$EVAL_STATE/home"
@@ -33,13 +40,35 @@ host_start() {
   return 1
 }
 
+# build_host: cmux-vnc-host, and the rules it reads viewer input with. Since #67405 the host reads
+# every viewer message through cmux-rd-screen's `screen_stream_input_read` (libcmux_rd_screen.dylib,
+# cmux-tui/crates/cmux-rd-screen-ffi); without the library it drops every key and click while the
+# video still streams. A bare `swift build` ships no library, so every daily webrtc and iphone-sim
+# run from 2026-12-01 on lost all 200 samples of both inputs (runs 46864677069, 47089558878). The
+# wrapper names the library by CMUX_RD_SCREEN_DYLIB; a build without it stops here.
+build_host() {
+  swift build -c release --package-path "$package" --product cmux-vnc-host
+  local tui="$EVAL_ROOT/cmux-tui" target
+  (cd "$tui" && cargo build --release -p cmux-rd-screen-ffi)
+  target=$(cd "$tui" && cargo metadata --format-version 1 --no-deps | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+  [[ -f "$target/release/libcmux_rd_screen_ffi.dylib" ]] || {
+    echo "webrtc: no libcmux_rd_screen_ffi.dylib under $target/release: the host would drop every input" >&2
+    return 1
+  }
+  cp "$target/release/libcmux_rd_screen_ffi.dylib" "$(rules_dylib)"
+  # Run in place: it loads WebRTC.framework from beside it (@rpath), which a copy of it would not find.
+  printf '#!/bin/sh\nCMUX_RD_SCREEN_DYLIB="%s" exec "%s/cmux-vnc-host" "$@"\n' "$(rules_dylib)" \
+    "$(swift build -c release --package-path "$package" --show-bin-path)" >"$EVAL_BIN/cmux-vnc-host"
+  chmod +x "$EVAL_BIN/cmux-vnc-host"
+}
+
 # The pairing link: from the host's log, or from the host Mac (CMUX_VNC_STREAM_LINK, peer.py) when
 # this viewer runs on another Mac.
 link() { [[ -n "${CMUX_VNC_STREAM_LINK:-}" ]] && echo "$CMUX_VNC_STREAM_LINK" || grep -m1 -o 'cmux-vnc://pair[^ ]*' "$EVAL_STATE/host.log"; }
 
 # viewer FILTER LOG: one test viewer from the built test bundle, with the caller's env.
 viewer() {
-  CMUX_VNC_STREAM_LINK=$(link) swift test --skip-build --package-path "$package" --filter "$1" >"$2" 2>&1
+  CMUX_RD_SCREEN_DYLIB="${CMUX_RD_SCREEN_DYLIB:-$(rules_dylib)}" CMUX_VNC_STREAM_LINK=$(link) swift test --skip-build --package-path "$package" --filter "$1" >"$2" 2>&1
 }
 
 # The host's `video:` lines (every 3 s) carry libwebrtc's encode time averaged since the stream
@@ -76,13 +105,11 @@ stop_watch() {
 case "$verb" in
   build)
     [[ -z "${EVAL_PREBUILT:-}" ]] || { echo "webrtc: no prebuilt= mode (its host runs from its build folder)" >&2; exit 1; }
-    swift build -c release --package-path "$package" --product cmux-vnc-host
-    # Run in place: it loads WebRTC.framework from beside it (@rpath), which a copy of it would not find.
-    printf '#!/bin/sh\nexec "%s/cmux-vnc-host" "$@"\n' "$(swift build -c release --package-path "$package" --show-bin-path)" \
-      >"$EVAL_BIN/cmux-vnc-host"
-    chmod +x "$EVAL_BIN/cmux-vnc-host"
+    build_host
     swift build --package-path "$package" --build-tests
     ;;
+  # The host alone, with its rules (the iphone-sim and iphone-link targets run this same host).
+  host-build) build_host ;;
   host-start) host_start ;;
   host-stop)
     stop_watch

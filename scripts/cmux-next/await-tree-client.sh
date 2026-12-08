@@ -118,7 +118,7 @@ while :; do
   rc=0
   out="$(bash "$script_dir/pin-cmux-tui.sh" verify-key "$key" 2>/dev/null)" || rc=$?
   if (( rc == 0 )); then
-    commit="$(sed -n 's/^commit=//p' <<<"$out" | head -1)"
+    commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$out") | head -1)"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "error: verify-key printed no commit for tree $key" >&2; exit 1; }
     echo "tree $key is published by ${commit:0:12}; installing its client" >&2
     echo "$commit"

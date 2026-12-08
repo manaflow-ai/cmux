@@ -1,5 +1,5 @@
 // A session reference's hover card (started/SessionHoverCard.tsx) over the transcript (Leo,
-// 2026-10-20, "the styling is a bit shit"; references: Claude desktop's and Codex's hover and link
+// 2026-10-20, "the styling is a bit stuff"; references: Claude desktop's and Codex's hover and link
 // previews):
 //   - its surface is the shared glass hover card (.ui-card.ui-glass, plans/cmux-next/glass-lens-DESIGN.md),
 //     never a grey that reads as the user bubble beside it; under plain glass it is the popup surface

@@ -795,7 +795,8 @@ class Matrix:
         if args.app and args.model_stub and "codex" in args.agents.split(","):
             # A Codex chat starts only on a Cloud-serving Codex connection (cloud-chat-proof.py does the same).
             self.codex_import = codex_chatgpt_import.Import()
-            imported = self.codex_import.prepare(Path(args.app).resolve(), self.codex_login)
+            # Its route beside the app's own cmux.json, where the app's daemon lists it (codex_chatgpt_import.py).
+            imported = self.codex_import.prepare(Path(args.app).resolve(), self.codex_login, self.config)
             if imported.get("error"):
                 return f"import codex chatgpt connection: {imported.get('error_code')}: {clean(imported['error'], 300)}"
             self.env["ACPMUX_HOME"] = imported["home"]
@@ -1006,7 +1007,8 @@ class Matrix:
             if time.monotonic() >= deadline or self.stopping.is_set():
                 return machine, f"the machine never reached running (last: {status or 'unknown'})"
             time.sleep(10)
-        install = proof_model_stub.install_command(agent == "claude", self.stub_nonce, turn)
+        install = proof_model_stub.install_command(agent == "claude", self.stub_nonce, turn,
+                                                   claude_key=self.claude_token if agent == "claude" and args.model_stub else "")
         said, problem = "", ""
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline and not self.stopping.is_set():

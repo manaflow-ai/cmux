@@ -49,7 +49,7 @@ jobs:
     name: Cloud machine channel journey (baseline)
     if: inputs.phase == 'baseline'
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -60,9 +60,9 @@ jobs:
     # replaces the pending one, which costs nothing), and a push whose channel build already has a baseline from this
     # UTC hour reuses it from the cache instead of running the journey again. Leo, 2026-11-27: "de facto, im asking
     # for 99% fewer minutes of ci time, period."
-    concurrency:
-      group: cmux-tui-machine-channel-journey-baseline-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-      cancel-in-progress: false
+    # NO_RUN_CANCEL (cmux-machine-channel.yml point-x86_64): no group per ref. This job is called by the channel run,
+    # and a pending job GitHub replaced for a newer push cancelled the caller's whole run, its builds mid-compile
+    # included. The hourly cache above is what keeps baselines few.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -152,13 +152,12 @@ jobs:
     name: Cloud machine channel journey (verdict)
     if: inputs.phase == 'after'
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    concurrency:
-      group: cmux-tui-machine-channel-journey-${{ github.ref }}
-      cancel-in-progress: false
+    # No group per ref (NO_RUN_CANCEL, see the baseline): a run whose channel names another commit stops at the
+    # channel step, so only the run that moved the channel journeys.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -227,10 +226,9 @@ jobs:
     needs: [machine-channel-journey]
     if: ${{ !cancelled() && inputs.phase == 'after' && needs.machine-channel-journey.outputs.commit == github.sha && (needs.machine-channel-journey.outputs.verdict == 'pass' || needs.machine-channel-journey.outputs.verdict == 'regressed') }}
     continue-on-error: true
-    concurrency:
-      group: cmux-tui-point-machine-early-${{ github.ref }}  # the early point's group: one channel writer at a time
-      cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # No group per ref (NO_RUN_CANCEL, see the baseline): its one channel write, the rollback, goes through
+    # cmux-machine-channel-point.sh, whose compare-and-swap keeps it apart from every other writer.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     permissions:
       contents: read

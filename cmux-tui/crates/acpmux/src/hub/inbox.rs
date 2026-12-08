@@ -185,9 +185,9 @@ mod ride_along;
 mod surge;
 #[path = "inbox_topic.rs"]
 mod topics;
+use super::queue::closed_error;
 use crate::prompt_class::PromptClass;
-use std::sync::Weak;
-use std::sync::atomic::Ordering;
+use std::sync::{Weak, atomic::Ordering};
 pub(super) use topics::topic as surge_topic;
 
 /// The provenance kind of a notice.
@@ -203,7 +203,7 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 /// How long a warm idle chat holds a waking result it did not ask to steer by ([`holds_wake`]: a
 /// lane's report, a task's result, a land verdict), so whatever else comes meanwhile (another
 /// report, a background task's end, the person's prompt) goes in with it as ONE turn. Leo,
-/// 2026-11-26: "us not getting fucking swamped by our own fucking wake-ups, our own tool calls".
+/// 2026-11-26: "us not getting swamped by our own wake-ups, our own tool calls".
 /// One lane VM, 24 h: 1,459 `[inbox]` wake turns, 1,040 with no blocker, and 384 of those had
 /// another turn start within the next 5 minutes. It ends by the prompt cache's expiry
 /// (`cold_wake::cache_expires_at`), so the turn it starts still reads warm; a result's own
@@ -1594,8 +1594,7 @@ impl Hub {
             if went_in {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
-                let answer =
-                    Arc::new(if closed { Err(super::queue::closing_error()) } else { result });
+                let answer = Arc::new(if closed { Err(closed_error(session)) } else { result });
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.answered = Some(answer.clone());
                 }
@@ -1615,7 +1614,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(closed_error(session))));
                         }
                     }
                 }
@@ -1633,7 +1632,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(closed_error(session))));
                         }
                     }
                 }
@@ -1707,7 +1706,7 @@ impl Hub {
             return;
         };
         let answer = Arc::new(if super::queue::closing(session) {
-            Err(super::queue::closing_error())
+            Err(closed_error(session))
         } else {
             result.clone()
         });
@@ -1822,7 +1821,7 @@ impl Hub {
         let waiting: Vec<Waiter> = carried.collect();
         let held = inbox.items.iter_mut().filter_map(|i| i.answer.take());
         for answer in waiting.into_iter().chain(held.collect::<Vec<_>>()) {
-            answer.send_replace(Some(Err(super::queue::closing_error())));
+            answer.send_replace(Some(Err(closed_error(session))));
         }
         inbox.settled.notify_waiters();
     }

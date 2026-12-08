@@ -6,8 +6,6 @@
 export const CHEVRON_MIN_GAP = 8;
 /** A chevron that is a button on its own (a pager step, a tuck): its box, in px (--ds-control-compact). */
 export const CHEVRON_MIN_TARGET = 24;
-/** A chevron's turn or slide: the longest it may take, in ms (--cmux-motion-standard). */
-export const CHEVRON_MAX_MOTION_MS = 180; // motion-allow: the guideline ceiling, --cmux-motion-standard, named for the lint
 
 export type PagerMeasure = {
   /** Each step button's width and height. */

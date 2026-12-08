@@ -40,7 +40,7 @@ if [ -z "$sha" ]; then
     echo "error: could not read run $run_id of build $build (${head//$'\n'/ })"
     exit 1
   fi
-  read -r sha branch path <<<"$head"
+  read -r sha branch path < <(printf '%s\n' "$head")
   if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || "$branch" != nightly-next || "$path" != .github/workflows/nightly.yml ]]; then
     echo "error: run $run_id of build $build is not a nightly-next nightly.yml run ($head)"
     exit 1

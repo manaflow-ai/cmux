@@ -163,7 +163,7 @@ case "$1 $2" in
         echo 'visit: https://claude.com/cai/oauth/authorize?code=true&state=s1 '
         read -r code
         [ "$code" = fixture-code ] || exit 1
-        echo '{{"claudeAiOauth":{{}}}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        echo '{{"claudeAiOauth":{{"accessToken":"fixture"}}}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
         ;;
     *) exec python3 "{FAKE}" "$@" ;;
 esac

@@ -186,7 +186,7 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # runs 46161165035 and 46161772976, both musl legs, 2026-11-28, after #64863), and on an uncapped 30 GiB VM
   # groups 1 and 5 at once ended in a runner shutdown (run 46157448774 attempt 2). Unless the budget holds
   # CARGO_GROUPS_HEAVY_GIB (16) per heavy group, they run one after another; light groups start meanwhile.
-  heavy_gib=${CARGO_GROUPS_HEAVY_GIB:-16} heavy_n=$(wc -w <<<"${CARGO_GROUPS_HEAVY:-}")
+  heavy_gib=${CARGO_GROUPS_HEAVY_GIB:-16} heavy_n=$(wc -w < <(printf '%s\n' "${CARGO_GROUPS_HEAVY:-}"))
   if ((heavy_n > 1)) && [[ -n "$budget" ]] && ((budget < heavy_n * heavy_gib)); then
     heavy_serial=1
     echo "cargo groups: $source ${budget} GiB holds fewer than ${heavy_n} heavy groups (${CARGO_GROUPS_HEAVY}) at ${heavy_gib} GiB each: one at a time"
@@ -208,7 +208,17 @@ if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   # GIANT_LOCK_ON_REQUEST: CARGO_GROUPS_LOCK_GIANTS=1 takes the lock whatever the budget, over the caller's
   # CARGO_GROUPS_GIANTS. The shipped fat-LTO musl legs build acpmux-standalone in group 1 beside cmux-tui (acpmux
   # compiles once) and lock only the two bins' fat-LTO rustc (cmux_tui, acpmux_standalone), so the two never link at once.
-  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "${CARGO_GROUPS_LOCK_GIANTS:-}" ]]; } &&
+  # GIANT_LOCK_ROOM: a budget of CARGO_GROUPS_UNLOCK_GIB (64) or more holds both bins' fat-LTO rustc with room to
+  # spare (peak RSS 7.6-8.3 GiB for cmux_tui and 11.7-16.9 GiB for acpmux_standalone, about 25 GiB together), so
+  # the requested lock is skipped there: on the 103 GiB MemAvailable musl legs acpmux_standalone waited 14-15 s for
+  # cmux_tui every run (cmux-tui-artifacts jobs 146355483096, 146358238893, 146358238973, 2026-12-07), and the
+  # bytes are the same either way. Below it (the 51 GiB memory.max leg, job 146348820375) the lock stays.
+  unlock_gib=${CARGO_GROUPS_UNLOCK_GIB:-64} lock_requested=${CARGO_GROUPS_LOCK_GIANTS:-}
+  if [[ -n "$lock_requested" && -n "$budget" ]] && ((budget >= unlock_gib)); then
+    lock_requested=""
+    echo "cargo groups: $source ${budget} GiB holds the giants (${CARGO_GROUPS_GIANTS:-}) at once (at least ${unlock_gib} GiB): no giant lock"
+  fi
+  if { [[ -n "$capped$giants_tight" && -z "${CARGO_GROUPS_HEAVY:-}" ]] || [[ -n "$lock_requested" ]]; } &&
     [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null; then
     export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui acpmux_standalone}"
     export CARGO_GROUPS_GIANT_LOCK="$logs/giant.lock"
@@ -305,7 +315,7 @@ for i in "${order[@]}"; do
     running=0
     for pid in "${pids[@]:-}"; do [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && running=$((running + 1)); done
     ((running < max_par)) && break
-    wait -n || true
+    wait -n || true  # bash32-parse: ok (a memory budget, read from cgroups or /proc/meminfo: Linux only)
   done
   # HEAVY_GROUPS_ONE_AT_A_TIME (above): a heavy group starts once no other heavy group is running.
   while [[ -n "$heavy_serial" ]] && is_heavy "$n"; do
@@ -314,7 +324,7 @@ for i in "${order[@]}"; do
       is_heavy $((j + 1)) && kill -0 "${pids[j]}" 2>/dev/null && running=1
     done
     ((running == 0)) && break
-    wait -n || true
+    wait -n || true  # bash32-parse: ok (a memory budget, read from cgroups or /proc/meminfo: Linux only)
   done
   starts[i]=$(date +%s)
   run_group "$i" "$dir" &

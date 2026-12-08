@@ -16,17 +16,29 @@ extension ConversationViewController {
         guard ConversationReplyMotion.isSwipeAngle(velocity: velocity),
               let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? MessageCell,
-              let model = cell.model, model.message.seq != nil,
-              let balloon = cell.cellLayout.map({ $0.bubbleFrame ?? $0.linkCardFrame ?? $0.imageFrames.first ?? $0.contentFrame }) else { return nil }
+              let model = cell.model,
+              let balloon = cell.cellLayout.map({ $0.balloonsFrame.isNull ? $0.contentFrame : $0.balloonsFrame }) else { return nil }
         let area = ConversationReplyMotion.swipeArea(bubble: balloon, isOutgoing: model.isOutgoing)
         return area.contains(cell.convert(point, from: collectionView)) ? cell : nil
     }
 
+    /// A row a reply can answer: sent (it has a seq), not unsent, not a system event. Any other
+    /// bubble still moves under a reply swipe, as a short rubber band with no arrow, so the swipe
+    /// never does nothing at all.
+    nonisolated static func takesReply(_ message: ConversationMessage) -> Bool {
+        message.seq != nil && !message.isUnsent && !message.isSystemEvent
+    }
+
     func updateReplySwipe(rowID: String, translation: CGFloat, velocity: CGFloat) {
-        let offset = ConversationReplyMotion.bubbleOffset(forTranslation: translation)
-        replyDragOffset = offset
         guard let indexPath = indexPath(for: rowID), let cell = collectionView.cellForItem(at: indexPath) as? MessageCell,
               let model = cell.model else { return }
+        guard Self.takesReply(model.message) else {
+            replyDragOffset = ConversationReplyMotion.rubberBandOffset(forTranslation: translation)
+            cell.replyDrag = replyDragOffset
+            return
+        }
+        let offset = ConversationReplyMotion.bubbleOffset(forTranslation: translation)
+        replyDragOffset = offset
         cell.replyDrag = offset
         let threshold = ConversationReplyMotion.confirmThreshold
         if !replyHapticFired {
@@ -35,10 +47,10 @@ extension ConversationViewController {
         if offset > threshold, velocity > 0, !replyHapticFired {
             replyHapticFired = true
             cell.replyIndicator.pulse(isOutgoing: model.isOutgoing) {
-                ConversationHaptics.impact(.soft)
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             }
         } else if replyHapticFired, offset < threshold, velocity < 0 {
-            ConversationHaptics.impact(.soft)
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             replyHapticFired = false
         }
     }

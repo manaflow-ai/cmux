@@ -47,7 +47,7 @@ paths on a macOS worker (the default source is a currently published release):
 
 ```sh
 cmux-ci run --class light --os macos \
-  --script scripts/ci/ffi-warm-swap-experiment.sh \
+  --script <cmux-ci checkout>/ops/cmux/scripts/ci/ffi-warm-swap-experiment.sh \
   --ref <40-char-merged-sha> --key ffi-loader-<40-char-merged-sha>
 ```
 
@@ -165,6 +165,24 @@ newest. A red there now means that a release or its pin did not happen: look
 at the `app FFI release` runs of the commits it lists. Pull requests and the
 pre-push gate run the check without the flag, as before.
 
+## Nightly links the FFI it just built when no release is published
+
+`check_app_ffi_ops.py --check-modified` (the nightly gate in
+`scripts/ci/nightly-steps/app-build-release.sh`) reports stale-in-pin when an
+op the app calls has its module changed after the pinned CCmuxAppFFI.
+`nightly-app-ffi-tip-pin.sh` links the published `cmux-app-ffi-<sha>` of
+HEAD's FFI sources when that release exists, rewriting the pin in the checkout
+only. When the wait ends and no release is published, the same script builds
+CCmuxAppFFI from this checkout (`build-app-ffi.sh`), seeds SwiftPM's artifact
+cache under that pin's GitHub URL, and rewrites the uncommitted pin to the
+last FFI-input commit and the zip's checksum. The second `--check-modified`
+sees no FFI-input diff between that commit and HEAD, and the binary SwiftPM
+links is the zip just built. A Rust merge cannot leave the push nightly red
+on stale-in-pin for lack of a release. `CMUX_NIGHTLY_APP_FFI_FROM_SOURCE=0`
+keeps the old failure. `--check-only` (what `request-nightly-next.sh` asks
+before promoting) still requires the published release and builds nothing, so
+the scheduled promotion stays on the fast link.
+
 Before this, every pin went through the pull request, whose CI took over an
 hour; an FFI change landing in that hour made the pin stale before it could
 land, and base stayed red on "Check the app FFI pin" (cmux#39863 re-pinned
@@ -235,7 +253,8 @@ release workflow's push paths, the router, `build_class.py` and
    shortcut added or dropped, `fields/<id>` (one JSON pointer per line) for
    changed fields of an existing action, `family/<family>/<id>` for a new palette
    family member, `bindings/<list>` (one JSON pointer into the list per line,
-   `/2/when_text`) for changed fields of a `key_binding_defaults` list. Text after a `#` is a note. `swift_parity` names the file to
+   `/2/when_text`, or `/` for the whole list when rows were added or removed) for
+   changed fields of a `key_binding_defaults` list. Text after a `#` is a note. `swift_parity` names the file to
    create when an export lacks a change, and the file to delete once the re-pin
    carries it. One file per id means two pull requests that mark or clear
    different ids never touch the same path, so they never conflict there.

@@ -258,11 +258,11 @@ ensure_terminal_surface() {
     # workspace suffix appears, preserving any U+001F Mac namespace for AXe.
     for _ in {1..12}; do
       ui_dump="$($AXE describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
-      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" <<<"$ui_dump"; then
+      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" < <(printf '%s\n' "$ui_dump"); then
         row_id="MobileWorkspaceRow-$WORKSPACE_ID"
         break
       fi
-      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' <<<"$ui_dump" \
+      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' < <(printf '%s\n' "$ui_dump") \
         | grep -F -- "$WORKSPACE_ID" | head -1 || true)"
       [[ -n "$row_id" ]] && break
       "$AXE" gesture scroll-up --udid "$SIM_UDID" >/dev/null 2>&1 || true
@@ -295,7 +295,8 @@ wait_for_app_ready_trace() {
   [[ -n "$data_container" ]] || return 1
   local log_path="$data_container/Library/Application Support/cmux-debug.log"
   local surface_prefix="${target_surface:0:8}"
-  surface_prefix="${surface_prefix,,}"
+  # tr, not ${x,,}: a macOS runner's /bin/bash is 3.2.
+  surface_prefix="$(printf '%s' "$surface_prefix" | tr '[:upper:]' '[:lower:]')"
   local deadline=$(( $(date +%s) + STEP_TIMEOUT ))
   while (( $(date +%s) < deadline )); do
     if [[ -f "$log_path" ]]; then

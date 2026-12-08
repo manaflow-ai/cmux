@@ -223,6 +223,59 @@ fn move_target(dir: &Path) -> Option<String> {
         .filter(|t| !t.is_empty())
 }
 
+/// The target a move's directory names: its socket (`to`), the host whose socket that is
+/// (`to-ssh`), or the daemon only the team hub reaches (`TO_HUB`). Read before an abort, which
+/// may remove the directory.
+pub(super) struct MoveTargetFiles {
+    socket: Option<String>,
+    ssh: Option<String>,
+    hub: Option<String>,
+}
+
+impl MoveTargetFiles {
+    fn read(dir: &Path) -> Self {
+        let file = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        Self { socket: file("to"), ssh: file("to-ssh"), hub: file(super::transfer_pull::TO_HUB) }
+    }
+
+    fn named(&self) -> bool {
+        self.socket.is_some() || self.hub.is_some()
+    }
+}
+
+impl Hub {
+    /// Asks the move's target to forget it (drop its receive, refuse a later one) and whether
+    /// the chat landed there.
+    async fn ask_move_target(
+        &self,
+        target: &MoveTargetFiles,
+        session_id: &str,
+        transfer_id: &str,
+    ) -> TargetSays {
+        match (&target.socket, &target.ssh) {
+            // A machine only the team hub reaches: asked with op `move_forget` there.
+            _ if target.hub.is_some() => {
+                let daemon = target.hub.as_deref().unwrap_or_default().trim();
+                self.ask_hub_forget(daemon, session_id, transfer_id).await
+            }
+            (Some(socket), None) => {
+                ask_target(Path::new(socket.trim()), session_id, transfer_id).await
+            }
+            // On another machine: asked through a forward of its socket, closed after.
+            (Some(socket), Some(host)) => {
+                match crate::ssh_forward::Forward::open(host.trim(), socket.trim()).await {
+                    Ok(fwd) => ask_target(&fwd.local, session_id, transfer_id).await,
+                    Err(e) => {
+                        tracing::warn!(session = %session_id, transfer_id, "reaching a stalled move's target: {e:#}");
+                        TargetSays::Unknown
+                    }
+                }
+            }
+            (None, _) => TargetSays::Unknown,
+        }
+    }
+}
+
 /// Asks the target at `socket` to drop its receive of the move and whether the chat landed
 /// there.
 async fn ask_target(socket: &Path, session_id: &str, transfer_id: &str) -> TargetSays {
@@ -595,40 +648,33 @@ impl Hub {
             }
             return true;
         }
-        {
+        // The bundle was not read to its end: no target can have finished the move, so it
+        // aborts here. The target named at begin may still hold the part of the bundle that
+        // reached it (a mover cut mid-copy): it is told to forget the move too, so no partial
+        // receive is left there and a late one is refused (duress test,
+        // `tests/hub_integration/transfer_duress.rs`). Its answer changes nothing here.
+        let partial = {
             let _pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
             if fully_read(dir) == Some(false) {
+                let target = MoveTargetFiles::read(dir);
                 if let Err(e) =
                     self.transfer_abort_with_epoch(session, transfer_id, Some(reason), Some(epoch))
                 {
                     tracing::warn!(session = %session.id, transfer_id, "ending a stalled move: {}", e.message);
                 }
-                return true;
+                Some(target)
+            } else {
+                None
             }
-        }
-        let ssh = std::fs::read_to_string(dir.join("to-ssh")).ok();
-        let hub = std::fs::read_to_string(dir.join(super::transfer_pull::TO_HUB)).ok();
-        let says = match (std::fs::read_to_string(dir.join("to")), ssh) {
-            // A machine only the team hub reaches: asked with op `move_forget` there.
-            _ if hub.is_some() => {
-                let daemon = hub.as_deref().unwrap_or_default().trim();
-                self.ask_hub_forget(daemon, &session.id, transfer_id).await
-            }
-            (Ok(socket), None) => {
-                ask_target(Path::new(socket.trim()), &session.id, transfer_id).await
-            }
-            // On another machine: asked through a forward of its socket, closed after.
-            (Ok(socket), Some(host)) => {
-                match crate::ssh_forward::Forward::open(host.trim(), socket.trim()).await {
-                    Ok(fwd) => ask_target(&fwd.local, &session.id, transfer_id).await,
-                    Err(e) => {
-                        tracing::warn!(session = %session.id, transfer_id, "reaching a stalled move's target: {e:#}");
-                        TargetSays::Unknown
-                    }
-                }
-            }
-            (Err(_), _) => TargetSays::Unknown,
         };
+        if let Some(target) = partial {
+            if target.named() {
+                let _ = self.ask_move_target(&target, &session.id, transfer_id).await;
+            }
+            return true;
+        }
+        let target = MoveTargetFiles::read(dir);
+        let says = self.ask_move_target(&target, &session.id, transfer_id).await;
         let says = test_seam::answer(transfer_id).unwrap_or(says);
         let ended = match says {
             TargetSays::Landed => {
@@ -709,5 +755,38 @@ mod tests {
         ));
         assert!(!takeover_allowed(Some(lease), Some(true), lease));
         assert!(!takeover_allowed(None, Some(false), lease));
+    }
+}
+
+impl Hub {
+    /// A person's Cancel of the move that froze `session` (`_acpmux/place_cancel`). Before the
+    /// cut-over (any file of its bundle still unread, so no target can have finished it, as the
+    /// gone client's watch reasons) the move aborts here with reason `cancelled`; its driver's
+    /// next read or commit is refused. Under [`PAGES`], so no read slips past the check.
+    /// True when it is past the cut-over (every file of its bundle read, so the target may hold
+    /// the chat already and only it can say where it is): the move runs out. False when the move
+    /// ended here, or the chat is not frozen for one.
+    pub(crate) fn cancel_unread_move(self: &Arc<Self>, session: &Arc<Session>) -> bool {
+        let Some(transfer_id) = session.moving() else { return false };
+        if !names_a_move(&transfer_id) || session.read_meta(|m| m.moved_to.clone()).is_some() {
+            return true;
+        }
+        let dir = transfers_dir().join(&transfer_id);
+        let _pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+        // No bundle yet reads as unread: nothing of it can have reached a target.
+        if fully_read(&dir) == Some(true) {
+            return true;
+        }
+        let Some(epoch) = Self::stalled_move_epoch(session, &transfer_id, &dir) else {
+            return true;
+        };
+        match self.transfer_abort_with_epoch(session, &transfer_id, Some("cancelled"), Some(epoch))
+        {
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!(session = %session.id, transfer_id, "a cancelled move did not end: {}", e.message);
+                session.moving().is_some()
+            }
+        }
     }
 }
