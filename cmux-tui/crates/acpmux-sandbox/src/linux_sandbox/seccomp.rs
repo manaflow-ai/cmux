@@ -8,7 +8,7 @@
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd};
 
-pub(crate) fn deny_filter() -> Result<Vec<libc::sock_filter>, String> {
+pub fn deny_filter() -> Result<Vec<libc::sock_filter>, String> {
     filter(false)
 }
 
@@ -162,7 +162,7 @@ fn deny_syscalls() -> Vec<u32> {
 }
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-pub(crate) fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
+pub fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
     use libc::{
         BPF_ABS, BPF_ALU, BPF_AND, BPF_JEQ, BPF_JGE, BPF_JMP, BPF_JSET, BPF_K, BPF_LD, BPF_RET,
         BPF_W, SECCOMP_RET_ALLOW, SECCOMP_RET_ERRNO, SECCOMP_RET_KILL_PROCESS,
@@ -380,7 +380,7 @@ pub(crate) fn filter(notify: bool) -> Result<Vec<libc::sock_filter>, String> {
 }
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-pub(crate) fn filter(_notify: bool) -> Result<Vec<libc::sock_filter>, String> {
+pub fn filter(_notify: bool) -> Result<Vec<libc::sock_filter>, String> {
     Err(format!("unsupported Linux seccomp architecture: {}", std::env::consts::ARCH))
 }
 
@@ -415,14 +415,14 @@ fn install_flags(filter: &[libc::sock_filter], flags: libc::c_ulong) -> io::Resu
     Ok(rc)
 }
 
-pub(crate) fn install(filter: &[libc::sock_filter]) -> io::Result<()> {
+pub fn install(filter: &[libc::sock_filter]) -> io::Result<()> {
     let rc = install_flags(filter, libc::SECCOMP_FILTER_FLAG_TSYNC as _)?;
     classify_install_result(rc, 0)
 }
 
 /// Install USER_NOTIF and return the kernel-owned listener. The listener is
 /// handed to the host before exec; the target filter remains active afterward.
-pub(crate) fn install_notify(filter: &[libc::sock_filter]) -> io::Result<OwnedFd> {
+pub fn install_notify(filter: &[libc::sock_filter]) -> io::Result<OwnedFd> {
     const NEW_LISTENER: libc::c_ulong = 1 << 3;
     const TSYNC_ESRCH: libc::c_ulong = 1 << 4;
     let fd = install_flags(
@@ -436,7 +436,7 @@ pub(crate) fn install_notify(filter: &[libc::sock_filter]) -> io::Result<OwnedFd
     Ok(unsafe { OwnedFd::from_raw_fd(fd as _) })
 }
 
-#[cfg(all(test, acpmux_tests_rest, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
+#[cfg(all(test, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
 mod unsupported_tests {
     #[test]
     fn unsupported_architecture_is_refused() {
@@ -444,7 +444,7 @@ mod unsupported_tests {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod tests {
     //! Table loops stop at the end of their finite arrays or filter slices.
 

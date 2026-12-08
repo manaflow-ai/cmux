@@ -3,19 +3,19 @@
 //! supervisor enforce persistence names and mutations. The proxy restricts
 //! outbound ports and destinations; a dedicated forwarder allows only the
 //! configured IPv4 loopback API port. Probe and session canary must both pass.
-pub(crate) mod bwrap;
-pub(crate) mod init;
-pub(crate) mod keeper;
-pub(crate) mod lookup;
-pub(crate) mod proxy;
-pub(crate) mod rules;
-pub(crate) mod seccomp;
-pub(crate) mod supervisor;
+pub mod bwrap;
+pub mod init;
+pub mod keeper;
+pub mod lookup;
+pub mod proxy;
+pub mod rules;
+pub mod seccomp;
+pub mod supervisor;
 
 /// glibc sysdeps/generic/unsecvars.h (including legacy MALLOC_CHECK_) plus
 /// every LD_* control: none may reach an unsandboxed Linux exec.
 #[cfg(target_os = "linux")]
-pub(crate) fn loader_env_key(key: &str) -> bool {
+pub fn loader_env_key(key: &str) -> bool {
     key.starts_with("LD_")
         || matches!(
             key,
@@ -48,7 +48,7 @@ pub(crate) fn loader_env_key(key: &str) -> bool {
 
 /// Finite scan of inherited and explicitly merged keys; never mutates the daemon env.
 #[cfg(target_os = "linux")]
-pub(crate) fn scrub_loader_env(command: &mut tokio::process::Command) {
+pub fn scrub_loader_env(command: &mut tokio::process::Command) {
     let keys: Vec<_> = std::env::vars_os()
         .map(|(k, _)| k)
         .chain(command.as_std().get_envs().map(|(k, _)| k.to_owned()))

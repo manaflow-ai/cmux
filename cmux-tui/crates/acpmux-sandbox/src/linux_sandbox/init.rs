@@ -232,7 +232,7 @@ fn exec_program(program: String, args: Vec<String>) -> ! {
     fail(format!("execv: {}", io::Error::last_os_error()), 127);
 }
 
-pub(crate) fn main(args: Vec<OsString>) -> ! {
+pub fn main(args: Vec<OsString>) -> ! {
     let options = match parse(args) {
         Ok(options) => options,
         Err(error) => fail(error, 125),
