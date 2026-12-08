@@ -22,6 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import owned_linux_spill as spill  # noqa: E402
+import runner_vocabulary as vocabulary  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 RESCUED_EVENTS = frozenset({"pull_request", "pull_request_target"})  # hosted_light_rescue.BACKLOG_EVENTS
@@ -69,15 +70,37 @@ class OwnedLinuxSpill(unittest.TestCase):
                       "cmux-gcp-secret-jit-x64"):
             self.assertTrue(spill.one_job(label), label)
         for label in ("cmux-need-xl", "cmux-need-l", "cmux-need-build-l", "cmux-need-build-highmem",
-                      "cmux-need-quiet-m", "cmux-linux", "cmux-linux-4vcpu", "blacksmith-4vcpu-ubuntu-2404"):
+                      "cmux-need-quiet-m", "cmux-linux", "cmux-linux-4vcpu", "blacksmith-4vcpu-ubuntu-2404",
+                      # nightly, deploy, release and signing labels keep their jobs owned on every attempt
+                      "cmux-need-secret-nightly", "cmux-need-secret-deploy", "cmux-gcp-nightly-jit-x64"):
             self.assertFalse(spill.one_job(label), label)
-        after = spill.rewrite_runs_on(FORK + "'cmux-need-gate' }}")
+        after = spill.rewrite_runs_on(FORK + "'cmux-need-gate' }}", "nscloud-ubuntu-24.04-amd64-4x16")
         self.assertEqual(after, FORK + "github.run_attempt == 1 && 'cmux-need-gate' || "
                                        "'nscloud-ubuntu-24.04-amd64-4x16' }}")
         self.assertTrue(spill.spills_on_rerun(after, "cmux-need-gate"))
         self.assertEqual(spill.unrung(after), FORK + "'cmux-need-gate' }}")
         self.assertFalse(spill.spills_on_rerun(
             FORK + "github.run_attempt == 1 && 'cmux-need-gate' || 'blacksmith-4vcpu-ubuntu-2404' }}", "cmux-need-gate"))
+
+
+class SizeClass(unittest.TestCase):
+    """Leo, 2026-12-08: "but namespace has many more sizes/configuraitons"; "just use it responsibly ofc"."""
+
+    def test_the_spill_is_the_smallest_namespace_shape_of_the_class(self) -> None:
+        vocab = vocabulary.load()
+        for size in vocabulary.sizes(vocab):
+            classes = {"jobs": {".github/workflows/x.yml|j": {"class": size["key"]}}}
+            label = spill.spill_for("x.yml", "j", vocab=vocab, classes=classes)
+            self.assertEqual(label, vocabulary.shape_for(vocab, "namespace", size["key"], {"cmux-secret"}))
+            if label is not None:
+                self.assertRegex(label, spill.NAMESPACE_LABEL)
+        self.assertEqual(spill.spill_for("x.yml", "j", vocab=vocab, classes={"jobs": {}}),
+                         vocabulary.shape_for(vocab, "namespace", spill.LABEL_SIZE))
+
+    def test_each_rung_spills_to_its_jobs_measured_class(self) -> None:
+        stale = [path.name for path in sorted(WORKFLOWS.glob("*.y*ml"))
+                 if spill.respill(path.read_text(encoding="utf-8"), path.name) != path.read_text(encoding="utf-8")]
+        self.assertEqual(stale, [], "run python3 scripts/ci/owned_linux_spill.py --write")
 
 
 if __name__ == "__main__":
