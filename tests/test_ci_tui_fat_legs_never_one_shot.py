@@ -22,6 +22,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
+ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
+OWNED_FIRST_CALLERS = ("build-linux", "build", "build-windows", "build-darwin-fallback")
 BUILD_JIT = "cmux-owned-build-x64"
 ONE_SHOT_LABEL = "cmux-need-secret-nightly"
 
@@ -36,15 +38,24 @@ def fat_runner_expression() -> str:
     raise AssertionError("LINUX_FAT_RUNNER not found in cmux-tui-build-package.yml")
 
 
-def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", ref="refs/heads/nightly-next",
-               **vars_: str) -> str:
+def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", ref="refs/heads/nightly-next") -> str:
     return route(fat_runner_expression(), {
-        **{f"vars.{name}": value for name, value in vars_.items()},
         "github.repository_owner": owner,
         "inputs.nightly_runner": nightly == "true",
         "inputs.lto": lto,
         "github.event_name": event,
         "github.ref": ref,
+    })
+
+
+def caller_fat_runner(job: str, pools_linux_32: str, variable: str) -> str:
+    """LINUX_FAT_RUNNER as cmux-tui-artifacts.yml's JOB calls the build: its linux_fat_runner input, then plan-build."""
+    jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    given = route(jobs[job]["with"].get("linux_fat_runner", "${{ '' }}"), {"vars.RUNNER_POOLS.linux_32": pools_linux_32})
+    return route(fat_runner_expression(), {
+        "github.repository_owner": "manaflow-ai", "inputs.nightly_runner": True, "inputs.lto": "fat",
+        "github.event_name": "push", "github.ref": "refs/heads/nightly-next",
+        "inputs.linux_fat_runner": given, "vars.CMUX_TUI_FAT_RUNNER": variable,
     })
 
 
@@ -63,23 +74,22 @@ class FatLegsNeverOneShot(unittest.TestCase):
         self.assertEqual(fat_runner(owner="someone-else"), "")
 
     def test_our_own_servers_come_before_a_hand_set_overflow_variable(self) -> None:
-        # Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS EVERY TIME". The variable named Blacksmith
-        # while the pool writer said our fleet had room, and the legs queued 42-54 min there.
-        owned_room = {"RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64", "CMUX_TUI_FAT_RUNNER": "blacksmith-32vcpu-ubuntu-2404"}
-        self.assertEqual(fat_runner(**owned_room), BUILD_JIT)
-        self.assertEqual(fat_runner(nightly="false", lto="thin", ref="refs/heads/feat-cmux-next", **owned_room), BUILD_JIT)
+        # Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS EVERY TIME". vars.CMUX_TUI_FAT_RUNNER named
+        # Blacksmith while the pool writer said our fleet had room, and the fat legs queued 42-54 min there.
+        for job in OWNED_FIRST_CALLERS:
+            with self.subTest(job=job):
+                self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", "blacksmith-32vcpu-ubuntu-2404"),
+                                 BUILD_JIT)
 
-    def test_a_full_fleet_hands_the_legs_to_the_pool_writers_overflow(self) -> None:
-        for overflow in ("blacksmith-32vcpu-ubuntu-2404", "cmux-linux-32vcpu"):
-            with self.subTest(overflow=overflow):
-                self.assertEqual(fat_runner(**{"RUNNER_POOLS.linux_32": overflow}), overflow)
+    def test_a_full_fleet_leaves_the_legs_to_the_variable(self) -> None:
+        for job in OWNED_FIRST_CALLERS:
+            with self.subTest(job=job):
+                self.assertEqual(caller_fat_runner(job, "blacksmith-32vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"),
+                                 "blacksmith-32vcpu-ubuntu-2404")
 
-    def test_a_callers_label_still_wins(self) -> None:
-        self.assertEqual(route(fat_runner_expression(), {
-            "github.repository_owner": "manaflow-ai", "inputs.nightly_runner": True, "inputs.lto": "fat",
-            "github.event_name": "push", "github.ref": "refs/heads/nightly-next",
-            "inputs.linux_fat_runner": "cmux-need-build-highmem", "vars.RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64",
-        }), "cmux-need-build-highmem")
+    def test_the_retry_leaves_the_owned_pool_it_may_have_failed_on(self) -> None:
+        self.assertEqual(caller_fat_runner("build-linux-retry", "cmux-fleet-linux-x64", "blacksmith-32vcpu-ubuntu-2404"),
+                         "blacksmith-32vcpu-ubuntu-2404")
 
     def test_no_attempt_one_tree_leg_names_the_one_shot_label(self) -> None:
         self.assertNotIn(ONE_SHOT_LABEL, fat_runner_expression())
