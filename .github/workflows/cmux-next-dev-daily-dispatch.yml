@@ -153,6 +153,7 @@ jobs:
             // Reads go on the CI pool token when one was picked; a refused or rate-limited
             // pool read is sent again on the App token (then GITHUB_TOKEN, as below).
             const pool = process.env.POOL_READ_TOKEN ? getOctokit(process.env.POOL_READ_TOKEN) : null;
+            if (pool && process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github: pool, core });
             const retryTransient = async (request, label) => {
               let delay = 10;
               const jobEndEpoch = Number(process.env.JOB_END_EPOCH || 0);
