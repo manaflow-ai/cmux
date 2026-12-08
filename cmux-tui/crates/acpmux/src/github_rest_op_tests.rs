@@ -234,3 +234,39 @@ async fn a_thread_resolve_with_no_login_at_all_is_not_connected() {
         .unwrap_err();
     assert_eq!(e.code, crate::github_app_token::not_connected().code);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_id_is_looked_for_in_each_repository_at_once_and_then_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls");
+    let gh = fake_gh(
+        dir.path(),
+        &format!(
+            r#"echo "$@" >> '{}'
+case "$*" in
+  *repos/resolve-test/cmux/actions/runs/47442234064*) printf '{{"id":47442234064,"name":"Nightly macOS build","conclusion":"success","html_url":"https://github.com/resolve-test/cmux/actions/runs/47442234064"}}' ;;
+  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+esac"#,
+            calls.display()
+        ),
+    );
+    let params = json!({"op": "ids.resolve", "kind": "run", "id": "47442234064",
+        "repos": ["resolve-test/workspace", "resolve-test/cmux"]});
+    for _ in 0..2 {
+        let reply = serve_at(params.clone(), &AppLease::default(), "http://127.0.0.1:9", &gh)
+            .await
+            .unwrap();
+        assert_eq!(reply["ok"], true);
+        let body: Value = serde_json::from_str(reply["body"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"candidates": [{"repo": "resolve-test/cmux",
+                "url": "https://github.com/resolve-test/cmux/actions/runs/47442234064",
+                "title": "Nightly macOS build", "state": "success"}], "unknown": []})
+        );
+    }
+    // One read per repository; the second ask was the cache's, the missing one included.
+    let calls = std::fs::read_to_string(calls).unwrap();
+    assert_eq!(calls.lines().count(), 2, "{calls}");
+}

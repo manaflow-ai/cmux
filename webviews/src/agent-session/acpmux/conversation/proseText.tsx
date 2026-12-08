@@ -4,6 +4,7 @@ import { UrlChip } from "../chips/LinkChips";
 import { linkedText } from "../chips/linkedText";
 import { softBreakNodes } from "./softBreaksModel";
 import { BareReferenceChip } from "../chips/BareReferenceChip";
+import { ResolvedIdChip } from "../chips/ResolvedIdChip";
 import { proseIds } from "./proseIds";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { splitMentions } from "../started/startedSessions";
@@ -39,17 +40,21 @@ function linkedGithubText(
   let at = 0;
   refs.forEach((reference, index) => {
     if (reference.start > at) out.push(...linkedText(text.slice(at, reference.start), `${key}-${index}-before`));
-    if (reference.kind === "commit" && reference.quiet)
+    // A run or a commit names no repository of its own: linked where its words point, then moved
+    // to the repository the host finds it in (chips/ResolvedIdChip.tsx). A build is always the
+    // nightly's.
+    if (reference.kind === "commit" || (reference.kind === "run" && reference.source === "run"))
       out.push(
-        reference.href ? (
-          <a key={`${key}-${index}`} className="cv-sha" href={reference.href} rel="noreferrer">
-            {reference.text}
-          </a>
-        ) : (
-          <span key={`${key}-${index}`} className="cv-sha">
-            {reference.text}
-          </span>
-        ),
+        <ResolvedIdChip
+          key={`${key}-${index}`}
+          kind={reference.kind}
+          id={reference.kind === "run" ? String(reference.run) : reference.sha}
+          href={reference.href || undefined}
+          repository={repository}
+          quiet={reference.kind === "commit" && reference.quiet}
+        >
+          {reference.text}
+        </ResolvedIdChip>,
       );
     else if (reference.kind === "reference" && reference.bare)
       // A bare `#N` names the repository the transcript's evidence says, not only `repository`.
