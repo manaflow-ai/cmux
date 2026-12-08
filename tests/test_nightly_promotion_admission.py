@@ -459,9 +459,23 @@ def test_a_commit_without_a_golden_compile_promotes_the_golden_ref_instead() -> 
     assert any("newest commit known to compile" in note for note in out["notices"]), out["notices"]
 
 
+def test_a_commit_still_compiling_is_promoted_itself_without_waiting() -> None:
+    # RFD 0217: its nightly's own Release compile is the compile check; a red one publishes nothing.
+    for statuses in ({SHA: "pending"}, {}):
+        out = run(scenario(goldenRef=MID, goldenStatuses=statuses))
+        assert out["decision"]["action"] == "promote", out
+        assert out["decision"]["sha"] == SHA, out
+        assert any("without waiting" in note for note in out["notices"]), out["notices"]
+
+
+def test_an_errored_golden_compile_promotes_the_golden_ref_instead() -> None:
+    out = run(scenario(goldenRef=MID, goldenStatuses={SHA: "error"}))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == MID, out
+
+
 def test_a_commit_the_golden_ref_is_not_under_is_refused() -> None:
     other = "9" * 40
-    case = scenario(goldenRef=other, goldenStatuses={})
+    case = scenario(goldenRef=other, goldenStatuses={SHA: "failure"})
     case["commits"].append({"sha": other, "parents": [{"sha": CURRENT}], "author": {"login": "x"},
                             "committer": {"login": "x"}, "files": []})
     out = run(case)
