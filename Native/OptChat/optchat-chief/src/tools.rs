@@ -740,6 +740,12 @@ pub fn command(tool: &str, args: &[&str]) -> Result<Command, String> {
     if args.iter().any(|a| matches!(*a, "--help" | "-h")) {
         return Ok(Command::Help(usage(tool)));
     }
+    // An option the tool does not take (`send --text "hi"`, a model's guess)
+    // is refused, never posted or passed on as words (cli::tool_words keeps
+    // the tool's options in its words).
+    if args.iter().any(|a| option_word(a) && !tool_options(tool).contains(a)) {
+        return Ok(Command::Usage(usage(tool)));
+    }
     let call = match (tool, args) {
         ("zoom", [id]) if agent_id(id) => Call::parse("zoom", &serde_json::json!({"id": id})),
         ("zoom", [id, at]) if agent_id(id) => {
@@ -913,6 +919,28 @@ pub fn command(tool: &str, args: &[&str]) -> Result<Command, String> {
         _ => return Ok(Command::Usage(usage(tool))),
     };
     call.map(Command::Call)
+}
+
+/// One word that is an option (`--reply-to`, `--text`): `--` and a name, no
+/// spaces. Words of a message are one quoted argument, so they never are.
+fn option_word(word: &str) -> bool {
+    word.strip_prefix("--").is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
+}
+
+/// The options each tool command takes (`command`'s patterns).
+fn tool_options(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "send" => &["--reply-to"],
+        "spawn" => &["--cwd"],
+        "tell" => &["--queue"],
+        "transcript" => &["--before"],
+        "watch" => &["--cancel"],
+        "cloud-workspace" | "cloud_workspace" => &["--size", "--machine"],
+        _ => &[],
+    }
 }
 
 /// `chief send '{"text": ..., "reply_to": ..., "attachments": [...]}'`: the

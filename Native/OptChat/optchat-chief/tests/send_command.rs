@@ -88,3 +88,17 @@ fn a_json_object_that_is_no_send_is_refused_not_posted() {
     // A payload the send tool refuses is an error, not a post either.
     assert!(command("send", &[r#"{"text": "hi", "reply_to": "soon"}"#]).is_err());
 }
+
+#[test]
+fn an_option_send_does_not_take_is_refused_not_posted() {
+    // Guesses a model makes from other CLIs: never the message's words.
+    assert!(usage(&["--text", "hi"]));
+    assert!(usage(&["--message", "hi", "--reply-to", "7"]));
+    assert!(usage(&["--reply-to", "7", "--attach", "/tmp/a.png", "hi"]));
+    assert!(usage(&["--reply_to", "7", "hi"]));
+    // An option inside the quoted message is words.
+    assert_eq!(
+        call(&["run it with --force first"]),
+        send(json!({"text": "run it with --force first"}))
+    );
+}
