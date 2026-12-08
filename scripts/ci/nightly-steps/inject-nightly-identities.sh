@@ -48,6 +48,8 @@ prepare_variant() {
   /usr/libexec/PlistBuddy -c "Set :CFBundleName ${CHANNEL_APP_NAME}" "$app_plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${CHANNEL_APP_NAME}" "$app_plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${bundle_id}" "$app_plist"
+  /usr/libexec/PlistBuddy -c "Set :CrProductDirName ${bundle_id}/Chromium" "$app_plist" >/dev/null 2>&1 \
+    || /usr/libexec/PlistBuddy -c "Add :CrProductDirName string ${bundle_id}/Chromium" "$app_plist"
   local url_type_name
   url_type_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:1:CFBundleURLName" "$app_plist")"
   if [[ "$url_type_name" != *.auth ]]; then

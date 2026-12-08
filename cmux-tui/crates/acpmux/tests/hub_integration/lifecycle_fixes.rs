@@ -66,6 +66,256 @@ async fn capacity_resume_retries_loading_before_the_next_prompt() {
     assert_eq!(hub.session_summary(&session)["lastTurn"]["status"], "completed");
 }
 
+/// An agent that advertises `sessionCapabilities.resume` is resumed with `session/resume`
+/// instead of `session/load` when acpmux does not need a history replay, avoiding a full-log
+/// download on wake.
+#[tokio::test]
+async fn agent_with_resume_capability_uses_session_resume_instead_of_load() {
+    let env = BTreeMap::from([("FAKE_SUPPORTS_RESUME".to_owned(), "1".to_owned())]);
+    let (hub, mut c) = setup_env(PermissionPolicy::ApproveAll, env).await;
+    let id = new_session(&mut c, "uses-resume").await;
+    let session = hub.resolve(&id).unwrap();
+    let original = session.meta().agent_session_id;
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "turn one"}]}),
+    )
+    .await
+    .unwrap();
+    hub.detach_child(&session).await;
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "turn two"}]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(session.meta().agent_session_id, original);
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_RESUME).count(),
+        1
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_LOAD).count(),
+        0
+    );
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_NEW).count(),
+        1
+    );
+}
+
+/// A started `cloud-v2` chat whose `session/resume` fails (timeout, outage, auth, or even a
+/// non-retryable error) must NEVER silently retire `agent_session_id` and spawn a replacement
+/// `session/new` onto an empty Cloud VM. Once Cloud recovers, the next prompt resumes the
+/// original session and passes `_meta.acpmux.chatId`.
+#[tokio::test]
+async fn cloud_v2_failed_resume_never_detaches_to_new_session() {
+    let err_file =
+        std::env::temp_dir().join(format!("acpmux-cloud-v2-err-{}", uuid::Uuid::now_v7()));
+    let env = BTreeMap::from([
+        ("FAKE_SUPPORTS_RESUME".to_owned(), "1".to_owned()),
+        ("FAKE_LOAD_ERROR_FILE".to_owned(), err_file.to_string_lossy().into_owned()),
+    ]);
+    let (hub, mut c) =
+        setup_family(PermissionPolicy::ApproveAll, env, BTreeMap::new(), true, Some("cloud-v2"))
+            .await;
+    let id = new_session(&mut c, "cloud-v2-no-detach").await;
+    let session = hub.resolve(&id).unwrap();
+    let original = session.meta().agent_session_id;
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "create files on vm"}]}),
+    )
+    .await
+    .unwrap();
+    hub.detach_child(&session).await;
+
+    // 1. Timeout with retryable flag (exact production failure shape).
+    std::fs::write(
+        &err_file,
+        serde_json::to_vec(&json!({
+            "code": -32603,
+            "message": "Cloud did not answer within 20 s (the chat's log). Try again.",
+            "data": {"retryable": true, "code": "cloud_timeout"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let timeout_err = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "still there?"}]}),
+        )
+        .await
+        .expect_err("timed-out cloud-v2 resume must fail instead of falling back to session/new");
+    assert!(timeout_err.contains("Cloud did not answer within 20 s"), "{timeout_err}");
+    assert_eq!(session.meta().agent_session_id, original);
+
+    // 2. Non-retryable error (e.g. auth or deleted thread) on a started cloud-v2 chat must ALSO
+    // preserve `agent_session_id` rather than silently detaching onto an empty VM.
+    std::fs::write(
+        &err_file,
+        serde_json::to_vec(&json!({
+            "code": -32002,
+            "message": "This Cloud chat no longer exists. Start a new chat to go on."
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let gone_err = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "try again"}]}),
+        )
+        .await
+        .expect_err("non-retryable cloud-v2 resume failure must not detach to session/new");
+    assert!(gone_err.contains("no longer exists"), "{gone_err}");
+    assert_eq!(session.meta().agent_session_id, original);
+
+    // 3. Once recovered, the next prompt resumes the exact original agent session id.
+    let _ = std::fs::remove_file(&err_file);
+    c.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "recovered"}]}),
+    )
+    .await
+    .expect("recovered cloud-v2 session should resume cleanly");
+    assert_eq!(session.meta().agent_session_id, original);
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_NEW).count(),
+        1,
+        "must never create a replacement session/new"
+    );
+    let resumes: Vec<_> =
+        events.iter().filter(|e| e.dir == "out" && e.kind == method::SESSION_RESUME).collect();
+    assert_eq!(resumes.len(), 3, "every wake attempt should call session/resume");
+    for ev in &resumes {
+        assert_eq!(
+            ev.msg.pointer("/params/_meta/acpmux/chatId").and_then(Value::as_str),
+            Some(id.as_str()),
+            "cloud-v2 resume must carry explicit _meta.acpmux.chatId: {}",
+            ev.msg
+        );
+    }
+}
+
+/// When a non-cloud harness legitimately falls back from a failed `session/load` to a fresh
+/// `session/new` (`level: "rehydrate"`), `pending_rehydrate` is persisted on disk so a daemon
+/// restart before the next prompt does not drop `<restored_transcript>`.
+#[tokio::test]
+async fn pending_rehydrate_survives_daemon_restart_before_next_prompt() {
+    let dir =
+        std::env::temp_dir().join(format!("acpmux-rehydrate-restart-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let err_file = dir.join("load-err.json");
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let profile = HarnessProfile {
+        kind: Default::default(),
+        argv: vec!["python3".into(), fake.into()],
+        env: BTreeMap::from([(
+            "FAKE_LOAD_ERROR_FILE".to_owned(),
+            err_file.to_string_lossy().into_owned(),
+        )]),
+        description: None,
+        fallback: None,
+        family: Some("fake".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    let mut cfg = Config {
+        harnesses: BTreeMap::from([("fake".to_owned(), profile)]),
+        default_harness: Some("fake".into()),
+        ..Default::default()
+    };
+    cfg.store.mode = StoreMode::Local;
+    cfg.permission_policy = PermissionPolicy::ApproveAll;
+    let state = dir.join("state");
+
+    let start = |cfg: &Config| {
+        let store = acpmux::store::open(&cfg.store, &state).unwrap();
+        let hub = Hub::new(cfg.clone(), store);
+        hold_person_key(&hub);
+        hub
+    };
+
+    let hub1 = start(&cfg);
+    let mut c1 = connect(&hub1).await;
+    c1.become_person().await;
+    let id = new_session(&mut c1, "rehydrate-persist").await;
+    c1.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "SECRET_CODEWORD_7741"}]}),
+    )
+    .await
+    .unwrap();
+    let s1 = hub1.resolve(&id).unwrap();
+    let original = s1.meta().agent_session_id.clone();
+    hub1.detach_child(&s1).await;
+
+    // Force session/load to fail permanently during warm wake -> falls back to session/new
+    // with `level: "rehydrate"` BEFORE any prompt is sent.
+    std::fs::write(
+        &err_file,
+        serde_json::to_vec(&json!({"code": -32002, "message": "no rollout found for session"}))
+            .unwrap(),
+    )
+    .unwrap();
+    hub1.warm_sessions(std::slice::from_ref(&id), 1, false, true).await;
+    assert_ne!(s1.meta().agent_session_id, original, "expected fallback to fresh session/new");
+    assert!(
+        s1.meta().fork_start.as_ref().is_some_and(|s| s.rehydrate),
+        "rehydrate must be persisted in meta"
+    );
+
+    // Daemon restarts BEFORE the next prompt arrives (simulating a Nightly restart).
+    let _ = std::fs::remove_file(&err_file);
+    hub1.shutdown_all().await;
+
+    let hub2 = start(&cfg);
+    let mut c2 = connect(&hub2).await;
+    c2.become_person().await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while hub2.resolve(&id).is_err() {
+        assert!(std::time::Instant::now() < deadline, "session did not reload after restart");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let s2 = hub2.resolve(&id).unwrap();
+    assert!(
+        s2.meta().fork_start.as_ref().is_some_and(|s| s.rehydrate),
+        "rehydrate must survive daemon restart"
+    );
+
+    let before = hub2.events(&id, 0, 10_000).unwrap().len();
+    c2.request(
+        method::SESSION_PROMPT,
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "what was the codeword?"}]}),
+    )
+    .await
+    .unwrap();
+    let echoed: String = hub2
+        .events(&id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .skip(before)
+        .filter(|e| e.kind == "agent_message_chunk")
+        .filter_map(|e| {
+            e.msg.pointer("/params/update/content/text").and_then(Value::as_str).map(str::to_owned)
+        })
+        .collect();
+    assert!(
+        echoed.contains("<restored_transcript") && echoed.contains("SECRET_CODEWORD_7741"),
+        "prompt after restart must still carry <restored_transcript>: {echoed}"
+    );
+    assert!(s2.meta().fork_start.is_none(), "persisted rehydrate must clear once consumed");
+
+    hub2.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A prompt that arrives while another caller is still loading the
 /// session's respawned agent waits for the load: the agent is not handed
 /// out before `session/load` answered (it would answer "Session not found",

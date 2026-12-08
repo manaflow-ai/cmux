@@ -251,6 +251,17 @@ kind, never the state (no URL, scrollback, or session):
 {"id":17,"cmd":"move-tab-to-split","surface":4,"pane":2,"edge":"right","respawn":{"kind":"terminal","cwd":"/src"}}
 ```
 
+`tab-split-client-pane-v1` adds `pane_id` to `move-tab-to-split`: the caller
+mints the new pane's public id (`pane_` and 32 lowercase hex digits), so a
+client that shows the split before the reply sees the daemon's `pane-added`
+replace its provisional pane by id. A malformed id is a bad request, and an id
+a live or deleted resource has is refused with `pane_id_exists`; either way
+nothing moves:
+
+```json
+{"id":18,"cmd":"move-tab-to-split","surface":4,"pane":2,"edge":"right","pane_id":"pane_0123456789abcdef0123456789abcdef","transaction":"drop-10"}
+```
+
 `notification-ack-v1` decouples notification acknowledgement from focus.
 `ack-tab-notifications {surface}` clears a tab's unread marker and records the
 acknowledgement durably, so it survives a daemon restart; frontends call it

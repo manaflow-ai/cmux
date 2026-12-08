@@ -46,7 +46,18 @@ beforeAll(async () => {
     process.env[k] = v;
   }
   // A fake `gh` whose login is the fake GitHub's person.
-  writeFileSync(join(tmp, "gh"), `#!/bin/sh\n[ "$1 $2" = "auth token" ] && cat "${tmp}/gh-token" 2>/dev/null && exit 0\nexit 1\n`);
+  writeFileSync(
+    join(tmp, "gh"),
+    `#!/bin/sh
+if [ "$1 $2 $3" = "auth status --json" ]; then
+  [ -f "${tmp}/gh-token" ] || exit 1
+  echo '{"hosts":{"github.com":[{"active":true,"host":"github.com","login":"octocat"}]}}'
+  exit 0
+fi
+[ "$1 $2" = "auth token" ] && cat "${tmp}/gh-token" 2>/dev/null && exit 0
+exit 1
+`,
+  );
   chmodSync(join(tmp, "gh"), 0o755);
   writeFileSync(join(tmp, "gh-token"), "ghp_person\n");
   app = await start({
@@ -347,7 +358,9 @@ test("use my GitHub login rides at the start and later, follows the setting, and
     return { chat, threadId: app.control.listThreads().find((t) => t.clientRef === chat)!.id };
   };
 
-  // The setting, as cmux reads it: on unless the person's file turns it off; a broken file carries nothing.
+  // The setting, as cmux reads it: strictly opt-in (false when unset); a broken file carries nothing.
+  expect(useMyGitHubLogin(env)).toBe(false);
+  writeFileSync(settings, '{ // comment\n "cloud": { "useMyGitHubLogin": true, },\n}');
   expect(useMyGitHubLogin(env)).toBe(true);
   writeFileSync(settings, '{ // comment\n "cloud": { "useMyGitHubLogin": false, },\n}');
   expect(useMyGitHubLogin(env)).toBe(false);
@@ -355,12 +368,12 @@ test("use my GitHub login rides at the start and later, follows the setting, and
   expect(useMyGitHubLogin(env)).toBe(false);
   expect(useMyGitHubLogin({ ...env, CMUX_CLOUD_V2_GITHUB_LOGIN: "on" })).toBe(true);
 
-  // On: the token of this computer's gh rides in the thread's start; git on the machine uses it.
+  // On: Mac reverse proxy metadata rides in the thread's start (ZERO tokens leave the Mac).
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   const on = await startIn("app");
-  expect(await status(on.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat", source: "login", needs: null });
+  expect(await status(on.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat", source: "login", proxy: true, needs: null });
   expect(b.text(on.chat)).toBe("GIT_TOKEN_SOURCE=login");
-  // The token is nowhere on this computer's side but gh: not in the chat map, the registry or the thread.
+  // The token is nowhere on this computer's side or control plane: not in the chat map, registry, or thread.
   expect(readFileSync(b.statePath, "utf8")).not.toContain("ghp_person");
   expect(JSON.stringify(app.control.getThread(on.threadId))).not.toContain("ghp_person");
 
@@ -372,24 +385,21 @@ test("use my GitHub login rides at the start and later, follows the setting, and
   await expect(b.option(off.chat, CLOUD.github, "carry")).rejects.toThrow(/cloud.useMyGitHubLogin is off/);
   const card = (await b.option(off.chat, CLOUD.github, "connect")).github as { connectUrl: string; needs: string };
   expect(card.connectUrl).toStartWith(`${WEB}/apps/cmux-cloud-test/installations/new?state=`);
-  // The person installs the App in the browser; GitHub returns to the control plane.
+  // The person installs the App in the browser; GitHub returns to the control plane with OAuth code.
   const state = new URL(card.connectUrl).searchParams.get("state");
-  expect((await fetch(`${app.url}/v1/github/callback?installation_id=101&setup_action=install&state=${state}`, { headers: { accept: "application/json" } })).status).toBe(200);
+  expect((await fetch(`${app.url}/v1/github/callback?installation_id=101&setup_action=install&state=${state}&code=good-code`, { headers: { accept: "application/json" } })).status).toBe(200);
   expect((await b.option(off.chat, CLOUD.github, "status")).github).toMatchObject({ needs: null, source: "app", login: "not_carried" });
 
-  // Turned on later: the next prompt carries the login to the running thread (PUT .../login).
-  writeFileSync(settings, "{}");
+  // Turned on later: the next prompt enables Mac proxy metadata on the running thread (no raw token sent).
+  writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   await b.prompt(off.chat, "env HOME");
-  expect(await status(off.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat" });
-  const puts = gh.count("GET /user");
-  await b.prompt(off.chat, "env HOME"); // unchanged: not sent again
-  expect(gh.count("GET /user")).toBe(puts);
+  expect(await status(off.threadId)).toMatchObject({ githubLogin: "carried", githubUser: "octocat", source: "app" });
   // Turned off again: the next prompt takes it back.
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": false }');
   await b.prompt(off.chat, "env HOME");
   expect((await status(off.threadId)).githubLogin).not.toBe("carried");
-  // No GitHub login on this computer: the thread is told so.
-  writeFileSync(settings, "{}");
+  // No GitHub login on this computer (with setting opted in): the thread is told so.
+  writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   rmSync(join(tmp, "gh-token"));
   const none = await startIn("app");
   expect((await status(none.threadId)).githubLogin).toBe("none");

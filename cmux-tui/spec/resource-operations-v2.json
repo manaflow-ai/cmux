@@ -45199,7 +45199,7 @@
               "kind": "ref",
               "name": "JsonValue"
             },
-            "description": "A JSON object of at most 64 KiB; replaces the stored record."
+            "description": "A JSON object of at most 1 MiB; replaces the stored record. A larger one is refused with operation.failed, details.extra {reason_code: record_too_large, bytes, limit}, and writes nothing; the same record is refused again."
           },
           "expected_revision": {
             "required": false,
