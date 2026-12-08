@@ -1,0 +1,33 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudGitHubHint.action" : {
+      "comment" : "Agent pane: button in the inline Cloud GitHub setup strip that opens Settings -> Cloud",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "needs_review", "value" : "إعداد GitHub" } },
+        "bs" : { "stringUnit" : { "state" : "needs_review", "value" : "Postavi GitHub" } },
+        "da" : { "stringUnit" : { "state" : "needs_review", "value" : "Opsæt GitHub" } },
+        "de" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub einrichten" } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Set up GitHub" } },
+        "es" : { "stringUnit" : { "state" : "needs_review", "value" : "Configurar GitHub" } },
+        "fr" : { "stringUnit" : { "state" : "needs_review", "value" : "Configurer GitHub" } },
+        "it" : { "stringUnit" : { "state" : "needs_review", "value" : "Configura GitHub" } },
+        "ja" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub を設定" } },
+        "km" : { "stringUnit" : { "state" : "needs_review", "value" : "រៀបចំ GitHub" } },
+        "ko" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub 설정" } },
+        "nb" : { "stringUnit" : { "state" : "needs_review", "value" : "Sett opp GitHub" } },
+        "pl" : { "stringUnit" : { "state" : "needs_review", "value" : "Skonfiguruj GitHub" } },
+        "pt-BR" : { "stringUnit" : { "state" : "needs_review", "value" : "Configurar GitHub" } },
+        "ru" : { "stringUnit" : { "state" : "needs_review", "value" : "Настроить GitHub" } },
+        "th" : { "stringUnit" : { "state" : "needs_review", "value" : "ตั้งค่า GitHub" } },
+        "tr" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub'ı kur" } },
+        "uk" : { "stringUnit" : { "state" : "needs_review", "value" : "Налаштувати GitHub" } },
+        "vi" : { "stringUnit" : { "state" : "needs_review", "value" : "Thiết lập GitHub" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "needs_review", "value" : "设置 GitHub" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "needs_review", "value" : "設定 GitHub" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

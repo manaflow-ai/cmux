@@ -155,8 +155,7 @@ import {
   useCloudInferenceKnown,
 } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";
-import { CloudWelcomeDialog } from "./CloudWelcomeDialog";
-import { useCloudWelcome } from "./cloudWelcome";
+import { useCloudGitHubHint } from "./cloudGitHubHintModel";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import {
   CLOUD_V2_PREWARM_KEEP_MS,
@@ -5001,8 +5000,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// The one-time Cloud hint over a new chat's composer (cloudChatHintModel.ts): its record is the app's.
   /// Any pick of Cloud (hint, Where menu, New Cloud Chat) is its use. Each adoption rereads the record: a hint one tab showed is done before the next tab takes this page.
   const cloudHint = useCloudChatHint(paneTipHost, newTabAdoptions);
-  /// First-time Cloud welcome dialog (cloudWelcome.ts): shown strictly once on first Cloud pick when GitHub is not yet set up.
-  const cloudWelcome = useCloudWelcome({ host: paneTipHost, adoption: newTabAdoptions });
+  /// One-time inline Cloud GitHub setup strip right above the composer (cloudGitHubHint.ts):
+  /// shown when Cloud is selected and GitHub is not yet set up.
+  const cloudGitHubHint = useCloudGitHubHint({ host: paneTipHost, adoption: newTabAdoptions });
   const featureTipsOn = useFeatureTipsOn();
   /// New Cloud Chat (the handshake's `pickCloud`), counted: the New Tab page or this composer picks Cloud once offered.
   const [cloudPickRequest, setCloudPickRequest] = useState(0);
@@ -5026,7 +5026,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const applyRunMode = (mode: RunMode) => {
     if (mode === "cloud") {
       cloudHint.used();
-      cloudWelcome.onCloudSelected();
+      cloudGitHubHint.onCloudSelected();
     }
     // Run mode is a new destination (even a brand-new Cloud machine); an account-machine picker target must not survive it and wake the old machine on the next edit.
     cloudDraftMachineID.current = null;
@@ -10427,6 +10427,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Only the page the person looks at asks: a pooled spare never does.
   useCloudChatHintClaim(cloudHintDue, cloudHint.claim);
   const cloudHintShown = !quick && !onOtherMachine && cloudChatHintShown(cloudHintFacts);
+  const cloudGitHubHintShown =
+    !quick && !onOtherMachine && !snapshot.sessionId && sandbox.mode === "cloud" && cloudGitHubHint.shown;
   /// New Cloud Chat, pending until taken: the New Tab page takes it (`cloudPick`) or this composer
   /// picks Cloud once offered; a chat that already started drops it.
   const cloudPickPending = cloudPickRequest > cloudPicksDone;
@@ -12213,6 +12215,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot,
     dictation,
     cloudHintShown,
+    cloudGitHubHintShown,
     includedZdrTimes: quick ? undefined : includedZdrTimes,
     showNewTab,
     composerModeRows,
@@ -12222,6 +12225,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     onAutoArrivalDismiss: () => setAutoArrival(undefined),
     autoSendGate,
     cloudHint,
+    cloudGitHubHint,
     machineCheck,
     machinePeer,
     catalog,
@@ -12808,6 +12812,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     takeCloudPick,
     cloudHintShown,
     cloudHint,
+    cloudGitHubHintShown,
+    cloudGitHubHint,
     newTabRunMode,
     onNewTabProject,
     cloudWaitsForCheck,
@@ -13021,10 +13027,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
-                    {/* One-time Welcome to cmux NEXT Cloud modal on first Cloud selection when GitHub is not set up. */}
-                    {cloudWelcome.open && (
-                      <CloudWelcomeDialog onDismiss={cloudWelcome.dismiss} onOpenSettings={cloudWelcome.openSettings} />
-                    )}
                   </TranscriptRowsContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>

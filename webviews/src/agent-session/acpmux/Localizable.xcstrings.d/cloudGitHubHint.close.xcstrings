@@ -1,0 +1,33 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudGitHubHint.close" : {
+      "comment" : "Agent pane: close button label and tooltip on the inline Cloud GitHub setup strip",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "needs_review", "value" : "تجاهل" } },
+        "bs" : { "stringUnit" : { "state" : "needs_review", "value" : "Odbaci" } },
+        "da" : { "stringUnit" : { "state" : "needs_review", "value" : "Afvis" } },
+        "de" : { "stringUnit" : { "state" : "needs_review", "value" : "Schließen" } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Dismiss" } },
+        "es" : { "stringUnit" : { "state" : "needs_review", "value" : "Descartar" } },
+        "fr" : { "stringUnit" : { "state" : "needs_review", "value" : "Fermer" } },
+        "it" : { "stringUnit" : { "state" : "needs_review", "value" : "Chiudi" } },
+        "ja" : { "stringUnit" : { "state" : "needs_review", "value" : "閉じる" } },
+        "km" : { "stringUnit" : { "state" : "needs_review", "value" : "បិទ" } },
+        "ko" : { "stringUnit" : { "state" : "needs_review", "value" : "닫기" } },
+        "nb" : { "stringUnit" : { "state" : "needs_review", "value" : "Avvis" } },
+        "pl" : { "stringUnit" : { "state" : "needs_review", "value" : "Odrzuć" } },
+        "pt-BR" : { "stringUnit" : { "state" : "needs_review", "value" : "Dispensar" } },
+        "ru" : { "stringUnit" : { "state" : "needs_review", "value" : "Скрыть" } },
+        "th" : { "stringUnit" : { "state" : "needs_review", "value" : "ปิด" } },
+        "tr" : { "stringUnit" : { "state" : "needs_review", "value" : "Kapat" } },
+        "uk" : { "stringUnit" : { "state" : "needs_review", "value" : "Приховати" } },
+        "vi" : { "stringUnit" : { "state" : "needs_review", "value" : "Đóng" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "needs_review", "value" : "关闭" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "needs_review", "value" : "關閉" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}
