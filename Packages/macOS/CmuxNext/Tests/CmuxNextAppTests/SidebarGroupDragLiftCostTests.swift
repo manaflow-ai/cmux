@@ -39,6 +39,20 @@ import Testing
         return [SidebarSection(kind: .machine(machine), nodes: nodes)]
     }
 
+    /// The op of the `row_chip` rule as the byte meter names it (`RowContentFFI.call`). A layout asks it once for each
+    /// workspace row it lays out (`SidebarLayoutOptions.rowContent`), and a group's lift lays the list out once without
+    /// the group: one call for each workspace outside it. That is the layout's cost, not a question of the lift's own,
+    /// so it is counted apart here. `lift-base-splice` takes that layout away; the first test's bound goes back to
+    /// every op then.
+    static let rowContentOp = "sidebar.sidebar_row_content"
+
+    /// `reading` without the row content op: the lift's own questions.
+    static func own(_ reading: BridgeByteMeter.Reading) -> BridgeByteMeter.Reading {
+        var own = reading
+        own.ops[rowContentOp] = nil
+        return own
+    }
+
     static func measure(_ body: () -> Void) -> BridgeByteMeter.Reading {
         let meter = BridgeByteMeter()
         BridgeByteMeter.$current.withValueInTask(meter, operation: body)
@@ -100,12 +114,25 @@ import Testing
     @Test func aGroupsLiftInTheListAsksTheReducerNoMoreInALongerList() throws {
         _ = try Self.lift(100) // the reducer's first call
         let small = try Self.lift(200), large = try Self.lift(1000)
-        print("GROUP-LIFT-COST list rows=200 \(small.summary)")
-        print("GROUP-LIFT-COST list rows=1000 \(large.summary)")
-        #expect(small.calls > 0, "the drag asks the reducer")
-        #expect(large.calls <= small.calls + 4, "calls: \(large.calls) at 1,000 rows, \(small.calls) at 200")
+        for (rows, reading) in [(200, small), (1000, large)] {
+            for (op, cost) in reading.ops.sorted(by: { $0.value.sent > $1.value.sent }) {
+                print("GROUP-LIFT-COST list rows=\(rows) \(op) calls=\(cost.calls) sent=\(cost.sent) received=\(cost.received)")
+            }
+        }
+        // The lift's own questions (its slots, its geometry, the list's rules, the card's material): no more in a
+        // longer list.
+        let few = Self.own(small), many = Self.own(large)
+        print("GROUP-LIFT-COST the lift's own ops: calls=\(few.calls) sent=\(few.sent) at 200 rows, calls=\(many.calls) sent=\(many.sent) at 1,000")
+        #expect(few.calls > 0, "the drag asks the reducer")
+        #expect(many.calls <= few.calls + 4, "calls: \(many.calls) at 1,000 rows, \(few.calls) at 200")
         // The same blocks near the card at both sizes; a longer list's numbers have more digits.
-        #expect(large.sent <= small.sent * 3 / 2 + 4096, "bytes sent: \(large.sent) at 1,000 rows, \(small.sent) at 200")
+        #expect(many.sent <= few.sent * 3 / 2 + 4096, "bytes sent: \(many.sent) at 1,000 rows, \(few.sent) at 200")
+        // The row chip's question, counted apart (`rowContentOp`): at most one for each workspace outside the group,
+        // the one layout the lift makes. A second layout at the lift would double it.
+        let chipsFew = small.ops[Self.rowContentOp]?.calls ?? 0, chipsMany = large.ops[Self.rowContentOp]?.calls ?? 0
+        print("GROUP-LIFT-COST row content calls: \(chipsFew) at 200 rows, \(chipsMany) at 1,000")
+        #expect(chipsFew <= 200, "row content calls at 200 rows: \(chipsFew)")
+        #expect(chipsMany <= 1000, "row content calls at 1,000 rows: \(chipsMany)")
     }
 
     /// The row views a lift of the big group configures: the rows on the card and any the list makes under it.
