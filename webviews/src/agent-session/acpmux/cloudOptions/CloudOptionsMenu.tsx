@@ -146,36 +146,21 @@ export function CloudOptionsMenu({
 
   // Opens Settings > Environments directly on the chat's selected project/folder (or Default when No folder)
   // and scrolls straight to the requested section.
+  // Always call `openSettings` synchronously inside the user's click gesture: awaiting `cloud.environment.list`
+  // before `action.run` (`openSettings`) drops/races the gesture on the first click while EnvironmentsSetup
+  // already resolves `project__<name>`, `repo__<owner>__<name>`, and bare section tokens against saved environments.
   const openEnvironmentSetup = (part: ProjectSetupPart) => {
     setOpen(false);
-    if (value.environment && value.environment !== AUTO_ENVIRONMENT) {
-      openSettings("projects", projectFocusToken(value.environment, part));
-      return;
-    }
-    const resolveTarget = (environments: readonly CloudEnvironment[]) => {
-      const folderMatch = matchingFolderEnvironment(environments, cwd, repo);
-      if (folderMatch) return folderMatch.id;
-      const projectToken = unconfiguredProjectFocus(cwd, repo);
-      if (projectToken) return projectToken;
-      return quickEnvironment(environments, value.environment, cwd, repo)?.id ?? environmentForStart(value.environment);
-    };
-    if (envLookup?.key === envScopeKey) {
-      const target =
-        matchedEnv?.id ?? unconfiguredProjectFocus(cwd, repo) ?? activeEnv?.id ?? environmentForStart(value.environment);
-      openSettings("projects", projectFocusToken(target, part));
-      return;
-    }
-    void call("cloud.environment.list", {})
-      .then((list) => {
-        const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        openSettings("projects", projectFocusToken(resolveTarget(environments), part));
-      })
-      .catch(() =>
-        openSettings(
-          "projects",
-          projectFocusToken(unconfiguredProjectFocus(cwd, repo) ?? environmentForStart(value.environment), part),
-        ),
-      );
+    const target =
+      value.environment && value.environment !== AUTO_ENVIRONMENT
+        ? value.environment
+        : envLookup?.key === envScopeKey
+          ? (matchedEnv?.id ??
+            unconfiguredProjectFocus(cwd, repo) ??
+            activeEnv?.id ??
+            environmentForStart(value.environment))
+          : (unconfiguredProjectFocus(cwd, repo) ?? environmentForStart(value.environment));
+    openSettings("projects", projectFocusToken(target, part));
   };
 
   const toggleNetworkAccess = (fullAccess: boolean) => {

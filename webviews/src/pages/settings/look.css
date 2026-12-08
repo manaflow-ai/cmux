@@ -898,6 +898,12 @@
   padding: var(--ds-space-3) var(--ds-space-4);
 }
 
+/* Single-line Environments directory rows stay compact instead of taking the 58px two-line row height. */
+:root[data-settings-look="refined"] .settings .rows .row.project-setup-list-row {
+  min-height: var(--ds-control-primary);
+  padding: var(--ds-space-2) var(--ds-space-4);
+}
+
 :root[data-settings-look="refined"] .settings .row-main {
   gap: var(--look-row-gap);
 }

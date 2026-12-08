@@ -382,6 +382,35 @@ test("selecting an unconfigured folder after opening with No folder deep-links t
   });
 });
 
+test("clicking Environment variables before cloud.environment.list resolves still opens Settings synchronously on the first click", async () => {
+  const container = installDom();
+  setCloudTeamsForTest([{ id: "team_0", name: "Personal", personal: true, active: true }]);
+  setCloudPlanForTest({ state: "active", id: "next_plus", maxSize: "md" });
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const pendingList = Promise.withResolvers<unknown>();
+  const call = (method: string, params: Record<string, unknown>) => {
+    calls.push({ method, params });
+    if (method === "cloud.environment.list") return pendingList.promise;
+    return Promise.resolve({});
+  };
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <CloudOptionsMenu value={{}} cwd="/Users/austin/manaflow/cmuxterm-hq" onChange={() => undefined} call={call} />,
+    );
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='cloudOptions']")!.click());
+  await act(async () => document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!.click());
+  // Synchronous inside the click gesture, even while cloud.environment.list is still pending.
+  expect(calls.filter((c) => c.method === "action.run").map((c) => c.params)).toEqual([
+    { id: "openSettings", section: "projects", environment: "project__cmuxterm-hq-variables" },
+  ]);
+  await act(async () => {
+    pendingList.resolve(ENVIRONMENTS);
+    await Promise.resolve();
+  });
+});
+
 test("with no app, Environment variables falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
   setLinkScheme("cmux-dev-envmaster");
