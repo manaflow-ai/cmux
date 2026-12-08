@@ -11,7 +11,8 @@ export const POSTHOG_API_HOST = "https://r.cmux.com";
 // analytics and stored the answer under this key. PostHog runs for every
 // visitor, except in a browser that answered "No thanks" then: that refusal
 // stays honored, so PostHog is never initialized there (no request, no
-// storage, no identity lookup).
+// storage, no identity lookup). The switch on the privacy policy page writes
+// the same value.
 const EARLIER_REFUSAL_KEY = "cmux.analytics-consent";
 
 function readEarlierRefusal(): boolean {
@@ -104,3 +105,31 @@ export function markAnalyticsCaptureBuffered() {
 }
 
 export { posthog };
+
+/** Where website analytics stand in this browser, for the privacy page's switch. */
+export type WebsiteAnalyticsState = "on" | "off" | "off-by-signal";
+
+/** Reads the current state from storage and the browser's privacy signals. */
+export function websiteAnalyticsState(): WebsiteAnalyticsState {
+  if (readPrivacySignal()) return "off-by-signal";
+  return readEarlierRefusal() ? "off" : "on";
+}
+
+/**
+ * Turns website analytics off or back on in this browser. Off stops PostHog
+ * now and forgets its identifier; either change takes full effect on the
+ * next page load, where PostHog is initialized or not.
+ */
+export function setWebsiteAnalyticsEnabled(enabled: boolean) {
+  try {
+    if (enabled) window.localStorage.removeItem(EARLIER_REFUSAL_KEY);
+    else window.localStorage.setItem(EARLIER_REFUSAL_KEY, "denied");
+  } catch {
+    // Storage blocked: nothing can be remembered, and PostHog cannot store an
+    // identifier either.
+  }
+  if (!enabled && !analyticsDisabled) {
+    posthog.opt_out_capturing();
+    posthog.reset();
+  }
+}
