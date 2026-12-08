@@ -11,14 +11,19 @@ import Foundation
 @MainActor
 struct UpgradeToPro {
     static let pricingURL = StaticURL.pricing.url
-    /// The one pricing sheet of the app.
-    private static var pricingSheet: CloudPricingSheet?
 
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
+        let pricingSheet = CloudPricingSheet(subscribe: { [weak services = context.services] plan in
+            guard let services else { return }
+            // task-owner: one upgrade start; ends when the page opened
+            Task { await services.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(plan), source: .palette) }
+        }, seeAll: { [weak services = context.services] in
+            if let upgrade = services?.paidPlanUpgrade() { upgrade.open(upgrade.pricing) }
+        })
         registry.bind("palette.pro.upgrade", run: { invocation in
             let services = context.services
             if invocation["plan"] == nil, invocation["source"] == nil, let window = services.windows.active?.window,
-               sheet(services).present(in: window) {
+               pricingSheet.present(in: window) {
                 return
             }
             // The agent pane's Add Credits… names the model router's paywall; the source is for logs only.
@@ -44,20 +49,5 @@ struct UpgradeToPro {
                 return (try? await AppControl.openBillingPage(url, .auto, services)) == nil ? ActionWorkFailure(BillingStrings.badResponse) : nil
             }
         })
-    }
-
-    /// The pricing sheet: Get <plan> opens that plan's checkout, See all plans the pricing page.
-    private static func sheet(_ services: AppServices) -> CloudPricingSheet {
-        if let pricingSheet { return pricingSheet }
-        let made = CloudPricingSheet(subscribe: { [weak services] plan in
-            guard let services else { return }
-            // task-owner: one upgrade start; ends when the page opened
-            Task { await services.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(plan), source: .palette) }
-        }, seeAll: { [weak services] in
-            guard let upgrade = services?.paidPlanUpgrade() else { return }
-            upgrade.open(upgrade.pricing)
-        })
-        pricingSheet = made
-        return made
     }
 }

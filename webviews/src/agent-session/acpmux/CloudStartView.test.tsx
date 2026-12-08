@@ -239,7 +239,7 @@ test("each first-send gate draws the setup strip at its own step, earlier steps 
   );
   const plan = document.querySelector('[role="dialog"]');
   expect(plan?.textContent).toContain("Cloud needs a plan");
-  expect(plan?.querySelectorAll('article[data-plan]').length).toBe(3);
+  expect(plan?.querySelectorAll("article[data-plan]").length).toBe(3);
   expect(plan?.querySelector('[role="alert"]')).toBeNull();
   const model = renderToStaticMarkup(
     <CloudStartView

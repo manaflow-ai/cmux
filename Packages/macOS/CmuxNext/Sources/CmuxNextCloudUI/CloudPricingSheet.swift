@@ -29,7 +29,6 @@ public final class CloudPricingSheet {
     private var panel: CloudPricingSheetPanel?
     private var page: PageWebView?
     private weak var parent: NSWindow?
-    private var parentClose: (any NSObjectProtocol)?
 
     /// `subscribe`: opens a plan's checkout (`next_plus`, `next_pro`, `next_max`). `seeAll`: opens the pricing page.
     public init(subscribe: @escaping @MainActor (String) -> Void, seeAll: @escaping @MainActor () -> Void) {
@@ -43,7 +42,7 @@ public final class CloudPricingSheet {
     @discardableResult
     public func present(in window: NSWindow) -> Bool {
         if isPresented, parent === window, let panel {
-            panel.makeKey()
+            FocusRoute(.person, "refocus Cloud pricing sheet").makeKey(panel)
             page?.focusPage()
             return true
         }
@@ -76,16 +75,10 @@ public final class CloudPricingSheet {
         self.panel = panel
         self.page = page
         parent = window
-        // AppKit never ends a sheet whose window closes: end it here.
-        parentClose = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: window,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismiss() }
+        panel.beginCustomSheet(endingWith: window) { [weak self] in
+            self?.dismiss()
         }
-        window.beginSheet(panel)
-        panel.makeKey()
+        FocusRoute(.person, "present Cloud pricing sheet").makeKey(panel)
         page.focusPage()
         return true
     }
@@ -99,8 +92,6 @@ public final class CloudPricingSheet {
 
     /// Closes the sheet and releases its webview.
     public func dismiss() {
-        if let parentClose { NotificationCenter.default.removeObserver(parentClose) }
-        parentClose = nil
         parent = nil
         let closingPage = page
         page = nil

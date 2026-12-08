@@ -4,10 +4,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloudPricingCards } from "../../agent-session/acpmux/CloudPricingCards";
 import type { CloudPlanId } from "../../agent-session/acpmux/cloudPlans";
+import { focusRoute } from "../../ui/focusRoute";
 import type { PageClient } from "../shared/pageClient";
 import { createPricingTranslate } from "./strings";
 
-export const CloudPricingOps = {
+const CloudPricingOps = {
   ready: "cmux.cloudPricing.ready",
   subscribe: "cmux.cloudPricing.subscribe",
   seeAll: "cmux.cloudPricing.seeAll",
@@ -38,7 +39,7 @@ export function CloudPricingSheetPage({ client }: { client: PageClient | null })
   }, [client]);
 
   useEffect(() => {
-    primaryButtonRef.current?.focus();
+    focusRoute(primaryButtonRef.current, "person", "opened Cloud pricing sheet");
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();

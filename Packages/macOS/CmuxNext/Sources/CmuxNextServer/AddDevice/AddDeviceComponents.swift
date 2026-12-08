@@ -142,7 +142,6 @@ final class AddDeviceIconButton: ClickableButton {
 @MainActor
 final class AddDeviceCommandWell: NSView {
     let field: NSTextField
-    private var contrastObserver: (any NSObjectProtocol)?
 
     init(command: String, width: CGFloat, accessibilityID: String) {
         field = NSTextField(labelWithString: command)
@@ -179,16 +178,6 @@ final class AddDeviceCommandWell: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let contrastObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(contrastObserver)
-            self.contrastObserver = nil
-        }
-        if window != nil {
-            contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.applyTheme() }
-            }
-        }
         applyTheme()
     }
 
@@ -220,8 +209,6 @@ final class AddDeviceCommandWell: NSView {
 /// Settings Phase 1 grouped card container with 1-device-pixel hairline dividers between rows.
 @MainActor
 final class AddDeviceActionCard: NSView {
-    private var contrastObserver: (any NSObjectProtocol)?
-
     init(rows: [NSView], width: CGFloat) {
         super.init(frame: .zero)
         wantsLayer = true
@@ -259,16 +246,6 @@ final class AddDeviceActionCard: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let contrastObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(contrastObserver)
-            self.contrastObserver = nil
-        }
-        if window != nil {
-            contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.applyTheme() }
-            }
-        }
         applyTheme()
     }
 

@@ -13,7 +13,7 @@
   max-height: calc(100vh - 32px);
   overflow: auto;
   overscroll-behavior: contain;
-  border-radius: 20px;
+  border-radius: calc(var(--ds-radius-control, 8px) + 12px);
 }
 
 .acpmux-pricing-studio {
@@ -107,7 +107,7 @@
   display: flex;
   flex-direction: column;
   padding: 20px 18px 18px;
-  border-radius: 14px;
+  border-radius: calc(var(--ds-radius-control, 8px) + 6px);
   background: var(--pricing-card-bg);
   box-shadow: inset 0 0 0 var(--cmux-hairline-ring, 1px) var(--pricing-card-border);
   transition:
@@ -234,7 +234,7 @@
 .acpmux-pricing-card__btn.ui-button.ui-btn {
   width: 100%;
   height: 36px;
-  border-radius: 9px;
+  border-radius: var(--ds-radius-control);
   font-size: 13px;
   font-weight: 500;
 }

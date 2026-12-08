@@ -85,9 +85,8 @@ extension PairInviteModel {
 }
 
 extension PairInviteDialog {
-    /// The App's Pair Another Machine card: fallback native card sharing ``PairInviteModel/app(services:)``.
-    @MainActor
-    static func app(services: AppServices) -> PairInviteDialog {
+    /// Fallback native card sharing ``PairInviteModel/app(services:)``.
+    @MainActor static func app(services: AppServices) -> PairInviteDialog {
         let dialog = PairInviteDialog(model: PairInviteModel.app(services: services))
         dialog.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         return dialog

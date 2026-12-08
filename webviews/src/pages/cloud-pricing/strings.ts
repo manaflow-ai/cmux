@@ -11,8 +11,6 @@ export function createPricingTranslate(): Translate {
   return (key, values?: StringValues) => {
     const text = strings.t(key);
     if (!values) return text;
-    return text.replace(/\{(\w+)\}/g, (match, name: string) =>
-      name in values ? String(values[name]) : match,
-    );
+    return text.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match));
   };
 }

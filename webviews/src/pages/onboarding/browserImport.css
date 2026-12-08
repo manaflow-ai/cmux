@@ -342,7 +342,7 @@
   justify-content: center;
   height: var(--ds-control-compact);
   padding: 0 var(--ds-space-3);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: var(--ds-radius-control);
   border: 1px solid var(--bi-capsule-border);
   background: var(--bi-capsule-bg);
   color: var(--bi-ink);

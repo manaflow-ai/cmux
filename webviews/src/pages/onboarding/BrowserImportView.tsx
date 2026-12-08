@@ -278,7 +278,7 @@ export function BrowserImportView({
             <GlobeIcon />
           </span>
         )}
-        <h1 className="bi-title">{labels.title}</h1>
+        <h1 className={variant === "immersive" ? "bi-title imm-card-title" : "bi-title"}>{labels.title}</h1>
         <p className="bi-sub">{labels.subtitle}</p>
         {offlineLine && (
           <output className="onb-offline" aria-live="polite">
@@ -335,86 +335,98 @@ export function BrowserImportView({
           {beforeList}
           {!hideEmptyList && (
             <div className="bi-list" data-phase={phase} data-empty={rows.length === 0 ? "" : undefined}>
-            {isIdle && rows.length === 0 ? (
-              <div className="bi-row bi-row-empty">
-                <span className="bi-row-detail">{labels.notSearched}</span>
-              </div>
-            ) : isDetecting && rows.length === 0 ? (
-              <div className="bi-row bi-row-checking">
-                <Spinner size={14} loading />
-                <span className="bi-row-detail">{labels.checking}</span>
-              </div>
-            ) : rows.length === 0 ? (
-              <div className="bi-row bi-row-empty">
-                <span className="bi-row-title">{labels.emptyTitle}</span>
-                {labels.emptyDetail && <span className="bi-row-detail">{labels.emptyDetail}</span>}
-              </div>
-            ) : (
-              rows.slice(0, 64).map((row) => {
-                if (row.kind === "awaiting") {
-                  const browserKey = row.browser ?? row.browserName;
-                  return (
-                    <div
-                      key={`awaiting:${browserKey}`}
-                      className="bi-row"
-                      data-row={`awaiting:${browserKey}`}
-                      data-state="awaiting"
-                    >
-                      <div className="bi-row-left">
-                        <span className="bi-icon-wrap">{renderBrowserIcon(row.icon)}</span>
-                        <div className="bi-row-copy">
-                          <div className="bi-row-title">{row.browserName}</div>
-                          <div className="bi-row-detail">{labels.folderAccessNeeded}</div>
+              {isIdle && rows.length === 0 ? (
+                <div className="bi-row bi-row-empty">
+                  <span className="bi-row-detail">{labels.notSearched}</span>
+                </div>
+              ) : isDetecting && rows.length === 0 ? (
+                <div className="bi-row bi-row-checking">
+                  <Spinner size={14} loading />
+                  <span className="bi-row-detail">{labels.checking}</span>
+                </div>
+              ) : rows.length === 0 ? (
+                <div className="bi-row bi-row-empty">
+                  <span className="bi-row-title">{labels.emptyTitle}</span>
+                  {labels.emptyDetail && <span className="bi-row-detail">{labels.emptyDetail}</span>}
+                </div>
+              ) : (
+                rows.slice(0, 64).map((row) => {
+                  if (row.kind === "awaiting") {
+                    const browserKey = row.browser ?? row.browserName;
+                    return (
+                      <div
+                        key={`awaiting:${browserKey}`}
+                        className="bi-row"
+                        data-row={`awaiting:${browserKey}`}
+                        data-state="awaiting"
+                      >
+                        <div className="bi-row-left">
+                          <span className="bi-icon-wrap">{renderBrowserIcon(row.icon)}</span>
+                          <div className="bi-row-copy">
+                            <div className="bi-row-title">{row.browserName}</div>
+                            <div className="bi-row-detail">{labels.folderAccessNeeded}</div>
+                          </div>
+                        </div>
+                        <div className="bi-row-trailing">
+                          <Button
+                            bare
+                            className="bi-capsule-btn"
+                            onClick={() => {
+                              if (row.browser) handlers.onAskAccess(row.browser);
+                            }}
+                          >
+                            {labels.allowAccess}
+                          </Button>
                         </div>
                       </div>
-                      <div className="bi-row-trailing">
-                        <Button
-                          bare
-                          className="bi-capsule-btn"
-                          onClick={() => {
-                            if (row.browser) handlers.onAskAccess(row.browser);
-                          }}
-                        >
-                          {labels.allowAccess}
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                }
+                    );
+                  }
 
-                const rowState = row.state?.kind ?? "idle";
-                const needsFDA = Boolean(row.needsFullDiskAccess) && rowState === "idle";
-                const checked = Boolean(row.checked);
-                const rowInteractive = editable && !needsFDA && rowState === "idle";
-                const showsTarget = offersTargets && rowInteractive && checked;
-                const detail = labels.rowDetail(row, needsFDA);
-                const onRowClick = (event: MouseEvent<HTMLDivElement>) => {
-                  if ((event.target as Element).closest(ROW_CONTROLS)) return;
-                  if (needsFDA) handlers.onOpenFullDiskAccess();
-                  else if (rowInteractive && row.id) handlers.onToggleProfile(row.id);
-                };
+                  const rowState = row.state?.kind ?? "idle";
+                  const needsFDA = Boolean(row.needsFullDiskAccess) && rowState === "idle";
+                  const checked = Boolean(row.checked);
+                  const rowInteractive = editable && !needsFDA && rowState === "idle";
+                  const showsTarget = offersTargets && rowInteractive && checked;
+                  const detail = labels.rowDetail(row, needsFDA);
+                  const onRowClick = (event: MouseEvent<HTMLDivElement>) => {
+                    if ((event.target as Element).closest(ROW_CONTROLS)) return;
+                    if (needsFDA) handlers.onOpenFullDiskAccess();
+                    else if (rowInteractive && row.id) handlers.onToggleProfile(row.id);
+                  };
 
-                return (
-                  <div
-                    key={row.id ?? row.browserName}
-                    className="bi-row bi-profile-row"
-                    role="presentation"
-                    data-row={row.id ?? row.browserName}
-                    data-state={rowState}
-                    data-checked={checked}
-                    data-interactive={rowInteractive}
-                    data-access={needsFDA || undefined}
-                    onClick={onRowClick}
-                  >
-                    <div className="bi-row-left">
-                      <span className="bi-icon-wrap">
-                        {renderBrowserIcon(row.icon)}
-                        {row.avatar?.src && <img className="bi-avatar" src={row.avatar.src} alt="" draggable={false} />}
-                      </span>
-                      <div className="bi-row-copy">
-                        <div className="bi-row-title">{row.browserName}</div>
-                        {detail.tooltip ? (
-                          <Tooltip label={detail.tooltip}>
+                  return (
+                    <div
+                      key={row.id ?? row.browserName}
+                      className="bi-row bi-profile-row"
+                      role="presentation"
+                      data-row={row.id ?? row.browserName}
+                      data-state={rowState}
+                      data-checked={checked}
+                      data-interactive={rowInteractive}
+                      data-access={needsFDA || undefined}
+                      onClick={onRowClick}
+                    >
+                      <div className="bi-row-left">
+                        <span className="bi-icon-wrap">
+                          {renderBrowserIcon(row.icon)}
+                          {row.avatar?.src && (
+                            <img className="bi-avatar" src={row.avatar.src} alt="" draggable={false} />
+                          )}
+                        </span>
+                        <div className="bi-row-copy">
+                          <div className="bi-row-title">{row.browserName}</div>
+                          {detail.tooltip ? (
+                            <Tooltip label={detail.tooltip}>
+                              <div
+                                className="bi-row-detail"
+                                data-ok={rowState === "done" || undefined}
+                                data-access={needsFDA || undefined}
+                                data-error={rowState === "failed" || undefined}
+                              >
+                                {detail.text}
+                              </div>
+                            </Tooltip>
+                          ) : (
                             <div
                               className="bi-row-detail"
                               data-ok={rowState === "done" || undefined}
@@ -423,89 +435,81 @@ export function BrowserImportView({
                             >
                               {detail.text}
                             </div>
-                          </Tooltip>
-                        ) : (
-                          <div
-                            className="bi-row-detail"
-                            data-ok={rowState === "done" || undefined}
-                            data-access={needsFDA || undefined}
-                            data-error={rowState === "failed" || undefined}
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="bi-row-trailing">
+                        {showsTarget && row.id && (
+                          <span className="bi-row-target onb-import-target" data-shown="">
+                            <Select
+                              label={labels.targetLabel ?? "Import Into"}
+                              value={row.target ?? NEW_PROFILE}
+                              closeOnPick
+                              align="end"
+                              options={[
+                                { value: NEW_PROFILE, label: labels.targetNew ?? "New Profile" },
+                                ...(importer?.targetChoices ?? []).map((choice) => ({
+                                  value: choice.id,
+                                  label: choice.name,
+                                })),
+                              ]}
+                              onChange={(value) =>
+                                handlers.onSetTarget?.(row.id!, value === NEW_PROFILE ? null : value)
+                              }
+                            />
+                          </span>
+                        )}
+
+                        {needsFDA ? (
+                          <Button
+                            bare
+                            className="bi-capsule-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handlers.onOpenFullDiskAccess();
+                            }}
                           >
-                            {detail.text}
-                          </div>
+                            {labels.openSystemSettings}
+                          </Button>
+                        ) : rowState === "done" ? (
+                          <span className="bi-status-ok">✓ {labels.done}</span>
+                        ) : rowState === "importing" || rowState === "waiting" ? (
+                          <span className="bi-row-progress">
+                            <Spinner size={14} loading />
+                            <span>{rowState === "waiting" ? labels.waiting : labels.importing}</span>
+                          </span>
+                        ) : rowState === "failed" ? (
+                          detail.tooltip ? (
+                            <Tooltip label={detail.tooltip}>
+                              <span className="bi-status-err">{labels.failed}</span>
+                            </Tooltip>
+                          ) : (
+                            <span className="bi-status-err">{labels.failed}</span>
+                          )
+                        ) : (
+                          <span className="bi-check" data-checked={checked} data-disabled={!editable || undefined}>
+                            <input
+                              type="checkbox"
+                              className="bi-check-input"
+                              aria-label={labels.importFromBrowserAria(row.browserName, row.profileName)}
+                              checked={checked}
+                              disabled={!editable}
+                              onChange={() => {
+                                if (row.id) handlers.onToggleProfile(row.id);
+                              }}
+                            />
+                            <span className="bi-check-mark" aria-hidden="true">
+                              {checked && <CheckMark size={11} />}
+                            </span>
+                          </span>
                         )}
                       </div>
                     </div>
-
-                    <div className="bi-row-trailing">
-                      {showsTarget && row.id && (
-                        <span className="bi-row-target onb-import-target" data-shown="">
-                          <Select
-                            label={labels.targetLabel ?? "Import Into"}
-                            value={row.target ?? NEW_PROFILE}
-                            closeOnPick
-                            align="end"
-                            options={[
-                              { value: NEW_PROFILE, label: labels.targetNew ?? "New Profile" },
-                              ...(importer?.targetChoices ?? []).map((choice) => ({
-                                value: choice.id,
-                                label: choice.name,
-                              })),
-                            ]}
-                            onChange={(value) => handlers.onSetTarget?.(row.id!, value === NEW_PROFILE ? null : value)}
-                          />
-                        </span>
-                      )}
-
-                      {needsFDA ? (
-                        <Button
-                          bare
-                          className="bi-capsule-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlers.onOpenFullDiskAccess();
-                          }}
-                        >
-                          {labels.openSystemSettings}
-                        </Button>
-                      ) : rowState === "done" ? (
-                        <span className="bi-status-ok">✓ {labels.done}</span>
-                      ) : rowState === "importing" || rowState === "waiting" ? (
-                        <span className="bi-row-progress">
-                          <Spinner size={14} loading />
-                          <span>{rowState === "waiting" ? labels.waiting : labels.importing}</span>
-                        </span>
-                      ) : rowState === "failed" ? (
-                        detail.tooltip ? (
-                          <Tooltip label={detail.tooltip}>
-                            <span className="bi-status-err">{labels.failed}</span>
-                          </Tooltip>
-                        ) : (
-                          <span className="bi-status-err">{labels.failed}</span>
-                        )
-                      ) : (
-                        <span className="bi-check" data-checked={checked} data-disabled={!editable || undefined}>
-                          <input
-                            type="checkbox"
-                            className="bi-check-input"
-                            aria-label={labels.importFromBrowserAria(row.browserName, row.profileName)}
-                            checked={checked}
-                            disabled={!editable}
-                            onChange={() => {
-                              if (row.id) handlers.onToggleProfile(row.id);
-                            }}
-                          />
-                          <span className="bi-check-mark" aria-hidden="true">
-                            {checked && <CheckMark size={11} />}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+                  );
+                })
+              )}
+            </div>
           )}
 
           {kindChoices.length > 0 && rows.length > 0 && (

@@ -6,13 +6,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } 
 import { Button } from "../../ui/Button";
 import { keyedIconProps } from "../../ui/DialogButton";
 import { focusRoute } from "../../ui/focusRoute";
-import {
-  CLOUD_PLAN_IDS,
-  CLOUD_PLANS,
-  CLOUD_RECOMMENDED_PLAN,
-  primaryCloudPlan,
-  type CloudPlanId,
-} from "./cloudPlans";
+import { CLOUD_PLAN_IDS, CLOUD_PLANS, CLOUD_RECOMMENDED_PLAN, primaryCloudPlan, type CloudPlanId } from "./cloudPlans";
 import type { StringKey, Translate } from "./i18n";
 import { Icon } from "./icons/Icon";
 import "./cloudPricing.css";
@@ -62,7 +56,7 @@ export function CloudPricingCards({
   const gridRef = useRef<HTMLDivElement>(null);
   const busy = pendingPlan !== undefined;
 
-  const onGridKeyDown = (event: KeyboardEvent<HTMLDivElement>, index: number) => {
+  const onGridKeyDown = (event: KeyboardEvent<HTMLElement>, index: number) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const horizontal = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
     const step = { ArrowLeft: -horizontal, ArrowUp: -1, ArrowRight: horizontal, ArrowDown: 1 }[event.key];
@@ -135,15 +129,15 @@ export function CloudPricingCards({
 
               <ul className="acpmux-pricing-card__specs">
                 <li>
-                  <Icon name="status.check" size={13} />
+                  <Icon name="status.check" size={12} />
                   <span>{t("pricing.spec.compute", { cpu: String(offer.cpu), memory: String(offer.memory) })}</span>
                 </li>
                 <li>
-                  <Icon name="status.check" size={13} />
+                  <Icon name="status.check" size={12} />
                   <span>{t("pricing.spec.disk", { disk: String(offer.disk) })}</span>
                 </li>
                 <li>
-                  <Icon name="status.check" size={13} />
+                  <Icon name="status.check" size={12} />
                   <span>{machinesLine}</span>
                 </li>
               </ul>

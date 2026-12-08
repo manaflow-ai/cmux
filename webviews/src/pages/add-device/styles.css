@@ -23,8 +23,8 @@ body,
     color-mix(in srgb, var(--cmux-tone-light) 94%, transparent),
     color-mix(in srgb, var(--ds-color-fg) 12%, transparent)
   );
-  --ad-qr-bg: light-dark(#ffffff, #f4f5f7);
-  --ad-qr-ring: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12));
+  --ad-qr-bg: var(--cmux-tone-light);
+  --ad-qr-ring: color-mix(in srgb, var(--ds-color-fg) 12%, transparent);
 
   box-sizing: border-box;
   width: 100%;
@@ -124,7 +124,7 @@ body,
 
 /* Surface card (14px concentric inside 20px shell) */
 .ad-card {
-  border-radius: 14px;
+  border-radius: calc(var(--ds-radius-control, 8px) + 6px);
   background: var(--ad-card-bg);
   box-shadow: inset 0 0 0 var(--cmux-hairline-ring, 1px) var(--ad-card-border);
   padding: 14px;
@@ -183,7 +183,7 @@ body,
   height: 22px;
   padding-inline: 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: calc(var(--ds-radius-control, 8px) - 2px);
   background: transparent;
   color: var(--ds-color-muted);
   font-family: inherit;
@@ -401,7 +401,7 @@ body,
   align-items: center;
   gap: 10px;
   padding: 11px 13px;
-  border-radius: 12px;
+  border-radius: calc(var(--ds-radius-control, 8px) + 4px);
   background: var(--ad-card-bg);
   box-shadow: inset 0 0 0 var(--cmux-hairline-ring, 1px) var(--ad-card-border);
 }

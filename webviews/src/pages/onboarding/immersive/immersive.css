@@ -1281,44 +1281,45 @@ html.cmux-immersive cmux-live-note {
 
 /* Studio dark-glass overrides for shared BrowserImportView inside ImmersiveOnboarding */
 .imm-import-card .bi-root {
-  --bi-ink: rgba(255, 255, 255, 0.94);
-  --bi-ink-2: rgba(255, 255, 255, 0.56);
-  --bi-ink-3: rgba(255, 255, 255, 0.40);
-  --bi-row-bg: rgba(255, 255, 255, 0.055);
-  --bi-row-hover: rgba(255, 255, 255, 0.08);
-  --bi-row-border: rgba(255, 255, 255, 0.09);
-  --bi-row-border-hover: rgba(255, 255, 255, 0.16);
-  --bi-pill-bg: rgba(255, 255, 255, 0.028);
-  --bi-pill-hover-bg: rgba(255, 255, 255, 0.06);
-  --bi-pill-active-bg: rgba(255, 255, 255, 0.085);
-  --bi-pill-active-border: rgba(255, 255, 255, 0.22);
-  --bi-check-border: rgba(255, 255, 255, 0.26);
-  --bi-check-bg: rgba(255, 255, 255, 0.04);
-  --bi-check-on-bg: rgba(255, 255, 255, 0.94);
-  --bi-check-on-border: rgba(255, 255, 255, 0.96);
-  --bi-check-on-fg: #111318;
-  --bi-switch-off: rgba(255, 255, 255, 0.18);
-  --bi-switch-on: var(--cmux-accent, #3888ff);
-  --bi-switch-thumb: #ffffff;
-  --bi-capsule-bg: rgba(255, 255, 255, 0.12);
-  --bi-capsule-hover: rgba(255, 255, 255, 0.20);
-  --bi-capsule-border: rgba(255, 255, 255, 0.18);
-  --bi-ok: #64e898;
-  --bi-err: #ff8e8e;
-  --bi-warn: #ffb870;
-  --bi-folder-bg: rgba(0, 0, 0, 0.34);
-  --bi-template-bg: rgba(255, 255, 255, 0.08);
-  --bi-template-ink: rgba(255, 255, 255, 0.78);
-  --bi-avatar-ring: #16181f;
-  --bi-icon-drop: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.56)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.36));
+  --bi-ink: color-mix(in srgb, var(--cmux-tone-light) 94%, transparent);
+  --bi-ink-2: color-mix(in srgb, var(--cmux-tone-light) 56%, transparent);
+  --bi-ink-3: color-mix(in srgb, var(--cmux-tone-light) 40%, transparent);
+  --bi-row-bg: color-mix(in srgb, var(--cmux-tone-light) 5.5%, transparent);
+  --bi-row-hover: color-mix(in srgb, var(--cmux-tone-light) 8%, transparent);
+  --bi-row-border: color-mix(in srgb, var(--cmux-tone-light) 9%, transparent);
+  --bi-row-border-hover: color-mix(in srgb, var(--cmux-tone-light) 16%, transparent);
+  --bi-pill-bg: color-mix(in srgb, var(--cmux-tone-light) 2.8%, transparent);
+  --bi-pill-hover-bg: color-mix(in srgb, var(--cmux-tone-light) 6%, transparent);
+  --bi-pill-active-bg: color-mix(in srgb, var(--cmux-tone-light) 8.5%, transparent);
+  --bi-pill-active-border: color-mix(in srgb, var(--cmux-tone-light) 22%, transparent);
+  --bi-check-border: color-mix(in srgb, var(--cmux-tone-light) 26%, transparent);
+  --bi-check-bg: color-mix(in srgb, var(--cmux-tone-light) 4%, transparent);
+  --bi-check-on-bg: color-mix(in srgb, var(--cmux-tone-light) 94%, transparent);
+  --bi-check-on-border: color-mix(in srgb, var(--cmux-tone-light) 96%, transparent);
+  --bi-check-on-fg: var(--cmux-tone-dark);
+  --bi-switch-off: color-mix(in srgb, var(--cmux-tone-light) 18%, transparent);
+  --bi-switch-on: var(--cmux-accent);
+  --bi-switch-thumb: var(--cmux-tone-light);
+  --bi-capsule-bg: color-mix(in srgb, var(--cmux-tone-light) 12%, transparent);
+  --bi-capsule-hover: color-mix(in srgb, var(--cmux-tone-light) 20%, transparent);
+  --bi-capsule-border: color-mix(in srgb, var(--cmux-tone-light) 18%, transparent);
+  --bi-ok: var(--ds-color-success);
+  --bi-err: var(--ds-color-danger);
+  --bi-warn: var(--ds-color-warning);
+  --bi-folder-bg: color-mix(in srgb, var(--cmux-tone-dark) 34%, transparent);
+  --bi-template-bg: color-mix(in srgb, var(--cmux-tone-light) 8%, transparent);
+  --bi-template-ink: color-mix(in srgb, var(--cmux-tone-light) 78%, transparent);
+  --bi-avatar-ring: var(--cmux-tone-dark);
+  --bi-icon-drop: drop-shadow(0 8px 16px color-mix(in srgb, var(--cmux-tone-dark) 56%, transparent))
+    drop-shadow(0 2px 4px color-mix(in srgb, var(--cmux-tone-dark) 36%, transparent));
 }
 
 .imm-import-card .bi-title {
-  color: #ffffff;
+  color: var(--cmux-tone-light);
 }
 
 .imm-import-card .bi-fallback-icon {
-  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.42);
+  box-shadow: var(--elevation-2);
 }
 
 .imm-classic-card {

@@ -54,24 +54,13 @@ final class SettingsWindowService: InternalPageProvider {
         guard let services, let settings = services.settings else { return nil }
         return ContextMenusSettingsPage(registry: services.registry, settings: settings)
     }
-    /// Settings > Cloud & Accounts > Billing summary provider: shared across Settings opens so its
-    /// in-memory stale-while-revalidate cache survives closing and reopening Settings.
-    private(set) lazy var billingUsage: SettingsBillingUsage = {
-        let cli: @MainActor () async -> URL? = { [weak services] in
-            await services?.bundledCLI.resolve()
-        }
-        return SettingsBillingUsage(
-            cli: cli,
-            planName: { BillingStrings.planName($0) },
-            accountUsage: { [weak services] in
-                guard let cloud = services?.cloud, cloud.isSignedIn else { return nil }
-                return await cloud.includedInference.accountUsage()
-            },
-            cacheKey: { [weak services] in
-                services?.cloud.auth.accountKey
-            }
-        )
-    }()
+    /// Shared Billing summary provider so its in-memory stale-while-revalidate cache survives reopens.
+    private(set) lazy var billingUsage = SettingsBillingUsage(
+        cli: { [weak services] in await services?.bundledCLI.resolve() },
+        planName: { BillingStrings.planName($0) },
+        accountUsage: { [weak services] in guard let c = services?.cloud, c.isSignedIn else { return nil }; return await c.includedInference.accountUsage() },
+        cacheKey: { [weak services] in services?.cloud.auth.accountKey }
+    )
     var isWaiting: Bool { waiting != nil }
 
     /// Shows Settings on `section`, or on `setting` (a cmux.json key path, card or button

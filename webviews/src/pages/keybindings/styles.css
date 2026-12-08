@@ -190,7 +190,7 @@
   gap: var(--ds-space-1);
   height: var(--keys-control-h);
   padding: 0 var(--keys-btn-pad-x);
-  border-radius: var(--keys-control-radius);
+  border-radius: var(--ds-radius-control);
   border: 1px solid var(--keys-control-line);
   background: var(--keys-control-fill);
   color: var(--keys-ink);
@@ -800,7 +800,7 @@
   min-height: var(--ds-control-compact);
   padding: var(--grid-half-step) var(--ds-space-1);
   border: 0;
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -941,7 +941,7 @@
   border: 0;
   background: transparent;
   color: var(--keys-muted);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-control);
   cursor: default;
   transition:
     background-color var(--cmux-motion-quick) var(--cmux-ease-out),
@@ -1281,7 +1281,7 @@
   height: var(--ds-control-compact);
   padding: 0 var(--ds-space-2);
   border: 1px solid var(--keys-control-line);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-control);
   background: var(--keys-control-fill);
   color: var(--ui-fg);
   font: inherit;

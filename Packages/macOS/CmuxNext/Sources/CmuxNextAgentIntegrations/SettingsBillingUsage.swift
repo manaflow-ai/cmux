@@ -118,17 +118,28 @@ public final class SettingsBillingUsage: PageProvider {
         return Self.with(accountUsage: usage, in: Self.named(summary, planName))
     }
 
+    @MainActor
     private static func bounded(_ task: Task<JSONValue?, Never>, timeout: Duration) async -> JSONValue? {
-        await withTaskGroup(of: JSONValue?.self) { group in
-            group.addTask { await task.value }
-            group.addTask {
-                try? await Task.sleep(for: timeout)
-                return nil
+        await withCheckedContinuation { continuation in
+            var resumed = false
+            let finish: @MainActor (JSONValue?) -> Void = { value in
+                guard !resumed else { return }
+                resumed = true
+                continuation.resume(returning: value)
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            task.cancel()
-            return first
+            var deadlineTask: Task<Void, Never>?
+            let readTask = Task {
+                let value = await task.value
+                deadlineTask?.cancel()
+                finish(value)
+            }
+            deadlineTask = Task {
+                // wakeup-allow: one-shot deadline on optional accountUsage call, cancelled when it answers
+                do { try await ContinuousClock().sleep(for: timeout) } catch { return }
+                task.cancel()
+                readTask.cancel()
+                finish(nil)
+            }
         }
     }
 

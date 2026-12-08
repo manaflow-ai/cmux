@@ -12772,6 +12772,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     newTabGeneration,
     setNewTabAppGone,
     newTabAdoptions,
+    setupContinuation,
+    setHarnessesOpen,
     handleCmuxCommand,
     importFile,
     importError,

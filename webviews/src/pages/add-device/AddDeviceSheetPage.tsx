@@ -305,19 +305,19 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
               <button type="button" className="ad-row" onClick={() => void navigate("enterCode")}>
                 <span>Enter a pairing code</span>
                 <span className="ad-row__meta">
-                  <Icon name="nav.forward" size={13} />
+                  <Icon name="nav.forward" size={12} />
                 </span>
               </button>
               <button type="button" className="ad-row" onClick={() => void navigate("installNewDevice")}>
                 <span>Install on a new device</span>
                 <span className="ad-row__meta">
-                  <Icon name="nav.forward" size={13} />
+                  <Icon name="nav.forward" size={12} />
                 </span>
               </button>
               <button type="button" className="ad-row" onClick={() => void navigate("network")}>
                 <span>Connect over SSH</span>
                 <span className="ad-row__meta">
-                  <Icon name="nav.forward" size={13} />
+                  <Icon name="nav.forward" size={12} />
                 </span>
               </button>
             </div>
@@ -421,7 +421,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   {activeCmd}
                 </code>
                 <Button variant="solid" size="md" onClick={() => void triggerCopy(copyTarget, copyTarget)}>
-                  <Icon name={cmdCopied ? "status.check" : "action.copy"} size={13} />
+                  <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
                   <span>{cmdCopied ? "Copied" : "Copy"}</span>
                 </Button>
               </div>
@@ -440,7 +440,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                 </span>
                 <span className="ad-row__meta">
                   <span className="ad-mono">{invite.code}</span>
-                  <Icon name={showQr ? "nav.down" : "nav.forward"} size={13} />
+                  <Icon name={showQr ? "nav.down" : "nav.forward"} size={12} />
                 </span>
               </button>
             </div>
@@ -459,7 +459,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                   </div>
                   <div>
                     <Button variant="subtle" size="md" onClick={() => void triggerCopy("inviteCode", "inviteCode")}>
-                      <Icon name={codeCopied ? "status.check" : "action.copy"} size={13} />
+                      <Icon name={codeCopied ? "status.check" : "action.copy"} size={12} />
                       <span>{codeCopied ? "Copied code" : "Copy code"}</span>
                     </Button>
                   </div>
@@ -524,7 +524,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <div className="ad-body">
             <div className="ad-machine-card">
               <div className="ad-machine-card__icon">
-                <Icon name="machine.mac" size={15} />
+                <Icon name="machine.mac" size={16} />
               </div>
               <div className="ad-machine-card__body">
                 <div className="ad-machine-card__name">{invite.machineName}</div>
@@ -588,7 +588,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <header className="ad-head ad-head--borderless">
             <div className="ad-head__left">
               <span className="ad-icon-ok">
-                <Icon name="status.check" size={15} />
+                <Icon name="status.check" size={16} />
               </span>
               <h2 className="ad-title">Machine paired</h2>
             </div>
@@ -600,7 +600,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <div className="ad-body ad-body--compact-top">
             <div className="ad-machine-card">
               <div className="ad-machine-card__icon">
-                <Icon name="machine.mac" size={15} />
+                <Icon name="machine.mac" size={16} />
               </div>
               <div className="ad-machine-card__body">
                 <div className="ad-machine-card__name">{invite.machineName}</div>
@@ -632,7 +632,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
         <header className="ad-head ad-head--borderless">
           <div className="ad-head__left">
             <span className="ad-icon-muted">
-              <Icon name={invite.kind === "expired" ? "time.waiting" : "status.info"} size={15} />
+              <Icon name={invite.kind === "expired" ? "time.waiting" : "status.info"} size={16} />
             </span>
             <h2 className="ad-title">{title}</h2>
           </div>
@@ -851,7 +851,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
                     </span>
                   </span>
                   <span className="ad-row__meta">
-                    <Icon name="nav.forward" size={13} />
+                    <Icon name="nav.forward" size={12} />
                   </span>
                 </button>
               ))

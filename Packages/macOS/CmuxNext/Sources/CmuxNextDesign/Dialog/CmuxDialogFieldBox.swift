@@ -11,7 +11,6 @@ public final class CmuxDialogFieldBox: NSView {
     private var editing = false
     private var hovering = false
     private var tracking: NSTrackingArea?
-    private var contrastObserver: (any NSObjectProtocol)?
     private var heightConstraint: NSLayoutConstraint?
 
     /// The box's height; updating it resizes the container cleanly.
@@ -89,16 +88,6 @@ public final class CmuxDialogFieldBox: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let contrastObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(contrastObserver)
-            self.contrastObserver = nil
-        }
-        if window != nil {
-            contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.applyTheme() }
-            }
-        }
         applyTheme()
     }
 

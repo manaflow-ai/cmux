@@ -16,13 +16,17 @@ import { useT } from "./i18n";
 /// The public plans page See all plans opens (pages/cloud/ops.ts PLANS_URL).
 export const CLOUD_PLANS_URL = "https://cmux.com/pricing";
 
+function defaultOpenURL(url: string) {
+  void callChipHost("browser.openIn", { url, browserId: "cmux" });
+}
+
 export function CloudPricingView({
   plans = CLOUD_PLAN_IDS,
   planStore,
   runHereLabel,
   onRunHere,
   onDismiss,
-  openURL = (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
+  openURL = defaultOpenURL,
 }: {
   plans?: readonly CloudPlanId[];
   planStore?: CloudPlanSubscribeStore;

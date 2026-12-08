@@ -148,7 +148,7 @@ function ChevronIcon({ open }: { open: boolean }) {
 function CloudMark() {
   return (
     <span className="accounts-service-icon" aria-hidden="true">
-      <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
         <path
           d="M6.2 15.2h8a3.2 3.2 0 0 0 .4-6.38A4.8 4.8 0 0 0 5.4 7.7a3.6 3.6 0 0 0 .8 7.5Z"
           stroke="currentColor"

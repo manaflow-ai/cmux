@@ -1322,9 +1322,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             onMouseEnter={() => send("playCue", { cue: "hover" })}
             onClick={() => send("importStart")}
           >
-            <span>
-              {classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}
-            </span>
+            <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
             {!isImporting && !classicImporting && (
               <span className="imm-enter-cap" aria-hidden="true">
                 ↵
