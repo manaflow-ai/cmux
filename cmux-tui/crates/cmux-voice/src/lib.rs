@@ -157,16 +157,8 @@ pub const fn catalog() -> &'static [ProviderDescriptor] {
     ]
 }
 
-fn descriptor(id: ProviderId) -> &'static ProviderDescriptor {
-    let index = match id {
-        ProviderId::OnDevice => 0,
-        ProviderId::OpenAi => 1,
-        ProviderId::Groq => 2,
-        ProviderId::LocalServer => 3,
-        ProviderId::WhisperCpp => 4,
-        ProviderId::Custom => 5,
-    };
-    &catalog()[index]
+fn descriptor(id: ProviderId) -> Option<&'static ProviderDescriptor> {
+    catalog().iter().find(|candidate| candidate.id == id)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,7 +199,9 @@ pub enum ResolveError {
 
 impl ProviderConfig {
     pub fn resolve(&self) -> Result<ResolvedProvider, ResolveError> {
-        let provider = *descriptor(self.id);
+        let Some(provider) = descriptor(self.id).copied() else {
+            return Err(ResolveError::InvalidUrl);
+        };
         if provider.wire == Wire::BuiltIn {
             return Ok(ResolvedProvider { descriptor: provider, endpoint: None, model: None });
         }
