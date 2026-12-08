@@ -362,3 +362,49 @@ test("parking stops outbound fetches immediately and unparking resumes to done",
   h.stop();
   await h.done;
 });
+
+test("hydrator yields during latency-bound foreground walks and reads even when ops/sec stays below idleRate", async () => {
+  const { src } = checkout("busy-gate");
+  let holdRead!: () => void;
+  let readHeld = false;
+  const asked: ProjectionFetch[] = [];
+  const fetcher: Fetcher = async (ask) => {
+    asked.push(ask);
+    if (ask.op === "read" && ask.path === "src/main.ts" && !readHeld) {
+      readHeld = true;
+      await new Promise<void>((r) => (holdRead = r));
+    }
+    const a = await src.answer(ask);
+    return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+  };
+  const cacheDir = join(dir, "cache", "busy-gate");
+  const tree = new ProjectedTree(src.projection(), fetcher, cacheDir);
+  const rootKids = await tree.children(tree.root);
+  const srcKids = await tree.children(rootKids.get("src")!);
+  const mainFile = srcKids.get("main.ts")!;
+  const before = asked.length;
+
+  // ops() stays at 0 (below idleRate=30) to simulate a WAN-latency-bound `find` or `git status`.
+  const h = startHydration(tree, quick(cacheDir, { ops: () => 0, quietMs: 70, pollMs: 10 }));
+
+  // 1. Slow directory opens (`find .`) keep hydration paused with zero background fetches.
+  const walkTimer = setInterval(() => tree.opened(tree.root), 25);
+  await sleep(180);
+  expect(h.stats().state).toBe("paused");
+  expect(asked.slice(before).filter((a) => a.op === "bulk")).toEqual([]);
+  clearInterval(walkTimer);
+
+  // 2. An in-flight foreground read (`git status` waiting on WAN) also holds hydration paused.
+  const reading = tree.read(mainFile, 0, 100);
+  await sleep(180);
+  expect(h.stats().state).toBe("paused");
+  expect(asked.slice(before).filter((a) => a.op === "bulk")).toEqual([]);
+  holdRead();
+  await reading;
+
+  // Once foreground work finishes and `quietMs` elapses, hydration resumes and completes cleanly.
+  expect(await until(() => h.stats().state === "done")).toBe(true);
+  expect(h.stats().files).toBeGreaterThan(0);
+  h.stop();
+  await h.done;
+});

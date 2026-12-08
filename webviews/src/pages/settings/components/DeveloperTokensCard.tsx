@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { EmptyCallout } from "./EmptyCallout";
 import { GroupHeader } from "./GroupHeader";
 import type {
@@ -656,7 +656,7 @@ export function tokensReadFailure(code: "timeout" | "error", message: string): D
 
 export function DeveloperTokensCard() {
   const store = useStore();
-  const [state, setState] = useState<DeveloperTokensState | null>(null);
+  const [state, setState] = useCardMemory<DeveloperTokensState>("developerTokens");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [now, setNow] = useState(() => Date.now());
