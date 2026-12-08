@@ -27,6 +27,22 @@ fn raw_request(socket: &Path, mut body: Value) -> Value {
     }
 }
 
+fn find_pane_of(socket: &Path, surface: u64) -> Option<u64> {
+    let tree = request(socket, json!({"cmd": "list-workspaces"}));
+    for ws in tree["workspaces"].as_array()? {
+        for screen in ws["screens"].as_array()? {
+            for pane in screen["panes"].as_array()? {
+                for tab in pane["tabs"].as_array()? {
+                    if tab["surface"].as_u64() == Some(surface) {
+                        return pane["id"].as_u64();
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn find_tab(socket: &Path, surface: u64) -> Option<Value> {
     let tree = request(socket, json!({"cmd": "list-workspaces"}));
     for ws in tree["workspaces"].as_array()? {
@@ -136,7 +152,7 @@ fn app_new_tab_with_env_keeps_tab_moves_workspace_and_restarts_without_leaking_k
     assert_eq!(tab["end"]["reason"], json!("restart_failed"), "tab={tab}");
 
     // Opening from Home's pinned dock moves the kept dead tab into a new column (`move-tab-to-column`).
-    let first_pane = first["pane"].as_u64().expect("pane id");
+    let first_pane = find_pane_of(&daemon.socket, first_surface).expect("pane id");
     let col_moved = request(
         &daemon.socket,
         json!({"cmd": "move-tab-to-column", "surface": surface, "pane": first_pane}),
