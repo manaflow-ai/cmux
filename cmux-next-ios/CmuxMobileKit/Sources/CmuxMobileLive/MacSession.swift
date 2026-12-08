@@ -80,6 +80,12 @@ final class MacSession {
     /// While it is set and no rebind runs (the link went down under the rebind), the link coming back
     /// connected binds the list again (`workspacesLinkBack`).
     var workspacesLost = false
+    /// The rebind's tries ran out on a link that stayed up (`rebindWorkspaces`): the list is still
+    /// lost, and binds again once that link drops and connects again (`workspacesLinkBack`), not on
+    /// every phase change of a link that stayed up. Before, running out cleared `workspacesLost`, so
+    /// nothing but Retry or a new link bound the list again, and its rows stayed dimmed for good
+    /// while the Mac showed online.
+    var workspacesAwaitLinkDrop = false
     /// The rebind tries this link used (`RetryBounds.workspacesRebindDelay`), and when the list last
     /// came back from one (stamped in the step that marks it live, `onTree`): a loss within
     /// `RetryBounds.workspacesRebindHeld` of that keeps counting.

@@ -29,6 +29,9 @@ public actor DaemonClient {
     /// When the channel last delivered bytes: progress for ``requestReceiving`` (a large reply
     /// arrives as many chunks before its line ends).
     private var lastReceivedAt: ContinuousClock.Instant?
+    /// Bytes the channel delivered since it opened: progress a caller can watch across many
+    /// requests (a paged list of 88 pages), where ``lastReceivedAt`` times one request.
+    public private(set) var receivedBytes: UInt64 = 0
     private var readTask: Task<Void, Never>?
     /// Unsolicited daemon events (terminal output, tree notifications, etc.).
     /// Terminal clients pass a finite capacity so a slow renderer applies link
@@ -354,7 +357,10 @@ public actor DaemonClient {
                     TerminalLatencyTrace.hit(.rx, bytes: chunk.count)
                 }
                 #endif
-                if !chunk.isEmpty { lastReceivedAt = .now }
+                if !chunk.isEmpty {
+                    lastReceivedAt = .now
+                    receivedBytes &+= UInt64(chunk.count)
+                }
                 buffer.append(chunk)
                 // Only the new bytes are searched, and the lines that ended go in one removal. A
                 // replay line of several MB (a `resized` replay holds the whole history) came in
