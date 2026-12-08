@@ -1005,11 +1005,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// is being read or is waiting to go in.
     func readOlderForTop() -> Bool {
         guard source.pagesHistory, loaded else { return false }
-        // The chat's first page has no page before it, and its turns still wait for their layouts
-        // before they go in: the jump is over only when they are in.
-        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 }
+        // The chat's first page has no page before it, but the store holds its turns before the
+        // list has taken them in, and they then wait for their layouts: the jump is over only
+        // when the chat's first turn has a row.
+        guard store.hasEarlierHistory else { return steadyWaitingTurns > 0 || !showsFirstTurn }
         if steadyWaitingTurns == 0 { store.loadEarlier() }
         return true
+    }
+
+    /// Whether the first turn the store holds has a row among the list's first few (a header or
+    /// a pill may come before it).
+    private var showsFirstTurn: Bool {
+        guard let first = store.turns.first?.id else { return true }
+        return shownIDs.prefix(6).contains { rows[$0]?.turnID == first }
     }
 
     /// The oldest turn with a row in the list.
