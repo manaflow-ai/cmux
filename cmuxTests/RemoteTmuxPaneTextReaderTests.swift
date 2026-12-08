@@ -35,7 +35,8 @@ import Testing
             // How much history tmux holds once the oldest chunk is read.
             "display-message -p -t %7 -F \"#{history_size} #{pane_width} #{alternate_on}\"",
         ])
-        #expect(far.mostInFlight <= 2)
+        // After the first two, every command waits for the reply before it.
+        #expect(far.inFlightAtSend.dropFirst(2).allSatisfy { $0 == 1 })
         // Blank rows under the prompt are dropped so the bottom line is real text.
         #expect(text.lines == ["old-1", "old-2", "recent", "$ grep needle"])
         #expect(text.screenLineCount == 1)
@@ -332,6 +333,8 @@ final class ScriptedTmux {
     private let replies: [(prefix: String, reply: RemoteTmuxRawQueryOutcome)]
     private(set) var commands: [String] = []
     private(set) var mostInFlight = 0
+    /// Commands in flight as each command was sent, itself included.
+    private(set) var inFlightAtSend: [Int] = []
     private var inFlight = 0
 
     init(replies: KeyValuePairs<String, RemoteTmuxRawQueryOutcome>) {
@@ -342,6 +345,7 @@ final class ScriptedTmux {
         { [self] command in
             commands.append(command)
             inFlight += 1
+            inFlightAtSend.append(inFlight)
             mostInFlight = max(mostInFlight, inFlight)
             await Task.yield()
             inFlight -= 1

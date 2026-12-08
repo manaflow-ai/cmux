@@ -10,7 +10,8 @@ import Observation
 /// text an earlier opening kept (``RemoteTmuxFindWindowTextCache``) is searched from
 /// that text without a read. The rest are read up to ``maximumReadsPerHost`` at a
 /// time, the focused workspace's first and then the most recently active, so text a
-/// pane just printed is found first. Window names and titles match as soon as the
+/// pane just printed is found first. Kept text is taken in that order too, so it spends
+/// the text budget no earlier than a read in its place would. Window names and titles match as soon as the
 /// panel opens; content matches fill in as each pane's text arrives. Matching runs
 /// off the main actor and a new keystroke cancels the previous run.
 @MainActor
@@ -32,9 +33,9 @@ final class RemoteTmuxFindWindowModel {
         var textCache: RemoteTmuxFindWindowTextCache?
     }
 
-    /// Panes read at once on one host. Each read sends its next command only after the
-    /// previous reply, so this is also the most commands find-window has queued on a
-    /// host's control stream ahead of a keystroke.
+    /// Panes read at once on one host. Each read has at most two commands in flight, its
+    /// screen and history size, then one history chunk at a time, so find-window queues at
+    /// most twice this many commands on a host's control stream ahead of a keystroke.
     nonisolated static let maximumReadsPerHost = 16
     /// How long after a host's activity snapshot a read must start for its text to be
     /// kept. `window_activity` counts whole seconds, so output in the snapshot's own second
@@ -81,6 +82,7 @@ final class RemoteTmuxFindWindowModel {
     @ObservationIgnored private let textBudgetBytes: Int
     @ObservationIgnored private let maximumReadsPerHost: Int
     @ObservationIgnored private let cacheableReadDelay: Duration
+    @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
     @ObservationIgnored private var textBudget: RemoteTmuxFindWindowTextBudget
     @ObservationIgnored private var search: RemoteTmuxFindWindowSearch?
     @ObservationIgnored private var nameResults: [RemoteTmuxFindWindowResult] = []
@@ -103,12 +105,14 @@ final class RemoteTmuxFindWindowModel {
         environment: Environment,
         maximumTextBytes: Int = RemoteTmuxFindWindowModel.maximumTextBytes,
         maximumReadsPerHost: Int = RemoteTmuxFindWindowModel.maximumReadsPerHost,
-        cacheableReadDelay: Duration = RemoteTmuxFindWindowModel.cacheableReadDelay
+        cacheableReadDelay: Duration = RemoteTmuxFindWindowModel.cacheableReadDelay,
+        now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }
     ) {
         self.environment = environment
         self.textBudgetBytes = maximumTextBytes
         self.maximumReadsPerHost = max(1, maximumReadsPerHost)
         self.cacheableReadDelay = cacheableReadDelay
+        self.now = now
         self.textBudget = RemoteTmuxFindWindowTextBudget(bytes: maximumTextBytes)
     }
 
@@ -147,20 +151,16 @@ final class RemoteTmuxFindWindowModel {
         }
     }
 
-    /// Reads one host's panes: kept text first, then up to ``maximumReadsPerHost`` reads at once.
+    /// Reads one host's panes in ``readOrder(_:activity:)``, up to ``maximumReadsPerHost`` at
+    /// once, taking a pane's kept text instead of reading it when the pane is unchanged.
     private func readHost(_ hostKey: String, panes: [RemoteTmuxFindWindowCandidate]) async {
         let activity = await environment.paneActivity(hostKey)
         guard !Task.isCancelled else { return }
-        let snapshotAt = ContinuousClock.now
+        // Taken after the reply, so a read that starts a full delay later also runs on the
+        // tmux server at least that long after it filled in the snapshot.
+        let snapshotAt = now()
         let queue = PaneQueue()
-        for pane in Self.readOrder(panes, activity: activity) {
-            if let paneActivity = activity?[pane.paneId],
-               let text = environment.textCache?.text(for: pane.id, activity: paneActivity) {
-                settle(pane, text: textBudget.take(RemoteTmuxFindWindowTextCache.byteCount(of: text)) ? text : nil)
-            } else {
-                queue.panes.append(pane)
-            }
-        }
+        queue.panes = Self.readOrder(panes, activity: activity)
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<min(maximumReadsPerHost, queue.panes.count) {
                 group.addTask { @MainActor [weak self] in
@@ -236,20 +236,32 @@ final class RemoteTmuxFindWindowModel {
         return true
     }
 
+    /// Settles one pane from its kept text when the pane is unchanged and the text fits the
+    /// budget, and otherwise reads it, which keeps the newest rows that fit.
     private func read(
         _ candidate: RemoteTmuxFindWindowCandidate,
         activity: RemoteTmuxPaneActivity?,
         snapshotAt: ContinuousClock.Instant
     ) async {
+        if let activity,
+           let kept = environment.textCache?.text(for: candidate.id, activity: activity),
+           textBudget.take(RemoteTmuxFindWindowTextCache.byteCount(of: kept)) {
+            settle(candidate, text: kept)
+            return
+        }
         guard textBudget.remaining > 0 else {
             settle(candidate, text: nil)
             return
         }
-        let startedAt = ContinuousClock.now
+        let startedAt = now()
         let text = await environment.readText(candidate, textBudget)
         guard !Task.isCancelled else { return }
-        if let text, let activity, startedAt - snapshotAt >= cacheableReadDelay {
+        // Text cut short depends on what else this opening read, so it is not kept. A pane
+        // read again without keeping its text loses the old text, which can't match again.
+        if let text, !text.isTruncated, let activity, startedAt - snapshotAt >= cacheableReadDelay {
             environment.textCache?.store(text, for: candidate.id, activity: activity)
+        } else {
+            environment.textCache?.remove(candidate.id)
         }
         settle(candidate, text: text)
     }

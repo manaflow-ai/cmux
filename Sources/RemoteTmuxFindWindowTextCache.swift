@@ -47,7 +47,8 @@ final class RemoteTmuxFindWindowTextCache {
         for id in entries.keys where !ids.contains(id) { remove(id) }
     }
 
-    private func remove(_ id: RemoteTmuxFindWindowCandidate.ID) {
+    /// Drops `id`'s text.
+    func remove(_ id: RemoteTmuxFindWindowCandidate.ID) {
         if let old = entries.removeValue(forKey: id) { bytes -= old.bytes }
     }
 

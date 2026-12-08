@@ -175,8 +175,9 @@ import Testing
         let second = makeModel(budget: 10)
         second.open()
         second.query = "needle"
-        try await waitUntil { !second.isReadingHistory }
-        #expect(second.results.map(\.candidate.id) == [here.id])
+        // Matching runs off the main actor, so the hit lands after the last read settles.
+        try await waitUntil { !second.isReadingHistory && second.results.map(\.candidate.id) == [here.id] }
+        #expect(second.unreadPaneCount == 1)
         second.close()
     }
 
@@ -263,6 +264,34 @@ import Testing
             // The second read starts too soon to be kept, after the pane printed again.
             activity[pane.paneId] = Self.activity(at: 101)
         }
+        #expect(cache.bytes == 0)
+    }
+
+    @Test func theKeepDelayIsCountedFromTheListPanesReply() async throws {
+        // A list-panes reply that takes longer than the delay does not make the reads after
+        // it safe to keep: the snapshot is filled in on the server just before the reply.
+        let pane = Self.pane(window: 1, name: "slow", order: 0)
+        let activity = [pane.paneId: Self.activity(at: 100)]
+        let cache = RemoteTmuxFindWindowTextCache()
+        var clock = ContinuousClock.now
+        let model = RemoteTmuxFindWindowModel(
+            environment: .init(
+                candidates: { [pane] },
+                readText: { _, _ in Self.text("text") },
+                jump: { _ in },
+                paneActivity: { _ in
+                    clock = clock.advanced(by: .seconds(10))
+                    return activity
+                },
+                textCache: cache
+            ),
+            cacheableReadDelay: .seconds(1),
+            now: { clock }
+        )
+
+        model.open()
+        try await waitUntil { !model.isReadingHistory }
+        model.close()
         #expect(cache.bytes == 0)
     }
 
