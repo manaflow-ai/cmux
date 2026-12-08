@@ -17,6 +17,8 @@ export type TerminalTab = {
   prompt: string;
   /** Hide the prompt row while a program owns the screen. */
   busy?: boolean;
+  /** Unread notification dot in the tab pill (`TabUnreadMark`). */
+  unread?: boolean;
 };
 
 export type BrowserTab = {
@@ -83,6 +85,8 @@ export type Pane = {
   active: number;
   /** Column width in stage px. */
   width: number;
+  /** Unread notification attention ring around the pane content (`PaneOverlayView`). */
+  ring?: boolean;
 };
 
 export type Workspace = {

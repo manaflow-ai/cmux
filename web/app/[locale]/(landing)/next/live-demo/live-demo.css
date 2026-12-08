@@ -287,6 +287,16 @@
 .cmux-demo .group-chev {
   color: rgba(255, 233, 214, 0.72);
 }
+/* Group header unread roll-up dot (SidebarStyle.statusDotSize 8 pt, StatusDotHue.unread). */
+.cmux-demo .group-ring-dot {
+  width: 8px;
+  height: 8px;
+  margin-right: 5.5px;
+  border-radius: 50%;
+  background: #0a84ff;
+  flex: none;
+  animation: cmd-dot-in 260ms var(--out) both;
+}
 .cmux-demo .group-bar {
   position: absolute;
   left: 2.4px;
@@ -320,27 +330,20 @@
   margin-left: 12px;
   color: #d3d9de;
 }
+/* Sidebar row unread dot (SidebarStyle.statusDotSize 8 pt, StatusDotHue.unread #0a84ff). */
 .cmux-demo .ring-dot {
   position: absolute;
-  right: 10px;
-  width: 7px;
-  height: 7px;
+  right: 8.5px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: #3b82f6;
-  box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.6);
-  animation:
-    cmd-dot-in 260ms var(--out) both,
-    cmd-pulse 1.4s ease-out 260ms infinite;
+  background: #0a84ff;
+  animation: cmd-dot-in 260ms var(--out) both;
 }
 @keyframes cmd-dot-in {
   from {
     transform: scale(0.4);
     opacity: 0;
-  }
-}
-@keyframes cmd-pulse {
-  to {
-    box-shadow: 0 0 0 7px rgba(59, 130, 246, 0);
   }
 }
 .cmux-demo .sb-footer {
@@ -513,6 +516,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Tab unread dot (TabTunables.badgeSize 6 pt, StatusDotHue.notification on GitHub Dark). */
+.cmux-demo .tab-unread {
+  margin-left: auto;
+  margin-right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4585f4;
+  flex: none;
+}
 .cmux-demo .tab-fav {
   width: 16px;
   height: 16px;
@@ -683,6 +696,22 @@
   flex: 1;
   min-height: 0;
   animation: cmd-surface-in 220ms ease-out both;
+}
+/* Pane attention ring (PaneOverlayView: 2 pt stroke, Palette.accentFill #e6edf3 at
+   AttentionHighlightLook.subtle steady 0.75, Glow.ring opacity 0.35 radius 3 pt). */
+.cmux-demo .pane-ring {
+  position: absolute;
+  top: 1px;
+  left: -1px;
+  right: 0;
+  bottom: 4px;
+  border: 2px solid rgba(230, 237, 243, 0.77);
+  box-shadow:
+    0 0 6px rgba(230, 237, 243, 0.2),
+    inset 0 0 5px rgba(230, 237, 243, 0.18);
+  clip-path: inset(-8px -8px 0 -8px);
+  pointer-events: none;
+  z-index: 2;
 }
 .cmux-demo .chat-frame {
   position: absolute;

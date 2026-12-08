@@ -325,6 +325,9 @@ export function LiveDemo({ label }: { label: string }) {
       // 5. An agent in another workspace needs you: its row lights up.
       set((d) => {
         d.workspaces.api.ring = true;
+        const p = d.workspaces.api.panes[0];
+        p.ring = true;
+        if (p.tabs[0].kind === "terminal") p.tabs[0].unread = true;
         term(d, "api", "t-agent").lines.push(...AGENT_ASK);
       });
       await wait(900);
@@ -337,6 +340,9 @@ export function LiveDemo({ label }: { label: string }) {
       await wait(900);
       await move({ x: 600, y: 520 });
       set((d) => {
+        const p = d.workspaces.api.panes[0];
+        p.ring = false;
+        if (p.tabs[0].kind === "terminal") p.tabs[0].unread = false;
         const t = term(d, "api", "t-agent");
         t.lines.splice(t.lines.length - AGENT_ASK.length, AGENT_ASK.length);
         t.lines.push(

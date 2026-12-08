@@ -164,6 +164,7 @@ export function PaneView({
         <Favicon page={t.page} />
       )}
       <span className="tab-title">{t.title}</span>
+      {t.kind === "terminal" && t.unread && <span className="tab-unread" />}
     </div>
   );
 
@@ -245,6 +246,7 @@ export function PaneView({
         {(tab.kind === "agent" || (tab.kind === "newtab" && tab.chat)) && (
           <ChatFrame shown={tab.kind === "agent"} />
         )}
+        {pane.ring && <div className="pane-ring" aria-hidden="true" />}
       </div>
     </section>
   );
