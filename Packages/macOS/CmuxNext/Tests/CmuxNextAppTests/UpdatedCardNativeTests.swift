@@ -115,10 +115,18 @@ struct UpdatedCardNativeTests {
         #expect(UpdatedCardText.spanBuilds(in: release, of: .init(from: "1.0.0", to: "2.0.0")) == ["R", "9"])
         let empty = UpdateHighlights(version: "1.0.0-nightly.200", build: "200", fromVersion: "1.0.0-nightly.100",
                                      fromBuild: "100", notes: nil, appcast: nil)
-        let spanned = UpdatedCardText(empty, background: false,
-                                      span: [ReleaseNotes.debugFake(version: "1.0.0-nightly.200", changes: 2)])
+        // A change the page's summarizeUpdate leads with (its debugFake titles summarize to no row there either).
+        let said = "Chat Detail in Settings changes every open chat"
+        let notes = ReleaseNotes(version: 1, build: "200", shortVersion: "1.0.0-nightly.200", date: "", highlights: [],
+                                 changes: [said], items: [ReleaseNotes.ChangeItem(title: said, author: "x", pr: 1)],
+                                 summary: [ReleaseNotes.SummaryLine(group: "new", title: said)])
+        let spanned = UpdatedCardText(empty, background: false, span: [notes], spanLoaded: true)
         #expect(spanned.area != nil)
+        #expect(spanned.line == said)
         #expect(!spanned.changes.isEmpty)
+        let unread = UpdatedCardText(empty, background: false,
+                                     span: [ReleaseNotes.debugFake(version: "1.0.0-nightly.200", changes: 2)], spanLoaded: true)
+        #expect(unread.area == nil, "nothing the page would lead with: Maintenance and fixes, as the page says")
         #expect(UpdatedCardText.cardVersion("1.0.0-nightly.3845050428001") == "nightly 3845050")
         #expect(UpdatedCardText.cardVersion("1.2.3") == "1.2.3")
     }
