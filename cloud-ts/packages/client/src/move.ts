@@ -17,6 +17,7 @@ import type {
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { CloudClient, LiveSocket } from "./index.ts";
 import { CloudError } from "./index.ts";
 import type { BlobIO } from "./move-git.ts";
@@ -70,6 +71,8 @@ export type MoveToCloudOpts = {
   prompt?: string;
   home?: string;
   hostId?: string;
+  /** The person's model login for the chat's agent, sent with the move as a start sends it. */
+  credentials?: ModelCredentials;
 };
 
 export type MoveToCloudResult = {
@@ -179,7 +182,12 @@ export async function moveToCloud(client: CloudClient, target: LocalSession | st
       prompt: o.prompt,
       localCwd: s.cwd,
       hostId: s.hostId ?? o.hostId ?? hostname(),
+      ...(o.credentials && o.activate !== false ? { credentials: o.credentials } : {}),
     };
+    // A chat that was in Cloud before goes on in its thread: the thread gets the login again first, the way a
+    // client replaces one (a control plane that restarted holds none). A backend with no model route has no such call.
+    if (o.credentials && o.activate !== false && chat.threadId)
+      await client.call("PUT", `/v1/model-route/threads/${chat.threadId}/credentials`, o.credentials).catch(() => undefined);
     const r = await client.call<ToCloudResponse>("POST", `/v1/move/chats/${chat.id}/to-cloud`, body);
     // What went up is now the state both sides share: the base of the next move either way.
     if (r.thread) await markSynced(root, snap);

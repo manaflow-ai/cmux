@@ -223,6 +223,16 @@ extension AppStore {
         default:
             break
         }
+        // CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID=<tab id>: the workspace opens on that tab instead of the
+        // first (PageMenuVariantsUITests opens each kind's page with no paging on the way).
+        if let id = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID"], ids.contains(id),
+           var layout = workspace.layout, !layout.screens.isEmpty,
+           let pane = layout.screens[0].panes.firstIndex(where: { $0.tabIDs.contains(id) }) {
+            for index in layout.screens[0].panes.indices { layout.screens[0].panes[index].isFocused = index == pane }
+            layout.screens[0].panes[pane].activeTabID = id
+            workspace.layout = layout
+            workspace.activeTabID = id
+        }
         // CMUX_MOBILE_MOCK_STRIP_TABS=N: one pane of N generated tabs instead (the quick slide's
         // captures: 3, 12, 40), `t-strip-g0` ... `t-strip-g<N-1>`, the last titled "Last tab". One
         // pane: the strip lists every pane's tabs, and its last tab is the pane's.
@@ -232,6 +242,28 @@ extension AppStore {
             workspace.activeTabID = generated[0].id
             workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
                 WorkspaceLayout.Pane(id: 1, tabIDs: generated.map(\.id), activeTabID: generated[0].id, isFocused: true),
+            ], root: .pane(1))])
+        }
+        // CMUX_MOBILE_MOCK_STRIP_TITLES=KIND:TITLE|KIND:TITLE...: one pane of exactly those tabs instead
+        // (KIND terminal, agent or browser; "_" stands for a space), the titles agents set themselves
+        // ("bakery-site", "Claude Code"), for the top bar's captures (NewTabTitleFitUITests). The current
+        // tab is the last unless CMUX_MOBILE_MOCK_STRIP_ACTIVE=N (from 0) names another.
+        let environment = ProcessInfo.processInfo.environment
+        if let spec = environment["CMUX_MOBILE_MOCK_STRIP_TITLES"], !spec.isEmpty {
+            let tabs = spec.split(separator: "|").enumerated().map { i, entry in
+                let parts = entry.split(separator: ":", maxSplits: 1).map(String.init)
+                let kind = WorkspaceTab.Kind(rawValue: parts.first ?? "") ?? .terminal
+                let title = (parts.count > 1 ? parts[1] : parts[0]).replacingOccurrences(of: "_", with: " ")
+                return WorkspaceTab(id: "t-strip-n\(i)", kind: kind, title: title, subtitle: folder,
+                                    harness: kind == .agent ? "codex" : nil,
+                                    url: kind == .browser ? URL(string: "http://localhost:5173") : nil)
+            }
+            let active = environment["CMUX_MOBILE_MOCK_STRIP_ACTIVE"].flatMap(Int.init).map { min(max(0, $0), tabs.count - 1) }
+                ?? tabs.count - 1
+            workspace.tabs = tabs
+            workspace.activeTabID = tabs[active].id
+            workspace.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: [
+                WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[active].id, isFocused: true),
             ], root: .pane(1))])
         }
         return workspace

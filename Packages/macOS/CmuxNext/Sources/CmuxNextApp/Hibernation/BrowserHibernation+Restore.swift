@@ -56,10 +56,10 @@ extension BrowserHibernation {
             if !(history.map({ tab.restore($0) }) ?? false), let url = placeholder.state.url { tab.load(url) }
             finishRestore(key, token: token, page: tab)
         case .cef:
-            configuration.initialURL = placeholder.state.url
-            configuration.restoreState = history
-            let make = cache.makeCEFTab
-            let tab = cache.tabModel(key)
+            configuration.initialURL = placeholder.state.url; configuration.restoreState = history
+            let make = cache.makeCEFTab, tab = cache.tabModel(key)
+            // Chromium runs and the page's store needs nothing asynchronous: the page is made in the turn that shows the tab, so its browser and its reload start right after that turn's frame, not main-actor hops and a frame later (request at 47-50 ms where Chrome's left at 5.5-8, tab-content bench 2026-12-07).
+            if cache.chromiumNow.runs(), let now = cache.browserRouting.configurationNow(for: tab, base: configuration, routes: cache.configureBrowser != nil, proxied: cache.pageRequests.proxiedTabs, restoring: { cache.pageRequests.closedHistories.restoring($1, url: $1.initialURL, local: cache.browserTabs.daemon(for: $0).isLocal, tab: key) }), let page = cache.chromiumNow.make(now) { return finishRestore(key, token: token, page: page) }
             Task { @MainActor [weak self, weak cache] in
                 do {
                     // The remote-localhost store and guard, as for any Chromium page.

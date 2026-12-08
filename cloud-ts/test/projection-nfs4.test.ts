@@ -13,10 +13,11 @@ import { join } from "node:path";
 // and the NFSv4 server spoken to as the kernel does (RPC records over TCP, COMPOUND calls). The mount
 // itself needs Linux and root: it is proven on a real machine.
 
-test("the transport is the kernel's to say: 9p where it has it, NFSv4 where it does not, neither is said", () => {
+test("the transport is the kernel's to say: NFSv4 where it has it, 9p where it has only that, neither is said", () => {
   const standardImage = "nodev\tsysfs\nnodev\ttmpfs\n\text4\n\tsquashfs\nnodev\tnfs\nnodev\tnfs4\nnodev\toverlay\n\txfs\n";
   expect(projectionTransport(standardImage, {})).toBe("nfs4");
-  expect(projectionTransport(`${standardImage}nodev\t9p\n`, {})).toBe("9p");
+  expect(projectionTransport(`${standardImage}nodev\t9p\n`, {})).toBe("nfs4");
+  expect(projectionTransport("nodev\tsysfs\nnodev\t9p\n", {})).toBe("9p");
   expect(projectionTransport("nodev\tsysfs\n\text4\nnodev\toverlay\n", {})).toBe(null);
   // A name with 9p in it is not 9p.
   expect(projectionTransport("nodev\tv9pfs\n", {})).toBe(null);

@@ -6,6 +6,7 @@ fn trade_input(delta: f64) -> TradeInput {
         is_columns: true,
         strip_width: 1000.0,
         gap: 8.0,
+        outer_gap: 8.0,
         scale: 2.0,
         delta,
         left_min_x: 8.0,
@@ -110,6 +111,77 @@ fn a_trade_widths_are_what_the_daemon_keeps() {
     for width in [answer.first.0, answer.first.1, answer.second.0, answer.second.1] {
         assert_eq!(f64::from(width as f32), width);
     }
+}
+
+/// The app's placement of a strip's columns wider than their minimums (`ColumnStripGeometry.frames`): each column's
+/// leading and trailing edge. `outer` is the gap at the strip's two ends, `gap` the one between two columns.
+fn placed(shares: &[f64], strip: f64, gap: f64, outer: f64, scale: f64) -> Vec<(f64, f64)> {
+    let (mut x, mut ideal_x, trailing_edge) = (outer, outer, strip - outer);
+    let mut frames = Vec::new();
+    for share in shares {
+        let ideal = swift_max(1.0, (strip + gap - 2.0 * outer) * share - gap);
+        let mut width = round_to_pixel(ideal, scale);
+        let ideal_end = ideal_x + ideal;
+        ideal_x = ideal_end + gap;
+        let room = trailing_edge - x;
+        let fits = room >= 1.0 && ideal_end <= trailing_edge + EDGE_TOLERANCE;
+        if fits && (width > room || (ideal_end - trailing_edge).abs() <= EDGE_TOLERANCE) {
+            width = room;
+        }
+        frames.push((x, x + width));
+        x += width + gap;
+    }
+    frames
+}
+
+/// Whether two placements are the same to a thousandth of a point, as the app compares them.
+fn same_frames(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| (a.0 - b.0).abs() < 0.001 && (a.1 - b.1).abs() < 0.001)
+}
+
+#[test]
+fn a_trade_places_as_its_step_on_a_strip_with_no_gap_at_its_ends() {
+    // The Shell style at 1200 pt: 5 pt between two half columns and none at the strip's ends
+    // (`LayoutStyle.stripOuterGap`), so each column shows 597.5 pt.
+    let (strip, gap, outer, scale) = (1200.0, 5.0, 0.0, 2.0);
+    let before = placed(&[0.5, 0.5], strip, gap, outer, scale);
+    assert_eq!(before, [(0.0, 597.5), (602.5, 1200.0)]);
+    let (left, right) = (before[0], before[1]);
+    // One press of the keyboard step (`PaneResize.step`), asked as the app asks it.
+    let answer = trade(&TradeInput {
+        is_columns: true,
+        strip_width: strip,
+        gap,
+        outer_gap: outer,
+        scale,
+        delta: 0.05,
+        left_min_x: left.0,
+        left_max_x: left.1,
+        left_width: left.1 - left.0,
+        right_min_x: right.0,
+        right_max_x: right.1,
+        right_width: right.1 - right.0,
+        left_minimum_width: 200.0,
+        right_minimum_width: 200.0,
+        left_fraction: 0.5,
+        right_fraction: 0.5,
+        strip_offset: Some(0.0),
+        uncovered_min_x: 0.0,
+        uncovered_max_x: strip,
+        strip_min_x: 0.0,
+    })
+    .expect("a press right");
+    // What the app checks next (`ShownResizeRange.movesOnlyTheDivider`): one of the two pairs, placed as the strip
+    // places it, moves the divider by the step and nothing else. With neither, the press is refused.
+    let wanted = [(left.0, left.1 + answer.move_points), (right.0 + answer.move_points, right.1)];
+    let pairs = [answer.first, answer.second];
+    let shown = pairs.map(|(l, r)| placed(&[l, r], strip, gap, outer, scale));
+    assert!(
+        shown.iter().any(|frames| same_frames(frames, &wanted)),
+        "a press of {} pt wants {wanted:?}; its two pairs place as {shown:?}",
+        answer.move_points
+    );
 }
 
 fn rows(

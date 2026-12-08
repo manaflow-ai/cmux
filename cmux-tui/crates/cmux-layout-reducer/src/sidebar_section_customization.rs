@@ -272,9 +272,7 @@ fn plan(
                     add_group_alias(&section.id, name, &node.id);
                 }
             }
-            for (workspace_index, workspace) in
-                node.workspace_ids.iter().enumerate()
-            {
+            for (workspace_index, workspace) in node.workspace_ids.iter().enumerate() {
                 if section_for_workspace.contains_key(workspace) {
                     problems.push(Problem {
                         path: format!("sidebar.input[{section_index}].nodes[{node_index}].workspace_ids[{workspace_index}]"),
@@ -308,7 +306,6 @@ fn plan(
     });
     let hidden_sections = input
         .iter()
-        
         .filter(|section| {
             hidden.iter().any(|key| {
                 section.keys.iter().any(|candidate| candidate == key) || section.id == *key

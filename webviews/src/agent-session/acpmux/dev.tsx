@@ -22,6 +22,7 @@ import "./diffTokens.css";
 import "./conversation/conversation.css";
 import "./chips/chips.css";
 import "./chips/linkCard.css";
+import "./chips/linkCursor.css";
 import "./previewCard/previewCard.css";
 import "./contextCard.css";
 import "./changes/changes.css";

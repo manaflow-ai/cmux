@@ -184,6 +184,8 @@ class Nfs4 {
   /** Files open now, by who opened which (the kernel opens a file once per owner, and counts on the same state coming back). */
   private readonly opens = new Map<string, Open>();
   private readonly byOther = new Map<string, Open>();
+  /** Indexed view of large directory listings so paginated READDIR is O(1) per page instead of O(N^2). */
+  private readonly dirLists = new WeakMap<Map<string, P9Node>, [string, P9Node][]>();
   private nextOpen = 1;
   private readonly owner: Uint8Array;
   private readonly group: Uint8Array;
@@ -216,7 +218,7 @@ class Nfs4 {
     if (!b.subarray(0, 4).equals(this.boot)) throw new NfsError(NFS.STALE);
     const ino = b.readUInt32BE(4) * 0x1_0000_0000 + b.readUInt32BE(8);
     const n = ino === this.tree.root.ino ? this.tree.root : this.nodes.get(ino)?.deref();
-    if (!n) throw new NfsError(NFS.STALE);
+    if (!n || n.gone) throw new NfsError(NFS.STALE);
     return n;
   }
 
@@ -226,6 +228,15 @@ class Nfs4 {
     const n = (await this.tree.children(dir)).get(name) ?? this.tree.fold?.(dir, name);
     if (n) this.tree.known?.(n);
     return n;
+  }
+
+  /**
+   * What the kernel compares to know whether its copy of a file's bytes, or of a directory's names, is old: the
+   * modified time, and the count of changes the tree learned of (an edit that keeps the time, a name in a directory
+   * whose own time this machine has not read again).
+   */
+  private change(w: Writer, n: P9Node) {
+    w.u32(n.mtime).u32((n.mtimeNs + (n.rev ?? 0) * 1_000_003) >>> 0);
   }
 
   /** The attributes asked for that this server has, in the order of their numbers: a bitmap, then their values as one opaque. */
@@ -241,7 +252,7 @@ class Nfs4 {
       if (has(A.type)) w.u32(n.t === "d" ? 2 : n.t === "l" ? 5 : 1);
       if (has(A.fhExpire)) w.u32(0);
       // Changes when the file does on the person's computer (as far as this machine was told).
-      if (has(A.change)) w.u32(n.mtime).u32(n.mtimeNs);
+      if (has(A.change)) this.change(w, n);
       if (has(A.size)) w.u64(n.t === "d" ? 4096 : n.t === "l" ? Buffer.byteLength(n.link ?? "") : n.size);
       if (has(A.linkSupport)) w.u32(0);
       if (has(A.symlinkSupport)) w.u32(1);
@@ -275,7 +286,9 @@ class Nfs4 {
       const size = n.t === "d" ? 4096 : n.size;
       if (has(A.mode)) w.u32(n.mode & 0o7777);
       if (has(A.noTrunc)) w.u32(1);
-      if (has(A.numlinks)) w.u32(n.t === "d" ? 2 : 1);
+      // Report 1 for directories (POSIX/Linux convention for filesystems without exact subdir counts, like overlayfs/btrfs)
+      // so GNU `find` uses `d_type` cleanly without hard-link-count warnings or falling back to extra stats.
+      if (has(A.numlinks)) w.u32(1);
       if (has(A.owner)) w.opaque(this.owner);
       if (has(A.group)) w.opaque(this.group);
       if (has(A.rawdev)) w.u32(0).u32(0);
@@ -302,6 +315,8 @@ class Nfs4 {
     const countAt = w.o;
     w.u32(0);
     if (minor !== 0) return w.put(statusAt, NFS.MINOR_VERS_MISMATCH);
+    // Asked of the person's computer at most every second or so, and only while the kernel is asking.
+    await this.tree.fresh?.();
     const at: { cur?: P9Node; saved?: P9Node } = {};
     for (let i = 0; i < n; i++) {
       let op = 0;
@@ -339,9 +354,13 @@ class Nfs4 {
       case OP.putrootfh:
         at.cur = this.tree.root;
         return;
-      case OP.putfh:
-        at.cur = this.nodeOf(r.opaque());
+      case OP.putfh: {
+        const n = this.nodeOf(r.opaque());
+        // What changed on the person's computer around it is read first: the answer is about the file as it is now.
+        if (this.tree.current && !(await this.tree.current(n))) throw new NfsError(NFS.STALE);
+        at.cur = n;
         return;
+      }
       case OP.getfh:
         w.opaque(this.handle(this.cur(at)));
         return;
@@ -516,7 +535,9 @@ class Nfs4 {
     }
     w.fixed(this.stateid(o, ++o.seqid));
     // Nothing changed in the directory: the same change before and after, read as one.
-    w.u32(1).u32(dir.mtime).u32(dir.mtimeNs).u32(dir.mtime).u32(dir.mtimeNs);
+    w.u32(1);
+    this.change(w, dir);
+    this.change(w, dir);
     w.u32(4); // locks are POSIX; no confirm asked
     w.u32(0); // no attributes set
     w.u32(0); // nothing delegated
@@ -533,26 +554,48 @@ class Nfs4 {
     if (cookie === 0) this.tree.opened?.(dir);
     const kids = await this.tree.children(dir);
     const start = w.o;
-    w.fixed(new Uint8Array(8));
+    w.u32(0).u32(0);
     // Cookies 0, 1 and 2 are the protocol's own: the entry at index i answers i + 3, and a read goes on after the one it names.
     const from = cookie === 0 ? 0 : cookie - 2;
-    let i = 0;
     let wrote = 0;
     let eof = true;
-    for (const [name, n] of kids) {
-      const index = i++;
-      if (index < from) continue;
-      const mark = w.o;
-      w.u32(1).u64(index + 3).str(name);
-      this.fattr(w, req, n);
-      // Room is kept for the end of the list and for what goes around this answer.
-      if (w.o - start + 8 + 128 > max) {
-        w.o = mark;
-        if (!wrote) throw new NfsError(NFS.TOOSMALL);
-        eof = false;
-        break;
+    if (kids.size > 64) {
+      let list = this.dirLists.get(kids);
+      if (!list) {
+        list = [...kids];
+        this.dirLists.set(kids, list);
       }
-      wrote++;
+      for (let index = from; index < list.length; index++) {
+        const [name, n] = list[index]!;
+        const mark = w.o;
+        w.u32(1).u64(index + 3).str(name);
+        this.fattr(w, req, n);
+        // Room is kept for the end of the list and for what goes around this answer.
+        if (w.o - start + 8 + 128 > max) {
+          w.o = mark;
+          if (!wrote) throw new NfsError(NFS.TOOSMALL);
+          eof = false;
+          break;
+        }
+        wrote++;
+      }
+    } else {
+      let i = 0;
+      for (const [name, n] of kids) {
+        const index = i++;
+        if (index < from) continue;
+        const mark = w.o;
+        w.u32(1).u64(index + 3).str(name);
+        this.fattr(w, req, n);
+        // Room is kept for the end of the list and for what goes around this answer.
+        if (w.o - start + 8 + 128 > max) {
+          w.o = mark;
+          if (!wrote) throw new NfsError(NFS.TOOSMALL);
+          eof = false;
+          break;
+        }
+        wrote++;
+      }
     }
     w.u32(0).u32(eof ? 1 : 0);
   }

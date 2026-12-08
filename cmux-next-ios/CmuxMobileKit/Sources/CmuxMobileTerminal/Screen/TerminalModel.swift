@@ -47,15 +47,20 @@ public final class TerminalModel {
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
-    /// Says when a dropped connection may show its line (after 10 s).
+    /// Says when a dropped connection with nothing to tap may show its line: the shared quiet bound
+    /// (``QuietStatusGate/threshold``, 10 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
-    /// The one quiet status line by the composer: nil while attached and for
-    /// the first ``QuietStatusGate/threshold`` of an outage (the page keeps
-    /// showing its last frame meanwhile), then what is going on. Retry sits
-    /// beside it (``reconnect``).
+    /// Says when a dropped connection with Retry (``reconnect``) may show its line: the link's grace
+    /// (``LinkNoticeGrace/delay``, 3.5 s), as the Workspaces toast does (Aziz, 2026-12-04: the top
+    /// toast "only after a grace period of about 3–4 s").
+    @ObservationIgnored public let linkGrace: QuietStatusGate
+    /// The one quiet status line, in the page's top toast (``pageNotice``): nil while attached and
+    /// until the outage has lasted its gate (``linkGrace`` with Retry, which its host always gives
+    /// it; else ``quietStatus``: a state the person can do nothing about waits the shared bound).
+    /// The page keeps showing its last frame meanwhile. Retry sits beside it (``reconnect``).
     public var connectionLine: String? {
         if shellEnded { return Self.processExitedLine }
-        return quietStatus.isShown ? connectionState.quietLine : nil
+        return (reconnect == nil ? quietStatus : linkGrace).isShown ? connectionState.quietLine : nil
     }
     /// The Mac's live list says this terminal's shell ended: the line says so at once, in the
     /// Mac's words (its status line, `terminal.link.exited`), and nothing covers the screen.
@@ -118,7 +123,7 @@ public final class TerminalModel {
     /// The terminal surface is first responder (keys go straight to the PTY).
     var surfaceFocused = false
     /// The terminal or its composer has focus.
-    var inputFocused: Bool { surfaceFocused || composerFocused }
+    var inputFocused: Bool { surfaceFocused || composerFocused || findFocused }
     /// The composer is shown (classic cmux iOS: open by default, closed with
     /// the compose key for this page's life).
     public internal(set) var composerPresented = true
@@ -126,10 +131,10 @@ public final class TerminalModel {
     public internal(set) var chromeHidden = false
     /// Attachments are being sent; the composer waits.
     public internal(set) var isUploading = false
-    /// Why the last send with attachments failed (shown over the composer).
+    /// Why the last send with attachments failed (said in the page's top toast, ``pageNotice``).
     public internal(set) var attachmentError: String?
     /// The composer's text was not sent (the Mac is unreachable), or keys
-    /// typed meanwhile were dropped: shown over the composer until the
+    /// typed meanwhile were dropped: said in the page's top toast (``pageNotice``) until the
     /// person sends again or edits (termfix-r13 D5, T-INPUT-17).
     public internal(set) var composerNotice: String?
     @ObservationIgnored private var uploadTask: Task<Void, Never>?
@@ -209,14 +214,17 @@ public final class TerminalModel {
     weak var controller: TerminalViewController?
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
-                quietStatus: QuietStatusGate = QuietStatusGate()) {
+                quietStatus: QuietStatusGate = QuietStatusGate(),
+                linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.quietStatus = quietStatus
+        self.linkGrace = linkGrace
         self.session = session
         self.artifactSource = artifactSource
         self.title = title
         self.programName = session.programName
         self.connectionState = session.connectionState
         quietStatus.update(down: !session.connectionState.isAttached)
+        linkGrace.update(down: !session.connectionState.isAttached)
         joystickEngine.send = { [weak self] direction in self?.joystick(direction) }
         collector = TerminalArtifactCollector { [weak self] list in self?.artifacts = list }
         sizeClaimer = TerminalSizeClaimer(clock: ContinuousClock()) { [weak self] claims in
@@ -234,8 +242,11 @@ public final class TerminalModel {
     /// The page is on screen, settled and taking input (true), or not: off
     /// screen, behind another tab, zoomed out to the grid, mid-swipe.
     public func setPageShown(_ shown: Bool) {
+        pageShown = shown
         sizeClaimer.set(pageShown: shown)
     }
+    /// The page is on screen, settled and taking input (``setPageShown(_:)``).
+    @ObservationIgnored public private(set) var pageShown = false
 
     /// The app is in the foreground (false: background, locked).
     public func setAppActive(_ active: Bool) {
@@ -352,6 +363,7 @@ public final class TerminalModel {
         if connection != connectionState {
             connectionState = connection
             quietStatus.update(down: !connection.isAttached)
+            linkGrace.update(down: !connection.isAttached)
         }
         // Attached again: a held composer send went out (or was dropped, which says so
         // first); a later drop must never put already-sent text back.
@@ -446,6 +458,9 @@ public final class TerminalModel {
     public func toggleKeyboard() {
         if keyboardVisible {
             controller?.hideKeyboard()
+        } else if findActive {
+            // Find is on: the keyboard comes back to its field.
+            findFocusRequest += 1
         } else if isTUI || directTyping {
             controller?.focusTerminal()
         } else {
@@ -530,9 +545,31 @@ public final class TerminalModel {
         }
     }
 
-    /// Find… (the page menu, Cmd-F): the find bar over the terminal's rows.
+    /// Find… (the page menu, Cmd-F): the find bar, in the composer's place until it is closed.
     public func showFind() {
         controller?.presentFind()
+    }
+
+    /// Hide Find Bar (the bar's close button, Escape).
+    public func hideFind() {
+        controller?.dismissFind()
+    }
+
+    /// Find is on: `TerminalFindRow` stands in the composer's place.
+    public internal(set) var findActive = false
+    /// The bar's query; kept after Find ends, for the next one.
+    var findQuery = ""
+    /// The matches, and the selected one's place among them (nil: none).
+    var findCount = 0
+    var findSelected: Int?
+    /// The bar's field holds the keyboard.
+    var findFocused = false
+    /// Bumped to give the bar's field the keyboard.
+    var findFocusRequest = 0
+
+    /// The bar's arrows and Return.
+    func findStep(forward: Bool) {
+        controller?.findStep(forward: forward)
     }
 
     /// Copy Mode is on (Select Text…, Shift-Cmd-M).

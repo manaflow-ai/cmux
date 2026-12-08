@@ -121,6 +121,8 @@ const env: Record<string, string | undefined> = {
   CLOUD_TS_ANTHROPIC_UPSTREAM: UP,
   CLOUD_TS_OPENAI_UPSTREAM: `${UP}/openai/v1`,
   CLOUD_TS_CHATGPT_UPSTREAM: `${UP}/chatgpt`,
+  // A call whose own login is not held answers at once here; the wait for it is relink.test.ts's.
+  CLOUD_TS_MODEL_LOGIN_WAIT_MS: "0",
 };
 let app: Awaited<ReturnType<typeof start>>;
 let machine: MachineInfo;

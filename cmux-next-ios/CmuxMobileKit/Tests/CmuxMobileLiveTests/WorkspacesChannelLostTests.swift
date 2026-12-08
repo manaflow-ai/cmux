@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -19,14 +20,18 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     private let lock = NSLock()
     private var wrote = 0
     private var closedHere = false
+    /// cmux on the Mac is still starting (``ClosingDaemonDialer/startsDaemon``): what the phone writes waits
+    /// here, and the Mac's host says so (`mac-starting`), until ``finishStarting()``.
+    private var held: [Data]?
 
     /// Bytes the phone wrote on it (a bound channel's setup is its first).
     var bytesSent: Int { lock.withLock { wrote } }
     /// The phone closed it.
     var closedByPhone: Bool { lock.withLock { closedHere } }
 
-    init(_ inner: any LinkChannel, sent: @escaping @Sendable (Data) -> Void) {
+    init(_ inner: any LinkChannel, starting: Bool = false, sent: @escaping @Sendable (Data) -> Void) {
         id = inner.id
+        held = starting ? [] : nil
         self.inner = inner
         self.sent = sent
         let (inbox, continuation) = AsyncStream<Data>.makeStream()
@@ -39,9 +44,26 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     }
 
     func send(_ data: Data) async throws {
-        lock.withLock { wrote += data.count }
+        let holds = lock.withLock { () -> Bool in
+            wrote += data.count
+            held?.append(data)
+            return held != nil
+        }
         sent(data)
+        if holds {
+            continuation.yield(Data(#"{"event":"mac-starting","state":"restoring","waited_ms":5000}"#.utf8) + Data([0x0A]))
+            return
+        }
         try await inner.send(data)
+    }
+
+    /// The Mac's daemon is up: what the phone wrote meanwhile reaches it.
+    func finishStarting() async throws {
+        let pending = lock.withLock { () -> [Data] in
+            defer { held = nil }
+            return held ?? []
+        }
+        for data in pending { try await inner.send(data) }
     }
 
     func receive() async throws -> Data? { await iterator.next() }
@@ -70,6 +92,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var holdsDaemon = false
         var closesNewDaemonChannels = false
         var mutesDaemon = false
+        var startsDaemon = false
         var silent = false
         var holdsDials = false
         var heldOpens: [CheckedContinuation<Void, Never>] = []
@@ -101,6 +124,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     var mutesDaemon: Bool {
         get { locked { $0.mutesDaemon } }
         set { locked { $0.mutesDaemon = newValue } }
+    }
+    /// cmux on the Mac is still starting: each new `daemon` channel opens, its host says `mac-starting`, and
+    /// what is asked on it waits for ``MacClosableChannel/finishStarting()`` (the cold Mac app, T16).
+    var startsDaemon: Bool {
+        get { locked { $0.startsDaemon } }
+        set { locked { $0.startsDaemon = newValue } }
     }
     /// The links stop answering probes.
     var silent: Bool {
@@ -189,7 +218,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         if holds { await withCheckedContinuation { continuation in locked { $0.heldOpens.append(continuation) } } }
         if refuses { throw LinkError(code: "refused", message: "the Mac refused the daemon channel") }
         let channel = try await link.inner.openChannel(service: "daemon", args: [:])
-        let closable = MacClosableChannel(channel) { [weak self] data in self?.saw(data, on: key) }
+        let closable = MacClosableChannel(channel, starting: startsDaemon) { [weak self] data in self?.saw(data, on: key) }
         let closes = locked { state -> Bool in
             state.channels.append((key, closable))
             return state.closesNewDaemonChannels
@@ -892,8 +921,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     /// The first steps of the redial race in review L1 of #71359 (round 2), through the link. The link
     /// misses a probe and is kept as standby beside a redial the test holds, so the list goes
-    /// last-known. Then the standby's line publishes a whole tree (a topology change on the Mac), and
-    /// the list reads live again on that line.
+    /// last-known once the redial's grace is over (#75192: a list stays live for it, as the header
+    /// line and the banner do). Then the standby's line publishes a whole tree (a topology change on
+    /// the Mac), and the list reads live again on that line.
     func keepAsStandbyWithItsListLive(_ rig: Rig) async throws {
         // On the 11-22 tree the bind's follow-up refresh (the Mac's order and pins, then the list again)
         // runs in its own task after the list first reads live. A tree it publishes after the missed
@@ -904,6 +934,13 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
         rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        // Live through the redial's grace (`LiveCoordinator.reconnectQuietLeft`), last-known past it.
+        let graceEnd = rig.clock.now.advanced(by: LinkNoticeGrace.delay)
+        try await eventually("the redial's grace to wait until \(LinkNoticeGrace.delay) after the missed probe") {
+            rig.clock.isSleeping(until: graceEnd)
+        }
+        #expect(rig.phase == .live, "the list went last-known within the redial's grace")
+        rig.clock.advance(by: LinkNoticeGrace.delay)
         try await eventually("the list to go last-known while the link proves itself") { rig.phase != .live }
         await rig.session.workspaces.refresh()
         try await eventually("the standby's line to draw the list live again") { rig.phase == .live }

@@ -1,6 +1,7 @@
 import type { AgentKind, PromptPart } from "@cloud-ts/protocol";
 import type { ThreadConfig } from "../control.ts";
 import { visibleTo } from "../control.ts";
+import { Refused, refusalFields } from "../refusal.ts";
 import type { Feature, RequestCtx, RouteRequest } from "./types.ts";
 
 // HTTP for harnesses and pickers. The live socket has the same calls as ops (`config`,
@@ -34,7 +35,8 @@ export const harnesses: Feature = {
           const r = await f(t.id, (await req.json().catch(() => ({}))) as B);
           return json({ ok: true, ...(r && typeof r === "object" ? r : {}) });
         } catch (e) {
-          return json({ error: (e as Error).message }, 400);
+          // A refusal (the chat's machine is gone) keeps its code and status.
+          return e instanceof Refused ? json({ error: e.message, ...refusalFields(e) }, e.status) : json({ error: (e as Error).message }, 400);
         }
       };
     return {

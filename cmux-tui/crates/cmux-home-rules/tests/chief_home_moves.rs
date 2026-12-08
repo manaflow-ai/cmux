@@ -85,6 +85,51 @@ fn app_links_live_in_the_home_state() {
     );
 }
 
+/// NIGHTLY's relaunch (2026-12-03 22:25) left the Chief home with no links:
+/// an app takes links no running app holds (missing, dangling, or a socket
+/// nobody answers on) at launch, and leaves links another live app holds.
+#[cfg(unix)]
+#[test]
+fn app_links_are_unclaimed_until_a_live_app_answers_through_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("default");
+    std::fs::create_dir_all(root.join("state")).unwrap();
+    let unclaimed = || {
+        op("app_links_unclaimed", json!({ "root": root.to_str().unwrap() }))["unclaimed"].clone()
+    };
+    assert_eq!(unclaimed(), true, "no link");
+    let link = root.join("state/app.sock");
+    let socket = dir.path().join("app.sock");
+    std::os::unix::fs::symlink(&socket, &link).unwrap();
+    assert_eq!(unclaimed(), true, "a dangling link");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    assert_eq!(unclaimed(), false, "a live app answers through the link");
+    // A dangling daemon link: its daemon is gone. A missing one is no sign
+    // (an app without a daemon yet publishes none).
+    let daemon_link = root.join("state/app-daemon.sock");
+    std::os::unix::fs::symlink(dir.path().join("gone-daemon.sock"), &daemon_link).unwrap();
+    assert_eq!(unclaimed(), true, "a dangling daemon link");
+    std::fs::remove_file(&daemon_link).unwrap();
+    assert_eq!(unclaimed(), false, "no daemon link");
+    // A connect error other than a refusal (here a permission) is a live
+    // app's socket all the same: never taken.
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = std::os::unix::net::UnixStream::connect(&socket).is_err();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if denied {
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(unclaimed(), false, "a socket this user may not open");
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    drop(listener);
+    assert_eq!(unclaimed(), true, "nothing listens any more");
+    // A link to a file that is no socket.
+    std::fs::remove_file(&socket).unwrap();
+    std::fs::write(&socket, b"").unwrap();
+    assert_eq!(unclaimed(), true, "no socket behind the link");
+}
+
 #[test]
 fn a_dev_build_admits_only_its_own_home() {
     let root = "/Users/me/.cmux/chief";

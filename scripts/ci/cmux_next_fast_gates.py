@@ -38,7 +38,8 @@ The gates, each the same invocation as its push-time job:
                   pull request's last fast-gates base, so a check that landed since runs before the merge.
   protocol skew   scripts/ci/protocol_skew_check.py --base BASE --head MERGE: the merge's chat page, relay and
                   decoders against the base's and the shipped nightly's, both directions; fails on a refusal
-                  that would stop a chat from opening (cmux#46563) and on a new decoder that refuses unknown fields
+                  that would stop a chat from opening (cmux#46563), on a new decoder that refuses unknown fields
+                  and on a new `==`/`!=` gate on a protocol version (cmuxterm-hq RFD 0246 rule 2)
   db expand/contract scripts/ci/db_expand_contract.py --base BASE --head MERGE: a new web/db or workers/cmux-vm
                   migration declares `-- phase: expand|contract`; expand holds only additions, contract ships without
                   the code change, and openapi.json drops only what the base already marked deprecated

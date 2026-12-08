@@ -415,8 +415,12 @@ impl Mux {
         let restore = super::closed_pane_split::neighbors_first(restore);
         let all_members = record["members"].as_array().map(Vec::as_slice).unwrap_or_default();
         let (fallback_pane, gesture) = self.with_state(|state| {
-            let fallback = request.fallback_pane.as_deref().and_then(|p| pane_by_public_id(state, p));
-            (fallback, super::closed_pane_chain::ReopenGestureState::capture(state, all_members, &restore))
+            let fallback =
+                request.fallback_pane.as_deref().and_then(|p| pane_by_public_id(state, p));
+            (
+                fallback,
+                super::closed_pane_chain::ReopenGestureState::capture(state, all_members, &restore),
+            )
         });
         let mut reopened = Reopened { fallback_pane, gesture, ..Reopened::default() };
         for member in &restore {
@@ -818,11 +822,16 @@ impl Mux {
         let (home, neighbor, plan) = self.with_state(|state| {
             let home = super::closed_pane_split::home_pane(state, record, &reopened.panes);
             let neighbor = super::closed_pane_split::split_neighbor(state, record, &reopened.panes);
-            let plan = home.is_none().then_some(neighbor).flatten().and_then(|n| reopened.gesture.plan_for_member(state, n, record, &reopened.panes));
+            let plan =
+                home.is_none().then_some(neighbor).flatten().and_then(|n| {
+                    reopened.gesture.plan_for_member(state, n, record, &reopened.panes)
+                });
             (home, neighbor, plan)
         });
         let direct = match (home, neighbor) {
-            (None, Some(neighbor)) => self.reopen_tab_split_again(actor, neighbor, record, tab, plan),
+            (None, Some(neighbor)) => {
+                self.reopen_tab_split_again(actor, neighbor, record, tab, plan)
+            }
             _ => None,
         };
         let (surface, home) = match direct {
@@ -920,9 +929,14 @@ impl Mux {
         };
         let home = match split_from {
             Some(neighbor) => {
-                let plan = self.with_state(|state| reopened.gesture.plan_for_member(state, neighbor, record, &reopened.panes));
-                let pane = self.split_closed_pane_again(actor, surface, neighbor, &record["split"], plan);
-                let split = pane.and_then(|pane| self.with_state(|state| super::closed_pane_split::SplitPane::of(state, pane)));
+                let plan = self.with_state(|state| {
+                    reopened.gesture.plan_for_member(state, neighbor, record, &reopened.panes)
+                });
+                let pane =
+                    self.split_closed_pane_again(actor, surface, neighbor, &record["split"], plan);
+                let split = pane.and_then(|pane| {
+                    self.with_state(|state| super::closed_pane_split::SplitPane::of(state, pane))
+                });
                 if let (Some(closed), Some(split)) = (closed_pane, split) {
                     reopened.panes.insert(closed.to_string(), split);
                 }

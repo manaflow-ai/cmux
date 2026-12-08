@@ -177,6 +177,17 @@ ran the full tier on every lane VM land: about 25.7k pr-router and 11.6k rust-wo
 CI_FULL_CI_LAND_PULSE=0 gives the pulse the full tier again. Leo, 2026-11-21: "de facto, im asking for 99% fewer
 minutes of ci time, period."; "whatever we need to cut, we cut."
 
+Eager land tier rule (Leo, 2026-12-04, on `cmux/land-tier` pending "Cheap tier: the full tier runs when ready-to-land
+or full-ci is added": "but why not just... have that go asap?"): a ready pull request nobody has queued yet gets its
+land tier as soon as every other check at its head is green, not when land adds `ready-to-land`. cmuxterm-hq's
+next-autoland pass finds such heads and pulses `full-ci` on them (added, then taken off a second later) as cmux-bot.
+That `labeled` event into feat-cmux-next, from a sender in CI_LAND_TIER_EAGER_PULSERS (default `cmux-bot[bot]`), on a
+ready head whose payload carries neither `full-ci` nor `ready-to-land`, routes exactly as `ready-to-land` added would:
+the affected landing tier, and `cmux/land-tier` posts success. It carries no merge intent (no label stays on). A
+`full-ci` pulse from anyone else (land-judge's lane VM fallback, lane-gh-broker) or one kept on is the full tier, as
+before. CMUX_CI_LAND_TIER_EAGER=0 turns it off. Detector: tests/test_head_tier.py
+test_eager_pulse_routes_as_the_landing_tier.
+
 Switches: the repository variable CI_FULL_CI_ONE_SHOT=0 makes `full-ci` sticky again (every head of a labelled PR
 full); the repository variable CI_LAND_TIER=0 turns the land rule off (every ready head is full again); the
 repository variable CI_DRAFT_CHEAP_TIER=0 (passed in as $CI_DRAFT_CHEAP_TIER) gives every draft head
@@ -213,6 +224,9 @@ ASK_ACTIONS = frozenset({"opened", "reopened", "ready_for_review"})
 LAND_STATUS = "cmux/land-tier"  # the commit status the land rule's heads carry (pr-router.yml posts it)
 ONE_SHOT_VAR = "CI_FULL_CI_ONE_SHOT"  # 0: full-ci is sticky again (the one-shot full-ci rule above)
 LAND_PULSE_VAR = "CI_FULL_CI_LAND_PULSE"  # 0: land's full-ci pulse gets the full tier again (the land pulse rule above)
+EAGER_VAR = "CMUX_CI_LAND_TIER_EAGER"  # 0: the eager land tier rule above is off
+EAGER_PULSERS_VAR = "CI_LAND_TIER_EAGER_PULSERS"  # comma-separated senders whose full-ci pulse is the eager land tier
+EAGER_PULSERS = "cmux-bot[bot]"  # next-autoland's App (cmuxterm-hq fleet-reconciler-next-autoland.yml)
 # The start of the land carry rule's reason: pr_router.land_status posts success for a head whose reason starts so.
 CARRY_REASON = "land tier carried"
 # The full-ci base merge carry rule's reasons: FULL_CARRY_REASON for a workflow that runs nothing (pr_router.land_status
@@ -452,6 +466,25 @@ def land_pulse(event: dict, switch: str | None = None) -> bool:
     return LAND_LABEL in payload and FULL_CI not in payload
 
 
+def eager_pulse(event: dict, switch: str | None = None, pulsers: str | None = None) -> bool:
+    """Eager land tier rule: whether EVENT is next-autoland's `full-ci` pulse on a ready head nobody has queued, which
+    routes as `ready-to-land` added (the module docstring): a `labeled` event adding `full-ci` to a ready pull request
+    into feat-cmux-next from this repository (land_rule_applies), whose payload carries neither `full-ci` (taken off at
+    once) nor `ready-to-land` (that is the land pulse rule's), sent by one of PULSERS (default
+    $CI_LAND_TIER_EAGER_PULSERS, else EAGER_PULSERS), with SWITCH (default $CMUX_CI_LAND_TIER_EAGER) on."""
+    on = os.environ.get(EAGER_VAR, "1") if switch is None else switch
+    if (on or "1").strip() == "0" or event.get("action") != "labeled":
+        return False
+    if str((event.get("label") or {}).get("name") or "") != FULL_CI or not land_rule_applies(event):
+        return False
+    who = os.environ.get(EAGER_PULSERS_VAR, "") if pulsers is None else pulsers
+    allowed = {name.strip().lower() for name in (who or EAGER_PULSERS).split(",") if name.strip()}
+    sender = str((event.get("sender") or {}).get("login") or "").lower()
+    pr = event.get("pull_request") or {}
+    payload = {str(label.get("name") or "") for label in pr.get("labels") or []}
+    return sender in allowed and FULL_CI not in payload and LAND_LABEL not in payload
+
+
 def labels_of(event: dict) -> set[str]:
     """The PR's labels for EVENT: the payload's list, plus the label a `labeled` event added. GitHub fills the payload's
     list when it sends the event, not when the label went on, so a label taken off right after (land-judge's full-ci
@@ -460,8 +493,8 @@ def labels_of(event: dict) -> set[str]:
     pipeline, and land-judge refused matrix_missing again; every lane VM land of an iOS link PR stopped there."""
     pr = event.get("pull_request") or {}
     labels = {str(label.get("name") or "") for label in pr.get("labels") or []}
-    if land_pulse(event):
-        return labels  # land's own handoff: its full-ci is already off again, so it routes as ready-to-land added
+    if land_pulse(event) or eager_pulse(event):
+        return labels  # land's own handoff (or the eager land tier's): its full-ci is already off again
     if event.get("action") == "labeled":
         added = str((event.get("label") or {}).get("name") or "")
         if added:
@@ -534,7 +567,7 @@ def same_head_rule_applies(event: dict, switch: str = "1") -> bool:
     PR, switch on."""
     added = str((event.get("label") or {}).get("name") or "")
     return ((switch or "1").strip() != "0" and event.get("action") == "labeled"
-            and (added == LAND_LABEL or land_pulse(event)) and FULL_CI not in labels_of(event)
+            and (added == LAND_LABEL or land_pulse(event) or eager_pulse(event)) and FULL_CI not in labels_of(event)
             and land_rule_applies(event))
 
 
@@ -780,7 +813,7 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
     if full_ci_applies(event, one_shot):
         return "full", "full-ci label"
     land_on = (land_switch or "0").strip() not in ("0", "") and land_rule_applies(event)
-    landing = (LAND_LABEL in labels or for_ask(event)) and pr.get("draft") is not True
+    landing = (LAND_LABEL in labels or for_ask(event) or eager_pulse(event)) and pr.get("draft") is not True
     if (idle_switch or "1").strip() != "0" and not landing and event.get("action") == "synchronize" and idle(
             facts, time.time() if now is None else now):
         return "none", (f"this head only merges the base into a pull request with no commit of its own for "

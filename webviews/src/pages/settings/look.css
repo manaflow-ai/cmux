@@ -121,8 +121,9 @@
       mask-image: none;
     }
 
-    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. */
-    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-link[data-section-link][aria-current])) {
+    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. The
+       category list hidden while a search shows (SettingsApp) cuts out nothing. */
+    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-list:not([hidden]) .section-link[data-section-link][aria-current])) {
       background: var(--cmux-sidebar-surface, transparent);
     }
 
@@ -829,10 +830,10 @@
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
 
-/* A search starting or ending moves no link's color (SettingsApp `data-searching`): the shown page's
+/* A search starting or ending moves no link's color (the sidebar's `data-searching`, SettingsApp): the shown page's
    link loses its mark as the first key draws the results and takes it back with the key that ends
    them, and a key moves nothing. */
-:root[data-settings-look="refined"] .settings[data-searching] .section-link {
+:root[data-settings-look="refined"] .settings .sidebar[data-searching] .section-link {
   transition: none;
 }
 
@@ -895,6 +896,13 @@
 :root[data-settings-look="refined"] .settings .rows .row {
   min-height: var(--look-row-min-h);
   padding: var(--ds-space-3) var(--ds-space-4);
+}
+
+/* Single-line Environments directory rows stay compact and let .rows > .row own the single inset hairline. */
+:root[data-settings-look="refined"] .settings .rows .row.project-setup-list-row {
+  min-height: var(--ds-control-primary);
+  padding: var(--ds-space-2) var(--ds-space-4);
+  border-bottom: 0;
 }
 
 :root[data-settings-look="refined"] .settings .row-main {
@@ -2884,6 +2892,12 @@
   }
 }
 
+:root[data-settings-look="refined"] .settings .accounts-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
 :root[data-settings-look="refined"] .settings .accounts-row > .row-main {
   gap: 12px;
   align-items: center;
@@ -2913,6 +2927,52 @@
 
 :root[data-settings-look="refined"] .settings .accounts-service-icon svg {
   display: block;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-service-icon-cmux,
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar {
+  position: relative;
+  border-radius: var(--ds-radius-full, 999px);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-service-icon-cmux:not(.accounts-avatar) {
+  box-shadow: inset 0 0 0 1px var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-row[data-account="cmux"] > .accounts-body.accounts-body-flush {
+  padding-left: var(--look-px-44);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-photo {
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ds-radius-full, 999px);
+  box-shadow: inset 0 0 0 1px var(--look-line);
+  pointer-events: none;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: var(--ds-radius-full, 999px);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-initials {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  line-height: 1;
+  letter-spacing: -0.01em;
+  user-select: none;
 }
 
 :root[data-settings-look="refined"] .settings .accounts-title-line {
@@ -4457,7 +4517,8 @@
   opacity: 0.78;
 }
 
-:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon {
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon,
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :has([data-popup-open])) .sidebar-search-icon {
   opacity: 1;
 }
 

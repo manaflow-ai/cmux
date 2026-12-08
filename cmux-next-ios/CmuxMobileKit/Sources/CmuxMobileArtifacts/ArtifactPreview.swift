@@ -4,6 +4,7 @@ import CmuxMobileDesign
 import CmuxSpinner
 import PDFKit
 import QuickLook
+import CmuxTelemetryUplink
 import SwiftUI
 import WebKit
 
@@ -71,7 +72,9 @@ public struct ArtifactPreview: View {
         }
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.files) }
+
+    @ViewBuilder private var screenBody: some View {
         Group {
             switch content {
             case nil:
@@ -221,8 +224,10 @@ public struct ArtifactPreview: View {
         case .text(let text):
             if artifact.kind == .html, !showSource {
                 WebPreview(mode: .html(artifact.fileExtension == "svg" ? TerminalArtifact.fittedSVG(text) : text))
+                    .ignoresSafeArea(.container, edges: .top)
             } else if artifact.kind == .markdown, !showSource {
                 WebPreview(mode: .html(MarkdownHTML.render(text)))
+                    .ignoresSafeArea(.container, edges: .top)
             } else {
                 CodeView(text: text, language: artifact.kind == .html ? "html" : artifact.kind == .markdown ? "md" : artifact.fileExtension,
                          highlightLine: artifact.line)
@@ -249,6 +254,7 @@ public struct ArtifactPreview: View {
             }
         case .web(let url):
             WebPreview(mode: .url(url))
+                .ignoresSafeArea(.container, edges: .top)
         case .pdf(let data):
             PDFPreview(data: data)
         case .directory(let children):
@@ -444,6 +450,12 @@ struct PDFPreview: UIViewRepresentable {
 }
 
 /// WKWebView for HTML artifacts (JavaScript off) and links.
+///
+/// Laid out under the navigation bar (its callers ignore the top safe area) with its content inset
+/// below the bar, and registered as its controller's content scroll view for the top edge, so the
+/// page scrolls under the bar into the system's scroll edge effect, as Safari's does. Inside the
+/// safe area the page stopped at the bar's bottom with a hard cut and no edge (Aziz, 2026-12-04:
+/// "ensure that all tabs that have a scroll have a scroll edge effect at the top toolbar").
 public struct WebPreview: UIViewRepresentable {
     public enum Mode: Equatable { case html(String), url(URL) }
     let mode: Mode
@@ -455,7 +467,7 @@ public struct WebPreview: UIViewRepresentable {
         if case .html = mode {
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         }
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = TopEdgeWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
@@ -479,6 +491,19 @@ public struct WebPreview: UIViewRepresentable {
         case .html(let html): web.loadHTMLString(html, baseURL: nil)
         case .url(let url): web.load(URLRequest(url: url))
         }
+    }
+}
+
+/// A web view that names its scroll view as its view controller's content scroll view for the
+/// top edge (`setContentScrollView(_:for:)`), so the navigation bar over it draws the scroll edge
+/// effect for the page.
+final class TopEdgeWebView: WKWebView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var responder: UIResponder? = next
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        (responder as? UIViewController)?.setContentScrollView(scrollView, for: .top)
     }
 }
 

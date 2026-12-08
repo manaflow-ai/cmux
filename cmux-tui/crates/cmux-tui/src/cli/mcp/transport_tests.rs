@@ -37,7 +37,10 @@ fn engine_unavailable_names_the_host_and_the_background_route() {
     });
     let hinted = with_route_hint(error, std::path::Path::new("/tmp/x/browser-host.sock"));
     let message = hinted["message"].as_str().unwrap();
-    assert!(message.starts_with("engine_unavailable: cef: the cmux app is not connected"), "{message}");
+    assert!(
+        message.starts_with("engine_unavailable: cef: the cmux app is not connected"),
+        "{message}"
+    );
     assert!(message.contains("/tmp/x/browser-host.sock"), "{message}");
     assert!(message.contains("cmux browser <tab_id> snapshot"), "{message}");
     assert!(message.contains("Never switch the person's window"), "{message}");

@@ -1,3 +1,4 @@
+import CmuxSurfaceLatency
 import Foundation
 #if canImport(Glibc)
 import Glibc
@@ -6,6 +7,10 @@ import Glibc
 /// Request/response and event client for the cmux-tui daemon protocol (v12,
 /// JSON lines) carried on a link's `daemon` channel.
 public actor DaemonClient {
+    /// The close code of a channel given up to attach again (hostd's
+    /// `size_release::REATTACH_CLOSE`): not a leave, so the Mac keeps the grid.
+    public static let reattachCloseCode = "reattach"
+
     private let channel: any LinkChannel
     private var nextID = 1
     private var pending: [String: CheckedContinuation<ReceivedLine, any Error>] = [:]
@@ -32,6 +37,11 @@ public actor DaemonClient {
     /// reader behind event bytes would deadlock that request.
     public nonisolated let events: DaemonEventStream
     private let eventBuffer: BoundedDaemonEventBuffer
+    /// Requests waiting for a reply, timed for the `rpc` latency surface (OBSERVABILITY.md). Every
+    /// request is registered at the one place it starts (`expected.insert`) and ended where its
+    /// reply, failure or deadline lands (`route`, `fail`), so no call site is instrumented.
+    private var rpcLedger = RPCLedger<String>()
+    private let latency: SurfaceLatencyReporter
 
     /// The `LinkError` code of a request whose deadline passed.
     public static let replyTimeout = "reply_timeout"
@@ -49,8 +59,10 @@ public actor DaemonClient {
     private var sequence: UInt64 = 0
     public var receivedPosition: UInt64 { sequence }
 
-    public init(channel: any LinkChannel, orderedEvents: Bool = false, eventCapacity: Int = Int.max) {
+    public init(channel: any LinkChannel, orderedEvents: Bool = false, eventCapacity: Int = Int.max,
+                latency: SurfaceLatencyReporter = .shared) {
         self.channel = channel
+        self.latency = latency
         let eventBuffer = BoundedDaemonEventBuffer(capacity: eventCapacity, initiallyClosed: orderedEvents)
         self.eventBuffer = eventBuffer
         self.events = DaemonEventStream(buffer: eventBuffer)
@@ -91,8 +103,10 @@ public actor DaemonClient {
         start()
         let id = nextRequestID()
         let line = try line(id: id, cmd: cmd, params: params)
-        return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
+        return try await perform(id: id, op: Self.op(cmd), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock)
     }
+
+    private static func op(_ method: String) -> String? { RPCCatalog.op(channel: .daemon, method: method) }
 
     /// `requestOrdered` for a reply that may be large (a whole workspace tree, the personal
     /// order): its deadline counts from the last bytes the channel received, not from the
@@ -109,6 +123,7 @@ public actor DaemonClient {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
+        rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
         let armedAt = ContinuousClock.now
         deadlines[id] = Task { await self.expireWithoutReceiving(id, armedAt: armedAt, stall: stall, ceiling: ceiling) }
         let write = Task { await self.send(line, ids: [id]) }
@@ -131,10 +146,15 @@ public actor DaemonClient {
     }
 
     /// Closes the channel (the Mac drops its daemon connection) and fails
-    /// every request still waiting.
-    public func close() async {
+    /// every request still waiting. `code` tells the Mac why: `eof` (the default) is a
+    /// leave, and the Mac gives back the terminal sizes this channel claimed;
+    /// ``reattachCloseCode`` is a channel given up to attach again at once, and
+    /// the Mac keeps its hold on the grid for the next attach.
+    public func close(code: String = "eof", reason: String = "") async {
+        // Closed here: requests still waiting are abandoned, not failures of the link.
+        rpcLedger = RPCLedger()
         readTask?.cancel()
-        await channel.close(code: "eof", reason: "")
+        await channel.close(code: code, reason: reason)
         await finish(LinkError(code: "closed", message: "daemon channel closed"))
     }
 
@@ -157,13 +177,14 @@ public actor DaemonClient {
         if let idempotencyKey { object["idempotency_key"] = idempotencyKey }
         var line = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         line.append(0x0A)
-        return try await perform(id: id, line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
+        return try await perform(id: id, op: Self.op(operation), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
     }
 
-    private func perform(id: String, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {
+    private func perform(id: String, op: String?, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
+        rpcLedger.begin(id, op: op, reporter: latency)
         arm(id: id, deadline: deadline, clock: clock)
         let write = Task { await self.send(line, ids: [id]) }
         defer { write.cancel() }
@@ -193,6 +214,7 @@ public actor DaemonClient {
                                 deadline: Duration = DaemonClient.defaultDeadline) async -> [Result<ReceivedLine, any Error>] {
         start()
         var ids: [String] = []
+        var ops: [String?] = []
         var bytes = Data()
         for item in batch {
             let id = nextRequestID()
@@ -200,10 +222,12 @@ public actor DaemonClient {
                 return batch.map { _ in .failure(error) }
             }
             ids.append(id)
+            ops.append(Self.op(item.cmd))
         }
         guard !Task.isCancelled else { return ids.map { _ in .failure(CancellationError()) } }
         if let ended { return ids.map { _ in .failure(ended) } }
         expected.formUnion(ids)
+        for (id, op) in zip(ids, ops) { rpcLedger.begin(id, op: op, reporter: latency) }
         for id in ids { arm(id: id, deadline: deadline) }
         let write = Task { await self.send(bytes, ids: ids) }
         defer { write.cancel() }
@@ -230,6 +254,7 @@ public actor DaemonClient {
         try Task.checkCancellation()
         if let ended { throw ended }
         expected.insert(id)
+        rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
         arm(id: id, deadline: deadline)
         do {
             let channel = self.channel
@@ -299,12 +324,18 @@ public actor DaemonClient {
     }
 
     private func discard(_ id: String) {
+        rpcLedger.drop(id)
         deadlines.removeValue(forKey: id)?.cancel()
         expected.remove(id)
         early[id] = nil
     }
 
     private func fail(id: String, error: any Error) {
+        if let outcome = LatencyOutcome.of(error) {
+            rpcLedger.end(id, outcome: outcome, reporter: latency)
+        } else {
+            rpcLedger.drop(id)
+        }
         deadlines.removeValue(forKey: id)?.cancel()
         if let waiter = pending.removeValue(forKey: id) {
             waiter.resume(throwing: error)
@@ -386,6 +417,8 @@ public actor DaemonClient {
             return
         }
         deadlines.removeValue(forKey: id)?.cancel()
+        // An error answer is a failed request; its round trip is still the Mac's.
+        rpcLedger.end(id, outcome: object["error"] != nil || (object["ok"] as? Bool) == false ? .fail : .ok, reporter: latency)
         if let continuation = pending.removeValue(forKey: id) {
             continuation.resume(returning: received)
         } else if expected.remove(id) != nil {
@@ -401,6 +434,8 @@ public actor DaemonClient {
     }
 
     private func finish(_ error: any Error) async {
+        // The channel ended under requests still waiting (a link that dropped): each is a failure.
+        rpcLedger.endAll(outcome: LatencyOutcome.of(error) ?? .fail, reporter: latency)
         ended = error
         for (_, continuation) in pending { continuation.resume(throwing: error) }
         pending.removeAll()

@@ -224,7 +224,8 @@ extension PaneBrowserTabOpener {
                               settled: split.agentDriven ? { @MainActor in cache.settleAgentDriven(pane: $0, machine: machine, surface: $1) } : nil, shownStandIn: split.keepsFocus ? nil : { @MainActor in controller.workspace?.expectFocus(on: $0, target: focusesAddressBar ? .addressBar : .content, generation: intent) }) // focus in the click's turn, as openStandIn's
         }
         BenchSpans.measure("split.layout") { controller.workspace?.applyCurrent() } // the split draws in the click's frame
-        controller.services.registry.trackOrRefuse(Task { // a key press nobody awaits still shows a refused open
+        let content = controller.workspace, previous = content?.pendingCreate
+        let work: ActionWork = Task { _ = await previous?.value
             do {
                 let made = try await send { try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice, split: $0) }
                 if let made, !split.keepsFocus { controller.workspace?.expectFocus(on: made, target: focusesAddressBar ? .addressBar : .content, generation: intent) }
@@ -234,7 +235,7 @@ extension PaneBrowserTabOpener {
                 split.finished(nil)
                 return ActionWorkFailure("new-frontend-browser-tab", error) // typed: a timeout stays a timeout
             }
-        })
+        }; content?.pendingCreate = work; controller.services.registry.trackOrRefuse(work)
     }
 }
 

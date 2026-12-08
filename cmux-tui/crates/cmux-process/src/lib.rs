@@ -45,6 +45,10 @@
 //! descriptor other than 0-2 reaches the child only through
 //! [`Command::inherit_fd`].
 //!
+//! [`Command::output_within`] and [`Command::status_within`] are the bounded calls: one
+//! bound for the whole call, the child's process group ended at it, and an error that names
+//! the program, so a hang is a bug report and never a stuck caller.
+//!
 //! [`Command::spawn_owned`] starts a child that dies with this process
 //! (even by SIGKILL) and with its handle, its descendants too; a
 //! [`ChildGroup`] gives the same to a `std` or `tokio` command, and a
@@ -62,7 +66,7 @@ mod spawn_apple;
 mod stdio;
 
 pub use child::{Child, DROP_GRACE};
-pub use command::Command;
+pub use command::{Command, OUTPUT_DRAIN};
 #[cfg(unix)]
 pub use exec::exec_replace;
 pub use group::{ChildGroup, GRACE, GroupTether, OwnedChild};

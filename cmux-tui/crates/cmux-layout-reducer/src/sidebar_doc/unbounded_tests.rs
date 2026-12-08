@@ -44,14 +44,17 @@ fn big(machines: usize, per_machine: usize, pinned: usize) -> Doc {
     for n in 0..machines {
         let session = session(n);
         for (w, key) in keys.iter().take(per_machine).enumerate() {
-            let mut item =
-                Item::workspace(WorkspaceRef::new(&session, &format!("w{w}")), &machine_section_id(&session));
+            let mut item = Item::workspace(
+                WorkspaceRef::new(&session, &format!("w{w}")),
+                &machine_section_id(&session),
+            );
             item.order = key.clone();
             items.push(item);
         }
     }
     for (w, key) in keys.iter().take(pinned).enumerate() {
-        let mut item = Item::workspace(WorkspaceRef::new(HOME, &format!("p{w}")), PINNED_SECTION_ID);
+        let mut item =
+            Item::workspace(WorkspaceRef::new(HOME, &format!("p{w}")), PINNED_SECTION_ID);
         item.order = key.clone();
         items.push(item);
     }
@@ -77,8 +80,10 @@ fn a_sidebar_past_64_sections_and_20000_items_takes_every_change() {
     let moved = workspace_item_id(&WorkspaceRef::new(HOME, "p0"));
     let add = NewItem {
         id: Some("itm_url_big".into()),
-        body: serde_json::from_value(serde_json::json!({"type": "url", "url": "https://example.com"}))
-            .expect("url body"),
+        body: serde_json::from_value(
+            serde_json::json!({"type": "url", "url": "https://example.com"}),
+        )
+        .expect("url body"),
         shows_label: true,
         span: None,
         extra: Default::default(),
@@ -122,10 +127,8 @@ fn repair_keeps_every_item_of_a_large_document() {
 fn section_lookups_follow_every_section_change() {
     let mut doc = big(300, 1, 0);
     // Removing, re-adding and reordering sections keeps every lookup answering the row it names.
-    let forget: Vec<Op> = (0..300)
-        .step_by(3)
-        .map(|n| Op::MachineForget { session_id: session(n) })
-        .collect();
+    let forget: Vec<Op> =
+        (0..300).step_by(3).map(|n| Op::MachineForget { session_id: session(n) }).collect();
     apply_in_place(&mut doc, &forget, &mut minter()).expect("forget a third");
     let place = SectionPlace { index: Some(0), ..SectionPlace::default() };
     apply_in_place(
@@ -157,8 +160,7 @@ fn the_sidebar_that_hit_the_cap_takes_a_new_machine_and_sheds_the_gone_ones() {
     assert_eq!(doc.sections().len(), 64);
     let adopt = Op::Adopt { refs: vec![WorkspaceRef::new("vm-next", "w0")], to: None };
     apply_in_place(&mut doc, &[adopt], &mut minter()).expect("the 65th section");
-    let forget: Vec<Op> =
-        (0..55).map(|n| Op::MachineForget { session_id: session(n) }).collect();
+    let forget: Vec<Op> = (0..55).map(|n| Op::MachineForget { session_id: session(n) }).collect();
     apply_in_place(&mut doc, &forget, &mut minter()).expect("forget the gone machines");
     assert_eq!(doc.sections().len(), 65 - 55);
     assert_eq!(doc.item_count(), 3 * 7 + 116 + 1);

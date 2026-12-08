@@ -260,6 +260,7 @@ export function devHostReply(host: DevHostParams, request: Request): DevHostRepl
     case "newTab.setTemplate":
     case "nowPlaying.command":
     case "newTab.touched":
+    case "newTab.viewShown":
     case "newTab.warm":
     case "shortcut.edit":
     case "tab.jump":

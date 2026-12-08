@@ -13,6 +13,7 @@ Leo, 2026-11-27 (ask-3ff6f851cf): "potentially the build/test dichotomy that xco
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -25,9 +26,33 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/ios-kit-sim-mac-test.sh"
 WORKFLOW = ROOT / ".github/workflows/cmux-next-ios-kit.yml"
 
+MEASURED = ROOT / "scripts/ci/ios_kit_measured_alone.py"
+
+
+def measured_tree() -> str:
+    """xcresulttool's test tree with every measured test (`ios_kit_measured_alone.py ids`) passed, one bundle per
+    target, so the measured pass after the main run (T43) sees each one run. Read from the script, not listed here:
+    a test gated later (T54 gated seven) is in the tree without an edit to this file."""
+    ids = subprocess.run(["python3", str(MEASURED), "ids"], capture_output=True, text=True, check=True).stdout.split()
+    bundles: dict[str, list[dict]] = {}
+    for item in ids:
+        target, ident = item.removeprefix("-only-testing:").split("/", 1)
+        bundles.setdefault(target, []).append(
+            {"nodeType": "Test Case", "result": "Passed", "name": ident.rsplit("/", 1)[-1], "nodeIdentifier": ident})
+    if not bundles:
+        raise AssertionError("ios_kit_measured_alone.py ids listed no measured test")
+    return json.dumps({"testNodes": [{"nodeType": "Unit test bundle", "name": target, "children": cases}
+                                     for target, cases in bundles.items()]})
+
+
+# xcresulttool: every result bundle holds every measured test, passed (measured_tree), so the measured pass after
+# the main run (scripts/ci/ios_kit_measured_alone.py, T43) sees each one run.
 FAKE_XCRUN = """#!/bin/bash
 if [[ "$1 $2" == "simctl list" ]]; then
   echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": [{"name": "iPhone 17", "udid": "U-1"}]}}'
+fi
+if [[ "$1 $2 $3" == "xcresulttool get test-results" ]]; then
+  cat "$FAKE_TREE"
 fi
 exit 0
 """
@@ -57,9 +82,11 @@ class ScriptTest(unittest.TestCase):
                 (derived / "Build/Products/CmuxMobileKit-Package_iphonesimulator26.0-arm64.xctestrun").write_text(
                     "", encoding="utf-8")
             log = tmp_path / "xcb.log"
+            tree = tmp_path / "tree.json"
+            tree.write_text(measured_tree(), encoding="utf-8")
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", RUNNER_TEMP=tmp,
                        CMUX_DERIVED_DATA_SLOT=str(derived), GITHUB_OUTPUT=str(tmp_path / "out"),
-                       GITHUB_STEP_SUMMARY=str(tmp_path / "summary"), XCB_LOG=str(log),
+                       GITHUB_STEP_SUMMARY=str(tmp_path / "summary"), XCB_LOG=str(log), FAKE_TREE=str(tree),
                        KIT_SIM_PART="mac", CMUX_IOS_SIM_LINUX="shadow", KIT_SIM_PREBUILT=prebuilt,
                        KIT_SIM_BOUND_S="1")  # the watchdog's sleep holds stdout open until it ends
             done = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT / "cmux-next-ios/CmuxMobileKit", env=env,
@@ -67,13 +94,14 @@ class ScriptTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             return log.read_text(encoding="utf-8").split()
 
+    # The second xcodebuild is the measured tests' own pass, on the products the first one built or reused.
     def test_pool_build_products_run_without_building(self):
-        self.assertEqual(self.run_script("success", True), ["test-without-building"])
+        self.assertEqual(self.run_script("success", True), ["test-without-building", "test-without-building"])
 
     def test_no_products_build_and_test_as_before(self):
-        self.assertEqual(self.run_script("success", False), ["test"])
-        self.assertEqual(self.run_script("skipped", True), ["test"])
-        self.assertEqual(self.run_script("", True), ["test"])
+        self.assertEqual(self.run_script("success", False), ["test", "test-without-building"])
+        self.assertEqual(self.run_script("skipped", True), ["test", "test-without-building"])
+        self.assertEqual(self.run_script("", True), ["test", "test-without-building"])
 
 
 class WorkflowTest(unittest.TestCase):

@@ -11,7 +11,9 @@ extension SidebarContainerView {
     /// card is the scaled `SidebarStyle.rowToPaneGap`. Flat styles have no pane gutter and retain
     /// their existing width and edge.
     public static var paneReach: CGFloat {
-        max(0, Metrics.mainPaneGutter + SidebarStyle.rowEdgeGap - SidebarStyle.rowToPaneGap)
+        guard Metrics.cardEdgeIsSidebarSeam else { return 0 }
+        let gutter = CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter
+        return max(0, gutter + SidebarStyle.rowEdgeGap - SidebarStyle.rowToPaneGap)
     }
 
     /// Rail content is an overlay and does not take space from the pane.
@@ -25,6 +27,7 @@ extension SidebarContainerView {
     /// the one between the sidebar and the transcript disappears"). `rootY` is in the container's
     /// superview coordinates, which is also where the main-pane card frame is reported.
     public func updateResizeLine(cardMaxY rootY: CGFloat) {
+        handle.refreshStyle()
         // Full height unless the card's edge is the seam (``Metrics/cardEdgeIsSidebarSeam``: the default folder tab
         // keeps the line) and the chrome is unshaded (#41935: a separate sidebar surface keeps it too).
         guard Metrics.cardEdgeIsSidebarSeam, DesignSettings.shared.sidebarSurface != .separate else {

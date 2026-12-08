@@ -51,7 +51,7 @@ public final class OverflowButton: ClickableButton {
     public var pressMenu: (() -> NSMenu?)?
     /// Shows a press menu under the button (tests record it instead).
     public var presentMenu: @MainActor (NSMenu, OverflowButton) -> Void = { menu, button in
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: Metrics.space1), in: button)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: PopupPlacement.defaultGap), in: button)
     }
     /// The button's right-click menu; nil keeps AppKit's.
     public var menuProvider: (() -> NSMenu?)?

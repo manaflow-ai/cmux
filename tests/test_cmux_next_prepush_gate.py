@@ -128,12 +128,10 @@ final class Fresh {
     init(owner: Owner) { self.owner = owner }
 }
 """
-# A try! and nothing else: no blocking read for the guardrails (main-blocking) to refuse on their own.
+# A forced try in a stored property keeps this fixture independent of the guardrails.
 NEW_WITH_TRY_ONLY = """import Foundation
 struct Fresh {
-    func pattern() -> NSRegularExpression {
-        try! NSRegularExpression(pattern: "a+")
-    }
+    private let pattern = try! NSRegularExpression(pattern: "a+")
 }
 """
 # Clean for the scanners and the guardrails: the read goes through the checked seam (CmuxNextCompat/Threading)
@@ -616,7 +614,7 @@ class PrePushGateTests(unittest.TestCase):
         self.assertIn("First.swift", output, "the first of a new branch's two commits is the push's own")
         self.assertIn("2 own commit(s)", output)
 
-    def test_a_push_nothing_bounds_is_refused_with_what_to_fetch(self):
+    def test_a_push_nothing_bounds_defers_to_ci_and_says_what_to_fetch(self):
         # No ref of the remote at all in this clone: nothing can tell the push's own commits (one line per ref, no
         # traceback), and nothing judges HEAD~1 alone. The cmux-next gate now warns and passes here (Leo 2026-11-22:
         # refuse only for the pusher's own diff). The web lint says the same and, since #49904 (Leo 2026-11-22: lint
@@ -635,10 +633,11 @@ class PrePushGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("nothing was checked, and the push goes through UNCHECKED", output)
         self.assertIn("cannot tell which commits are this push's own", output)
+        self.assertIn("Swift typecheck scope unavailable", output)
         self.assertIn("git fetch origin", output)
         self.assertNotIn("Traceback", output)
 
-    def test_a_snapshot_without_push_range_refuses_the_push_and_says_how_to_fix_it(self):
+    def test_a_snapshot_without_push_range_defers_to_ci_and_says_how_to_fix_it(self):
         # The cmux-next gate warns and passes (CannotDecide); the web lint never stops a push (#49904). The fix is named.
         snapshot = Path(self.git("config", "--get", "core.hooksPath").stdout.strip()) / "cmux-next-checks"
         (snapshot.resolve() / "push_range.py").unlink()
@@ -650,6 +649,7 @@ class PrePushGateTests(unittest.TestCase):
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("push_range.py is missing; rerun scripts/install-git-hooks.sh", output)
+        self.assertIn("Swift typecheck scope unavailable", output)
         self.assertNotIn("Traceback", output)
 
     STALE = "the installed hook is older than the checks this push needs: rerun scripts/install-git-hooks.sh"
@@ -2338,16 +2338,34 @@ pub fn twice(value: u32) -> u32 {
 }
 """
 
-    def main_branch(self):
+    def main_branch(self, *, inherited_swift=None):
         """origin/main as this clone fetched it: cut from feat-cmux-next's base, without the CmuxNext app entry (the
         feat-only path check-crash-safety.sh reads) and with a clean cmux-tui crate file. Pushed past the hook."""
         self.git("checkout", "--quiet", "-b", "main", "origin/feat-cmux-next")
         self.git("rm", "--quiet", f"{PKG}/Sources/CmuxNextApp/CmuxNextApp.swift")
         self.write(self.CRATE_FILE, self.RUST_CLEAN)
+        if inherited_swift:
+            self.write(inherited_swift, "struct InheritedSwift {}\n")
         self.commit("main: its own tree")
         self.assertEqual(self.push_ref("main", "--no-verify").returncode, 0)
         self.git("fetch", "--quiet", "origin")
         self.git("checkout", "--quiet", "-b", "topic", "--no-track", "origin/main")
+
+    def test_a_new_main_based_branch_typechecks_only_its_own_swift(self):
+        self.main_branch(inherited_swift="Inherited.swift")
+        self.write("Topic.swift", "struct TopicSwift {}\n")
+        self.commit("main-based: add one Swift file")
+
+        checker = self.root / "cmux-typecheck-changed"
+        checker.write_text("#!/bin/sh\nprintf 'typecheck target: %s\\n' \"$@\"\n")
+        checker.chmod(0o755)
+        result = self.push_ref("topic", PATH=f"{self.root}{os.pathsep}{self.env['PATH']}")
+
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("cut from origin/main", output)
+        self.assertEqual([line for line in output.splitlines() if line.startswith("typecheck target:")],
+                         ["typecheck target: Topic.swift"], output)
 
     def test_a_main_based_push_that_adds_a_lock_unwrap_is_refused(self):
         self.main_branch()
@@ -3705,6 +3723,49 @@ class DeferredCiLayersTests(unittest.TestCase):
                 found = gate.gate(repo, base, head, {"scanners", "ast-grep", "swiftlint"}, False)
             self.assertEqual(found, [])
             built.assert_not_called()  # a run whose every tree check is deferred builds no tree
+
+
+class ScratchTreeIndexTests(unittest.TestCase):
+    def test_the_scratch_index_reuses_blobs_from_each_requested_revision(self):
+        gate = load_gate_tools()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            git_fixture_env.init_repo(repo)
+            env = git_fixture_env.fixture_env()
+
+            def git(tree, *args):
+                return subprocess.run(["git", "-C", str(tree), *args], env=env, check=True,
+                                      capture_output=True).stdout
+
+            (repo / ".gitignore").write_text("/ignored.txt\n")
+            (repo / "check script.sh").write_text("base script\n")
+            (repo / "deleted.swift").write_text("base source\n")
+            git(repo, "add", "-A")
+            git(repo, "-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                "commit", "--quiet", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD").decode().strip()
+            (repo / "check script.sh").write_text("new script\n")
+            (repo / "deleted.swift").unlink()
+            (repo / "new\tsource.swift").write_text("new source\n")
+            (repo / "ignored.txt").write_text("present but excluded from the scratch index\n")
+            git(repo, "add", "-A")
+            git(repo, "add", "-f", "ignored.txt")
+            git(repo, "-c", "user.email=fixture@example.invalid", "-c", "user.name=fixture",
+                "commit", "--quiet", "-m", "head")
+            head = git(repo, "rev-parse", "HEAD").decode().strip()
+
+            tree = root / "scan"
+            gate.write_tree(repo, tree, {".gitignore": base, "check script.sh": base, "deleted.swift": head,
+                                         "new\tsource.swift": head, "ignored.txt": head})
+
+            self.assertEqual(git(tree, "ls-files", "-z"), b".gitignore\0check script.sh\0new\tsource.swift\0")
+            self.assertEqual(git(tree, "show", ":check script.sh"), b"base script\n")
+            self.assertEqual(git(tree, "show", ":new\tsource.swift"), b"new source\n")
+            self.assertEqual(git(tree, "ls-files", "--stage", "--", "check script.sh").split()[0], b"100755")
+            self.assertFalse((tree / "deleted.swift").exists())
+            self.assertTrue((tree / "ignored.txt").is_file())
+            self.assertIn(b"count: 0\n", git(tree, "count-objects", "-v"))
 
 
 class StaleInstallTests(unittest.TestCase):
