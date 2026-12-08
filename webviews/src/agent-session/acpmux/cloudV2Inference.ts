@@ -7,6 +7,7 @@
 // `_meta["cmux.cloud"].inference`), and unasked when the bridge says it beside its machine list
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
 import { useSyncExternalStore } from "react";
+import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
 import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
@@ -233,17 +234,36 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
   offers: readonly IncludedOffer[],
   agent: string | undefined,
   model: string | undefined,
+  /// Each included row's data tier note, as a new chat's picker says it (withIncludedEntries).
+  note?: (tier: "zdr" | "retained", more?: number) => IncludedNote,
 ): E[] {
   const offer = includedOfferFor(offers, agent, model);
   const stands = offer ? includedEntryId(offer.provider) : agent;
+  const offerOf = (row: M) =>
+    offers.find((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id);
   const lead = offer
     ? own.map((entry) => ({
         ...entry,
         name: INCLUDED_NAME,
         mark: INCLUDED_MARK,
-        models: entry.models.filter((row) =>
-          offers.some((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id),
-        ),
+        // The thread's list names each model as it was named when the list was read. The offer is the backend's
+        // word now, so a row takes its name and its data tier from there: the chip and the list then agree, and a
+        // person in shared-data mode sees it on every row.
+        models: entry.models.flatMap((row) => {
+          const listed = offerOf(row);
+          if (!listed) return [];
+          const name = includedRowName(listed);
+          const said = note?.(listed.tier, listed.more);
+          return [
+            {
+              ...row,
+              name,
+              shortName: name,
+              ...(said ? { included: typeof said === "string" ? said : said.text } : {}),
+              ...(said && typeof said !== "string" && said.title ? { includedTitle: said.title } : {}),
+            } as M,
+          ];
+        }),
       }))
     : // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
       // thread started on a login is pinned to it, so it cannot move to them in place).
@@ -313,15 +333,48 @@ export class CloudInferenceStore {
   }
   connect(bridge: InferenceBridge | undefined) {
     this.bridge = bridge;
+    this.follow(bridge !== undefined && this.kept);
+  }
+  /// While a chat page is connected: another page of the app heard a newer answer (Settings turned shared-data
+  /// mode on or off, another chat asked), and this page takes it as it is written (cloudIncludedKept.ts).
+  private unfollow: (() => void) | undefined;
+  private follow(on: boolean) {
+    this.unfollow?.();
+    this.unfollow = undefined;
+    if (!on || typeof globalThis.addEventListener !== "function") return;
+    const written = (event: Event) => {
+      const { key, newValue } = event as StorageEvent;
+      if (key !== CLOUD_INCLUDED_KEPT_KEY || newValue === null) return;
+      const tiers = lastKept();
+      if (!tiers || JSON.stringify(tiers) === JSON.stringify(this.tiers)) return;
+      this.tiers = tiers;
+      this.heardAt = Date.now();
+      this.changed();
+    };
+    globalThis.addEventListener("storage", written);
+    this.unfollow = () => globalThis.removeEventListener("storage", written);
   }
   /// Takes the status from a bridge answer or `_meta`; true when it carried one.
   hear(answer: unknown): boolean {
     const tiers = cloudInferenceOf(answer);
     if (!tiers) return false;
     this.tiers = tiers;
+    this.heardAt = Date.now();
     if (this.kept) keepLast(tiers);
     this.changed();
     return true;
+  }
+  private heardAt: number | undefined;
+  /// Whether the answer held is one the backend gave while this page was open (heard here, or by another page of
+  /// the app meanwhile), never the first guess kept from an earlier page. What the page says about the data tier
+  /// (the zero data retention hint, the chip's shared-data tag) waits for it: a guess may be of a mode the person
+  /// has since changed (2026-12-06: a chat said zero data retention was on after it had been turned off).
+  readonly known = () => this.heardAt !== undefined;
+  /// Asks again when the answer held is older than `ms` (or a guess): on a press in the chips row, so a mode
+  /// changed in Settings or another window shows at the next look at the picker.
+  refreshIfOlder(ms: number): Promise<InferenceTiers | undefined> {
+    if (this.heardAt !== undefined && Date.now() - this.heardAt < ms) return Promise.resolve(this.tiers);
+    return this.refresh(true);
   }
   /// Starts from the answer the last page of this launch heard and keeps each new one for the next, so a new
   /// page knows the included models as it opens: its chip draws the default at once instead of the agent This
@@ -487,7 +540,9 @@ export class CloudInferenceStore {
     return url;
   }
   resetForTests() {
+    this.follow(false);
     this.tiers = undefined;
+    this.heardAt = undefined;
     this.asked = undefined;
     this.bridge = undefined;
     this.reading = undefined;
@@ -499,27 +554,23 @@ export class CloudInferenceStore {
   }
 }
 
-const LAST_KEY = "cmux.acpmux.cloudIncluded.last";
 function lastKept(): InferenceTiers | undefined {
   try {
-    return cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(localStorage.getItem(LAST_KEY) ?? "null") } });
+    return cloudInferenceOf({ "cmux.cloud": { inference: JSON.parse(keptCloudIncluded() ?? "null") } });
   } catch {
     return undefined;
   }
 }
-function keepLast(tiers: InferenceTiers | undefined) {
-  try {
-    if (tiers) localStorage.setItem(LAST_KEY, JSON.stringify(tiers));
-    else localStorage.removeItem(LAST_KEY);
-  } catch {
-    // No storage here: the next page asks, as before.
-  }
-}
+const keepLast = keepCloudIncluded;
 
 /// The page's one store.
 export const cloudInference = new CloudInferenceStore().keepAcrossPages();
 export { CLOUD_INFERENCE_OPTION };
 
+/// Whether the page's answer is the backend's own while it was open (`CloudInferenceStore.known`).
+export function useCloudInferenceKnown(store: CloudInferenceStore = cloudInference): boolean {
+  return useSyncExternalStore(store.subscribe, store.known, store.known);
+}
 export function useCloudInference(store: CloudInferenceStore = cloudInference): InferenceTiers | undefined {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
