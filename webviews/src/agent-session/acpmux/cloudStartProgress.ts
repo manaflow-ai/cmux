@@ -772,7 +772,8 @@ export function cloudStartWayOn(start: CloudStartProgress): readonly CloudStartW
   if (code === CLOUD_CHAT_NOT_SHOWN) return ["reload", "dismiss"];
   if (code === "unavailable_now") return ["new-cloud-chat"];
   if (RETRY_REFUSALS.has(code)) return ["retry"];
-  if (code === "cloud_start_failed") return ["retry", "run-here"];
+  // `cloud_start_ready` (cloudV2StartRefused.ts `CLOUD_START_READY`): nothing failed, the same two ways on.
+  if (code === "cloud_start_failed" || code === "cloud_start_ready") return ["retry", "run-here"];
   return ["run-here", "dismiss"];
 }
 

@@ -3,6 +3,7 @@ import { cloudStartOpened } from "./cloudStartOpened";
 import { startupChecklist } from "./cloudStartViewModel";
 import { cloudStartBegun, cloudStartEnded, cloudStartWayOn, type CloudStartProgress } from "./cloudStartProgress";
 import {
+  CLOUD_START_READY,
   cloudV2LocalHarness,
   cloudV2RefusalCarded,
   cloudV2RefusedCard,
@@ -158,7 +159,7 @@ test("once a model is connected the late card is a plain Retry, and still draws 
   const begun = cloudStartBegun(cloudV2RefusedKey("s1"), "Reply READY", "/work/x");
   const refused = cloudV2StartRefused(undefined, { refusal: SETUP }, () => begun)!;
   const connected = cloudV2RefusedConnected(refused)!;
-  expect(connected).toMatchObject({ state: "failed", code: "cloud_start_failed", task: "Reply READY" });
+  expect(connected).toMatchObject({ state: "failed", code: CLOUD_START_READY, task: "Reply READY" });
   expect(connected.cloudSetup).toBeUndefined();
   // v15: the card read "The Cloud machine didn't start. Try again." although nothing had failed.
   expect(connected.message).toBe("Claude is connected. Retry to start this chat in Cloud.");
@@ -184,7 +185,7 @@ test("a Set up Cloud card over a v2 chat becomes Retry once its model is connect
   const retry = cloudV2SetupConnected(card, "chat-1");
   expect(retry?.key).toBe(cloudV2RefusedKey("chat-1"));
   expect(retry?.task).toBe("say hi");
-  expect(retry?.code).toBe("cloud_start_failed");
+  expect(retry?.code).toBe(CLOUD_START_READY);
   expect(cloudStartWayOn(retry!)).toEqual(["retry", "run-here"]);
   expect(retry?.cloudSetup).toBeUndefined();
   expect(cloudV2SetupAwaited(retry, { harness: "cloud-v2" })).toBeUndefined();
