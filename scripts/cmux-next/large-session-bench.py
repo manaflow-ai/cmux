@@ -237,12 +237,34 @@ def refusal(reply) -> str:
     return ""
 
 
+SEED_GROUPS = 8  # the sidebar groups the mock workspaces are spread over
+
+
+def seed_outcome(mock: dict, first: dict | None, group_names: list, seconds: float) -> dict:
+    """What the seed of the mock workspaces came to (pure): the seeder's answer `mock`, with `ok` false when a step
+    failed whatever the seeder said, `seeder_ok` (its own word), `first` (the first call, one chat a group), `groups`
+    (the groups the app lists) and `groups_named_twice` (how many of them carry a name another one has)."""
+    out = dict(mock)
+    failed = int(out.get("failed") or 0) + int((first or {}).get("failed") or 0)
+    twice = len(group_names) - len(set(group_names))
+    out["seeder_ok"], out["failed"] = out.get("ok"), failed
+    out["ok"] = bool(out.get("ok")) and not failed and not out.get("error") and not twice
+    out["first"], out["groups"], out["groups_named_twice"], out["seconds"] = first, len(group_names), twice, seconds
+    return out
+
+
 def harness_failures(report: dict) -> list:
     """Every place the run did not do what its rows say (pure): an action that was refused or left no effect, a target
     workspace that was gone, a burst step that was refused. Any of these makes the run `blind`: a row that measured a
     refusal is not a measurement."""
     out = []
     for name, arm in (report.get("arms") or {}).items():
+        # A session that is not the one asked for is no side of a comparison: the rows were read on another session.
+        mock = (arm.get("seed") or {}).get("mock") or {}
+        if mock.get("failed") or mock.get("groups_named_twice"):
+            out.append(f"{name}: seed: {mock.get('failed') or 0} fixture steps failed and {mock.get('groups_named_twice') or 0} group names are "
+                       f"listed twice: not the session that was asked for"
+                       + (f"; first: {str(mock.get('firstFailure'))[:200]}" if mock.get("firstFailure") else ""))
         for lost in arm.get("targets_lost") or []:
             out.append(f"{name}: {lost}")
         for action, row in (arm.get("actions") or {}).items():
@@ -783,19 +805,47 @@ class Arm:
 
     # ----- phases
 
+    def seed_mock(self) -> dict:
+        """The mock chats, terminals and pages (`cmux dev stress-mock seed`), every side the same session.
+
+        The seeder opens twelve chats at a time and each names its sidebar group by its label; the app puts a chat in
+        the group of that name its sidebar lists and makes one when it lists none. Two first chats of one group that
+        arrived together both made it, and every later `workspace group NAME add` was then refused as ambiguous: 0 to
+        15 failed steps a side, each leaving a workspace outside its group, and 1,501 to 1,516 workspaces where 1,500
+        were asked (six sides of one run on one Mac: 7, 0, 7, 8, 8, 0 failed; 2026-12-07). The seeder is the app's own
+        CLI, the commit under test's, so the order is made here: first as many chats as there are groups and nothing
+        else (the first SEED_GROUPS seats are one a group, so each makes its own and none shares one), then, once the
+        app lists those groups, the whole seed, which finds the first chats made (the seeder keeps its state) and
+        adds the rest to groups that exist. The seeder's `ok` is not taken for the outcome: a step that failed makes
+        `ok` false here, and the names the app lists twice are counted."""
+        started = time.monotonic()
+        common = ["dev", "stress-mock", "seed", "--tag", self.bench.tag, "--groups", str(SEED_GROUPS), "--mock", self.mock,
+                  # The mock asks for an approval on about one turn in eight and nobody answers: with the default 120 s
+                  # such a turn held its chat for two minutes, so a phase measured approval timeouts, and the small
+                  # arm's churn finished no turn at all (all its chats were waiting).
+                  "--approval-timeout", str(self.opts.approval_timeout), "--json", *(["--pool"] if self.opts.mock_pool else [])]
+        first = None
+        if self.agents > SEED_GROUPS:
+            reply = self.cli(*common, "--count", str(SEED_GROUPS), "--terminals", "0", timeout=self.opts.seed_timeout)
+            first = {"chats": reply.get("chats"), "failed": reply.get("failed"), "error": reply.get("error"), "groups_listed": 0}
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:  # bounded: the app's own list of groups is the thing waited for
+                first["groups_listed"] = len({g.get("name") for g in self.topo().get("workspace_groups") or []})
+                if first["groups_listed"] >= SEED_GROUPS:
+                    break
+                time.sleep(0.5)
+            first["seconds"] = round(time.monotonic() - started, 1)
+        reply = self.cli(*common, "--count", str(self.agents), "--terminals", str(min(200, max(2, self.agents // 3))),
+                         timeout=self.opts.seed_timeout)
+        mock = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error", "pool")}
+        names = [str(g.get("name")) for g in self.topo().get("workspace_groups") or []]
+        return seed_outcome(mock, first, names, round(time.monotonic() - started, 1))
+
     def seed(self):
         seed: dict = {}
         started = time.monotonic()
         if self.agents:
-            reply = self.cli("dev", "stress-mock", "seed", "--tag", self.bench.tag, "--count", str(self.agents),
-                             "--groups", "8", "--terminals", str(min(200, max(2, self.agents // 3))), "--mock", self.mock,
-                             # The mock asks for an approval on about one turn in eight and nobody answers: with the
-                             # default 120 s such a turn held its chat for two minutes, so a phase measured approval
-                             # timeouts, and the small arm's churn finished no turn at all (all its chats were waiting).
-                             "--approval-timeout", str(self.opts.approval_timeout), "--json",
-                             *(["--pool"] if self.opts.mock_pool else []), timeout=self.opts.seed_timeout)
-            seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error", "pool")}
-            seed["mock"]["seconds"] = round(time.monotonic() - started, 1)
+            seed["mock"] = self.seed_mock()
             self.say(f"mock chats: {json.dumps(seed['mock'])}")
         mock_chats = int((seed.get("mock") or {}).get("chats") or 0)
         self.report["agents"]["chats"] = mock_chats

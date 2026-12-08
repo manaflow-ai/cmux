@@ -71,6 +71,72 @@ class Verdict(unittest.TestCase):
         self.assertEqual(bench.verdict({"crashed": "app crashed at launch"})[:2], ("crashed", 1))
 
 
+class FakeSeeder:
+    """What `Arm.seed_mock` needs of an arm: the app's CLI (each call written down) and the groups the app lists."""
+
+    def __init__(self, agents=200, replies=None, groups_after=None):
+        import types
+        self.agents, self.mock, self.calls = agents, "/mock", []
+        self.bench = types.SimpleNamespace(tag="t1")
+        self.opts = types.SimpleNamespace(approval_timeout=5, mock_pool=False, seed_timeout=60)
+        self.replies = list(replies or [])
+        # The names the app lists after each seeder call: one group a chat after the first, as asked.
+        self.groups_after = groups_after or [[f"Stress {n}" for n in range(8)], [f"Stress {n}" for n in range(8)]]
+
+    def cli(self, *args, timeout=0):
+        self.calls.append(args)
+        return self.replies.pop(0) if self.replies else {"ok": True, "chats": int(args[args.index("--count") + 1]), "terminals": 0, "made": 0, "failed": 0}
+
+    def topo(self):
+        names = self.groups_after[min(len(self.calls), len(self.groups_after)) - 1] if self.calls else []
+        return {"workspace_groups": [{"id": f"grp_{i}", "name": name} for i, name in enumerate(names)]}
+
+
+class Seed(unittest.TestCase):
+    """Every side is seeded into the same session: one chat a group first, then the rest."""
+
+    def flag(self, call, name):
+        return call[call.index(name) + 1]
+
+    def test_the_first_call_makes_one_chat_a_group_and_nothing_else(self):
+        fake = FakeSeeder()
+        out = bench.Arm.seed_mock(fake)
+        first, second = fake.calls
+        self.assertEqual((self.flag(first, "--count"), self.flag(first, "--terminals"), self.flag(first, "--groups")), ("8", "0", "8"))
+        self.assertEqual((self.flag(second, "--count"), self.flag(second, "--terminals"), self.flag(second, "--groups")), ("200", "66", "8"))
+        self.assertEqual((out["ok"], out["failed"], out["groups"], out["groups_named_twice"]), (True, 0, 8, 0))
+        self.assertEqual((out["first"]["chats"], out["first"]["groups_listed"]), (8, 8))
+
+    def test_a_session_with_no_more_chats_than_groups_is_one_call(self):
+        fake = FakeSeeder(agents=4, groups_after=[["Stress 0", "Stress 1", "Stress 2", "Stress 3"]])
+        out = bench.Arm.seed_mock(fake)
+        self.assertEqual((len(fake.calls), out["first"], out["ok"]), (1, None, True))
+
+    def test_a_step_that_failed_is_not_ok_whatever_the_seeder_says(self):
+        fake = FakeSeeder(replies=[{"ok": True, "chats": 8, "failed": 0},
+                                   {"ok": True, "chats": 200, "terminals": 51, "made": 251, "failed": 15, "firstFailure": "workspace group Stress Hotel add: selector.ambiguous"}],
+                          groups_after=[[f"Stress {n}" for n in range(8)], [f"Stress {n}" for n in range(8)] + ["Stress 7"]])
+        out = bench.Arm.seed_mock(fake)
+        self.assertEqual((out["ok"], out["seeder_ok"], out["failed"], out["groups"], out["groups_named_twice"]), (False, True, 15, 9, 1))
+        failures = bench.harness_failures({"arms": {"large": {"seed": {"mock": out}}}})
+        self.assertEqual(len(failures), 1)
+        self.assertIn("large: seed: 15 fixture steps failed and 1 group names are listed twice", failures[0])
+        self.assertIn("selector.ambiguous", failures[0])
+
+    def test_a_failure_of_the_first_call_counts_too(self):
+        out = bench.seed_outcome({"ok": True, "failed": 0}, {"chats": 7, "failed": 1}, ["a", "b"], 3.0)
+        self.assertEqual((out["ok"], out["failed"]), (False, 1))
+
+    def test_a_clean_seed_is_no_harness_failure_and_the_run_is_not_blind_for_it(self):
+        out = bench.seed_outcome({"ok": True, "chats": 200, "failed": 0}, {"chats": 8, "failed": 0}, [f"g{n}" for n in range(8)], 16.0)
+        self.assertEqual(bench.harness_failures({"arms": {"large": {"seed": {"mock": out}}}}), [])
+        small, large = arm(), arm(rows_made=2, tasks=5, workspaces=1500, wanted=1500)
+        large["seed"]["mock"] = dict(out)
+        self.assertEqual(bench.verdict({"arms": {"small": small, "large": large}})[0], "pass")
+        large["seed"]["mock"] = bench.seed_outcome({"ok": True, "chats": 200, "failed": 7}, None, ["g", "g"], 16.0)
+        self.assertEqual(bench.verdict({"arms": {"small": small, "large": large}})[0], "blind")
+
+
 class Reductions(unittest.TestCase):
     def test_per_action_divides_by_the_rounds_and_keeps_counts_only(self):
         counts = bench.per_action({"rows_made": 10, "main_ns": 5_000_000, "rows_made@a.swift:3": 10, "ffi_calls": True}, 5)
