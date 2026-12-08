@@ -288,14 +288,14 @@ pub(super) async fn readback(
         );
     }
     let before = inventory(source.ssh(), from, "full", "").await?;
-    if before["worktree"] != a {
+    if before.get("worktree").unwrap_or(&Value::Null) != &a {
         bail!("source changed before Git recovery; source retained");
     }
     let metadata = inventory(source.ssh(), from, "metadata", "").await?;
-    let recovery = if metadata["layout"].is_null() {
+    let recovery = if metadata.get("layout").is_none_or(Value::is_null) {
         Value::Null
     } else {
-        let expected = serde_json::to_string(&metadata["inventory"])?;
+        let expected = serde_json::to_string(metadata.get("inventory").unwrap_or(&Value::Null))?;
         let result = data::stream_to(
             source.ssh(),
             Some(target),
@@ -309,12 +309,14 @@ pub(super) async fn readback(
     if before != full {
         bail!("source changed during Git recovery readback; source retained");
     }
-    let mut verified = a;
-    verified["git_recovery"] = recovery.get("path").cloned().unwrap_or(Value::Null);
-    verified["git_archive_sha256"] = recovery.get("sha256").cloned().unwrap_or(Value::Null);
-    verified["git_archive_bytes"] = recovery.get("bytes").cloned().unwrap_or(Value::Null);
-    verified["git_archive_seconds"] = recovery.get("seconds").cloned().unwrap_or(Value::Null);
-    verified["source"] = full;
+    let mut verified = if a.is_null() { json!({}) } else { a };
+    let fields = verified.as_object_mut().context("destination readback is not an object")?;
+    let recovered = |key: &str| recovery.get(key).cloned().unwrap_or(Value::Null);
+    fields.insert("git_recovery".into(), recovered("path"));
+    fields.insert("git_archive_sha256".into(), recovered("sha256"));
+    fields.insert("git_archive_bytes".into(), recovered("bytes"));
+    fields.insert("git_archive_seconds".into(), recovered("seconds"));
+    fields.insert("source".into(), full);
     Ok(verified)
 }
 
@@ -333,8 +335,9 @@ pub(super) async fn retire(source: &Source, top: &Path, verified: &Value) -> Res
 
 pub(super) async fn exclusive(src: &Client, id: &str, root: &Path) -> Result<bool> {
     let rows = src.whole_list(method::MUX_SESSIONS, json!({})).await?;
-    let rows = rows["sessions"]
-        .as_array()
+    let rows = rows
+        .get("sessions")
+        .and_then(Value::as_array)
         .context("source did not list its sessions for checkout cleanup")?;
     Ok(!rows.iter().any(|row| {
         row["sessionId"].as_str() != Some(id)

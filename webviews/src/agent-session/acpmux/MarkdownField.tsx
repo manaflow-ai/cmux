@@ -2043,6 +2043,19 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
               ? Selection.findFrom(doc.resolve($end.before()), -1, true)
               : Selection.findFrom(doc.resolve($end.after()), 1, true);
           if (beyond) return false;
+          // A hardbreak or embedded newline before (↑) or after (↓) the caret means another line in
+          // the same block, even in layout-less DOMs (jsdom) where endOfTextblock has no line rects.
+          const hardbreak = doc.type.schema.nodes.hardbreak;
+          const slice =
+            direction === "up"
+              ? $end.parent.content.cut(0, $end.parentOffset)
+              : $end.parent.content.cut($end.parentOffset);
+          let hasBreak = false;
+          slice.descendants((node) => {
+            if ((hardbreak && node.type === hardbreak) || (node.isText && node.text?.includes("\n"))) hasBreak = true;
+            return !hasBreak;
+          });
+          if (hasBreak) return false;
           return current.endOfTextblock(direction);
         },
         writeText: (value, selectionStart, selectionEnd, selectionDirection) => {
