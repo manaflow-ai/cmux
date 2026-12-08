@@ -115,15 +115,16 @@ import Testing
         let pipe = try UnreadPipe()
         let output = OutputLines(descriptor: pipe.writer)
         let threads = 4, each = 500
-        let writers = DispatchGroup()
-        for thread in 0..<threads {
-            DispatchQueue.global().async(group: writers) {
-                for index in 0..<each { output.write("thread \(thread) line \(index)") }
+        // The writers are child tasks, off the main actor and beside each other; the test awaits them and blocks no
+        // thread. A write only queues its line, so they end whether or not the pipe is read. No closure of this
+        // main-actor test goes to a Dispatch queue: one that did (a group's `notify`) was compiled as the main
+        // actor's, and the runtime's isolation check ended the test process when the queue ran it.
+        await withTaskGroup(of: Void.self) { writers in
+            for thread in 0..<threads {
+                writers.addTask { for index in 0..<each { output.write("thread \(thread) line \(index)") } }
             }
         }
         let lines = pipe.lines(threads * each)
-        // Every line was read, so each writer is at its end: the test waits for them without blocking its own thread.
-        await withCheckedContinuation { ended in writers.notify(queue: .global()) { ended.resume() } }
         #expect(lines.count == threads * each)
         for thread in 0..<threads {
             #expect(lines.filter { $0.hasPrefix("thread \(thread) ") } == (0..<each).map { "thread \(thread) line \($0)" })
