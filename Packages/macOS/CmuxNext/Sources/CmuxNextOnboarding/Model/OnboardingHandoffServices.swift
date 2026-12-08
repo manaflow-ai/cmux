@@ -31,6 +31,14 @@ final class OnboardingHandoffServices: OnboardingServices {
         router.begin(.importFiles)
         inner.importFromFiles(into: profile)
     }
+    func signInToCmux() {
+        router.begin(.cmuxSignIn)
+        inner.signInToCmux()
+    }
+    func openBilling(plan: String?) {
+        router.begin(.checkout)
+        inner.openBilling(plan: plan)
+    }
     func browsersAwaitingAccess() async -> [ImportBrowser] { await inner.browsersAwaitingAccess() }
     func requestFolderAccess(for browser: ImportBrowser) async -> Bool {
         await router.during(.folderAccess) { await inner.requestFolderAccess(for: browser) }
