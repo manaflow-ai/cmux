@@ -96,7 +96,8 @@ public nonisolated struct AgentPaneAgyTerminalRerouteRequest: Equatable, Sendabl
 }
 
 /// Materializes pasted/in-memory images and files to disk and builds the `agy` terminal command.
-public nonisolated enum AgyTerminalRerouteBuilder {
+public nonisolated struct AgyTerminalRerouteBuilder {
+    public nonisolated init() {}
     public nonisolated struct PreparedCommand: Equatable, Sendable {
         public let shellCommand: String
         public let prompt: String
