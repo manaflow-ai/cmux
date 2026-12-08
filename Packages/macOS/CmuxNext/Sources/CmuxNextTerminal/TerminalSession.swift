@@ -658,6 +658,7 @@ public final class TerminalSession {
 
     /// The surface reports its grid to the PTY owner (``TerminalIO/resizeOnMain(cols:rows:window:)``).
     func surfaceDidReport(grid: TerminalGridSize, pixelWidth: Int, pixelHeight: Int) {
+        TerminalLaunchErrorMessage.reflow(in: self)
         guard ownsGeometry else { return }
         // An IO with a main-actor path takes every grid there, so a final grid never overtakes, or
         // is overtaken by, an older grid still in the ordered input stream.

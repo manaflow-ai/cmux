@@ -15,12 +15,14 @@ public nonisolated enum TerminalLaunchErrorMessage {
             return """
             Your system cannot allocate any more pty devices.
 
-            cmux requires a pty device to launch a new terminal (ENXIO / kern.tty.ptmx_max exhausted).
-            This error is usually due to having too many terminal tabs or workspaces open,
-            or having another program that is using too many pty devices.
+            cmux requires a pty device to launch a new terminal
+            (ENXIO / kern.tty.ptmx_max exhausted). This error is usually due to
+            having too many terminal tabs or workspaces open, or having another
+            program that is using too many pty devices.
 
-            Please free up some pty devices by closing unused terminal tabs or workspaces,
-            parking idle tabs, or raising kern.tty.ptmx_max on macOS, then restart this terminal.
+            Please free up some pty devices by closing unused terminal tabs or
+            workspaces, parking idle tabs, or raising kern.tty.ptmx_max on macOS,
+            then restart this terminal.
             """
         case .restartFailed:
             let header = cleanedDetail(detail).map { "error starting terminal: \($0)" }
@@ -81,6 +83,14 @@ public nonisolated enum TerminalLaunchErrorMessage {
         session.suppressHostLossSync = false
         if changedBanner { session.view.showHostLoss(loss, cause: cause) }
         if changedError { sync(in: session) }
+    }
+
+    /// Re-renders an active launch error after the surface lays out or resizes so text never
+    /// stays hard-wrapped at the pre-layout default width.
+    @MainActor static func reflow(in session: TerminalSession) {
+        guard !session.surfaceHasContent, session.renderedLaunchErrorPayload != nil else { return }
+        session.renderedLaunchErrorPayload = nil
+        sync(in: session)
     }
 
     /// Renders the Ghostty-style in-terminal error directly into `session`'s surface when a newly
