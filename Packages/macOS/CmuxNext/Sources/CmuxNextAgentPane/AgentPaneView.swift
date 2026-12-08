@@ -633,7 +633,6 @@ public final class AgentPaneView: NSView {
         personReload?.cancel()
         personReload = nil
         dismissProjectPalette()
-        model.modalHost.dismissActiveConfirmation()
         popupHostStorage?.hide()
         rateReapply?.cancel()
         motionObservation?.cancel()
@@ -701,7 +700,6 @@ public final class AgentPaneView: NSView {
         dismissProjectPalette()
         toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
-        model.modalHost.dismissActiveConfirmation()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
     }
@@ -739,7 +737,6 @@ public final class AgentPaneView: NSView {
         if window == nil {
             dictation.handle(.stop)
             dismissProjectPalette()
-            model.modalHost.dismissActiveConfirmation()
             popupHostStorage?.dismiss()
             // The rect it last told a window belongs to that window: moved into another one (even
             // at the same frame), it tells the new window afresh.

@@ -102,26 +102,6 @@ export class ShellRuns {
     return run;
   }
 
-  /// Attaches an already-started host shell run (e.g. a natively confirmed generative UI
-  /// `renderAction.runCommand`) so its output streams into a trusted transcript command block.
-  attachHostRun(hostId: string, command: string, where: { cwd?: string; sessionId?: string }): ShellRun {
-    const run: ShellRun = {
-      id: crypto.randomUUID(),
-      command,
-      ...(where.cwd ? { cwd: where.cwd } : {}),
-      ...(where.sessionId ? { sessionId: where.sessionId } : {}),
-      startedAt: this.now(),
-      status: "running",
-      output: "",
-      truncated: false,
-      version: 1,
-    };
-    this.runs = [...this.runs, run];
-    this.emit();
-    void this.pumpHostRun(run.id, hostId);
-    return run;
-  }
-
   /// Ctrl-C or the block's Stop: the host interrupts the command's process group.
   stop(id: string) {
     const run = this.get(id);
@@ -134,25 +114,11 @@ export class ShellRuns {
   private async pump(id: string, command: string, cwd?: string) {
     try {
       const started = await this.callNative<{ id: string }>("shell.run", { command, ...(cwd ? { cwd } : {}) });
-      await this.pumpHostRun(id, started.id);
-    } catch (error) {
-      this.update(id, {
-        status: "failed",
-        error: error instanceof Error ? error.message : String(error),
-        endedAt: this.now(),
-      });
-      this.hostIds.delete(id);
-      this.stopping.delete(id);
-    }
-  }
-
-  private async pumpHostRun(id: string, hostId: string) {
-    try {
-      this.hostIds.set(id, hostId);
-      if (this.stopping.has(id)) void this.callNative("shell.stop", { id: hostId }).catch(() => undefined);
+      this.hostIds.set(id, started.id);
+      if (this.stopping.has(id)) void this.callNative("shell.stop", { id: started.id }).catch(() => undefined);
       let after = 0;
       for (;;) {
-        const read = await this.callNative<HostRead>("shell.read", { id: hostId, after });
+        const read = await this.callNative<HostRead>("shell.read", { id: started.id, after });
         after = read.next ?? after;
         if (read.output || read.truncated) this.append(id, read.output ?? "", read.truncated === true);
         if (read.exit) {

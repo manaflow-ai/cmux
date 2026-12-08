@@ -67,14 +67,12 @@ struct AgentPaneAttachChooseTests {
         #expect(rig.opened == 1)
     }
 
-    /// Native NSOpenPanel is the user confirmation, so opening it does not consume a single-use
-    /// webview gesture credit.
-    @Test func opensWithoutGestureCredit() async {
+    /// Page script without a real click never opens the panel.
+    @Test func needsAGesture() async {
         let rig = Rig()
         rig.picks = [URL(fileURLWithPath: "/tmp/spec.md")]
-        let reply = await rig.choose(gesture: false)
-        #expect(reply["ok"] as? Bool == true)
-        #expect(rig.opened == 1)
+        #expect(Self.errorCode(await rig.choose(gesture: false)) == AgentPaneTransportError.gestureRequired.rawValue)
+        #expect(rig.opened == 0)
     }
 
     /// A chat on another machine never gets this Mac's files.

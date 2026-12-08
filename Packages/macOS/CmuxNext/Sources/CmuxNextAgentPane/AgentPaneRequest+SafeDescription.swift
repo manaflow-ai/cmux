@@ -27,7 +27,6 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .runAttach: "runAttach"
         case .invalidRunAttach: "invalidRunAttach"
         case .shellRun: "shellRun"
-        case .renderAction: "renderAction"
         case .harnessUpdate: "harnessUpdate"
         case .harnessRestart: "harnessRestart"
         case .addAccount: "addAccount"
