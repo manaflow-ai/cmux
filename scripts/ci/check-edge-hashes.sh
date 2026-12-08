@@ -8,5 +8,16 @@ sums="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 cd "$1"
 sha256sum --check --strict "$sums"
 # No bundle file may be missing from the published list.
-extra="$(find . -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) | sort | while read -r f; do grep -qF -- "  $f" "$sums" || echo "$f"; done)"
+extra="$(find . -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) | sort | while IFS= read -r f; do
+  listed=1
+  while IFS= read -r line; do
+    # Match the complete checksum path. A prefix match would let an unlisted
+    # `worker.js` pass when the sums contain only `worker.js.mjs`.
+    if [[ "${line#*  }" == "$f" ]]; then
+      listed=0
+      break
+    fi
+  done < "$sums"
+  (( listed == 0 )) || printf '%s\n' "$f"
+done)"
 [[ -z "$extra" ]] || { echo "not in SHA256SUMS: $extra" >&2; exit 1; }
