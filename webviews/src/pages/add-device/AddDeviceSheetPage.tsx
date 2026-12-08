@@ -242,16 +242,6 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     );
   }
 
-  return (
-    <div className="cmux-add-device" ref={rootRef} data-screen={snapshot.screen}>
-      {snapshot.screen === "home" && renderHome(snapshot)}
-      {snapshot.screen === "pair" && renderPair(snapshot, snapshot.invite ?? { kind: "minting" })}
-      {snapshot.screen === "enterCode" && renderEnterCode()}
-      {snapshot.screen === "installNewDevice" && renderInstall(snapshot)}
-      {snapshot.screen === "network" && renderNetwork(snapshot)}
-    </div>
-  );
-
   function renderHome(snap: AddDeviceSnapshot) {
     const primaryCopied = copiedKey === "primary";
     return (
@@ -886,4 +876,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       </>
     );
   }
+
+  return (
+    <div className="cmux-add-device" ref={rootRef} data-screen={snapshot.screen}>
+      {snapshot.screen === "home" && renderHome(snapshot)}
+      {snapshot.screen === "pair" && renderPair(snapshot, snapshot.invite ?? { kind: "minting" })}
+      {snapshot.screen === "enterCode" && renderEnterCode()}
+      {snapshot.screen === "installNewDevice" && renderInstall(snapshot)}
+      {snapshot.screen === "network" && renderNetwork(snapshot)}
+    </div>
+  );
 }

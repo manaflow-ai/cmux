@@ -448,7 +448,13 @@ def now():
 # CmuxNextApp against that build. So each live build records the Swift it was compiled from, and
 # every file that differs from it later is patched in (start), or waits for a build (stop).
 SOURCES = "Packages/macOS/CmuxNext/Sources"
-PATCHED_MODULE = "CmuxNextApp"
+# Modules whose existing files patch live: patch.py compiles each file with its own module's command.
+# CmuxNextDesign holds the views' look (TitleRoll and the like).
+PATCHED_MODULES = ("CmuxNextApp", "CmuxNextDesign")
+
+
+def in_patched_module(rel):
+    return any(rel.startswith(f"{SOURCES}/{module}/") for module in PATCHED_MODULES)
 QUIET_S = 20  # no save for this long: the optimized build of the edits starts in the background
 WATCH_MAX_S = 24 * 3600
 POLL_S = 1.0  # how often the watcher checks live mode is still on, and the scan interval without file events
@@ -600,7 +606,7 @@ def changed_sources(built, now_sources):
         was, is_ = built.get(rel), now_sources.get(rel)
         if (was and was[1]) == (is_ and is_[1]):
             continue
-        in_app = rel.startswith(f"{SOURCES}/{PATCHED_MODULE}/")
+        in_app = in_patched_module(rel)
         (patchable if in_app and was and is_ else waiting).append(rel)
     return patchable, waiting
 
@@ -731,7 +737,7 @@ def apply_edits(tree, entry, files):
     if not files:
         return {"files": [], "exit": 0}
     command = [sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
-               "--module", PATCHED_MODULE, "--live", str(live_folder()), *[str(Path(tree) / f) for f in files]]
+               "--live", str(live_folder()), *[str(Path(tree) / f) for f in files]]
     began = time.monotonic()
     done = subprocess.run(command, cwd=tree, capture_output=True, text=True)
     return {"files": files, "exit": done.returncode, "output": (done.stdout + done.stderr).strip()[-2000:],
@@ -864,9 +870,8 @@ def only_app_swift_changed(tree, commit):
                                capture_output=True, text=True)
     if diff.returncode != 0 or untracked.returncode != 0:
         return False
-    app = f"{SOURCES}/{PATCHED_MODULE}/"
     changed = [f for f in diff.stdout.splitlines() if f]
-    return not untracked.stdout.strip() and all(f.startswith(app) and f.endswith(".swift") for f in changed)
+    return not untracked.stdout.strip() and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
 
 
 def start_locked(args, path, ident, tag, root):
@@ -1005,13 +1010,14 @@ def watch(args):
     tree, entry = Path(state.get("tree") or args.tree), Path(state.get("entry") or "")
     seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
     # Files whose last patch did not compile: they wait for the stop build until a save compiles.
-    refused = {f for f in state.get("waiting") or [] if f.startswith(f"{SOURCES}/{PATCHED_MODULE}/")}
+    refused = {f for f in state.get("waiting") or [] if in_patched_module(f)}
     built_tree, last_save = None, time.monotonic()
     started = time.monotonic()
     # The build's command, read from its log once now, so the first save goes straight to the compile.
     if (entry / "build/xcodebuild.log").exists():
-        subprocess.run([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
-                        "--module", PATCHED_MODULE, "--live", str(live_folder()), "--warm"], capture_output=True)
+        for module in PATCHED_MODULES:
+            subprocess.run([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
+                            "--module", module, "--live", str(live_folder()), "--warm"], capture_output=True)
     events = file_events(tree / SOURCES)
     pending = Phases(root / "phases.jsonl", tree=tree)
     heard, paths = time.time(), None  # the first pass scans everything: saves since the baseline
@@ -1173,7 +1179,7 @@ def patch(args):
     if state.get("mode") != "live" or state.get("binary") != binary_id(ident["app_bundle_path"]):
         raise Refused("live mode is off: run `cmux live start --swift` first")
     command = [sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log",
-               str(Path(state["entry"]) / "build/xcodebuild.log"), "--module", PATCHED_MODULE,
+               str(Path(state["entry"]) / "build/xcodebuild.log"), 
                "--live", str(live_folder()), *args.files]
     return subprocess.run(command, cwd=args.tree).returncode
 

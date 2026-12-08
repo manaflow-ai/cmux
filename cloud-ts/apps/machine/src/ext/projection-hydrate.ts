@@ -46,6 +46,8 @@ export interface HydratedTree {
   readonly stats: { nodes: number; changed: number };
   children(dir: P9Node): Promise<Map<string, P9Node>>;
   isAway(): boolean;
+  /** True while foreground walks, listings, relists, or reads are active or ran within `quietMs`. */
+  busy?(quietMs: number): boolean;
   askNow(): Promise<void>;
   attached(node: P9Node): boolean;
   listed(dir: P9Node): boolean;
@@ -194,6 +196,9 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
         lastOps = ops;
         lastAt = now;
       }
+      // Yield whenever foreground directory opens, listings, relists, or reads are active or recent:
+      // a WAN-latency-bound `find` or `git status` can dip below `idleRate` ops/sec while waiting on RTTs.
+      if (tree.busy?.(quietMs)) usedAt = now;
       if (now - usedAt < quietMs) {
         stats.state = "paused";
         await sleep(pollMs);
