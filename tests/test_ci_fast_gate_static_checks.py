@@ -118,6 +118,12 @@ class Test(unittest.TestCase):
         self.assertEqual(mod.added_findings("A.xcstrings: identical 25 -> 51\n", "A.xcstrings: identical 25 -> 50\n"),
                          ["A.xcstrings: identical 25 -> 51"])
 
+    def test_localization_parity_compares_every_finding_not_a_sample(self):
+        # cmux#77376: the checker's default 40-line sample shifted when the change lowered other catalogs' counts, and
+        # the base's sample lacked lines the merge's showed, so untouched findings read as the change's.
+        argv = next(argv for name, argv, _ in mod.GUARDS if name == "Localization parity")
+        self.assertEqual(argv[argv.index("--limit") + 1], "0")
+
     def test_info_matches_the_prepush_gates(self):
         spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
         prepush = importlib.util.module_from_spec(spec)
