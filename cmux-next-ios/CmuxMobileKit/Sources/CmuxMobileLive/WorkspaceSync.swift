@@ -1172,13 +1172,21 @@ public final class WorkspaceSync {
             if let whole = Page(first), whole.next == nil { return first }
             return try await client.requestReceiving("list-workspaces").data
         }
-        let takesKnown = daemonCapabilities?.contains(Self.knownCapability) == true
-        let params = try JSONSerialization.data(withJSONObject: takesKnown ? ["known": [String: Any]()] : [String: Any]())
-        return try await Self.wholeList(params: params, pages: true, first: first, resume: freshResume, macID: macID,
-                                        saved: resumeSaver(for: client), firstRows: firstRowsHandler(for: client)) { json in
-            let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-            return try await client.requestReceiving("list-workspaces", params: fields).data
+        // Typed one by one: the one-expression form crashed the compiler's type checker on iOS
+        // ("failed to produce diagnostic for expression", kit run 48061278809).
+        let takesKnown: Bool = daemonCapabilities?.contains(Self.knownCapability) == true
+        var fields: [String: Any] = [:]
+        if takesKnown { fields["known"] = [String: Any]() }
+        let params: Data = try JSONSerialization.data(withJSONObject: fields)
+        let resume: WholeListResume? = freshResume
+        let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
+        let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
+        let page: @Sendable (Data) async throws -> Data = { json in
+            let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            return try await client.requestReceiving("list-workspaces", params: asked).data
         }
+        return try await Self.wholeList(params: params, pages: true, first: first, resume: resume, macID: macID,
+                                        saved: saved, firstRows: firstRows, request: page)
     }
 
     /// The Macs whose daemon paged `list-workspaces` at their last setup (`list-workspaces-page-v1`
@@ -1336,11 +1344,15 @@ public final class WorkspaceSync {
                     let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
                     // A line with no tree yet (its setup's list failed) shows the pages as they come.
                     let firstRows = firstRowsHandler(for: client)
-                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: freshResume, macID: macID,
-                                                         saved: resumeSaver(for: client), firstRows: firstRows) { json in
-                        let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-                        return try await client.requestReceiving("list-workspaces", params: fields).data
+                    // Typed one by one, as in `firstList` (the one-expression form crashed the type checker).
+                    let resume: WholeListResume? = freshResume
+                    let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
+                    let page: @Sendable (Data) async throws -> Data = { json in
+                        let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                        return try await client.requestReceiving("list-workspaces", params: asked).data
                     }
+                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: resume, macID: macID,
+                                                         saved: saved, firstRows: firstRows, request: page)
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply) {
                         let next = await projection.rearrange(arrangement)
