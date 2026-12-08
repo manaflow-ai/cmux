@@ -690,12 +690,12 @@ impl Mux {
             self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
         if never_started {
             launch.seed.clear();
-            if let Some((env, command)) = initial_launch {
-                if !env.is_empty() {
-                    launch.options.extra_env = env;
+            if let Some(initial) = initial_launch {
+                if !initial.env.is_empty() {
+                    launch.options.extra_env = initial.env;
                 }
-                if command.is_some() {
-                    launch.options.command = command;
+                if initial.command.is_some() {
+                    launch.options.command = initial.command;
                 }
             }
         }

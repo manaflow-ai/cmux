@@ -314,6 +314,14 @@ impl Mux {
 // kept row holds the tab through). Its first need starts its first shell,
 // with no previous screen and no marker line.
 
+/// The launch `env` and `command` requested for a failed-create tab, preserved until its first
+/// successful restart.
+#[derive(Debug, Clone)]
+pub(in crate::mux) struct InitialLaunch {
+    pub(in crate::mux) env: Vec<(String, String)>,
+    pub(in crate::mux) command: Option<Vec<String>>,
+}
+
 /// A never-started tab (`Mux::create_lazy_terminal` or `Mux::create_failed_terminal`).
 #[derive(Debug, Clone)]
 pub(crate) struct LazyCreated {
@@ -329,7 +337,7 @@ pub(crate) struct LazyCreated {
     failed_end: Option<TerminalEnd>,
     /// The `extra_env` and `command` the original create requested, preserved in memory until the
     /// first successful restart.
-    initial_launch: Option<(Vec<(String, String)>, Option<Vec<String>>)>,
+    initial_launch: Option<InitialLaunch>,
 }
 
 thread_local! {
@@ -484,10 +492,7 @@ impl Mux {
 
     /// The `extra_env` and `command` saved for a never-started failed-create tab, used on its
     /// first restart so app-provided shell env and args are preserved.
-    pub(in crate::mux) fn lazy_initial_launch(
-        &self,
-        terminal_id: &str,
-    ) -> Option<(Vec<(String, String)>, Option<Vec<String>>)> {
+    pub(in crate::mux) fn lazy_initial_launch(&self, terminal_id: &str) -> Option<InitialLaunch> {
         self.terminal_respawns
             .lazy_created
             .lock()
@@ -626,7 +631,8 @@ impl Mux {
         };
         let incarnation = TerminalId::random()?.to_hex();
         let cwd = opts.cwd.clone();
-        let initial_launch = Some((opts.extra_env.clone(), opts.command.clone()));
+        let initial_launch =
+            Some(InitialLaunch { env: opts.extra_env.clone(), command: opts.command.clone() });
         let surface = match Surface::exited_terminal_placeholder_with_identities(
             id,
             opts,
