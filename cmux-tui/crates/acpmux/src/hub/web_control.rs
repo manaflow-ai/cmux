@@ -354,6 +354,11 @@ impl Hub {
     ) -> Result<(), RpcError> {
         self.web_control_check(session, control, device)?;
         self.full_access_hold(&session.meta(), control, device)?;
+        // A steer the phone served as the app sent, queued or sent at its turn's start, is the
+        // app's only while that phone's Full access holds, as its queued prompt is.
+        if let Some(e) = self.phone_as_app_ended(control, device) {
+            return Err(e);
+        }
         if control != Control::Web {
             return Ok(());
         }
@@ -673,6 +678,13 @@ impl Hub {
         let device = device.filter(|_| control == Control::Local)?;
         if self.owner_phone_as_app(Some(device)) {
             return None;
+        }
+        // Restored from a record that did not say who sent it (`phone_sender.rs`).
+        if device == super::remote_floor::phone_sender::SENDER_UNKNOWN {
+            let e = "this was queued before cmux recorded who sent it, so it does not run by itself; send it again";
+            return Some(
+                RpcError::new(-32000, e).with_data(json!({"reason": "remote.sender_unknown"})),
+            );
         }
         Some(
             RpcError::new(

@@ -267,6 +267,7 @@ impl Hub {
                     "control": by.control.as_str(),
                     "trustGate": by.trust_gate,
                     "fullAccessDevice": by.full_access_device.clone(),
+                    "phoneAsApp": self.phone_record(by.control, by.full_access_device.as_deref()),
                     "from": by.from.clone(),
                     "person": by.person,
                     "why": "manual",

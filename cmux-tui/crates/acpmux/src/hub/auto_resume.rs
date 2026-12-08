@@ -379,6 +379,9 @@ pub(super) struct CutTurn<'a> {
     pub prompt_id: &'a str,
     pub turn_id: &'a str,
     pub control: Control,
+    /// The paired device that sent its prompt (`PromptOptions::full_access_device`): its
+    /// continuation is that sender's too, checked again at its dispatch.
+    pub device: Option<&'a str>,
     pub trust_gate: bool,
     pub error: &'a str,
     pub not_before: Option<u64>,
@@ -970,7 +973,7 @@ impl Hub {
         let (root, turn_id, error) =
             (root.to_owned(), cut.turn_id.to_owned(), cut.error.to_owned());
         let (control, trust_gate, not_before) = (cut.control, cut.trust_gate, cut.not_before);
-        let from = cut.from.map(str::to_owned);
+        let (from, device) = (cut.from.map(str::to_owned), cut.device.map(str::to_owned));
         let slash = cut.slash.map(str::to_owned);
         let (hub, session) = (self.clone(), session.clone());
         // Off the turn's path: the turn lock is still held here.
@@ -1041,6 +1044,7 @@ impl Hub {
             msg.set("delayMs", json!(delay));
             msg.set("error", json!(error));
             msg.set("control", json!(control.as_str()));
+            msg.set("phoneAsApp", hub.phone_record(control, device.as_deref()));
             msg.set("trustGate", json!(trust_gate));
             msg.set("notBefore", json!(not_before));
             if parked {
@@ -1075,27 +1079,18 @@ impl Hub {
             };
             if set {
                 // Its wait may shorten the chat's idle period (`idle_governor.rs`): the reaper
-                // takes the new deadline.
+                // takes the new deadline. The phone's that sent its prompt ends it early when
+                // that phone's Full access does (`phone_sweep.rs`).
                 hub.idle_wake.notify_one();
+                hub.phone_wait(&session, control, device.as_deref(), &wake);
                 hub.wait_retry(&session, &turn_id, reason, next_at, &wake).await;
-                let cut = CutTurn {
-                    from: from.as_deref(),
-                    prompt_id: &root,
-                    turn_id: &turn_id,
-                    control,
-                    trust_gate,
-                    error: &error,
-                    not_before: None,
-                    slash: slash.as_deref(),
-                };
-                hub.resume_or_compact(&session, cut, attempt, Some((wake, reason))).await;
-                return;
             }
             let cut = CutTurn {
                 from: from.as_deref(),
                 prompt_id: &root,
                 turn_id: &turn_id,
                 control,
+                device: device.as_deref(),
                 trust_gate,
                 error: &error,
                 not_before: None,
@@ -1926,6 +1921,7 @@ impl Hub {
             resend: true,
             control: cut.control,
             trust_gate: cut.trust_gate,
+            full_access_device: cut.device.map(str::to_owned),
             provenance: Some(provenance),
             after_turn: Some(cut_turn.to_owned()),
             fired: Some(fired_gen),

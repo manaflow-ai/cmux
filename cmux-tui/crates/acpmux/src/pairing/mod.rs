@@ -551,6 +551,34 @@ impl Pairing {
         inner.store.devices.iter().find(|d| d.name == name && live(d)).map(|d| d.id.clone())
     }
 
+    /// The record name of the live phone `id` is now ([`Pairing::current_phone`]): the Mac app
+    /// issues one phone every credential under one name, so a run kept to run later names its
+    /// phone by it, across reissues and restarts (`hub/phone_sender.rs`). None once removed.
+    pub fn phone_name(&self, id: &str) -> Option<String> {
+        let id = self.current_phone(id)?;
+        self.lock().store.devices.iter().find(|d| d.id == id).map(|d| d.name.clone())
+    }
+
+    /// The live phone record named `name` that a run kept since `since_ms` names now: none when
+    /// the person removed a phone of that name at or after `since_ms`, also once one is paired
+    /// again under it (a new phone). A reissue drops the record it replaces, so only a removal
+    /// leaves a revoked record.
+    pub fn phone_named(&self, name: &str, since_ms: u64) -> Option<String> {
+        let inner = self.lock();
+        let mut named =
+            inner.store.devices.iter().filter(|d| d.role == Role::Phone && d.name == name);
+        if named.clone().any(|d| d.revoked_ms.is_some_and(|at| at >= since_ms)) {
+            return None;
+        }
+        named.find(|d| d.revoked_ms.is_none()).map(|d| d.id.clone())
+    }
+
+    /// Whether this store ever held a phone record, live or removed: with none, no Local request
+    /// ever came from the phone served as the app (`server/pairing.rs` `origin_of`).
+    pub fn ever_paired_phone(&self) -> bool {
+        self.lock().store.devices.iter().any(|d| d.role == Role::Phone)
+    }
+
     /// Whether device `id` is the owner's own paired phone now: a live `phone` record. Only the
     /// person issues one (`_acpmux/pair_issue`), from the Mac app, for a phone its mobile host
     /// lists under Settings > Mobile > Phones and admits only under the Mac owner's account

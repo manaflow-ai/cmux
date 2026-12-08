@@ -939,7 +939,7 @@ impl Hub {
         // `prompt`, `control`, `trustGate`, the provenance and the sending agent let a new daemon
         // run it (`restore_queues`). Made, and its images kept, before the queue's lock: a large
         // image is written without holding up the queue.
-        let mut queued = json!({"text": p.text, "client": p.client, "promptId": p.prompt_id, "turnId": turn_id, "prompt": p.blocks, "control": p.control.as_str(), "trustGate": p.trust_gate, "cloudMobile": p.cloud_mobile});
+        let mut queued = json!({"text": p.text, "client": p.client, "promptId": p.prompt_id, "turnId": turn_id, "prompt": p.blocks, "control": p.control.as_str(), "trustGate": p.trust_gate, "cloudMobile": p.cloud_mobile, "phoneAsApp": self.phone_record(p.control, p.full_access_device)});
         if let Some(agent) = p.agent {
             queued.set("fromAgent", json!(agent));
         }
@@ -1682,7 +1682,7 @@ impl Hub {
             "trustGate": msg.get("trustGate").and_then(Value::as_bool).unwrap_or(true),
             "restored": "unstarted",
         });
-        for k in ["control", "cloudMobile", "images", "inlineParts", "pasted", "_meta"] {
+        for k in unstarted_prompt::KEPT {
             if let Some(v) = msg.get(k) {
                 queued.set(k, v.clone());
             }

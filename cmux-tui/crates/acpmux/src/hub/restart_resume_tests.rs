@@ -785,3 +785,34 @@ fn replayed_terminal_tool_update_closes_the_call() {
     assert!(tools.is_empty());
     assert_eq!(omitted, ToolOmission::None);
 }
+
+/// A restart's continuation of a Local turn keeps who sent it (`phone_sender.rs`): the phone
+/// served as the app its turn or a steer into it names, so the continuation runs as the app only
+/// while that phone's Full access holds; the Mac app's own turn stays the Mac app's.
+#[tokio::test]
+async fn a_restart_continuation_keeps_the_phone_that_sent_the_cut_turn() {
+    let cases = [
+        ("phone", json!("phone-iphone"), None, json!("phone-iphone")),
+        ("mac", Value::Null, None, Value::Null),
+        ("steered", Value::Null, Some(json!("phone-iphone")), json!("phone-iphone")),
+    ];
+    for (tag, device, steer, want) in cases {
+        let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+        let started = json!({"turnId": "t2", "promptId": "p2", "control": "local",
+            "trustGate": false, "device": device});
+        hub.append(&session, "mux", "turn_started", started);
+        hub.append(&session, "in", "user_message", json!({"turnId": "t2", "text": "do it"}));
+        if let Some(phone) = steer {
+            let steered = json!({"turnId": "t2", "text": "and this", "steer": true,
+                "phoneAsApp": phone});
+            hub.append(&session, "in", "user_message", steered);
+        }
+        let id = hub.log_restart_continuation(&session, "t2").expect(tag);
+        let events = hub.events("c1", 0, 10_000).unwrap();
+        let queued = events.iter().find(|e| e.kind == "queued" && e.msg["promptId"] == id);
+        let queued = queued.unwrap_or_else(|| panic!("{tag}: {events:?}"));
+        assert_eq!(queued.msg.get("phoneAsApp"), Some(&want), "{tag}: {}", queued.msg);
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

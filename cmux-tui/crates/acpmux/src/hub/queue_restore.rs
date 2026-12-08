@@ -179,6 +179,8 @@ impl Hub {
                                 "prompt",
                                 "control",
                                 "trustGate",
+                                // Its sender: the editor's now (`phone_sender.rs`).
+                                "phoneAsApp",
                                 "inlineParts",
                                 "displayParts",
                                 "images",
@@ -389,9 +391,10 @@ impl Hub {
                         agent,
                         class,
                         supersede,
-                        // A restored prompt names no machine: it does not run a chat out of its
-                        // policy's mode (`Hub::full_access_hold`).
-                        full_access_device: None,
+                        // A restored Web one names no machine: it does not run a chat out of its
+                        // policy's mode (`Hub::full_access_hold`). A Local one names the phone
+                        // served as the app that sent it, if one did (`phone_sender.rs`).
+                        full_access_device: self.restored_phone(&e.msg, control, e.at),
                         message_id: restored_message_opts.message_id,
                         message_sender: restored_message_opts.message_sender,
                     },
@@ -431,3 +434,7 @@ impl Hub {
         None
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "phone_deferred_tests.rs"]
+mod phone_deferred_tests;

@@ -53,6 +53,7 @@ pub(super) struct Compaction {
     error: String,
     from: Option<String>,
     control: Control,
+    device: Option<String>,
     trust_gate: bool,
 }
 
@@ -175,6 +176,7 @@ impl Hub {
                         prompt_id: &step.root,
                         turn_id: &turn,
                         control: step.control,
+                        device: step.device.as_deref(),
                         trust_gate: step.trust_gate,
                         error: &step.error,
                         not_before: None,
@@ -258,6 +260,7 @@ impl Hub {
                 error: cut.error.to_owned(),
                 from: cut.from.map(str::to_owned),
                 control: cut.control,
+                device: cut.device.map(str::to_owned),
                 trust_gate: cut.trust_gate,
             });
         let mut provenance = json!({"kind": "auto_resume", "promptId": root, "attempt": attempt, "turnId": cut_turn, "step": "compact"});
@@ -275,6 +278,7 @@ impl Hub {
             resend: true,
             control: cut.control,
             trust_gate: cut.trust_gate,
+            full_access_device: cut.device.map(str::to_owned),
             provenance: Some(provenance),
             after_turn: Some(cut_turn.to_owned()),
             fired: Some(fired_gen),

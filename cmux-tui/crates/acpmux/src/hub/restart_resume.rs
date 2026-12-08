@@ -471,6 +471,9 @@ impl Hub {
         // the `user_message` that started it and those steered into it.
         let (mut prompt_id, mut control, mut gate) = (None::<String>, None::<String>, None);
         let mut cloud_mobile = false;
+        // Who sent a Local turn: the phone served as the app it or a steer into it names
+        // (`phone_sender.rs`), else the Mac app, as an adopted turn is.
+        let mut phone = Value::Null;
         let mut prompts: Vec<String> = Vec::new();
         let mut images: Vec<Value> = Vec::new();
         // A Web steer made the turn a Web turn (`web_control.rs` `check_steer`).
@@ -533,6 +536,7 @@ impl Hub {
                     tool_start = Some(e.seq);
                     prompt_id = field("promptId");
                     control = field("control");
+                    phone = e.msg.get("device").cloned().unwrap_or_default();
                     gate = e.msg.get("trustGate").and_then(Value::as_bool);
                     cloud_mobile =
                         e.msg.get("cloudMobile").and_then(Value::as_bool).unwrap_or(false);
@@ -564,6 +568,10 @@ impl Hub {
                 }
                 "turn_stop_requested" if is_turn => stopped = true,
                 "user_message" if is_turn => {
+                    let sender = e.msg.get(crate::hub::remote_floor::phone_sender::KEY);
+                    if phone.is_null() {
+                        phone = sender.filter(|s| s.is_string()).cloned().unwrap_or_default();
+                    }
                     let named = e.msg.get("images").and_then(Value::as_array);
                     let shown = named.map_or(0, Vec::len);
                     images.extend(named.into_iter().flatten().cloned());
@@ -732,6 +740,9 @@ impl Hub {
             "trustGate": control == "web" || gate.unwrap_or(false),
             "cloudMobile": cloud_mobile,
         });
+        if control == "local" {
+            queued.set(crate::hub::remote_floor::phone_sender::KEY, phone);
+        }
         if !images.is_empty() {
             queued.set("images", Value::Array(images));
         }

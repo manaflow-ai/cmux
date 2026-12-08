@@ -311,7 +311,7 @@ async fn adoption_finds_a_carried_turn_whose_prompt_had_not_gone_out() {
     assert!(work.turn.is_none());
     let (from, record) = work.carry_next.clone().expect("the carried turn is named");
     assert_eq!(from, "t1");
-    let next = super::super::carried_turn::NextTurn::from_record(&record).unwrap();
+    let next = super::super::carried_turn::NextTurn::from_record(&record, &hub).unwrap();
     assert_eq!((next.next.turn_id.as_str(), next.next.prompt_id.as_str()), ("t2", "p-late"));
     assert_eq!(next.next.control, Control::Web, "raised before its start");
     assert!(next.continues.trust_gate, "its trust gate");

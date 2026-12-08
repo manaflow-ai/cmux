@@ -97,10 +97,22 @@ where a section below says otherwise, this section wins.
   (Settings > Mobile, `SessionExposure`) is their own choice and stays.
 - **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
   credential, as before. Turning its Full access off ends its open connections, and it connects
-  again under acpmux's Web rules. What it sent as the app and that has not run yet (a queued
-  prompt, a steer its agent reads only after the turn it went into ended) is refused then with
-  `remote.full_access_ended` (`Hub::phone_as_app_ended`); the phone sends it again under the
-  rules it has now.
+  again under acpmux's Web rules. Its own turn that runs then ends, in any mode. What it sent as
+  the app and that has not run yet is refused then with `remote.full_access_ended`
+  (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
+  before its turn showed, a steer its agent has not read (taken back), a message a bridged
+  chat's rate-limit hold keeps, the continuation of its cut turn. The phone sends it again under
+  the rules it has now. Each is checked again as it runs, also when it runs later: a carried turn
+  at every carry, a first send or model retry, a handoff the phone started, a prompt the phone
+  edited or sent now (the editor's or sender's device).
+- **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
+  pairing record's name (`phoneAsApp`, `hub/phone_sender.rs`), which the person gives it; the
+  phone's own request names no sender. Read back, it is the live phone record of that name,
+  unless a phone of that name was removed since: then it is refused. A record from before records
+  named their sender runs as the Mac app's only when acpmux wrote it itself (a trigger, an inbox
+  notice, its compactions) or the Mac never paired a phone; any other is refused once with
+  `remote.sender_unknown`. A turn that was already running at such a restart (adopted, carried
+  or continued) is the Mac app's, as it was.
 
 ## Who the peer is
 
