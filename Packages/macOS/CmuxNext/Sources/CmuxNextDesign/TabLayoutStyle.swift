@@ -27,20 +27,26 @@ public nonisolated enum TabLayoutStyle: String, Sendable, CaseIterable, Codable 
     /// Whether the active tab runs down into the content card as a connected sheet.
     public var connectsActiveTab: Bool { self == .connectedSheet }
 
-    /// The outer bezel inset around each rounded island card (5 pt across both layouts, matching the 5 pt
-    /// vertical tab spacing and concentric 11 pt corner radius inside macOS 26's 16 pt window).
+    /// The outer bezel inset around each rounded island card: matches the vertical padding above and below
+    /// the tab pill (`PaneChromeMetrics.tabGap`, 3.5 pt at Default, 2.5 pt at Compact, 4.0 pt at Comfortable)
+    /// so every outer edge, split gap, and column moat in Shell and Connected Tab Sheet is equal.
     @MainActor public var bezelInset: CGFloat {
-        switch self {
-        case .shell: Metrics.scale(5)
-        case .connectedSheet: Metrics.scale(5)
-        }
+        let gap = PaneChromeMetrics.currentResolved(scale: 2).tabGap
+        return gap > 0 ? gap : Metrics.scale(3.5)
     }
 
-    /// The rounded card's corner radius in a window with `windowCornerRadius`: concentric with
-    /// macOS 26's 16 pt window (11 pt), kept across fullscreen so toggling fullscreen reshapes nothing.
+    /// The rounded card's corner radius in a window with `windowCornerRadius`: concentric with the window
+    /// across its outer inset (`bezelInset + PaneTabRowRim.height`), kept across fullscreen so toggling
+    /// fullscreen reshapes nothing.
     @MainActor public func cardCornerRadius(windowCornerRadius: CGFloat) -> CGFloat {
-        let base: CGFloat = windowCornerRadius > 0 ? max(0, windowCornerRadius - Metrics.scale(5)) : Metrics.scale(11)
-        return max(Metrics.scale(6), base)
+        let outer = windowCornerRadius > 0 ? windowCornerRadius : Metrics.standardWindowCornerRadius
+        return max(Metrics.scale(6), outer - (bezelInset + PaneTabRowRim.height))
+    }
+
+    /// Corner radius of a control nested `inset` points inside a Shell / Connected Tab Sheet card or tab pill:
+    /// concentric with ``cardCornerRadius(windowCornerRadius:)`` (`cardRadius - inset`).
+    @MainActor public func innerCornerRadius(inset: CGFloat, windowCornerRadius: CGFloat = Metrics.standardWindowCornerRadius) -> CGFloat {
+        Metrics.corners.nested(in: cardCornerRadius(windowCornerRadius: windowCornerRadius), inset: inset)
     }
 
     /// Concave fillet radius where the active tab meets the content card in Connected Tab Sheet.

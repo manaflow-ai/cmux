@@ -20,8 +20,14 @@ public extension Metrics {
     /// A corner radius the person set (``cornerRadiusIsSet``) keeps every button on it instead, as the concentric chain
     /// from that radius needs.
     static func buttonCornerRadius(proportionalTo side: CGFloat) -> CGFloat {
-        Metrics.memo.rules.answer(ButtonCornerRule(buttonCornerRadius: buttonCornerRadius, proportionalTo: side,
-                                             cornerRadiusIsSet: cornerRadiusIsSet))
+        // In Shell / Connected Tab Sheet, icon buttons nested inside a tab-height row or pill stay concentric
+        // with the card/tab corner across their vertical inset `(tabHeight - side) / 2`.
+        if CornerFlush.isShellActive, !cornerRadiusIsSet {
+            let inset = max(0, (tabHeight - side) / 2)
+            return min(TabLayoutStyle.current.innerCornerRadius(inset: inset), side / 2)
+        }
+        return Metrics.memo.rules.answer(ButtonCornerRule(buttonCornerRadius: buttonCornerRadius, proportionalTo: side,
+                                                          cornerRadiusIsSet: cornerRadiusIsSet))
     }
 
     /// The corner of a toolbar icon button's hover, pressed and active fill on a button `side` points tall: a look's

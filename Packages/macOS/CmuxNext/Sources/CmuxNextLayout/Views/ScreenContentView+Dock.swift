@@ -144,7 +144,8 @@ extension ScreenContentView {
                 backdrops[entry.column] = view
                 return view
             }()
-            view.place(cover: entry.glass, column: entry.frame, paneCornerRadius: context.style.paneCornerRadius)
+            view.place(cover: entry.glass, column: entry.frame, paneCornerRadius: context.style.paneCornerRadius,
+                       isShell: context.style.shellIslands)
         }
         reconcileFloatingCards()
         ensureStacking()

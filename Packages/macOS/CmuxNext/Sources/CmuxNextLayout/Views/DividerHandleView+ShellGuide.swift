@@ -22,10 +22,10 @@ extension DividerHandleView {
         }
     }
 
-    /// Centered 3 pt tactile capsule pill inside the Shell / Connected Tab Sheet 5 pt moat.
+    /// Centered tactile capsule pill inside the Shell / Connected Tab Sheet moat, sized to stay clear of adjacent card rims.
     func islandPillFrame(along guide: CGRect) -> CGRect {
         guard isShellIslandSplit, guide.width > 0 || guide.height > 0 else { return .zero }
-        let t = Metrics.lineWidth(3)
+        let t = Metrics.lineWidth(min(3, max(1.5, TabLayoutStyle.current.bezelInset - 1)))
         let maxLen = Metrics.scale(44)
         return switch axis {
         case .horizontal:

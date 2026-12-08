@@ -61,8 +61,8 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         ])
         density.update { [weak self] in
             guard let self else { return }
-            // The tab's ratio on its own side (Lucas 2026-11-15: one shape at every density).
-            layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: side(toolbar: toolbar))
+            // Toolbar buttons match OmnibarStyle (concentric with the Shell card); overlay buttons keep the proportional corner.
+            layer?.cornerRadius = toolbar ? OmnibarStyle.buttonCornerRadius : Metrics.buttonCornerRadius(proportionalTo: side(toolbar: false))
             applyIcon()
             onDensityChange?(); updateFill()
         }

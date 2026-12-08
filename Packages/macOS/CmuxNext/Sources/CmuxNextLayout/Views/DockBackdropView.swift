@@ -14,6 +14,7 @@ final class DockBackdropView: NSView {
     private let fill = CALayer()
     private let rimMask = CAShapeLayer()
     private var column: CGRect = .zero
+    private var isShell = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -37,8 +38,9 @@ final class DockBackdropView: NSView {
 
     /// `cover` is the backdrop's frame in the superview; `column` the
     /// docked column inside it (superview coordinates).
-    func place(cover: CGRect, column: CGRect, paneCornerRadius: CGFloat) {
+    func place(cover: CGRect, column: CGRect, paneCornerRadius: CGFloat, isShell: Bool = false) {
         if frame != cover { frame = cover }
+        self.isShell = isShell
         let inner = column.offsetBy(dx: -cover.minX, dy: -cover.minY)
         let rim = max(0, (cover.width - column.width) / 2)
         // The rim is the dock's padding outside the column: its corner is concentric with the column's.
@@ -47,6 +49,7 @@ final class DockBackdropView: NSView {
         CATransaction.setDisableActions(true)
         shadowView.frame = bounds
         surface.frame = bounds
+        surface.isHidden = isShell
         surface.cornerRadius = outerRadius
         let outer = CGPath(roundedRect: bounds, cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil)
         let path = CGMutablePath()
@@ -54,12 +57,14 @@ final class DockBackdropView: NSView {
         path.addPath(CGPath(roundedRect: inner, cornerWidth: paneCornerRadius, cornerHeight: paneCornerRadius, transform: nil))
         rimMask.frame = bounds
         rimMask.path = path
-        fill.frame = inner
-        fill.cornerRadius = paneCornerRadius
+        // In Shell Islands, cover the dock's glass rect with the opaque recessed Shell tone (no square bright
+        // box behind its tab strip or corners, and no Liquid Glass rim cutting across the moat between columns).
+        fill.frame = isShell ? bounds : inner
+        fill.cornerRadius = isShell ? 0 : paneCornerRadius
         if let layer = shadowView.layer {
-            layer.shadowPath = outer
+            layer.shadowPath = isShell ? nil : outer
             // The raised elevation step (PopupStyle.elevation2), not an opaque halo.
-            layer.shadowOpacity = Float(PopupStyle.elevation2.alpha)
+            layer.shadowOpacity = isShell ? 0 : Float(PopupStyle.elevation2.alpha)
             layer.shadowRadius = PopupStyle.elevation2.layerRadius
             layer.shadowOffset = PopupStyle.elevation2.layerOffset()
         }
@@ -80,10 +85,19 @@ final class DockBackdropView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            // Opaque: the user's docks background laid over it (R55).
-            fill.backgroundColor = Palette.opaqueFill(for: .docks, base: Palette.windowBackground.withAlphaComponent(1)).cgColor
+            // Opaque: the user's docks background laid over it (R55). In Shell Islands, match the recessed
+            // Shell tone so the docked column's tab strip and rounded corners blend seamlessly into the moat.
+            let base = Palette.opaqueFill(for: .docks, base: Palette.windowBackground.withAlphaComponent(1))
+            if isShell {
+                let alpha = Metrics.mainPaneChromeShade(isDark: themeTokens.isDark, tokens: themeTokens, frosted: false)
+                let ink = Metrics.chromeFrameInk(themeTokens, frosted: false).usingColorSpace(.sRGB) ?? .black
+                let srgb = base.usingColorSpace(.sRGB) ?? base
+                fill.backgroundColor = (srgb.blended(withFraction: alpha, of: ink) ?? base).cgColor
+            } else {
+                fill.backgroundColor = base.cgColor
+            }
             shadowView.layer?.shadowColor = Palette.shadow.cgColor
         }
-        surface.applyTheme()
+        if !isShell { surface.applyTheme() }
     }
 }

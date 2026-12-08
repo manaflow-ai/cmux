@@ -16,7 +16,7 @@ import CmuxNextSidebar
 // toggle off the set stays nil and onScreen empty, also while window docks arrange the frame (`setOnScreen`).
 extension WindowController {
     /// The gap between workspaces shown side by side.
-    static var multiViewGap: CGFloat { Metrics.space2 }
+    static var multiViewGap: CGFloat { CornerFlush.isShellActive ? TabLayoutStyle.current.bezelInset : Metrics.space2 }
     /// The setting or Debug toggle, read where the window's show observer tracks it, so turning it off goes back to one workspace.
     static var multiViewEnabled: Bool { SidebarTunables.multiViewOn }
 
