@@ -20,6 +20,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveKeyedCreation.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
     "cmux-next-ios/rust/crates/cmux-mobile-host/src/creation_log.rs",
     "cmux-next-ios/rust/crates/cmux-mobile-host/src/side_completion.rs",

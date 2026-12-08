@@ -208,7 +208,8 @@ final class MacFolderAccessUITests: XCTestCase {
     private func openMenu(_ app: XCUIApplication) {
         let new = element(app, "workspaces.new")
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
-        new.press(forDuration: 1.0)
+        // The floating compose button opens its panel on a tap (a long press works too).
+        new.tap()
     }
 
     @MainActor

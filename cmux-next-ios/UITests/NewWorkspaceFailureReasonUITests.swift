@@ -98,7 +98,11 @@ final class NewWorkspaceFailureReasonUITests: XCTestCase {
     private func tapNewWorkspace(_ app: XCUIApplication) {
         let new = app.descendants(matching: .any)["workspaces.new"].firstMatch
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
+        // The floating compose button opens its panel; its New Workspace row creates the workspace.
         new.tap()
+        let row = app.descendants(matching: .any)["workspaces.compose.newWorkspace"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "compose panel's New Workspace row\n\(app.debugDescription)")
+        row.tap()
     }
 
     @MainActor

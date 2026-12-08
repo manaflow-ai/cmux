@@ -1,9 +1,10 @@
 import XCTest
 
-/// A plain tap on New Workspace opens the new workspace on an agent chat, not a terminal
-/// (Aziz, 2026-11-17). The terminal stays one item away (long press › New Terminal
-/// Workspace), and a Mac that can't start an agent from the phone still gets a terminal.
-/// Mock data: the Mac Studio's workspaces are open in project folders, so the tap's chat
+/// The compose panel's New Workspace row (the floating + › New Workspace, formerly the bar
+/// button's plain tap) opens the new workspace on an agent chat, not a terminal
+/// (Aziz, 2026-11-17). The terminal stays one row away (+ › New Terminal Workspace), and a
+/// Mac that can't start an agent from the phone still gets a terminal.
+/// Mock data: the Mac Studio's workspaces are open in project folders, so the row's chat
 /// starts in the most recent one.
 final class NewWorkspaceDefaultAgentUITests: XCTestCase {
     override func setUp() {
@@ -31,9 +32,9 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
         let app = launch(look: look)
         let new = app.descendants(matching: .any)["workspaces.new"].firstMatch
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
-        new.press(forDuration: 1.0)
+        new.tap()
         let terminal = app.descendants(matching: .any)["workspaces.newTerminal"].firstMatch
-        XCTAssertTrue(terminal.waitForExistence(timeout: 5), "New Terminal Workspace in the menu\n\(app.debugDescription)")
+        XCTAssertTrue(terminal.waitForExistence(timeout: 5), "New Terminal Workspace in the compose panel\n\(app.debugDescription)")
         attach(app, "2-menu-terminal-item-\(look)")
         terminal.tap()
         expectPage(app, chat: false, "\(look): New Terminal Workspace opens the new workspace on a terminal")
@@ -94,7 +95,11 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
     private func tapNewWorkspace(_ app: XCUIApplication) {
         let new = app.descendants(matching: .any)["workspaces.new"].firstMatch
         XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
+        // The floating compose button opens its panel; its New Workspace row creates the workspace.
         new.tap()
+        let row = app.descendants(matching: .any)["workspaces.compose.newWorkspace"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "compose panel's New Workspace row\n\(app.debugDescription)")
+        row.tap()
     }
 
     /// The pushed workspace page shows a chat (an `agentChat.` element) or a terminal (a

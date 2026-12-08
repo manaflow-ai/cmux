@@ -17,6 +17,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFolderBrowser.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/FolderAccessPage.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsScreen.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/MacFolderDemo.swift",

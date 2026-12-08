@@ -12,8 +12,8 @@ import XCTest
 /// hides the navigation bar; after Back the Workspaces root must show it again, with its title and
 /// buttons, however the page got there.
 ///
-/// Every case ends on the root after Back and checks the bar, its title, Teams and New Workspace,
-/// and that the list starts under the bar. A frame of each step is attached; with the fleet step's
+/// Every case ends on the root after Back and checks the bar, its title and Teams, the floating
+/// New Workspace (compose) button, and that the list starts under the bar. A frame of each step is attached; with the fleet step's
 /// `video` argument the recording shows the same moments (`NAVBAR` lines carry the times).
 final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     override func setUp() {
@@ -291,8 +291,8 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         assertRootBar(app, "\(step)-03-root-settled")
     }
 
-    /// The Workspaces root's navigation bar: present, under the status bar, with its title, Teams
-    /// and New Workspace, and the list starting under it.
+    /// The Workspaces root's navigation bar: present, under the status bar, with its title and
+    /// Teams, the floating New Workspace (compose) button above the tab bar, and the list starting under it.
     @MainActor
     private func assertRootBar(_ app: XCUIApplication, _ step: String) {
         let bar = app.navigationBars["Workspaces"]
@@ -312,7 +312,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         XCTAssertGreaterThan(frame.minY, 20, "\(step): the bar sits under the status bar")
         XCTAssertTrue(title.exists, "\(step): the bar shows its title \"Workspaces\"")
         XCTAssertTrue(teams.exists && teams.isHittable, "\(step): Teams is in the bar and tappable")
-        XCTAssertTrue(new.exists && new.isHittable, "\(step): New Workspace is in the bar and tappable")
+        XCTAssertTrue(new.exists && new.isHittable, "\(step): the floating New Workspace button is there and tappable")
     }
 
     // MARK: Helpers

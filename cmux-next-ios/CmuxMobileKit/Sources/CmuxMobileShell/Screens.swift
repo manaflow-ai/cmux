@@ -123,8 +123,8 @@ struct WorkspacesScreen: View {
             split
         } else {
             stack
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
-                               started: { shell.startedTask($0) })
+                .workspaceComposeButton(creator: shell.creator, store: shell.store, filter: shell.macFilter,
+                                        atRoot: shell.workspacesPath.isEmpty, started: { shell.startedTask($0) })
         }
     }
 
@@ -197,9 +197,9 @@ struct WorkspacesScreen: View {
                 // a second one beside it.
                 .toolbar(removing: .sidebarToggle)
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
-                // The list is always the split's root: New Task stays with it.
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
-                               started: { shell.startedTask($0) })
+                // The list is always the split's root: the compose button stays with it.
+                .workspaceComposeButton(creator: shell.creator, store: shell.store, filter: shell.macFilter,
+                                        atRoot: true, started: { shell.startedTask($0) })
         } detail: {
             if let open {
                 NavigationStack {
@@ -261,7 +261,7 @@ struct WorkspacesScreen: View {
         )
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
-            // The list's own bar (title, Teams, New Workspace), back after the workspace page that
+            // The list's own bar (title, Teams, the Mac filter), back after the workspace page that
             // hides it, however the page opened (a tap, a link, the launch restore; Aziz 2026-12-04).
             .navigationBarOwned(.visible)
     }
