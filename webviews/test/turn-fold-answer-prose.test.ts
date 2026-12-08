@@ -75,10 +75,14 @@ for (const arm of ARMS) {
     expect(texts(closed(turn(short, send(27.5), "I sent the question.")))).toEqual([short, "I sent the question."]);
   });
 
-  test(`${arm}: a table answer before any call stays beside the fold`, () => {
+  test(`${arm}: a table answer before any call stays beside the fold on non-answer arms and collapses under answer`, () => {
     withArm(arm);
     const table = "Small is slower.\n\n| lane | time |\n| --- | ---: |\n| small | 14s |\n| huge | 3s |";
-    expect(texts(closed(turn(table, bash(27.5), "Done.")))).toContain(table);
+    if (arm === "answer") {
+      expect(texts(closed(turn(table, bash(27.5), "Done.")))).toEqual(["Done."]);
+    } else {
+      expect(texts(closed(turn(table, bash(27.5), "Done.")))).toContain(table);
+    }
   });
 }
 

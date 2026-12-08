@@ -250,6 +250,7 @@ test("floating beside a side panel, the card's right edge is the chat's", async 
   });
   const aside = container.querySelector<HTMLElement>(SESSION_INFO)!;
   expect(aside.style.getPropertyValue("--acpmux-session-info-side")).toBe("736px");
+  expect(aside.hasAttribute("data-beside-side")).toBe(true);
   const css = readFileSync(
     new URL("../src/agent-session/acpmux/session-info/sessionInfo.css", import.meta.url),
     "utf8",

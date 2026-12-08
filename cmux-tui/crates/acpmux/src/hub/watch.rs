@@ -690,15 +690,14 @@ impl Hub {
                         };
                         *open = Some(self.begin_watched_turn(session, &text, at, prompt_id));
                     }
-                    Step::Answer(mut text) => {
-                        // The pieces of one answer (text around a tool call) read as paragraphs.
-                        if let Some(turn) = open.as_mut() {
-                            if turn.answered {
-                                text.insert_str(0, "\n\n");
-                            }
-                            turn.answered = true;
-                        }
+                    Step::Answer(text) => {
+                        let text = prepend_watched_gap(open.as_mut(), text);
                         let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}});
+                        self.append_at(session, "in", "agent_message_chunk", update, None, at);
+                    }
+                    Step::Commentary(text) => {
+                        let text = prepend_watched_gap(open.as_mut(), text);
+                        let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}, "_meta": {"codex": {"phase": "commentary"}}}}});
                         self.append_at(session, "in", "agent_message_chunk", update, None, at);
                     }
                     // A line Claude Code wrote into the open turn (a task notification, a peer's
@@ -981,6 +980,16 @@ impl Hub {
         }
         Ok(self.session_summary(session))
     }
+}
+
+fn prepend_watched_gap(open: Option<&mut WatchedTurn>, mut text: String) -> String {
+    if let Some(turn) = open {
+        if turn.answered {
+            text.insert_str(0, "\n\n");
+        }
+        turn.answered = true;
+    }
+    text
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

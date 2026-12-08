@@ -574,6 +574,7 @@ fn a_harness_line_replays_in_place_marked_with_its_origin() {
         answer_at: Some(5),
         tools: vec![tool("c1"), tool("c2")],
         harness: vec![line(LineOrigin::TaskNotification, 1), line(LineOrigin::Peer, 2)],
+        ..PastTurn::default()
     };
     let records = turn_records(&turn, "sid", "t", "p");
     let shape: Vec<String> = records
@@ -606,4 +607,97 @@ fn a_harness_line_replays_in_place_marked_with_its_origin() {
     assert_eq!(records[7].msg["promptId"], json!("p-harness-1"));
     assert!(crate::adopt_replay::harness_row(note));
     assert!(!crate::adopt_replay::harness_row(&records[1].msg));
+}
+
+#[test]
+fn claude_native_turn_preserves_interleaved_text_and_tags_commentary_vs_final() {
+    let mut fold = crate::adopt_replay::Fold::new("claude", true);
+    for line in [
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-05T00:42:59.000Z",
+            "message": { "role": "user", "content": "try again for azure?" }
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-05T00:43:05.000Z",
+            "message": {
+                "role": "assistant",
+                "stop_reason": "tool_use",
+                "content": [
+                    { "type": "text", "text": "Checking Azure subscription state first." },
+                    { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "az account list" } }
+                ]
+            }
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-05T00:43:10.000Z",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "ok" }]
+            }
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-05T00:43:15.000Z",
+            "message": {
+                "role": "assistant",
+                "stop_reason": "tool_use",
+                "content": [
+                    { "type": "text", "text": "Now reading STATUS.md before wrapping up." },
+                    { "type": "tool_use", "id": "t2", "name": "Read", "input": { "file_path": "STATUS.md" } }
+                ]
+            }
+        }),
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-05T00:43:20.000Z",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "t2", "content": "status" }]
+            }
+        }),
+        json!({
+            "type": "assistant",
+            "timestamp": "2026-12-05T00:43:30.000Z",
+            "message": {
+                "role": "assistant",
+                "stop_reason": "end_turn",
+                "content": [{ "type": "text", "text": "Final answer: quota request not filed yet." }]
+            }
+        }),
+    ] {
+        fold.line(line.to_string().as_bytes());
+    }
+    let turns = fold.finish();
+    assert_eq!(turns.len(), 1);
+    let records = turn_records(&turns[0], "sid", "t1", "p1");
+    let seq: Vec<(String, Option<String>)> = records
+        .iter()
+        .map(|r| {
+            let phase = r
+                .msg
+                .pointer("/params/update/_meta/codex/phase")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            (r.kind.to_owned(), phase)
+        })
+        .collect();
+    assert_eq!(
+        seq,
+        vec![
+            ("turn_started".into(), None),
+            ("user_message".into(), None),
+            ("agent_message_chunk".into(), Some("commentary".into())),
+            ("tool_call".into(), None),
+            ("tool_call_update".into(), None),
+            ("agent_message_chunk".into(), Some("commentary".into())),
+            ("tool_call".into(), None),
+            ("tool_call_update".into(), None),
+            ("agent_message_chunk".into(), Some("final_answer".into())),
+            ("turn_end".into(), None),
+            ("turn_result".into(), None),
+        ]
+    );
 }

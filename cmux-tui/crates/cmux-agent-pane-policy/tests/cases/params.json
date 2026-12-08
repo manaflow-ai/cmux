@@ -2240,6 +2240,34 @@
   "breaks": true
  },
  {
+  "name": "prompt index reads only its chat and optional cold flag",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "_acpmux/prompt_index",
+   "params": {
+    "sessionId": "s",
+    "cold": true
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "prompt index never names a file",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "_acpmux/prompt_index",
+   "params": {
+    "sessionId": "s",
+    "file": "/etc/passwd"
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
   "name": "_acpmux/peers every known param",
   "frame": {
    "jsonrpc": "2.0",

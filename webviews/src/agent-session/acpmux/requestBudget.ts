@@ -53,6 +53,7 @@ const READS = new Set([
   "_acpmux/turn_frames",
   "_acpmux/session_files",
   "_acpmux/native_history",
+  "_acpmux/prompt_index",
   "_acpmux/subagent_transcript",
   "_acpmux/subagents",
   "_acpmux/subsession/get",

@@ -107,16 +107,17 @@ test("an invisible failed prompt keeps its delivery recovery row", () => {
   expect(turnView([failed, summary("failed")], new Set()).map((entry) => entry.id)).toContain("failed-prompt");
 });
 
-test.each(["cancelled", "interrupted"])("a %s turn keeps its work open until the reader closes it", (status) => {
+test.each(["cancelled", "interrupted"])("a %s turn collapses its work by default and opens on click", (status) => {
   const rows = [row("u", "user"), text("interim"), tool("build"), summary(status)];
+  const closed = ["user:u", "worked:worked-u", "turnSummary:end"];
   const opened = ["user:u", "worked:worked-u", "assistant:interim", "activity:build", "turnSummary:end"];
-  expect(drawn(rows)).toEqual(opened);
-  const closed = toggleTurnFold(rows, new Set(), "worked-u");
-  expect(drawn(rows, closed)).toEqual(["user:u", "worked:worked-u", "turnSummary:end"]);
-  expect(drawn(rows, toggleTurnFold(rows, closed, "worked-u"))).toEqual(opened);
+  expect(drawn(rows)).toEqual(closed);
+  const openState = toggleTurnFold(rows, new Set(), "worked-u");
+  expect(drawn(rows, openState)).toEqual(opened);
+  expect(drawn(rows, toggleTurnFold(rows, openState, "worked-u"))).toEqual(closed);
 });
 
-test("a stopped turn keeps interim text open while its edit card stays outside a manual fold", () => {
+test("a stopped turn collapses interim text by default while its edit card stays outside", () => {
   const step = row("step", "activity", {
     items: [
       { kind: "tool", text: "", tool: { id: "patch", title: "patch", kind: "edit", status: "completed" } },
@@ -126,10 +127,10 @@ test("a stopped turn keeps interim text open while its edit card stays outside a
   const rows = [row("u", "user"), text("interim"), step, summary("cancelled")];
   const shaped = drawn(rows);
   expect(shaped.slice(0, 2)).toEqual(["user:u", "worked:worked-u"]);
-  expect(shaped).toContain("assistant:interim");
-  const closed = drawn(rows, toggleTurnFold(rows, new Set(), "worked-u"));
-  expect(closed).not.toContain("assistant:interim");
-  expect(closed.filter((entry) => entry === "activity:step")).toHaveLength(1);
+  expect(shaped).not.toContain("assistant:interim");
+  expect(shaped.filter((entry) => entry === "activity:step")).toHaveLength(1);
+  const opened = drawn(rows, toggleTurnFold(rows, new Set(), "worked-u"));
+  expect(opened).toContain("assistant:interim");
 });
 
 test("an edit after the answer still joins the turn's edit card, and the answer stays open", () => {
@@ -140,7 +141,7 @@ test("an edit after the answer still joins the turn's edit card, and the answer 
   expect(shaped.filter((entry) => entry === "activity:patch")).toHaveLength(1);
 });
 
-test("an earlier turn without a summary draws as it came, its text in place (no auto fold)", () => {
+test("an earlier turn without a summary collapses its work under a closed fold", () => {
   const rows = [
     row("u1", "user"),
     text("interim"),
@@ -150,12 +151,11 @@ test("an earlier turn without a summary draws as it came, its text in place (no 
     row("end-2", "turnSummary", { status: "completed", durationMs: 1_000 }),
   ];
   const shaped = drawn(rows);
-  // Nothing folds; the next prompt ended the turn, so it ends on its copy row (turns.ts
+  // The ended turn without a summary collapses its work and keeps its copy row (turns.ts
   // supersededFooters, #34939).
   expect(shaped.slice(0, shaped.indexOf("user:u2"))).toEqual([
     "user:u1",
-    "assistant:interim",
-    "activity:read",
+    "worked:worked-u1",
     "turnSummary:superseded-read",
   ]);
 });

@@ -337,13 +337,15 @@ export const PreviewCard = React.forwardRef<
     // each page the transcript loads. It is the arm's few clamped lines, cheap to compare.
     const now = [metadata?.failure, metadata?.failed, prompt, from, JSON.stringify(reply), row];
     const opening = placedFor.current.length === 0;
+    const sameRow = !opening && Object.is(placedFor.current[5], row);
     if (!opening && now.every((value, index) => Object.is(value, placedFor.current[index]))) {
       placeSoon(false);
       return;
     }
-    // Another turn centers again on its row.
+    // Another turn centers again on its row; an async reply arriving for the SAME row grows downward
+    // from its current top (`lastTop`) instead of jumping the title upward under the pointer.
     placedFor.current = now;
-    openTop.current = undefined;
+    openTop.current = sameRow ? (openTop.current ?? lastTop.current) : undefined;
     if (!opening) {
       placeSoon(true);
       return;

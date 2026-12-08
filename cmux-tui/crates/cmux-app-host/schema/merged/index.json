@@ -130,6 +130,7 @@
     "agentPane.addProjectFiles",
     "agentPane.adoptAsChief",
     "agentPane.archiveChat",
+    "agentPane.coldReload",
     "agentPane.continueAfterError",
     "agentPane.copyCwdPath",
     "agentPane.deliverSecrets",

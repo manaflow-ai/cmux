@@ -86,6 +86,25 @@
 @media (prefers-reduced-motion: no-preference) {
   .acpmux-session-info[data-placement="overlay"][data-over-chat][data-foot-moves] {
     transition-property: opacity, translate, max-height;
+    transition-duration: var(--ui-enter-opacity-duration), var(--ui-enter-duration), var(--ui-enter-duration);
+    transition-timing-function: var(--ui-enter-opacity-ease), var(--ui-enter-ease), var(--ui-enter-ease);
+  }
+  .acpmux-session-info[data-placement="overlay"][data-over-chat][data-foot-moves][data-presence="leaving"] {
+    transition-duration: var(--ui-exit-opacity-duration), var(--ui-exit-duration), var(--ui-exit-duration);
+    transition-timing-function: var(--ui-exit-opacity-ease), var(--ui-exit-ease), var(--ui-exit-ease);
+  }
+  .acpmux-session-info[data-placement="overlay"][data-over-chat][data-foot-moves][data-beside-side] {
+    transition-property: opacity, translate, clip-path, max-height;
+    transition-duration:
+      var(--ui-enter-opacity-duration), var(--ui-enter-duration), var(--ui-enter-duration), var(--ui-enter-duration);
+    transition-timing-function:
+      var(--ui-enter-opacity-ease), var(--ui-enter-ease), var(--ui-enter-ease), var(--ui-enter-ease);
+  }
+  .acpmux-session-info[data-placement="overlay"][data-over-chat][data-foot-moves][data-beside-side][data-presence="leaving"] {
+    transition-duration:
+      var(--ui-exit-opacity-duration), var(--ui-exit-duration), var(--ui-exit-duration), var(--ui-exit-duration);
+    transition-timing-function:
+      var(--ui-exit-opacity-ease), var(--ui-exit-ease), var(--ui-exit-ease), var(--ui-exit-ease);
   }
 }
 /* Pushing: the card floats at the pane's right, under the header, and the chat keeps the pane's whole
@@ -130,11 +149,24 @@
 }
 .acpmux-shell > .acpmux-main {
   --acpmux-session-info-shift: 0px;
-  /* The panel's own durations and curves ([data-placement="push"] below). */
-  --acpmux-session-info-shift-in: var(--agent-motion-move, 180ms);
-  --acpmux-session-info-shift-out: var(--agent-motion-in, 120ms);
-  --acpmux-session-info-shift-in-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --acpmux-session-info-shift-out-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  /* The panel's own durations and curves ([data-presence] below), kept in lockstep so the column
+     and panel travel together on every frame. */
+  --acpmux-session-info-shift-in: calc(var(--agent-motion-move, 180ms) * 4 / 3);
+  --acpmux-session-info-shift-out: var(--agent-motion-move, 180ms);
+  --acpmux-session-info-shift-in-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --acpmux-session-info-shift-out-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root:is(
+    [data-agent-move="instant"],
+    [data-cmux-motion="off"],
+    [data-cmux-motion="reduced"],
+    [data-agent-motion="off"],
+    [data-agent-motion="reduced"]
+  )
+  .acpmux-shell
+  > .acpmux-main {
+  --acpmux-session-info-shift-in: 0ms;
+  --acpmux-session-info-shift-out: 0ms;
 }
 .acpmux-shell[data-session-info-chat-placement="push"] > .acpmux-main {
   --acpmux-session-info-shift: var(--acpmux-session-info-room, 0px);
@@ -232,45 +264,67 @@
   /* The card is as tall as its sections; past its max-height, the body scrolls. */
   flex: 0 1 auto;
 }
-/* It slides in from the pane's right edge and back out (ui/presence.ts, data-presence). Over the chat
-   it travels the panel's few points. Pushing, the room it takes travels with it: entering, its right
-   margin runs from minus its width (it takes no room, just past the pane's edge, which the shell
-   clips) to the inset, so the chat narrows on the same frames the panel comes in and the last frame
-   is the layout it keeps; leaving, the same in reverse, so the chat is at its full width on the frame
-   the panel is gone. (Lawrence: "animation at end is jumpy". The panel used to travel by translate
-   while the chat laid out once: narrow on the first frame of the open, and wide again only on the
-   frame after the close ended, so the chat's column, composer and header tools jumped 164px and more
-   right as the slide finished.) The margin moves on the presence's own duration and easing; Reduce
-   Motion keeps the fade alone, with the chat laid out once. Its width
-   (--acpmux-session-info-width, SessionInfo.tsx) is capped as max-width caps it. */
-.acpmux-session-info[data-placement="push"] {
-  /* It slides in from past the pane's right edge, its own width and inset, and back out. */
+/* Session Info enter and exit motion across every placement and screen size:
+   - Pure GPU-composited fade + full-width slide (`opacity`, `translate`, never `scale`) via
+     interruptible CSS transitions so rapid toggles reverse cleanly from the live interpolated frame.
+   - Enter: 240ms (`calc(var(--agent-motion-move, 180ms) * 4 / 3)`, large step) strong expo-out
+     (`cubic-bezier(0.16, 1, 0.3, 1)`) slide paired with 180ms opacity fade on the same curve.
+   - Exit: 180ms (`var(--agent-motion-move, 180ms)`, standard step) fast-release glide
+     (`cubic-bezier(0.22, 1, 0.36, 1)`) paired with 180ms `ease-out` opacity fade so both finish
+     together cleanly without premature unmount.
+   - Placement-aware travel:
+     * overlay (wide right gutter, over-chat overlay, narrow/short popover) and push (medium):
+       slides the card's full width plus its right inset (`calc(100% + var(--acpmux-session-info-inset))`)
+       from completely past the right edge into place and all the way back out past it, clipped by
+       `.acpmux-shell { overflow: clip }` (and by a lockstep `clip-path` when a side panel sits
+       beside the chat). In `push`, `--acpmux-session-info-shift` moves the chat column in lockstep.
+     * inline (band atop transcript): slides down from under the header (`-8px` in, `-6px` out).
+   - Every settled `shown` state rests at opacity 1, translate none, so resizing across breakpoints
+     or switching placement while open starts zero transitions. */
+.acpmux-session-info[data-presence] {
+  --ui-enter-duration: calc(var(--agent-motion-move, 180ms) * 4 / 3);
+  --ui-exit-duration: var(--agent-motion-move, 180ms);
+  --ui-enter-opacity-duration: var(--agent-motion-move, 180ms);
+  --ui-exit-opacity-duration: var(--ui-exit-duration);
+  --ui-enter-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ui-exit-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui-enter-opacity-ease: var(--ui-enter-ease);
+  --ui-exit-opacity-ease: var(--cmux-ease-out, cubic-bezier(0, 0, 0.58, 1));
+  transition-property: opacity, translate;
+  transition-duration: var(--ui-enter-opacity-duration), var(--ui-enter-duration);
+  transition-timing-function: var(--ui-enter-opacity-ease), var(--ui-enter-ease);
+}
+.acpmux-session-info[data-presence="leaving"] {
+  transition-duration: var(--ui-exit-opacity-duration), var(--ui-exit-duration);
+  transition-timing-function: var(--ui-exit-opacity-ease), var(--ui-exit-ease);
+}
+.acpmux-session-info:is([data-presence="from"], [data-presence="leaving"]) {
+  will-change: transform, opacity;
+}
+.acpmux-session-info:is([data-placement="push"], [data-placement="overlay"]) {
+  /* Slides its full width plus its right inset from past the chat's right edge and back out,
+     landing in lockstep with `--acpmux-session-info-shift` when pushing. */
   --ui-enter-distance: calc(100% + var(--acpmux-session-info-inset));
-  /* The chat slides aside with it, as Codex's does (Lucas, 2026-11-06: "we should have a nice animation
-     for the screen shifting too"): a longer travel than a popover's, on a strong ease-out in and a
-     drawer's curve out, still on the host's motion tokens (0 with this area's animations off): in on the move
-     step (standard, 180 ms) and out on the fade-in step (micro, 120 ms), not twice the fade-in
-     (240 ms) and two and a half times the fade-out (200 ms), so the panel and the chat it pushes
-     land together by the move step, under 200 ms (Leo 2026-11-10: "the slow animations"). */
-  --ui-enter-duration: var(--agent-motion-move, 180ms);
-  --ui-exit-duration: var(--agent-motion-in, 120ms);
-  --ui-enter-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --ui-exit-ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
-.acpmux-session-info[data-placement="overlay"] {
-  --ui-enter-distance: 24px;
+/* Beside a side panel (ArtifactPanel or BackgroundTasksPanel, `side > 0`), Session Info sits left
+   of that panel inside `.acpmux-shell`. Clip in lockstep with `translate` at the chat/side-panel
+   boundary so the full-width slide never bleeds over the side panel (even on see-through windows). */
+.acpmux-session-info[data-beside-side][data-presence]:where([data-placement="push"], [data-placement="overlay"]) {
+  --acpmux-session-info-clip-end: 100%;
+  clip-path: inset(-32px calc(0% - var(--acpmux-session-info-inset)) -32px -32px);
+  transition-property: opacity, translate, clip-path;
+  transition-duration: var(--ui-enter-opacity-duration), var(--ui-enter-duration), var(--ui-enter-duration);
+  transition-timing-function: var(--ui-enter-opacity-ease), var(--ui-enter-ease), var(--ui-enter-ease);
 }
-/* A floating Session Info opens in its final place on the click. Its exit still slides away, and
-   the foot of an already open panel still follows a growing composer. */
-.acpmux-session-info[data-placement="overlay"]:is([data-presence="from"], [data-presence="shown"]) {
-  opacity: 1;
-  translate: none;
-  transition-property: none;
+.acpmux-session-info[data-beside-side][data-presence="leaving"]:where([data-placement="push"], [data-placement="overlay"]) {
+  transition-duration: var(--ui-exit-opacity-duration), var(--ui-exit-duration), var(--ui-exit-duration);
+  transition-timing-function: var(--ui-exit-opacity-ease), var(--ui-exit-ease), var(--ui-exit-ease);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .acpmux-session-info[data-placement="overlay"][data-presence="shown"][data-over-chat][data-foot-moves] {
-    transition-property: max-height;
-  }
+.acpmux-session-info[data-beside-side]:is([data-presence="from"], [data-presence="leaving"]):where(
+    [data-placement="push"],
+    [data-placement="overlay"]
+  ) {
+  clip-path: inset(-32px var(--acpmux-session-info-clip-end) -32px -32px);
 }
 .acpmux-session-info[data-resizing] {
   user-select: none;
@@ -1870,13 +1924,44 @@ ul > li.acpmux-session-info-rows-rest {
   max-width: none;
   max-height: min(40%, 320px);
   margin: var(--grid-gap, 8px) var(--cv-inset-end, var(--cv-inset)) 0 var(--cv-inset);
-  /* It opens in place and fades out: no slide in from the pane's edge. */
-  --ui-enter-distance: 0px;
+  --ui-enter-x: 0;
+  --ui-enter-y: -8px;
 }
-.acpmux-session-info[data-placement="inline"]:is([data-presence="from"], [data-presence="shown"]) {
-  opacity: 1;
-  translate: none;
-  transition-property: none;
+.acpmux-session-info[data-placement="inline"][data-presence="leaving"] {
+  --ui-enter-y: -6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-session-info[data-placement][data-presence] {
+    --ui-enter-distance: 0px;
+    --ui-enter-x: 0;
+    --ui-enter-y: 0;
+    --acpmux-session-info-clip-end: calc(0% - var(--acpmux-session-info-inset));
+    --ui-enter-duration: 0ms;
+    --ui-exit-duration: 0ms;
+    --ui-enter-opacity-duration: var(--agent-motion-in, 120ms);
+    --ui-exit-opacity-duration: var(--agent-motion-out, 80ms);
+  }
+}
+:root:is([data-agent-move="instant"], [data-cmux-motion="reduced"], [data-agent-motion="reduced"])
+  .acpmux-session-info[data-placement][data-presence] {
+  --ui-enter-distance: 0px;
+  --ui-enter-x: 0;
+  --ui-enter-y: 0;
+  --acpmux-session-info-clip-end: calc(0% - var(--acpmux-session-info-inset));
+  --ui-enter-duration: 0ms;
+  --ui-exit-duration: 0ms;
+  --ui-enter-opacity-duration: var(--agent-motion-in, 120ms);
+  --ui-exit-opacity-duration: var(--agent-motion-out, 80ms);
+}
+:root:is([data-cmux-motion="off"], [data-agent-motion="off"]) .acpmux-session-info[data-placement][data-presence] {
+  --ui-enter-distance: 0px;
+  --ui-enter-x: 0;
+  --ui-enter-y: 0;
+  --acpmux-session-info-clip-end: calc(0% - var(--acpmux-session-info-inset));
+  --ui-enter-duration: 0ms;
+  --ui-exit-duration: 0ms;
+  --ui-enter-opacity-duration: 0ms;
+  --ui-exit-opacity-duration: 0ms;
 }
 .acpmux-session-info[data-placement="inline"] .acpmux-session-info__resize {
   display: none;

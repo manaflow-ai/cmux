@@ -22,9 +22,9 @@ impl Hub {
     pub async fn set_bookmark(
         self: &Arc<Self>,
         session: &Session,
-        seq: u64,
+        seq: i64,
         bookmarked: bool,
-    ) -> Result<Vec<u64>, RpcError> {
+    ) -> Result<Vec<i64>, RpcError> {
         if bookmarked && !self.is_markable(session, seq).await {
             return Err(RpcError::invalid_params(format!(
                 "seq {seq} is not a prompt or an answer in session {}",
@@ -84,10 +84,18 @@ impl Hub {
         saved.map(|()| marks)
     }
 
-    /// Whether `seq` is a prompt (`user_message`) or a turn's answer (`turn_result`) in the chat's log. The store reads files, so
-    /// the scan runs off the async workers.
-    async fn is_markable(self: &Arc<Self>, session: &Session, seq: u64) -> bool {
-        if seq == 0 || seq > session.seq.load(Ordering::SeqCst) {
+    /// Whether `seq` is a prompt (`user_message`) or a turn's answer (`turn_result`) in the chat's
+    /// log, or a deterministic negative native-transcript prompt seq (`native_history_chain::seq`)
+    /// on a chat backed by a native transcript.
+    async fn is_markable(self: &Arc<Self>, session: &Session, seq: i64) -> bool {
+        if seq == 0 {
+            return false;
+        }
+        if seq < 0 {
+            return crate::hub::native_history::transcript(self, session).await.is_some();
+        }
+        let seq = seq as u64;
+        if seq > session.seq.load(Ordering::SeqCst) {
             return false;
         }
         let (hub, id) = (self.clone(), session.id.clone());
@@ -106,7 +114,7 @@ impl Hub {
 }
 
 /// `marks` cut to the newest `Hub::MAX_BOOKMARKS`: a bundle from elsewhere may hold any number.
-pub(super) fn capped(marks: &mut BTreeSet<u64>) {
+pub(super) fn capped(marks: &mut BTreeSet<i64>) {
     while marks.len() > Hub::MAX_BOOKMARKS {
         marks.pop_first();
     }

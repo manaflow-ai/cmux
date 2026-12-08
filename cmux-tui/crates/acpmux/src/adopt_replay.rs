@@ -20,8 +20,8 @@ mod page;
 #[path = "transcript_page.rs"]
 mod transcript_page;
 pub use page::{
-    ClaudePage, PAGE_TURNS, claude_page, claude_page_with_turns, newest_claude_page,
-    newest_prompt_start,
+    ClaudePage, PAGE_MAX_BYTES, PAGE_TURNS, claude_page, claude_page_with_turns,
+    newest_claude_page, newest_prompt_start,
 };
 pub(crate) use page::{claude_page_with_turns_open, newest_prompt_start_open};
 pub(crate) use transcript_page::transcript_page_from;
@@ -40,6 +40,23 @@ pub struct PastTurn {
     /// The lines Claude Code wrote into the turn itself (a task notification, a peer's message),
     /// in order among its tool calls: work of the turn, never a prompt of the person's.
     pub harness: Vec<PastHarness>,
+    /// Ordered assistant text segments interleaved among [`Self::tools`] by [`PastText::after_tools`],
+    /// preserving chronological order and whether each block was intermediate commentary
+    /// (Claude `stop_reason == "tool_use"`, Codex `phase == "commentary"`, Pi `stopReason == "toolUse"`)
+    /// vs the final answer.
+    pub texts: Vec<PastText>,
+}
+
+/// One assistant text segment positioned in chronological order relative to the turn's tool calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastText {
+    pub text: String,
+    pub at: Option<u64>,
+    /// How many of the turn's tool calls came before this text segment.
+    pub after_tools: usize,
+    /// True when the harness explicitly marked this text as intermediate work narration
+    /// (e.g. Claude `stop_reason == "tool_use"`, Codex `phase == "commentary"`, Pi `stopReason == "toolUse"`).
+    pub commentary: bool,
 }
 
 /// A user line the harness wrote into a turn (`origin.kind` `task-notification` or `peer`). It
@@ -168,7 +185,7 @@ impl Fold {
             for step in claude_steps(record, at) {
                 // A harness line is the turn's work, as a tool call is: a replay draws it, the
                 // chats page's text does not.
-                if self.tools || matches!(step, Step::Prompt(_) | Step::Answer(_)) {
+                if self.tools || matches!(step, Step::Prompt(_) | Step::Answer(_) | Step::Commentary(_)) {
                     add_limited(&mut self.turns, step, at, answer_limit);
                 }
             }
@@ -259,6 +276,8 @@ impl Fold {
 pub enum Step {
     Prompt(String),
     Answer(String),
+    /// Intermediate assistant text (e.g. Claude `stop_reason == "tool_use"`, Codex `phase == "commentary"`).
+    Commentary(String),
     /// A user line Claude Code wrote itself, of an origin that is the turn's work
     /// ([`LineOrigin::is_tool_like`]).
     Harness(LineOrigin, String),
@@ -281,7 +300,12 @@ pub fn record_steps(family: &str, record: &Value, codex_items: &mut bool) -> Vec
         }
         _ => claude_steps(record, record_time(record))
             .into_iter()
-            .filter(|step| matches!(step, Step::Prompt(_) | Step::Answer(_) | Step::Harness(..)))
+            .filter(|step| {
+                matches!(
+                    step,
+                    Step::Prompt(_) | Step::Answer(_) | Step::Commentary(_) | Step::Harness(..)
+                )
+            })
             .collect(),
     }
 }
@@ -335,6 +359,7 @@ fn add_limited(turns: &mut Vec<PastTurn>, step: Step, at: Option<u64>, answer_li
             prompt_at: at,
             answer_at: at,
             harness: Vec::new(),
+            texts: Vec::new(),
         }),
         Step::Tool(tool) => {
             let Some(turn) = turns.last_mut() else { return };
@@ -358,20 +383,85 @@ fn add_limited(turns: &mut Vec<PastTurn>, step: Step, at: Option<u64>, answer_li
                 turn.harness.push(PastHarness { origin, text, at, after_tools });
             }
         }
-        Step::Answer(text) => {
-            let Some(turn) = turns.last_mut() else { return };
-            turn.answer_at = at.or(turn.answer_at);
-            if !turn.answer.is_empty() {
-                turn.answer.push_str("\n\n");
+        Step::Answer(text) => push_text(turns, text, at, answer_limit, false),
+        Step::Commentary(text) => push_text(turns, text, at, answer_limit, true),
+    }
+}
+
+fn push_text(
+    turns: &mut [PastTurn],
+    text: String,
+    at: Option<u64>,
+    answer_limit: usize,
+    commentary: bool,
+) {
+    let Some(turn) = turns.last_mut() else { return };
+    turn.answer_at = at.or(turn.answer_at);
+    let after_tools = turn.tools.len();
+    let mut seg = text.clone();
+    if seg.len() > answer_limit {
+        let mut cut = answer_limit;
+        while !seg.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        seg.truncate(cut);
+    }
+    // Keep ordered segments (bounded in count and total bytes) so native replay preserves
+    // exact chronological interleaving between narration, tool calls, and final answers.
+    if turn.texts.len() < MAX_TOOLS {
+        if let Some(prev) = turn.texts.last_mut()
+            && prev.after_tools == after_tools
+            && prev.commentary == commentary
+        {
+            if !prev.text.is_empty() {
+                prev.text.push_str("\n\n");
             }
-            turn.answer.push_str(&text);
-            if turn.answer.len() > answer_limit {
+            prev.text.push_str(&seg);
+            if prev.text.len() > answer_limit {
                 let mut cut = answer_limit;
-                while !turn.answer.is_char_boundary(cut) {
+                while !prev.text.is_char_boundary(cut) {
                     cut -= 1;
                 }
-                turn.answer.truncate(cut);
+                prev.text.truncate(cut);
             }
+            prev.at = at.or(prev.at);
+        } else {
+            turn.texts.push(PastText { text: seg, at, after_tools, commentary });
+        }
+    } else if !commentary {
+        // Always keep the final answer even on giant turns with hundreds of narration segments.
+        if let Some(last) = turn.texts.last_mut() {
+            if last.after_tools == after_tools && !last.commentary {
+                if !last.text.is_empty() {
+                    last.text.push_str("\n\n");
+                }
+                last.text.push_str(&seg);
+                if last.text.len() > answer_limit {
+                    let mut cut = answer_limit;
+                    while !last.text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    last.text.truncate(cut);
+                }
+                last.at = at.or(last.at);
+            } else {
+                *last = PastText { text: seg, at, after_tools, commentary: false };
+            }
+        }
+    }
+    // Keep `turn.answer` strictly for non-commentary answers so chat-list previews and legacy
+    // answer-only callers are never polluted by mid-turn narration.
+    if !commentary {
+        if !turn.answer.is_empty() {
+            turn.answer.push_str("\n\n");
+        }
+        turn.answer.push_str(&text);
+        if turn.answer.len() > answer_limit {
+            let mut cut = answer_limit;
+            while !turn.answer.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            turn.answer.truncate(cut);
         }
     }
 }
@@ -412,29 +502,78 @@ fn claude_steps(record: &Value, at: Option<u64>) -> Vec<Step> {
                 .collect()
         }
         Some("assistant") => {
-            let mut steps: Vec<Step> = crate::adopt_tools::claude_tool_uses(content, at)
-                .into_iter()
-                .map(Step::Tool)
-                .collect();
-            steps.extend(text_of(content).map(Step::Answer));
+            let stop_reason = record.pointer("/message/stop_reason").and_then(Value::as_str);
+            let tool_uses = crate::adopt_tools::claude_tool_uses(content, at);
+            let has_tools = !tool_uses.is_empty();
+            // A Claude message with `stop_reason: "tool_use"` or containing `tool_use` blocks is
+            // intermediate work narration, never the final assistant answer.
+            let is_commentary = stop_reason == Some("tool_use") || has_tools;
+            let mut steps = Vec::new();
+            let mut tool_iter = tool_uses.into_iter().peekable();
+            if let Some(blocks) = content.as_array() {
+                let mut pending_text = String::new();
+                let flush_text = |buf: &mut String, out: &mut Vec<Step>| {
+                    let trimmed = buf.trim();
+                    if !trimmed.is_empty() {
+                        let s = trimmed.to_owned();
+                        out.push(if is_commentary { Step::Commentary(s) } else { Step::Answer(s) });
+                    }
+                    buf.clear();
+                };
+                for block in blocks {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if let Some(t) = block.get("text").and_then(Value::as_str) {
+                                if !pending_text.is_empty() {
+                                    pending_text.push('\n');
+                                }
+                                pending_text.push_str(t);
+                            }
+                        }
+                        Some("tool_use") => {
+                            // `claude_tool_uses` intentionally skips TodoWrite and malformed blocks;
+                            // match by tool call id so skipped blocks never pull later tools ahead
+                            // of intermediate text.
+                            let block_id = block.get("id").and_then(Value::as_str);
+                            if let (Some(bid), Some(next)) = (block_id, tool_iter.peek())
+                                && next.id == bid
+                            {
+                                flush_text(&mut pending_text, &mut steps);
+                                if let Some(tool) = tool_iter.next() {
+                                    steps.push(Step::Tool(tool));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                flush_text(&mut pending_text, &mut steps);
+                steps.extend(tool_iter.map(Step::Tool));
+            } else {
+                steps.extend(tool_iter.map(Step::Tool));
+                if let Some(t) = text_of(content) {
+                    steps.push(if is_commentary { Step::Commentary(t) } else { Step::Answer(t) });
+                }
+            }
             steps
         }
-        Some("user") => claude_prompt(content).into_iter().collect(),
+        Some("user") => claude_prompt(content).map(Step::Prompt).into_iter().collect(),
         _ => Vec::new(),
     }
 }
 
 /// A Claude Code prompt: a user message's text, unless it echoes a command or a hook or marks
 /// an interruption.
-fn claude_prompt(content: &Value) -> Option<Step> {
+fn claude_prompt(content: &Value) -> Option<String> {
     let text = text_of(content)?;
     let echo = ECHOES.iter().any(|prefix| text.trim_start().starts_with(prefix));
-    (!echo).then_some(Step::Prompt(text))
+    (!echo).then_some(text)
 }
 
 /// What a Claude Code user line starts with when it echoes a command or a hook or marks an
 /// interruption.
-const ECHOES: [&str; 4] = ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
+pub(crate) const ECHOES: [&str; 4] =
+    ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
 
 /// What Claude Code queues by itself, not typed by the person: a finished background task or
 /// subagent, another session's message.
@@ -611,7 +750,7 @@ fn has_item_kinds(record: &Value) -> bool {
 }
 
 /// How Codex's injected `user` context begins, for rollouts without item kinds.
-const CODEX_CONTEXT: [&str; 4] = [
+pub(crate) const CODEX_CONTEXT: [&str; 4] = [
     "<environment_context>",
     "<user_instructions>",
     "# AGENTS.md instructions",

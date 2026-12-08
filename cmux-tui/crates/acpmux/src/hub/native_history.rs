@@ -57,7 +57,7 @@ pub(super) const MAX_BEFORE: u64 = 1 << (52 - KEY_BITS);
 /// rotating, or replacing it makes the cursor stale without hashing a whole (possibly huge) file.
 const MARK_BYTES: u64 = 4096;
 
-fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
+pub(super) fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -196,8 +196,45 @@ pub(super) fn turn_records(
             ));
         }
     };
+    let total_tools = turn.tools.len();
+    let has_commentary = turn
+        .texts
+        .iter()
+        .any(|s| !s.text.is_empty() && (s.commentary || s.after_tools < total_tools));
+    let emit_texts = |out: &mut Vec<TurnRecord>, from: usize, to: usize| {
+        let mut last_phase: Option<&str> = None;
+        for seg in turn.texts.iter().filter(|s| (from..to).contains(&s.after_tools)) {
+            if seg.text.is_empty() {
+                continue;
+            }
+            // Any text emitted before later tool calls or explicitly tagged as commentary is
+            // intermediate narration; only terminal non-commentary text after all tools is the
+            // final assistant answer. Omit `_meta.codex.phase` on turns with no commentary so
+            // single-answer adoption snapshots remain byte-identical.
+            let phase = if seg.commentary || seg.after_tools < total_tools {
+                "commentary"
+            } else {
+                "final_answer"
+            };
+            let text = if last_phase == Some(phase) {
+                format!("\n\n{}", seg.text)
+            } else {
+                seg.text.clone()
+            };
+            last_phase = Some(phase);
+            let mut body = json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text},
+            });
+            if has_commentary {
+                body.set("_meta", json!({"codex": {"phase": phase}}));
+            }
+            out.push(record("in", "agent_message_chunk", update(body), seg.at.or(answered)));
+        }
+    };
     for (i, tool) in turn.tools.iter().enumerate() {
         harness(&mut out, i, i + 1);
+        emit_texts(&mut out, i, i + 1);
         let start = tool.started_at.or(tool.ended_at).or(started);
         let mut call = tool.call.clone();
         call.set("sessionUpdate", json!("tool_call"));
@@ -209,8 +246,10 @@ pub(super) fn turn_records(
         done.set("toolCallId", json!(tool.id));
         out.push(record("in", "tool_call_update", update(done), tool.ended_at.or(start)));
     }
-    harness(&mut out, turn.tools.len(), usize::MAX);
-    if !turn.answer.is_empty() {
+    harness(&mut out, total_tools, usize::MAX);
+    if !turn.texts.is_empty() {
+        emit_texts(&mut out, total_tools, usize::MAX);
+    } else if !turn.answer.is_empty() {
         out.push(record(
             "in",
             "agent_message_chunk",
@@ -256,6 +295,14 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         Some(_) => return Err(stale()),
     };
     let meta = session.meta();
+    // O(1) direct seek from `_acpmux/prompt_index` (`j1:<family>:<depth>:<offset>`): resolves the
+    // transcript strictly through the session's own authorized native chain.
+    if let Some(seek) =
+        mark.as_deref().and_then(super::prompt_index_service::sources::parse_seek_mark)
+    {
+        let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
+        return super::prompt_index_service::sources::handle_seek(hub, &session, &meta, seek).await;
+    }
     let home = super::subagent_transcript::claude_home(hub, &meta).await;
     let (file, depth, seed, mark) =
         which_transcript(hub, &session, &meta, home.clone(), mark).await?;
@@ -401,7 +448,7 @@ async fn which_transcript(
 }
 
 /// The chat's Claude Code transcript: the one it watches, else its Claude session's in its store.
-async fn transcript(hub: &Arc<Hub>, session: &Session) -> Option<PathBuf> {
+pub(super) async fn transcript(hub: &Arc<Hub>, session: &Session) -> Option<PathBuf> {
     let meta = session.meta();
     if let Some(watching) = meta.watching.as_ref().filter(|w| w.family == "claude") {
         return Some(watching.file.clone());

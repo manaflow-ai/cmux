@@ -1,10 +1,27 @@
 import { sentByPerson, type AcpmuxRow } from "./model";
 
+export type NativePromptLocator = {
+  readonly family: "claude" | "codex" | "pi";
+  readonly depth: number;
+  readonly offset: number;
+  readonly end: number;
+  readonly before: number;
+};
+
 /// One prompt as the index names it.
 /// `others`: the person did not type it (acpmux's `others`, hub/paging.rs `prompt_index_msg`).
 /// `reply`: the start of the turn's reply (its first assistant text), when the index or the held rows had it: the scroll
 /// rail's card previews it for a turn outside the held window (RFD 0199 §1), cut to `REPLY_HEAD_CHARS`.
-export type PromptHead = { seq: number; at: number; text: string; promptId?: string; others?: true; reply?: string };
+/// `native`: O(1) direct-seek coordinates inside an unadopted native transcript (`_acpmux/prompt_index`).
+export type PromptHead = {
+  seq: number;
+  at: number;
+  text: string;
+  promptId?: string;
+  others?: true;
+  reply?: string;
+  native?: NativePromptLocator;
+};
 
 /// What of a turn's reply a head keeps: past what the card's preview reads (threadMinimap/model.ts `PREVIEW`, 480
 /// chars of spans) with room for the markdown it drops.
@@ -39,7 +56,27 @@ export type PromptHeads = {
   /// Each prompt's reply head (`PromptHead.reply`) the same way, when any prompt has one; an empty one is none.
   readonly replies?: string;
   readonly replyStarts?: Uint32Array;
+  /// Compact columnar O(1) native seek coordinates (allocated only when native prompts exist).
+  /// `nativeFamilies`: 0 = none, 1 = claude, 2 = codex, 3 = pi.
+  readonly nativeFamilies?: Uint8Array;
+  readonly nativeDepths?: Uint16Array;
+  readonly nativeOffsets?: Float64Array;
+  readonly nativeEnds?: Float64Array;
+  readonly nativeBefores?: Float64Array;
 };
+
+function encodeNativeFamily(family: NativePromptLocator["family"]): number {
+  if (family === "claude") return 1;
+  if (family === "codex") return 2;
+  return 3;
+}
+
+function decodeNativeFamily(code: number): NativePromptLocator["family"] | undefined {
+  if (code === 1) return "claude";
+  if (code === 2) return "codex";
+  if (code === 3) return "pi";
+  return undefined;
+}
 
 function joined(values: readonly string[]): { text: string; starts: Uint32Array } {
   const starts = new Uint32Array(values.length + 1);
@@ -74,6 +111,27 @@ function of(heads: readonly PromptHead[]): PromptHeads {
   const replies = heads.some((head) => head.reply)
     ? joined(heads.map((head) => (head.reply ?? "").slice(0, REPLY_HEAD_CHARS)))
     : undefined;
+  let nativeFamilies: Uint8Array | undefined;
+  let nativeDepths: Uint16Array | undefined;
+  let nativeOffsets: Float64Array | undefined;
+  let nativeEnds: Float64Array | undefined;
+  let nativeBefores: Float64Array | undefined;
+  if (heads.some((head) => head.native !== undefined)) {
+    nativeFamilies = new Uint8Array(heads.length);
+    nativeDepths = new Uint16Array(heads.length);
+    nativeOffsets = new Float64Array(heads.length);
+    nativeEnds = new Float64Array(heads.length);
+    nativeBefores = new Float64Array(heads.length);
+    for (let i = 0; i < heads.length; i += 1) {
+      const loc = heads[i]!.native;
+      if (!loc) continue;
+      nativeFamilies[i] = encodeNativeFamily(loc.family);
+      nativeDepths[i] = loc.depth;
+      nativeOffsets[i] = loc.offset;
+      nativeEnds[i] = loc.end;
+      nativeBefores[i] = loc.before;
+    }
+  }
   return {
     length: heads.length,
     seqs,
@@ -83,6 +141,9 @@ function of(heads: readonly PromptHead[]): PromptHeads {
     ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
     ...(others ? { others } : {}),
     ...(replies ? { replies: replies.text, replyStarts: replies.starts } : {}),
+    ...(nativeFamilies
+      ? { nativeFamilies, nativeDepths, nativeOffsets, nativeEnds, nativeBefores }
+      : {}),
   };
 }
 
@@ -192,6 +253,38 @@ function spliced(
     anyKeptReply || fillList.some(([, value]) => value) || tailReplies.some(Boolean)
       ? splicedColumn(heads.replies, heads.replyStarts, start, end, fillList, tailReplies)
       : undefined;
+  const keptFamilies = heads.nativeFamilies ? heads.nativeFamilies.subarray(start, end) : undefined;
+  const anyNative =
+    (keptFamilies !== undefined && keptFamilies.some((code) => code !== 0)) ||
+    tail.some((head) => head.native !== undefined);
+  let nativeFamilies: Uint8Array | undefined;
+  let nativeDepths: Uint16Array | undefined;
+  let nativeOffsets: Float64Array | undefined;
+  let nativeEnds: Float64Array | undefined;
+  let nativeBefores: Float64Array | undefined;
+  if (anyNative) {
+    nativeFamilies = new Uint8Array(length);
+    nativeDepths = new Uint16Array(length);
+    nativeOffsets = new Float64Array(length);
+    nativeEnds = new Float64Array(length);
+    nativeBefores = new Float64Array(length);
+    if (keptFamilies) {
+      nativeFamilies.set(keptFamilies);
+      nativeDepths.set(heads.nativeDepths!.subarray(start, end));
+      nativeOffsets.set(heads.nativeOffsets!.subarray(start, end));
+      nativeEnds.set(heads.nativeEnds!.subarray(start, end));
+      nativeBefores.set(heads.nativeBefores!.subarray(start, end));
+    }
+    tail.forEach((head, index) => {
+      const loc = head.native;
+      if (!loc) return;
+      nativeFamilies![kept + index] = encodeNativeFamily(loc.family);
+      nativeDepths![kept + index] = loc.depth;
+      nativeOffsets![kept + index] = loc.offset;
+      nativeEnds![kept + index] = loc.end;
+      nativeBefores![kept + index] = loc.before;
+    });
+  }
   promptHeadsStats.mergedHeads += tail.length;
   return {
     length,
@@ -202,6 +295,9 @@ function spliced(
     ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
     ...(others ? { others } : {}),
     ...(replies ? { replies: replies.text, replyStarts: replies.starts } : {}),
+    ...(nativeFamilies
+      ? { nativeFamilies, nativeDepths, nativeOffsets, nativeEnds, nativeBefores }
+      : {}),
   };
 }
 
@@ -232,6 +328,20 @@ const reply = (heads: PromptHeads, index: number): string =>
     ? ""
     : heads.replies.slice(heads.replyStarts[index]!, heads.replyStarts[index + 1]!);
 
+const nativeAt = (heads: PromptHeads, index: number): NativePromptLocator | undefined => {
+  const code = heads.nativeFamilies?.[index];
+  if (!code) return undefined;
+  const family = decodeNativeFamily(code);
+  if (!family) return undefined;
+  return {
+    family,
+    depth: heads.nativeDepths![index]!,
+    offset: heads.nativeOffsets![index]!,
+    end: heads.nativeEnds![index]!,
+    before: heads.nativeBefores![index]!,
+  };
+};
+
 /// Each columns' promptId → index map, built once on the first lookup: a hover over an indexed tick asked by key and
 /// scanned the column, 114 µs a miss at 10k prompts (RFD 0199 §1). Keyed by the columns, so every view (`before`,
 /// `length` cuts) shares one; a view checks the index is inside its length.
@@ -256,21 +366,26 @@ export const PromptHeads = {
   /// The index of rows as a reader holds them (`user-<seq>` ids): tests and galleries.
   fromRows(rows: readonly AcpmuxRow[]): PromptHeads {
     return of(
-      rows.map((row) => ({
-        seq: Number(row.id.slice("user-".length)),
-        at: row.at,
-        text: row.text ?? "",
-        ...(row.promptId ? { promptId: row.promptId } : {}),
-        ...(sentByPerson(row) ? {} : { others: true as const }),
-      })),
+      rows
+        .filter((row) => row.kind === "user")
+        .map((row) => ({
+          seq: Number(row.id.slice("user-".length)),
+          at: row.at,
+          text: row.text ?? "",
+          ...(row.promptId ? { promptId: row.promptId } : {}),
+          ...(sentByPerson(row) ? {} : { others: true as const }),
+        })),
     );
   },
   seq: (heads: PromptHeads, index: number): number => heads.seqs[index]!,
+  at: (heads: PromptHeads, index: number): number => heads.ats[index]!,
   id: (heads: PromptHeads, index: number): string => `user-${heads.seqs[index]!}`,
   text,
   promptId,
   /// The reply head of the prompt at `index`, or "" when the index and the held rows had none.
   reply,
+  /// O(1) native transcript seek coordinates for the prompt at `index`, or undefined for event prompts.
+  nativeAt,
   /// Whether the person did not type the prompt at `index`.
   others: isOthers,
   /// Only the prompts the person typed: what the scroll rail ticks (Leo, 2026-11-27: "honestly non-user messages
@@ -302,6 +417,7 @@ export const PromptHeads = {
   /// The prompt at `index` as one head.
   head(heads: PromptHeads, index: number): PromptHead {
     const id = promptId(heads, index);
+    const native = nativeAt(heads, index);
     return {
       seq: heads.seqs[index]!,
       at: heads.ats[index]!,
@@ -309,6 +425,7 @@ export const PromptHeads = {
       ...(id ? { promptId: id } : {}),
       ...(isOthers(heads, index) ? { others: true as const } : {}),
       ...(reply(heads, index) ? { reply: reply(heads, index) } : {}),
+      ...(native ? { native } : {}),
     };
   },
   /// `heads`' prompts with seq in [from, before) and `extra`'s there, one a seq (`heads`' wins), oldest first: a

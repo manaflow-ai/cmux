@@ -250,10 +250,13 @@ export function SessionInfoPanel({
       // Its glass is the App's own popover glass, drawn under the page (ui/glass/hostGlass.ts; Leo,
       // 2026-11-06: "the session info. Like, wait, why is this not glass?").
       data-host-glass={glass ? "popover" : undefined}
+      // Withdraw App glass immediately on exit so content and page glass glide out as one layer.
+      data-ending-style={presence?.leaving ? "" : undefined}
       data-placement={placement}
       data-chrome={title ? "title" : onClose ? chrome : "none"}
       data-over-chat={foot !== undefined ? "" : undefined}
       data-popover={onDismiss ? "" : undefined}
+      data-beside-side={side > 0 ? "" : undefined}
       data-foot-moves={footKnown && footSettled && !footRises ? "" : undefined}
       style={
         {

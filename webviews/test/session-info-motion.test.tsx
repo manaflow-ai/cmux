@@ -2,6 +2,8 @@
 // 2026-10-20 directional motion): closed, it stays mounted with its sections while its exit plays,
 // takes no input, and unmounts when the exit ends; with motion off it goes at once.
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -269,4 +271,110 @@ test("open, Session Info and its task rows survive 50 streamed updates without a
   expect(seen.filter((update) => !update.panel || !update.shown || !update.row)).toEqual([]);
   // The registry lists it now: the same row has its Stop.
   expect(row?.querySelector("button.acpmux-session-info-stop")).not.toBeNull();
+});
+
+test("closing sets data-ending-style so host glass withdraws immediately, and reopening clears it", async () => {
+  const panel = await mount();
+  await act(async () => setSessionInfoOpen(true));
+  expect(panel()?.hasAttribute("data-ending-style")).toBe(false);
+
+  await act(async () => setSessionInfoOpen(false));
+  expect(panel()?.dataset.presence).toBe("leaving");
+  expect(panel()?.hasAttribute("data-ending-style")).toBe(true);
+
+  await act(async () => setSessionInfoOpen(true));
+  expect(panel()?.dataset.presence).toBe("shown");
+  expect(panel()?.hasAttribute("data-ending-style")).toBe(false);
+});
+
+test("every screen-size placement animates entry and exit with full-width fade and slide (no scale) and respects reduced motion", () => {
+  const css = readFileSync(
+    path.resolve(import.meta.dir, "../src/agent-session/acpmux/session-info/sessionInfo.css"),
+    "utf8",
+  );
+  // None of the placements may suppress entry with `transition-property: none`.
+  expect(css).not.toMatch(/data-placement="(overlay|inline)"\]:is\(\[data-presence="from"/);
+  expect(css).toContain("transition-property: opacity, translate;");
+  expect(css).not.toContain("--acpmux-session-info-enter-scale");
+  expect(css).not.toContain("--acpmux-session-info-exit-scale");
+  // Both overlay and push travel the full panel width plus right inset on enter and exit.
+  expect(css).toContain('.acpmux-session-info:is([data-placement="push"], [data-placement="overlay"])');
+  expect(css).toContain("--ui-enter-distance: calc(100% + var(--acpmux-session-info-inset));");
+  // Exit opacity and translate share the exit duration so leaving never unmounts mid-slide.
+  expect(css).toContain("--ui-exit-opacity-duration: var(--ui-exit-duration);");
+  // Push column shift stays in lockstep with the panel's enter/exit timing and easing.
+  expect(css).toContain("--acpmux-session-info-shift-in: calc(var(--agent-motion-move, 180ms) * 4 / 3);");
+  expect(css).toContain("--acpmux-session-info-shift-out: var(--agent-motion-move, 180ms);");
+  expect(css).toContain("--acpmux-session-info-shift-in-ease: cubic-bezier(0.16, 1, 0.3, 1);");
+  expect(css).toContain("--acpmux-session-info-shift-out-ease: cubic-bezier(0.22, 1, 0.36, 1);");
+  // Beside a side panel, clip-path masks the full-width slide at the chat/side-panel edge.
+  expect(css).toContain(".acpmux-session-info[data-beside-side]");
+  expect(css).toContain("--ui-enter-y: -8px;");
+  expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+});
+
+test("opening at any screen size resolves exact placement on the very first from frame", async () => {
+  const cases: {
+    width: number;
+    height: number;
+    expected: { placement: string | null; overChat: boolean; popover: boolean };
+  }[] = [
+    { width: 500, height: 700, expected: { placement: "overlay", overChat: false, popover: true } },
+    { width: 800, height: 900, expected: { placement: "overlay", overChat: true, popover: false } },
+    { width: 1200, height: 900, expected: { placement: "push", overChat: false, popover: false } },
+    { width: 1600, height: 900, expected: { placement: "overlay", overChat: false, popover: false } },
+  ];
+  for (const { width, height, expected } of cases) {
+    const container = installDom();
+    const seenAtFrom: { placement: string | null; overChat: boolean; popover: boolean }[] = [];
+    const baseComputed = scope.getComputedStyle as (el: Element) => CSSStyleDeclaration;
+    scope.getComputedStyle = (element: Element) => {
+      if (element.matches(SESSION_INFO) && element.getAttribute("data-presence") === "from") {
+        seenAtFrom.push({
+          placement: element.getAttribute("data-placement"),
+          overChat: element.hasAttribute("data-over-chat"),
+          popover: element.hasAttribute("data-popover"),
+        });
+      }
+      return baseComputed(element);
+    };
+    let togglePanel: (() => void) | undefined;
+    function SizedPane() {
+      const [shell, setShell] = useState<HTMLElement | null>(null);
+      const sessionInfo = useSessionInfo({ snapshot, machineName: "Studio", shell });
+      togglePanel = sessionInfo.toggle;
+      return (
+        <section
+          className="acpmux-shell"
+          ref={(element) => {
+            if (element && element !== shell) {
+              Object.defineProperty(element, "clientWidth", { configurable: true, get: () => width });
+              Object.defineProperty(element, "clientHeight", { configurable: true, get: () => height });
+              setShell(element);
+            }
+          }}
+        >
+          {sessionInfo.panel}
+        </section>
+      );
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<SizedPane />);
+    });
+    await act(async () => togglePanel?.());
+    expect(seenAtFrom).toEqual([expected]);
+    await act(async () => root!.unmount());
+    root = undefined;
+    resetSessionInfoState();
+    setHeaderState({ inspector: false });
+    await settleReact();
+    dom?.window.close();
+    dom = undefined;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete scope[key];
+      else scope[key] = value;
+    }
+    saved.clear();
+  }
 });

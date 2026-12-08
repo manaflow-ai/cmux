@@ -171,11 +171,30 @@ export function hostGlassSurface(element: Element, id: string): HostGlassSurface
   };
 }
 
+const PRESENCE_MOTION_PROPERTIES = new Set(["opacity", "translate", "scale", "transform"]);
+
+/** Whether a presence-animated surface is still running its CSS enter transition. Keeping page
+ * glass until the enter settles lets content, border and glass composite on one GPU layer without
+ * cross-process native glass lagging behind the scale/translate frames. */
+function isPresenceEntering(element: Element): boolean {
+  const presence = element.getAttribute("data-presence");
+  if (presence === "from") return true;
+  if (presence !== "shown" || typeof element.getAnimations !== "function") return false;
+  return element.getAnimations().some((animation) => {
+    const property = (animation as CSSTransition).transitionProperty;
+    return (
+      animation.playState === "running" && typeof property === "string" && PRESENCE_MOTION_PROPERTIES.has(property)
+    );
+  });
+}
+
 /** Whether a drawn surface keeps the page's own glass (glass.css HOST GLASS, same test): one over
- * the composer (data-glass-keeps-underlay), or a cover surface with nothing blurred in place
- * (no data-glass-over). The App draws no glass there: it would double. */
+ * the composer (data-glass-keeps-underlay), a cover surface with nothing blurred in place
+ * (no data-glass-over), or a presence surface mid-enter transition. The App draws no glass there:
+ * it would double or lag behind the moving card. */
 export function keepsPageGlass(element: Element): boolean {
   if (element.hasAttribute(KEEPS_UNDERLAY_ATTRIBUTE)) return true;
+  if (isPresenceEntering(element)) return true;
   return element.hasAttribute(HOST_GLASS_COVER_ATTRIBUTE) && !element.hasAttribute(OVER_ATTRIBUTE);
 }
 
@@ -506,9 +525,14 @@ export function reportHostGlass(
       mark(element, "0");
       return;
     }
-    // Content shows in its first painted frame, on the page's in-place blur; the report goes out after
-    // the hold (measure). While host glass does not apply, measure gives it the page's.
-    if (hostGlassApplies(doc)) mark(element, "1");
+    // Content shows in its first painted frame, on the page's in-place blur; keep page glass drawn
+    // (`HOST_GLASS_OWN_ATTRIBUTE`) during the 2-frame hold + IPC wait so transient popovers/preview
+    // cards never flash as naked glassless text. `send().then()` removes it once the App confirms
+    // native glass is drawn.
+    if (hostGlassApplies(doc)) {
+      element.setAttribute(HOST_GLASS_OWN_ATTRIBUTE, "");
+      mark(element, "1");
+    }
   };
   const arm = (element: Element, start: number, late: boolean) => {
     deadlines.set(
@@ -609,6 +633,7 @@ export function reportHostGlass(
   view.visualViewport?.addEventListener("scroll", follow);
   doc.addEventListener("transitionrun", follow, true);
   doc.addEventListener("transitionend", follow, true);
+  doc.addEventListener("transitioncancel", follow, true);
   doc.addEventListener("animationstart", follow, true);
   for (const element of doc.querySelectorAll(SELECTOR)) adopt(element);
   measure();
@@ -624,6 +649,7 @@ export function reportHostGlass(
     view.visualViewport?.removeEventListener("scroll", follow);
     doc.removeEventListener("transitionrun", follow, true);
     doc.removeEventListener("transitionend", follow, true);
+    doc.removeEventListener("transitioncancel", follow, true);
     doc.removeEventListener("animationstart", follow, true);
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;

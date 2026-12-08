@@ -1107,7 +1107,11 @@ impl Hub {
             // The chat's marks on the history the fork shows by reference, under their own seqs;
             // a copy fills them below with the fork's seqs of the marked prompts it copies.
             bookmarks: if referenced {
-                parent_meta.bookmarks.iter().copied().filter(|seq| *seq <= fork_seq).collect()
+                parent_meta
+                    .bookmarks
+                    .range(..=i64::try_from(fork_seq).unwrap_or(i64::MAX))
+                    .copied()
+                    .collect()
             } else {
                 Default::default()
             },
@@ -1354,7 +1358,7 @@ impl Hub {
                     // Each keeps its time: a later fork through it cuts Claude's
                     // transcript there (`fork_at.rs`), and a replay plays it then.
                     // A prompt's mark, or an answer's Pin (its `turn_result`), follows it.
-                    let marked = parent_meta.bookmarks.contains(&e.seq)
+                    let marked = parent_meta.bookmarks.contains(&(e.seq as i64))
                         && matches!(e.kind.as_str(), "user_message" | "turn_result");
                     if before.is_some() && e.kind == "user_message" {
                         new.meta.lock().unwrap_or_else(|e| e.into_inner()).last_prompt = e
@@ -1385,7 +1389,7 @@ impl Hub {
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .bookmarks
-                            .insert(copy.seq);
+                            .insert(copy.seq as i64);
                     }
                 }
                 true
