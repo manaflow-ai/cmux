@@ -110,7 +110,7 @@ import Testing
         let source = MockAgentSignInSource(agents: missing)
         source.listedAfterReload = ["claude", "codex"].map { OnboardingAgent(id: $0, name: $0, brand: $0, auth: .signedOut) }
         let model = AgentsStepModel(source: source)
-        model.lateDiscoveryDelays = [.milliseconds(20), .milliseconds(20), .milliseconds(20)]
+        model.lateDiscovery = (first: .milliseconds(20), reads: 3)
         defer { model.stop() }
         model.start()
         await Self.until { model.loaded && model.installable.isEmpty }

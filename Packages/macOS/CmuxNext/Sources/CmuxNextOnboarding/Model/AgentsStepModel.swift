@@ -1,5 +1,6 @@
 public import AppKit
 public import Observation
+import CmuxNextWakeups
 
 /// One agent CLI on this Mac and whether it is signed in, as acpmux reports it.
 public struct OnboardingAgent: Sendable, Equatable {
@@ -151,19 +152,21 @@ public final class AgentsStepModel {
     /// finding the CLIs (its login-shell PATH read takes up to seconds at a cold start), so a row first read as
     /// missing turns into the installed row by itself, with no click (Leo: "did we still expect to see the
     /// "Install" on claude/codex? ... do we properly detect them later?"). Bounded: about half a minute in all.
-    @ObservationIgnored var lateDiscoveryDelays: [Duration] = [.seconds(2), .seconds(4), .seconds(8), .seconds(16)]
-    @ObservationIgnored private var lateDiscovery: Task<Void, Never>?
+    @ObservationIgnored var lateDiscovery = (first: Duration.seconds(2), reads: 4)
+    @ObservationIgnored private var lateDiscoveryReads: Task<Void, Never>?
 
     /// Reads the agents when the step shows, then again (acpmux looking for the CLIs again) while one cmux
-    /// installs is missing (``lateDiscoveryDelays``).
+    /// installs is missing (``lateDiscovery``: 2, 4, 8 and 16 s after it).
     func start() {
         guard !loaded, read == nil else { return }
         refresh(recheck: false)
-        let delays = lateDiscoveryDelays
+        let late = lateDiscovery
         // task-owner: the step's bounded late-discovery reads; stop() cancels them.
-        lateDiscovery = Task { [weak self] in
-            for delay in delays {
-                try? await Task.sleep(for: delay)
+        lateDiscoveryReads = Task { [weak self] in
+            var backoff = Backoff(initial: late.first, maximum: late.first * 8, jitter: 0)
+            for _ in 0..<late.reads {
+                // concurrency-allow: Backoff.wait spaces at most four reads while a CLI acpmux may still find is missing, not a poll period.
+                do { try await backoff.wait(owner: "onboarding.agents.late-discovery") } catch { return }
                 guard !Task.isCancelled, let self else { return }
                 if self.loaded, self.installable.isEmpty { return }
                 if !self.loading, self.installs.isEmpty { self.refresh(recheck: false, reload: true) }
@@ -316,8 +319,8 @@ public final class AgentsStepModel {
     func stop() {
         read?.cancel()
         read = nil
-        lateDiscovery?.cancel()
-        lateDiscovery = nil
+        lateDiscoveryReads?.cancel()
+        lateDiscoveryReads = nil
         installWatch = nil
         folderChangedDuringRead = false
         loading = false
