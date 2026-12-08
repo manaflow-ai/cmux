@@ -96,7 +96,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var topPages = TopPageHost(services: services)
 
     /// A new shell window's size (no saved frame).
-    static let defaultSize = NSSize(width: 1100, height: 720)
+    static let defaultSize = WindowPlacement.newWindowSize
 
     init(state: WindowState, services: AppServices, frame: NSRect?) {
         self.state = state

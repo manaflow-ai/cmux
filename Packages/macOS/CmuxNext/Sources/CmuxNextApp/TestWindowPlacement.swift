@@ -23,7 +23,7 @@ struct TestWindowPlacement: Sendable, Equatable {
 
     static let screenKey = "CMUX_NEXT_TEST_WINDOW_SCREEN"
     static let frameKey = "CMUX_NEXT_TEST_WINDOW_FRAME"
-    static let defaultSize = CGSize(width: 1100, height: 720)
+    static let defaultSize = WindowPlacement.newWindowSize
     static let cascadeStep: CGFloat = 24
 
     var screen: Screen

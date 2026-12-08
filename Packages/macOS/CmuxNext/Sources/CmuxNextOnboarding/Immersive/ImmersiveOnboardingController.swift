@@ -1716,28 +1716,15 @@ public final class ImmersiveOnboardingController {
                                      keepsSaved: keepsAppWindowFrame)
     }
 
-    /// The app window's frame when the walk ends. A finished walk opens a new person's window full across the
-    /// visible desktop (laptop and standard displays) or centered at generous proportions (ultrawide, 5K);
-    /// with `keepsSaved` (the person had their own window) and every exit cut short, it is the frame from
-    /// before the walk, kept on the visible desktop.
+    /// The app window's frame when the walk ends. A finished walk opens a new person's window as a fresh launch
+    /// does (`WindowPlacement.newWindowSize`, centered, inside the visible frame; Leo, 2026-12-07, of the
+    /// walk's old full-desktop or tall window: "why is it a square anyways"). With `keepsSaved` (the person
+    /// had their own window) and every exit cut short, it is the frame from before the walk, kept on the
+    /// visible desktop.
     nonisolated static func restoredAppFrame(saved: NSRect?, visible: NSRect, completed: Bool, keepsSaved: Bool) -> NSRect {
         if completed, !keepsSaved || saved == nil {
-            if visible.width <= 1920 {
-                return NSRect(
-                    x: round(visible.minX),
-                    y: round(visible.minY),
-                    width: round(visible.width),
-                    height: round(visible.height)
-                )
-            }
-            let width = round(min(1760, visible.width * 0.86))
-            let height = round(min(1120, visible.height * 0.90))
-            return NSRect(
-                x: round(visible.minX + (visible.width - width) * 0.5),
-                y: round(visible.minY + (visible.height - height) * 0.5),
-                width: width,
-                height: height
-            )
+            // A new person's first window: the same window a fresh launch without the walk opens.
+            return WindowPlacement.frame(size: WindowPlacement.newWindowSize, parentFrame: nil, visible: visible)
         }
 
         if let saved {
