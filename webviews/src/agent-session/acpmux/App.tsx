@@ -548,6 +548,7 @@ import { subagentChipFacts } from "./subagents/subagentForkChipsModel";
 import { sessionModels } from "./modelCatalog";
 import { subagentForkChipsLook } from "./subagents/subagentForkChips.experiment";
 import { useExperimentArm } from "../../experiments/useExperimentArm";
+import { useShellCardHeaderHeight } from "./header/shellCard";
 import { runsUnderTabRow, type UnderHeaderLines } from "./header/underHeader";
 import { AutoSessionBanner } from "./autoSession/AutoSessionBanner";
 import { autoUnderHeader } from "./autoSession/autoSession";
@@ -6148,6 +6149,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
+  const shellCardHeight = useShellCardHeaderHeight();
+  const shellCardUnder = runsUnderTabRow(!inTabRow && !quick && shellCardHeight > 0, underHeader);
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -11377,6 +11380,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 <VirtualTranscript
                                                                   key={chatPresentation}
                                                                   topInset={soloUnder ? tabRow.height : 0}
+                                                                  extraTopInset={shellCardUnder ? shellCardHeight : 0}
                                                                   rows={transcriptRows}
                                                                   streams={!childRows}
                                                                   earlier={
@@ -12897,6 +12901,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     premountsChatView,
     chatViewMount,
     soloUnder,
+    shellCardUnder,
     parkStyle,
     parked,
     chatName,

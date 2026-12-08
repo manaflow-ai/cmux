@@ -950,7 +950,13 @@ describe("security: transparent network-boundary GitHub egress (CLOUD_TS_GITHUB_
       expect(credGet.stdout.trim()).toBe("");
       expect(tokenSourceCalls).toBe(0);
 
-      // 3. gh wrapper passes ONLY the non-secret sentinel GH_TOKEN=cmux-egress-proxy and preserves args untouched.
+      // 3. Machine env exports the non-secret sentinel GH_TOKEN=cmux-egress-proxy so Cloud terminals
+      //    (even when /etc/profile.d prepends /opt/cmux/github/bin/gh) bypass legacy cmux github token
+      //    minting, while the gh wrapper still skips /opt/cmux/github/bin and unsets GH_TOKEN for Mac proxy.
+      const envCheck = await app.control.exec(mRes.machine.id, ["/bin/sh", "-c", 'printf "%s" "${GH_TOKEN:-}"']);
+      expect(envCheck.code).toBe(0);
+      expect(envCheck.stdout).toBe(GITHUB_PROXY_PLACEHOLDER_TOKEN);
+
       const fakeBin = join(dataDir, "fakebin-transparent");
       mkdirSync(fakeBin, { recursive: true });
       writeFileSync(
@@ -963,7 +969,7 @@ describe("security: transparent network-boundary GitHub egress (CLOUD_TS_GITHUB_
         app.control.exec(mRes.machine.id, [
           "/bin/sh",
           "-c",
-          `unset GH_TOKEN GITHUB_TOKEN GITHUB_API_URL; ${extraEnv} export GH_CONFIG_DIR=/nonexistent PATH="${mStatus.binDir}:${fakeBin}:/usr/bin:/bin"; gh ${args}`,
+          `unset GITHUB_TOKEN GITHUB_API_URL; ${extraEnv} export GH_CONFIG_DIR=/nonexistent PATH="${mStatus.binDir}:${fakeBin}:/usr/bin:/bin"; gh ${args}`,
         ]);
 
       const prCreate = await runGh('pr create --title "Ship it" --body "Transparent" -R acme/app');

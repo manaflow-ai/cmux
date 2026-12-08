@@ -22,7 +22,7 @@ import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
-import { MembersSection, OrganizationSection } from "./ModelsTeamSections";
+import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import {
   isCloudSubscription,
@@ -572,9 +572,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               </div>
             </div>
           </section>
-          {models && (
-            <OrganizationSection key={models.organization.team?.id} models={models} busy={locked} run={rowRun} />
-          )}
           {models?.organization.team && models.members?.canEdit && (
             <MembersSection members={models.members} busy={locked} run={rowRun} />
           )}

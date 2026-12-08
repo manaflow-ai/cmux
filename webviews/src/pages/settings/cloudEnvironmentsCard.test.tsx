@@ -27,7 +27,7 @@ async function open(setup?: (provider: MockSettingsProvider) => void, path = "/s
   return page;
 }
 
-test("Settings > Environments pins No folder and Add project… at top, lists only configured environments, and drills into a clean subpage", async () => {
+test("Settings > Environments pins Add project… at top, lists only environments with setup, and drills into a clean subpage", async () => {
   const page = await open();
   expect(page.container.querySelector('[data-section="projects"]')).not.toBeNull();
   expect(page.container.querySelector("h1")?.textContent).toBe("Environments");
@@ -35,18 +35,21 @@ test("Settings > Environments pins No folder and Add project… at top, lists on
   expect(card(page.container).querySelector('[data-environments="search"]')).not.toBeNull();
   expect(methods(page.provider)).toEqual(["cloud.environment.list"]);
 
-  // Unconfigured local folders do NOT flood the default list; No folder and Add project… sit at the top.
+  // Unconfigured local folders and unconfigured Default (No folder) stay out of the initial list;
+  // Add project… sits at the very top above environments that already have setup.
   expect(card(page.container).querySelectorAll("[data-project-folder-row]")).toHaveLength(0);
+  expect(card(page.container).querySelector("[data-environment-no-folder]")).toBeNull();
   const rows = [...card(page.container).querySelectorAll<HTMLElement>(".project-setup-list-row")];
-  expect(rows[0]?.hasAttribute("data-environment-no-folder")).toBe(true);
-  expect(rows[1]?.dataset.menu).toBe("environments-add-row");
-  expect(rows[2]?.dataset.environmentRow).toBe(mockTeamEnvironment.id);
-  const noFolder = rows[0] as HTMLButtonElement;
-  expect(noFolder.dataset.environmentRow).toBe(mockDefaultEnvironment.id);
-  expect(noFolder.textContent).toContain("No folder");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.dataset.menu).toBe("environments-add-row");
+  expect(rows[1]?.dataset.environmentRow).toBe(mockTeamEnvironment.id);
 
-  // Clicking No folder opens the Default subpage with hero header (no Team badge, no Name/GitHub repo inputs).
-  await click(noFolder);
+  // Unconfigured No folder is offered inside the Add project… menu and opens its clean subpage.
+  await click(rows[0] as HTMLButtonElement);
+  await settle();
+  const addNoFolder = document.querySelector<HTMLElement>('[data-value="add-no-folder"]')!;
+  expect(addNoFolder).not.toBeNull();
+  await click(addNoFolder);
   await settle();
   expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
   expect(heroTitle(page.container)).toBe("No folder");
@@ -72,6 +75,21 @@ test("Settings > Environments pins No folder and Add project… at top, lists on
   await click(back);
   await settle();
   expect(card(page.container).querySelector('[data-environments-view="list"]')).not.toBeNull();
+  page.unmount();
+});
+
+test("No folder appears in the initial list below Add project… once it has env vars configured", async () => {
+  const page = await open((provider) => {
+    provider.cloudEnvironments.environments = [
+      { ...mockDefaultEnvironment, env_vars: [{ name: "APP_ENV", value: "prod" }] },
+      mockTeamEnvironment,
+    ];
+  });
+  const rows = [...card(page.container).querySelectorAll<HTMLElement>(".project-setup-list-row")];
+  expect(rows[0]?.dataset.menu).toBe("environments-add-row");
+  expect(rows[1]?.hasAttribute("data-environment-no-folder")).toBe(true);
+  expect(rows[1]?.textContent).toContain("1 var");
+  expect(rows[2]?.dataset.environmentRow).toBe(mockTeamEnvironment.id);
   page.unmount();
 });
 
@@ -411,7 +429,7 @@ test("with Cloud off the page explains instead of listing, and Refresh asks agai
   page.provider.cloudEnvironments.disabled = false;
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
-  expect(card(page.container).querySelectorAll("[data-environment-row]")).toHaveLength(2);
+  expect(card(page.container).querySelectorAll("[data-environment-row]")).toHaveLength(1);
   page.unmount();
 });
 
