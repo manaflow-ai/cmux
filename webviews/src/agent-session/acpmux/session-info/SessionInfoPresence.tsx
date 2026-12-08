@@ -135,7 +135,10 @@ const UNMEASURED: PaneRoom = { width: 0, side: 0, height: 0 };
 function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, beside: unknown): PaneRoom {
   const [room, setRoom] = useState<PaneRoom>(UNMEASURED);
   useLayoutEffect(() => {
-    if (!shell || !live) return;
+    if (!shell || !live) {
+      setRoom(UNMEASURED);
+      return;
+    }
     const measure = () => {
       const next = paneRoom(shell);
       setRoom((current) =>
@@ -150,7 +153,10 @@ function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, besid
     if (side) observer.observe(side);
     return () => observer.disconnect();
   }, [shell, live, beside]);
-  return room;
+  // Read live pane dimensions on the opening render so the very first `data-presence="from"` frame
+  // already carries the exact screen-size stage (float, push, overlay, popover) before usePresence
+  // resolves computed styles and transitions to `shown`.
+  return shell && live && room.width === 0 ? paneRoom(shell) : room;
 }
 
 /// Session Info while drawn: presence, width, folds, float or push, and its lists. A separate component,

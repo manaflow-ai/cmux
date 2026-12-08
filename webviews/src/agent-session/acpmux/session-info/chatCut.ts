@@ -40,6 +40,18 @@ export function chatCut(scroller: Box, panel: Box): string | undefined {
   return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l} ${t}, ${l} ${b}, ${r} ${b}, ${r} ${t}, ${l} ${t})`;
 }
 
+const ENTRY_PROPS = new Set(["opacity", "translate", "scale", "transform"]);
+
+function isEntering(panel: HTMLElement): boolean {
+  const presence = panel.getAttribute("data-presence");
+  if (presence === "from") return true;
+  if (presence !== "shown" || typeof panel.getAnimations !== "function") return false;
+  return panel.getAnimations().some((animation) => {
+    const property = (animation as CSSTransition).transitionProperty;
+    return animation.playState === "running" && typeof property === "string" && ENTRY_PROPS.has(property);
+  });
+}
+
 /// Cuts `frame`'s box out of the chat's transcript while `on`.
 export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, layout: unknown): void {
   useLayoutEffect(() => {
@@ -54,16 +66,25 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       else shell.style.removeProperty(CHAT_CUT);
     };
     const measure = () => {
+      // Wait for the entry animation to settle before cutting the transcript underneath, so the
+      // fading/scaling glass card glides smoothly over live text instead of punching a blank hole
+      // on frame 1; once settled (or when motion is off), cut immediately for zero-flicker scroll.
+      if (isEntering(panel)) {
+        write(undefined);
+        return;
+      }
       const scroller = shell.querySelector<HTMLElement>(SCROLLER);
       write(scroller ? chatCut(scroller.getBoundingClientRect(), panel.getBoundingClientRect()) : undefined);
     };
     measure();
-    // The panel opens sliding in (ui/presence.ts), which moves it without resizing it: the cut is
-    // measured again where the slide ends, or it stays at the enter offset.
+    // The panel opens sliding/scaling in (ui/presence.ts), which moves it without resizing it:
+    // the cut installs once the enter transition settles.
     panel.addEventListener("transitionend", measure);
+    panel.addEventListener("transitioncancel", measure);
     if (typeof ResizeObserver !== "function")
       return () => {
         panel.removeEventListener("transitionend", measure);
+        panel.removeEventListener("transitioncancel", measure);
         write(undefined);
       };
     const observer = new ResizeObserver(measure);
@@ -75,6 +96,7 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
     content?.observe(panel, { childList: true, subtree: true });
     return () => {
       panel.removeEventListener("transitionend", measure);
+      panel.removeEventListener("transitioncancel", measure);
       observer.disconnect();
       content?.disconnect();
       write(undefined);
