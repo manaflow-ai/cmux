@@ -2525,10 +2525,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         // A pull that is past its fence check but has not opened its
-        // archive yet.
+        // archive yet. It waits far longer than the cleanup's /proc walk can
+        // take on a loaded runner: with `sleep 1` the walk sometimes outlasted
+        // it, the pull wrote and exited 0, and the test read "the pull was not
+        // stopped" (feat-cmux-next runs 47640186367, 47673134445). Killed, it
+        // costs no wall time.
         let mut late_opener = std::process::Command::new("sh")
             .arg("-c")
-            .arg(fenced(&guard, &format!("sleep 1; echo pulled > {pulled}")))
+            .arg(fenced(&guard, &format!("sleep 30; echo pulled > {pulled}")))
             .stdin(Stdio::null())
             .spawn()
             .unwrap();

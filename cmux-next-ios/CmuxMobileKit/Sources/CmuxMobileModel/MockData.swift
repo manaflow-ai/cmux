@@ -223,6 +223,16 @@ extension AppStore {
         default:
             break
         }
+        // CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID=<tab id>: the workspace opens on that tab instead of the
+        // first (PageMenuVariantsUITests opens each kind's page with no paging on the way).
+        if let id = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP_ACTIVE_ID"], ids.contains(id),
+           var layout = workspace.layout, !layout.screens.isEmpty,
+           let pane = layout.screens[0].panes.firstIndex(where: { $0.tabIDs.contains(id) }) {
+            for index in layout.screens[0].panes.indices { layout.screens[0].panes[index].isFocused = index == pane }
+            layout.screens[0].panes[pane].activeTabID = id
+            workspace.layout = layout
+            workspace.activeTabID = id
+        }
         // CMUX_MOBILE_MOCK_STRIP_TABS=N: one pane of N generated tabs instead (the quick slide's
         // captures: 3, 12, 40), `t-strip-g0` ... `t-strip-g<N-1>`, the last titled "Last tab". One
         // pane: the strip lists every pane's tabs, and its last tab is the pane's.

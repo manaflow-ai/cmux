@@ -1,0 +1,28 @@
+{
+  "id": "sign-in-hands-off-to-setup",
+  "title": "Every sign-in hands off to the next screen with a transition, never a cut: the email code that signs in slides its sheet down over setup (or Home for a returning account), a provider row and sign-out fade the screen being left over the next one, no frame shows only the background, the arriving screen does not move once it is there, and Reduce Motion crossfades; light and dark, default and accessibility text; the main thread's holds stay in budget, and Home's warm-ups wait until the motion has ended",
+  "source": [
+    "regression:sign-in-hands-off-to-setup",
+    "aziz:2026-12-05"
+  ],
+  "ui": [
+    "SignInHandoffUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RootView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/LeavingScreenFade.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/HandoffMeter.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Welcome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/EmailSignIn.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/FirstRun.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/CmuxMobileAuthModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ScreenHandoff.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Ghostty/TerminalEngineWarmup.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StressCodexMac.swift",
+    "cmux-next-ios/UITests/SignInHandoffUITests.swift"
+  ]
+}

@@ -325,15 +325,18 @@ public struct ObservationStream<Element: Sendable>: AsyncSequence, Sendable {
         @MainActor
         static func track(_ emit: @MainActor @Sendable () -> Element, state: ChangeState) -> Element {
             state.site.evaluate {
-                state.site.tracking {
-                    withObservationTracking {
+                let (value, registration) = state.site.tracking {
+                    CancellableTracking.track {
                         emit()
-                    } onChange: { [state] in
+                    } onChange: { [weak state] in // weak: a dropped iterator's state ends, and its deinit cancels
+                        guard let state else { return }
                         state.site.woke()
                         ObservationWakes.record(site: state.site, instance: ObjectIdentifier(state))
                         state.changed()
                     }
                 }
+                state.armed(registration)
+                return value
             }
         }
     }
@@ -345,6 +348,8 @@ public struct ObservationStream<Element: Sendable>: AsyncSequence, Sendable {
             var waiter: CheckedContinuation<Void, Never>?
             var dirty = false
             var cancelled = false
+            /// The last evaluation's registration, cancelled with the stream (an ended one otherwise stayed).
+            var registration: CancellableTracking?
         }
 
         private let inner = Mutex(Inner())
@@ -354,6 +359,9 @@ public struct ObservationStream<Element: Sendable>: AsyncSequence, Sendable {
         init(site: ObservationSite) {
             self.site = site
         }
+
+        /// The iterator is gone (its consumer stopped iterating without cancelling): its last registration goes too.
+        deinit { inner.withLock { $0.registration }?.cancel() }
 
         /// The will-set callback: wakes the waiting `next()`, or marks the
         /// state dirty so the next `next()` does not wait.
@@ -369,13 +377,23 @@ public struct ObservationStream<Element: Sendable>: AsyncSequence, Sendable {
             waiter?.resume()
         }
 
-        /// Ends every wait now and later.
-        func cancel() {
-            let waiter = inner.withLock { s -> CheckedContinuation<Void, Never>? in
-                s.cancelled = true
-                defer { s.waiter = nil }
-                return s.waiter
+        /// The registration of the evaluation that just ran; one cancelled before it ends at once.
+        func armed(_ registration: CancellableTracking) {
+            let cancelled = inner.withLock { s -> Bool in
+                if !s.cancelled { s.registration = registration }
+                return s.cancelled
             }
+            if cancelled { registration.cancel() }
+        }
+
+        /// Ends every wait now and later, and the armed registration.
+        func cancel() {
+            let (waiter, registration) = inner.withLock { s -> (CheckedContinuation<Void, Never>?, CancellableTracking?) in
+                s.cancelled = true
+                defer { (s.waiter, s.registration) = (nil, nil) }
+                return (s.waiter, s.registration)
+            }
+            registration?.cancel()
             waiter?.resume()
         }
 

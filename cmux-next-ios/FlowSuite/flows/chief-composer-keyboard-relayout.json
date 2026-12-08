@@ -1,0 +1,23 @@
+{
+  "id": "chief-composer-keyboard-relayout",
+  "title": "Chief's composer field sits 16 pt above the keyboard and as tall as its lines after every edit, tap and keyboard toggle (a draft that fills its line, a trailing newline, select all, paste, autocorrect, the emoji keyboard, the tallest field), and the caret stays inside the field's visible text, light and dark",
+  "source": [
+    "regression:chief-composer-keyboard-relayout"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefComposerRelayoutTests"
+  ],
+  "ui": [
+    "ChiefComposerCaretUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerFormatting.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Send.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/**",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefComposerRelayoutTests.swift",
+    "cmux-next-ios/UITests/ChiefComposerCaretUITests.swift"
+  ]
+}

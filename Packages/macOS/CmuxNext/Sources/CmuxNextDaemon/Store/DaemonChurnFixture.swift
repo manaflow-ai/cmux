@@ -31,6 +31,16 @@ public struct DaemonChurnFixture {
         }
     }
 
+    /// Applies fixture machine `index`'s tree again with its workspace named `name` on `tabs` terminals, as its
+    /// daemon's next snapshot would (`debug.sidebar_conformance {machine: {rename}}`).
+    public static func rename(_ store: DaemonStore, index: Int, name: String, tabs: Int) {
+        let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: (0..<max(1, tabs)).map { TabSnapshot(surface: SurfaceID(rawValue: UInt64(clamping: $0 + 1)), title: "zsh") })
+        let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(pane.id), panes: [pane])
+        store.apply(snapshot: DaemonTree(registryID: "s-churn-\(index)", workspaces: [
+            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "churn-\(index)"), name: name, screens: [screen]),
+        ]))
+    }
+
     private nonisolated static func identity(_ index: Int) -> DaemonIdentity? {
         try? JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-churn-\#(index)","generation":"g1"}"#.utf8))
     }

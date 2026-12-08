@@ -16,12 +16,18 @@ import UIKit
 ///
 ///     t=12.3456 ep=3 start vc=PHPickerViewController by=UIHostingController<...> style=1 wall=1796545123.456
 ///     t=12.3622 ep=3 top=874.00 a=1.000 kb=874.00
-///     t=12.8800 ep=3 settled first=874.00 rest=62.00 moved=24 fade=0 frames=31 kb0=508.00 kb1=874.00 kbmoved=19
+///     t=12.8800 ep=3 settled first=874.00 rest=62.00 moved=24 fade=0 frames=31 kb0=508.00 kb1=874.00 kbmoved=19 lag=0.017
 ///     t=14.0100 ep=3 gone
 ///
 /// `moved` counts the frames drawn away from the resting place: a sheet that slides up is drawn
 /// moving over many frames, one presented without animation is drawn in place on its first
-/// (`first` = `rest`, `moved=0`). `phlib` counts main-thread opens of the shared photo library
+/// (`first` = `rest`, `moved=0`). `lag` is how long after its start the sheet was first drawn: within
+/// 125 ms on every one read so far but one, a document picker's first open whose first frame came
+/// 0.76 s after its start, already at rest, while the recording shows it sliding.
+///
+/// A controller that comes back on top when the one above it closes (the new-task full-screen cover
+/// under its closing + menu) never left the screen and starts no episode; one dismissed and presented
+/// again starts a new one. `phlib` counts main-thread opens of the shared photo library
 /// (`+[PHPhotoLibrary _sharedPhotoLibrary]`), so a test can check that a composer on screen has not
 /// built its picker before the first tap.
 ///
@@ -49,6 +55,8 @@ public final class SheetSlideTrace: NSObject {
     private struct Episode {
         let index: Int
         let controller: ObjectIdentifier
+        let began: CFTimeInterval
+        var firstAt: CFTimeInterval?
         var first: CGFloat?
         var last: CGFloat = 0
         var lastAlpha: Float = 1
@@ -65,6 +73,9 @@ public final class SheetSlideTrace: NSObject {
     private let start = CACurrentMediaTime()
     private var episodes = 0
     private var current: Episode?
+    /// The controllers episodes followed that are still presented, so one back on top after the one above it
+    /// closed is not read again. A controller leaves it when it is dismissed.
+    private let traced = NSHashTable<UIViewController>.weakObjects()
 
     private override init() {
         let url = Self.traceURL
@@ -105,7 +116,12 @@ public final class SheetSlideTrace: NSObject {
         if probe.window !== window { window.addSubview(probe) }
         let now = link.targetTimestamp - start
         var top: UIViewController? = window.rootViewController?.presentedViewController
-        while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+        var chain: [UIViewController] = top.map { [$0] } ?? []
+        while let next = top?.presentedViewController, !next.isBeingDismissed {
+            top = next
+            chain.append(next)
+        }
+        for gone in traced.allObjects where !chain.contains(where: { $0 === gone }) { traced.remove(gone) }
         let library = LibraryOpens.installed ? "\(LibraryOpens.count)" : "-"
         probe.accessibilityValue = "eps=\(episodes) shown=\(top == nil ? 0 : 1) phlib=\(library) rm=\(UIAccessibility.isReduceMotionEnabled ? 1 : 0) file="
             + Self.traceURL.path.replacingOccurrences(of: " ", with: "%20")
@@ -120,8 +136,11 @@ public final class SheetSlideTrace: NSObject {
         let id = ObjectIdentifier(presented)
         if current?.controller != id {
             if let ended = current { write(String(format: "t=%.4f ep=%ld gone", now, ended.index)) }
+            current = nil
+            guard !traced.contains(presented) else { return }
+            traced.add(presented)
             episodes += 1
-            current = Episode(index: episodes, controller: id)
+            current = Episode(index: episodes, controller: id, began: now)
             let by = presented.presentingViewController.map { String(describing: type(of: $0)) } ?? "-"
             write(String(format: "t=%.4f ep=%ld start vc=%@ by=%@ style=%ld wall=%.3f", now, episodes,
                          String(describing: type(of: presented)).replacingOccurrences(of: " ", with: ""),
@@ -136,6 +155,7 @@ public final class SheetSlideTrace: NSObject {
         write(String(format: "t=%.4f ep=%ld top=%.2f a=%.3f kb=%.2f", now, episode.index, drawn.rect.minY, drawn.alpha, keyboard))
         if episode.first == nil {
             episode.first = drawn.rect.minY
+            episode.firstAt = now
         } else if abs(drawn.rect.minY - episode.last) < 0.25, abs(drawn.alpha - episode.lastAlpha) < 0.005,
                   abs(keyboard - (episode.keyboard.last ?? keyboard)) < 0.25 {
             episode.still += 1
@@ -156,9 +176,10 @@ public final class SheetSlideTrace: NSObject {
             for (before, after) in zip(episode.keyboard, episode.keyboard.dropFirst()) where abs(after - before) > 0.25 {
                 keyboardMoves += 1
             }
-            write(String(format: "t=%.4f ep=%ld settled first=%.2f rest=%.2f moved=%ld fade=%ld frames=%ld kb0=%.2f kb1=%.2f kbmoved=%ld win=%.0f",
+            write(String(format: "t=%.4f ep=%ld settled first=%.2f rest=%.2f moved=%ld fade=%ld frames=%ld kb0=%.2f kb1=%.2f kbmoved=%ld win=%.0f lag=%.3f",
                          now, episode.index, episode.first ?? rest, rest, moved, fade, episode.tops.count,
-                         episode.keyboard.first ?? keyboard, keyboard, keyboardMoves, window.bounds.height))
+                         episode.keyboard.first ?? keyboard, keyboard, keyboardMoves, window.bounds.height,
+                         (episode.firstAt ?? now) - episode.began))
         }
         current = episode
     }

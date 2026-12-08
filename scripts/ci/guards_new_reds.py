@@ -171,6 +171,16 @@ _TEMP = re.compile(r"(?:/tmp|/var/folders)/\S*|\btmp[\w-]{4,}")
 _HEX = re.compile(r"\b0x[0-9a-fA-F]+\b|\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b")
 _NUMBER = re.compile(r"\d+")
 _NAME = re.compile(r"[A-Za-z_<][\w./<>:-]*")
+# A test runner's progress marks (unittest's `FF..`, pytest's `..F.s` after a file) are one letter per test run, so a
+# head with one failure fewer than the base wrote `FF` where the base wrote `FFF` and read new: cmux#73414's "Validate
+# dispatch workflow registration" failed two of the base's three workflows and was charged to the change (12-06). The
+# failures themselves are named on their own FAIL, ERROR and FAILED lines.
+_PROGRESS = re.compile(r"[.FEsxu]+")
+# unittest shortens a long repr in an assertion message to its ends around `[N chars]`, so the ends are pieces of
+# names that move when the list does: a head whose list held one item fewer wrote `'cm[148 chars]eet'` where the base
+# wrote `'cm[180 chars]ets'`, and `eet` read new (cmux#75595's "Jobs that only drive the build fleet run on Linux,
+# not a gateway Mac", 12-06). The whole shortened word goes; the diff lines under it name each item in full.
+_ELIDED = re.compile(r"\S*\[\d+ chars\]\S*")
 # A Python warning names nothing that failed, and comes and goes from run to run (hq#11346, cmux#43507: CPython's
 # shutdown `sys:1: ResourceWarning: unclosed file <...>` read as the name `sys:0`, charging a step red on both sides
 # to the change). warnings.formatwarning writes `<file>:<line>: <Category>: <message>`, where the file is a path, `sys` or
@@ -205,8 +215,8 @@ def failure_names(lines: list[str]) -> set[str]:
     """The names a red step's output holds (paths, tests, items), order, warnings and run-to-run noise aside."""
     names: set[str] = set()
     for line in without_warnings(lines):
-        line = _NUMBER.sub("0", _HEX.sub("<hex>", _TEMP.sub("<tmp>", line)))
-        names.update(name.strip(".:-") for name in _NAME.findall(line))
+        line = _NUMBER.sub("0", _HEX.sub("<hex>", _TEMP.sub("<tmp>", _ELIDED.sub(" ", line))))
+        names.update(name.strip(".:-") for name in _NAME.findall(line) if not _PROGRESS.fullmatch(name))
     names.discard("")
     return names
 

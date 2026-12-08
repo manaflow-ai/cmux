@@ -112,9 +112,10 @@ pub mod kind {
 
 /// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`].
 /// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`], with the command for this daemon.
-/// Not `acpmux daemon restart`: it execs in place, same pid, still in the ended login. Not a
-/// plain shutdown either: it keeps the agent hosts, which run in the ended login too, for the
-/// next daemon to adopt. After it cmux starts a new daemon, in its own login, at the next request.
+/// `acpmux daemon restart`: a daemon whose login ended does not exec in place but exits
+/// (`daemon/login_placement.rs` `restart_leaves_login`), the command starts the next one in the
+/// login at the screen, and that one ends the hosts left in the ended login and continues their
+/// cut turns. No agent is ended for good, unlike `daemon shutdown --end-agents`.
 pub fn login_session_ended_recovery() -> String {
     format!(
         "Quit and reopen cmux, or run `{}` in a terminal and send your message again: acpmux then \
@@ -127,11 +128,11 @@ pub fn login_session_ended_recovery() -> String {
     )
 }
 
-/// `acpmux daemon shutdown --end-agents` for the daemon of `home`: a cmux build with a home of
+/// `acpmux daemon restart` for the daemon of `home`: a cmux build with a home of
 /// its own (a NIGHTLY, a tagged build) names that home and its own binary, since the `acpmux` on
 /// PATH stops the default home's daemon.
 pub(crate) fn shutdown_command(home: &Path, default: &Path, exe: Option<&Path>) -> String {
-    const ARGS: &str = "daemon shutdown --end-agents";
+    const ARGS: &str = "daemon restart";
     match exe {
         Some(exe) if home != default => format!(
             "ACPMUX_HOME={} {} {ARGS}",
@@ -229,7 +230,10 @@ pub fn auth_kind(message: &str) -> Option<&'static str> {
     }
     if crate::claude_auth::is_expired_credential(message) {
         Some(kind::AUTH_EXPIRED)
-    } else if crate::claude_auth::is_sign_in_failure(message) || says_missing_openai_key(message) {
+    } else if crate::claude_auth::is_sign_in_failure(message)
+        || says_missing_openai_key(message)
+        || says_codex_unauthorized(message)
+    {
         Some(kind::AUTH_SIGNED_OUT)
     } else {
         None
@@ -253,6 +257,15 @@ pub fn says_api_key(message: &str) -> bool {
 /// no placeholder) is signed out ([`auth_kind`]), and the chat shows Codex's Sign in card.
 pub fn says_missing_openai_key(message: &str) -> bool {
     message.to_lowercase().contains("missing environment variable: `openai_api_key`")
+}
+
+/// Whether `message` is codex's "unexpected status 401 Unauthorized: …": its model provider
+/// refused the request's credential. On a Cloud machine in team mode that is the Cloud model
+/// route with no ChatGPT account or model plane for this person (Leo's ask-45f594fffc, a
+/// NIGHTLY 2026-12-03: a 401 from the machine's CodeRouter), so Codex is
+/// signed out ([`auth_kind`]) and the chat shows Codex's Sign in card, not a bare failure.
+pub fn says_codex_unauthorized(message: &str) -> bool {
+    message.to_lowercase().contains("unexpected status 401")
 }
 
 /// The refusal of a spawn once the shutdown has begun (`recovery.rs` types it).

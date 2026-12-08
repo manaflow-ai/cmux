@@ -1,0 +1,17 @@
+# Read a host's sshd host key fingerprints from inside a fleet job placed on it (scripts/measure/host-ssh-fingerprints.sh,
+# #77427): `cmux-ci run --step host-ssh-fingerprints --os linux --target-worker WORKER --ref SHA`. The script alone has no
+# Linux route in the controller (only run-step.sh does), so a step name is the way to run it on a chosen Linux worker.
+# Public keys only. tier = "push": the pull request's own run skips it.
+[step.host-ssh-fingerprints]
+job = "linux"
+tier = "push"
+timeout = 60
+title = "Host SSH key fingerprints: public keys only, read from the host the step runs on"
+about = "scripts/measure/host-ssh-fingerprints.sh: ssh-keygen -lf on each /etc/ssh/ssh_host_*_key.pub; a read-back for comparing a rebuilt host with a keyscan"
+inputs = [
+  "ci/steps.d/host-ssh-fingerprints.toml",
+  "scripts/measure/host-ssh-fingerprints.sh",
+]
+run = '''
+bash scripts/measure/host-ssh-fingerprints.sh
+'''

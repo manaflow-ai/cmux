@@ -95,11 +95,6 @@
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
-      "text": "loadingNote(String(localized: \"Loading conversations…\"), identifier: \"home.note.loading\")",
-      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
-    },
-    {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
       "text": "Text(\"Connecting to your Mac…\")",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
@@ -116,7 +111,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TerminalSizingPages.swift",
-      "text": "CmuxSpinner(label: Text(\"Loading Macs…\"))",
+      "text": "Text(\"Loading Macs…\").foregroundStyle(theme.colors.label2)",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {
