@@ -44,6 +44,12 @@ import { customizeMessage } from "./customizeCommand";
 import { useNewTabCommand, type NewTabCommandActions } from "./newtab/useNewTabCommand";
 import { reportInputReadyWhenFocused } from "./newtab/inputReady";
 import {
+  clearEarlyNewTabFocusWatch,
+  isNewTabAutoFocusSuppressed,
+  NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT,
+  setNewTabAutoFocusSuppressed,
+} from "./newtab/autoFocusSuppression";
+import {
   TAB_KINDS,
   type TabKind,
   type NewTabChat,
@@ -53,7 +59,7 @@ import {
   cycleKind,
   RecentChats,
 } from "./newTabModel";
-import { focusRoute } from "../../ui/focusRoute";
+import { blurRoute, focusRoute } from "../../ui/focusRoute";
 
 function escapedLiteral(value: string): string {
   return value.replace(/[!-/:-@[-`{-~]/g, "\\$&").replace(/\r\n?|\n/g, "\\\n");
@@ -466,7 +472,8 @@ export function NewTabPage({
   inputReady.current = onInputReady;
   const inputReadyReported = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!fieldReady) return;
+    const host = fieldElement()?.ownerDocument.defaultView ?? (typeof window === "undefined" ? null : window);
+    clearEarlyNewTabFocusWatch(host);
     const focus = () => {
       const input = field.current;
       if (!input) return;
@@ -478,22 +485,55 @@ export function NewTabPage({
       // A page shown in a window that is not key yet gets no focus event until it is.
       setFocused(input.focused());
     };
-    // Not again while the field has the keyboard: a token change after the readiness selected the keys typed so far
+    const focusLocation = () => {
+      setNewTabAutoFocusSuppressed(host, false);
+      focus();
+    };
+    const suppressed = isNewTabAutoFocusSuppressed(host);
+    // Not again while the field has the keyboard, or when native chrome (e.g. `NewTabOmnibarRow` on
+    // Cmd-L) suppressed auto-focus: a token change after the readiness selected the keys typed so far
     // (the screen's show-focus has the same rule).
-    if (!field.current?.focused()) focus();
-    const host = fieldElement()?.ownerDocument.defaultView;
+    if (fieldReady && !suppressed && !field.current?.focused()) focus();
     // The app replays the keys typed after Cmd-T at this readiness: it waits for the page's focus.
     let cancelReady = () => {};
-    if (inputToken && inputReadyReported.current !== inputToken) {
+    if (fieldReady && !suppressed && inputToken && inputReadyReported.current !== inputToken) {
       cancelReady = reportInputReadyWhenFocused(host, () => {
+        if (isNewTabAutoFocusSuppressed(host)) return;
         inputReadyReported.current = inputToken;
         inputReady.current?.(inputToken);
       });
     }
-    host?.addEventListener(FOCUS_LOCATION_EVENT, focus);
+    const suppress = () => {
+      setNewTabAutoFocusSuppressed(host, true);
+      cancelReady();
+      const editable = fieldElement()?.querySelector<HTMLElement>('[contenteditable="true"]');
+      if (editable && fieldElement()?.ownerDocument.activeElement === editable) {
+        blurRoute(editable, "system", "classic new tab auto-focus suppressed");
+        setFocused(false);
+      }
+    };
+    const onBlur = () => {
+      if (!fieldReady) setNewTabAutoFocusSuppressed(host, true);
+      cancelReady();
+    };
+    const onFocus = () => {
+      setNewTabAutoFocusSuppressed(host, false);
+      const active = fieldElement()?.ownerDocument.activeElement;
+      if (!active || active === fieldElement()?.ownerDocument.body) {
+        focusRoute(field.current, "system", "classic new tab regained window focus");
+        setFocused(field.current?.focused() ?? false);
+      }
+    };
+    host?.addEventListener(FOCUS_LOCATION_EVENT, focusLocation);
+    host?.addEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, suppress);
+    host?.addEventListener("blur", onBlur);
+    host?.addEventListener("focus", onFocus);
     return () => {
       cancelReady();
-      host?.removeEventListener(FOCUS_LOCATION_EVENT, focus);
+      host?.removeEventListener(FOCUS_LOCATION_EVENT, focusLocation);
+      host?.removeEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, suppress);
+      host?.removeEventListener("blur", onBlur);
+      host?.removeEventListener("focus", onFocus);
     };
   }, [inputToken, fieldReady]);
   const choose = (next: TabKind) => {

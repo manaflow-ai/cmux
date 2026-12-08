@@ -405,7 +405,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     /// `window`'s focus settled: a chord armed there in another focus ends.
     func focusDidSettle(_ focus: FocusState, in window: NSWindow?) {
         typeAheadFocusDidSettle(focus.resolved, in: window)
-        newTabInputCoordinator.flush(in: window)
+        newTabInputCoordinator.focusDidSettle(focus, in: window)
         creationInputCoordinator.focusDidSettle(in: window)
         guard chords.isPending, let window, chords.focusDidChange(to: focus.resolved, in: ObjectIdentifier(window)) else { return }
         whichKey?.hide()

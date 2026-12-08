@@ -454,4 +454,92 @@ describe("atomic zero-loss hydration & IME-safe handoff", () => {
     expect(win.sessionStorage.getItem("__cmuxBecameChat")).toBe("1");
     expect(win.sessionStorage.getItem("__cmuxInitNT")).toBeNull();
   });
+
+  test("pre-boot suppression leaves #nt-boot-input unfocused, skips inputReady, and hands off without stealing focus", async () => {
+    const { win, doc, posted } = makeBootDom({
+      context: { template: "minimal", inputToken: "tok-suppressed" },
+      bridge: "cmuxPage",
+      hasFocus: false,
+    });
+    win.__cmuxNewTabSuppressAutoFocus = true;
+
+    const boot = initNewTabBoot(doc, win)!;
+    expect(boot).toBeDefined();
+    expect(doc.getElementById("nt-boot")?.hidden).toBe(false);
+    expect(doc.activeElement).not.toBe(boot.input);
+    expect(boot.focusSuppressed).toBe(true);
+    expect(boot.inputReadyToken).toBeNull();
+
+    const mock = makeMockTarget();
+    let swapPlan: { willFocus: boolean; willWrite: boolean } | undefined;
+    handOffNewTabBoot(
+      mock.target,
+      {
+        onBeforeSwap: (_state, plan) => {
+          swapPlan = plan;
+        },
+        onText: () => {},
+        onTouch: () => {},
+        onSubmit: () => {},
+      },
+      win,
+    );
+
+    expect(swapPlan).toEqual({ willFocus: false, willWrite: false });
+    expect(mock.focused).toBe(false);
+    expect(doc.getElementById("nt-boot")).toBeNull();
+    expect(posted).toEqual([]);
+  });
+
+  test("Cmd+L suppression or window blur after nt-boot runs preserves typed text without focusing hydrated field", () => {
+    const { win, doc, posted } = makeBootDom({
+      context: { template: "minimal", inputToken: "tok-blur" },
+      bridge: "cmuxPage",
+      hasFocus: false,
+    });
+    const boot = initNewTabBoot(doc, win)!;
+    expect(doc.activeElement).toBe(boot.input);
+
+    boot.input.value = "draft before cmd-l";
+    boot.input.dispatchEvent(new win.Event("input"));
+
+    // Simulate Cmd+L focusing the native omnibar (host suppress event + window blur).
+    win.dispatchEvent(new win.Event("acpmux-newtab-suppress-focus"));
+    expect(boot.focusSuppressed).toBe(true);
+    expect(doc.activeElement).not.toBe(boot.input);
+
+    const mock = makeMockTarget();
+    const texts: string[] = [];
+    let swapPlan: { willFocus: boolean; willWrite: boolean } | undefined;
+    handOffNewTabBoot(
+      mock.target,
+      {
+        onBeforeSwap: (_state, plan) => {
+          swapPlan = plan;
+        },
+        onText: (value) => texts.push(value),
+        onTouch: () => {},
+        onSubmit: () => {},
+      },
+      win,
+    );
+
+    expect(swapPlan).toEqual({ willFocus: false, willWrite: true });
+    expect(mock.focused).toBe(false);
+    expect(texts).toEqual(["draft before cmd-l"]);
+    expect(posted).toEqual([]);
+  });
+
+  test("non-minimal New Tab records early window blur before lazy React mounts", () => {
+    const { win, doc } = makeBootDom({
+      context: { template: "classic", inputToken: "tok-classic" },
+      bridge: "cmuxPage",
+      hasFocus: true,
+    });
+    expect(initNewTabBoot(doc, win)).toBeUndefined();
+    win.dispatchEvent(new win.Event("blur"));
+    expect(win.__cmuxNewTabSuppressAutoFocus).toBe(true);
+    win.dispatchEvent(new win.Event("focus"));
+    expect(win.__cmuxNewTabSuppressAutoFocus).toBe(false);
+  });
 });

@@ -90,8 +90,12 @@ extension AgentPaneView {
 
     /// Gives the chat the keyboard unless ``focusTarget`` already has it.
     public func focusChat() {
+        if model.suppressesNewTabAutoFocus {
+            model.suppressesNewTabAutoFocus = false
+            evaluateScript(AgentPaneNewTabAutoFocus.allowScript)
+        }
         guard let window, window.firstResponder !== focusTarget else { return }
-        if let page { page.focusPage() } else { window.makeFirstResponder(webView) }
+        if let page { page.focusPage() } else { FocusRoute(.person, "agent pane: focus chat").moveKeyboard(in: window, to: webView) }
     }
 
     /// Whether the app froze this hidden page (hibernation): it runs no script until work for it thaws

@@ -52,6 +52,12 @@ import { NewProjectUnsupported } from "./newProjectUnsupported";
 import type { NewTabBootPendingSubmit } from "./boot";
 import { activeNewTabBoot, handOffNewTabBoot } from "./bootHandoff";
 import {
+  clearEarlyNewTabFocusWatch,
+  isNewTabAutoFocusSuppressed,
+  NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT,
+  setNewTabAutoFocusSuppressed,
+} from "./autoFocusSuppression";
+import {
   awaitProjectPreview,
   forgetProjectPreview,
   newProjectPrompt,
@@ -151,7 +157,7 @@ import { useRowFit } from "../composerRowFit";
 import { useMenuPressGuard } from "../menuPressGuard";
 import { useMinuteClock } from "../clock";
 import { usePasteAnywhere } from "../composer/pasteAnywhere";
-import { focusRoute } from "../../../ui/focusRoute";
+import { blurRoute, focusRoute } from "../../../ui/focusRoute";
 import { HelpSheet } from "../HelpSheet";
 import { SlashMenu } from "../SlashMenu";
 import { useEmojiCompletion } from "../composer/useEmojiCompletion";
@@ -1791,8 +1797,11 @@ export function NewTabScreen(props: Props) {
     return handOffNewTabBoot(
       readyField,
       {
-        onBeforeSwap: (_state, plan) => {
-          suppressAutoFocusOnce.current = plan.willFocus;
+        onBeforeSwap: () => {
+          // Handoff owns the focus decision for this boot swap (either focusing with exact caret
+          // when active, or leaving focus untouched when suppressed/blurred): never let the
+          // follow-up layout pass run a second auto-focus.
+          suppressAutoFocusOnce.current = true;
           bootSwapEdited.current = false;
         },
         onText: (value) => {
@@ -1816,36 +1825,64 @@ export function NewTabScreen(props: Props) {
   // MarkdownField owns the contenteditable's sizing and scroll; `.nt-field` gives the geometry.
   // Focus on screen appearance (in the commit, so an adopted spare has focus before the next key) and Cmd-L (FOCUS_LOCATION_EVENT) only, so updates or clicks never move the caret or restart its blink.
   useLayoutEffect(() => {
+    const view = fieldElement()?.ownerDocument.defaultView ?? (typeof window === "undefined" ? null : window);
+    clearEarlyNewTabFocusWatch(view);
     const focus = () => {
       field.current?.focus();
       // AllSelection in an empty document selects the root, outside its paragraph: attachments then have no inline parent and menus see a noncollapsed selection.
       if (field.current?.plainText().trim()) field.current.selectAll();
       else field.current?.setCaret(0);
     };
-    const view = fieldElement()?.ownerDocument.defaultView;
+    const focusLocation = () => {
+      setNewTabAutoFocusSuppressed(view, false);
+      focus();
+    };
     const boot = activeNewTabBoot(view);
-    // One-shot suppression right after boot handoff focused & restored exact caret/selection so the
-    // initial layout pass doesn't run `selectAll()`, while subsequent opens/adoptions still focus.
+    const suppressed = isNewTabAutoFocusSuppressed(view);
+    // One-shot suppression right after boot handoff swapped `#nt-boot` out (so the initial layout
+    // pass neither overwrites caret/selection with `selectAll()` nor overrides a suppressed swap),
+    // while subsequent opens/adoptions still focus.
     const suppressAutoFocus = suppressAutoFocusOnce.current;
     suppressAutoFocusOnce.current = false;
-    // Not again once the field has focus or while `#nt-boot` is still active (e.g. deferred during IME
-    // composition): the token changes after readiness, and a second focus selected typed keys, which
-    // the next key replaced (Lawrence 2026-11-19).
-    if (fieldReady && focusOnShow && !boot && !suppressAutoFocus && !field.current?.focused()) focus();
+    // Not again once the field has focus, while `#nt-boot` is still active (e.g. deferred during IME
+    // composition), or when native chrome (e.g. `NewTabOmnibarRow` on Cmd-L) suppressed auto-focus:
+    // the token changes after readiness, and a second focus selected typed keys, which the next key
+    // replaced (Lawrence 2026-11-19).
+    if (fieldReady && focusOnShow && !boot && !suppressAutoFocus && !suppressed && !field.current?.focused()) focus();
     if (boot?.inputReadyToken && boot.inputReadyToken === inputToken) {
       inputReadyReported.current = inputToken;
     }
     // The app replays keys typed after Cmd-T at this readiness; it waits for page focus or an unfocused page loses them (reportInputReadyWhenFocused).
     let cancelReady = () => {};
-    if (fieldReady && inputToken && inputReadyReported.current !== inputToken) {
+    if (fieldReady && !suppressed && inputToken && inputReadyReported.current !== inputToken) {
       cancelReady = reportInputReadyWhenFocused(view, () => {
+        if (isNewTabAutoFocusSuppressed(view)) return;
         inputReadyReported.current = inputToken;
         onInputReady.current?.(inputToken);
       });
     }
-    view?.addEventListener(FOCUS_LOCATION_EVENT, focus);
+    const suppress = () => {
+      setNewTabAutoFocusSuppressed(view, true);
+      cancelReady();
+      const editable = fieldElement()?.querySelector<HTMLElement>('[contenteditable="true"]');
+      if (editable && fieldElement()?.ownerDocument.activeElement === editable) {
+        blurRoute(editable, "system", "new tab auto-focus suppressed");
+      }
+    };
+    view?.addEventListener(FOCUS_LOCATION_EVENT, focusLocation);
+    view?.addEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, suppress);
+    // A window blur before `fieldReady` (e.g. Cmd-L or clicking the native omnibar while the lazy
+    // chunk/editor mounts) must suppress the pending initial auto-focus and input-ready timer.
+    const onBlur = () => {
+      if (!fieldReady) {
+        setNewTabAutoFocusSuppressed(view, true);
+      }
+      cancelReady();
+    };
+    view?.addEventListener("blur", onBlur);
     // When the page regains the keyboard (tab/pane switch back) with nothing focused, the field takes it, as the chat composer does (composerFocus.ts), keeping caret and scroll. A focused field, menu or button keeps it.
     const reclaim = () => {
+      setNewTabAutoFocusSuppressed(view, false);
       const active = fieldElement()?.ownerDocument.activeElement;
       if (!active || active === fieldElement()?.ownerDocument.body) field.current?.focus();
     };
@@ -1860,7 +1897,9 @@ export function NewTabScreen(props: Props) {
     if (focusOnShow) doc?.addEventListener("keydown", tab);
     return () => {
       cancelReady();
-      view?.removeEventListener(FOCUS_LOCATION_EVENT, focus);
+      view?.removeEventListener(FOCUS_LOCATION_EVENT, focusLocation);
+      view?.removeEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, suppress);
+      view?.removeEventListener("blur", onBlur);
       view?.removeEventListener("focus", reclaim);
       doc?.removeEventListener("keydown", tab);
     };

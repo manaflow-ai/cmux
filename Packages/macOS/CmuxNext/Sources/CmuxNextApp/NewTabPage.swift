@@ -228,6 +228,26 @@ enum NewTabPage {
         services.palette.show(.keyboardShortcuts)
         services.palette.shortcutRecorder.begin(id)
     }
+
+    /// Focus Location Bar (Cmd-L) on an already-shown New Tab page: when the native omnibar row
+    /// shows, release any armed Cmd-T hold so late `newTab.inputReady` cannot steal focus back, and
+    /// avoid poking the web page with `.focusPane` when this pane is already focused.
+    @MainActor static func focusShownLocation(key: String, in pane: PaneController) {
+        let services = pane.services, view = services.agentTabs.view(for: key), window = services.windowController(showing: pane)
+        if view?.showsToolbarRow == true {
+            services.keyRouter.newTabInputCoordinator.releaseForLocationBar(in: pane.view.window)
+            if window?.focus.state.pane != pane.paneKey { window?.focus.send(.focusPane(pane.paneKey, source: .intent)) }
+        } else {
+            window?.focus.send(.focusPane(pane.paneKey, source: .intent))
+        }
+        view?.focusLocation()
+    }
+
+    @MainActor static func focusCompactLocation(_ field: NewTabOmnibarRow, in pane: PaneController) {
+        pane.services.keyRouter.newTabInputCoordinator.releaseForLocationBar(in: pane.view.window)
+        if case .agent(let page) = pane.currentContent, page.model.newTab != nil { page.suppressNewTabAutoFocus() }
+        field.focusLocation()
+    }
 }
 
 extension PaneController {
@@ -261,7 +281,7 @@ extension PaneController {
             return
         }
         // The pane's own field in the tab row (compact): a chat's, a terminal's. After the docked chat's case: beside a browser, that browser's bar is the location bar.
-        if let field = view.rowField.shownOwnRow as? NewTabOmnibarRow { return field.focusLocation() }
+        if let field = view.rowField.shownOwnRow as? NewTabOmnibarRow { return NewTabPage.focusCompactLocation(field, in: self) }
         // An agent chat: its composer takes the keyboard, not a new New Tab page beside it.
         if case .agent(let view) = currentContent, view.model.newTab == nil {
             view.focusComposer()

@@ -44,7 +44,7 @@ final class NewTabInputCoordinator {
         }
     }
 
-    private final class Entry {
+    final class Entry {
         let buffer: NewTabInputBuffer
         /// What had the keyboard at the opening: it gets no key of a hold that ends with no field ready.
         let keyboard: NewTabHoldKeyboard
@@ -55,20 +55,17 @@ final class NewTabInputCoordinator {
         weak var window: NSWindow?
         /// The open put the page's tab on screen (`didShow`).
         var shown = false
+        let openedFocusGeneration: UInt64
         var deadline: Task<Void, Never>?
         /// A page that does not exist yet (Cmd-N's new workspace, `beginIncoming`): its tab key
         /// comes with its readiness; until then the hold owns its window's keys.
         let incoming: IncomingPage?
 
         init(buffer: NewTabInputBuffer, keyboard: NewTabHoldKeyboard, limit: Duration, opened: String?, pane: PaneController?, window: NSWindow,
-             incoming: IncomingPage? = nil) {
-            self.buffer = buffer
-            self.keyboard = keyboard
-            self.limit = limit
+             openedFocusGeneration: UInt64 = 0, incoming: IncomingPage? = nil) {
+            (self.buffer, self.keyboard, self.limit) = (buffer, keyboard, limit)
             self.opened = Set([opened, opened.flatMap { pane?.services.agentTabs.resolve($0) }].compactMap { $0 })
-            self.pane = pane
-            self.window = window
-            self.incoming = incoming
+            (self.pane, self.window, self.openedFocusGeneration, self.incoming) = (pane, window, openedFocusGeneration, incoming)
         }
 
         /// Whether the opening still owns the window's keys: its pane, in its window, shows its New
@@ -119,7 +116,8 @@ final class NewTabInputCoordinator {
         release(in: window)
         let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner, drawn: { $0.isChromiumPageWindow ? AgentPaneView.chromiumAgentPane(under: $0, in: window) : nil })
         // The pane focus had at the opening, when the opening may move focus (a person's, not a script's).
-        var focusedAtOpening = ActionRunScope.viewChangeAllowed() ? pane.services.windowController(showing: pane)?.focus.state.pane : nil
+        let openingController = pane.services.windowController(showing: pane), openedFocusGeneration = openingController?.focus.state.generation ?? 0
+        var focusedAtOpening = ActionRunScope.viewChangeAllowed() ? openingController?.focus.state.pane : nil
         let ready = IncomingPage(), openedAtBegin = Set([pane.currentTabKey, pane.currentTabKey.flatMap { pane.services.agentTabs.resolve($0) }].compactMap { $0 })
         let buffer = NewTabInputBuffer(began: now(), held: earlier, focusField: { [weak pane, weak window] in
             if let pane, let window, let key = pane.currentTabKey, LocalPageTab.page(of: key) == .nativeNewTab, !openedAtBegin.contains(key) {
@@ -128,7 +126,7 @@ final class NewTabInputCoordinator {
             }
             guard let pane, let window, let key = pane.currentTabKey, pane.services.agentTabs.isNewTabPage(key),
                   let view = pane.services.agentTabs.existingView(key), view.window === window,
-                  !view.isHiddenOrHasHiddenAncestor else { return false }
+                  !view.isHiddenOrHasHiddenAncestor, Self.allowsPageDrain(view, pane: pane, in: window, openedGeneration: openedFocusGeneration) else { return false }
             // A Chromium page window may be key: the shell takes it back, so later keys follow.
             // Never from another cmux window the person moved to since Cmd-T: their keys go there.
             // A Chromium page's own grant moves the keys to its page window: the shell does not take
@@ -159,7 +157,7 @@ final class NewTabInputCoordinator {
             guard let router, let window else { return }
             Self.replay(NewTabInputBuffer.retarget(event, to: window), held: event, in: window, router: router, keyboard: keyboard, readyPage: ready.readyPage)
         })
-        let entry = Entry(buffer: buffer, keyboard: keyboard, limit: holdLimit, opened: pane.currentTabKey, pane: pane, window: window)
+        let entry = Entry(buffer: buffer, keyboard: keyboard, limit: holdLimit, opened: pane.currentTabKey, pane: pane, window: window, openedFocusGeneration: openedFocusGeneration)
         install(entry, in: window)
         note("begin page opened=\(pane.currentTabKey ?? "-")", entry)
         return buffer.token
@@ -176,13 +174,14 @@ final class NewTabInputCoordinator {
         let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner)
         let target = IncomingPage()
         target.followsNewWindow = followsNewWindow
-        let services = router.services
-        let buffer = NewTabInputBuffer(began: now(), held: earlier, focusField: { [weak services, weak window] in
+        let services = router.services, openedFocusGeneration = router.focus(for: window).0?.focus.state.generation ?? 0
+        let buffer = NewTabInputBuffer(began: now(), held: earlier, focusField: { [weak services, weak window, weak router] in
             // The page shows in this window (FirstTabHold), or a New Window's, before it takes keys.
             guard let services, let window, let key = target.key,
                   let view = target.view ?? (services.agentTabs.isNewTabPage(key) ? services.agentTabs.existingView(key) : nil),
                   view.model.newTab != nil, let shown = view.window,
-                  shown === window || target.followsNewWindow, !view.isHiddenOrHasHiddenAncestor else { return false }
+                  shown === window || target.followsNewWindow, !view.isHiddenOrHasHiddenAncestor,
+                  Self.allowsIncomingDrain(view, in: shown, router: router) else { return false }
             // A Chromium page window or the old window may be key: the page's window takes it. A
             // Chromium page's grant (below) moves the keys itself: one key-window change (#24913).
             if !shown.isKeyWindow, NSApp.isActive, view.chromiumPage == nil { FocusRoute(.system, "an incoming new tab: its window").makeKey(shown) }
@@ -199,7 +198,7 @@ final class NewTabInputCoordinator {
             guard let router, let to = target.pageWindow ?? (target.followsNewWindow ? NSApp.keyWindow : nil) ?? window else { return }
             Self.replay(NewTabInputBuffer.retarget(event, to: to), held: event, in: to, router: router, keyboard: keyboard, readyPage: target.readyPage)
         })
-        let entry = Entry(buffer: buffer, keyboard: keyboard, limit: incomingHoldLimit, opened: nil, pane: nil, window: window, incoming: target)
+        let entry = Entry(buffer: buffer, keyboard: keyboard, limit: incomingHoldLimit, opened: nil, pane: nil, window: window, openedFocusGeneration: openedFocusGeneration, incoming: target)
         install(entry, in: window)
         note("begin incoming", entry)
         return buffer.token
@@ -236,7 +235,7 @@ final class NewTabInputCoordinator {
     }
 
     /// `window`'s hold, else a New Window hold, which takes every window's keys until its page shows.
-    private func entry(for window: NSWindow) -> Entry? {
+    func entry(for window: NSWindow) -> Entry? {
         held(in: window) ?? buffers.values.first { $0.incoming?.followsNewWindow == true }
     }
 
@@ -326,10 +325,14 @@ final class NewTabInputCoordinator {
         else { return false }
         guard !entry.buffer.replaying else { return false }
         let (controller, kind) = router.focus(for: keyWindow)
-        guard kind == .content, controller != nil else {
+        guard kind == .content, let activeController = controller,
+              !Self.focusMovedToNonContentAfterOpening(activeController.focus.state, in: window, controller: activeController,
+                                                       openedGeneration: entry.openedFocusGeneration, shown: entry.shown) else {
             // Focus left the content (a sidebar or bar field): held text goes on first, in order.
             note("pass key (focus \(kind))", entry)
-            if entry.buffer.hasPending { release(entry, why: "focus left content") }
+            if entry.buffer.hasPending || entry.shown || controller.map({ Self.responderIsInAnyNewTabLocationBar(window, controller: $0) }) == true {
+                release(entry, why: "focus left content")
+            }
             return false
         }
         // The hold ended: the held keys go on first, then this one, in typing order.
@@ -351,19 +354,19 @@ final class NewTabInputCoordinator {
 
     func flush(in window: NSWindow?) {
         guard let window, let entry = entry(for: window), !entry.buffer.draining, !entry.buffer.replaying else { return }
-        if entry.buffer.drain() {
+        if expired(entry) || !entry.owns {
+            release(entry, why: expired(entry) ? "limit" : "not owned (tab \(entry.pane?.currentTabKey ?? "-"))")
+        } else if entry.buffer.drain() {
             note("drained to field", entry)
             entry.deadline?.cancel()
             remove(entry)
-        } else if expired(entry) || !entry.owns {
-            release(entry, why: expired(entry) ? "limit" : "not owned (tab \(entry.pane?.currentTabKey ?? "-"))")
         }
     }
 
     /// Ends the window's hold and gives its keys on, in typing order (`release(_:why:)`).
     private func release(in window: NSWindow, why: String = "replaced") { if let entry = entry(for: window) { release(entry, why: why) } }
 
-    private func release(_ entry: Entry, why: String) {
+    func release(_ entry: Entry, why: String) {
         remove(entry)
         let focus = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
         note("release: \(why), \(entry.buffer.hasPending ? "keys" : "no keys") to \(focus)", entry)

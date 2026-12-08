@@ -304,6 +304,9 @@ public final class AgentPaneModel {
     /// The New Tab context came from the spare pool's prepare (the tab a Cmd-T would make), not from a tab: the
     /// handshake (a reconnect too) never takes its folder, which is no tab's yet (SHORTCUT FRAMES F2 review).
     @ObservationIgnored public internal(set) var newTabPrepared = false
+    /// Native chrome over this New Tab page (e.g. `NewTabOmnibarRow` on Cmd-L) took the keyboard:
+    /// suppress `nt-boot.js` and lazy React composer auto-focus until adoption or explicit page focus.
+    @ObservationIgnored public var suppressesNewTabAutoFocus = false
     /// The binary on the socket when the last handshake was refused with a daemon this app may
     /// replace: only then does `acpmux.restart` stop it, and only while that same binary holds
     /// the socket (``AgentPaneHandshakeReply/restartAcpmux(in:)``).

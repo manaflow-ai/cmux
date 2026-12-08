@@ -112,4 +112,82 @@ struct NewTabHoldFocusTests {
         #expect(input.log.contains { $0.hasPrefix("drained to field") }, "the held keys did not go to the page's field: \(input.log)")
         #expect(controller.focus.state.pane == other.paneKey, "the focus model still names the pane the keys were not typed for")
     }
+
+    @Test func immediateCmdLOnNewTabReleasesHoldSuppressesAutoFocusAndKeepsOmnibarFocus() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        AppActions.bind(services)
+        services.windows.ordersWindowsIn = false
+        let store = services.machines.local.store
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+        store.apply(snapshot: Self.tree())
+        let controller = try #require(services.windows.openWindow(workspaces: ["hold-ws"], frame: CGRect(x: 200, y: 200, width: 1200, height: 760)))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "new-tab-cmdl-\(UUID().uuidString)")
+        var pageKey: String?
+        defer {
+            if let pageKey {
+                services.agentTabs.views[pageKey] = nil
+                services.agentTabs.newTabPages[pageKey] = nil
+            }
+            controller.teardown()
+            controller.window?.close()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        for _ in 0..<200 where controller.workspaceContent?.panes.count != 2 { try await Task.sleep(for: .milliseconds(10)) }
+        let content = try #require(controller.workspaceContent)
+        content.contentView.layoutSubtreeIfNeeded()
+        let window = try #require(controller.window)
+        let models = try #require(store.workspaces.first?.screens.first?.panes)
+        let pane = try #require(content.paneController(key: models[1].id))
+        for _ in 0..<100 where pane.currentTabKey == nil { try await Task.sleep(for: .milliseconds(10)) }
+        if pane.currentTabKey == nil { pane.showSelected() }
+        let key = try NewTabHoldByHandOpening.pagesTab(of: pane)
+        pageKey = key
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appending(path: "index.html")
+        try Data("<html><body><textarea></textarea></body></html>".utf8).write(to: file)
+        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
+        model.becomeNewTab(AgentPaneNewTab(kind: .agent))
+        let page = try #require(AgentPaneView(model: model, source: .bundled(file)))
+        page.frame = pane.view.bounds
+        pane.view.addSubview(page)
+        let omnibarField = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 28))
+        page.topBar.set(omnibarField, height: { 28 }, focus: { [weak window, weak omnibarField] in
+            if let window, let omnibarField { window.makeFirstResponder(omnibarField) }
+        })
+        page.layoutSubtreeIfNeeded()
+        services.agentTabs.views[key] = page
+        services.agentTabs.newTabPages[key] = (AgentPaneNewTab(kind: .agent),
+                                               NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
+
+        controller.focus.send(.focusPane(pane.paneKey, source: .programmatic))
+        let router = services.keyRouter
+        let input = router.newTabInputCoordinator
+        input.holdLimit = .seconds(600)
+        input.scheduleDeadline = { _, _ in Task {} }
+        let token = try #require(input.begin(for: pane))
+        try await NewTabHoldByHandOpening.showsItsPage(in: key, of: pane, hold: input, controller: controller, focused: pane, keyboard: nil)
+        #expect(input.isHolding(in: window))
+
+        // Immediate Cmd-L (reusingShown) focuses the native omnibar over the New Tab page.
+        NewTabPage.open(in: pane, seed: nil, reusingShown: true)
+        #expect(!input.isHolding(in: window), "Cmd-L left the Cmd-T key hold armed: \(input.log)")
+        #expect(page.model.suppressesNewTabAutoFocus, "Cmd-L did not suppress New Tab HTML auto-focus")
+        let responderAfterCmdL = window.firstResponder as? NSView
+        #expect(responderAfterCmdL === omnibarField || responderAfterCmdL?.isDescendant(of: omnibarField) == true,
+                "omnibar field did not take first responder after Cmd-L (got \(String(describing: window.firstResponder)))")
+
+        // A late `newTab.inputReady` (e.g. from nt-boot.js or lazy React hydration) must not steal focus back.
+        input.acknowledge(token, in: window)
+        let responderAfterReady = window.firstResponder as? NSView
+        #expect(responderAfterReady === omnibarField || responderAfterReady?.isDescendant(of: omnibarField) == true,
+                "late newTab.inputReady stole focus from omnibar back to \(String(describing: window.firstResponder))")
+
+        // Typing into the omnibar must not be swallowed by NewTabInputCoordinator.
+        let typed = try Self.key("g", keyCode: 5, in: window)
+        #expect(!input.capture(typed, in: window), "NewTabInputCoordinator captured typing intended for the omnibar")
+    }
 }

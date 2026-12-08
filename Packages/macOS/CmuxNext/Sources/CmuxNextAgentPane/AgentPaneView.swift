@@ -769,7 +769,7 @@ public final class AgentPaneView: NSView {
     /// Focus Location Bar on a new tab page: the omnibar row's field over it (``AgentPaneTopBar``), else the page's field,
     /// text selected; the page takes the window's keys first (a Chromium page without them typed nowhere).
     public func focusLocation() {
-        if topBar.focusLocation() { return }
+        if topBar.focusLocation() { suppressNewTabAutoFocus(); return }
         focusChat()
         deliver([.focusLocation], scripts: ["window.dispatchEvent(new Event('acpmux-focus-location'))"])
     }

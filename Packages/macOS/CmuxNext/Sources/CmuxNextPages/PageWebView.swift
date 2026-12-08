@@ -729,11 +729,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             chromiumSession.page.setFocused(true)
             return
         }
-        if let webView = webViewIfLoaded {
-            window?.makeFirstResponder(webView)
-        } else {
-            window?.makeFirstResponder(self)
-        }
+        guard let window else { return }
+        let target: NSView = webViewIfLoaded ?? self
+        FocusRoute(.person, "page web view: focus page").moveKeyboard(in: window, to: target)
     }
 
     /// When the current document painted its first frame (``PagePaintProbe``), in

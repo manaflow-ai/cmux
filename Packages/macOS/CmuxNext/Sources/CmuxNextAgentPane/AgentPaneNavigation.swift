@@ -50,7 +50,8 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         // Its start folder too, so the first frame draws the project or no project (``AgentPaneNewTab/start``).
         page.start = model.startFolders.local(of: model)
         guard let json = model.newTabScriptValue(page, always: true) else { return }
-        webView.evaluateJavaScript("window.__cmuxNewTabContext = \(json);", completionHandler: nil)
+        let flag = AgentPaneNewTabAutoFocus.initialFlagScript(suppressed: model.suppressesNewTabAutoFocus)
+        webView.evaluateJavaScript("\(flag)window.__cmuxNewTabContext = \(json);", completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {

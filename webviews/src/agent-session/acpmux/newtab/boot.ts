@@ -7,7 +7,13 @@
 // immediately so `PageInputReadiness` sees focus at t~0ms, posts early boot paint + `newTab.inputReady`,
 // and records typing, selection, IME composition, and queued Enter submits for atomic handoff once
 // `NewTabScreen` hydrates.
-import { focusRoute } from "../../../ui/focusRoute";
+import { blurRoute, focusRoute } from "../../../ui/focusRoute";
+import {
+  isNewTabAutoFocusSuppressed,
+  NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT,
+  registerEarlyNewTabFocusWatch,
+  setNewTabAutoFocusSuppressed,
+} from "./autoFocusSuppression";
 
 export type NewTabBootPendingSubmit = {
   cmd: boolean;
@@ -23,6 +29,7 @@ export type NewTabBootState = {
   pendingSubmit: NewTabBootPendingSubmit | null;
   touched: boolean;
   focused: boolean;
+  focusSuppressed: boolean;
 };
 
 export type NewTabBootHandle = {
@@ -34,7 +41,9 @@ export type NewTabBootHandle = {
   readonly inputReadyToken: string | null;
   readonly bootPainted: boolean;
   readonly consumed: boolean;
+  readonly focusSuppressed: boolean;
   readState(): NewTabBootState;
+  suppressFocus(): void;
   onCompositionEnd(fn: () => void): () => void;
   consume(): NewTabBootState;
 };
@@ -118,7 +127,26 @@ function normalizeDirection(value: string | null | undefined): "forward" | "back
 export function initNewTabBoot(doc: Document = document, win: Window = window): NewTabBootHandle | undefined {
   const bootWin = win as BootWindow;
   const ctx = bootWin.__cmuxNewTabContext;
-  if (!isMinimalBootContext(ctx) || bootWin.__cmuxPageParked === true) return undefined;
+  if (!ctx || typeof ctx !== "object" || ctx.parked === true || bootWin.__cmuxPageParked === true) return undefined;
+
+  // Even on non-minimal New Tab templates (where `#nt-boot` stays hidden), record a window blur or
+  // host suppress event that arrives before deferred `pane.js` / lazy React finishes loading.
+  // Cleaned up once React mounts (`clearEarlyNewTabFocusWatch`) so later chat tabs never retain it.
+  if (!isMinimalBootContext(ctx)) {
+    if (!ctx.history && ctx.focusesField !== false) {
+      const onEarlySuppress = () => setNewTabAutoFocusSuppressed(win, true);
+      const onEarlyFocus = () => setNewTabAutoFocusSuppressed(win, false);
+      win.addEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, onEarlySuppress);
+      win.addEventListener("blur", onEarlySuppress);
+      win.addEventListener("focus", onEarlyFocus);
+      registerEarlyNewTabFocusWatch(win, () => {
+        win.removeEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, onEarlySuppress);
+        win.removeEventListener("blur", onEarlySuppress);
+        win.removeEventListener("focus", onEarlyFocus);
+      });
+    }
+    return undefined;
+  }
 
   const section = doc.getElementById("nt-boot");
   const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement | null;
@@ -149,6 +177,8 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   let inputReadyToken: string | null = null;
   let bootPainted = false;
   let consumed = false;
+  let focusSuppressed = isNewTabAutoFocusSuppressed(win);
+  let cancelInputReady = () => {};
   const compositionWaiters = new Set<() => void>();
   const cleanups: Array<() => void> = [];
 
@@ -207,41 +237,80 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
     input.removeEventListener("keydown", onKeyDown);
   });
 
-  // Focus synchronously so `PageInputReadiness` sees `focusin` on TEXTAREA at t~0ms.
-  focusRoute(input, "system", "prerendered new tab boot input", { preventScroll: true });
-  if (typeof ctx.location === "string" && ctx.location.length > 0) {
-    input.select();
+  const suppressFocus = () => {
+    focusSuppressed = true;
+    setNewTabAutoFocusSuppressed(win, true);
+    cancelInputReady();
+    if (doc.activeElement === input) {
+      blurRoute(input, "system", "new tab boot auto-focus suppressed");
+    }
+  };
+
+  const onWindowBlur = () => {
+    if (consumed) return;
+    suppressFocus();
+  };
+  const onWindowFocus = () => {
+    if (consumed) return;
+    focusSuppressed = false;
+    setNewTabAutoFocusSuppressed(win, false);
+    const active = doc.activeElement;
+    if (!active || active === doc.body) {
+      focusRoute(input, "system", "prerendered new tab boot regained window focus", { preventScroll: true });
+    }
+  };
+
+  win.addEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, suppressFocus);
+  win.addEventListener("blur", onWindowBlur);
+  win.addEventListener("focus", onWindowFocus);
+  cleanups.push(() => {
+    win.removeEventListener(NEW_TAB_SUPPRESS_AUTO_FOCUS_EVENT, suppressFocus);
+    win.removeEventListener("blur", onWindowBlur);
+    win.removeEventListener("focus", onWindowFocus);
+  });
+
+  // Focus synchronously so `PageInputReadiness` sees `focusin` on TEXTAREA at t~0ms, unless native
+  // chrome (e.g. `NewTabOmnibarRow` on Cmd-L) already suppressed composer auto-focus.
+  if (!focusSuppressed) {
+    focusRoute(input, "system", "prerendered new tab boot input", { preventScroll: true });
+    if (typeof ctx.location === "string" && ctx.location.length > 0) {
+      input.select();
+    }
   }
 
   // Send early `newTab.inputReady` as soon as the window has focus (mirroring `inputReady.ts`).
-  if (typeof ctx.inputToken === "string" && ctx.inputToken.length > 0) {
+  if (!focusSuppressed && typeof ctx.inputToken === "string" && ctx.inputToken.length > 0) {
     const token = ctx.inputToken;
     let readySent = false;
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
-    const sendReady = () => {
-      if (readySent || consumed) return;
-      readySent = true;
+    const stopReady = () => {
       win.removeEventListener("focus", sendReady);
       if (readyTimer !== undefined) {
         clearTimeout(readyTimer);
         readyTimer = undefined;
       }
+    };
+    const sendReady = () => {
+      if (readySent || consumed || focusSuppressed || isNewTabAutoFocusSuppressed(win)) {
+        stopReady();
+        return;
+      }
+      readySent = true;
+      stopReady();
       if (postEarlyNative(bootWin, "newTab.inputReady", { token })) {
         inputReadyToken = token;
       }
+    };
+    cancelInputReady = () => {
+      readySent = true;
+      stopReady();
     };
     if (doc.hasFocus()) {
       sendReady();
     } else {
       win.addEventListener("focus", sendReady, { once: true });
       readyTimer = setTimeout(sendReady, INPUT_READY_FALLBACK_MS);
-      cleanups.push(() => {
-        win.removeEventListener("focus", sendReady);
-        if (readyTimer !== undefined) {
-          clearTimeout(readyTimer);
-          readyTimer = undefined;
-        }
-      });
+      cleanups.push(stopReady);
     }
   }
 
@@ -259,16 +328,20 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
     }
   }
 
-  const readState = (): NewTabBootState => ({
-    value: input.value,
-    selectionStart: input.selectionStart ?? input.value.length,
-    selectionEnd: input.selectionEnd ?? input.value.length,
-    selectionDirection: normalizeDirection(input.selectionDirection),
-    composing,
-    pendingSubmit: pendingSubmit ? { ...pendingSubmit } : null,
-    touched,
-    focused: doc.activeElement === input,
-  });
+  const readState = (): NewTabBootState => {
+    const suppressed = focusSuppressed || isNewTabAutoFocusSuppressed(win);
+    return {
+      value: input.value,
+      selectionStart: input.selectionStart ?? input.value.length,
+      selectionEnd: input.selectionEnd ?? input.value.length,
+      selectionDirection: normalizeDirection(input.selectionDirection),
+      composing,
+      pendingSubmit: pendingSubmit ? { ...pendingSubmit } : null,
+      touched,
+      focused: !suppressed && doc.activeElement === input,
+      focusSuppressed: suppressed,
+    };
+  };
 
   const handle: NewTabBootHandle = {
     element: section,
@@ -291,7 +364,11 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
     get consumed() {
       return consumed;
     },
+    get focusSuppressed() {
+      return focusSuppressed || isNewTabAutoFocusSuppressed(win);
+    },
     readState,
+    suppressFocus,
     onCompositionEnd(fn: () => void): () => void {
       if (consumed) return () => {};
       if (!composing) {

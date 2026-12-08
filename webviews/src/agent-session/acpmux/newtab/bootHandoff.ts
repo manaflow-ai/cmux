@@ -4,6 +4,7 @@
 // Deliberately imports ZERO React screens (`NewTabScreen` / `NewTabPage`) so `main.tsx` and
 // `PaneBody.tsx` can check or dismiss `#nt-boot` without breaking `agent-pane-new-tab-lazy.test.ts`.
 import { focusRoute } from "../../../ui/focusRoute";
+import { clearEarlyNewTabFocusWatch, isNewTabAutoFocusSuppressed } from "./autoFocusSuppression";
 import type { NewTabBootHandle, NewTabBootPendingSubmit, NewTabBootState } from "./boot";
 
 export type BootHandoffTarget = {
@@ -62,6 +63,7 @@ export function dismissNewTabBoot(
   doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
   win: Window | null | undefined = doc?.defaultView ?? (typeof window !== "undefined" ? window : undefined),
 ): void {
+  clearEarlyNewTabFocusWatch(win);
   const boot = activeNewTabBoot(win);
   if (boot) {
     boot.consume();
@@ -99,7 +101,8 @@ export function handOffNewTabBoot(
     if (cancelled || boot.consumed) return;
     // Snapshot and atomically unhide `#root` + remove `#nt-boot` in this single JS task.
     const state = boot.readState();
-    const willFocus = state.focused || state.touched;
+    const suppressed = state.focusSuppressed || isNewTabAutoFocusSuppressed(win);
+    const willFocus = !suppressed && (state.focused || state.touched);
     const willWrite = state.touched;
     callbacks.onBeforeSwap?.(state, { willFocus, willWrite });
     // Only rewrite `MarkdownField` and mark user-edited when the user actually interacted with

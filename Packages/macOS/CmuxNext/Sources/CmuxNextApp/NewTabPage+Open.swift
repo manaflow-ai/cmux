@@ -45,9 +45,7 @@ extension NewTabPage {
         let openingKey = ObjectIdentifier(pane)
         if reusingShown, let key = pane.currentTabKey, services.agentTabs.isNewTabPage(key), AgentHistoryPage.title(key, services) == nil {
             openingPanes.remove(openingKey)
-            services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
-            services.agentTabs.view(for: key)?.focusLocation()
-            return
+            return Self.focusShownLocation(key: key, in: pane)
         }
         guard openingPanes.insert(openingKey).inserted else { return }
         // Keys typed before the page's field is ready wait for it (NewTabInputBuffer).
@@ -89,8 +87,6 @@ extension NewTabPage {
             return
         }
         openingPanes.remove(openingKey)
-        // The page's tab shows: from now on the key hold ends as soon as the pane shows another tab.
-        services.keyRouter.newTabInputCoordinator.didShow(in: pane.view.window)
         // The adopted page (a spare, or an idle page that the tab took at its show) is alive: show it this frame and give it
         // the keyboard now, so the first key typed after the open reaches its field (fleet test: it went to the old responder).
         //
@@ -107,6 +103,8 @@ extension NewTabPage {
         if showedNow {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
+            // Mark shown after initial `.focusPane` settles so a subsequent move to omnibar/textField releases the hold.
+            services.keyRouter.newTabInputCoordinator.didShow(in: pane.view.window)
         } else {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }
