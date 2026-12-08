@@ -1,0 +1,63 @@
+/* The "See it" row (demo-slides.tsx). The row spans the viewport. Its first slide starts on the text column's left
+   edge and ends on the hero's right edge (the hero is min(1100px, 100vw - 3rem) wide and centered); the next slide
+   peeks in past it, and the scroll snaps each slide back to the column's edge. On a phone a slide leaves 1.5rem of
+   the next one showing. */
+.demo-show {
+  --demo-column: min(672px, 100vw);
+  --demo-hero: min(1100px, 100vw - 3rem);
+  --demo-edge: calc((100vw - var(--demo-column)) / 2 + 1.5rem);
+  --demo-slide: min(calc((var(--demo-hero) + var(--demo-column)) / 2 - 1.5rem), calc(100vw - 4.5rem));
+}
+.demo-head {
+  width: var(--demo-slide);
+}
+.demo-slides {
+  margin-left: calc(50% - 50vw);
+  width: 100vw;
+  display: flex;
+  gap: 24px;
+  padding: 4px calc(100vw - var(--demo-edge) - var(--demo-slide)) 8px var(--demo-edge);
+  scroll-padding-inline: var(--demo-edge);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  outline: none;
+}
+.demo-slides::-webkit-scrollbar {
+  display: none;
+}
+.demo-slides:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  outline-offset: 2px;
+}
+.demo-slide {
+  flex: 0 0 var(--demo-slide);
+  scroll-snap-align: start;
+  opacity: 0.4;
+  transition: opacity 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  cursor: pointer;
+}
+.demo-slide[data-active] {
+  opacity: 1;
+  cursor: auto;
+}
+.demo-slide:hover {
+  opacity: 0.7;
+}
+.demo-slide[data-active]:hover {
+  opacity: 1;
+}
+/* Only the slide in place reads out its caption; a neighbour's would be cut off at the edge. */
+.demo-slide figcaption {
+  transition: opacity 400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.demo-slide:not([data-active]) figcaption {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-slide,
+  .demo-slide figcaption {
+    transition: none;
+  }
+}

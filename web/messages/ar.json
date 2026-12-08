@@ -3637,6 +3637,8 @@
         }
       },
       "demosTitle": "شاهده",
+      "demosPrevious": "السابق",
+      "demosNext": "التالي",
       "demos": {
         "columns": {
           "caption": "تُمرَّر الأعمدة أفقيًا، ويحتفظ كل منها بعرضه.",
