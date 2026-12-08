@@ -307,6 +307,39 @@ def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | 
         return None
 
 
+def ref_tokens() -> list[str]:
+    """The tokens a ref write tries, in order: the cmux-bot App's (GH_APP_TOKEN), then the job's (GH_TOKEN).
+
+    github.token can never hold the `workflows` permission, so a push (or PATCH) of the ref onto a commit whose
+    range touches .github/workflows is refused for it ("refusing to allow a GitHub App to create or update workflow
+    ... without `workflows` permission"). The cmux-bot App's installation has Workflows write; its token goes first.
+    """
+    tokens = []
+    for name in ("GH_APP_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+        token = os.environ.get(name) or ""
+        if token and token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def patch_ref(repo: str, sha: str) -> bool:
+    """The REST PATCH of the ref (force: the caller's compare proved sha is ahead), as the App first."""
+    ref = GOLDEN_REF.removeprefix("refs/")
+    saved = os.environ.get("GH_TOKEN")
+    try:
+        for token in ref_tokens() or [""]:
+            if token:
+                os.environ["GH_TOKEN"] = token
+            if gh_call(f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true"):
+                return True
+        return False
+    finally:
+        if saved is None:
+            os.environ.pop("GH_TOKEN", None)
+        else:
+            os.environ["GH_TOKEN"] = saved
+
+
 def push_ref(repo: str, sha: str, expect: str) -> bool:
     """Move GOLDEN_REF from EXPECT (its value just read) to sha with `git push` over HTTPS, leased on EXPECT.
 
@@ -319,10 +352,14 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
     """
     if not expect:
         return False
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    if not token:
-        print("nightly_golden: git push skipped: no GH_TOKEN", file=sys.stderr)
+    tokens = ref_tokens()
+    if not tokens:
+        print("nightly_golden: git push skipped: no GH_APP_TOKEN or GH_TOKEN", file=sys.stderr)
         return False
+    return any(_push_ref_as(repo, sha, expect, token) for token in tokens)
+
+
+def _push_ref_as(repo: str, sha: str, expect: str, token: str) -> bool:
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
            "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
@@ -354,7 +391,6 @@ def move_golden(repo: str, sha: str) -> bool:
     saw no golden commit above nightly-next and promoted nothing), so the writes are spread over about two
     minutes (MOVE_WAITS) before the step fails.
     """
-    ref = GOLDEN_REF.removeprefix("refs/")
     for attempt in range(1, len(MOVE_WAITS) + 2):
         if attempt > 1:
             time.sleep(MOVE_WAITS[attempt - 2])
@@ -379,8 +415,7 @@ def move_golden(repo: str, sha: str) -> bool:
             # 47772783021, 47776475994, 47815836578, 47819207046) and the ref sat at 517fad3d for eight hours.
             # The PATCH stayed 504 with force=true too (12-07 20:13Z, run 47902137273), so the ref moves by git push
             # (push_ref), leased on the value just read; the PATCH only when the push failed.
-            wrote = status == "ahead" and (push_ref(repo, sha, current) or gh_call(
-                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true"))
+            wrote = status == "ahead" and (push_ref(repo, sha, current) or patch_ref(repo, sha))
         # The write's own answer is not trusted either way: the ref is read back.
         if _golden_at_or_past(repo, sha):
             return True

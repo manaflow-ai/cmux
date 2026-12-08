@@ -210,7 +210,7 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertEqual(self.pushes, [])
 
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
-        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret", "GH_APP_TOKEN": ""}), \
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
@@ -226,6 +226,7 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(kw["env"]["GIT_CONFIG_VALUE_0"].startswith("AUTHORIZATION: basic "))
 
     def test_push_ref_fails_soft(self):
+        golden.os.environ.pop("GH_APP_TOKEN", None)
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 1, "", "! [rejected] (stale info)")):
@@ -233,7 +234,7 @@ class MoveGoldenTest(unittest.TestCase):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
                 mock.patch.object(golden.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 90)):
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
-        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "", "GITHUB_TOKEN": ""}), \
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_APP_TOKEN": ""}), \
                 mock.patch.object(golden.subprocess, "run") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
             run.assert_not_called()
@@ -245,6 +246,34 @@ class MoveGoldenTest(unittest.TestCase):
         with mock.patch.object(golden.subprocess, "run") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, ""))
             run.assert_not_called()
+
+    def test_push_ref_goes_as_the_app_first_then_github_token(self):
+        # 12-08: the push as github.token was refused ("`workflows` scope may be required"); the App has Workflows.
+        def header(call):
+            return call.kwargs["env"]["GIT_CONFIG_VALUE_0"]
+        app = "AUTHORIZATION: basic " + golden.base64.b64encode(b"x-access-token:app-tok").decode()
+        job = "AUTHORIZATION: basic " + golden.base64.b64encode(b"x-access-token:job-tok").decode()
+        env = {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}
+        with mock.patch.dict(golden.os.environ, env), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        self.assertEqual([header(c) for c in run.call_args_list], [app, app])
+        refused = subprocess.CompletedProcess([], 1, "", "refusing to allow ... without `workflows` permission")
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.dict(golden.os.environ, env), \
+                mock.patch.object(golden.subprocess, "run", side_effect=[ok, refused, ok, ok]) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        self.assertEqual([header(c) for c in run.call_args_list], [app, app, job, job])
+
+    def test_patch_ref_goes_as_the_app_first_and_restores_gh_token(self):
+        seen = []
+        with mock.patch.dict(golden.os.environ, {"GH_APP_TOKEN": "app-tok", "GH_TOKEN": "job-tok"}), \
+                mock.patch.object(golden, "gh_call",
+                                  side_effect=lambda *a, **k: seen.append(golden.os.environ["GH_TOKEN"]) or len(seen) > 1):
+            self.assertTrue(golden.patch_ref("o/r", self.B))
+            self.assertEqual(golden.os.environ["GH_TOKEN"], "job-tok")
+        self.assertEqual(seen, ["app-tok", "job-tok"])
 
     def test_a_lost_ref_move_fails_the_step(self):
         with mock.patch.object(golden, "gh_call", return_value=True), \
