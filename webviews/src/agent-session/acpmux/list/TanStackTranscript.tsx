@@ -901,10 +901,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (idx === undefined) return false;
       const measurements = virtualApi.getMeasurements();
       const item = idx < measurements.length ? measurements[idx] : undefined;
-      if (!item) {
-        console.log(
-          `[transcript-anchor] missing item row=${anchor.rowId} idx=${idx} measurements=${measurements.length}`,
-        );
+      const host = thread.current;
+      const row = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(anchor.rowId)}"]`);
+      // TanStack can retain the prepend offset while its range still draws only the rows above the
+      // saved anchor. Re-expose that index first; the next frame can then apply the exact screen
+      // coordinate once the row is mounted and measured.
+      if (!item || !row) {
+        virtualApi.scrollToIndex(idx, { align: "start" });
         return false;
       }
       const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
@@ -915,17 +918,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         floor,
         Math.min(ceiling, item.start - holdOffsetRef.current + subpixelLiftRef.current - anchor.screenY),
       );
-      console.log(
-        `[transcript-anchor] row=${anchor.rowId} idx=${idx} before=${el.scrollTop} item=${item.start} hold=${holdOffsetRef.current} ` +
-          `screen=${anchor.screenY} floor=${floor} ceiling=${ceiling} desired=${desired} scrollH=${el.scrollHeight} ` +
-          `total=${virtualApi.getTotalSize()} placed=${placedLayoutRef.current.totalHeight} room=${olderRoomRef.current}`,
-      );
       if (Math.abs(el.scrollTop - desired) <= 0.5) {
         resizeRestorePendingRef.current = false;
         return true;
       }
       const landed = writeProgrammaticScrollTop(el, desired, "anchor");
-      console.log(`[transcript-anchor] landed=${landed} after=${el.scrollTop}`);
       const synced = el.clientHeight > 0 ? landed : desired;
       virtualApi.syncOffset(synced);
       minimapPlaced.current?.(synced);
@@ -1098,10 +1095,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!anchor || anchor.sessionId !== sessionId) return;
     const el = scroller.current;
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
-    console.log(
-      `[transcript-anchor] prepend previous=${previousFirstId} first=${firstRowId} row=${anchor.rowId} ` +
-        `scroll=${el.scrollTop} room=${olderRoomRef.current} following=${followingRef.current}`,
-    );
     cancelAnimationFrame(prependAnchorRafRef.current);
     let attempts = 0;
     let settledFrames = 0;
