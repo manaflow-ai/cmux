@@ -65,7 +65,7 @@
   },
   "routes": {
     "$comment": "Leo, 2026-12-08: \"the vast majority of the non-sensitive we should be abel to just slam into ours. others, blacksmith + namespace can just take bc of safety that we haven't finished\". Release, deploy and signing jobs keep their labels (not routed here).",
-    "plain": ["owned", "namespace", "blacksmith"],
+    "plain": ["owned", "blacksmith", "namespace"],
     "secret": ["namespace", "blacksmith"]
   }
 }
