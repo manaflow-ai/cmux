@@ -321,3 +321,55 @@ async fn a_web_turns_continuation_names_no_machine() {
     assert_eq!(started["device"], Value::Null, "{started}");
     hub.shutdown_all().await;
 }
+
+/// Review of #77642 at d126dfa5, F5: a continuation of the phone's cut turn that starts to wait
+/// just as the person turns the phone's Full access off and the sweep runs is woken by that
+/// sweep, not left asleep for its whole delay (hours at a rate limit's reset).
+#[tokio::test]
+async fn a_continuation_that_starts_to_wait_as_the_phone_ends_is_woken() {
+    let (hub, s) = chat().await;
+    let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let (h, id) = (hub.clone(), phone.id.clone());
+    crate::hub::remote_floor::phone_sweep::set_between(Box::new(move || {
+        drop(h.pairing.set_full_access(&id, false).unwrap());
+        h.sweep_phone_work();
+    }));
+    hub.phone_wait(&s, Control::Local, Some(&phone.id), &wake);
+    let woken = tokio::time::timeout(Duration::from_secs(5), wake.notified()).await;
+    assert!(woken.is_ok(), "the continuation sleeps on after the phone's Full access ended");
+}
+
+/// Review of #77642 at d126dfa5, F7: the sweep reads the phone's queued prompt again under the
+/// lock that takes it out. The Mac app's edit between its read and the removal made it the Mac's
+/// (`edited_device`), and it stays queued, not refused.
+#[tokio::test]
+async fn a_prompt_the_mac_edited_as_the_sweep_ran_stays_queued() {
+    let (hub, s) = chat().await;
+    let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+    let mut sent = waiting("p-phone", run("from the phone", Some(&phone.id)));
+    sent.run = Arc::new(PromptRun { agent: None, ..(*sent.run).clone() });
+    s.queue.lock().unwrap().push(sent);
+    s.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    drop(hub.pairing.set_full_access(&phone.id, false).unwrap());
+    let (h, session) = (hub.clone(), s.clone());
+    crate::hub::remote_floor::phone_sweep::set_between(Box::new(move || {
+        let edit = json!({"sessionId": session.id, "promptId": "p-phone", "op": "update",
+            "text": "the mac's words"});
+        // The Mac app's edit, from another thread, as its request would come.
+        std::thread::scope(|scope| {
+            let edited = scope.spawn(|| {
+                let rt =
+                    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                rt.block_on(h.queue_edit(&session, &edit, Control::Local, false, None))
+            });
+            edited.join().unwrap().unwrap();
+        });
+    }));
+    hub.sweep_phone_work();
+    let kept = s.queue().into_iter().find(|q| q.prompt_id == "p-phone");
+    let kept = kept.expect("the Mac's edited prompt was refused");
+    assert_eq!(kept.run.full_access_device, None, "the edit made it the Mac's");
+    let events = hub.events(&s.id, 0, 10_000).unwrap();
+    assert!(!events.iter().any(|e| e.kind == "queue_removed"), "it was taken out");
+}

@@ -79,6 +79,13 @@ async fn an_update_loses_nothing_a_mac_that_paired_a_phone_queued_before_it() {
     hub.append(&s, "mux", "user_message", old_record("steer", false, json!({"steer": true})));
     // The restart: the queue comes back, the startup policy hold sweeps, the queue runs.
     hub.restore_queue(&s);
+    // Review of #77642 at d126dfa5, F4: the pause says why, so no client reads it as an error's.
+    let pauses = |hub: &Hub| {
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        events.into_iter().filter(|e| e.kind == "queue_paused").map(|e| e.msg).collect::<Vec<_>>()
+    };
+    let why = json!({"held": ["person"], "reason": "sender_unknown"});
+    assert_eq!(pauses(&hub), [why]);
     let _ = hub.hold_policies_again().await;
     assert_eq!(refusals(&hub, &s), Vec::<Value>::new(), "the startup sweep refused");
     hub.resume_restored(std::slice::from_ref(&s));
@@ -123,6 +130,175 @@ async fn a_retry_waiting_at_the_update_runs_after_it() {
         hub.restore_auto_resume(&s);
         assert!(ran(&hub, &s, "retry").await, "person {person}: the Retry ran");
         assert_eq!(refusals(&hub, &s), Vec::<Value>::new(), "person {person}");
+        hub.shutdown_all().await;
+    }
+}
+
+/// Whether `s` logged a record that names `reason`, within ten seconds.
+async fn names(hub: &Hub, s: &Session, reason: &str) -> bool {
+    for _ in 0..500 {
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        if events.iter().any(|e| e.msg.to_string().contains(reason)) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// A pre-update log of a failed turn `t-cut` that held the person's queued prompt `person`
+/// (`queue_paused`), with its continuation scheduled at `next_at`; then the restart into the
+/// update.
+async fn held_at_the_update(hub: &Arc<Hub>, s: &Arc<Session>, next_at: u64) {
+    hub.append(s, "mux", "user_message", old_record("cut", false, json!({})));
+    let started =
+        json!({"turnId": "t-cut", "promptId": "cut", "control": "local", "trustGate": false});
+    hub.append(s, "mux", "turn_started", started);
+    hub.append_unknown_outcome(
+        s,
+        json!({"turnId": "t-cut", "promptId": "cut", "status": "failed",
+            "errorText": "stream disconnected"}),
+    );
+    hub.append(s, "mux", "queued", old_record("person", false, json!({})));
+    let paused = json!({"turnId": "t-cut", "held": ["person"], "retrying": []});
+    hub.append(s, "mux", "queue_paused", paused);
+    let scheduled = json!({"turnId": "t-cut", "promptId": "cut", "attempt": 1, "of": 4,
+        "reason": "transport", "nextAt": next_at});
+    hub.append(s, "mux", "auto_resume_scheduled", scheduled);
+    hub.restore_queue(s);
+    let _ = hub.hold_policies_again().await;
+    hub.restore_auto_resume(s);
+    hub.resume_restored(std::slice::from_ref(s));
+}
+
+/// Whether `id` waits held in `s`'s queue.
+fn held(s: &Session, id: &str) -> bool {
+    s.queue().iter().any(|q| q.prompt_id == id && q.held)
+}
+
+/// Waits for the end of a turn other than the cut one (a continuation's or a Retry's), and for
+/// what runs after it.
+async fn another_turn_ended(hub: &Hub, s: &Session) {
+    for _ in 0..500 {
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        let done = |e: &crate::store::EventRecord| {
+            e.kind == "turn_result" && e.msg["promptId"].as_str().is_some_and(|p| p != "cut")
+        };
+        if events.iter().any(done) {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no continuation or Retry turn ended");
+}
+
+/// Review of #77642 at d126dfa5, F1: what a failed turn held at the update. Its every release
+/// lets go of the person's prompt, which nothing tells apart from the phone's, so it stays held
+/// and none refuses it: the rate limit's reset (`rate_hold_due`, what the cut turn held), the
+/// restored continuation that ends well, and a Retry of the cut turn. The person's own Resume
+/// then runs it.
+#[tokio::test]
+async fn what_a_failed_turn_held_at_the_update_waits_for_the_person() {
+    for release in ["reset", "continuation", "retry"] {
+        let (hub, s) = chat().await;
+        let now = crate::hub::now_ms();
+        let next_at = if release == "continuation" { now } else { now + 600_000 };
+        held_at_the_update(&hub, &s, next_at).await;
+        assert!(held(&s, "person"), "{release}: restored held");
+        let cut = hub.held_by(&s, "cut", "t-cut");
+        assert_eq!(cut, ["person"], "{release}");
+        match release {
+            // The reset folds what the cut turn held into the chat's next turn.
+            "reset" => assert!(hub.rate_hold_due(&s, &cut, "go on".to_owned())),
+            // The continuation's attempt runs at its deadline and ends well.
+            "continuation" => another_turn_ended(&hub, &s).await,
+            _ => {
+                let by = crate::hub::auto_resume::retry_turn::RetryBy {
+                    control: Control::Local,
+                    trust_gate: false,
+                    full_access_device: None,
+                    from: None,
+                    person: true,
+                };
+                hub.retry(&s, None, by).await.unwrap();
+                another_turn_ended(&hub, &s).await;
+            }
+        }
+        assert!(held(&s, "person"), "{release}: it let the person's prompt go");
+        assert_eq!(refusals(&hub, &s), Vec::<Value>::new(), "{release}");
+        let resume = json!({"sessionId": s.id, "op": "resume"});
+        hub.queue_edit(&s, &resume, Control::Local, false, None).await.unwrap();
+        assert!(ran(&hub, &s, "person").await, "{release}: the person's Resume runs it");
+        assert_eq!(refusals(&hub, &s), Vec::<Value>::new(), "{release}");
+        hub.shutdown_all().await;
+    }
+}
+
+/// Review of #77642 at d126dfa5, F2: an agent's Resume or Send now over the unix socket (no
+/// person: `person` false) leaves a prompt whose sender is unknown held, the Send now refused;
+/// the person's own Send now runs it as theirs.
+#[tokio::test]
+async fn an_agents_resume_or_send_now_leaves_it_held() {
+    for op in ["resume", "send_now"] {
+        let (hub, s) = chat().await;
+        hub.append(&s, "mux", "queued", old_record("person", false, json!({})));
+        hub.restore_queue(&s);
+        let _ = hub.hold_policies_again().await;
+        hub.resume_restored(std::slice::from_ref(&s));
+        assert!(held(&s, "person"), "{op}: restored held");
+        let edit = json!({"sessionId": s.id, "promptId": "person", "op": op});
+        let by = (Control::Local, false, None);
+        let sent = hub.queue_edit_by(&s, &edit, by, false).await;
+        if op == "send_now" {
+            let reason = sent.as_ref().err().and_then(|e| e.data.clone()).unwrap_or_default();
+            assert_eq!(reason["reason"], "queue.sender_unknown", "{sent:?}");
+        }
+        assert!(held(&s, "person"), "{op}: an agent's let it go");
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        let echo = format!("echo: {}", words("person"));
+        assert!(!events.iter().any(|e| e.msg.to_string().contains(&echo)), "{op}: it ran");
+        assert_eq!(refusals(&hub, &s), Vec::<Value>::new(), "{op}");
+        hub.queue_edit_by(&s, &edit, by, true).await.unwrap();
+        assert!(ran(&hub, &s, "person").await, "{op}: the person's runs it");
+        hub.shutdown_all().await;
+    }
+}
+
+/// Review of #77642 at d126dfa5, F3: the phone's own Retry that waited at the update (its record
+/// names the phone's device, as the daemon before the update wrote it) runs for that phone, as
+/// it did before: refused once the phone's Full access is off, run as the app while it holds.
+#[tokio::test]
+async fn the_phones_retry_waiting_at_the_update_runs_only_while_its_full_access_holds() {
+    for on in [true, false] {
+        let (hub, s) = chat().await;
+        let phone = hub.pairing.live_phone_id("phone").expect("the paired phone");
+        if !on {
+            drop(hub.pairing.set_full_access(&phone, false).unwrap());
+        }
+        hub.append(&s, "mux", "user_message", old_record("retry", false, json!({})));
+        let started = json!({"turnId": "t-retry", "promptId": "retry", "control": "local",
+            "trustGate": false});
+        hub.append(&s, "mux", "turn_started", started);
+        hub.append_unknown_outcome(
+            &s,
+            json!({"turnId": "t-retry", "promptId": "retry", "status": "failed",
+                "errorText": "stream disconnected"}),
+        );
+        let manual = json!({"turnId": "t-retry", "promptId": "retry",
+            "manualPromptId": "retry~resume-1", "error": "stream disconnected",
+            "control": "local", "trustGate": false, "person": true, "fullAccessDevice": phone});
+        hub.append(&s, "mux", "auto_resume_manual", manual);
+        hub.restore_auto_resume(&s);
+        if on {
+            assert!(ran(&hub, &s, "retry").await, "the phone's Retry did not run");
+            assert_eq!(refusals(&hub, &s), Vec::<Value>::new());
+        } else {
+            assert!(names(&hub, &s, "remote.full_access_ended").await, "the Retry was not refused");
+            let events = hub.events(&s.id, 0, 10_000).unwrap();
+            let echo = format!("echo: {}", words("retry"));
+            assert!(!events.iter().any(|e| e.msg.to_string().contains(&echo)), "it ran as the Mac");
+        }
         hub.shutdown_all().await;
     }
 }

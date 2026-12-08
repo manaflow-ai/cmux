@@ -6,6 +6,7 @@
 //! relaunch, a quit and a reboot.
 
 use super::queue_admission::QueueLimits;
+use super::remote_floor::phone_sender::By;
 use super::subsession_runs::{ClaimedTurn, TurnGuard, WaitMark};
 use super::*;
 use cmux_json::JsonSet as _;
@@ -48,7 +49,7 @@ mod queue_restore;
 mod queue_approve;
 pub use queue_approve::Approver;
 pub(crate) use queue_approve::approved_prompts_error;
-pub(super) use queue_approve::{HeldFold, approved_error, declined_error, released};
+pub(super) use queue_approve::{HeldFold, approved_error, declined_error, may_send_now, released};
 
 // `_meta.acpmux.supersede`: a prompt replaces its sender's queued one under the same key.
 #[path = "supersede.rs"]
@@ -1336,14 +1337,16 @@ impl Hub {
         }
     }
 
-    /// Runs the prompts a failed turn held (`_acpmux/queue_edit` `resume`). False when none was.
-    pub(super) fn resume_queue(&self, session: &Arc<Session>) -> bool {
+    /// Runs the prompts a failed turn held (`_acpmux/queue_edit` `resume`), the person's (`by`)
+    /// taking over first, under the same lock, those whose sender is unknown (`phone_sender.rs`).
+    pub(super) fn resume_queue(&self, session: &Arc<Session>, by: Option<By<'_>>) -> bool {
         let mut resumed = false;
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A person's Stop's hold ends with it (`cancel.rs`), under the lock that begins it.
         session.stop_hold.store(0, Ordering::SeqCst);
+        by.into_iter().for_each(|by| Self::take_over_unknown(&mut queue, None, by));
         for q in queue.iter_mut() {
-            resumed |= std::mem::take(&mut q.held);
+            resumed |= q.let_go();
         }
         if resumed {
             session.queue_moved.notify_waiters();
@@ -1363,10 +1366,7 @@ impl Hub {
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stop_held = session.stop_hold.load(Ordering::SeqCst) != 0;
         for q in queue.iter_mut() {
-            if ids.contains(&q.prompt_id)
-                && !(stop_held && q.goes_in_by_itself())
-                && std::mem::take(&mut q.held)
-            {
+            if ids.contains(&q.prompt_id) && !(stop_held && q.goes_in_by_itself()) && q.let_go() {
                 released.push(q.prompt_id.clone());
             }
         }
@@ -1403,7 +1403,7 @@ impl Hub {
             let Some(item) = queue.get(from) else { return Ok(false) };
             crate::author::may_change(editor, item.sender())?;
             // Checked under the lock that moves it (`queue_approve.rs`).
-            released(item)?;
+            may_send_now(item)?;
             // Only the last prompt sent now: one sent before it is a queued prompt again.
             queue.iter_mut().for_each(|q| q.sent_now = false);
             let mut q = queue.remove(from);
@@ -1465,7 +1465,7 @@ impl Hub {
         if session.moving().is_some() {
             return Err(moving_error(session));
         }
-        self.remove_queued_by(session, prompt_id, None, editor, from_agents_only, None)
+        self.remove_queued_by(session, prompt_id, None, editor, from_agents_only, |_| true)
     }
 
     /// Takes a waiting prompt out of the queue before its turn starts; its `session/prompt` then
@@ -1482,28 +1482,26 @@ impl Hub {
         prompt_id: &str,
         reason: Option<&str>,
     ) -> bool {
-        self.remove_queued_by(session, prompt_id, reason, None, false, None)
+        self.remove_queued_by(session, prompt_id, reason, None, false, |_| true)
             .is_ok_and(|w| w == Withdrawn::Removed)
     }
 
     /// `remove_queued_because`, only when `editor` sent it (`author.rs`; `None`: the hub's own)
-    /// and, with `from_agents_only`, only another agent's message. A restored run supplies
-    /// `expected_turn_id` so its completion cannot remove a newer copy of the same prompt.
-    fn remove_queued_by(
+    /// and, with `from_agents_only`, only another agent's message, while `still` holds under the
+    /// lock: a restored run's turn (not a newer copy's), the phone sweep's sender still ended.
+    pub(super) fn remove_queued_by(
         &self,
         session: &Arc<Session>,
         prompt_id: &str,
         reason: Option<&str>,
         editor: crate::author::Editor<'_>,
         from_agents_only: bool,
-        expected_turn_id: Option<&str>,
+        still: impl Fn(&QueuedPrompt) -> bool,
     ) -> Result<Withdrawn, RpcError> {
         // Taken out and logged under one lock (`QUEUE_KINDS`): a change and its record are one
         // step, so nothing rebuilt from the log between them loses it (`log_load.rs`).
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(i) = queue.iter().position(|q| {
-            q.prompt_id == prompt_id && expected_turn_id.is_none_or(|turn| q.turn_id == turn)
-        }) else {
+        let Some(i) = queue.iter().position(|q| q.prompt_id == prompt_id && still(q)) else {
             return Ok(Withdrawn::NotWaiting);
         };
         let Some(item) = queue.get(i) else { return Ok(Withdrawn::NotWaiting) };
@@ -1833,8 +1831,10 @@ impl Hub {
         // Check the restored run's identity under the same lock that removes it: an unread
         // turn can requeue this prompt with a new turn id while its old run is settling.
         let remove = |reason| {
-            self.remove_queued_by(session, &q.prompt_id, reason, None, false, Some(&q.turn_id))
-                .is_ok_and(|w| w == Withdrawn::Removed)
+            self.remove_queued_by(session, &q.prompt_id, reason, None, false, |r| {
+                r.turn_id == q.turn_id
+            })
+            .is_ok_and(|w| w == Withdrawn::Removed)
         };
         match result {
             Err(e) => {

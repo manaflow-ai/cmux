@@ -31,6 +31,17 @@ import Testing
         #expect(store.queuePausedNote == "Paused after Stop")
     }
 
+    /// Prompts queued before the update that records who sent them wait for the person
+    /// (acpmux `queue_paused` `sender_unknown`): no error paused them, so the note names none.
+    @Test func promptsHeldAtTheUpdateSayTheyWaitForThePerson() {
+        let store = AgentChatStore(source: Silent())
+        store.apply(.queued(text: "Then run the tests.", promptId: "q1", position: 1))
+        store.apply(.queuePaused(true, reason: "sender_unknown"))
+        #expect(store.queuePausedNote == "Waiting for you after the update: Resume or Send now to run it.")
+        store.apply(.queuePaused(true, reason: "a-reason-from-a-newer-mac"))
+        #expect(store.queuePausedNote == "Paused after an error")
+    }
+
     /// An error with no words to show (only a URL, or no text) leaves the note at its plain line.
     @Test func thePausedQueueNeverShowsAURL() {
         #expect(pausedAfter("see https://example.com/status/1 for details").queuePausedNote == "Paused after an error")

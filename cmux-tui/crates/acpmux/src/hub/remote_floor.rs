@@ -36,7 +36,7 @@ use super::*;
 pub(super) mod phone_sender;
 /// A phone's pending work once its Full access ended.
 #[path = "phone_sweep.rs"]
-mod phone_sweep;
+pub(super) mod phone_sweep;
 
 /// The remote floor's marks on a session.
 #[derive(Default)]

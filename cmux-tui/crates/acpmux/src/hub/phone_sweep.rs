@@ -43,7 +43,8 @@ impl Hub {
     /// The continuation of a cut turn of `session` that `device` sent under `control` waits for
     /// its retry on `wake` (`auto_resume.rs`): a Local one of the phone served as the app wakes
     /// as soon as that phone's Full access ends ([`Self::sweep_phone_work`]), and its dispatch
-    /// refuses it. Already ended: woken now.
+    /// refuses it. Already ended: woken now. Kept first, then read: a sweep between the two finds
+    /// it kept, so no end of Full access falls between them unseen.
     pub(in crate::hub) fn phone_wait(
         &self,
         session: &Arc<Session>,
@@ -52,12 +53,13 @@ impl Hub {
         wake: &Arc<Notify>,
     ) {
         let Some(device) = device.filter(|_| control == Control::Local) else { return };
-        if self.phone_as_app_ended(control, Some(device)).is_some() {
-            wake.notify_one();
-            return;
-        }
         let wait = Wait { control, device: device.to_owned(), wake: Arc::downgrade(wake) };
         waits(session).push(wait);
+        #[cfg(test)]
+        between();
+        if self.phone_as_app_ended(control, Some(device)).is_some() {
+            wake.notify_one();
+        }
     }
 
     /// Refuses now, in every chat, what the phone served as the app sent that has not run and
@@ -86,20 +88,24 @@ impl Hub {
     /// The queued prompts of `session` that the phone's Full access no longer covers leave the
     /// queue, refused: each one's call answers the refusal, as one an inbox digest took answers
     /// that digest's turn (`queue.rs` `gone_reply`). One whose sender is unknown stays, held for
-    /// the person (`phone_sender.rs`).
+    /// the person (`phone_sender.rs`); so does one an edit made another's meanwhile (the Mac app's
+    /// edit makes it the Mac's), read again under the lock that takes it out.
     fn refuse_queued_ended(&self, session: &Arc<Session>) {
+        let ends = |q: &crate::hub::queue::QueuedPrompt| {
+            let device = q.run.full_access_device.as_deref();
+            if q.sender_unknown() { None } else { self.phone_as_app_ended(q.run.control, device) }
+        };
         let ended: Vec<_> = session
             .queue
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|q| !q.sender_unknown())
             .filter_map(|q| {
-                let e =
-                    self.phone_as_app_ended(q.run.control, q.run.full_access_device.as_deref())?;
-                Some((q.prompt_id.clone(), q.turn_id.clone(), q.joined.clone(), e))
+                Some((q.prompt_id.clone(), q.turn_id.clone(), q.joined.clone(), ends(q)?))
             })
             .collect();
+        #[cfg(test)]
+        between();
         for (prompt_id, turn_id, joined, e) in ended {
             let reason = e.data.as_ref().and_then(|d| d["reason"].as_str()).map(str::to_owned);
             let answer = tokio::sync::watch::channel(Some(Err(e))).1;
@@ -107,9 +113,13 @@ impl Hub {
             let refused =
                 crate::hub::digest::Joined { prompt_id: prompt_id.clone(), turn_id, answer };
             *joined.lock().unwrap_or_else(PoisonError::into_inner) = Some(refused);
-            if !self.remove_queued_because(session, &prompt_id, reason.as_deref()) {
-                // Its turn took it meanwhile, and its dispatch refuses it; or a digest took it and
-                // set its own answer.
+            let gone =
+                self.remove_queued_by(session, &prompt_id, reason.as_deref(), None, false, |q| {
+                    ends(q).is_some()
+                });
+            if !gone.is_ok_and(|w| w == crate::hub::queue::Withdrawn::Removed) {
+                // Its turn took it meanwhile, and its dispatch refuses it; a digest took it and set
+                // its own answer; or an edit made it another's, which runs.
                 let mut joined = joined.lock().unwrap_or_else(PoisonError::into_inner);
                 if joined.as_ref().is_some_and(|j| j.answer.same_channel(&ours)) {
                     *joined = None;
@@ -146,4 +156,26 @@ impl Hub {
             }
         });
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once at the next point between two steps of [`Hub::phone_wait`] or of
+    /// `refuse_queued_ended`, where a change on another thread may fall ([`set_between`]).
+    static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+#[cfg(test)]
+fn between() {
+    if let Some(hook) = BETWEEN.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+}
+
+/// What runs at the next [`between`] (`phone_deferred_tests.rs`).
+#[cfg(test)]
+pub(in crate::hub) fn set_between(hook: Box<dyn FnOnce()>) {
+    BETWEEN.with(|slot| *slot.borrow_mut() = Some(hook));
 }

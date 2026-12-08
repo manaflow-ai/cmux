@@ -16,9 +16,11 @@
 //!   provenance says it came by another way than the app's connection (`transport`, which acpmux
 //!   stamps: the phone served as the app comes only as `app`), or on a Mac that never paired a
 //!   phone. Any other may be the phone's or the person's, which nothing in it tells apart
-//!   ([`SENDER_UNKNOWN`]): queued, it waits for the person's Resume or Send now, which take it
-//!   over as theirs ([`Hub::take_over_unknown`]); it never goes in by itself, and a dispatch that
-//!   still reaches it refuses it (`remote.sender_unknown`).
+//!   ([`SENDER_UNKNOWN`]): queued, it waits for the person's own Resume or Send now, which take
+//!   it over as theirs ([`Hub::take_over_unknown`]). It never goes in by itself: a rate limit's
+//!   reset, a continuation, a Retry, an agent's Resume or Send now leave it held
+//!   ([`QueuedPrompt::let_go`], `queue_approve.rs` `may_send_now`), and a dispatch that still
+//!   reaches it refuses it (`remote.sender_unknown`).
 
 use crate::hub::queue::{PromptRun, QueuedPrompt};
 use crate::hub::{Control, Hub};
@@ -28,9 +30,17 @@ use serde_json::{Value, json};
 /// app, or `null` for the Mac app.
 pub(in crate::hub) const KEY: &str = "phoneAsApp";
 
+/// Who takes over a prompt whose sender is unknown ([`Hub::take_over_unknown`]): their control,
+/// whether the trust gate holds them, and their paired device.
+pub(in crate::hub) type By<'a> = (Control, bool, Option<&'a str>);
+
 /// The sender of a Local run read back from a record written before records named one: no
 /// device has this id, so its dispatch is refused (`Hub::phone_as_app_ended`).
 pub(in crate::hub) const SENDER_UNKNOWN: &str = "acpmux:sender-unknown";
+
+/// The `reason` of the `queue_paused` that holds, at the restart into this update, what waits for
+/// the person as its sender is unknown (`queue_restore.rs`): clients say so, not "after an error".
+pub(in crate::hub) const PAUSED: &str = "sender_unknown";
 
 /// The sender of a Local run whose phone was removed since it was kept: no device has this id or
 /// this name, so it stays refused when it is written again.
@@ -127,23 +137,23 @@ impl Hub {
         }
     }
 
-    /// A Resume (`prompt_id` none: every held prompt goes) or Send now of `prompt_id` by `editor`
-    /// under `control` from `device` (`queue_edit.rs`): each queued prompt it lets go whose sender
-    /// is unknown ([`SENDER_UNKNOWN`]) is theirs now, under the stricter of its rules and theirs
-    /// (`PromptRun::restricted`), so the phone's words run as the app only on the phone's own
-    /// Send now, and the person's on theirs. Send now takes one only its sender may change
-    /// (`author::may_change`). Not kept across a restart: one that had not run yet waits again.
+    /// The person's Resume (`prompt` none: every held prompt goes) or Send now of one prompt by
+    /// its `editor` (`queue_edit.rs`), in `queue`, locked by the caller: each queued prompt it lets
+    /// go whose sender is unknown ([`SENDER_UNKNOWN`]) is theirs now, under the stricter of its
+    /// rules and theirs, `by` (`PromptRun::restricted`), so the phone's words run as the app only
+    /// on the phone's own Send now, and the person's on theirs. Send now takes one only its sender
+    /// may change (`author::may_change`). Anyone else's Resume or Send now leaves them held
+    /// ([`QueuedPrompt::let_go`]). Not kept across a restart: one that had not run waits again.
     pub(in crate::hub) fn take_over_unknown(
-        &self,
-        session: &crate::hub::Session,
-        prompt_id: Option<&str>,
-        (control, trust_gate, device): (Control, bool, Option<&str>),
-        editor: crate::author::Editor<'_>,
+        queue: &mut [QueuedPrompt],
+        prompt: Option<(&str, crate::author::Editor<'_>)>,
+        (control, trust_gate, device): By<'_>,
     ) {
-        let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let named = |q: &QueuedPrompt| match prompt_id {
+        let named = |q: &QueuedPrompt| match prompt {
             None => true,
-            Some(id) => id == q.prompt_id && crate::author::may_change(editor, q.sender()).is_ok(),
+            Some((id, editor)) => {
+                id == q.prompt_id && crate::author::may_change(editor, q.sender()).is_ok()
+            }
         };
         for q in queue.iter_mut().filter(|q| q.sender_unknown() && named(q)) {
             let run = PromptRun { full_access_device: None, ..(*q.run).clone() };
@@ -182,6 +192,13 @@ impl QueuedPrompt {
     /// Send now, never goes in by itself (`QueuedPrompt::goes_in_by_itself`).
     pub(in crate::hub) fn sender_unknown(&self) -> bool {
         self.run.full_access_device.as_deref() == Some(SENDER_UNKNOWN)
+    }
+
+    /// Lets it go when held (`Hub::resume_queue`, `Hub::resume_held`: a Resume, a rate limit's
+    /// reset, a continuation that ended well, a Retry), unless its sender is unknown: that waits
+    /// for the person's own Resume or Send now ([`Hub::take_over_unknown`]). Whether it was held.
+    pub(in crate::hub) fn let_go(&mut self) -> bool {
+        !self.sender_unknown() && std::mem::take(&mut self.held)
     }
 }
 

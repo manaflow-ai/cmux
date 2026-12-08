@@ -77,6 +77,19 @@ pub(in crate::hub) fn released(q: &QueuedPrompt) -> Result<(), RpcError> {
     Ok(())
 }
 
+/// [`released`] for a prompt sent now or interrupted for (`put_next`, `queue_edit.rs`), and
+/// `queue.sender_unknown` for one whose sender is unknown that the person did not take over
+/// (`phone_sender.rs`): sent now by an agent, it would leave its hold only to be refused.
+pub(in crate::hub) fn may_send_now(q: &QueuedPrompt) -> Result<(), RpcError> {
+    released(q)?;
+    if q.sender_unknown() {
+        let msg =
+            "this prompt waits for the person after the update: their Resume or Send now runs it";
+        return Err(refused(-32602, "queue.sender_unknown", msg, json!({})));
+    }
+    Ok(())
+}
+
 /// A move that carries prompts the owner approved that still wait for their place, refused
 /// because nothing vouches that the daemon taking the bundle understands `queue_approved`: an
 /// older one would run them under their sender's rules alone (`transfer_out.rs`, `transfer_in.rs`,

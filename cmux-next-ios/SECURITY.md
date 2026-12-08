@@ -101,8 +101,10 @@ where a section below says otherwise, this section wins.
   the app and that has not run yet is refused then with `remote.full_access_ended`
   (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
   before its turn showed, a steer its agent has not read (taken back), a message a bridged
-  chat's rate-limit hold keeps, the continuation of its cut turn. The phone sends it again under
-  the rules it has now. Each is checked again as it runs, also when it runs later: a carried turn
+  chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
+  the sweep runs). A queued prompt is read again under the lock that takes it out: one the Mac
+  app edited meanwhile is the Mac's and stays. The phone sends it again under the rules it has
+  now. Each is checked again as it runs, also when it runs later: a carried turn
   at every carry, a first send or model retry, a handoff the phone started, a prompt the phone
   edited or sent now (the editor's or sender's device).
 - **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
@@ -118,13 +120,18 @@ where a section below says otherwise, this section wins.
   its provenance says it came another way than the app's connection (`transport`, which acpmux
   stamps: an agent's message over the unix socket; the phone served as the app comes only as
   `app`), or when the Mac never paired a phone. Any other, the person's and the phone's alike
-  (nothing in it tells them apart), is held: it never goes in by itself, and waits for the
-  person's Resume or Send now, which take it over as theirs under the stricter of its rules and
-  theirs, so the phone's Send now runs it as that phone's. Not kept across a restart: one that has
-  not run waits again. A dispatch that reaches one anyway refuses it with
-  `remote.sender_unknown`. A Retry of a failed Local turn that waited through the update is the
-  Mac app's. A turn that was already running at such a restart (adopted, carried or continued) is
-  the Mac app's, as it was.
+  (nothing in it tells them apart), is held (`queue_paused` with reason `sender_unknown`, which
+  the app shows as waiting for the person after the update): it never goes in by itself. A rate
+  limit's reset, a continuation that ends well, a Retry, and a Resume or Send now from an agent's
+  or a trigger's connection all leave it held (an agent's Send now is refused with
+  `queue.sender_unknown`). Only the person's own Resume or Send now (no agent's connection, no
+  trigger's) take it over as theirs, under the stricter of its rules and theirs and under the
+  lock that lets it go, so the phone's Send now runs it as that phone's. Not kept across a
+  restart: one that has not run waits again. A dispatch that reaches one anyway refuses it with
+  `remote.sender_unknown`. A Retry of a failed Local turn that waited through the update runs for
+  the device its record names, as before the update: the phone's only while that phone's Full
+  access holds, one that names none as the Mac app's. A turn that was already running at such a
+  restart (adopted, carried or continued) is the Mac app's, as it was.
 
 ## Who the peer is
 

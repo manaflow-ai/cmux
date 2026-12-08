@@ -3860,8 +3860,8 @@ async fn dispatch_method(
                 ));
             }
             let device = super::remote_guard::sending_device(conn, &params);
-            let gated = super::trust_gate::gated(conn.origin, &params);
-            hub.queue_edit(&s, &params, control, gated, device.as_deref()).await
+            let by = (control, super::trust_gate::gated(conn.origin, &params), device.as_deref());
+            hub.queue_edit_by(&s, &params, by, !conn.agent_side() && !conn.is_trigger()).await
         }
         m if queued::handles(m) => queued::handle(hub, conn, m, &params).await,
         method::MUX_SEND_HOP => heap(|| super::send_hop::serve(hub, conn, &params)).await,
