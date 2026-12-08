@@ -42,41 +42,75 @@ def load() -> tuple[dict[str, str], int]:
 
 
 def modules() -> set[str]:
-    names = set()
-    for entry in SRC.iterdir():
-        if entry.is_dir():
-            names.add(entry.name)
-        elif entry.suffix == ".rs":
-            names.add(entry.stem)
-    return names
+    return set(lib_modules())
 
 
-def path_modules() -> dict[str, str]:
-    """Top-level modules lib.rs declares with `#[path = "..."]`: file -> module (`cli/machine_consent.rs`)."""
-    text = (SRC / "lib.rs").read_text()
-    found = {}
-    for match in re.finditer(
-        r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*|///[^\n]*\n\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;',
-        text,
-    ):
-        found[match.group(1)] = match.group(2)
-    return found
+DECL_RE = re.compile(
+    r"(?P<attrs>(?:[ \t]*(?:///[^\n]*|//[^\n]*|#\[[^\n]*\])\n)*)"
+    r"(?P<indent>[ \t]*)(?P<vis>pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*(?P<end>;|\{)",
+)
+PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 
 
-PATH_MODULES: dict[str, str] = {}
+def lib_modules() -> dict[str, str | None]:
+    """lib.rs's top-level `mod` declarations: name -> its `#[path]`, if any (inline ones: None)."""
+    out = {}
+    for m in DECL_RE.finditer((SRC / "lib.rs").read_text()):
+        if m.group("indent"):
+            continue
+        path = PATH_ATTR_RE.search(m.group("attrs"))
+        out.setdefault(m.group("name"), path.group(1) if path else None)
+    return out
 
 
-def owner(rel: str, known: set[str]) -> str:
-    for file, module in PATH_MODULES.items():
-        if rel == file or rel.startswith(file[:-3] + "/") or rel == file[:-3] + "_tests.rs":
-            return module
+def module_files(name: str, path_attr: str | None) -> list[Path]:
+    """Every file of top-level module `name`: its file, its folder, and what its `#[path]`s name."""
+    roots = []
+    if path_attr:
+        roots.append(SRC / path_attr)
+        folder = (SRC / path_attr).with_suffix("")
+        if folder.is_dir():
+            roots.append(folder)
+    else:
+        roots += [c for c in (SRC / f"{name}.rs", SRC / name) if c.exists()]
+    files: set[Path] = set()
+    todo: list[Path] = []
+    for r in roots:
+        todo += [r.resolve()] if r.is_file() else [p.resolve() for p in r.rglob("*") if p.is_file()]
+    src = SRC.resolve()
+    while todo:
+        f = todo.pop()
+        if f in files:
+            continue
+        files.add(f)
+        if f.suffix != ".rs":
+            continue
+        for m in PATH_ATTR_RE.finditer(f.read_text(errors="replace")):
+            target = (f.parent / m.group(1)).resolve()
+            if not target.exists() and f.name != "mod.rs":
+                target = (f.with_suffix("") / m.group(1)).resolve()
+            if target.exists() and src in target.parents:
+                todo.append(target)
+    return sorted(files)
+
+
+def ownership() -> dict[str, str]:
+    """src-relative file -> the top-level module whose tree it is in (lib.rs declarations, `#[path]`s followed)."""
+    owners: dict[str, str] = {}
+    src = SRC.resolve()
+    for name, path_attr in lib_modules().items():
+        for f in module_files(name, path_attr):
+            owners.setdefault(f.relative_to(src).as_posix(), name)
+    return owners
+
+
+def owner(rel: str, owners: dict[str, str], known: set[str]) -> str:
+    if rel in owners:
+        return owners[rel]
     first = rel.split("/")[0]
     stem = first[:-3] if first.endswith(".rs") else first
-    if stem not in known or "/" not in rel and stem.endswith("_tests"):
-        base = re.sub(r"_tests$", "", stem)
-        if base in known:
-            return base
-    return stem
+    base = re.sub(r"_tests$", "", stem)
+    return base if base in known else stem
 
 
 def group_names(text: str, start: int) -> list[tuple[int, str]]:
@@ -107,8 +141,8 @@ def group_names(text: str, start: int) -> list[tuple[int, str]]:
 
 def upward() -> list[tuple[str, str, str, int, str]]:
     layer, _ = load()
-    known = modules() | set(path_modules().values())
-    PATH_MODULES.update(path_modules())
+    known = modules()
+    owners = ownership()
     level = {name: ORDER.index(layer.get(name, "base")) for name in known}
     rows = []
     for dirpath, _, files in os.walk(SRC):
@@ -117,7 +151,7 @@ def upward() -> list[tuple[str, str, str, int, str]]:
                 continue
             path = Path(dirpath) / file
             rel = path.relative_to(SRC).as_posix()
-            mine = owner(rel, known)
+            mine = owner(rel, owners, known)
             if mine not in level:
                 continue
             text = path.read_text(errors="replace")
