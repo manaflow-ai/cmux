@@ -194,7 +194,7 @@ class SideInstanceRemakeTests(unittest.TestCase):
 
 
     def test_a_folder_holding_only_a_looks_capture_home_is_remade(self):
-        # aws-m4pro-7's hv-fleet held only capture/home (a look's, from before make's marker) and refused every look.
+        # a fleet Mac's hv-fleet held only capture/home (a look's, from before make's marker) and refused every look.
         stale = self.tmp / "side/pr-1/capture/home/.claude"
         stale.mkdir(parents=True)
         ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))

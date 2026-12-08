@@ -153,7 +153,7 @@ half_made() { grep -qx 'state=making' "$marker" 2>/dev/null; }
 # What a make creates before its marker is whole. A folder holding only these, and no marker, is a make from before the
 # state=making marker that died part way: hv-fleet on a fleet Mac refused every look in 1 s for hours that way
 # (cmux#46348's look, 2026-11-29: "hv-fleet exists and is not a side instance"). `capture` is a look's capture home
-# (hot-verify's, under the instance folder), which a look can make before make writes the marker: aws-m4pro-7's hv-fleet
+# (hot-verify's, under the instance folder), which a look can make before make writes the marker: a fleet Mac's hv-fleet
 # held only capture/home from 2026-12-02 and refused every look there (cmux#77492's, 2026-12-08).
 only_make_layout() {
   local entry
