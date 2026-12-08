@@ -427,6 +427,7 @@ export function ComposerPickers({
             includedAll,
             v2Agent,
             v2Model ? cloudV2ModelId(v2Model) : undefined,
+            includedNote,
           )
         : v2Entries
     : legacyCloud

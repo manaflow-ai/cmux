@@ -17,6 +17,7 @@ import { intl } from "../../../ui/intl";
 import { Switch } from "../../../ui/Switch";
 import { useStore } from "../context";
 import type { CloudInferenceChange } from "../ops";
+import { keepCloudIncluded } from "../../../agent-session/acpmux/cloudIncludedKept";
 import { settingsKeys } from "../queries";
 import { locale } from "../strings";
 import { GroupHeader } from "./GroupHeader";
@@ -44,7 +45,11 @@ export function IncludedModelsSection() {
   const [asking, setAsking] = useState(false);
   const tiers = query.data ?? undefined;
   if (!tiers || tiers.state === "unavailable") return null;
-  const heard = (next: InferenceTiers) => store.queryClient.setQueryData(INCLUDED_MODELS_KEY, next);
+  // A chat that is open follows the change: it reads the answer kept here (cloudIncludedKept.ts).
+  const heard = (next: InferenceTiers) => {
+    store.queryClient.setQueryData(INCLUDED_MODELS_KEY, next);
+    keepCloudIncluded(next);
+  };
   const change = async (to: CloudInferenceChange) => {
     setBusy(true);
     setFailed(false);
