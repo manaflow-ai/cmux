@@ -483,8 +483,8 @@ public final class SidebarDocStore {
         let changeOrigin = changeOrigin
         if let chief = SidebarPendingChief(ops: intent.ops) { pendingChief.append((intent.idempotencyKey, chief)) }
         let key = intent.idempotencyKey
-        // A rename, recolor or new group draws from its records: they show with the rows, not at the echo (#26382).
-        pendingRecords.add(key: key, ops: stamped ?? intent.ops, records: shownRecords)
+        if pendingRecords.add(key: key, ops: stamped ?? intent.ops, records: shownRecords), redraws, var current = shown,
+           current.applyGroupUpdates(pendingRecords.groupUpdates(for: key, in: shownRecords)) { shown = current }
         if redraws { bump() }; placements.intent(key, ops: stamped ?? intent.ops, records: records, ask: drawnRefs)
         // An undo's or redo's inverse fills the step the undo put; a user's change puts its own step now (cx-kpicb).
         let origin = undoOrigin ?? (undoable ? onUndoPending(title) : nil)
