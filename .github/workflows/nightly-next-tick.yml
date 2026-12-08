@@ -955,6 +955,76 @@ jobs:
         working-directory: .tick-tooling
         run: bash scripts/ci/app_ffi_repin_stall.sh "$GITHUB_REPOSITORY"
 
+      # A golden compile whose Mac job never gets a runner holds its workflow's concurrency group (cancel-in-progress is
+      # false so a started compile always finishes), and GitHub cancels every newer pending run behind it. On
+      # 2026-12-08 run 48004775012's compile sat queued 06:50-08:31Z (101 min, no runner) and 48036753795's
+      # 10:10-11:59Z (109 min), 36 newer runs were cancelled, no commit got nightly-golden/compile, and no NIGHTLY
+      # published 07:11-10:17Z. Picked-up compiles that day waited 0.1-6.2 min for a runner. So: when a newer run
+      # waits in the group and the held run's compile is still queued (no runner, no step started) past twice the
+      # longest pickup of the last 10 picked-up golden compiles, cancel the held run; the newer one then starts. A
+      # started compile is never cancelled, and with fewer than 5 measured pickups nothing is cancelled.
+      # Leo's order (via the coordinator, 2026-12-08): a newer commit's run supersedes a queued, not-started older one.
+      - name: Supersede a golden compile that never got a runner
+        if: always() && inputs.sha == '' && vars.GOLDEN_SUPERSEDE_QUEUED != 'off'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_ATTEMPTS: "1"
+          GH_APP_TOKEN_ATTEMPTS: "1"
+        shell: python3 -u {0}
+        run: |
+          import datetime, json, os, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def api(path, *args):
+              return json.loads(subprocess.run(["gh", "api", path, *args], check=True, capture_output=True, text=True, timeout=60).stdout or "{}")
+          # The golden compile workflow lives on feat-cmux-next, not on main (this file's branch), so it is found by
+          # its name on a pending run (one call, and the gate: nothing waits, nothing to supersede).
+          pending = [r for r in api("repos/%s/actions/runs?branch=feat-cmux-next&status=pending&per_page=100" % repo).get("workflow_runs", [])
+                     if r.get("name") == "nightly golden compile"]
+          if not pending:
+              print("no newer golden compile waits in the group; nothing to supersede")
+              raise SystemExit(0)
+          wf = "repos/%s/actions/workflows/%d/runs?branch=feat-cmux-next&per_page=" % (repo, pending[0]["workflow_id"])
+          def ts(s):
+              return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+          def compile_job(run_id):
+              jobs = api("repos/%s/actions/runs/%d/jobs?filter=latest&per_page=20" % (repo, run_id)).get("jobs", [])
+              return next((j for j in jobs if j.get("name") == "golden Release compile"), None)
+          now = datetime.datetime.now(datetime.timezone.utc)
+          held = []
+          for run in api(wf + "5&status=in_progress").get("workflow_runs", []):
+              job = compile_job(run["id"])
+              if job and job.get("status") == "queued" and not job.get("runner_name") and not any(s.get("started_at") for s in job.get("steps") or []):
+                  held.append((run, (now - ts(job["created_at"])).total_seconds() / 60))
+          if not held:
+              print("the running golden compile has a runner; it finishes and the newer run follows")
+              raise SystemExit(0)
+          pickups = []
+          # Picked-up compiles end success or failure; the cancelled runs (most of the list) never had a runner.
+          finished = []
+          for page in range(1, 6):
+              runs = api(wf + "100&status=completed&page=%d" % page).get("workflow_runs", [])
+              finished += [r for r in runs if r.get("conclusion") in ("success", "failure")]
+              if len(finished) >= 10 or len(runs) < 100:
+                  break
+          for run in finished[:10]:
+              job = compile_job(run["id"])
+              first = next((s["started_at"] for s in (job or {}).get("steps") or [] if s.get("started_at")), None)
+              if job and job.get("runner_name") and first:
+                  pickups.append((ts(first) - ts(job["created_at"])).total_seconds() / 60)
+          if len(pickups) < 5:
+              print("only %d measured pickups; cancelling nothing" % len(pickups))
+              raise SystemExit(0)
+          bound = 2 * max(pickups)
+          print("pickups of the last %d picked-up compiles (min): %s; bound %.1f min" % (len(pickups), ", ".join("%.1f" % p for p in pickups), bound))
+          for run, age in held:
+              if age <= bound:
+                  print("run %d's compile has waited %.1f min for a runner, within %.1f" % (run["id"], age, bound))
+                  continue
+              subprocess.run(["gh", "api", "-X", "POST", "repos/%s/actions/runs/%d/cancel" % (repo, run["id"])], check=True, timeout=60)
+              print("::notice title=golden compile superseded::run %d (%s) waited %.1f min with no runner (bound %.1f min, twice the longest of %d pickups); cancelled so the newer pending run starts" % (run["id"], run["head_sha"][:12], age, bound, len(pickups)))
+
       # This job's spend: the pool again and the difference from the reading above (an upper
       # bound, since every job holding a cmux-bot token spends the same pool).
       - name: Read the cmux-bot budget after the tick
