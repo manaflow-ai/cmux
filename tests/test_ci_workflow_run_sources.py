@@ -64,10 +64,12 @@ PINNED_JOB_NAMES = (
         ".github/workflows/test-ios.yml",
         "runner",
     ),
+    # CI v2 removed the pool picker from screenshots; the capture job is the
+    # only workflow job left to pin.
     (
         "scripts/ci/owned_pool_rescue.py",
         ".github/workflows/ios-screenshots.yml",
-        "runner",
+        "screenshots",
     ),
 )
 
