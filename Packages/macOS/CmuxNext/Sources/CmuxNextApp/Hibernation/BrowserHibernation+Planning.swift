@@ -121,13 +121,7 @@ extension BrowserHibernation {
     }
 
     /// Seconds until the hover grace of `key` ends; nil when it is not hovered (or it ended).
-    func hoverLeft(_ key: String, now: ContinuousClock.Instant) -> Double? {
-        guard let at = history.hoveredAt[key] else { return nil }
-        let left = Self.hoverGrace - (now - at).seconds
-        if left > 0, hoverBudget.pages > 0 { return left }
-        history.hoveredAt[key] = nil
-        return nil
-    }
+    func hoverLeft(_ key: String, now: ContinuousClock.Instant) -> Double? { history.hoverLeft(key, now: now, grace: Self.hoverGrace, canWake: hoverBudget.pages > 0) }
 
     // MARK: Planning
 

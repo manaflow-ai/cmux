@@ -19,4 +19,13 @@ package struct BrowserHibernationHistory {
     /// What each hidden page's probes said lately: the benefit of the doubt while it does not
     /// answer (the freeze probes, `freezeSeconds` apart, count the misses).
     package var probeHistory = PageProbeHistory()
+    /// Clears expired hover intent as part of reading the remaining wake grace.
+    package mutating func hoverLeft(_ key: String, now: ContinuousClock.Instant, grace: Double, canWake: Bool) -> Double? {
+        guard let at = hoveredAt[key] else { return nil }
+        let left = grace - (now - at).seconds
+        if left > 0, canWake { return left }
+        hoveredAt[key] = nil
+        return nil
+    }
+
 }
