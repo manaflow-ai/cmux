@@ -1103,7 +1103,10 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         for name, job in document["jobs"].items():
             runner = str(job.get("runs-on", ""))
             if runner:
-                assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, f"{workflow}:{name}"
+                # The owned JIT VM stays the first choice; Blacksmith or Namespace only as overflow (Leo, 2026-12-08:
+                # "why cant we just use more blacksmith and namepsace to unstuck these NOW").
+                assert ("cmux-gcp-nightly-jit-x64" in runner or "cmux-gcp-secret-jit-x64" in runner
+                        or "cmux-linux" in runner), f"{workflow}:{name}"
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:
