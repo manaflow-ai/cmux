@@ -46,8 +46,6 @@ mod app_assets;
 mod app_reply;
 #[cfg(test)]
 mod attach_latency_bench;
-mod auto_gate;
-mod autocloud_enroll;
 pub(crate) mod bg_rearm;
 mod bg_tasks;
 pub(crate) mod browser_workspaces;
@@ -61,7 +59,6 @@ pub mod carrier;
 mod change_kind;
 /// Agent byte channels (design A1, RFD 0164 B9).
 pub(crate) mod channels;
-mod chat_place;
 #[cfg(test)]
 #[path = "chat_window_activity_tests.rs"]
 mod chat_window_activity_tests;

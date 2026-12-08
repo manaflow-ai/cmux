@@ -46,7 +46,7 @@ OVERFLOW_SWITCH = re.compile(
     # (tests/test_ci_overflow_holds_no_secret.py); overflow VMs carry Docker while cmux-has-netem keeps the owned
     # fallback off container/lane-host runners without Docker.
     r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
-    r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-netem\"|\"cmux-has-netem\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
+    r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")

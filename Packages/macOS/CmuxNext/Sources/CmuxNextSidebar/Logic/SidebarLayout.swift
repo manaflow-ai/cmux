@@ -25,8 +25,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     /// The Earlier chats block's top, under the workspaces; nil without one.
     public var earlierChatsY: CGFloat?
     /// The Rust handle that holds these rows too (``SidebarLayoutHandle``), made at the first splice after `make` and
-    /// shared by this value's copies; nil for a layout no splice has asked about. How splices are answered, not what
-    /// is drawn: no part of `==` or the hash.
+    /// shared by this value's copies; nil before one. How splices are answered: no part of `==` or the hash.
     var handle: SidebarLayoutHandle?
     /// The handle's token for exactly these rows; 0 when it holds other rows (another copy's, or these before a
     /// change it was not told of) and the next splice seeds it again.
@@ -89,9 +88,9 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     /// every row after it by the difference: one vector add of their y, as a fold; no row is built again and no key is
     /// hashed again, so the cost is the same at 100 rows as at 10,000.
     ///
-    /// The handle follows with two numbers (`cmux_sidebar_layout_resize`), so a height change does not make the next
-    /// splice seed every row again; a handle that holds other rows is left for that splice to seed.
+    /// The handle follows with two numbers (`cmux_sidebar_layout_resize`): a height change seeds nothing again.
     mutating func resizeRow(at position: Int, to height: CGFloat, content: WorkspaceRowContent) {
+        if !rows[position].sharesTreePlace(with: content) { token = 0 }
         let dy = height - rows[position].height
         rows[position].height = height
         rows[position].content = content
@@ -132,10 +131,11 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     }
 
     /// Replaces a workspace row's content in place, keeping its frame
-    /// (a row update whose height is unchanged, `SidebarListView.patchRows`). The handle keeps its token: no rule
-    /// reads a drawn row's content, and a splice answers only the rows it makes.
+    /// (a row update whose height is unchanged, `SidebarListView.patchRows`). The handle keeps its token unless the
+    /// row's place in the session tree changed (`sharesTreePlace`): that is all a rule reads of a drawn row's content.
     mutating func setContent(_ content: WorkspaceRowContent, for key: SidebarRowKey) {
         guard let i = index.position(of: key) else { return }
+        if !rows[i].sharesTreePlace(with: content) { token = 0 }
         rows[i].content = content
     }
 
