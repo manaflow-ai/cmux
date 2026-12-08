@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import unittest
 
 import yaml
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1677,7 +1681,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertIn(WORKFLOWS / "cla.yml", roots)
         errors: list[str] = []
         for path in fork_exercised_workflows(roots):
-            errors.extend(outsider_runner_errors(path.name, path.read_text(encoding="utf-8")))
+            errors.extend(outsider_runner_errors(path.name, unrung(path.read_text(encoding="utf-8"))))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
 
     def test_outsider_runner_check_rejects_variables_and_self_hosted_labels(self) -> None:
@@ -1722,7 +1726,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
         for workflow, job in TRUSTED_RUNNER_JOBS:
             with self.subTest(workflow=workflow, job=job):
-                text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+                text = unrung((WORKFLOWS / workflow).read_text(encoding="utf-8"))
                 block = re.search(rf"(?ms)^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", text)
                 self.assertIsNotNone(block, f"{workflow} has no job {job}")
                 runs_on = [line for line in block.group(1).splitlines() if re.match(r"^    runs-on:", line)]
