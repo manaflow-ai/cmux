@@ -55,7 +55,7 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits above Cloud Workspaces, with legacy Environment vault removed", async () => {
+test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup and legacy Environment vault removed", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
@@ -63,12 +63,8 @@ test("Cloud models sits above Cloud Workspaces, with legacy Environment vault re
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
   expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
-  const modelsEl = rendered.container.querySelector('[data-card-slot="cloudModels"]')!;
-  const workspacesEl = rendered.container.querySelector('[data-group="cloud.cloud-workspaces"]')!;
-  expect(modelsEl).not.toBeNull();
-  expect(workspacesEl).not.toBeNull();
-  expect(Boolean(modelsEl.compareDocumentPosition(workspacesEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-  expect(rendered.container.textContent).toContain("Cloud Workspaces");
+  expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
+  expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
 

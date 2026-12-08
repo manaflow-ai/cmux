@@ -1594,24 +1594,7 @@
       "cut": []
     },
     "cloud": {
-      "sections": [
-        {
-          "id": "cloud-workspaces",
-          "title": "Cloud Workspaces",
-          "rows": [
-            {
-              "key": "cloud.defaultMachineSize",
-              "title": "Default machine size",
-              "summary": "Default CPU and memory for new Cloud machines and pre-warmed spares."
-            },
-            {
-              "key": "cloud.useMyGitHubLogin",
-              "title": "Proxy GitHub login from this Mac",
-              "summary": "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
-            }
-          ]
-        }
-      ],
+      "sections": [],
       "cut": []
     },
     "models": {
