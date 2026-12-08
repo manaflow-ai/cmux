@@ -5,6 +5,11 @@ last tab), and passes a close that Chrome would draw. No app: the traces here ar
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
+import socket
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -187,6 +192,50 @@ class JudgeTests(unittest.TestCase):
             self.assertTrue(plan["acts"], name)
             for presses in plan["acts"]:
                 self.assertTrue(set(presses) <= set(motion.KEYS), name)
+
+
+class AttachedAppTest(unittest.TestCase):
+    """`--socket`: an app that already runs is asked over its control socket and is never launched or quit."""
+
+    def serve(self, folder, replies):
+        """A control socket in `folder` that answers one request per reply; the requests it got, the socket's path."""
+        path, seen = os.path.join(folder, "s"), []
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(4)
+
+        def run():
+            for reply in replies:
+                conn, _ = server.accept()
+                data = b""
+                while not data.endswith(b"\n"):
+                    data += conn.recv(65536)
+                seen.append(json.loads(data))
+                conn.sendall((json.dumps(reply) + "\n").encode())
+                conn.close()
+            server.close()
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return path, seen, thread
+
+    def test_a_request_is_one_json_line_and_its_result_comes_back(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            path, seen, thread = self.serve(folder, [{"ok": True, "result": {"windows": [1]}}, {"ok": False, "error": "no such method"}])
+            app = motion.Attached(path)
+            app.launch(timeout=5)
+            self.assertEqual(app.rpc("debug.nothing", {"a": 1}, timeout=5), {"error": "no such method"})
+            thread.join(5)
+            self.assertEqual([(r["method"], r["params"]) for r in seen], [("debug.windows", {}), ("debug.nothing", {"a": 1})])
+            app.stop()  # the app is not the script's: nothing is sent
+            self.assertEqual(len(seen), 2)
+
+    def test_no_app_on_the_socket_is_a_launch_failure(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            app = motion.Attached(os.path.join(folder, "none"))
+            self.assertTrue(app.rpc("debug.windows", timeout=1).get("unreachable"))
+            with self.assertRaises(RuntimeError):
+                app.launch(timeout=1)
 
 
 if __name__ == "__main__":

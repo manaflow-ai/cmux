@@ -29,6 +29,9 @@ Cases (--cases, default all; --list names them):
   open-burst-N               Cmd-T N times in a row in a pane of 2 tabs, then Cmd-W N times.
   mixed-burst                Cmd-T, Cmd-T, Cmd-W, Cmd-T, Cmd-W, Cmd-W in a pane of 4 tabs.
   overflow-burst             Cmd-T 4 times, then Cmd-W 4 times, in a strip of 30 tabs that scrolls.
+`--socket PATH` instead of `--app` drives an app that already runs (a stamped copy with a session of its own): the
+script launches, configures and quits nothing, and `--movies DIR --movie-name NAME` (`{case}` in NAME) put the films
+where that app's keeper wants them. Each case still makes a workspace of its own and leaves it.
 `--gap-ms` is the time between two presses of an act (default 120; the report was of presses 90 to 150 ms apart).
 `--reduce-motion` runs the cases with Reduce Motion on (`debug.motion` reduce): then nothing may move (the strip
 shows each change in one frame). `--sync-notes` also records what each strip sync decided (`debug.motion` start:
@@ -69,6 +72,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sys
 import time
 
@@ -125,6 +129,41 @@ def until(check, seconds, step=0.05):
 def uptime():
     """Host seconds on CACurrentMediaTime's clock (mach absolute time): the trace's `t0_s` and the recorder's frames."""
     return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+
+
+class Attached:
+    """An app that already runs (`--socket`: a stamped copy, an app another tool launched): its control socket and
+    nothing else. This script never launches, configures or quits it."""
+
+    def __init__(self, path):
+        self.socket = path
+
+    def rpc(self, method, params=None, timeout=60):
+        """One newline-JSON request; the result, or {"error": ...} (as bench_launch.rpc_at)."""
+        try:
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.settimeout(timeout)
+            conn.connect(self.socket)
+            conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = conn.recv(1 << 22)
+                if not chunk:
+                    break
+                data += chunk
+            conn.close()
+            reply = json.loads(data)
+        except (OSError, ValueError) as error:
+            return {"error": str(error), "unreachable": True}
+        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
+
+    def launch(self, timeout=180):
+        reply = self.rpc("debug.windows", timeout=min(timeout, 30))
+        if isinstance(reply, dict) and reply.get("error"):
+            raise RuntimeError(f"no app answers on {self.socket}: {reply.get('error')}")
+
+    def stop(self):
+        """The app is not this script's: it stays."""
 
 
 class Driver:
@@ -493,7 +532,7 @@ def analyse(case, reduce):
 
 # ---- Driving the app ----
 
-def run_case(driver, name, out, gap_s, notes):
+def run_case(driver, name, out, gap_s, notes, movie=None):
     plan = CASES[name]
     workspace, tabs = driver.build(plan["tabs"])
     ids = [t["id"] for t in tabs]
@@ -502,7 +541,7 @@ def run_case(driver, name, out, gap_s, notes):
     if not driver.select(workspace, chosen):
         raise RuntimeError(f"tab {chosen} never became selected")
     time.sleep(1.5)  # bench: the new tabs' own motion and the titles settle before the film
-    movie = os.path.join(out, f"{name}.mov")
+    movie = movie or os.path.join(out, f"{name}.mov")
     started = driver.rpc("debug.motion", {"action": "record_start", "path": movie, "seconds": 30, "filter": "display"})
     if "error" in started or not until(lambda: driver.rpc("debug.motion", {"action": "record_read"}).get("capturing"), 10):
         raise RuntimeError(f"record_start: {started}")
@@ -582,6 +621,9 @@ def again(folder, check):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app")
+    parser.add_argument("--socket", help="drive an app that already runs on this control socket; it is not launched, configured or quit")
+    parser.add_argument("--movies", default="", help="the folder the films are written to (default: --out)")
+    parser.add_argument("--movie-name", default="{case}", help="a film's base name, {case} its case (default: {case})")
     parser.add_argument("--out")
     parser.add_argument("--cases", default="all", help="comma-separated case names, or all (--list names them)")
     parser.add_argument("--list", action="store_true", help="print the case names and exit")
@@ -598,19 +640,21 @@ def main(argv=None) -> int:
         return 0
     if args.again:
         return again(args.again, args.check)
-    if not args.app or not args.out:
-        parser.error("--app and --out are required")
+    if not args.out or bool(args.app) == bool(args.socket):
+        parser.error("--out and one of --app, --socket are required")
     names = list(CASES) if args.cases == "all" else [n for n in args.cases.split(",") if n]
     unknown = [n for n in names if n not in CASES]
     if unknown:
         parser.error(f"unknown cases: {unknown}")
-    from bench_launch import BenchApp, LaunchError  # the launcher, only when an app is driven
-
     os.makedirs(args.out, exist_ok=True)
-    result: dict = {"ref": args.ref, "app": args.app, "appearance": args.appearance or "default", "reduce_motion": args.reduce_motion,
+    result: dict = {"ref": args.ref, "app": args.app or args.socket, "appearance": args.appearance or "default", "reduce_motion": args.reduce_motion,
                     "tween_s": TWEEN_S, "gap_ms": args.gap_ms, "cases": [], "failures": []}
-    config = {"appearance": {"backgroundOpacity": 1}}
-    app = BenchApp(args.app, out=args.out, window=WINDOW, screen="0", config=config)
+    if args.socket:
+        app, cannot_launch = Attached(args.socket), RuntimeError
+    else:
+        from bench_launch import BenchApp, LaunchError  # the launcher, only when this script launches the app
+
+        app, cannot_launch = BenchApp(args.app, out=args.out, window=WINDOW, screen="0", config={"appearance": {"backgroundOpacity": 1}}), LaunchError
     driver = Driver(app)
 
     def write():
@@ -620,7 +664,7 @@ def main(argv=None) -> int:
     try:
         try:
             app.launch(timeout=180)
-        except LaunchError as error:
+        except cannot_launch as error:
             result["error"] = f"launch: {error}"
             say("CANNOT launch", error)
             write()
@@ -633,7 +677,8 @@ def main(argv=None) -> int:
                             if k in ("speed", "reduce_motion", "enabled_kinds", "animations_enabled", "disabled_categories")}
         for name in names:
             try:
-                case = run_case(driver, name, args.out, args.gap_ms / 1000, args.sync_notes)
+                movie = os.path.join(args.movies or args.out, args.movie_name.replace("{case}", name) + ".mov")
+                case = run_case(driver, name, args.out, args.gap_ms / 1000, args.sync_notes, movie)
             except RuntimeError as error:
                 result["cases"].append({"case": name, "error": str(error)})
                 result["failures"].append(f"{name}: {error}")
