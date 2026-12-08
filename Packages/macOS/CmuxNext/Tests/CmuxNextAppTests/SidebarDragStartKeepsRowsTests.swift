@@ -276,19 +276,22 @@ import Testing
         }
     }
 
-    @Test(arguments: [false, true]) func aGroupDropsIntoAnEmptySectionAboveIt(collapsed: Bool) throws {
+    /// `first`: the group is the first row under the section, so the slot under the section's open drop row is the
+    /// group's own place too. The release there goes into the section (it went back, taken for a drop in place).
+    @Test(arguments: [false, true], [false, true]) func aGroupDropsIntoAnEmptySectionAboveIt(collapsed: Bool, first: Bool) throws {
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
         _ = NSApplication.shared
         let later = LayoutSection(id: LayoutSectionID("sec_later"), title: "Later", region: .top, items: [])
         let group = GroupID("g")
+        var nodes: [SidebarNode] = [
+            .group(SidebarGroup(id: group, name: "G", color: .green, workspaces: [SidebarWorkspace(id: WorkspaceID("g1"), title: "g1")])),
+            .workspace(SidebarWorkspace(id: WorkspaceID("b"), title: "b")),
+        ]
+        if !first { nodes.insert(.workspace(SidebarWorkspace(id: WorkspaceID("a"), title: "a")), at: 0) }
         let model = SidebarModel(sections: [
             SidebarSection(kind: .custom(SidebarCustomSection(id: later.id.rawValue)), nodes: []),
-            SidebarSection(kind: .machine(Self.machine), nodes: [
-                .workspace(SidebarWorkspace(id: WorkspaceID("a"), title: "a")),
-                .group(SidebarGroup(id: group, name: "G", color: .green, workspaces: [SidebarWorkspace(id: WorkspaceID("g1"), title: "g1")])),
-                .workspace(SidebarWorkspace(id: WorkspaceID("b"), title: "b")),
-            ]),
+            SidebarSection(kind: .machine(Self.machine), nodes: nodes),
         ])
         let list = SidebarListView(model: model)
         var metrics = SidebarRegionMetrics.standard
@@ -340,8 +343,11 @@ import Testing
         }
         #expect(drag.openZone == "sec_later", "the group at the title did not open its zone (collapsed: \(collapsed))")
         let held = try #require(drag.group)
-        #expect(held.slot != held.slots.origin, "the zone's slot is taken for the group's own place")
+        // With a row between the section and the group the zone's slot is another one than the group's own.
+        if !first { #expect(held.slot != held.slots.origin, "the zone's slot is taken for the group's own place") }
+        #expect(held.slots.drop(at: held.slot)?.doc?.section == "sec_later", "the slot under the open zone drops elsewhere")
         list.finishDrag()
-        #expect(drops.count == 1, "the release into the empty section sent \(drops.count) drops")
+        #expect(drops.count == 1, "the release into the empty section sent \(drops.count) drops (first: \(first))")
+        #expect(drops.first?.1.section == "sec_later", "the release went to \(drops.first?.1.section ?? "nowhere")")
     }
 }
