@@ -346,6 +346,8 @@ notes = "The work account"
         .await;
     let listed = local.ok("_acpmux/route/list", json!({"sessionId": id})).await;
     assert_eq!(listed["family"], "claude", "{listed}");
+    // Claude takes a second account (an account home); a one-login CLI such as Antigravity does not.
+    assert_eq!(listed["addsAccounts"], true, "{listed}");
     let serves = |route: &str| {
         listed["routes"]
             .as_array()
@@ -358,6 +360,7 @@ notes = "The work account"
     assert_eq!(serves("codex-only"), Some(json!(false)), "{listed}");
     let bare = local.ok("_acpmux/route/list", json!({})).await;
     assert!(bare["routes"][0].get("serves").is_none(), "no session, no serves: {bare}");
+    assert!(bare["addsAccounts"].is_null(), "no session, no family to answer for: {bare}");
 
     // During a turn: "now" stops it and switches; "after-turn" lets it end.
     local.start_prompt(&id, "slow").await;

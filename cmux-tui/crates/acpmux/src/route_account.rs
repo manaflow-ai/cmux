@@ -25,6 +25,20 @@ pub fn home_var(family: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `family` takes a second account beside its CLI's own login: only a CLI with an account home
+/// ([`home_var`]: Claude Code, Codex). Every other one keeps one login per person on this machine
+/// (Antigravity, Gemini CLI, Grok, Cursor, OpenCode, ...): `agy` reads its Google sign-in from
+/// `$HOME/.gemini/antigravity-cli` whatever `GEMINI_HOME` or `--gemini-dir` say (checked on agy
+/// 1.5.26: a fresh `GEMINI_HOME` or `--gemini-dir` still signs in as the person's account, a fresh
+/// `HOME` answers "Authentication required"), so another account there is that CLI's own sign-in
+/// run again, which replaces the login (`agy acp --login` while signed in starts a new Google
+/// sign-in). `_acpmux/route/list` answers it as `addsAccounts`, so the composer's account card
+/// offers that sign-in in place of an Add account that can add nothing (Leo 2026-12-08:
+/// "apparently lawrence wasn't able to switch accounts with the antigravity thing?").
+pub fn adds_accounts(family: &str) -> bool {
+    home_var(family).is_some()
+}
+
 /// `VAR=<home> <command>` when the CLI runs in an account home of its own.
 pub(crate) fn login_command(
     command: Option<String>,
