@@ -56,7 +56,7 @@ struct ChiefComposerFieldSurfaceTests {
 
     /// An appearance change swaps the look in place: the same text view, still in the field, with
     /// its draft; the glass comes back over light and goes again over dark.
-    @Test func anAppearanceChangeSwapsTheLookInPlace() {
+    @Test func anAppearanceChangeSwapsTheLookInPlace() async throws {
         let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
         defer { controller.store.stop() }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -70,6 +70,12 @@ struct ChiefComposerFieldSurfaceTests {
         let textView = composer.textView
         for style in [UIUserInterfaceStyle.light, .dark, .light, .dark] {
             window.overrideUserInterfaceStyle = style
+            // A window's new style reaches its views on UIKit's next trait pass, not at once: the
+            // first run read the composer still dark right after the window went light.
+            try await waitUntil("the composer to take the window's \(style == .dark ? "dark" : "light") style") {
+                window.updateTraitsIfNeeded()
+                return composer.traitCollection.userInterfaceStyle == style
+            }
             controller.view.layoutIfNeeded()
             Self.expectLook(composer, dark: style == .dark)
             #expect(composer.textView === textView && textView.isDescendant(of: composer.fieldGlass.contentView))
