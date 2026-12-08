@@ -83,7 +83,7 @@ import Testing
             var whole = SidebarDragGeometry(slots: eager, acceptance: table)
             let outline = (indent: SidebarIndent(step: SidebarStyle.groupGutter), leading: CGFloat(8), width: CGFloat(224))
             var checked = 0
-            for (index, member) in eager.enumerated() where member.kind == .row && member.parent != nil && checked < 30 {
+            for (index, member) in eager.enumerated() where member.kind == .row && member.parent != nil && checked < 16 {
                 // The last member of its group: the slot after it is not one of the group's.
                 if index + 1 < eager.count, eager[index + 1].parent == member.parent { continue }
                 checked += 1
@@ -92,17 +92,20 @@ import Testing
                 for outlined in [false, true] {
                     whole.outline = outlined ? outline : nil
                     windowed.outline = outlined ? outline : nil
-                    for up in [false, true] {
-                        for into in stride(from: CGFloat(-6), through: gapHeight + 6, by: 5) {
+                    // In the gap and a few points either side of it; then far from it, where a target that is kept or
+                    // refused leaves the gap behind while the card travels on (the window is around the card, not the gap).
+                    let depths = Array(stride(from: CGFloat(-6), through: gapHeight + 6, by: 5)) + [-400, -150, gapHeight + 150, gapHeight + 400]
+                    for (up, reversing) in [(false, false), (true, false), (false, true), (true, true)] {
+                        for into in depths {
                             // The leading edge `into` points into the gap: the card's bottom moving down, its top moving up.
                             let top = up ? gapY + into : gapY + into - card
                             for x in [CGFloat(20), 200] {
                                 let edge = windowed.edgeY(top: top, bottom: top + card, x: x, movingUp: up, gapY: gapY, gapHeight: gapHeight,
-                                                          current: current, reversing: false)
+                                                          current: current, reversing: reversing)
                                 let wholeEdge = whole.edgeY(top: top, bottom: top + card, x: x, movingUp: up, gapY: gapY, gapHeight: gapHeight,
-                                                            current: current, reversing: false)
+                                                            current: current, reversing: reversing)
                                 guard edge == wholeEdge else {
-                                    Issue.record("edgeY under \(member.key), \(into) pt into its gap: \(String(describing: edge)), the whole list's \(String(describing: wholeEdge)) (seed \(seed), up \(up), x \(x), outline \(outlined))")
+                                    Issue.record("edgeY under \(member.key), \(into) pt into its gap: \(String(describing: edge)), the whole list's \(String(describing: wholeEdge)) (seed \(seed), up \(up), reversing \(reversing), x \(x), outline \(outlined))")
                                     return
                                 }
                                 guard let edge else { continue }
