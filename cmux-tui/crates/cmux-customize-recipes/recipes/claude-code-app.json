@@ -6,6 +6,8 @@
     "appearance.themeFile": "claude-code-app",
     "sidebar.groupBy": "folder",
     "sidebar.sessionTree": true,
+    "sidebar.showKeycaps": false,
+    "sidebar.showReadyDot": false,
     "sidebar.groupHeader.background": "sections",
     "sidebar.groupHeader.memberCount": false,
     "sidebar.groupHeader.unreadCount": false,

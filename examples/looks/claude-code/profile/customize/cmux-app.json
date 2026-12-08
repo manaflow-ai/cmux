@@ -9,12 +9,6 @@
   "runtime": { "main": "main.js" },
   "implements": {
     "cmux.newtab/1": { "export": "renderHome", "title": "Claude", "symbol": "sparkle" },
-    "cmux.section/1": {
-      "export": "renderUsage",
-      "title": "Claude",
-      "symbol": "sparkle",
-      "options": { "defaultRegion": "bottom", "maxRows": 8 }
-    },
     "cmux.session.info.section/1": {
       "export": "renderStatusLine",
       "title": "Status line",

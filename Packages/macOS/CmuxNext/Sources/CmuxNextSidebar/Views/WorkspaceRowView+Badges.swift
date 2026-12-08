@@ -12,7 +12,8 @@ extension WorkspaceRowView {
     /// Applies `style` after the rest of `configure`: the row badge and the trailing time. `trailing` leaves the row as it was.
     func configureBadges(_ ws: SidebarWorkspace, shown: WorkspaceRowContent, style: SidebarRowBadgeStyle,
                          stackLimit: Int = SidebarRowBadgeStackCap.tunable.defaultValue.limit) {
-        let badges = WorkspaceRowBadges(unread: ws.unread, activity: shown.activity, stackLimit: stackLimit,
+        // `sidebar.showReadyDot` off: the unread state draws no Ready dot; errors, needs-you and Working still show.
+        let badges = WorkspaceRowBadges(unread: shown.showsReadyDot ? ws.unread : .none, activity: shown.activity, stackLimit: stackLimit,
                                         detailed: shown.detailedStatus || ws.activityFromProgram)
         needsYouTone = isShowingPlaceholder ? nil : Self.needsYouTone(badges)
         guard style != .trailing, !isShowingPlaceholder else {
