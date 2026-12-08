@@ -460,10 +460,10 @@
   {
    "name": "home",
    "meaning": "Home",
-   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M3 11.75 12 4.25l9 7.5'/><path d='M5 10.25V18.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-8.25'/><path d='M10 20v-5h4v5'/></svg>",
-   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><defs><mask id='cmxs-home' maskUnits='userSpaceOnUse' x='0' y='0' width='24' height='24'><rect width='24' height='24' fill='#fff'/><g fill='none' stroke='#000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M10 21v-6h4v6' fill='#000'/></g></mask></defs><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' mask='url(#cmxs-home)'><path d='M5 10.25 12 4.4l7 5.85v8.25a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5Z'/></g><path d='M3 11.75 12 4.25l9 7.5' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>",
+   "line": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M2.85 11.25 12 3.6l9.15 7.65'/><path d='M5.25 9.45v9.3a1.35 1.35 0 0 0 1.35 1.35h2.775v-5.775a.675.675 0 0 1 .675-.675h3.9a.675.675 0 0 1 .675.675V20.1h2.775a1.35 1.35 0 0 0 1.35-1.35v-9.3'/></svg>",
+   "solid": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><defs><mask id='cmxs-home' maskUnits='userSpaceOnUse' x='0' y='0' width='24' height='24'><rect width='24' height='24' fill='#fff'/><path d='M9.375 21.5v-7.175a.675.675 0 0 1 .675-.675h3.9a.675.675 0 0 1 .675.675V21.5Z' fill='#000'/></mask></defs><g fill='currentColor' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' mask='url(#cmxs-home)'><path d='M5.25 9.45 12 3.8l6.75 5.65v9.3a1.35 1.35 0 0 1-1.35 1.35H6.6a1.35 1.35 0 0 1-1.35-1.35Z'/></g><path d='M2.85 11.25 12 3.6l9.15 7.65' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>",
    "alts": [],
-   "note": "",
+   "note": "Refined SF outline with restrained eaves and open bottom doorway.",
    "replaces": [
     "house",
     "HomeIcon (sidebarIcons)"

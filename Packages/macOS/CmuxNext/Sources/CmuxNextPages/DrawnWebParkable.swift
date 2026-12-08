@@ -3,7 +3,7 @@ public import AppKit
 /// A ``DrawnParkable`` whose page is one `PageWebView` (an internal page: Settings, Markdown, a file viewer): it names its
 /// page and the rest follows. HYPOTHESIS from code reading, not measured here: such a page in Chromium drops its frame
 /// when its pane hides it, as a chat did (`PageWebView+DrawnAway`: 0.5 to 1.25 s blank on the switch back; Leo,
-/// 2026-11-22, ask-5c771af51e: "constant rerenders on every fucking page still").
+/// 2026-11-22, ask-5c771af51e: "constant rerenders on every page still").
 @MainActor
 public protocol DrawnWebParkable: DrawnParkable {
     var drawnWebPage: PageWebView? { get }

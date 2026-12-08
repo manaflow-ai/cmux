@@ -432,6 +432,9 @@ fn a_foreground_call_on_the_persons_own_front_app_records_nothing() {
 fn the_agents_front_app_is_its_own_session_only() {
     let r = rig();
     agent_raises_safari(&r);
+    // s1 holds window 1 (leases.rs); this test is about the front app, so s2
+    // acts there only once s1's window lease is gone (its front app stays).
+    r.engine.leases().release_session("s1");
     let out = background_click(&r, "s2", "c2", safari_other_window());
     assert_eq!(out.body["focus"]["restored_from"], "com.apple.Safari", "{:?}", out.body);
 }

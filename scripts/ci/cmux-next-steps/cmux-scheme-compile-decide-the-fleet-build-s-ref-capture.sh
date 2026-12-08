@@ -10,7 +10,7 @@ if [[ "$CMUX_NEXT_RUNNER" != glaeda-* ]]; then echo "capture=false" >> "$GITHUB_
 key="$(python3 -I scripts/cmux-next/hybrid_ref_capture.py key .)"
 # Why: note-405
 if have="$(python3 -I scripts/cmux-next/hybrid_ref_capture.py have --key "$key" --repo "$GITHUB_REPOSITORY" --budget 600)"; then
-  complete="$(sed -n 's/^complete=//p' <<< "$have")" incomplete="$(sed -n 's/^recent_incomplete=//p' <<< "$have")"
+  complete="$(sed -n 's/^complete=//p' < <(printf '%s\n' "$have"))" incomplete="$(sed -n 's/^recent_incomplete=//p' < <(printf '%s\n' "$have"))"
   capture=false compile=false
   [[ "$complete" == 0 ]] && capture=true
   [[ "$capture" == true && "$incomplete" == 0 ]] && compile=true

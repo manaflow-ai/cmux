@@ -54,6 +54,13 @@ RUNNER_LOST = (r"lost communication with the server|The runner has received a sh
                r"|The hosted runner encountered an error")
 DISK_FULL = r"No space left on device"
 RUNNER_HOOK_REFUSED = r"glaeda-cmux-runner-hook: refused: "
+# Shared with base_red_excuse.py's setup_tool_missing (it imports this string), not an INFRA retry: a tool-setup
+# action (`uses: oven-sh/setup-bun@...`) that restored its tool cache and then found no tool there, in @actions/io's
+# words. hq#47615's 'Tooling tests' (run 47044793725, job 144042801745, elastic runner w12, 2026-12-02): `Set up Bun`
+# printed `##[error]Error: Unable to locate executable file: /home/runner/.bun/bin/bun. ...` and a re-run passed. An
+# action step never runs under ci/run or `infra_failure.py shell`, and a `run:` step printing it is the repo's own
+# code: the classifier reads it only from a failed external action's section.
+SETUP_TOOL_MISSING = r"Unable to locate executable file: "
 
 # First match names the retry. Each cites the false reds (rolling 24 h to 2026-11-30 12Z) it was written from.
 INFRA = (

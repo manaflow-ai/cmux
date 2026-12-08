@@ -13,7 +13,7 @@ extension SidebarListViewComponents {
         SidebarPerfCounters.add(.listReloads, from: file, line: line)
         let signpost = Signposter.stall.begin(.stallSidebarRows, "kind=reload")
         defer { Signposter.stall.end(.stallSidebarRows, signpost) }
-        if animated, !fromModel { model.noteUserIntent() }
+        guard beginReload(animated: animated, adopt: adopt, fromModel: fromModel) else { return } // the gesture; a Pin's halves (+PinFlight)
         reloads &+= 1
         holdsModelChange = false // this reload shows the model as it is now
         // One loose row added (a create): spliced in, its row cached; nothing else is listed again (SIDEBAR INSERT 2).
@@ -61,7 +61,7 @@ extension SidebarListViewComponents {
         spliceBase = plain.map { (model.sectionsRevision, $0) } // after the apply, which forgets any other base
         // The metrics and the model structure of that full layout, for the page kept from it.
         spacePages.showsFullLayout(metrics: plain == nil ? nil : metrics, structure: model.structureRevision)
-        if let settled { landSettled(settled) } else { followLanding() }
+        if let settled { landSettled(settled) } else { followLanding(); followPinFlight() }
         inlineRename.follow()
         groupEditor.follow(groups)
         if let shown = groupEditor.shownGroup { (rowViews[.group(shown)] as? GroupHeaderRowView)?.isEditing = true }
@@ -538,8 +538,7 @@ extension SidebarListViewComponents {
             // The chevron turns on every fold of the user's own (Lawrence msg 15763), also an opening whose new rows show
             // at once (`ui.animations.newWorkspace` off makes both the fold and a full apply step without motion).
             view.configure(group, row: row, details: details, status: subtree.statusRollUp(collapsed: row.isCollapsed),
-                           animated: animated || model.followsUserIntent)
-            view.railReach = railReach(for: row)
+                           busyAndUnread: subtree.hasBusyAndUnread(collapsed: row.isCollapsed), animated: animated || model.followsUserIntent)
             view.isDropTarget = highlightsDropGroup(id)
         case let (.section(id), view as SectionHeaderRowView):
             guard let section = sections[id] else { return }
@@ -587,7 +586,7 @@ extension SidebarListViewComponents {
         hasViewport = true
         guard drag == nil, external == nil, !displayed.rows.isEmpty, let extent = selectionReveal(in: displayed, height: height) else { return }
         revealedActive = selectionRevealKey
-        let viewport = displayed.viewportFrame(height: height)
+        let viewport = displayed.viewportFrame(height: height, scrollsPast: coveredEnds.bottom)
         // A row already wholly in view does not move (close-focus.md rule 7, as `revealSelectionNow`).
         guard !viewport.isFullyVisible(extent, at: clip.bounds.minY, padding: 0) else { return }
         let target = viewport.reveal(extent, from: clip.bounds.minY, padding: SidebarLayout.revealPadding)

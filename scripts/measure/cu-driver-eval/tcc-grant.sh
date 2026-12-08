@@ -33,7 +33,7 @@ for path in "$@"; do
   # codesign writes the requirement among its other -d lines, on stderr on some releases: read both.
   # An ad-hoc signature's requirement is its cdhash, printed as a comment: "# designated => cdhash H"..."".
   if requirement=$(codesign -d -r- "$path" 2>&1 | sed -n 's/^\(# \)\{0,1\}designated => //p' | head -1) && [[ -n "$requirement" ]] &&
-    csreq -r- -b "$work/req" <<<"$requirement" 2>/dev/null; then
+    csreq -r- -b "$work/req" < <(printf '%s\n' "$requirement") 2>/dev/null; then
     csreq="X'$(xxd -p "$work/req" | tr -d '\n')'"
   fi
   # client_type 1 is a path. An app bundle's executable is also looked up by the bundle's id

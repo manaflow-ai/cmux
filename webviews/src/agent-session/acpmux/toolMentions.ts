@@ -10,13 +10,18 @@
 //
 // l10n-allow-file: the notes are text for the agent, not the person, so they are not localized.
 import type { StringKey, Translate } from "./i18n";
+import browserUseTile from "./icons/browserUseTile.png";
 import computerUseTile from "./icons/computerUseTile.png";
 import { codeSpans, skillsFirst, type SlashCommand } from "./slashCommands";
+import { withoutAnnotationsBlock } from "./annotations/annotationModel";
 
 /// Computer Use's tile (the midnight cursor): the composer's @computer-use and the setup window's head.
 /// Imported, not `new URL(..., import.meta.url)`: the shipped pages inline each PNG as a data URL, and a
 /// classic (non-module) script that bundles this file cannot parse `import.meta`.
 export const COMPUTER_USE_TILE: string = computerUseTile;
+
+/// Browser Use's tile (Lucas's globe on the computer use tile: same navy, glow and gradient): the composer's @browser-use.
+export const BROWSER_USE_TILE: string = browserUseTile;
 
 export type ToolMentionId = "computer-use" | "browser-use";
 
@@ -47,6 +52,8 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     label: "mention.browserUse",
     hint: "mention.browserUseHint",
     icon: "browser",
+    // Lucas 2026-12-02: the globe made from the computer use tile.
+    image: BROWSER_USE_TILE,
     words: ["browser-use", "browser use", "bu"],
   },
 ];
@@ -123,7 +130,8 @@ const CMUX_TOOL_SKILLS: ReadonlySet<string> = new Set(["cmux:cmux-browser", "cmu
 /// fenced block or an inline span is literal text, never a mention), in menu order.
 export function toolMentionsIn(text: string): readonly ToolMentionId[] {
   if (!text.includes("@") && !text.includes("$")) return [];
-  const prose = withoutCode(text);
+  // Quoted reply text in a response annotations block is the agent's words, not the person's ask.
+  const prose = withoutCode(withoutAnnotationsBlock(text));
   const found = new Set<string>();
   // Markdown's emphasis around it (`**@computer-use**`) is no part of the word, the badge drew it the
   // same; emphasis then more letters (`@computer-use_notes`) is another word.

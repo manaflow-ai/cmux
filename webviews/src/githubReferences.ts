@@ -6,46 +6,10 @@ export type GithubReference = {
   href: string;
   /** A bare `#N`, which named no repository: its number (`href` is `repository`'s). */
   bare?: number;
+  /** `name #N` with a name no known repository has (`dev-notes #12`): the name, for the
+   *  transcript to resolve; `href` is empty, and with no repository of that name it is text. */
+  named?: string;
 };
-
-/** A lone GitHub issue URL that can seed a new fix worktree. */
-export type GithubIssueLink = {
-  url: string;
-  owner: string;
-  repository: string;
-  number: number;
-};
-
-/** Parses the exact GitHub issue URL form accepted by the New Tab fix action. */
-export function githubIssueLink(text: string): GithubIssueLink | undefined {
-  const value = text.trim();
-  if (!value || /\s/.test(value)) return undefined;
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return undefined;
-  }
-  if (parsed.protocol !== "https:" || !["github.com", "www.github.com"].includes(parsed.hostname.toLowerCase()))
-    return undefined;
-  const parts = parsed.pathname.split("/").filter(Boolean);
-  if (parts.length !== 4 || parts[2] !== "issues" || !/^[1-9][0-9]{0,9}$/.test(parts[3]!)) {
-    return undefined;
-  }
-  const [owner, repository] = parts;
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(owner!) || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository!)) {
-    return undefined;
-  }
-  parsed.pathname = `/` + parts.slice(0, 3).concat(parts[3]!).join("/");
-  parsed.search = "";
-  parsed.hash = "";
-  return {
-    url: parsed.toString(),
-    owner: owner!,
-    repository: repository!,
-    number: Number(parts[3]),
-  };
-}
 
 // Not after a word, a path or URL (`x.com/#12`) or an HTML entity (`&#123;`). GitHub numbers
 // start at 1 and have at most ten digits (the pull request card's rule), so `#0`, `#012` and
@@ -53,8 +17,17 @@ export function githubIssueLink(text: string): GithubIssueLink | undefined {
 // A short name glued to the `#` (`cmux#12`) is a reference only when the
 // caller takes aliases and it is a known one (REPOSITORY_ALIASES); any other word glued to a `#`
 // (`foo#12`, `F#7`) stays text.
+// A name one space before the `#` (`dev-notes #12`, `hq #12`, `owner/repo #12`) names the
+// repository too (Leo 2026-12-05, of "dev-notes #19225" drawn as cmux#19225: "wrong repo
+// attribution"); a name never ends in a dot, so "e.g. #12" is a bare number.
 const REFERENCE =
-  /(?<![\w./&-])(?:(?<repository>[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)(?<qualifiedNumber>#[1-9][0-9]{0,9})|(?<alias>[A-Za-z][A-Za-z0-9-]*)(?<aliasNumber>#[1-9][0-9]{0,9})|(?<bareNumber>#[1-9][0-9]{0,9}))(?![\w])/g;
+  /(?<![\w./&-])(?:(?<repository>[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*)(?<qualifiedNumber>#[1-9][0-9]{0,9})|(?<alias>[A-Za-z][A-Za-z0-9-]*)(?<aliasNumber>#[1-9][0-9]{0,9})|(?<spaced>[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?(?:\/[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)?) (?<spacedNumber>#[1-9][0-9]{0,9})|(?<bareNumber>#[1-9][0-9]{0,9}))(?![\w])/g;
+
+/// Whether a word before ` #N` is shaped like a repository's name and not like prose: it has a
+/// letter and a dash, an underscore, a dot or a digit (`dev-notes`, `next.js`, `v2_tools`),
+/// where "PR #12", "issue #12", "fixes #12" and "step 3 #12" do not. An unknown one makes its `#N`
+/// text, not the folder's link.
+const REPOSITORY_SHAPED = /[-_.0-9]/;
 
 /// The repositories an agent reply may name by their short name (`cmux#123`): cmux's own, which
 /// every user of the app has reason to name. No team's own repositories are here: a person's `hq#12`
@@ -79,11 +52,53 @@ export function shortNames(repositories: readonly string[]): Map<string, string>
 /// Short repository names agents write in place of `owner/repo` (`cmux#12`), in agent replies only.
 export const REPOSITORY_ALIASES: ReadonlyMap<string, string> = shortNames(KNOWN_REPOSITORIES);
 
+/// The GitHub repositories of this machine's folders (`project.list`'s and each chat folder's
+/// `origin`), which name their own short names (`hq#12`, `dev-notes #12`): the person's own
+/// checkouts, never a list shipped in the app. Only added to while the page lives.
+const machineRepositories = new Set<string>();
+let machineAliases: ReadonlyMap<string, string> = REPOSITORY_ALIASES;
+/// Names two of them share (`a/tools`, `b/tools`): `tools #3` names neither, so it is text.
+let sharedNames: ReadonlySet<string> = new Set();
+
+/// Adds this machine's repositories (`owner/repo`) to the short names agent replies may use. A name
+/// two of them (or one and a KNOWN_REPOSITORIES one) share names neither: its `#N` stays text.
+export function rememberRepositories(repositories: Iterable<string | undefined>): void {
+  let added = false;
+  for (const repository of repositories) {
+    if (!repository || !/^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/.test(repository)) continue;
+    const key = repository.toLowerCase();
+    if ([...machineRepositories].some((known) => known.toLowerCase() === key)) continue;
+    machineRepositories.add(repository);
+    added = true;
+  }
+  if (!added) return;
+  const all = [...KNOWN_REPOSITORIES];
+  for (const repository of machineRepositories)
+    if (!all.some((known) => known.toLowerCase() === repository.toLowerCase())) all.push(repository);
+  machineAliases = shortNames(all);
+  const names = all.map((repository) => repository.slice(repository.indexOf("/") + 1).toLowerCase());
+  sharedNames = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+}
+
+/// The short names agent replies may use: cmux's and this machine's (rememberRepositories).
+export const repositoryAliases = (): ReadonlyMap<string, string> => machineAliases;
+
+/** Forgets the machine's repositories (tests). */
+export function forgetRepositories(): void {
+  machineRepositories.clear();
+  machineAliases = REPOSITORY_ALIASES;
+  sharedNames = new Set();
+}
+
 /**
  * Finds explicit `owner/repo#123` and, when known, bare `#123` references. `kind` picks the
  * address: `issues` (the markdown editor) or `pull` (agent replies, whose chips open the pull
  * request card); GitHub redirects either to the other when the number is the other kind.
- * `aliases`: also `cmux#123` and the other REPOSITORY_ALIASES (agent replies).
+ * `aliases`: also `cmux#123`, this machine's repositories' short names (repositoryAliases) and
+ * `name #123` (agent replies). A `name #123` whose name is no known repository's: a word like a
+ * repository's name (REPOSITORY_SHAPED) is kept with its name in `named` and no `href`, for the
+ * transcript's evidence to resolve (BareReferenceChip), else text; a prose word ("PR #12") leaves
+ * a bare `#12`. Without `aliases`, a repository-shaped unknown name's `#N` is text.
  */
 export function githubReferences(
   text: string,
@@ -92,22 +107,52 @@ export function githubReferences(
   aliases = false,
 ): GithubReference[] {
   const out: GithubReference[] = [];
+  const names = aliases ? machineAliases : undefined;
   for (const match of text.matchAll(REFERENCE)) {
-    const alias = match.groups?.alias;
-    const repo = alias
-      ? aliases
-        ? REPOSITORY_ALIASES.get(alias.toLowerCase())
-        : undefined
-      : (match.groups?.repository ?? repository);
+    const groups = match.groups!;
+    const start = match.index!;
+    const end = start + match[0].length;
+    const spaced = groups.spaced;
+    if (spaced !== undefined) {
+      const number = groups.spacedNumber!.slice(1);
+      const shaped = /[A-Za-z]/.test(spaced) && REPOSITORY_SHAPED.test(spaced);
+      // `owner/repo #N`; "and/or #12" and "PR/issue #12" are prose.
+      const known = spaced.includes("/")
+        ? shaped || machineRepositories.has(spaced)
+          ? spaced
+          : undefined
+        : names?.get(spaced.toLowerCase());
+      if (known) {
+        out.push({ start, end, text: match[0], href: `https://github.com/${known}/${kind}/${number}` });
+      } else if (aliases && sharedNames.has(spaced.toLowerCase())) {
+        // Two of this machine's repositories have the name: neither is meant more.
+        continue;
+      } else if (shaped && !spaced.includes("/")) {
+        if (aliases) out.push({ start, end, text: match[0], href: "", bare: Number(number), named: spaced });
+      } else if (repository) {
+        // A prose word: the `#N` alone is a bare reference.
+        const at = end - number.length - 1;
+        out.push({
+          start: at,
+          end,
+          text: match[0].slice(at - start),
+          href: `https://github.com/${repository}/${kind}/${number}`,
+          bare: Number(number),
+        });
+      }
+      continue;
+    }
+    const alias = groups.alias;
+    const repo = alias ? names?.get(alias.toLowerCase()) : (groups.repository ?? repository);
     if (!repo) continue;
-    const number = match.groups?.qualifiedNumber ?? match.groups?.aliasNumber ?? match.groups?.bareNumber;
+    const number = groups.qualifiedNumber ?? groups.aliasNumber ?? groups.bareNumber;
     if (!number) continue;
     out.push({
-      start: match.index!,
-      end: match.index! + match[0].length,
+      start,
+      end,
       text: match[0],
       href: `https://github.com/${repo}/${kind}/${number.slice(1)}`,
-      ...(match.groups?.bareNumber ? { bare: Number(number.slice(1)) } : {}),
+      ...(groups.bareNumber ? { bare: Number(number.slice(1)) } : {}),
     });
   }
   return out;
@@ -243,7 +288,7 @@ export function mentionedRepository(text: string): string | undefined {
   let repository: string | undefined;
   for (const ref of githubReferences(prose)) {
     at = ref.start;
-    repository = ref.text.slice(0, ref.text.indexOf("#"));
+    repository = ref.text.slice(0, ref.text.indexOf("#")).trim();
   }
   for (const match of prose.matchAll(GITHUB_URL)) {
     if (match.index! < at || NOT_OWNERS.has(match[1]!.split("/")[0]!.toLowerCase())) continue;

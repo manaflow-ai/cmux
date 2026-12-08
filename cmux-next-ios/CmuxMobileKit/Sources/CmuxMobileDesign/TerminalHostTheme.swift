@@ -25,11 +25,6 @@ public struct CmuxMobileTerminalTheme: Equatable, Sendable {
     /// `#rrggbb` of the background and foreground lines.
     public let background: String
     public let foreground: String
-    /// The family the Mac's terminals draw in (`look.terminal_font.family`): drawn only when the
-    /// phone has it (``installedFontFamily``), else Ghostty's stock face.
-    public var fontFamily: String?
-    /// Their size in points (`look.terminal_font.size`); nil keeps Settings > Terminal's size.
-    public var fontSize: Double?
 
     /// The theme of `lines`, keeping only well-formed theme lines; nil without a background and a
     /// foreground color.
@@ -51,39 +46,21 @@ public struct CmuxMobileTerminalTheme: Equatable, Sendable {
     public init?(appearance: CmuxMobileMacAppearance) {
         if let lines = appearance.terminal, let theme = Self(lines: lines) {
             self = theme
-        } else {
-            let theme = appearance.theme
-            var lines = ["background = \(theme.background)", "foreground = \(theme.foreground)"]
-            lines += theme.palette.enumerated().map { "palette = \($0.offset)=\($0.element)" }
-            if let cursor = theme.cursor { lines.append("cursor-color = \(cursor)") }
-            if let selection = theme.selectionBackground { lines.append("selection-background = \(selection)") }
-            if let selection = theme.selectionForeground { lines.append("selection-foreground = \(selection)") }
-            guard let derived = Self(lines: lines) else { return nil }
-            self = derived
+            return
         }
-        fontFamily = appearance.look?.terminalFont?.family
-        fontSize = appearance.look?.terminalFont?.size
+        let theme = appearance.theme
+        var lines = ["background = \(theme.background)", "foreground = \(theme.foreground)"]
+        lines += theme.palette.enumerated().map { "palette = \($0.offset)=\($0.element)" }
+        if let cursor = theme.cursor { lines.append("cursor-color = \(cursor)") }
+        if let selection = theme.selectionBackground { lines.append("selection-background = \(selection)") }
+        if let selection = theme.selectionForeground { lines.append("selection-foreground = \(selection)") }
+        self.init(lines: lines)
     }
 
     /// The Ghostty config text that gives a terminal this theme: every theme key (and `theme`, so
     /// no theme file of the phone's loads) reset to Ghostty's default, then the Mac's lines.
-    public var configText: String { configText(seeThrough: false) }
-
-    /// ``configText``, and with `seeThrough` (the page under the terminal shows its Mac's wallpaper,
-    /// ``CmuxMobileMacTheme/wallpaper``) a transparent default background: the cells' own colors
-    /// stay, and the picture under the theme's tint shows behind the rest, as on the Mac, where the
-    /// window paints the picture and its tint and the surfaces draw at `background-opacity = 0`
-    /// (`GhosttyRuntimeSurfacePolicy`).
-    public func configText(seeThrough: Bool) -> String {
-        let ground = seeThrough ? ["background-opacity = 0"] : []
-        return (["theme ="] + Self.keys.map { "\($0) =" } + lines + ground).joined(separator: "\n") + "\n"
-    }
-
-    /// ``configText(seeThrough:)`` with the terminals' face: `font-family` reset (no face of the
-    /// phone's config stays), then `fontFamily` when given. hostd drops a family with a `"`.
-    public func configText(seeThrough: Bool, fontFamily: String?) -> String {
-        let font = ["font-family ="] + (fontFamily.map { ["font-family = \"\($0)\""] } ?? [])
-        return configText(seeThrough: seeThrough) + font.joined(separator: "\n") + "\n"
+    public var configText: String {
+        (["theme ="] + Self.keys.map { "\($0) =" } + lines).joined(separator: "\n") + "\n"
     }
 
     /// Whether the background is dark (relative luminance below one half).
@@ -134,16 +111,6 @@ extension CmuxMobileTerminalTheme {
     static func color(_ hex: String) -> UIColor {
         let rgb = rgb(hex) ?? (0, 0, 0)
         return UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
-    }
-
-    /// ``fontFamily`` when the phone can draw it; nil (Ghostty's stock face) otherwise.
-    public var installedFontFamily: String? {
-        guard let fontFamily, Self.isInstalled(fontFamily) else { return nil }
-        return fontFamily
-    }
-
-    public static func isInstalled(_ family: String) -> Bool {
-        UIFont.familyNames.contains(family) || UIFont(name: family, size: 12) != nil
     }
 }
 

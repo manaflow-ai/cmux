@@ -333,6 +333,7 @@ public final class PaletteController {
             parent.addChildWindow(panel, ordered: .above)
         }
         // Without the keys while the app is inactive (ActiveAppKeyPanel).
+        if panel.alphaValue < 1 { panel.alphaValue = 1 }
         panel.makeKeyAndOrderFront(nil)
         contentView?.focusField()
         contentView?.animateIn()
@@ -524,16 +525,14 @@ public final class PaletteController {
         if moved != panel.frame { panel.setFrame(moved, display: true) }
     }
 
-    /// Top-centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, at about a
-    /// sixth of its height, clamped to the visible screen.
+    /// Centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, the card's top where
+    /// Yab's field puts it (``PaletteLayout/cardTop(in:card:)``), clamped to the visible screen.
     private func frame(for parent: NSWindow?, size: CGSize) -> NSRect {
         let screen = parent?.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
         let anchor = anchorRect(in: parent) ?? parent?.frame ?? visible
-        var origin = NSPoint(
-            x: anchor.midX - size.width / 2,
-            y: anchor.maxY - anchor.height / 6 - size.height + PaletteLayout.shadowMargin
-        )
+        let top = PaletteLayout.cardTop(in: anchor.height, card: size.height - 2 * PaletteLayout.shadowMargin)
+        var origin = NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY - top - size.height + PaletteLayout.shadowMargin)
         origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
         origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
         return NSRect(origin: origin, size: size)

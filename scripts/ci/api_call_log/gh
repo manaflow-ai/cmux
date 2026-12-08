@@ -58,7 +58,7 @@ export API_CALL_LOG_GH_SEEN="$real" API_CALL_LOG_GH_PID="$$"
 word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 
 {
-  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" repo="" other="" rawep=""
+  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" repo="" other="" rawep="" bundle=""
   for a in "$@"; do
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
@@ -76,7 +76,10 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
     case $a in
       -f | -F | --field | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
+      -b | --bundle) skip=1 bundle=1; continue ;;
+      --bundle=*) bundle=1; continue ;;
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview) skip=1; continue ;;
+      -[!-]?*) other=1; continue ;;
       -*) continue ;;
     esac
     n=$((n + 1))
@@ -122,18 +125,10 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
   }
   tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
   fp=$(fingerprint "$tok")
-  # The read spill (Leo, 2026-12-01: "we litearlly have 20 fuckign quota goblis. how are our calls not getting
-  # shimed"). Every job's GITHUB_TOKEN draws on one 5,000-an-hour pool for the whole repository, and it ran dry
-  # 26.7 minutes into the 2026-12-01 00:56Z hour (ci-token-budget-sampler.yml: used 5000, 27.4 minutes at zero,
-  # about 11,000 asked) while each quota-goblin App had most of its own 12,500 left. A workflow that sets
-  # CI_READ_POOL_TOKENS (space-separated: secrets CI_POOL_TOKEN_3..5, one-hour read-only tokens for this
-  # repository alone, each its own App's hour; leo-workspace machines/gh-app-roles.json push.actions_secrets) sends
-  # a read here to the one with the most core left instead, when the call's own token is on a 5,000 hour. A read
-  # is `gh api` GET of /repos/$GITHUB_REPOSITORY/... (no --input, no --hostname), or `gh pr|issue|run|release|label
-  # |workflow` view/list/diff/checks with --repo (or GH_REPO) naming $GITHUB_REPOSITORY. Writes, other
-  # repositories and downloads stay on the call's own token. The read's stdout and stderr wait in a file; when it
-  # fails on the pool token it runs again on the call's own token, so the step sees the answer it always got.
-  # API_CALL_LOG_READ_POOL=off skips it.
+  # Route same-repository reads from the per-job token to a configured read-only pool.
+  # The original token still handles writes, other repositories, downloads, and failed pool reads.
+  # API_CALL_LOG_READ_POOL=off disables the pool.
+  case "${GH_HOST:-github.com}" in github.com) ;; *) other=1 ;; esac
   spill=""
   if [ -n "${CI_READ_POOL_TOKENS:-}" ] && [ "${API_CALL_LOG_READ_POOL:-}" != off ] && [ -n "$tok" ] &&
     [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -d "$API_CALL_LOG_DIR" ] &&
@@ -245,26 +240,43 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
 # then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
 # or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# Only a bulk caller is paced: a job's first API_CALL_LOG_PACE_FROM (40) core calls never read or sleep. A sleep
+# bills the runner for every second of it and only moves a few calls later in the same hour, so it buys nothing for
+# a job that makes a handful; a loop of hundreds is what drains the hour, and it is still paced from its 41st call.
+# Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814, #70872; cmuxterm-hq
+# docs/handbook/billed-runner-sleeps-for-pace.md).
+# A wait that cannot reach the line or the reset inside that bound is not taken: it only holds the runner and the call
+# spends the same quota 2 minutes later (12-01 09-12Z, after #71020: resolve, post and path-route jobs slept 120 s
+# 1,015-1,856 calls ahead, 13-23 minutes off the line, and the call still met "rate limit exceeded").
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
+# A call that spends no core quota is never paced: `gh attestation verify --bundle FILE` checks a local Sigstore
+# bundle against the Sigstore trust root and asks the GitHub API nothing, yet NIGHTLY 47225896809 (2026-12-03)
+# slept 120 s before one in "Bundle the cmux-tui client" (that step's p95 over the last 10 runs: 139 s; p50 17 s).
+offline=""
+[ "${cmd:-}" = attestation ] && [ "${sub:-}" = verify ] && [ -n "${bundle:-}" ] && offline=1
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
-  [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
+  [ "${ep:-}" != /rate_limit ] && [ -z "$offline" ] && [ -d "$API_CALL_LOG_DIR" ]; then
   {
     st="$API_CALL_LOG_DIR/pace-$fp"
     now=$(date +%s)
-    last=0 calls=0 spent=0
-    [ -f "$st" ] && read -r last calls spent <"$st"
+    last=0 calls=0 spent=0 total=0
+    [ -f "$st" ] && read -r last calls spent total <"$st"
     case "$last$calls$spent" in *[!0-9]* | "") last=0 calls=0 spent=0 ;; esac
-    calls=$((calls + 1))
-    if [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
-      printf '%s %s %s\n' "$last" "$calls" "$spent" >"$st"
+    case $total in "" | *[!0-9]*) total=0 ;; esac
+    calls=$((calls + 1)) total=$((total + 1))
+    from=${API_CALL_LOG_PACE_FROM:-40}
+    case $from in "" | *[!0-9]*) from=40 ;; esac
+    if [ "$total" -le "$from" ]; then
+      # Not a bulk caller yet: no read, no sleep (see the note above).
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    elif [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
     else
       left=$((600 - spent))
       [ "$left" -gt 120 ] && left=120
       waited=0 used="" limit="" reset=""
       if [ "$left" -gt 0 ]; then
-        if command -v timeout >/dev/null 2>&1; then lim="timeout 15"; else lim=""; fi
-        b=$(API_CALL_LOG_GH_PROBE=1 GH_PROMPT_DISABLED=1 $lim "$real" api rate_limit \
-          --jq '.resources.core | "\(.used)\t\(.remaining)\t\(.reset)"' 2>/dev/null | head -n 1)
+        b=$(hour "${spill:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}")
         case $b in
           [0-9]*"$(printf '\t')"[0-9]*"$(printf '\t')"[0-9]*)
             used=$(printf '%s' "$b" | cut -f1)
@@ -275,6 +287,7 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
               allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
               if (a <= 0 || l <= 0) { print 0; exit }
               s = a / (l * 0.96 / 60) * 60; if (s > r - n) s = r - n; if (s <= 0) { print 0; exit }
+              if (s > left) { print 0; exit }
               s += rand() * 30; if (s > left) s = left; print int(s + 0.999) }')
             case $due in *[!0-9]* | "") due=0 ;; esac
             if [ "$due" -gt 0 ]; then
@@ -290,7 +303,7 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
             ;;
         esac
       fi
-      printf '%s 0 %s\n' "$(date +%s)" "$((spent + waited))" >"$st"
+      printf '%s 0 %s %s\n' "$(date +%s)" "$((spent + waited))" "$total" >"$st"
     fi
   } >/dev/null 2>&1 </dev/null
 fi

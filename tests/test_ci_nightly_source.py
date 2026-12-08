@@ -17,13 +17,22 @@ when that failed. This test holds
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
@@ -97,6 +106,53 @@ class PackUnpack(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(out.exists() and "ok=true" in out.read_text())
         self.assertEqual(subprocess.run(["git", "config", "core.sparseCheckout"], cwd=ws).returncode, 1)
+        self.assertFalse((ws / ".git").exists(), "the .git the failed unpack made is removed")
+
+    def test_a_bad_pack_in_a_reused_workspace_leaves_no_partial_clone_setting(self) -> None:
+        pack, ws = self.pack("p4"), self.tmp / "ws4"
+        subprocess.run(["git", "clone", "-q", str(self.src), str(ws)], check=True)
+        (pack / "source.pack").write_bytes(b"not a pack")
+        done = self.run_script(str(pack / "unpack.sh"), "unpack", self.sha, str(pack), workspace=ws)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue((ws / ".git").is_dir(), "a reused workspace keeps its history")
+        for key in ("core.sparseCheckout", "extensions.partialClone", "remote.origin.promisor",
+                    "remote.origin.partialclonefilter"):
+            self.assertEqual(subprocess.run(["git", "config", key], cwd=ws).returncode, 1, key)
+
+    def test_an_unpack_stopped_by_its_timeout_undoes_itself(self) -> None:
+        # The runner stops a step past timeout-minutes with SIGINT then SIGTERM to its process group;
+        # nightly 47451759537's unpack was stopped in index-pack and left a partial clone behind.
+        pack, ws = self.pack("p5"), self.tmp / "ws5"
+        shim, started = self.tmp / "bin", self.tmp / "index-pack-started"
+        shim.mkdir()
+        real = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+        (shim / "git").write_text(f'''#!/usr/bin/env bash
+if [[ "${{1:-}}" == index-pack ]]; then touch "{started}"; exec sleep 60; fi
+exec "{real}" "$@"
+''')
+        (shim / "git").chmod(0o755)
+        env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "GIT_NO_LAZY_FETCH": "1",
+               "GITHUB_SERVER_URL": "https://example.invalid", "GITHUB_REPOSITORY": "o/r",
+               "PATH": f"{shim}:{os.environ['PATH']}"}
+        env.pop("GITHUB_OUTPUT", None)
+        proc = subprocess.Popen(["bash", str(pack / "unpack.sh"), "unpack", self.sha, str(pack)], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            for _ in range(200):
+                if started.exists():
+                    break
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(started.exists(), "the unpack reached index-pack")
+            os.killpg(proc.pid, signal.SIGTERM)
+            out, _ = proc.communicate(timeout=20)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("undoing the unpack", out)
+        self.assertFalse((ws / ".git").exists(), "the stopped unpack removes the .git it made")
 
 
 class Wiring(unittest.TestCase):
@@ -150,7 +206,8 @@ class Wiring(unittest.TestCase):
 
     def test_chief_key_fetches_only_a_missing_commit(self) -> None:
         text = (ROOT / "scripts/ci/nightly-steps/chief-input-key.sh").read_text()
-        self.assertIn('git cat-file -e "$BUILD_SHA^{commit}" 2>/dev/null || git fetch', text)
+        # The fetch goes through net-retry.sh since #46050; it still runs only when the commit is missing.
+        self.assertRegex(text, r'git cat-file -e "\$BUILD_SHA\^\{commit\}" 2>/dev/null \|\| [^\n]*\bnet-retry\.sh" -- git fetch ')
 
 
 if __name__ == "__main__":

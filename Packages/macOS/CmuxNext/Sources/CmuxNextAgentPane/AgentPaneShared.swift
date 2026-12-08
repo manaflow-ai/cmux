@@ -34,6 +34,9 @@ public struct AgentPaneShared {
     public let computerUse: AgentPaneComputerUse
     public let hostMarks: AgentPaneHostMarks?
     public let projectPalette: (@MainActor () -> PaletteController?)?
+    /// Takes each chat's viewer annotations after each change (`annotations.changed`) and serves the
+    /// viewers their lists (``ViewerAnnotationRelay``); nil (tests): no viewer annotations.
+    public let viewerAnnotations: ViewerAnnotationRelay?
 
     /// The defaults (tests): no open panel, a posting-process table of the pane's own, no apps, no grant, no flicker log, no focus log,
     /// a New Tab text of this value's own and no host marks.
@@ -41,8 +44,9 @@ public struct AgentPaneShared {
                 actAsMe: AgentPaneActAsMe? = nil, flickerLog: AgentPageFlickerLog? = nil, focusLoss: AgentPaneView.PageFocusLoss? = nil,
                 newTabText: AgentPaneNewTabText = AgentPaneNewTabText(), hostMarks: AgentPaneHostMarks? = nil,
                 computerUseState: (@MainActor () -> AgentPaneComputerUseState?)? = nil,
-                projectPalette: (@MainActor () -> PaletteController?)? = nil) {
+                projectPalette: (@MainActor () -> PaletteController?)? = nil, viewerAnnotations: ViewerAnnotationRelay? = nil) {
         self.hostMarks = hostMarks
+        self.viewerAnnotations = viewerAnnotations
         self.projectPalette = projectPalette
         self.openPanel = openPanel
         self.eventSources = eventSources
@@ -54,6 +58,21 @@ public struct AgentPaneShared {
         self.computerUseState = computerUseState
         computerUse = AgentPaneComputerUse(read: computerUseState, sources: eventSources)
     }
+
+    /// Hooks `view` to the shared objects that answer its page: the command palette and the viewer annotations.
+    @MainActor func wire(_ view: AgentPaneView) {
+        if let projectPalette {
+            // The pane's own closures hold the bridge; it holds the pane weakly.
+            let bridge = ProjectPaletteBridge(view: view, controller: projectPalette)
+            view.onProjectPaletteRequest = bridge.respond
+            view.onProjectPaletteLayout = { [weak bridge] in bridge?.paneMoved() }
+        }
+        if let relay = viewerAnnotations {
+            view.pageEvents?.onViewerAnnotationsChanged = { [weak relay, weak view] value in
+                if let view { relay?.chatReported(view: view, value: value) }
+            }
+        }
+    }
 }
 
 extension AgentPaneView {
@@ -64,12 +83,7 @@ extension AgentPaneView {
                   openPanel: shared.openPanel, eventSources: shared.eventSources, flickerLog: shared.flickerLog)
         model.transport.gestures.actAsMe = shared.actAsMe
         model.hostTouch.marks = shared.hostMarks
-        if let projectPalette = shared.projectPalette {
-            // The pane's own closures hold the bridge; it holds the pane weakly.
-            let bridge = ProjectPaletteBridge(view: self, controller: projectPalette)
-            onProjectPaletteRequest = bridge.respond
-            onProjectPaletteLayout = { [weak bridge] in bridge?.paneMoved() }
-        }
+        shared.wire(self)
         model.newTabText = shared.newTabText // before the page's first request: a new view's document has no shared text
         onPageFocusLost = shared.focusLoss
         model.computerUse = shared.computerUse

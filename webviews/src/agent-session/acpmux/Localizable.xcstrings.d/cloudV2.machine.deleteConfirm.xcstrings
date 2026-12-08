@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudV2.machine.deleteConfirm" : {
+      "comment" : "Chat menu, Delete Machine… on a Cloud v2 machine: the question asked before it is deleted; {name} is the machine's name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Delete the Cloud machine {name}? Its files and chats on it are deleted. This cannot be undone."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

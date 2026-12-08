@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct HomeEnsureStateTests {
     private func notEnsuredYet(_ state: HomeEnsureState, canEnsure: Bool = true) -> Bool {
-        state.freshFacts(emptyTree: true, classicHome: false, homeEnsured: false, canEnsure: canEnsure).0.homeNotEnsuredYet
+        state.freshFacts(emptyTree: true, classicHome: false, homeEnsured: false, homeListed: false, canEnsure: canEnsure).0.homeNotEnsuredYet
     }
 
     /// Home starts after the first frame: no `ensure_home` is in flight yet, and the launch still waits.
@@ -14,7 +14,7 @@ struct HomeEnsureStateTests {
         let state = HomeEnsureState()
         state.ensuresAtLaunch = true
         #expect(notEnsuredYet(state))
-        #expect(state.freshFacts(emptyTree: true, classicHome: false, homeEnsured: false, canEnsure: true).ensureInFlight == false)
+        #expect(state.freshFacts(emptyTree: true, classicHome: false, homeEnsured: false, homeListed: false, canEnsure: true).ensureInFlight == false)
         let generation = state.begin()
         #expect(notEnsuredYet(state))
         state.settle(generation)

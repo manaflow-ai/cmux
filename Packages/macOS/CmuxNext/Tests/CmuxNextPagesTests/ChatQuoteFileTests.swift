@@ -13,6 +13,13 @@ struct ChatQuoteFileTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == quote.markdown)
     }
 
+    @Test func twoTemporaryWritersNeverShareAFolder() {
+        let one = ChatQuoteFile.temporary().folder, two = ChatQuoteFile.temporary().folder
+        #expect(one != two)
+        #expect(one.deletingLastPathComponent() == two.deletingLastPathComponent())
+        #expect(one.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+    }
+
     @Test func aWebTitleHasNoSlash() {
         #expect(ChatQuoteFile.fileStem("example.com/docs/page") == "example.com-docs-page")
         #expect(ChatQuoteFile.fileStem("  ") == "Quote")

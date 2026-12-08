@@ -101,12 +101,12 @@ env:
   POST_MERGE_EARLY_SUITES: drill,ghosttykit-release-check,swift-acpmux-protocol,tooling-tests,rust-workspaces,cmux-tui-windows-check,gallery-health,fast-tier,cmux-tui-sdks,pr-pipeline-mac,web
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  # The gh shim's read spill off the 5,000/h GITHUB_TOKEN hour (scripts/ci/api_call_log/gh). Never on pull_request_target.
+  # The gh shim can use the read-only pool for same-repository API reads.
   CI_READ_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
 
 jobs:
   plan:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
     # finds no key and the reads fall back to GITHUB_TOKEN.
@@ -374,7 +374,7 @@ jobs:
   fixit-handoff:
     needs: [plan, web]
     if: ${{ !cancelled() && (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' && inputs.mode != 'probe' && needs.web.outputs.fixit_nofix == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write
@@ -451,13 +451,15 @@ jobs:
   # they end, so a red among them starts its bisect about 65-80 min sooner: cmux#71098 found a red's range named a
   # median 7.1 h after its culprit landed (1.5 h to the batch, 2.1 h of batch, 2.6 h of bisect). The final judge
   # then leaves these suites out (--skip-suites), but only when this job succeeded; a failed or skipped judge-early
-  # (rate limit, vars.POST_MERGE_EARLY_JUDGE=0) leaves every suite to it, as before. Its name is not "judge": a run
+  # (rate limit, or off) leaves every suite to it, as before. It runs only with vars.POST_MERGE_EARLY_JUDGE=1: the
+  # bare `vars.POST_MERGE_EARLY_JUDGE != '0'` it shipped with read the unset variable as 0, so it has never run;
+  # turning it on costs up to 70 min of a cmux-linux runner per batch. Its name is not "judge": a run
   # counts as judged (post_merge_batch.py jobs_of, tick) on the final judge alone, and the tick and its defer rerun
   # stay with that one. scripts/measure/base_red_early_judge.py prices it.
   judge-early:
     needs: [plan, drill, ghosttykit-release-check, swift-acpmux-protocol, tooling-tests, rust-workspaces, cmux-tui-windows-check, gallery-health, fast-tier, cmux-tui-sdks, pr-pipeline-mac, web]
-    if: ${{ !cancelled() && inputs.mode != 'probe' && needs.plan.result == 'success' && vars.POST_MERGE_EARLY_JUDGE != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: ${{ !cancelled() && inputs.mode != 'probe' && needs.plan.result == 'success' && format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
     # finds no key and the reads fall back to GITHUB_TOKEN.
@@ -531,6 +533,20 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-actions: read
           permission-contents: read
+      # The batch tick already dispatches with this App. Probe dispatches need the same quota.
+      - &post-merge-dispatch-token
+        name: Mint the cmux-bot dispatch token
+        id: dispatch-token
+        if: ${{ github.ref_name == 'feat-cmux-next' && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
       # Each red gallery-health shard's red states (gallery-health.yml "Name the red states for a bisect probe"):
       # the batch judge sends them with the bisect's probes, which then render only those.
       - name: Download gallery-health's red states
@@ -547,6 +563,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           MODE: ${{ inputs.mode || 'batch' }}
           BRANCH: ${{ github.ref_name }}
           # 0: a stuck red whose post-merge revert is open is bisected again anyway (post_merge_batch.py revert_hold_on).
@@ -589,7 +606,7 @@ jobs:
     # A probe's judge also runs when its plan job died (a lost runner: drill-8 probe run 44980687386): it then
     # sees no verdict and dispatches the same probe again, so the bisect goes on instead of stopping.
     if: ${{ !cancelled() && (needs.plan.result == 'success' || inputs.mode == 'probe') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
     # finds no key and the reads fall back to GITHUB_TOKEN.
@@ -670,6 +687,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-actions: read
           permission-contents: read
+      - *post-merge-dispatch-token
       # Each red gallery-health shard's red states (gallery-health.yml "Name the red states for a bisect probe"):
       # the batch judge sends them with the bisect's probes, which then render only those.
       - name: Download gallery-health's red states
@@ -686,6 +704,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           MODE: ${{ inputs.mode || 'batch' }}
           BRANCH: ${{ github.ref_name }}
           # 0: a stuck red whose post-merge revert is open is bisected again anyway (post_merge_batch.py revert_hold_on).
@@ -744,6 +763,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           NEXT_POST_MERGE_WINDOW_MINUTES: ${{ vars.NEXT_POST_MERGE_WINDOW_MINUTES }}
           NEXT_POST_MERGE_EVERY_MERGES: ${{ vars.NEXT_POST_MERGE_EVERY_MERGES }}
         working-directory: ${{ runner.temp }}/judge-root
@@ -753,12 +773,12 @@ jobs:
   revert:
     needs: judge
     if: ${{ !cancelled() && needs.judge.outputs.culprit != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 25
     # The routing App's key lives in ci-routing-agent, which serves the base; a drill branch opens
     # its revert with GITHUB_TOKEN instead (that pull request starts no CI, which a drill needs not).
     environment: ${{ github.ref_name == 'feat-cmux-next' && 'ci-routing-agent' || '' }}
-    # actions: write: hot swap out dispatches its piece probes (scripts/ci/piece_swap.py) with this job's token.
+    # The job token can dispatch piece probes in a drill or when the App token is unavailable.
     permissions:
       actions: write
       contents: write
@@ -868,6 +888,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-workflows: write
+      - *post-merge-dispatch-token
       - name: Swap out the piece, or open the revert pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
@@ -879,7 +900,7 @@ jobs:
           GOOD: ${{ needs.judge.outputs.good }}
           ORIGIN: ${{ needs.judge.outputs.origin }}
           BRANCH: ${{ github.ref_name }}
-          DISPATCH_TOKEN: ${{ github.token }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           # Hot swap out first, for classes .github/piece-swap.json lists (drill, web-ui, rust-core); 0 turns it off.
           NEXT_PIECE_SWAP: ${{ vars.NEXT_PIECE_SWAP }}
           PIECES: ${{ needs.judge.outputs.pieces }}

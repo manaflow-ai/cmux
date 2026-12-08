@@ -35,21 +35,21 @@ esac
   return { bin, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-describe("second chat gets its own VM", () => {
+describe("second chat makes its own VM", () => {
   const first = { id: "vm_first", title: "cloud-chats" };
 
-  test("passes when the second chat plans a new machine and a retry keeps the first", async () => {
+  test("passes when the second chat plans a new machine and a retry keeps the first's", async () => {
     // The pinned key's retry answers its machine; any other send answers a new one.
     const cmux = fakeCmux(`key=$(echo "$req" | sed -E 's/.*"key":"([^"]+)".*/\\1/'); if grep -qx "$key" "$pins" 2>/dev/null; then echo '{"ok":true,"machine":"vm_first"}'; else echo '{"ok":true,"machine":null,"new_name":"cloud-chats-2"}'; fi`);
     try {
-      expect(await secondChatPlan(cmux.bin, "user_1/", first)).toContain("a new machine (cloud-chats-2), not vm_first");
+      expect(await secondChatPlan(cmux.bin, "user_1/", first)).toContain("a new machine (cloud-chats-2), never vm_first");
     } finally { cmux.done(); }
   });
 
-  test("fails when the second chat lands on the first chat's machine", async () => {
-    const cmux = fakeCmux(`if [ -s "$pins" ]; then echo '{"ok":true,"machine":"vm_first"}'; else echo '{"ok":true,"machine":null}'; fi`);
+  test("fails when the second chat reuses the first machine", async () => {
+    const cmux = fakeCmux(`if echo "$req" | grep -q '"created_by":"user_1"'; then echo '{"ok":true,"machine":"vm_first"}'; else echo '{"ok":true,"machine":null,"new_name":"cloud-chats"}'; fi`);
     try {
-      await expect(secondChatPlan(cmux.bin, "user_1/", first)).rejects.toThrow(/shares the first chat's VM vm_first: one VM per agent is broken/);
+      await expect(secondChatPlan(cmux.bin, "user_1/", first)).rejects.toThrow(/the second chat reused vm_first/);
     } finally { cmux.done(); }
   });
 });

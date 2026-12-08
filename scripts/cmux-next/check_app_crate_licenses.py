@@ -62,7 +62,6 @@ FIRST_PARTY_GPL = {
     "cmux-cloud-config",
     "cmux-cloud-environment",
     "cmux-build-space",
-    "cmux-cloud-tasks",
     "cmux-cookie-sync",
     "cmux-daemon-conn-core",
     "cmux-daemon-launch-core",

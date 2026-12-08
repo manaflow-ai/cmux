@@ -31,6 +31,8 @@ const ACTIVITY_ROW_INTERVAL_MS: u64 = 5 * 60 * 1000;
 const ACTIVITY_NATIVE_EVENT: &str = "AgentActivityObserved";
 const CWD: &str = "/work/project";
 const SESSION: &str = "agent-activity";
+/// A list's fold budget no fold of this guard reaches: the fold ends at the journal head.
+const FOLD_TO_THE_HEAD: Duration = Duration::from_secs(10 * 60);
 
 struct Agent {
     terminal: TerminalPublicId,
@@ -96,6 +98,9 @@ fn session_in_a_turn(workspaces: usize, root: &Path, start_ms: u64) -> (Arc<Mux>
 /// The last-activity time of each agent session as `history.entries.list`
 /// answers it.
 fn listed_times(mux: &Arc<Mux>) -> BTreeMap<String, u64> {
+    // The list folds until its fold reaches the journal head: the guard counts rows, and the
+    // daemon's 2 s list budget is a wall time a loaded test run went past (pending_kinds).
+    crate::history_ops::set_list_fold_budget_for_test(mux, Some(FOLD_TO_THE_HEAD));
     let mut fields = Map::new();
     fields.insert("kinds".into(), json!(["agent"]));
     fields.insert("limit".into(), json!(crate::history_ops::MAX_LIST));
@@ -241,8 +246,7 @@ fn a_long_turn_stays_current_in_history(workspaces: usize) {
 
     // (iii) A clean stop writes the last times: after a restart both readers
     // have them.
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let reopened = open_persistent_test_mux(SESSION, &root);
     reopened.stop_journal_maintenance();
     let journal = read_journal(&reopened, before);
@@ -266,8 +270,7 @@ fn a_long_turn_stays_current_in_history(workspaces: usize) {
         "{arm}: {} activity rows with the one of the stop",
         journal.activity_rows,
     );
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -297,12 +300,10 @@ fn agent_activity_no_report_writes_no_row() {
     let before = mux.session_journal_head().unwrap();
     mux.set_agent_activity_clock_for_test(end_ms);
     assert_eq!(read_journal(&mux, before).activity_rows, 0);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let reopened = open_persistent_test_mux(SESSION, &root);
     reopened.stop_journal_maintenance();
     assert_eq!(read_journal(&reopened, before).activity_rows, 0, "the stop wrote no row");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }

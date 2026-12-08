@@ -3,7 +3,7 @@
 
 interim-coord, 2026-11-21 21:34Z: "have the musl builds path-filtered on PRs and main, and run the full
 set only on merge queue or nightly." Leo, 2026-11-21 11:10Z: "we are NOT in a position to be letting
-inefficiencies pile up and procrastinating... even 300 vms every fucking hour is a huge fucking luxury"
+inefficiencies pile up and procrastinating... even 300 vms every hour is a huge luxury"
 
 A non-trunk branch push (a pull request head; lane/* never triggers the workflow) builds its own tree
 whenever its tree key is unpublished. Since feat-cmux-next builds one tree per coalesce window, most
@@ -19,7 +19,7 @@ the tree of the base. A head that carries the trailer Cmux-Daemon-Tests: run is 
 Every failure answers "changed": the run builds as before. Undo: vars.CMUX_TUI_BRANCH_INPUT_GATE = '0'.
 
 BASE-MOVED: a head that does change a tree-key input still builds nothing when feat-cmux-next has moved its
-own tree key since the merge base. Leo, 2026-11-21: "even 300 vms every fucking hour is a huge fucking
+own tree key since the merge base. Leo, 2026-11-21: "even 300 vms every hour is a huge
 luxury". The pull request's route reads the tree of its merge with feat-cmux-next, and reads the head's
 tree only when that merge keeps the head's key (pin-cmux-tui.sh probe_checkout_tree); once the base moved
 a tree-key input, the merge's key is neither the head's nor the base's, so path routing reports "own merge

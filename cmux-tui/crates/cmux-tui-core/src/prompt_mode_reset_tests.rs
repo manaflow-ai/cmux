@@ -122,7 +122,7 @@ fn a_prompt_mark_reset_is_forwarded_as_its_own_run_between_the_mark_and_what_pre
     let stream: &[u8] = b"\x1b[?1000hkilled\r\n\x1b]133;A\x07$ ";
     let parsed =
         write_rewritten_output_forwarding(&mut term, Cow::Borrowed(stream), &mut marks, |run| {
-            runs.push(run.to_vec())
+            runs.push(run.to_vec());
         })
         .into_owned();
     assert_eq!(

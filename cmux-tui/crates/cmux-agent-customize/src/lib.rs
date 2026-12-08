@@ -3,7 +3,7 @@
 //! "Claude Code & Codex", behind Labs `labs.agentCustomization`; `cmux agent-config`).
 //!
 //! Leo, 2026-11-19: "when I say Claude Code, when I say Codex [...] I need you guys to be, like,
-//! doing the thing. Like, actually looking at the fucking functionality".
+//! doing the thing. Like, actually looking at the functionality".
 //!
 //! One module per part of an agent's setup ([`mcp`] first, then [`hooks`]: every hook in Claude
 //! Code's settings files and Codex's hooks.json, by event, turned off and on, and [`skills`] for

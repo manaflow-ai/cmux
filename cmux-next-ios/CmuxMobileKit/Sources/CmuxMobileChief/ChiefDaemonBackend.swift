@@ -15,13 +15,20 @@ import Foundation
 /// events into store events. A `rev` gap means events were missed: the store
 /// is told to refetch. The phone never creates Chief: the Mac does, with its
 /// own idempotent request, when Home opens.
-public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Sendable {
+public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVideoBackend, @unchecked Sendable {
     let core: Core
 
+    /// `movies`: reads the Mac's recordings a message names on lines of their own (``ChiefLocalVideo``); nil: they stay links.
     public init(client: DaemonClient, identity: ChiefIdentity = .standard, conversationID: String? = nil,
-                preferences: ChiefPreferences = ChiefPreferences()) {
-        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences)
+                preferences: ChiefPreferences = ChiefPreferences(), movies: ChiefMacMovies? = nil) {
+        core = Core(client: client, identity: identity, conversationID: conversationID, preferences: preferences, movies: movies)
         control = ChiefControl(client: client)
+    }
+
+    /// Reads the Mac's recordings a message names on lines of their own over `movies` from now on
+    /// (``ChiefSession`` passes its Mac file reader); nil: they stay links.
+    public func useMovies(_ movies: ChiefMacMovies?) {
+        core.movieSource.set(movies)
     }
 
     /// The brain's engine controls (model, harness, effort, stop) on the same channel.
@@ -120,6 +127,22 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         try await core.upload(data, mimeType: info.mimeType, name: info.name, width: nil, height: nil, file: info)
     }
 
+    /// A video goes as the Mac's Home sends one: its bytes, its length and display size, and its
+    /// poster as the owner's derived image (the begin declares it, `needs` asks for its piece).
+    public func uploadVideoAttachment(_ data: Data, info: ConversationFileInfo, video: ConversationVideoInfo) async throws -> ConversationAttachment {
+        try await core.upload(data, mimeType: info.mimeType, name: info.name, width: video.width, height: video.height,
+                              file: info, video: video)
+    }
+
+    /// A video's bytes, read from the owner when it is played: a message carries its poster only.
+    public func videoData(for attachment: ConversationAttachment) async throws -> Data {
+        guard attachment.id.hasPrefix("att:") else { throw ConversationVideoUnavailable() }
+        guard let data = await core.read(hash: String(attachment.id.dropFirst(4)), variant: "original") else {
+            throw ConversationBackendError(code: -4, message: "the video could not be read")
+        }
+        return data
+    }
+
     public func close() {
         Task { await core.close() }
     }
@@ -154,11 +177,13 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
 
-        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences) {
+        init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
+             movies: ChiefMacMovies? = nil) {
             self.client = client
             self.identity = identity
             self.conversationID = conversationID
             self.preferences = preferences
+            movieSource.set(movies)
             wire = ChiefWire(identity: identity)
         }
 
@@ -216,60 +241,61 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             return try await self.op(op, idempotencyKey: draft.clientMessageID)
         }
 
-        /// One chunk, tried up to ``ChiefUpload/attempts`` times while the Mac's reply times out
-        /// (each try is bounded by the link's own deadline). The last timeout names the chunk.
-        func chunkRetrying(index: Int, of count: Int, _ send: () async throws -> Void) async throws {
-            var attempt = 1
-            while true {
-                do {
-                    return try await send()
-                } catch let error as LinkError where error.isTimeout {
-                    guard attempt < ChiefUpload.attempts else {
-                        let hop = String(format: String(localized: "chunk %1$d of %2$d to the Mac"), index, count)
-                        throw ConversationBackendError(code: -32000, message: ChiefUpload.Failure.timedOut(
-                            hop: hop, seconds: Int(DaemonClient.defaultDeadline.components.seconds)).message)
-                    }
-                    attempt += 1
-                }
-            }
-        }
-
-        func upload(_ data: Data, mimeType: String, name: String, width: Int?, height: Int?, file: ConversationFileInfo?) async throws -> ConversationAttachment {
+        func upload(_ data: Data, mimeType: String, name: String, width: Int?, height: Int?, file: ConversationFileInfo?,
+                    video: ConversationVideoInfo? = nil) async throws -> ConversationAttachment {
             let id = try await resolve()
-            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let hash = Self.sha256(data)
             var begin: [String: Any] = [
                 "op": "begin", "conversation": id, "sha256": hash, "byte_count": data.count,
                 "mime_type": mimeType, "name": name,
             ]
             if let width, width > 0 { begin["width"] = width }
             if let height, height > 0 { begin["height"] = height }
+            // A video's length and poster (spec/commands.md: `duration_ms`, `poster {sha256, byte_count, mime_type}`).
+            let poster = video?.poster.map { (data: $0, hash: Self.sha256($0)) }
+            if let durationMs = video?.durationMs, durationMs > 0 { begin["duration_ms"] = durationMs }
+            if let poster {
+                begin["poster"] = ["sha256": poster.hash, "byte_count": poster.data.count, "mime_type": "image/jpeg"]
+            }
             let started = try await call("conversation-attachment-upload", begin)
             if let upload = started["upload"] as? String {
-                var offset = 0
-                let chunks = (data.count + Self.chunkBytes - 1) / Self.chunkBytes
-                repeat {
-                    try Task.checkCancellation()
-                    let piece = data.subdata(in: offset..<min(data.count, offset + Self.chunkBytes))
-                    let encoded = piece.base64EncodedString()
-                    let at = offset
-                    // A chunk names its offset, so sending it again is safe: a reply lost to the
-                    // link's deadline is tried again instead of failing the whole video.
-                    try await chunkRetrying(index: offset / Self.chunkBytes + 1, of: chunks) {
-                        _ = try await self.call("conversation-attachment-upload", [
-                            "op": "chunk", "upload": upload, "piece": "original", "offset": at, "data": encoded,
+                // The pieces the owner still needs: the original, and a declared poster.
+                let needs = started["needs"] as? [String] ?? ["original"]
+                for piece in needs {
+                    guard let bytes = piece == "original" ? data : piece == "poster" ? poster?.data : nil else { continue }
+                    var offset = 0
+                    repeat {
+                        let chunk = bytes.subdata(in: offset..<min(bytes.count, offset + Self.chunkBytes))
+                        _ = try await call("conversation-attachment-upload", [
+                            "op": "chunk", "upload": upload, "piece": piece, "offset": offset,
+                            "data": chunk.base64EncodedString(),
                         ])
-                    }
-                    offset += piece.count
-                } while offset < data.count
+                        offset += chunk.count
+                    } while offset < bytes.count
+                }
                 _ = try await call("conversation-attachment-upload", ["op": "commit", "upload": upload])
             }
-            attachmentBytes[hash] = data
+            // A video's bytes (up to 100 MB) are not kept here: the sent row keeps its own copy, and
+            // a video is read again when it is played. Its poster stays, to draw the bubble.
+            if video == nil { attachmentBytes[hash] = data }
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,
             ]
             if let width, width > 0 { part["width"] = width }
             if let height, height > 0 { part["height"] = height }
-            let attachment = wire.attachment(part, bytes: data) ?? ConversationAttachment(
+            if let durationMs = video?.durationMs, durationMs > 0 { part["duration_ms"] = durationMs }
+            // The poster the owner keeps: the first record of a hash wins, so a video it already
+            // held names that record's poster (or none), never one it did not store.
+            let stored = started["stored"] as? [String: Any]
+            if let stored {
+                if let kept = stored["poster"] as? [String: Any] { part["poster"] = kept }
+            } else if let poster {
+                part["poster"] = ["hash": poster.hash, "mime_type": "image/jpeg", "byte_count": poster.data.count]
+            }
+            if let posterHash = ChiefWire.posterHash(part), let poster, posterHash == poster.hash {
+                attachmentBytes[posterHash] = poster.data
+            }
+            let attachment = wire.attachment(part, bytes: data, poster: ChiefWire.posterHash(part).flatMap { attachmentBytes[$0] }) ?? ConversationAttachment(
                 id: "att:\(hash)", kind: .file, width: 0, height: 0, url: nil, localData: data, file: file
             )
             uploadedParts[attachment.id] = part
@@ -277,37 +303,129 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         }
 
         /// Reads the bytes of every attachment part not seen yet, so the
-        /// message renders from them (the owner serves no URL).
+        /// message renders from them (the owner serves no URL). A video reads
+        /// its poster only (its bytes when it is played, ``read(hash:variant:)``).
         private func hydrate(_ object: [String: Any]) async {
-            guard let id = conversationID else { return }
             for part in object["parts"] as? [[String: Any]] ?? [] where part["type"] as? String == "attachment" {
-                guard let hash = part["hash"] as? String, attachmentBytes[hash] == nil else { continue }
-                var data = Data()
-                var complete = false
-                while true {
-                    guard let chunk = try? await call("conversation-attachment-read", [
-                        "conversation": id, "hash": hash, "offset": data.count, "length": Self.chunkBytes,
-                    ]), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { break }
-                    data.append(bytes)
-                    if chunk["eof"] as? Bool ?? true || bytes.isEmpty {
-                        complete = true
-                        break
-                    }
+                guard let hash = part["hash"] as? String else { continue }
+                if (part["mime_type"] as? String ?? "").hasPrefix("video/") {
+                    guard let posterHash = ChiefWire.posterHash(part), attachmentBytes[posterHash] == nil,
+                          let poster = await read(hash: hash, variant: "poster") else { continue }
+                    attachmentBytes[posterHash] = poster
+                    continue
                 }
-                // Only a whole file is kept: a read that failed partway keeps
-                // nothing, so the next time the message decodes it reads again
-                // (a kept half would draw as a broken image for good).
-                if complete, !data.isEmpty { attachmentBytes[hash] = data }
+                guard attachmentBytes[hash] == nil, let data = await read(hash: hash, variant: "original") else { continue }
+                attachmentBytes[hash] = data
             }
         }
 
-        /// A wire message, its attachments' bytes read first.
-        private func decode(_ object: [String: Any]) async -> ConversationMessage? {
+        /// One variant of an attachment (`original` or a video's `poster`), read whole in chunks.
+        /// Only a whole file is returned: a read that failed partway gives nil, so the next time
+        /// the message decodes it reads again (a kept half would draw as a broken image for good).
+        func read(hash: String, variant: String) async -> Data? {
+            guard let id = conversationID else { return nil }
+            var data = Data()
+            while true {
+                // A fresh dictionary each call (it is sent to the link): the original is the owner's
+                // default, asked as before, so an older Mac reads it the same.
+                guard let chunk = try? await call("conversation-attachment-read", Self.readParams(
+                    conversation: id, hash: hash, offset: data.count, variant: variant
+                )), let text = chunk["data"] as? String, let bytes = Data(base64Encoded: text) else { return nil }
+                data.append(bytes)
+                if chunk["eof"] as? Bool ?? true || bytes.isEmpty { break }
+            }
+            return data.isEmpty ? nil : data
+        }
+
+        /// `conversation-attachment-read`'s parameters for one chunk; `variant` only when it is not
+        /// the original.
+        static func readParams(conversation: String, hash: String, offset: Int, variant: String) -> [String: Any] {
+            var params: [String: Any] = ["conversation": conversation, "hash": hash, "offset": offset, "length": chunkBytes]
+            if variant != "original" { params["variant"] = variant }
+            return params
+        }
+
+        static func sha256(_ data: Data) -> String {
+            SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+
+        /// A wire message, its attachments' bytes read first. Its recordings are read after it shows (a link
+        /// until then), so a large file never holds the transcript back. `fromPage`: the object came from a
+        /// history page, which may be older than an event this actor took while the page was on its way.
+        private func decode(_ object: [String: Any], fromPage: Bool = false) async -> ConversationMessage? {
             await hydrate(object)
             let asked = ChiefQuestionFeed.questions(in: object)
             questionFeed.update(asked.questions, seq: asked.seq, messageID: object["id"] as? String)
             if let id = object["id"] as? String { failureLog.record(wire.failure(object), messageID: id) }
-            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes)
+            readMovies(for: object, fromPage: fromPage)
+            let id = object["id"] as? String ?? ""
+            return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
+        }
+
+        /// Reads the Mac's recordings (``ChiefLocalVideo``), set at init or by the session
+        /// (``ChiefDaemonBackend/useMovies(_:)``); none: they stay links.
+        nonisolated let movieSource = ChiefMacMovieSource()
+        /// Recordings read, by message id, then by the Mac's path.
+        private var movies: [String: [String: ChiefMacMovie]] = [:]
+        /// "message id \n path": each message asks for each of its recordings once, read or not.
+        private var moviesAsked: Set<String> = []
+        /// The newest wire form of each message whose recordings are being read, drawn again as each is read.
+        private var waitingForMovies: [String: [String: Any]] = [:]
+        /// Reads running per message id.
+        private var movieReads: [String: Int] = [:]
+        /// The reads, cancelled when the conversation closes.
+        private var movieTasks: [Task<Void, Never>] = []
+
+        /// The most recordings one message reads on its own, and how far back in the conversation (by seq) a
+        /// message still reads them: scrolling back through old pages never starts downloads.
+        static let moviesPerMessage = 3
+        static let movieMessagesBack = 50
+
+        /// Starts reading the recordings `object` names that this message never asked for; when one is read,
+        /// the message is drawn again with its video bubble. Each message reads its own copy (a path recorded
+        /// again for a later message is read again).
+        private func readMovies(for object: [String: Any], fromPage: Bool) {
+            guard let movieSource = movieSource.current, let id = object["id"] as? String else { return }
+            let current = object["author"] as? String != identity.meID
+                && (object["retracted_at"] == nil || object["retracted_at"] is NSNull)
+            // The newest form waits for the reads (an edit or unsend replaces it); a page never replaces an
+            // event's form, which may be newer.
+            if waitingForMovies[id] != nil, !fromPage || !current { waitingForMovies[id] = current ? object : nil }
+            guard current else { return }
+            let seq = (object["seq"] as? NSNumber)?.intValue ?? 0
+            guard seq > lastSeq - Self.movieMessagesBack else { return }
+            let named = ChiefLocalVideo.paths(in: wire.text(parts: object["parts"] as? [[String: Any]] ?? []))
+                .prefix(Self.moviesPerMessage)
+            let paths = named.filter { moviesAsked.insert("\(id)\n\($0)").inserted }
+            guard !paths.isEmpty else { return }
+            if waitingForMovies[id] == nil { waitingForMovies[id] = object }
+            movieReads[id, default: 0] += 1
+            let task = Task {
+                for path in paths {
+                    guard !Task.isCancelled else { break }
+                    guard let movie = await movieSource.load(path) else { continue }
+                    await self.movieRead(movie, path: path, messageID: id)
+                }
+                await self.moviesSettled(messageID: id)
+            }
+            movieTasks.append(task)
+        }
+
+        private func movieRead(_ movie: ChiefMacMovie, path: String, messageID id: String) {
+            movies[id, default: [:]][path] = movie
+            guard let object = waitingForMovies[id],
+                  let message = wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
+            else { return }
+            yieldMessage(message)
+        }
+
+        /// A message whose reads all ended waits no more (a recording not read stays a link).
+        private func moviesSettled(messageID id: String) {
+            movieReads[id, default: 1] -= 1
+            if movieReads[id] ?? 0 <= 0 {
+                movieReads[id] = nil
+                waitingForMovies[id] = nil
+            }
         }
 
         func op(_ op: sending [String: Any], idempotencyKey: String = UUID().uuidString) async throws -> ConversationMessage {
@@ -403,7 +521,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             }
             var messages: [ConversationMessage] = []
             for object in objects {
-                if let message = await decode(object) { messages.append(message) }
+                if let message = await decode(object, fromPage: true) { messages.append(message) }
             }
             messages.forEach(remember)
             return ConversationHistoryPage(messages: messages, hasMore: (messages.first?.seq ?? 1) > 1)
@@ -569,6 +687,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// channel's close its read loop and the Mac's connection stayed up
         /// for every conversation screen Home replaced.
         func close() async {
+            movieTasks.forEach { $0.cancel() }
+            movieTasks = []
             continuation?.finish()
             continuation = nil
             await client.close()

@@ -134,7 +134,9 @@ fn request(target: &str, prompt_id: &str) -> Value {
     json!({"request": {
         "sessionId": target,
         "prompt": [{"type": "text", "text": "from a lane VM"}],
-        "_meta": {"acpmux": {"promptId": prompt_id}},
+        // One text to many far sessions is what these tests send; the script fan-out guard
+        // (`script_fanout.rs`, tested in `script_fanout_tests.rs`) would refuse the ninth.
+        "_meta": {"acpmux": {"promptId": prompt_id, "fanoutOk": true}},
     }})
 }
 

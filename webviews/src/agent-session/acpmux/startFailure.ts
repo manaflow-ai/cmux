@@ -66,7 +66,7 @@ const SERVICE_UNREACHABLE = new Set([
 /// A start that failed only because the line to acpmux was down: nothing the person can do, so the
 /// switch restarts by itself on the next connection instead of failing with "Try again" (Leo,
 /// 2026-11-12, after a reboot: "if we do the recovery needs to be a lot better and it shouldn't talk
-/// so much bullshit", and on a Try again line: "try what? no, it should just automatically do stuff").
+/// so much nonsense", and on a Try again line: "try what? no, it should just automatically do stuff").
 export function isConnectionLoss(error: unknown): boolean {
   const code = startFailureCode(error);
   return code !== undefined && SERVICE_UNREACHABLE.has(code);

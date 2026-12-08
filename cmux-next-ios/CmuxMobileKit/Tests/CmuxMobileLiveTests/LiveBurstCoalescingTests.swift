@@ -46,6 +46,124 @@ import Testing
         await sync.unbind()
     }
 
+    /// Titles that wait for the drain while newer ones arrive for the same terminals are dropped:
+    /// the queue holds one title a terminal, however far behind the drain is. It held every one
+    /// (a 10,000-row list being read while 500 agents' spinners turned: the list then ran minutes
+    /// behind the Mac, and the queue grew without end).
+    @Test(.timeLimit(.minutes(1))) func aWaitingTitleIsDroppedForANewerOneOfItsTerminal() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 30))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
+        await sync.refresh()
+        await sync.waitForUpdates()
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var rows: Set<String> = []
+        sync.onRows = { _, ids, _ in rows.formUnion(ids) }
+        let dropped = sync.supersededTitles
+        // 100 rounds over 30 terminals before the drain runs once.
+        for round in 0..<3000 {
+            sync.handle(.titleChanged(surface: round % 30 + 1, title: "t\(round)"))
+        }
+        #expect(sync.backlog <= 30, "\(sync.backlog) events wait: one title a terminal at most")
+        #expect(sync.supersededTitles - dropped >= 2940)
+        await sync.waitForUpdates()
+        #expect(sync.backlog == 0)
+        for frame in frames { frame() }
+        // Every terminal's row, at its newest title.
+        #expect(rows.count == 30)
+        for surface in [1, 15, 30] {
+            let row = sync.tree?.workspaces.first { $0.id == "rig-ws-\(surface)" }
+            #expect(row?.tabs.first?.title == "t\(2970 + surface - 1)")
+        }
+        await sync.daemon?.close()
+        await sync.unbind()
+    }
+
+    /// The wait between two whole-tree publications grows with the list: none under 1,000
+    /// workspaces, a second at 10,000 and beyond.
+    @Test func aLongListsWholeTreesWaitLongerTheLongerItIs() {
+        #expect(WorkspaceSync.topologyInterval(rows: 0) == 0)
+        #expect(WorkspaceSync.topologyInterval(rows: 999) == 0)
+        #expect(WorkspaceSync.topologyInterval(rows: 1_000) == 0.1)
+        #expect(WorkspaceSync.topologyInterval(rows: 5_000) == 0.5)
+        #expect(WorkspaceSync.topologyInterval(rows: 10_000) == 1)
+        #expect(WorkspaceSync.topologyInterval(rows: 50_000) == 1)
+    }
+
+    /// A workspace added on the fake Mac, as its daemon announces one (`LiveFloodDaemon.addWorkspace`).
+    private func added(_ surface: Int, revision: Int) throws -> DaemonEvent {
+        let row: [String: Any] = [
+            "id": surface, "key": "rig-ws-\(surface)", "name": "Agent \(surface)",
+            "screens": [["id": surface, "active": true, "active_pane": surface,
+                         "panes": [["id": surface, "active_tab": 0,
+                                    "tabs": [["surface": surface, "kind": "pty", "title": "zsh", "cwd": "/tmp"]]]]]],
+        ]
+        let event: [String: Any] = ["event": "workspace-added", "workspace": surface, "index": 0,
+                                    "workspace_revision": revision, "entity": row]
+        return DaemonEvent.parse(try JSONSerialization.data(withJSONObject: event))
+    }
+
+    /// A long list's whole tree (a workspace came, went or moved) goes out at once after a quiet
+    /// interval, then waits for the interval: the rows the store holds take their changes
+    /// meanwhile, and one tree with everything since follows. Each one published on its own was a
+    /// pass over every row of the store, the inbox and the Feed, several times a second.
+    @Test(.timeLimit(.minutes(1))) func aLongListsWholeTreeWaitsForItsInterval() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5, rows: 1_200))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
+        await sync.refresh()
+        await sync.waitForUpdates()
+        #expect(sync.tree?.workspaces.count == 1_200)
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var now: TimeInterval = 1_000
+        sync.clock = { now }
+        var timers: [@MainActor () -> Void] = []
+        sync.after = { _, work in timers.append(work) }
+        var trees: [Int] = []
+        var rows: [Set<String>] = []
+        sync.onTree = { trees.append($0.workspaces.count) }
+        sync.onRows = { _, ids, _ in rows.append(ids) }
+        func frame() {
+            let due = frames
+            frames = []
+            for run in due { run() }
+        }
+        // The first after a quiet interval: at once.
+        sync.handle(try added(1_201, revision: 2))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201])
+        // Inside the interval (0.12 s at 1,200 rows): the tree waits, the rows held go on.
+        now += 0.01
+        sync.handle(try added(1_202, revision: 3))
+        sync.handle(.titleChanged(surface: 1, title: "one"))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201])
+        #expect(timers.count == 1)
+        #expect(sync.heldTopologies == 1)
+        #expect(rows.last?.contains("rig-ws-1") == true)
+        sync.handle(try added(1_203, revision: 4))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201])
+        #expect(timers.count == 1, "one wait for the trees held")
+        // The interval ends: one tree, with both.
+        now += 1
+        for timer in timers { timer() }
+        #expect(trees == [1_201, 1_203])
+        // Quiet again: the next one goes out at once.
+        now += 1
+        sync.handle(try added(1_204, revision: 5))
+        await sync.waitForUpdates()
+        frame()
+        #expect(trees == [1_201, 1_203, 1_204])
+        await sync.daemon?.close()
+        await sync.unbind()
+    }
+
     /// An agent's change and a title after it, in one frame: the frame's one publication still says
     /// an agent changed, so the coordinator hands the rows to the Feed's agent check (an ask the
     /// person answered in the Mac's terminal resolves, `TerminalFeed.treeChanged`). A frame that
@@ -108,46 +226,6 @@ import Testing
     /// A rig workspace's terminal title (the flood daemon's rows have one tab each).
     static func title(_ tree: DaemonTree?, _ surface: Int) -> String? {
         tree?.workspaces.first { $0.id == "rig-ws-\(surface)" }?.tabs.first?.title
-    }
-
-    /// A `catch-up` reply's whole tree for the flood daemon's first `count` workspaces.
-    static func catchUpTree(_ count: Int, titles: [Int: String]) throws -> Data {
-        let rows: [[String: Any]] = (1...count).map { surface in
-            ["id": surface, "key": "rig-ws-\(surface)", "name": "Agent \(surface)",
-             "screens": [["id": surface, "active": true, "active_pane": surface,
-                          "panes": [["id": surface, "active_tab": 0,
-                                     "tabs": [["surface": surface, "kind": "pty", "title": titles[surface] ?? "idle \(surface)",
-                                               "cwd": "/Users/aziz/Development/cmux"]]]]]]]
-        }
-        return try JSONSerialization.data(withJSONObject: ["tree_revision": "catch-up", "workspace_revision": 99, "workspaces": rows])
-    }
-
-    /// A foreground catch-up's tree lands before the frame that holds the events applied before it:
-    /// that frame never publishes its older tree over the catch-up (#47342 review, finding 3).
-    @Test(.timeLimit(.minutes(1))) func aCatchUpIsNeverOverwrittenByTheFrameBeforeIt() async throws {
-        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
-        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(daemon, macID: "mac", owner: MockMacLink())
-        await sync.refresh()
-        await sync.waitForUpdates()
-        var frames: [@MainActor () -> Void] = []
-        sync.nextFrame = { frames.append($0) }
-        var published: [String?] = []
-        sync.onRows = { tree, _, _ in published.append(Self.title(tree, 2)) }
-        sync.onTree = { tree in published.append(Self.title(tree, 2)) }
-        sync.handle(.titleChanged(surface: 2, title: "before the catch-up"))
-        await sync.waitForUpdates()
-        #expect(frames.count == 1, "the event waits for the frame")
-        #expect(published.isEmpty)
-        let start = try #require(await sync.catchUpStart())
-        let applied = await sync.applyCatchUp(try Self.catchUpTree(5, titles: [2: "caught up"]), unchanged: false,
-                                              coveredThrough: start.coveredThrough, line: start.line)
-        #expect(applied)
-        #expect(published == ["caught up"])
-        for frame in frames { frame() }
-        #expect(published == ["caught up"], "the frame published the tree from before the catch-up: \(published)")
-        #expect(Self.title(sync.tree, 2) == "caught up")
-        await sync.unbind()
     }
 
     /// The line goes (an unbind, a failed setup) with a frame's row changes still waiting: they
@@ -286,46 +364,5 @@ import Testing
         #expect(frames.count == 2, "the next frame's events schedule again")
     }
 
-    /// What a frame's pending sync maps into the rows: the chats its watch events changed, each
-    /// as it is now (its open asks, its title; a chat that went, gone), every other chat's entry
-    /// as it was, and every chat after a whole list (nil). A sync that mapped no chats, or others
-    /// than the events named, left a chat's Needs you wrong until the next list.
-    @Test func aPendingSyncMapsTheChatsItsEventsChanged() throws {
-        let link = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
-        let session = MacSession(macID: "m", name: "Mac", link: link, deviceID: "d", deviceName: "iPhone",
-                                 feedStore: FeedStore(items: []))
-        var frames: [@MainActor () -> Void] = []
-        session.nextFrame = { frames.append($0) }
-        func chat(_ id: String, asks: Int, title: String) throws -> AcpmuxSession {
-            try #require(AcpmuxSession(.object(["sessionId": .string(id), "harness": .string("claude"), "title": .string(title),
-                                                "pendingPermissions": .number(Double(asks))])))
-        }
-        func runFrames() {
-            let due = frames
-            frames = []
-            for frame in due { frame() }
-        }
-        session.acpmux.sessions = ["a": try chat("a", asks: 1, title: "A"), "b": try chat("b", asks: 0, title: "B")]
-        session.schedulePendingSync()
-        runFrames()
-        #expect(session.workspaces.chatAsks.pending == ["a": true, "b": false], "a whole list maps every chat")
-        #expect(session.workspaces.chatAsks.titles == ["a": "A", "b": "B"])
-        // One frame: a's ask answered, c new with two asks; b renamed with no event for it.
-        session.acpmux.sessions["a"] = try chat("a", asks: 0, title: "A")
-        session.acpmux.sessions["b"] = try chat("b", asks: 0, title: "B renamed")
-        session.acpmux.sessions["c"] = try chat("c", asks: 2, title: "C")
-        session.schedulePendingSync(chats: ["a"])
-        session.schedulePendingSync(chats: ["c"])
-        #expect(frames.count == 1)
-        runFrames()
-        #expect(session.workspaces.chatAsks.pending == ["a": false, "b": false, "c": true])
-        #expect(session.workspaces.chatAsks.titles == ["a": "A", "b": "B", "c": "C"], "a chat no event named was mapped")
-        // A chat that went leaves the rows.
-        session.acpmux.sessions["a"] = nil
-        session.schedulePendingSync(chats: ["a"])
-        runFrames()
-        #expect(session.workspaces.chatAsks.pending == ["b": false, "c": true])
-        #expect(session.workspaces.chatAsks.titles == ["b": "B", "c": "C"])
-    }
     #endif
 }

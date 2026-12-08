@@ -8,16 +8,20 @@ Version, Policy, print preview and DevTools, plus the routed pages (History, Boo
 New Tab). For each it saves a page screenshot and a screen capture, and reads the page:
 its text through shadow roots, and on a WebUI page every loadTimeData string that is
 empty (a string the trim emptied that the page still reads shows up here).
+Print preview and DevTools open by keys to the page's child window, which exists only with in-tree pages off (on by
+default): the app launches with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py).
 
   cef-pak-render-check.py --tag T --app "<...>/cmux DEV T.app" --out DIR
 Fleet: scripts/measure/cef-pak-render.sh builds the app and runs this.
-The report is DIR/report.json; it always exits 0 once the app came up, so the
-artifact comes back; read the report and the screenshots.
+The report is DIR/report.json; it always exits 0 once the app came up with in-tree
+pages off, so the artifact comes back; read the report and the screenshots.
 """
 import argparse, hashlib, http.server, json, os, socketserver, subprocess, sys, tempfile, threading, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402
+from safe_log import safe_print  # noqa: E402  (a line before the app's end never skips it)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -203,12 +207,20 @@ def main():
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
            "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900"}
+    # Print preview and DevTools open by keys to the page's child window (key(): debug.key target page), which exists
+    # only with in-tree pages off, and they are on by default.
+    in_tree_mode.apply("off", env)
     log = open(os.path.join(OUT, f"app-{TAG}.log"), "a")
     app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
     report = {"tag": TAG, "host": os.uname().nodename, "base": BASE, "rows": []}
     try:
         if not wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 120):
-            print("the tagged app did not come up", flush=True)
+            safe_print("the tagged app did not come up", flush=True)
+            return False
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if in_tree_problem:
+            safe_print(in_tree_problem, flush=True)
+            report["error"] = in_tree_problem
             return False
         # The first workspace: a pane exists, then the surfaces stop changing.
         wait_until(lambda: any(w.get("panes") for w in (rpc("debug.surfaces") or {}).get("windows") or []),

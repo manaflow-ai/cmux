@@ -83,12 +83,18 @@ test("a wrap-up ask in Transcript view never duplicates into the composer hat", 
       },
     ],
   } as unknown as Partial<AcpmuxRow>);
-  const running = [line("p1", "user", { text: "Why is Antigravity missing?" }), line("a1", "assistant", { text: "Drift." }), wrapUp];
+  const running = [
+    line("p1", "user", { text: "Why is Antigravity missing?" }),
+    line("a1", "assistant", { text: "Drift." }),
+    wrapUp,
+  ];
   const ended = [...running, line("s1", "turnSummary", { status: "completed" })];
   for (const shaped of [turnView(running, new Set(), { working: true }), turnView(ended, new Set())]) {
     const cards = shaped.filter((row) => row.kind === NEXT_STEP);
     expect(cards.map((row) => row.nextStep?.ask.question)).toEqual([question]);
-    expect(hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: shaped, sessions: [], asks: [] })).toEqual([]);
+    expect(hatQuestions({ sessionId: "chat", nextStepOwner: "chat", rows: shaped, sessions: [], asks: [] })).toEqual(
+      [],
+    );
   }
 });
 

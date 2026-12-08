@@ -22,6 +22,8 @@ import { ArxivMark, GitHubMark, Globe } from "./icons";
 import { FileKindIcon } from "../chips/FileKindIcon";
 import { NeedsYouMark } from "../needsYou/NeedsYouMark";
 import { proseText } from "./proseText";
+import { AnnotationRef } from "../annotations/AnnotationRef";
+import { DIRECTIVE_RE } from "../annotations/annotationModel";
 import { InlineImage } from "./InlineImage";
 import type { ClaimCheck } from "../model";
 
@@ -153,7 +155,11 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
     const t = m[0];
     const inner = m[1] ? keptCode(t.slice(1, -1), opts) : "";
     const named = m[1] ? opts.started?.mentions.find((mention) => mention.text === inner) : undefined;
-    if (named) out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
+    // An annotation marker the agent put in code still reads as "Annotation N" (annotations/AnnotationRef.tsx).
+    const directive = m[1] && !opts.insideLink ? new RegExp(`^${DIRECTIVE_RE.source}$`).exec(inner) : null;
+    if (directive) out.push(<AnnotationRef key={k++} index={Number(directive[1])} id={directive[2] || undefined} />);
+    else if (named)
+      out.push(<StartedSessionChip key={k++} mention={named} text={named.text} onOpen={opts.started!.open} />);
     else if (m[1]) {
       const path = codePath(inner);
       const code = (

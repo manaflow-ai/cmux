@@ -44,14 +44,14 @@ import Testing
         return (sidebar, window)
     }
 
-    /// The rail group `id` draws, in list coordinates, and its paint: a rail line's own frame and fill, or the rail
-    /// layer inside a block. Nil when nothing visible runs along the members.
+    /// The rail group `id` draws, in list coordinates, and its paint: a rail line's own frame and fill, or a block's
+    /// rail view (`SidebarGroupLine.blockRailLine`). Nil when nothing visible runs along the members.
     static func drawnRail(_ sidebar: SidebarView, _ id: GroupID) throws -> (frame: CGRect, fill: NSColor)? {
-        let frame = try #require(sidebar.list.groupLineViews.shown[id]?.frame, "\(id) has no line view")
-        let view = try #require(GroupPaletteDefaultTests.views(GroupLineView.self, in: sidebar).first { $0.frame == frame })
+        let line = try #require(sidebar.list.groupLineViews.lines.first { $0.group == id }, "\(id) has no line view")
+        guard let frame = line.isBlock ? line.blockRailLine?.frame : line.frame else { return nil }
+        let view = try #require(GroupPaletteDefaultTests.views(GroupLineView.self, in: sidebar).first { $0.frame == frame && !$0.isBlock })
         view.updateLayer()
         view.layout()
-        // A block's rail is any visible shape layer inside the block other than the block's own fill.
         let shapes = (view.layer?.sublayers ?? []).flatMap { [$0] + ($0.sublayers ?? []) }.compactMap { $0 as? CAShapeLayer }
         for shape in shapes where shape.path != nil && !shape.isHidden && !(shape.superlayer?.isHidden ?? false) {
             guard let fill = shape.fillColor.flatMap(NSColor.init(cgColor:)), fill.alphaComponent > 0.05 else { continue }

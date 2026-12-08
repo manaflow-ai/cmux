@@ -202,3 +202,22 @@ fn a_replay_parks_only_when_it_is_the_smaller_copy() {
     assert!(!replay_pays(&replay(1_000_000), Some(100_000)));
     assert!(!replay_pays(&replay(1_000_000), None));
 }
+
+/// A quiet, unviewed shell prompt is the mirror that parks, and a respawn's
+/// pre-fill reads it there (docs/program-resume.md): the rebuild keeps the
+/// OSC 133 phase its replay cannot carry, so the prompt still reads marked.
+#[test]
+fn a_rebuilt_mirror_keeps_the_shell_prompt_marked() {
+    let (mirror, title_changed) = mirror_with(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+    assert!(mirror.lock().unwrap().prompt_is_marked());
+    assert!(park(&mirror, &title_changed));
+    {
+        let term = mirror.lock().unwrap();
+        assert!(term.prompt_is_marked(), "the rebuild lost the prompt mark");
+        assert!(term.prompt_phase_is_restored(), "its input marks are gone");
+    }
+    let (busy, title_changed) =
+        mirror_with(b"\x1b]133;A\x07$ \x1b]133;B\x07make\r\n\x1b]133;C\x07");
+    assert!(park(&busy, &title_changed));
+    assert!(!busy.lock().unwrap().prompt_is_marked(), "a running command stays unmarked");
+}

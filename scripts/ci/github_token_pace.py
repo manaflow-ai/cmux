@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The one pacing authority for the repository GITHUB_TOKEN hour: spend the hour evenly, not at its open.
 
-    JOB_TOKEN=${{ github.token }} github_token_pace.py wait TAG [--max-wait S]   # sleep until on pace (bounded)
+    JOB_TOKEN=${{ github.token }} github_token_pace.py wait TAG [--max-wait S]   # sleep until on pace (bounded, and
+                                                                                  # never into the job's deadline)
     JOB_TOKEN=${{ github.token }} github_token_pace.py hold TAG                  # held=true to GITHUB_OUTPUT when ahead
 
 Every workflow in the repository draws on one GITHUB_TOKEN hour (5,000 core calls). Floors stop a spender once
@@ -20,7 +21,9 @@ reset, so the hour so far is known to every job without a server. A spender is o
 
 and ahead of pace otherwise. `wait` sleeps the calls it is ahead by at the line's rate, plus a random 0-JITTER s so
 waiters that read the same counter do not wake together, then reads again, at most --max-wait seconds in all
-(default 600); `hold` writes held=true for a recurring job that can skip a tick instead. A pool that cannot be
+(default 600) and never past the job's deadline less job_deadline.LEAVE_S (JOB_END_EPOCH, scripts/ci/job_deadline.py
+room()): a pace wait the runner cuts off mid-sleep cancels the job, while a shorter one only spends a little ahead of
+the line; `hold` writes held=true for a recurring job that can skip a tick instead. A pool that cannot be
 read is on pace (an unread pool never stops a job), and every outcome exits 0.
 
 The line opens at BURST_SHARE of the limit and rises evenly to the limit at the reset: 200, then 80 a
@@ -41,6 +44,21 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from app_spend_mark import read_pool, write_output  # noqa: E402
+try:  # JOB_END_EPOCH: no pace wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # copied without the sibling (main's gh_budget_wait.sh --install copies this file): the same room
+    class job_deadline:  # noqa: N801
+        @staticmethod
+        def room(env: Mapping[str, str] | None = None) -> float | None:
+            env = os.environ if env is None else env
+            ends = []
+            for name in ("JOB_END_EPOCH", "GH_HTTP_DEADLINE_AT"):
+                try:
+                    ends.append(float(env.get(name) or 0))
+                except ValueError:
+                    pass
+            ends = [end for end in ends if end > 0]
+            return min(ends) - 90 - time.time() if ends else None
 
 BURST_SHARE = 0.04  # of the limit, allowed at the hour's open: 200 of 5,000
 JITTER = 30        # seconds of random spread on each wait
@@ -82,7 +100,11 @@ def wait(tag: str, env: Mapping[str, str], *, max_wait: float = DEFAULT_MAX_WAIT
          read: Callable[[str], Any] = read_pool, now: Callable[[], float] = time.time,
          sleep: Callable[[float], None] = time.sleep, jitter: Callable[[], float] | None = None,
          out: Callable[[str], None] = print) -> float:
-    """Sleep until the hour is on pace, at most `max_wait` s; returns the seconds slept."""
+    """Sleep until the hour is on pace, at most `max_wait` s and never into the job's deadline; returns the seconds
+    slept. The deadline bounds a real sleep only, as job_deadline.sleep does: a stubbed SLEEP (a test's) cannot run
+    into the runner's kill."""
+    if sleep is time.sleep and (room := job_deadline.room(env=env)) is not None:
+        max_wait = max(0.0, min(max_wait, room))
     spread = jitter or (lambda: random.uniform(0, JITTER))
     key = token(env)
     waited = 0.0
