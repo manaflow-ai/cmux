@@ -168,7 +168,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(splash.getAttribute("data-active")).toBe("false");
     await expectSends(sent, splash, "goTo", { stageIndex: 0 });
     await expectSends(sent, button(root, "imm-dev-chip", "2c"), "setBeat", { beat: 3 });
-    const perms = button(root, "imm-dev-chip", "4 Perms");
+    const perms = button(root, "imm-dev-chip", "4 Permissions");
     expect(perms.getAttribute("data-active")).toBe("true");
     await expectSends(sent, perms, "goTo", { stageIndex: 3 });
     await expectSends(sent, button(root, "imm-dev-chip", "7 Card"), "goTo", { stageIndex: 6 });
@@ -237,7 +237,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
       next.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
     });
     expect(sent).toEqual([{ action: "playCue", cue: "hover" }]);
-    await expectSends(sent, next, "goTo", { stageIndex: 3 });
+    await expectSends(sent, next, "nextStage");
     await done();
   });
 
@@ -248,17 +248,16 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await expectSends(sent, allows[0]!, "allowPermission", { pane: "accessibility" });
     await expectSends(sent, allows[1]!, "allowPermission", { pane: "screenRecording" });
     await expectSends(sent, button(root, "imm-primary-full", "Open Settings"), "allowNextPermission");
-    await expectSends(sent, button(root, "imm-quiet-link", "Not Now"), "goTo", { stageIndex: 4 });
+    await expectSends(sent, button(root, "imm-quiet-link", "Not Now"), "nextStage");
     await done();
   });
 
-  test("import: profile check, data kinds, history sync and the footer", async () => {
+  // The browser rows, data kinds and history sync are onboarding/BrowserImportView.tsx's (shared with
+  // the classic onboarding); this sheet draws the footer under them.
+  test("import: Import Selected, Import from Files… and Skip for now", async () => {
     const importer: NonNullable<ImmersivePayload["importer"]> = {
       phase: "ready",
-      rows: [
-        { kind: "profile", id: "chrome:Default", browser: "chrome", browserName: "Chrome", checked: true },
-        { kind: "awaiting", browser: "safari", browserName: "Safari" },
-      ],
+      rows: [{ kind: "profile", id: "chrome:Default", browser: "chrome", browserName: "Chrome", checked: true }],
       editable: true,
       targetChoices: [],
       targetFixed: false,
@@ -270,26 +269,12 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     const { root, sent, done } = await mount(
       payload({ stageIndex: 4, stage: "import", importer, importerCanStart: true }),
     );
-    const check = button(root, "imm-import-check", "Import from Chrome");
-    expect(check.getAttribute("role")).toBe("checkbox");
-    expect(check.getAttribute("aria-checked")).toBe("true");
-    await expectSends(sent, check, "importToggleProfile", { id: "chrome:Default" });
-    await expectSends(sent, button(root, "imm-subtle-capsule", "Allow Access…"), "importAskAccess", {
-      browser: "safari",
-    });
-    const history = button(root, "imm-import-kind-pill", "History");
-    expect(history.getAttribute("aria-checked")).toBe("false");
-    await expectSends(sent, history, "importToggleKind", { kind: "history" });
-    // Keep in sync is off until History is picked: disabled, and a click sends nothing.
-    const sync = root.querySelector<HTMLButtonElement>(".imm-import-sync-row button.imm-switch")!;
-    expectRawLook(sync);
-    expect(sync.disabled).toBe(true);
-    sent.length = 0;
-    await click(sync);
-    expect(sent).toEqual([]);
-    await expectSends(sent, button(root, "imm-primary-full", "Import Selected↵"), "importStart");
+    const start = button(root, "imm-primary-full", "Import Selected↵");
+    expectRawLook(start);
+    expectKeyboardActivation(start);
+    await expectSends(sent, start, "importStart");
     await expectSends(sent, button(root, "imm-quiet-link", "Import from Files…"), "importFromFiles");
-    await expectSends(sent, button(root, "imm-quiet-link", "Skip for now"), "goTo", { stageIndex: 5 });
+    await expectSends(sent, button(root, "imm-quiet-link", "Skip for now"), "nextStage");
     await done();
   });
 
@@ -310,7 +295,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     const larger = button(root, "imm-textsize-a imm-textsize-a--lg", "Larger text size");
     expect(larger.disabled).toBe(false);
     await expectSends(sent, larger, "setTextSize", { points: sizes[1]!.points });
-    await expectSends(sent, button(root, "imm-primary-full", "Continue↵"), "goTo", { stageIndex: 6 });
+    await expectSends(sent, button(root, "imm-primary-full", "Continue↵"), "nextStage");
     await expectSends(sent, button(root, "imm-quiet-link", "Reset to Defaults"), "resetMakeItYours");
     // The bottom Continue is out of the tab order while the panel shows.
     const bottom = button(root, "imm-primary-pill imm-tour-next imm-yours-bottom-next", "Continue↵");
