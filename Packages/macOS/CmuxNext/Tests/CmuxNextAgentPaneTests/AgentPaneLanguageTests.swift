@@ -61,12 +61,14 @@ struct AgentPaneLanguageTests {
             .appending(path: "zh-Hans.lproj", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
         try Data("\"agentPane.acpmuxDaemon.title\" = \"cmux 守护进程\";".utf8).write(to: lproj.appending(path: "Localizable.strings"))
+        // As the app wires it: adoptResourceBundles() makes a pack activation reach this AppLanguage
+        // (Bundle.observeLanguagePacks), so the test drives the public path, not an internal hook.
         let language = AppLanguage()
+        language.adoptResourceBundles()
         language.adopt(module)
         language.set("zh-Hans")
         defer {
             Bundle.deactivateLanguagePack()
-            language.languagePackChanged()
             language.set(nil)
         }
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
@@ -77,7 +79,6 @@ struct AgentPaneLanguageTests {
         #expect(!scripts.contains(refreshed))
 
         Bundle.activateLanguagePack(root: root)
-        language.languagePackChanged()
         try await Self.until { scripts.contains(refreshed) }
         #expect(scripts.contains(refreshed))
     }
