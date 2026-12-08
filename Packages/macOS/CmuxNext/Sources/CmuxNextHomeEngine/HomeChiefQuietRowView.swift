@@ -79,7 +79,7 @@ final class HomeChiefMicroHeader: NSView {
 /// subview so callers checking `control.superview` hide and show the whole row cleanly.
 @MainActor
 final class HomeChiefQuietRowView: NSView {
-    static let minHeight: CGFloat = 31
+    static let minHeight: CGFloat = 34
     static let horizontalPadding: CGFloat = 8
     static let verticalPadding: CGFloat = 3
 
@@ -136,7 +136,7 @@ final class HomeChiefQuietRowView: NSView {
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.horizontalPadding),
             control.centerYAnchor.constraint(equalTo: centerYAnchor),
-            control.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 10),
+            control.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
             control.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Self.verticalPadding),
             control.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -Self.verticalPadding),
         ])

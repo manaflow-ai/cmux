@@ -13,29 +13,102 @@ import {
   type CloudPlan,
   type CloudSnapshot,
   type MachineEvent,
-  type MachineListResult,
-  type SnapshotListResult,
 } from "../../cloud/ops";
-import { applyEvent, machineTitle, normalizeMachine } from "../../cloud/model";
+import { applyEvent, machineTitle } from "../../cloud/model";
 import { hoursOf, poolOf } from "../../cloud/pool";
 import { useRowState, useSettingsSelector, useStore } from "../context";
 import { DefaultMachineSizeEditor, DEFAULT_MACHINE_SIZE_KEY } from "../editors/DefaultMachineSizeEditor";
 import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import { newIdempotencyKey, type BillingSummary } from "../ops";
-import { settingsKeys } from "../queries";
 import { rowsByKey } from "../schema";
+import { cloudBillingQuery, cloudMachinesQuery, cloudPlanQuery, cloudSnapshotsQuery } from "../sectionQueries";
 import { locale } from "../strings";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { CloudModelsCard } from "./ModelsCard";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 
-const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
-const CLOUD_PLAN_KEY = [...settingsKeys.all, "cloud-section-plan"] as const;
-const CLOUD_MACHINES_KEY = [...settingsKeys.all, "cloud-section-machines"] as const;
-const CLOUD_SNAPSHOTS_KEY = [...settingsKeys.all, "cloud-section-snapshots"] as const;
 const SHARE_GITHUB_KEY = "cloud.useMyGitHubLogin";
 const MACHINES_PER_PAGE = 5;
+const CLOUD_CACHE_KEY = "cmux.settings.cloud.snapshot.v1";
+
+type CloudSnapshotCache = {
+  account: string;
+  billing: BillingSummary | null;
+  plan: CloudPlan | null;
+  machines: CloudMachine[] | null;
+  snapshots: CloudSnapshot[];
+};
+
+function canUseCloudCache(): boolean {
+  if (typeof window === "undefined") return false;
+  // Keep unit test jsdom instances (http://localhost/) isolated from cross-test persistence.
+  if (window.location?.hostname === "localhost") return false;
+  try {
+    return typeof window.localStorage !== "undefined";
+  } catch {
+    return false;
+  }
+}
+
+function readCloudCache(account: string): CloudSnapshotCache | null {
+  if (!canUseCloudCache()) return null;
+  try {
+    const raw = window.localStorage.getItem(CLOUD_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CloudSnapshotCache>;
+    if (!parsed || typeof parsed !== "object" || parsed.account !== account) return null;
+    return {
+      account,
+      billing: parsed.billing ?? null,
+      plan: parsed.plan ?? null,
+      machines: Array.isArray(parsed.machines) ? parsed.machines : null,
+      snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCloudCache(snapshot: CloudSnapshotCache): void {
+  if (!canUseCloudCache()) return;
+  try {
+    window.localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Storage quota or private browsing restrictions are non-fatal.
+  }
+}
+
+function clearCloudCache(): void {
+  if (!canUseCloudCache()) return;
+  try {
+    window.localStorage.removeItem(CLOUD_CACHE_KEY);
+  } catch {
+    // Ignore storage cleanup failures.
+  }
+}
+
+/** Matches Swift `BillingStrings.planName` so raw plan ids never flash lowercase ("pro"). */
+function formatPlanName(planId: string | null | undefined): string {
+  switch (planId) {
+    case "max":
+      return "cmux Max";
+    case "next_plus":
+      return "cmux NEXT Plus";
+    case "next_pro":
+      return "cmux NEXT Pro";
+    case "next_max":
+      return "cmux NEXT Max";
+    case "team":
+      return "cmux Team";
+    case "go":
+      return "cmux Plus";
+    case "pro":
+      return "cmux Pro";
+    default:
+      return planId ? `cmux ${planId.charAt(0).toUpperCase()}${planId.slice(1)}` : "cmux Cloud";
+  }
+}
 
 type MachineFilter = "all" | "running" | "paused" | "issues" | "archived";
 
@@ -195,6 +268,11 @@ export function CloudSectionCards({ focus, reveal }: { focus: string | null; rev
 
   const explicitlySignedOut = Boolean(accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn"));
   const targetingModel = Boolean(focus && (focus.startsWith("cloudModels") || focus === "card.cloudModels"));
+  const accountKey = accounts?.cmux?.detail || accounts?.cmux?.title || "signed-in";
+
+  useEffect(() => {
+    if (explicitlySignedOut) clearCloudCache();
+  }, [explicitlySignedOut]);
 
   if (explicitlySignedOut && !targetingModel) {
     return <CloudSignedOutCard busy={accounts?.cmux?.busy ?? false} />;
@@ -204,7 +282,7 @@ export function CloudSectionCards({ focus, reveal }: { focus: string | null; rev
     <>
       <CloudModelsCard focus={focus} reveal={reveal} />
       <GitHubAccountsCard signIn={signIn} hideCli footer={<ShareGitHubLoginRow />} />
-      <CloudFleetAndBilling />
+      <CloudFleetAndBilling accountKey={accountKey} />
     </>
   );
 }
@@ -329,82 +407,52 @@ function CloudDefaultsCard() {
   );
 }
 
-function CloudFleetAndBilling() {
+function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
   const store = useStore();
   const [liveMachines, setLiveMachines] = useState<CloudMachine[] | null>(null);
+  const cached = useMemo(() => readCloudCache(accountKey), [accountKey]);
 
   const billingQuery = useQuery(
     {
-      queryKey: BILLING_KEY,
-      queryFn: async () => {
-        const reply = await store.billingSummary();
-        return reply.ok ? reply.value : null;
-      },
-      staleTime: 60_000,
-      retry: false,
+      ...cloudBillingQuery(store),
+      placeholderData: cached?.billing ?? undefined,
     },
     store.queryClient,
   );
 
   const planQuery = useQuery(
     {
-      queryKey: CLOUD_PLAN_KEY,
-      queryFn: async (): Promise<CloudPlan | null> => {
-        try {
-          return await store.cloudCalls.call<CloudPlan>(CloudOps.planGet, {});
-        } catch {
-          return null;
-        }
-      },
-      staleTime: 30_000,
-      retry: false,
+      ...cloudPlanQuery(store),
+      placeholderData: cached?.plan ?? undefined,
     },
     store.queryClient,
   );
 
   const machinesQuery = useQuery(
     {
-      queryKey: CLOUD_MACHINES_KEY,
-      queryFn: async (): Promise<CloudMachine[] | null> => {
-        try {
-          const all: CloudMachine[] = [];
-          let cursor: string | null | undefined;
-          for (let page = 0; page < 10; page += 1) {
-            const reply: MachineListResult = await store.cloudCalls.call<MachineListResult>(
-              CloudOps.machineList,
-              cursor ? { cursor } : {},
-            );
-            for (const machine of reply.machines ?? []) all.push(normalizeMachine(machine));
-            cursor = reply.next_cursor;
-            if (!cursor) break;
-          }
-          return all;
-        } catch {
-          return null;
-        }
-      },
-      staleTime: 15_000,
-      retry: false,
+      ...cloudMachinesQuery(store),
+      placeholderData: cached?.machines ?? undefined,
     },
     store.queryClient,
   );
 
   const snapshotsQuery = useQuery(
     {
-      queryKey: CLOUD_SNAPSHOTS_KEY,
-      queryFn: async (): Promise<CloudSnapshot[]> => {
-        try {
-          const reply = await store.cloudCalls.call<SnapshotListResult>(CloudOps.snapshotList, {});
-          return reply.snapshots ?? [];
-        } catch {
-          return [];
-        }
-      },
-      staleTime: 30_000,
-      retry: false,
+      ...cloudSnapshotsQuery(store),
+      placeholderData: cached?.snapshots ?? undefined,
     },
     store.queryClient,
   );
+
+  // Persist the latest settled Cloud snapshot so future opens paint "cmux Pro" and fleet state on frame 0.
+  useEffect(() => {
+    const billing = billingQuery.data ?? cached?.billing ?? null;
+    const plan = planQuery.data ?? cached?.plan ?? null;
+    const machines = liveMachines ?? machinesQuery.data ?? cached?.machines ?? null;
+    const snapshots = snapshotsQuery.data ?? cached?.snapshots ?? [];
+    if (!billing && !plan && !machines) return;
+    writeCloudCache({ account: accountKey, billing, plan, machines, snapshots });
+  }, [accountKey, billingQuery.data, planQuery.data, liveMachines, machinesQuery.data, snapshotsQuery.data, cached]);
 
   useEffect(() => {
     if (machinesQuery.data) setLiveMachines(machinesQuery.data);
@@ -467,6 +515,7 @@ function CloudFleetAndBilling() {
         <CloudBillingUsageCard
           summary={billing}
           plan={plan}
+          billingPending={billing === null && billingQuery.isPending}
           machineCount={machines.length}
           snapshotCount={machineSnapshots.length}
         />
@@ -489,18 +538,20 @@ function CloudFleetAndBilling() {
 function CloudBillingUsageCard({
   summary,
   plan,
+  billingPending,
   machineCount,
   snapshotCount,
 }: {
   summary: BillingSummary | null;
   plan: CloudPlan | null;
+  billingPending: boolean;
   machineCount: number;
   snapshotCount: number;
 }) {
   const store = useStore();
   const [busy, setBusy] = useState(false);
   const hasPlan = summary ? summary.has_plan : Boolean(plan && plan.plan_id !== "none" && plan.plan_id !== "free");
-  const planName = hasPlan ? (summary?.plan_name ?? plan?.plan_id ?? "cmux Cloud") : "Plan: None";
+  const planName = hasPlan ? summary?.plan_name || formatPlanName(plan?.plan_id) : "Plan: None";
 
   const ends =
     summary?.period_end_ms != null
@@ -508,7 +559,7 @@ function CloudBillingUsageCard({
       : null;
   const card = summary ? cardSummary(summary) : null;
   const planSub = hasPlan
-    ? [ends, card].filter(Boolean).join(" · ") || "Active Cloud subscription"
+    ? [ends, card].filter(Boolean).join(" · ") || (billingPending ? null : "Active Cloud subscription")
     : "No active Cloud plan · Choose a plan to run models and machines remotely";
 
   const pool = poolOf(plan ?? undefined);
@@ -531,8 +582,11 @@ function CloudBillingUsageCard({
       usedHrs = u;
       maxHrs = lim;
       pct = Math.max(0, Math.min(100, (u / lim) * 100));
+    } else if (u !== null && u > 0) {
+      usedHrs = u;
     }
   }
+  const hasComputeMeter = maxHrs > 0 || usedHrs > 0;
 
   const rawMax = plan?.limits.max_saved ?? plan?.limits.max_active ?? null;
   const maxMachines = rawMax !== null && Number.isFinite(rawMax) && rawMax > 0 && rawMax < 100_000 ? rawMax : null;
@@ -562,7 +616,7 @@ function CloudBillingUsageCard({
               <div className="row-title" data-cloud-plan-name="">
                 {planName}
               </div>
-              <div className="row-help">{planSub}</div>
+              {planSub && <div className="row-help">{planSub}</div>}
             </div>
             <div className="row-control">
               {hasPlan ? (
@@ -592,27 +646,31 @@ function CloudBillingUsageCard({
             </div>
           </div>
         </div>
-        <div className="row cloud-meter-row" data-cloud-compute-pool="">
-          <div className="cloud-meter-top">
-            <span className="row-title">Compute pool</span>
-            <span className="cloud-meter-fig">
-              {formatInt(usedHrs)} of {formatInt(maxHrs)} hrs
-            </span>
+        {hasComputeMeter && (
+          <div className="row cloud-meter-row" data-cloud-compute-pool="">
+            <div className="cloud-meter-top">
+              <span className="row-title">Compute pool</span>
+              <span className="cloud-meter-fig">
+                {maxHrs > 0 ? `${formatInt(usedHrs)} of ${formatInt(maxHrs)} hrs` : `${formatInt(usedHrs)} hrs used`}
+              </span>
+            </div>
+            {maxHrs > 0 && (
+              <div
+                className="cloud-meter-track"
+                role="progressbar"
+                aria-label="Compute pool usage"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(pct)}
+              >
+                <div className="cloud-meter-fill" style={{ width: `${pct}%` }} />
+              </div>
+            )}
+            <div className="cloud-meter-sub">
+              <span>{quotaParts.join(" · ")}</span>
+            </div>
           </div>
-          <div
-            className="cloud-meter-track"
-            role="progressbar"
-            aria-label="Compute pool usage"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(pct)}
-          >
-            <div className="cloud-meter-fill" style={{ width: `${pct}%` }} />
-          </div>
-          <div className="cloud-meter-sub">
-            <span>{quotaParts.join(" · ")}</span>
-          </div>
-        </div>
+        )}
       </div>
     </section>
   );

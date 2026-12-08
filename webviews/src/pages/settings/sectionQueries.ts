@@ -3,11 +3,21 @@
 // link reads them ahead of the click, and the card that draws them (useQuery with the same
 // options) finds them in the cache: no card mounts empty and fills in a frame later.
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { normalizeMachine } from "../cloud/model";
+import {
+  CloudOps,
+  type CloudMachine,
+  type CloudPlan,
+  type CloudSnapshot,
+  type MachineListResult,
+  type SnapshotListResult,
+} from "../cloud/ops";
 import { categoryById, type CategoryCard } from "./categories";
 import { PHASE1_CARDS, PHASE1_PAGES, type Phase1LeadWidget } from "./phase1Overhaul";
 import { resolveSettingsLink } from "./settingsLinks";
 import type {
   AgentsState,
+  BillingSummary,
   ChannelsState,
   DoctorReport,
   KeysState,
@@ -222,6 +232,80 @@ export function keysQuery(store: SettingsStore) {
   });
 }
 
+export const CLOUD_BILLING_KEY = [...settingsKeys.all, "billing"] as const;
+export const CLOUD_PLAN_KEY = [...settingsKeys.all, "cloud-section-plan"] as const;
+export const CLOUD_MACHINES_KEY = [...settingsKeys.all, "cloud-section-machines"] as const;
+export const CLOUD_SNAPSHOTS_KEY = [...settingsKeys.all, "cloud-section-snapshots"] as const;
+
+export function cloudBillingQuery(store: SettingsStore) {
+  return queryOptions<BillingSummary | null>({
+    queryKey: CLOUD_BILLING_KEY,
+    queryFn: async () => {
+      const reply = await store.billingSummary();
+      return reply.ok ? reply.value : null;
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function cloudPlanQuery(store: SettingsStore) {
+  return queryOptions<CloudPlan | null>({
+    queryKey: CLOUD_PLAN_KEY,
+    queryFn: async (): Promise<CloudPlan | null> => {
+      try {
+        return await store.cloudCalls.call<CloudPlan>(CloudOps.planGet, {});
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+export function cloudMachinesQuery(store: SettingsStore) {
+  return queryOptions<CloudMachine[] | null>({
+    queryKey: CLOUD_MACHINES_KEY,
+    queryFn: async (): Promise<CloudMachine[] | null> => {
+      try {
+        const all: CloudMachine[] = [];
+        let cursor: string | null | undefined;
+        for (let page = 0; page < 10; page += 1) {
+          const reply: MachineListResult = await store.cloudCalls.call<MachineListResult>(
+            CloudOps.machineList,
+            cursor ? { cursor } : {},
+          );
+          for (const machine of reply.machines ?? []) all.push(normalizeMachine(machine));
+          cursor = reply.next_cursor;
+          if (!cursor) break;
+        }
+        return all;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 15_000,
+    retry: false,
+  });
+}
+
+export function cloudSnapshotsQuery(store: SettingsStore) {
+  return queryOptions<CloudSnapshot[]>({
+    queryKey: CLOUD_SNAPSHOTS_KEY,
+    queryFn: async (): Promise<CloudSnapshot[]> => {
+      try {
+        const reply = await store.cloudCalls.call<SnapshotListResult>(CloudOps.snapshotList, {});
+        return reply.snapshots ?? [];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
 /** The old CLI login anchors include bare names that the Settings link registry cannot resolve. */
 export function modelConnectionFocus(focus: string | undefined | null): string | null {
   return focus === "claude-login" ||
@@ -266,6 +350,12 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
       revalidate: false,
       paintWhileLoading: true,
     });
+  if (category.id === "cloud") {
+    reads.push({ options: cloudBillingQuery(store), revalidate: true, paintWhileLoading: true });
+    reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
+    reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
+    reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+  }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });
   if (cards.has("archivedWorkspaces") || category.id === "general")

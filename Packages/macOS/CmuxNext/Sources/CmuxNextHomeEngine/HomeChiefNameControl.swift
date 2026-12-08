@@ -1,9 +1,10 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextIcons
 
 /// Inline editable Chief name header control for V3:
 /// - At rest: always shows the subtle rounded pill fill behind the name + visible trailing pencil icon
-///   just outside the pill's right edge while the name pill stays dead-center beneath the avatar.
+///   inside the centered pill beneath the avatar.
 /// - On hover: brightens the pill fill (`ChromeHover.raisedHoverFill`) and lifts the pencil ink.
 /// - On click (or ``setEditing(_:)``): swaps seamlessly in place with a centered ``ThemedFieldBox``
 ///   wrapping `nameField` with zero vertical layout shift.
@@ -13,7 +14,7 @@ final class HomeChiefNameControl: NSView {
     static let pillHeight: CGFloat = 24
     static let editorWidth: CGFloat = 180
     static let pencilGap: CGFloat = 5
-    static let pencilSide: CGFloat = 12
+    static let pencilSide: CGFloat = 13
 
     let nameBox: ThemedFieldBox
     let displayButton: PillButton
@@ -75,8 +76,8 @@ final class HomeChiefNameControl: NSView {
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
             pillView.addSubview(label)
-            pencil.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
-            pencil.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: TypeScale.regular)
+            pencil.image = NSImage.icon(.actionEdit, size: HomeChiefNameControl.pencilSide)
+            pencil.imageScaling = .scaleProportionallyDown
             pencil.setAccessibilityElement(false)
             pencil.translatesAutoresizingMaskIntoConstraints = false
             pillView.addSubview(pencil)

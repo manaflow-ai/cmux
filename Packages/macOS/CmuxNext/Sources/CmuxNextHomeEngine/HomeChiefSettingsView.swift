@@ -214,7 +214,7 @@ public final class HomeChiefSettingsView: NSView {
             let section = sections[tab]
             section.orientation = .vertical
             section.alignment = .leading
-            section.spacing = 1
+            section.spacing = 2
             section.setAccessibilityIdentifier("cmux.home.chief.section.\(tab.rawValue)")
             addFullWidth(section)
         }

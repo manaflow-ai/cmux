@@ -50,7 +50,7 @@ public final class HomeChiefProfileView: NSView {
 
     static let columnWidth: CGFloat = 288
     static let popoverHorizontalInset: CGFloat = 14
-    static let popoverBodyTop: CGFloat = 8
+    static let popoverBodyTop: CGFloat = 6
     static let popoverBodyBottom: CGFloat = 10
     /// The expanded page's note wraps at this width, however wide the screen it stands in for.
     static let expandedNoteWidth: CGFloat = 640

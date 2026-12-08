@@ -159,11 +159,10 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
     }
 }
 
-/// Left-aligned `More settings ↗` footer button for the V3 minimal control card.
+/// Left-aligned `More settings...` footer button for the V3 minimal control card.
 @MainActor
 final class HomeChiefFooterButton: HomeChiefCardButton {
     private let label = ThemedLabel(labelWithString: "")
-    private let arrow = NSImageView()
 
     /// Hairlined footer bar with `button` left-aligned at the bottom of the V3 popover.
     static func bar(_ button: HomeChiefFooterButton) -> NSView {
@@ -193,21 +192,12 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
         label.stringValue = title
         label.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         label.translatesAutoresizingMaskIntoConstraints = false
-        arrow.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
-        arrow.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: TypeScale.emphasis)
-        arrow.setAccessibilityElement(false)
-        arrow.translatesAutoresizingMaskIntoConstraints = false
-        let row = NSStackView(views: [label, arrow])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 5
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        addSubview(label)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 26),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         applyTheme()
     }
@@ -229,7 +219,6 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
             layer?.backgroundColor = fill?.cgColor
             let active = isHovering || isPressed
             label.ink = active ? .primary : .secondary
-            arrow.contentTintColor = active ? Palette.textPrimary : Palette.textSecondary
         }
     }
 }

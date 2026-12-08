@@ -74,12 +74,12 @@ extension HomeChiefSettingsView {
         headerView.orientation = .vertical
         headerView.alignment = .centerX
         headerView.spacing = 0
-        headerView.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
+        headerView.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 10, right: 14)
         headerView.translatesAutoresizingMaskIntoConstraints = false
         for view in [avatarButton, nameControl, hostLine] as [NSView] {
             headerView.addArrangedSubview(view)
         }
-        headerView.setCustomSpacing(8, after: avatarButton)
+        headerView.setCustomSpacing(6, after: avatarButton)
         headerView.setCustomSpacing(2, after: nameControl)
         NSLayoutConstraint.activate([
             nameControl.widthAnchor.constraint(equalTo: headerView.widthAnchor, constant: -28),

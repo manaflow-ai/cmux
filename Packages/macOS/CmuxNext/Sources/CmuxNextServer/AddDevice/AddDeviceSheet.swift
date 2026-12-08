@@ -105,16 +105,14 @@ final class AddDeviceSheetPanel: NSPanel, WindowMovesByBackground, NSWindowDeleg
     private var isPlacing = false
 
     init(page: PageWebView, size: CGSize) {
+        let initialWindowRect = PopupStyle.standard.windowFrame(forCard: NSRect(origin: .zero, size: size))
         super.init(
-            contentRect: NSRect(origin: .zero, size: size),
+            contentRect: NSRect(origin: .zero, size: initialWindowRect.size),
             styleMask: [.borderless],
             backing: .buffered,
             defer: true
         )
         ThemeScope.app.adopt(self)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
         isFloatingPanel = true
         level = .floating
         hidesOnDeactivate = false
@@ -123,26 +121,20 @@ final class AddDeviceSheetPanel: NSPanel, WindowMovesByBackground, NSWindowDeleg
         setAccessibilityIdentifier("cmux.addDeviceCard")
         delegate = self
 
-        let glass = Glass.makeSurface(.sheet, cornerRadius: AddDeviceSheet.cornerRadius)
+        let glass = Glass.makeSurface(
+            .sheet,
+            content: page,
+            cornerRadius: AddDeviceSheet.cornerRadius,
+            activeLook: CmuxFloatingDialogPanel.appActiveLook
+        )
         glass.samplesBehindWindow = true
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        page.translatesAutoresizingMaskIntoConstraints = false
-        glass.contentView.addSubview(page)
-
-        let root = NSView(frame: NSRect(origin: .zero, size: size))
-        root.addSubview(glass)
-        NSLayoutConstraint.activate([
-            page.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
-            page.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-            page.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
-            page.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            glass.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            glass.topAnchor.constraint(equalTo: root.topAnchor),
-            glass.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-        ])
-        contentView = root
-        setContentSize(size)
+        // Clear borderless floating panels on macOS 26 draw a rectangular window rim when
+        // `hasShadow = true`. Adopting `PopupStyle` turns off the system window shadow, gives
+        // Liquid Glass clear margin around the 20px rounded card, and keeps shaped shadows on
+        // pre-macOS 26 vibrancy.
+        let host = adoptPopupStyle(card: glass)
+        host.cornerRadius = AddDeviceSheet.cornerRadius
+        setContentSize(initialWindowRect.size)
     }
 
     override var canBecomeKey: Bool { true }
@@ -156,12 +148,13 @@ final class AddDeviceSheetPanel: NSPanel, WindowMovesByBackground, NSWindowDeleg
 
     func present(over window: NSWindow?) {
         let anchor = window ?? NSApp.keyWindow ?? NSApp.mainWindow
-        let size = frame.size
+        let cardSize = PopupStyle.standard.cardFrame(inWindow: frame).size
         let screen = anchor?.screen ?? NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
+        let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: cardSize)
         placedByPerson = false
         isPlacing = true
-        setFrame(Self.placement(size: size, over: anchor?.frame, in: visible), display: true)
+        let cardFrame = Self.placement(size: cardSize, over: anchor?.frame, in: visible)
+        setFrame(PopupStyle.standard.windowFrame(forCard: cardFrame), display: true)
         isPlacing = false
         orderFrontRegardless()
         WindowActivation.show(self, .raise)
@@ -169,16 +162,18 @@ final class AddDeviceSheetPanel: NSPanel, WindowMovesByBackground, NSWindowDeleg
 
     func resize(to contentHeight: CGFloat) {
         let clamped = min(max(ceil(contentHeight), 160), 640)
-        guard abs(frame.height - clamped) >= 1 else { return }
+        let currentCard = PopupStyle.standard.cardFrame(inWindow: frame)
+        guard abs(currentCard.height - clamped) >= 1 else { return }
         let screen = screen ?? NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? frame
-        let top = frame.maxY
+        let visible = screen?.visibleFrame ?? currentCard
+        let top = currentCard.maxY
         let x = placedByPerson
-            ? min(max(frame.minX, visible.minX), visible.maxX - AddDeviceSheet.sheetWidth)
-            : min(max(frame.midX - AddDeviceSheet.sheetWidth / 2, visible.minX), visible.maxX - AddDeviceSheet.sheetWidth)
+            ? min(max(currentCard.minX, visible.minX), visible.maxX - AddDeviceSheet.sheetWidth)
+            : min(max(currentCard.midX - AddDeviceSheet.sheetWidth / 2, visible.minX), visible.maxX - AddDeviceSheet.sheetWidth)
         let y = max(top - clamped, visible.minY)
+        let nextCard = NSRect(x: x, y: y, width: AddDeviceSheet.sheetWidth, height: clamped)
         isPlacing = true
-        setFrame(NSRect(x: x, y: y, width: AddDeviceSheet.sheetWidth, height: clamped), display: true)
+        setFrame(PopupStyle.standard.windowFrame(forCard: nextCard), display: true)
         isPlacing = false
     }
 

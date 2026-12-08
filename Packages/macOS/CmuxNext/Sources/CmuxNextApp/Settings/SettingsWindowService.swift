@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextAccounts
 import CmuxNextActions
+import CmuxNextAgentIntegrations
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextIcons
@@ -52,6 +54,24 @@ final class SettingsWindowService: InternalPageProvider {
         guard let services, let settings = services.settings else { return nil }
         return ContextMenusSettingsPage(registry: services.registry, settings: settings)
     }
+    /// Settings > Cloud & Accounts > Billing summary provider: shared across Settings opens so its
+    /// in-memory stale-while-revalidate cache survives closing and reopening Settings.
+    private(set) lazy var billingUsage: SettingsBillingUsage = {
+        let cli: @MainActor () async -> URL? = { [weak services] in
+            await services?.bundledCLI.resolve()
+        }
+        return SettingsBillingUsage(
+            cli: cli,
+            planName: { BillingStrings.planName($0) },
+            accountUsage: { [weak services] in
+                guard let cloud = services?.cloud, cloud.isSignedIn else { return nil }
+                return await cloud.includedInference.accountUsage()
+            },
+            cacheKey: { [weak services] in
+                services?.cloud.auth.accountKey
+            }
+        )
+    }()
     var isWaiting: Bool { waiting != nil }
 
     /// Shows Settings on `section`, or on `setting` (a cmux.json key path, card or button
@@ -65,6 +85,7 @@ final class SettingsWindowService: InternalPageProvider {
         Task { [devices = services.devices] in await devices.refresh() }
         // task-owner: one read of this Mac's join status per opening (its consent switches)
         Task { [join = services.joinConsent] in await join.refresh() }
+        if services.cloud.isSignedIn { billingUsage.prewarm() }
         let modelRoute = setting.flatMap { DeepLink.modelSettingsRoute(focus: $0) }
         let place = setting.flatMap(SettingsPageAnchor.init(key:))
         let anchor = modelRoute == nil && place == nil ? setting.flatMap(SettingsAnchor.init(key:)) : nil

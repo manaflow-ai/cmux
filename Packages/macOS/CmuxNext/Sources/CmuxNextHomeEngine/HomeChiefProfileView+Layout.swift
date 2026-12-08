@@ -33,7 +33,7 @@ extension HomeChiefProfileView {
         header.translatesAutoresizingMaskIntoConstraints = false
         footer.translatesAutoresizingMaskIntoConstraints = false
 
-        let headerDivider = HomeChiefHairlineView()
+        let headerDivider = HomeChiefHairlineView(horizontalInset: 0, verticalMargin: 0)
         headerDivider.translatesAutoresizingMaskIntoConstraints = false
 
         popoverHeader = header

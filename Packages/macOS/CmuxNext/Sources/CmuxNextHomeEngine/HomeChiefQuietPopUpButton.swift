@@ -1,35 +1,46 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextIcons
 
-/// Borderless-at-rest pop-up picker for V3 Controls (`Harness`, `Model`, `Effort`, `Speed`):
-/// transparent at rest with right-aligned secondary ink and a quiet trailing chevron, lifting on hover
-/// into a subtle bordered control pill. Keeps real `NSPopUpButton` menus, targets, and actions.
+/// Borderless-at-rest pop-up picker matching the Chief Settings V3 minimal control card
+/// (`chief-settings-lab.html` V3 `.sel`): transparent at rest with right-aligned secondary ink and
+/// a single cmux downward chevron, lifting on hover into a tactile 26px control pill with hairline
+/// border, top inner specular highlight, and subtle drop shadow. Keeps real `NSPopUpButton` menus,
+/// targets, actions, and accessibility without letting AppKit draw a stock `.inline` bezel or
+/// double-chevron indicator.
 @MainActor
 final class HomeChiefQuietPopUpButton: NSPopUpButton {
+    /// Visible pill height (26pt, matching V3 `.sel { height: 26px }`) plus 1pt top/bottom shadow room.
+    static let pillInset: CGFloat = 1
+    static let pillHeight: CGFloat = 26
+    static let controlHeight: CGFloat = pillHeight + pillInset * 2
+    static let leadingPadding: CGFloat = 9
+    static let textChevronGap: CGFloat = 5
+    static let chevronSide: CGFloat = 12
+    static let trailingPadding: CGFloat = 5
+    static let maxWidth: CGFloat = 216
+
     var isRowHovering = false {
         didSet { if isRowHovering != oldValue { applyTheme() } }
     }
-    private var isPointerHovering = false {
+    private(set) var isPointerHovering = false {
         didSet { if isPointerHovering != oldValue { applyTheme() } }
     }
     private var hover: PointerHover?
-
-    override class var cellClass: AnyClass? {
-        get { HomeChiefQuietPopUpButtonCell.self }
-        set {}
-    }
+    private var titleInk: NSColor = .secondaryLabelColor
+    private var chevronInk: NSColor = .tertiaryLabelColor
+    private var hoverFill: NSColor?
+    private var pressedFill: NSColor = .controlAccentColor
+    private var borderColor: NSColor?
+    private var borderWidth: CGFloat = 0.5
+    private var isDarkTheme = true
 
     override init(frame buttonFrame: NSRect, pullsDown flag: Bool) {
         super.init(frame: buttonFrame, pullsDown: flag)
-        // NSPopUpButton's init(frame:pullsDown:) instantiates a stock NSPopUpButtonCell directly
-        // rather than consulting `cellClass`, so install our borderless right-aligned cell here.
-        let customCell = HomeChiefQuietPopUpButtonCell(textCell: "", pullsDown: flag)
-        customCell.bezelStyle = .inline
-        customCell.isBordered = true
-        self.cell = customCell
-        bezelStyle = .inline
-        isBordered = true
-        font = Typography.body
+        isBordered = false
+        bezelStyle = .regularSquare
+        (cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         hover = PointerHover(self) { [weak self] hovering in
@@ -42,6 +53,9 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    // Force `draw(_:)` so AppKit never swaps in a stock CoreUI bezel or double-chevron sublayer.
+    override var wantsUpdateLayer: Bool { false }
+
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) }
 
     override var isEnabled: Bool {
@@ -49,6 +63,41 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
             hover?.refresh()
             applyTheme()
         }
+    }
+
+    private var shownTitle: String { selectedItem?.title ?? title }
+
+    override var intrinsicContentSize: NSSize {
+        let font = self.font ?? Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
+        let textWidth = ceil((shownTitle as NSString).size(withAttributes: [.font: font]).width)
+        let trailing = Self.textChevronGap + Self.chevronSide + Self.trailingPadding + Self.pillInset
+        let leading = Self.pillInset + Self.leadingPadding
+        let width = min(textWidth + leading + trailing, Self.maxWidth)
+        return NSSize(width: max(width, 52), height: Self.controlHeight)
+    }
+
+    override func removeAllItems() {
+        super.removeAllItems()
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func addItem(withTitle title: String) {
+        super.addItem(withTitle: title)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func addItems(withTitles itemTitles: [String]) {
+        super.addItems(withTitles: itemTitles)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func insertItem(withTitle title: String, at index: Int) {
+        super.insertItem(withTitle: title, at: index)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
     }
 
     override func synchronizeTitleAndSelectedItem() {
@@ -63,6 +112,12 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         needsDisplay = true
     }
 
+    override func select(_ item: NSMenuItem?) {
+        super.select(item)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyTheme()
@@ -73,81 +128,59 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         applyTheme()
     }
 
-    override var focusRingMaskBounds: NSRect { bounds }
+    override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: Self.pillInset, dy: Self.pillInset) }
 
     override func drawFocusRingMask() {
         let radius = Metrics.buttonCornerRadius
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: radius, yRadius: radius).fill()
     }
 
-    private func applyTheme() {
-        let cell = cell as? HomeChiefQuietPopUpButtonCell
-        let active = isPointerHovering || isRowHovering
-        let showPill = isPointerHovering && isEnabled && DesignSettings.shared.showsHoverFills
-        let scale = window?.backingScaleFactor ?? 2
-        performWithTheme {
-            cell?.titleInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textPrimary : Palette.textSecondary)
-            cell?.chevronInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textSecondary : Palette.textTertiary)
-            cell?.restFill = showPill ? ChromeHover.raisedHoverFill : nil
-            cell?.pressedFill = Palette.pressedFill
-            cell?.borderColor = showPill ? Palette.paneBorder : nil
-            cell?.borderWidth = Metrics.lineWidth(1 / scale)
-        }
-        needsDisplay = true
-    }
-}
-
-/// Custom cell for ``HomeChiefQuietPopUpButton``: borderless at rest, right-aligned label, compact
-/// trailing chevron, and rounded control pill on hover/press. Inherits all `NSPopUpButtonCell`
-/// designated initializers cleanly.
-final class HomeChiefQuietPopUpButtonCell: NSPopUpButtonCell {
-    static let controlHeight: CGFloat = 24
-    static let leadingPadding: CGFloat = 8
-    static let trailingPadding: CGFloat = 20
-    static let maxWidth: CGFloat = 224
-
-    var titleInk: NSColor?
-    var chevronInk: NSColor?
-    var restFill: NSColor?
-    var pressedFill: NSColor?
-    var borderColor: NSColor?
-    var borderWidth: CGFloat = 0.5
-
-    private var shownTitle: String { selectedItem?.title ?? title }
-
-    override func cellSize(forBounds rect: NSRect) -> NSSize {
-        let font = self.font ?? Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
-        let textWidth = ceil((shownTitle as NSString).size(withAttributes: [.font: font]).width)
-        let width = min(textWidth + Self.leadingPadding + Self.trailingPadding, Self.maxWidth)
-        return NSSize(width: max(width, 44), height: Self.controlHeight)
-    }
-
-    override func drawBezel(withFrame frame: NSRect, in controlView: NSView) {
+    override func draw(_ dirtyRect: NSRect) {
         let radius = Metrics.buttonCornerRadius
-        let fill = isHighlighted ? (pressedFill ?? restFill) : restFill
+        let pillRect = bounds.insetBy(dx: Self.pillInset, dy: Self.pillInset)
+        let highlighted = cell?.isHighlighted == true
+        let fill = highlighted ? pressedFill : hoverFill
         if let fill {
-            let rect = frame.insetBy(dx: 0.5, dy: 0.5)
-            let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
+            // Tactile drop shadow matching V3 `--control-shadow` (`0 1px 2px`).
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(isDarkTheme ? 0.32 : 0.08) // colour-allow: subtle black control drop shadow matching V3 --control-shadow
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.shadowBlurRadius = 2
+            shadow.set()
             fill.setFill()
             path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            // Subtle top inner specular highlight matching V3 `inset 0 1px 0`.
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            let topHighlight = NSColor.white.withAlphaComponent(isDarkTheme ? 0.055 : 0.75) // colour-allow: subtle white specular top edge matching V3 --control-shadow
+            topHighlight.setFill()
+            NSRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width, height: max(borderWidth, 0.5)).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
             if let borderColor, borderWidth > 0 {
+                let insetRadius = Metrics.cornerRadius(nestedIn: radius, inset: borderWidth / 2)
+                let strokePath = NSBezierPath(roundedRect: pillRect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
+                                              xRadius: insetRadius,
+                                              yRadius: insetRadius)
                 borderColor.setStroke()
-                path.lineWidth = borderWidth
-                path.stroke()
+                strokePath.lineWidth = borderWidth
+                strokePath.stroke()
             }
         }
-        let tint = chevronInk ?? NSColor.secondaryLabelColor
-        let config = NSImage.SymbolConfiguration(pointSize: 9.5, weight: TypeScale.emphasis)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [tint]))
-        guard let chevron = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        else { return }
-        let origin = NSPoint(x: frame.maxX - 6 - chevron.size.width, y: frame.midY - chevron.size.height / 2)
-        chevron.draw(in: NSRect(origin: origin, size: chevron.size), from: .zero, operation: .sourceOver, fraction: 1,
-                     respectFlipped: true, hints: nil)
-    }
 
-    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let chevronRect = NSRect(
+            x: pillRect.maxX - Self.trailingPadding - Self.chevronSide,
+            y: pillRect.midY - Self.chevronSide / 2,
+            width: Self.chevronSide,
+            height: Self.chevronSide
+        )
+        let chevron = Self.tinted(NSImage.icon(.disclosureExpanded, size: Self.chevronSide), color: chevronInk)
+        chevron.draw(in: chevronRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+
         let text = shownTitle
         guard !text.isEmpty else { return }
         let font = self.font ?? Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
@@ -156,22 +189,50 @@ final class HomeChiefQuietPopUpButtonCell: NSPopUpButtonCell {
         style.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: titleInk ?? NSColor.labelColor,
+            .foregroundColor: titleInk,
             .paragraphStyle: style,
         ]
-        let insetRect = NSRect(
-            x: cellFrame.minX + Self.leadingPadding,
-            y: cellFrame.minY,
-            width: max(0, cellFrame.width - Self.leadingPadding - Self.trailingPadding),
-            height: cellFrame.height
+        let trailing = Self.textChevronGap + Self.chevronSide + Self.trailingPadding
+        let textRect = NSRect(
+            x: pillRect.minX + Self.leadingPadding,
+            y: pillRect.minY,
+            width: max(0, pillRect.width - Self.leadingPadding - trailing),
+            height: pillRect.height
         )
-        let size = (text as NSString).size(withAttributes: attributes)
+        let textSize = (text as NSString).size(withAttributes: attributes)
         let drawRect = NSRect(
-            x: insetRect.minX,
-            y: insetRect.midY - size.height / 2,
-            width: insetRect.width,
-            height: ceil(size.height)
+            x: textRect.minX,
+            y: textRect.midY - textSize.height / 2,
+            width: textRect.width,
+            height: ceil(textSize.height)
         )
         (text as NSString).draw(in: drawRect, withAttributes: attributes)
+    }
+
+    private static func tinted(_ image: NSImage, color: NSColor) -> NSImage {
+        let tinted = NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+            color.setFill()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        tinted.isTemplate = false
+        return tinted
+    }
+
+    private func applyTheme() {
+        let active = isPointerHovering || isRowHovering
+        let showPill = isPointerHovering && isEnabled && DesignSettings.shared.showsHoverFills
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            isDarkTheme = themeTokens.isDark
+            titleInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textPrimary : Palette.textSecondary)
+            chevronInk = !isEnabled ? Palette.textTertiary : (active ? Palette.textSecondary : Palette.textTertiary)
+            hoverFill = showPill ? ChromeHover.raisedHoverFill : nil
+            pressedFill = Palette.pressedFill
+            borderColor = showPill ? Palette.paneBorder : nil
+            borderWidth = Metrics.lineWidth(1 / scale)
+        }
+        needsDisplay = true
     }
 }
