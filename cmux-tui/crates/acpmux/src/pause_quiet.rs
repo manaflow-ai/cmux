@@ -150,6 +150,14 @@ fn watch_resume() {
     }
 }
 
+/// Ends quiet immediately in unit tests so a test never waits on [`watch_resume`]'s 1 s tick.
+#[cfg(all(test, acpmux_tests_rest))]
+pub(crate) fn end_for_test() {
+    let state = state();
+    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    state.quiet.send_replace(false);
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;

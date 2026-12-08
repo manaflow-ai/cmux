@@ -556,24 +556,34 @@ pub async fn start_worker() {
         }
     }
     tokio::spawn(async move {
-        tokio::time::sleep(first_delay).await;
+        tokio::select! {
+            () = tokio::time::sleep(first_delay) => {}
+            () = crate::pause_quiet::entered() => {}
+        }
         loop {
-            let delay = match run_once().await {
-                Ok(result) => {
-                    failures = 0;
-                    said = None;
-                    if result != "not_joined" {
-                        tracing::info!(result, "vault pull");
+            crate::pause_quiet::awake().await;
+            let delay = tokio::select! {
+                () = crate::pause_quiet::entered() => continue,
+                r = run_once() => match r {
+                    Ok(result) => {
+                        failures = 0;
+                        said = None;
+                        if result != "not_joined" {
+                            tracing::info!(result, "vault pull");
+                        }
+                        EVERY
                     }
-                    EVERY
-                }
-                Err(code) => {
-                    failures = failures.saturating_add(1);
-                    log_pull_failure(&code, failures, &mut said);
-                    backoff(failures)
-                }
+                    Err(code) => {
+                        failures = failures.saturating_add(1);
+                        log_pull_failure(&code, failures, &mut said);
+                        backoff(failures)
+                    }
+                },
             };
-            tokio::time::sleep(delay).await;
+            tokio::select! {
+                () = tokio::time::sleep(delay) => {}
+                () = crate::pause_quiet::entered() => {}
+            }
         }
     });
 }

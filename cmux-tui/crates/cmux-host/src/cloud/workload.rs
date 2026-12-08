@@ -56,6 +56,11 @@ pub const NET_BUSY_BYTES_PER_S: u64 = 64 * 1024;
 /// hold no parentheses at the start and end both).
 pub const NETWORK_BUSY: &str = "(network)";
 
+/// Synthetic socket-owner `comm` assigned by [`read_snapshot`] to the verified Cloud v2 machine
+/// agent (`cloud-ts-machine.service` running `.cmux/cloud-v2/agent.js`). Longer than Linux's
+/// 15-byte `TASK_COMM_LEN - 1`, so no user process can spoof it via `/proc/<pid>/comm`.
+pub const CLOUD_V2_AGENT_COMM: &str = "cmux-cloud-v2-agent";
+
 /// Processes by `comm` (exact) whose connections are keepalive and transport traffic, never a
 /// person's or an agent's transfer: the VPN and mesh daemons, remote access, the remote desktop
 /// daemon and cmux's own relay. Their sockets never make the network busy (nor do those of any
@@ -104,11 +109,13 @@ pub const SYSTEM_PROCESSES: &[&str] = &[
     "tailscaled",
     "containerd",
     "dockerd",
-    // cmux on the machine: this agent, the CLI, acpmux and its idle daemon, machine health.
+    // cmux on the machine: this agent, the CLI, acpmux and its idle daemon, machine health,
+    // and the verified Cloud v2 machine agent (synthetic >15-byte comm from `read_snapshot`).
     "cmux-host",
     "cmux",
     "acpmux",
     "cmux-machine-he",
+    CLOUD_V2_AGENT_COMM,
     // The image's desktop (Cloud computer use).
     "Xtigervnc",
     "Xvnc",
@@ -135,6 +142,8 @@ pub const SYSTEM_PROCESS_PREFIXES: &[&str] = &["cmux-tui", "__terminal"];
 /// counts as any process does.
 pub const AGENT_PROCESSES: &[&str] = &[
     "claude",
+    "claude-acp",
+    "claude-agent-ac",
     "codex",
     "codex-acp",
     "opencode",
@@ -145,6 +154,26 @@ pub const AGENT_PROCESSES: &[&str] = &[
     // Warmed claude-agent-acp under bun (cmux#77188).
     "node-MainThread",
 ];
+
+/// ACP adapter shims (also in [`AGENT_PROCESSES`]) that sit between a chat launcher (`acpmux` or
+/// `cloud-ts-machine.service`) and the coding agent CLI (`cloud-ts-machine` -> `node-MainThread`
+/// -> `claude`). [`chat_agents_with`] climbs through these to reach the launcher while still
+/// stopping at a coding agent so a nested agent spawned by an agent counts as workload.
+pub const ACP_ADAPTER_PROCESSES: &[&str] =
+    &["node-MainThread", "claude-agent-ac", "claude-acp", "codex-acp"];
+
+/// Whether a process is Cloud v2's `cloud-ts-machine.service` runtime
+/// (`bun .../.cmux/cloud-v2/agent.js`), verified by `comm`, systemd cgroup and NUL-delimited argv
+/// together so a user `bun` command spawned inside the same service cgroup is never exempted.
+pub fn is_cloud_v2_agent_proc(comm: &str, cgroup: &str, cmdline: &[u8]) -> bool {
+    if comm != "bun" || !cgroup.contains("cloud-ts-machine.service") {
+        return false;
+    }
+    cmdline
+        .split(|&b| b == 0)
+        .skip(1)
+        .any(|arg| arg == b".cmux/cloud-v2/agent.js" || arg.ends_with(b"/.cmux/cloud-v2/agent.js"))
+}
 
 /// The chat launcher's `comm`: an agent it started, through no shell and no terminal host, is a
 /// chat's agent.
@@ -246,9 +275,16 @@ pub fn parse_stat(pid: u32, text: &str) -> Option<ProcStat> {
 }
 
 /// The pids of the agents chats run: a process named in [`AGENT_PROCESSES`] whose parents reach
-/// [`CHAT_LAUNCHER`] within [`CHAT_DEPTH_MAX`] steps through no shell, no terminal host and no other
-/// agent. Anything else (an agent in a terminal, one a script started) is not a chat's.
+/// [`CHAT_LAUNCHER`] within [`CHAT_DEPTH_MAX`] steps through no shell, no terminal host and no
+/// other coding agent (climbing through [`ACP_ADAPTER_PROCESSES`] shims). Anything else (an agent
+/// in a terminal, one a script started) is not a chat's.
 pub fn chat_agents(procs: &[ProcStat]) -> BTreeSet<u32> {
+    chat_agents_with(procs, &BTreeSet::new())
+}
+
+/// Like [`chat_agents`], also treating `extra_launchers` (verified Cloud v2
+/// `cloud-ts-machine.service` pids) as chat launchers.
+pub fn chat_agents_with(procs: &[ProcStat], extra_launchers: &BTreeSet<u32>) -> BTreeSet<u32> {
     let by_pid: BTreeMap<u32, &ProcStat> = procs.iter().map(|p| (p.pid, p)).collect();
     procs
         .iter()
@@ -258,12 +294,12 @@ pub fn chat_agents(procs: &[ProcStat]) -> BTreeSet<u32> {
             for _ in 0..CHAT_DEPTH_MAX {
                 let Some(parent) = by_pid.get(&at) else { return false };
                 let comm = parent.comm.as_str();
-                if comm == CHAT_LAUNCHER {
+                if comm == CHAT_LAUNCHER || extra_launchers.contains(&parent.pid) {
                     return true;
                 }
                 if SHELLS.contains(&comm)
                     || comm.starts_with("__terminal")
-                    || AGENT_PROCESSES.contains(&comm)
+                    || (AGENT_PROCESSES.contains(&comm) && !ACP_ADAPTER_PROCESSES.contains(&comm))
                     || parent.ppid == 0
                 {
                     return false;
@@ -326,6 +362,8 @@ pub struct Snapshot {
     /// a peer), None for a socket no process was found holding. None for the whole list when a
     /// table did not read: the network then counts by bytes alone, as before.
     pub net_users: Option<Vec<Option<(u32, String)>>>,
+    /// Verified Cloud v2 `cloud-ts-machine.service` agent pids ([`is_cloud_v2_agent_proc`]).
+    pub cloud_v2_agents: BTreeSet<u32>,
 }
 
 /// The workload as the report carries it.
@@ -354,6 +392,7 @@ impl Snapshot {
             Some((pid, comm)) => {
                 !is_system_process(comm)
                     && !KEEPALIVE_PROCESSES.contains(&comm.as_str())
+                    && !self.cloud_v2_agents.contains(pid)
                     && !chats.contains(pid)
             }
         })
@@ -472,9 +511,13 @@ impl Tracker {
         let window_ms = snap.mono_ms.checked_sub(prev_ms).filter(|ms| *ms > 0)?;
         let clk_tck = snap.clk_tck.max(1);
         let mut busy = BTreeSet::new();
-        let chats = chat_agents(&snap.procs);
+        let chats = chat_agents_with(&snap.procs, &snap.cloud_v2_agents);
         for p in &snap.procs {
-            if p.kthread || is_system_process(&p.comm) || chats.contains(&p.pid) {
+            if p.kthread
+                || is_system_process(&p.comm)
+                || snap.cloud_v2_agents.contains(&p.pid)
+                || chats.contains(&p.pid)
+            {
                 continue;
             }
             // A process new since the last probe used all its ticks inside the window.
@@ -579,9 +622,21 @@ mod reader {
                 note_connected(&mut connected, &text);
             }
         }
+        let mut cloud_v2_agents = BTreeSet::new();
+        for p in procs.iter().filter(|p| !p.kthread && p.comm == "bun") {
+            let Ok(cgroup) = fs::read_to_string(proc_dir.join(format!("{}/cgroup", p.pid))) else {
+                continue;
+            };
+            let Ok(cmdline) = fs::read(proc_dir.join(format!("{}/cmdline", p.pid))) else {
+                continue;
+            };
+            if super::is_cloud_v2_agent_proc(&p.comm, &cgroup, &cmdline) {
+                cloud_v2_agents.insert(p.pid);
+            }
+        }
         let mut wanted: BTreeSet<u64> = sockets.iter().map(|(_, inode)| *inode).collect();
         wanted.extend(connected.iter().flatten().copied());
-        let owners = socket_owners(&proc_dir, &procs, &wanted);
+        let owners = socket_owners(&proc_dir, &procs, &wanted, &cloud_v2_agents);
         let listeners = sockets
             .iter()
             .map(|(port, inode)| (*port, owners.get(inode).map(|(_, comm)| comm.clone())))
@@ -600,6 +655,7 @@ mod reader {
             net_bytes: net_dev.as_deref().and_then(super::parse_net_dev),
             bridge_bytes: net_dev.as_deref().and_then(super::parse_bridge_bytes),
             net_users,
+            cloud_v2_agents,
         })
     }
 
@@ -622,6 +678,7 @@ mod reader {
         proc_dir: &Path,
         procs: &[ProcStat],
         wanted: &BTreeSet<u64>,
+        cloud_v2_agents: &BTreeSet<u32>,
     ) -> BTreeMap<u64, (u32, String)> {
         let mut owners: BTreeMap<u64, (u32, String)> = BTreeMap::new();
         if wanted.is_empty() {
@@ -629,6 +686,11 @@ mod reader {
         }
         for p in procs.iter().filter(|p| !p.kthread) {
             let Ok(fds) = fs::read_dir(proc_dir.join(format!("{}/fd", p.pid))) else { continue };
+            let comm = if cloud_v2_agents.contains(&p.pid) {
+                super::CLOUD_V2_AGENT_COMM
+            } else {
+                p.comm.as_str()
+            };
             for fd in fds.flatten() {
                 let Ok(target) = fs::read_link(fd.path()) else { continue };
                 let target = target.to_string_lossy();
@@ -641,7 +703,7 @@ mod reader {
                     let system =
                         owners.get(&inode).is_some_and(|(_, c)| super::is_system_process(c));
                     if !owners.contains_key(&inode) || system {
-                        owners.insert(inode, (p.pid, p.comm.clone()));
+                        owners.insert(inode, (p.pid, comm.to_owned()));
                     }
                 }
             }

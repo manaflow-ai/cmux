@@ -25,6 +25,7 @@ fn snap(mono_ms: u64, procs: Vec<ProcStat>) -> Snapshot {
         net_bytes: None,
         bridge_bytes: None,
         net_users: None,
+        cloud_v2_agents: BTreeSet::new(),
     }
 }
 
@@ -478,4 +479,121 @@ fn keepalive_traffic_never_holds_a_machine_awake() {
         vec![NETWORK_BUSY.to_owned()],
         "a container's download"
     );
+}
+
+#[test]
+fn cloud_v2_agent_detection_requires_unit_and_agent_script() {
+    let cg = "0::/system.slice/cloud-ts-machine.service\n";
+    assert!(is_cloud_v2_agent_proc("bun", cg, b"bun\0/home/cmux/.cmux/cloud-v2/agent.js\0"));
+    assert!(is_cloud_v2_agent_proc(
+        "bun",
+        cg,
+        b"/usr/local/bin/bun\0/home/cmux/.cmux/cloud-v2/agent.js\0host-mcp\0"
+    ));
+    // A user bun dev server spawned inside the same systemd service cgroup must never be exempted.
+    assert!(!is_cloud_v2_agent_proc("bun", cg, b"bun\0run\0dev\0"));
+    assert!(!is_cloud_v2_agent_proc("bun", cg, b"bun\0/tmp/agent.js\0"));
+    assert!(!is_cloud_v2_agent_proc(
+        "bun",
+        "0::/user.slice/user-1000.slice\n",
+        b"bun\0/home/cmux/.cmux/cloud-v2/agent.js\0"
+    ));
+    assert!(!is_cloud_v2_agent_proc("node", cg, b"node\0/home/cmux/.cmux/cloud-v2/agent.js\0"));
+}
+
+/// Cloud v2's `cloud-ts-machine.service` (`bun .../.cmux/cloud-v2/agent.js`) holds loopback
+/// proxy listeners, a control WebSocket, and ACP adapter + coding-agent children (`node-MainThread`
+/// -> `claude`): none of those make an idle VM read busy, while a user `bun run dev` in the same
+/// cgroup, a nested `claude`, or an agent's child `cargo` still does (cmux#77188).
+#[cfg(unix)]
+#[test]
+fn cloud_v2_agent_listeners_sockets_and_chat_agents_do_not_block_idle() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let write_proc = |pid: u32, ppid: u32, comm: &str, ticks: u64, cgroup: &str, cmdline: &[u8]| {
+        let fd_dir = r.join(format!("proc/{pid}/fd"));
+        fs::create_dir_all(&fd_dir).unwrap();
+        fs::write(
+            r.join(format!("proc/{pid}/stat")),
+            format!("{pid} ({comm}) S {ppid} 1 1 0 -1 4194560 0 0 0 0 {ticks} 0 0 0 20 0 1 0 77 0 0"),
+        )
+        .unwrap();
+        fs::write(r.join(format!("proc/{pid}/cgroup")), cgroup).unwrap();
+        fs::write(r.join(format!("proc/{pid}/cmdline")), cmdline).unwrap();
+        fd_dir
+    };
+
+    let cg = "0::/system.slice/cloud-ts-machine.service\n";
+    write_proc(1, 0, "systemd", 0, "0::/init.scope\n", b"/sbin/init\0");
+    let agent_fd = write_proc(100, 1, "bun", 0, cg, b"bun\0/home/cmux/.cmux/cloud-v2/agent.js\0");
+    // Agent holds a loopback LISTEN socket (inode 111, port 41000) and an ESTABLISHED control WS (inode 222).
+    symlink("socket:[111]", agent_fd.join("10")).unwrap();
+    symlink("socket:[222]", agent_fd.join("11")).unwrap();
+    // Agent's ACP adapter (`node-MainThread`) and coding agent (`claude`).
+    write_proc(110, 100, "node-MainThread", 0, cg, b"bun\0claude-agent-acp\0");
+    write_proc(111, 110, "claude", 0, cg, b"claude\0");
+
+    fs::create_dir_all(r.join("proc/net")).unwrap();
+    fs::write(
+        r.join("proc/net/tcp"),
+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+   0: 0100007F:A028 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 111 1 0\n\
+   1: 0A00000F:D2F0 22B8D1A2:01BB 01 00000000:00000000 02:000A8B5E 00000000  1000        0 222 2 0\n",
+    )
+    .unwrap();
+    fs::write(
+        r.join("proc/net/dev"),
+        "Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n  eth0: 1000 10 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n",
+    )
+    .unwrap();
+
+    let s1 = read_snapshot(r, 0).unwrap();
+    assert_eq!(s1.cloud_v2_agents, BTreeSet::from([100]));
+
+    // Second probe: agent, adapter, and claude all spike CPU and eth0 moves 6.4 MB (mesh traffic).
+    write_proc(100, 1, "bun", 500, cg, b"bun\0/home/cmux/.cmux/cloud-v2/agent.js\0");
+    write_proc(110, 100, "node-MainThread", 500, cg, b"bun\0claude-agent-acp\0");
+    write_proc(111, 110, "claude", 500, cg, b"claude\0");
+    fs::write(
+        r.join("proc/net/dev"),
+        "Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n  eth0: 6401000 100 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n",
+    )
+    .unwrap();
+    let s2 = read_snapshot(r, 30_000).unwrap();
+
+    let mut t = Tracker::default();
+    assert!(t.observe(&s1, 1_000).is_none());
+    let w = t.observe(&s2, 31_000).unwrap();
+    assert!(!w.busy(), "idle Cloud v2 agent + adapter + claude should be quiet: {w:?}");
+
+    // Now a user `bun run dev` inside the SAME cgroup opens port 3000 + a connected socket, and a
+    // nested `claude` + child `cargo` spin CPU: every one of them must count as real workload.
+    let dev_fd = write_proc(200, 111, "bun", 500, cg, b"bun\0run\0dev\0");
+    symlink("socket:[333]", dev_fd.join("12")).unwrap();
+    symlink("socket:[444]", dev_fd.join("13")).unwrap();
+    write_proc(201, 111, "claude", 500, cg, b"claude\0");
+    write_proc(202, 111, "bash", 0, cg, b"bash\0");
+    write_proc(203, 202, "cargo", 500, cg, b"cargo\0test\0");
+    fs::write(
+        r.join("proc/net/tcp"),
+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+   0: 0100007F:A028 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 111 1 0\n\
+   1: 0A00000F:D2F0 22B8D1A2:01BB 01 00000000:00000000 02:000A8B5E 00000000  1000        0 222 2 0\n\
+   2: 0100007F:0BB8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 333 1 0\n\
+   3: 0A00000F:D2F1 22B8D1A2:01BB 01 00000000:00000000 02:000A8B5E 00000000  1000        0 444 2 0\n",
+    )
+    .unwrap();
+    fs::write(
+        r.join("proc/net/dev"),
+        "Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n  eth0: 12801000 200 0 0 0 0 0 0 1000 10 0 0 0 0 0 0\n",
+    )
+    .unwrap();
+    let s3 = read_snapshot(r, 60_000).unwrap();
+    assert_eq!(s3.cloud_v2_agents, BTreeSet::from([100]), "user bun is not a Cloud v2 agent");
+    let w = t.observe(&s3, 61_000).unwrap();
+    assert_eq!(w.listening_ports, [3000], "only user bun's listener counts");
+    assert_eq!(w.busy_processes, ["(network)", "bun", "cargo", "claude"]);
 }

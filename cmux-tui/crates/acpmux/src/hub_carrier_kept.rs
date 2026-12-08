@@ -313,15 +313,15 @@ impl HubCarrier {
     /// One pass of [`Self::keep_reopening`]: every machine at once, each slot locked while its
     /// circuit opens, so a dial to that machine waits on this open rather than racing it.
     pub async fn reopen_closed(&self) -> usize {
+        // Machines with nothing kept go first, so closed non-held slots drop even while pausing.
+        self.kept.prune();
+        self.direct.kept.prune();
+        self.iroh.kept.prune();
         // While this VM is pausing (`pause_quiet.rs`), never reopen closed dialer circuits:
         // outbound handshakes mid-pause prep would leave sockets open to wake the frozen VM.
         if crate::pause_quiet::quiet() {
             return 0;
         }
-        // Machines with nothing kept go first, so the map is only those with something to keep.
-        self.kept.prune();
-        self.direct.kept.prune();
-        self.iroh.kept.prune();
         let slots: Vec<_> = self
             .kept
             .to_reopen()

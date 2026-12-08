@@ -76,6 +76,11 @@ pub const ACTIVITY_TURN_END_CAPABILITY: &str = "activity-turn-end";
 /// advertises this and counts none of them, so a dev server, a build or a cron job an agent left
 /// running is never paused.
 pub const ACTIVITY_WORKLOAD_CAPABILITY: &str = "activity-workload";
+/// Advertised with `activity-workload` once the workload probe knows Cloud v2's
+/// `cloud-ts-machine.service` daemon (`workload.rs`), so its idle control WebSocket and loopback
+/// listeners no longer trip `(network)` or `listening_ports`. cmux-platform exempts `(network)`
+/// only on older guests that omit this capability and honors it once advertised (cmux#77188).
+pub const ACTIVITY_WORKLOAD_CV2_CAPABILITY: &str = "activity-workload-cv2";
 /// Advertised while some acpmux daemon on the machine has reported to the agent socket and its
 /// count still holds ([`ACP_ACTIVITY_TTL_MS`]): acpmux runs and answers, so a keyed start is the
 /// one-exec enroll into that daemon (cmux-platform `acpmuxEnrollCommand`), not a restart. The
@@ -323,17 +328,18 @@ impl DaemonInfo {
         DaemonInfo { version: self.version.clone(), capabilities }
     }
 
-    /// The same block with `activity-workload` on (the workload is known and `activity` is on)
-    /// or off. [`Self::with_activity`] drops it: apply this after.
+    /// The same block with `activity-workload` and `activity-workload-cv2` on (the workload is
+    /// known and `activity` is on) or off. [`Self::with_activity`] drops them: apply this after.
     pub fn with_workload(&self, on: bool) -> DaemonInfo {
         let mut capabilities: Vec<String> = self
             .capabilities
             .iter()
-            .filter(|c| *c != ACTIVITY_WORKLOAD_CAPABILITY)
+            .filter(|c| *c != ACTIVITY_WORKLOAD_CAPABILITY && *c != ACTIVITY_WORKLOAD_CV2_CAPABILITY)
             .cloned()
             .collect();
         if on && capabilities.iter().any(|c| c == ACTIVITY_CAPABILITY) {
             capabilities.push(ACTIVITY_WORKLOAD_CAPABILITY.to_owned());
+            capabilities.push(ACTIVITY_WORKLOAD_CV2_CAPABILITY.to_owned());
         }
         DaemonInfo { version: self.version.clone(), capabilities }
     }
@@ -360,6 +366,7 @@ fn is_activity_capability(c: &str) -> bool {
         || c == ACTIVITY_PHASES_CAPABILITY
         || c == ACTIVITY_TURN_END_CAPABILITY
         || c == ACTIVITY_WORKLOAD_CAPABILITY
+        || c == ACTIVITY_WORKLOAD_CV2_CAPABILITY
 }
 
 /// The daemon block from one `identify` answer's `data`: version plus the
