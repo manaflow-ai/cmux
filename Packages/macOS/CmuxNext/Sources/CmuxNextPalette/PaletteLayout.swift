@@ -20,8 +20,12 @@ enum PaletteLayout {
         static let gap: CGFloat = 12
         static let inset: CGFloat = 8
         // Field (4).
-        static let fieldHeight: CGFloat = 58
-        static let fieldText: CGFloat = 20
+        // 55 with the query 3.5 below the middle: Raycast's query and first header (Lucas 2026-12-08: "fix the
+        // spacing"; measured on a 2x recording).
+        static let fieldHeight: CGFloat = 55
+        static let fieldTextDrop: CGFloat = 3.5
+        // 18, not Yab's 20 (Lucas 2026-12-08: a little smaller).
+        static let fieldText: CGFloat = 18
         static let magnifierGlyph: CGFloat = 20
         // List (5).
         static let rowHeight: CGFloat = 38
@@ -41,9 +45,9 @@ enum PaletteLayout {
         static let keyGap: CGFloat = 2
         // Foot (6).
         static let footRoom: CGFloat = 50
-        static let footPill: CGFloat = 34
+        static let footPill: CGFloat = 36
         static let footInset: CGFloat = 8
-        static let footPillPadding: CGFloat = 2
+        static let footPillPadding: CGFloat = 4
         static let footButtonLeading: CGFloat = 14
         static let footButtonTrailing: CGFloat = 12
         static let footKeysTrailing: CGFloat = 5
@@ -122,7 +126,9 @@ enum PaletteLayout {
     static func width(_ experiments: PaletteExperiments) -> CGFloat {
         railWidth(experiments) + listWidth + previewWidth(experiments)
     }
-    /// The field row: 58 pt, and the taller line of a larger text.
+    /// How far the query sits below the field row's middle: 3.5 pt.
+    static var fieldTextDrop: CGFloat { length(Spec.fieldTextDrop) }
+    /// The field row: 55 pt, and the taller line of a larger text.
     static var searchHeight: CGFloat { length(Spec.fieldHeight) + textGrowth(fieldFont) }
     /// Everything under the field: the list and the foot (417 pt). Fixed: it does not change with the result count.
     static var bodyHeight: CGFloat { length(Spec.bodyHeight) }
@@ -198,10 +204,10 @@ enum PaletteLayout {
 
     // MARK: Foot
 
-    /// The foot's pill: 34 pt high, 8 from the card's right and bottom edges.
+    /// The foot's pill: 36 pt high (Raycast's, Lucas 2026-12-08), 8 from the card's right and bottom edges.
     static var footPillHeight: CGFloat { length(Spec.footPill) + textGrowth(rowFont) }
     static var footInset: CGFloat { length(Spec.footInset) }
-    /// The room between the pill's edge and its buttons: 2 pt.
+    /// The room between the pill's edge and its buttons: 4 pt, so a hovered button is Raycast's concentric capsule.
     static var footPillPadding: CGFloat { length(Spec.footPillPadding) }
     static var footButtonLeading: CGFloat { length(Spec.footButtonLeading) }
     static var footButtonTrailing: CGFloat { length(Spec.footButtonTrailing) }
