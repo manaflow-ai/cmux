@@ -4,6 +4,7 @@ import { renderFrameCSS } from "./renderBase";
 import { RENDER_FRAME_MIN_HEIGHT } from "./renderCall";
 
 const EXPANDED_MAX_HEIGHT = 4000;
+const RENDER_FRAME_REPORTED_MIN_HEIGHT = 40;
 
 export type RenderActionPayload =
   | { action: "run-command"; command: string; cwd?: string }
@@ -135,7 +136,7 @@ export function useRenderFrame(
         Number.isFinite(message.height)
       ) {
         if (actionPending.current) return;
-        setHeight(Math.min(EXPANDED_MAX_HEIGHT, Math.max(RENDER_FRAME_MIN_HEIGHT, Math.ceil(message.height))));
+        setHeight(Math.min(EXPANDED_MAX_HEIGHT, Math.max(RENDER_FRAME_REPORTED_MIN_HEIGHT, Math.ceil(message.height))));
       } else if (message.type === "cmux-render-action") {
         const handler = onActionRef.current;
         if (!handler || !actionToken || message.token !== actionToken || actionPending.current) return;

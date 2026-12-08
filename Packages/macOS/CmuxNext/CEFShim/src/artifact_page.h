@@ -212,8 +212,15 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
   }
   function size() {
     var body = document.body;
-    post({type:"cmux-render-size",height:Math.ceil(Math.max(
-      document.documentElement.scrollHeight,body ? body.scrollHeight : 0))},"*");
+    var height = document.documentElement.scrollHeight;
+    if (body) {
+      var cs = getComputedStyle(body);
+      var mt = parseFloat(cs.marginTop) || 0;
+      var mb = parseFloat(cs.marginBottom) || 0;
+      var bh = Math.max(body.offsetHeight, body.scrollHeight) + mt + mb;
+      if (bh > 0) height = body.scrollHeight > document.documentElement.clientHeight ? Math.max(height, bh) : bh;
+    }
+    post({type:"cmux-render-size",height:Math.ceil(height)},"*");
   }
   function show(event) {
     var data = event.data;
@@ -229,7 +236,9 @@ inline char kArtifactDocument[] = R"HTML(<!doctype html>
     theme.textContent = typeof data.css === "string" ? data.css : "";
     var head = document.head || document.documentElement;
     head.insertBefore(theme,head.firstChild);
-    new ResizeObserver(size).observe(document.documentElement);
+    var ro = new ResizeObserver(size);
+    ro.observe(document.documentElement);
+    if (document.body) ro.observe(document.body);
     addEventListener("load",size); size();
   }
   addEventListener("message",show);

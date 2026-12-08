@@ -420,3 +420,45 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
     }),
   ).toBeUndefined();
 });
+
+test("Compact render cards shrink to reported content height down to 40px floor", async () => {
+  const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
+  const { RenderActionContext, ranRenders } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+
+  ranRenders.clear();
+  act(() => {
+    root!.render(
+      <RenderActionContext.Provider value={{ sessionId: "s-compact" }}>
+        <RenderCard call={{ title: "Compact", html: "<button>Go</button>" }} />
+      </RenderActionContext.Provider>,
+    );
+  });
+
+  const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Run"))!;
+  act(() => runBtn.click());
+  const iframe = host.querySelector("iframe")!;
+  const target = iframe.contentWindow!;
+  expect(iframe.style.height).toBe("120px");
+
+  act(() => {
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-size", height: 76 },
+        source: target,
+        origin: "null",
+      }),
+    );
+  });
+  expect(iframe.style.height).toBe("76px");
+
+  act(() => {
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-size", height: 12 },
+        source: target,
+        origin: "null",
+      }),
+    );
+  });
+  expect(iframe.style.height).toBe("40px");
+});

@@ -7933,7 +7933,7 @@ a.cv-sha:focus-visible {
   gap: var(--ds-space-2);
   min-height: calc(var(--grid-row) + var(--grid-half-step));
   box-sizing: border-box;
-  padding: 0 var(--ds-space-1) 0 calc(var(--ds-space-2) + var(--grid-half-step));
+  padding: 0 var(--ds-space-1) 0 calc(var(--ds-space-3) + var(--grid-half-step));
 }
 .acpmux-render-card-head .acpmux-review-changes {
   display: inline-flex;
