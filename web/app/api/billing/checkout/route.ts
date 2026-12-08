@@ -505,6 +505,32 @@ function nextCheckoutDestination(
     : NextResponse.redirect(url);
 }
 
+async function nextPlanUpgradeResponse(
+  request: NextRequest,
+  userId: string,
+  activePlan: NextPlanId,
+  plan: NextPlanId,
+  attribution: CheckoutAttribution,
+  authenticatedUserId?: string,
+): Promise<NextResponse> {
+  const origin = requestOrigin(request);
+  const upgrade = await nextPlanUpgradeSession(userId, origin).catch((error: unknown) => {
+    captureBillingError(error, { route: "/api/billing/checkout", stackUserId: userId, plan });
+    return null;
+  });
+  if (upgrade?.url) {
+    captureCheckoutDecision(userId, plan, activePlan, "manage_billing", attribution, CHECKOUT_BILLING_INTERVAL);
+    return nextCheckoutDestination(authenticatedUserId, upgrade.url, plan, "portal");
+  }
+  if (authenticatedUserId) {
+    return nextCheckoutDestination(authenticatedUserId, new URL("/dashboard/billing", origin), plan, "dashboard");
+  }
+  const portalURL = new URL("/api/billing/portal", origin);
+  forwardCheckoutAttribution(request.nextUrl.searchParams, portalURL);
+  captureCheckoutDecision(userId, plan, activePlan, "manage_billing", attribution, CHECKOUT_BILLING_INTERVAL);
+  return NextResponse.redirect(portalURL);
+}
+
 /**
  * Checkout for a cmux NEXT Cloud plan: a monthly subscription of its own on
  * the person's billing customer, next to any classic plan they hold. A NEXT
@@ -543,21 +569,7 @@ async function stripeNextPlanCheckout(
     }
     if (activeNextPlan) {
       // An upgrade switches the one NEXT subscription in the portal's plan-switch flow.
-      const upgrade = await nextPlanUpgradeSession(stackUserId, requestOrigin(request)).catch((error: unknown) => {
-        captureBillingError(error, { route: "/api/billing/checkout", stackUserId, plan });
-        return null;
-      });
-      if (upgrade?.url) {
-        captureCheckoutDecision(user.id, plan, activeNextPlan, "manage_billing", attribution, interval);
-        return nextCheckoutDestination(authenticatedUserId, upgrade.url, plan, "portal");
-      }
-      if (authenticatedUserId) {
-        return nextCheckoutDestination(authenticatedUserId, new URL("/dashboard/billing", requestOrigin(request)), plan, "dashboard");
-      }
-      const portalURL = new URL("/api/billing/portal", requestOrigin(request));
-      forwardCheckoutAttribution(request.nextUrl.searchParams, portalURL);
-      captureCheckoutDecision(user.id, plan, activeNextPlan, "manage_billing", attribution, interval);
-      return NextResponse.redirect(portalURL);
+      return await nextPlanUpgradeResponse(request, stackUserId, activeNextPlan, plan, attribution, authenticatedUserId);
     }
 
     const price = await resolveNextPlanPrice(plan);
