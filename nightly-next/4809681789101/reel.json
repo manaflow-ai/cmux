@@ -1,0 +1,199 @@
+{
+  "version": 1,
+  "build": "4809681789101",
+  "notes": "notes/4809681789101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77467,
+      "title": "fix ci: nightly-next tick accepts the promoter's golden-compile fallback",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77454,
+      "title": "ios: ChiefTabUITests read the side tab bar's buttons while the bar settles",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77388,
+      "title": "loop: drop stale deps artifacts when the slot cargo target is still over its cap",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77404,
+      "title": "scripts/measure: acpmux-incremental-rebuild.sh, per-area rebuild seconds for the acpmux split",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77343,
+      "title": "nightly golden compile: wake main's nightly-next tick the moment a commit is golden",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77496,
+      "title": "chat-move readback: move through Cloud v2's bridge (cmux move asks v1 verbs #76577 removed)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77490,
+      "title": "ci: host-ssh-fingerprints step, so the fingerprint read-back runs on a chosen Linux worker",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77462,
+      "title": "CmuxNext: re-record the sidebar mirror fixture on Linux",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77476,
+      "title": "cmux-next tests: fix the two tip compile errors that keep `swift test` red",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77274,
+      "title": "fix(omnibar): isolate omnibar state per tab, surface, and browser instance",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75834,
+      "title": "ci: declare four runs-on variables; the land gate runs the strict new-name scan",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77097,
+      "title": "cmux NEXT settings: a loaded setting's reader observes a non-generic revision, not a generic class",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77097/hv-1916277a73fa-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77418,
+      "title": "refactor(chief): keep the owner-connected comment within the App line budget",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77157,
+      "title": "acpmux: an unattended fleet Mac resumes restored work in its home folder after a daemon restart",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77276,
+      "title": "acpmux: admission redirect skips peers lacking gh/wt",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76991,
+      "title": "cmux-chat-index: search lines with memmem (21x; acpmux startup rescan CPU spin)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77474,
+      "title": "nextest config: name the binary that holds two moved acpmux tests (#77270)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77201,
+      "title": "Keep the Cloud copy as the source: promoted record, seed promote [--undo], seed.promoted (RFD 0206 option 3, step 3)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74972,
+      "title": "Move 50 unused measurement harnesses to cmux-ci",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76660,
+      "title": "cloud journey: the model stub never races the login copy's installer",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77409,
+      "title": "clippy gate: a lint the change orphans (unused import, dead code) blocks like one on its own line",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77415,
+      "title": "cmux move: wait for the app's first Cloud machine list",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77134,
+      "title": "ci(mirror-checkout): offer the checkout to an optional host hook first",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77329,
+      "title": "cloud-ts: pin what a projected chat does when the computer folder is deleted (RFD 0206)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77267,
+      "title": "iOS Browse Folders: New Agent Chat and New Terminal, labeled, one glass each",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77267/taps-272-17pm.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77427,
+      "title": "measure: host-ssh-fingerprints.sh reads a host's sshd key fingerprints from a job on it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76683,
+      "title": "Share terminal startup hooks across the app and daemon",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77410,
+      "title": "live code: seed the first live build's DerivedData from the commit's build",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76963,
+      "title": "Retry stalled R2 lease acquisition reads sooner",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77411,
+      "title": "swift-rebuild-delta: edit LabelText, assert the new-function patch, print the warm breakdown",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77264,
+      "title": "acpmux: fleet hold allow entry harness:FAMILY exempts that harness's chats",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
