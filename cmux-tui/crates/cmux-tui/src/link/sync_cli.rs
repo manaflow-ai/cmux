@@ -49,6 +49,16 @@ pub(super) use relay::relay;
 mod fresh;
 mod remote;
 mod roots;
+/// A promotion candidate's or promoted folder's store root, kept alive with no push (RFD 0206
+/// option 3, step 4; [`roots::keep_alive`]).
+pub(in crate::link) use roots::keep_alive as keep_root_alive;
+
+/// Seconds since 1970, 0 on a clock before it.
+pub(in crate::link) fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
 mod seed_pull;
 mod small_writes;
 pub(crate) mod sync_back;
