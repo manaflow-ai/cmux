@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "build": "4799771225901",
+  "notes": "notes/4799771225901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76727,
+      "title": "Share layout validation and committed screen events",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76727/hv-8eb8ea7b1f48-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77033,
+      "title": "Browser: simplify toolbar profile menu on custom GlassMenu UI",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76948,
+      "title": "fix(next): render gated Cloud row on one line with lock Upgrade and Sign in pills",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76948/hv-7cfe682c51d7-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 74905,
+      "title": "Sidebar follows the selection: a selected row is never left under the Needs You tray or the traffic lights",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74905/hv-f604096b87a9-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76999,
+      "title": "Model picker: chosen-model check takes the theme's lit accent",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76999/hv-b4e516701516-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76908,
+      "title": "ci(nightly): reuse golden checkout objects during fetch",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76815,
+      "title": "Check the workspace benchmark’s chat daemon across relaunch",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76642,
+      "title": "ci: fan out unittest_shard-capable tests in run_python_test_lane under --jobs > 1",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76607,
+      "title": "cmux-next omnibar: the typed search names its engine; rows bold what they add (Chrome parity)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76607/hv-d9a677cb4d7a-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76938,
+      "title": "fix(next): inherit folder and Ghostty working-directory on New Tab page workspaces",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76940,
+      "title": "ci(nightly): promote after the current cmux-tui tree verifies",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76949,
+      "title": "perf(webviews): speed up Vite+ HMR dev loop (dev no-compiler mode, warm-up exit, bash 5.3 guard)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76949/hv-f0aca6e61339-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76278,
+      "title": "ci: credential-free cmux-linux jobs overflow to Blacksmith/Namespace",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76951,
+      "title": "scripts: tab_content_targets reachable() sends a User-Agent (base red on cdn-user-agent)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76830,
+      "title": "fast-tier receipt: record which warm start the Swift build had (restored seed, retained owned slot, cold)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77003,
+      "title": "studio look (t3-code): short model menu, hide the top Chief section",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73493,
+      "title": "auto-journey: prove the hard move to Cloud on staging (history, hostname, shell on the machine)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71678,
+      "title": "acpmux: move a movable start off a lane host under its disk floor",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71678/hv-793695b66829-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76997,
+      "title": "tests: sync owned-mac no-sudo allowlist from cmux-infra (base red: stale cloud-journey entry)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72890,
+      "title": "ci: check the fast-gate registry on the landing candidate",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76336,
+      "title": "cmux-tui fat musl legs: fail in seconds on a runner under 24 GiB, before the checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76557,
+      "title": "Share relay allocation handling across reconnects",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76557/hv-ebe6904f3561-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76411,
+      "title": "Remove unused seed upload prototype and RPC helper",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76411/hv-8e4e43fb3e7e-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76869,
+      "title": "ci(fast-gates): guard the empty reuse array for bash 3.2",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76982,
+      "title": "Add swift-rebuild-delta measure: cold vs warm one-file CmuxNextDesign rebuild vs live-code patch",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76841,
+      "title": "build-package: a green leg stores its result; the same key reuses it",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76978,
+      "title": "cmux next: no chevron on a worked for that holds nothing",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76978/hv-e07736a96fdc-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
