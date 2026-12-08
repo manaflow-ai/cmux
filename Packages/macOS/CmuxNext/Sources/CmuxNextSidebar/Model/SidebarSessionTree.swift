@@ -46,7 +46,9 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     public var foldsDeep: Bool
     /// Sessions started by agents stay out of the list (`sidebar.showAgentSessions` off, the default; Leo 2026-11-25
     /// about the nested helper sessions: "idk who asked for those in teh sidebar. it's weird"): a workspace with a
-    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``) and one in `keeps` (the
+    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``), one whose turn runs
+    /// (``SidebarAgentState/running``; Leo 2026-12-06, of "16 sessions are working": "just show these on my sidebar
+    /// and give them proper names") and one in `keeps` (the
     /// selection: a session opened from Command-K, a notification or its parent chat's list shows while selected).
     /// Those draw as their own top-level rows, never nested under a parent (Leo 2026-11-27, of the sidebar: "the
     /// subagent sessoins being hidden per workspace"): no ancestor comes back with them. The parent chat lists them
@@ -100,8 +102,10 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     }
 
     /// Whether `state` keeps an agent-started session drawn while `hidesStarted` hides the rest: a question or a
-    /// permission waits on the person. Nothing waiting on them is ever hidden.
-    public static func needsPerson(_ state: SidebarAgentState) -> Bool { state == .blocked }
+    /// permission waits on the person (nothing waiting on them is ever hidden), or a turn runs. Leo 2026-12-06, of
+    /// his coordinator's "16 sessions are working": "just show these on my sidebar and give them proper names". A
+    /// working agent session draws while it works and hides again once its turn ends.
+    public static func needsPerson(_ state: SidebarAgentState) -> Bool { state == .blocked || state == .running }
 
     /// The agent-started sessions `hidesStarted` leaves out of the list, as indices into `ids` (one list's workspaces,
     /// nil: a group or an item); none while it is off. `state` reads a row's state by index. A kept row (it needs the
@@ -214,8 +218,10 @@ public final class SidebarSessionTree {
             // Only the agents' states moved (a lane's turn started or ended, many a second across 10,000 sessions):
             // `statesRevision`, which redraws no row unless a folded parent rolls them up. Anything else: the shape.
             if state?.parents != oldValue?.parents { parentsRevision &+= 1 }
-            let nowNeedsPerson = state?.needsPerson
-            let wasNeedsPerson = oldValue?.needsPerson
+            // Only agent-started rows draw by their state (a working or blocked one shows while the rest hide), so a
+            // top-level lane's turn starting or ending stays on the cheap state path.
+            let nowNeedsPerson = state.map { s in s.needsPerson.filter { s.parents[$0] != nil } }
+            let wasNeedsPerson = oldValue.map { s in s.needsPerson.filter { s.parents[$0] != nil } }
             // Pull-request answers travel in the same feed value as lane states, but badges patch their rows through
             // `pullRequestsRevision`. Compare only the tree's structural identity here so a badge read does not lay
             // out the whole sidebar. A state write with the same structural identity takes the cheap state path.
@@ -236,7 +242,10 @@ public final class SidebarSessionTree {
         guard liveState != nil, liveState?.states[id] != agent else { return }
         let needed = liveState?.needsPerson.contains(id) == true
         withMutation(keyPath: \.state) { liveState?.setState(agent, for: id) }
-        if needed != (agent.map { SidebarSessionTreeState.needsPerson($0) } ?? false) { shapeRevision &+= 1 } else { statesRevision &+= 1 }
+        // Only an agent-started row shows or hides when it starts or stops needing the person or working; a person's
+        // own chat starting or ending a turn (many a second) stays on the cheap state revision.
+        let started = liveState?.parents[id] != nil
+        if started, needed != (agent.map { SidebarSessionTreeState.needsPerson($0) } ?? false) { shapeRevision &+= 1 } else { statesRevision &+= 1 }
     }
     /// The lineage drawn last while acpmux's lanes were live (child to parent), kept across launches: the last run's,
     /// then this run's. While the lanes are not live (a launch before the watch's first page, a watch gap) the feed

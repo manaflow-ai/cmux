@@ -155,20 +155,33 @@ fn a_folded_parent_rolls_up_everything_under_it_by_state() {
 }
 
 #[test]
-fn hidden_started_sessions_keep_the_blocked_and_kept_ones_with_their_ancestors() {
-    let list = ids(&[Some("root"), Some("lane"), Some("sub"), Some("other"), None]);
+fn hidden_started_sessions_keep_the_blocked_working_and_kept_ones_with_their_ancestors() {
+    let list =
+        ids(&[Some("root"), Some("lane"), Some("sub"), Some("other"), Some("working"), None]);
     let tree = SessionTree {
-        parents: parents(&[("lane", "root"), ("sub", "lane"), ("other", "root")]),
+        parents: parents(&[
+            ("lane", "root"),
+            ("sub", "lane"),
+            ("other", "root"),
+            ("working", "root"),
+        ]),
         hides_started: true,
         ..SessionTree::default()
     };
-    let states = [AgentState::Idle, AgentState::Idle, AgentState::Blocked, AgentState::Running];
+    // Leo 12-06: "just show these on my sidebar": a working started session draws; an idle one hides.
+    let states = [
+        AgentState::Idle,
+        AgentState::Idle,
+        AgentState::Blocked,
+        AgentState::Idle,
+        AgentState::Running,
+    ];
     assert_eq!(tree.hidden_started(&list, &states), BTreeSet::from([3]));
     let rows = tree_rows(&list, &states, Some(&tree), false);
     let drawn: Vec<(i64, i64)> = rows.iter().map(|r| (r.index, r.depth)).collect();
-    assert_eq!(drawn, vec![(0, 0), (1, 1), (2, 2), (4, 0)]);
+    assert_eq!(drawn, vec![(0, 0), (1, 1), (2, 2), (4, 1), (5, 0)]);
     assert!(rows.iter().all(|r| r.fold.is_none() && r.roll_up.is_none()));
-    assert!(tree_rows(&list, &states, Some(&tree), true).len() == 5, "a filter finds them all");
+    assert!(tree_rows(&list, &states, Some(&tree), true).len() == 6, "a filter finds them all");
 }
 
 #[test]

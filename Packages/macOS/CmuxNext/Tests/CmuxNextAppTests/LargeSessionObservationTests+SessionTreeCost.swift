@@ -127,6 +127,22 @@ extension LargeSessionObservationTests {
         #expect(tree.state == SidebarSessionTreeState(parents: [b: a], states: [a: .idle]))
         #expect(tree.state?.needsPerson == [])
         #expect((tree.shapeRevision, tree.statesRevision) == (shape + 1, states))
+        (shape, states) = (tree.shapeRevision, tree.statesRevision)
+
+        // Leo 12-06: "just show these on my sidebar": an agent-started session's turn starting or ending shows or hides
+        // its row (a shape change); a top-level lane's stays on the cheap state path.
+        tree.setAgentState(.running, for: b)
+        #expect(tree.state?.needsPerson == [b])
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape + 1, states), "a started session starting work")
+        (shape, states) = (tree.shapeRevision, tree.statesRevision)
+        tree.setAgentState(.running, for: a)
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape, states + 1), "a top-level lane starting work")
+        (shape, states) = (tree.shapeRevision, tree.statesRevision)
+        tree.state = SidebarSessionTreeState(parents: [b: a], states: [a: .idle, b: .running])
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape, states + 1), "a whole write moving only a lane")
+        (shape, states) = (tree.shapeRevision, tree.statesRevision)
+        tree.setAgentState(.idle, for: b)
+        #expect((tree.shapeRevision, tree.statesRevision) == (shape + 1, states), "a started session ending its turn")
     }
 
     /// The lane store tells a state watcher of the one session whose state changed, for a single write and a write

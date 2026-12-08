@@ -461,11 +461,14 @@ import Testing
                                            foldsDeep: true, hidesStarted: true)
         let order = Self.sections([Self.coordinator, Self.lane, Self.sub, Self.reviewer, Self.mine])
         let drawn = Self.rows(order, tree: tree)
-        #expect(drawn.map(\.id) == [Self.coordinator, Self.reviewer, Self.mine])
-        #expect(drawn.map(\.content.treeDepth) == [0, 0, 0])
+        // The working one draws too (Leo 12-06: "just show these on my sidebar").
+        #expect(drawn.map(\.id) == [Self.coordinator, Self.sub, Self.reviewer, Self.mine])
+        #expect(drawn.map(\.content.treeDepth) == [0, 0, 0, 0])
         // Open: nothing folds while agent-started rows hide, so no fold can hide the one waiting.
         #expect(drawn.allSatisfy { $0.content.treeFold == nil && $0.content.rollUp == nil })
         tree.states = [Self.reviewer: .failed, Self.sub: .running, Self.lane: .finishedUnread]
+        #expect(Self.rows(order, tree: tree).map(\.id) == [Self.coordinator, Self.sub, Self.mine])
+        tree.states = [Self.reviewer: .failed, Self.sub: .idle, Self.lane: .finishedUnread]
         #expect(Self.rows(order, tree: tree).map(\.id) == [Self.coordinator, Self.mine])
         // A terminal agent's hook says it waits (no lane): the row stays.
         tree.states = [:]
@@ -492,6 +495,13 @@ import Testing
         #expect(tree.patchChangesHidden(from: idle, to: asks))
         #expect(tree.patchChangesHidden(from: asks, to: idle))
         #expect(!tree.patchChangesHidden(from: idle, to: stepped))
+        var works = idle
+        works.activity = .working(progress: nil)
+        var worksOn = works
+        worksOn.title = "lane, step 3"
+        #expect(tree.patchChangesHidden(from: idle, to: works), "a hidden row starting work shows")
+        #expect(tree.patchChangesHidden(from: works, to: idle), "and hides once it ends")
+        #expect(!tree.patchChangesHidden(from: works, to: worksOn), "a step while it works")
         tree.hidesStarted = false
         #expect(!tree.patchChangesHidden(from: idle, to: asks))
     }
@@ -501,12 +511,22 @@ import Testing
     @Test func blockedStateChangesTheHiddenRowsShape() {
         let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: false)
-        tree.state = SidebarSessionTreeState(parents: [Self.lane: Self.coordinator], states: [Self.lane: .running])
+        tree.state = SidebarSessionTreeState(parents: [Self.lane: Self.coordinator], states: [Self.lane: .idle])
         let initialShape = tree.shapeRevision
         let initialStates = tree.statesRevision
-        tree.state?.states[Self.lane] = .idle
+        tree.state?.states[Self.lane] = .finishedUnread
         #expect(tree.shapeRevision == initialShape)
         #expect(tree.statesRevision > initialStates)
+        // Leo 12-06: "just show these on my sidebar": a hidden helper whose turn starts shows, and hides once it ends.
+        tree.state?.states[Self.lane] = .running
+        #expect(tree.shapeRevision > initialShape)
+        #expect(tree.drawn?.needsPerson == [Self.lane])
+        let working = tree.shapeRevision
+        tree.state?.states[Self.coordinator] = .running
+        #expect(tree.shapeRevision == working, "a top-level lane's turn stays on the state path")
+        tree.state?.states[Self.lane] = .idle
+        #expect(tree.shapeRevision > working)
+        #expect(tree.drawn?.needsPerson == [])
         let beforeBlocked = tree.shapeRevision
         tree.state?.states[Self.lane] = .blocked
         #expect(tree.shapeRevision > beforeBlocked)
