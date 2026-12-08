@@ -4266,7 +4266,6 @@
       "enum" : [
         "fullAccess",
         "approvedApps",
-        "askEveryTime",
         "lookOnly",
         "off"
       ],
