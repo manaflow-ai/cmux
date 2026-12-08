@@ -1,3 +1,4 @@
+import CmuxEgress
 import Foundation
 
 /// Where a path that a reply names is, for its chip (decision D4). The path is untrusted reply
@@ -94,13 +95,11 @@ nonisolated struct AgentPaneReplyPaths {
     }
 
     /// Folders under the home folder that hold credentials, and file names that are secrets. A
-    /// path in one of them, or a name that matches, is never a chip (D4).
-    static let deniedFolders = [".ssh", ".gnupg", "Library/Keychains", ".aws", ".config/gh"]
+    /// path in one of them, or a name that matches, is never a chip (D4). The shared rule's
+    /// (CmuxEgress `WebMedia`, schemas/web-media/policy.json `local`), the Chief pane's too.
+    static let deniedFolders = WebMedia.deniedFolders
 
-    static func isDeniedName(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower.hasSuffix(".pem") || lower.hasSuffix(".key") || lower.hasPrefix(".env")
-    }
+    static func isDeniedName(_ name: String) -> Bool { WebMedia.isDeniedName(name) }
 
     /// The absolute path `text` names, before symlinks: `~/` from home, a relative path from
     /// ``base``, `file://` URLs decoded, `..` and `.` removed. Nil for text that is not a path.
@@ -206,7 +205,8 @@ nonisolated struct AgentPaneReplyPaths {
     }
 
     /// Movies AVFoundation reads (``AgentPaneVideoInfo``); the page's `isVideoAttachment` names the same.
-    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+    /// The shared rule's (``WebMedia/localVideoExtensions``), which the Chief pane plays by too.
+    static let videoExtensions = WebMedia.localVideoExtensions
 
     static func isVideoPath(_ text: String) -> Bool {
         guard let path = imagePath(text) else { return false }

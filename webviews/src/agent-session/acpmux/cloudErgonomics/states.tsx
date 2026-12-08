@@ -55,7 +55,6 @@ const inPlace =
 
 function cloudStartHandlers(record: Recorder) {
   return {
-    onAnswer: inPlace(record, "answer the start's question"),
     // retry-prompt-ok: CloudStartView's Retry sends the start prompt again and starts a billed Cloud machine.
     onRetry: inPlace(record, "retry the start"),
     // cloudSignInRetry: the browser sign-in, then the same start goes again by itself.
