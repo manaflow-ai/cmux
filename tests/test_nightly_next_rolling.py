@@ -759,6 +759,28 @@ class OverlapRuleTests(unittest.TestCase):
         self.assertFalse(go, reason)
         self.assertIn("split jobs", reason)
 
+    def test_the_signer_visit_holds_the_slot_and_frees_it_when_signing_ends(self):
+        """Leo, 2026-12-08: signer Macs do nothing but sign. With the split, nightly-next-sign-app holds the signer;
+        nightly-next-one (notarize, DMG, publish off the signer) holds none."""
+        def split(sign_status, one_status):
+            sign = job(rolling.SIGN_JOB, sign_status, 5, "mac" if sign_status != "pending" else "")
+            if sign_status == "completed":
+                sign["conclusion"] = "success"
+            one = job("nightly-next-one", one_status, 1, "pool" if one_status == "in_progress" else "")
+            one["steps"] = [{"name": "Notarize the signed DMG and finish it", "status": "in_progress", "conclusion": None}]
+            return [job("decide", "completed", 20, "r"), sign, one]
+
+        signing = [(run(i, 30 - 5 * i, head_sha=sha * 40), split("in_progress", "pending"))
+                   for i, sha in ((1, "c"), (2, "d"), (3, "e"))]
+        go, reason = self.decide([*signing, (run(4, 5, head_sha=HEAD), [])])
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        signed = [(run(i, 30 - 5 * i, head_sha=sha * 40), split("completed", "in_progress"))
+                  for i, sha in ((1, "c"), (2, "d"), (3, "e"))]
+        go, reason = self.decide([*signed, (run(4, 5, head_sha=HEAD), [])])
+        self.assertTrue(go, reason)
+        self.assertIn("0 of 3 nightly-next slots building", reason)
+
     def test_nothing_waiting_never_promotes(self):
         runs = [run(1, 20, head_sha=HEAD)]
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: ONE_BUILDING, promotions=[],

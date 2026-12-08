@@ -174,6 +174,9 @@ LEAVE_SLOT_STEP = "Leave the build slot to a newer nightly-next push"
 ONE_JOB = "nightly-next-one"
 LEAVE_ONE_STEP = "Leave the push slot to a newer nightly-next push"
 LEAVE_STEPS = {RESOLVE_JOB: LEAVE_SLOT_STEP, ONE_JOB: LEAVE_ONE_STEP}
+# The signer visit once nightly-next-one's notarize, DMG and publish run off the signer (feat-cmux-next's
+# nightly-next-sign-app). It holds the signer's push group and ends when signing ends, so it is the run's slot job.
+SIGN_JOB = "nightly-next-sign-app"
 # nightly-next-one's steps from which its run is finishing: feat-cmux-next's nightly-next-one asks this tick in the first,
 # just before the second, so the next run's promotion, preflight, decide and resolve run during the holder's notarize
 # and publish instead of after it (4.7 min, 21:38:45 to 21:43:25; push runs 43634178843, 43642011551, 43644053566
@@ -217,6 +220,13 @@ def leaving_slot(jobs: list[dict]) -> bool:
     others = [job for job in jobs if job.get("name") not in leaving and (job.get("status") in ("in_progress", "waiting")
               or job.get("status") in ("queued", "pending", "requested") and job.get("runner_name"))]
     return bool(leaving) and not others
+
+
+def slot_job(jobs: list[dict]) -> dict | None:
+    """The job that holds a signer slot: the signer visit (SIGN_JOB) when the run has one, else nightly-next-one.
+    Leo, 2026-12-08: signer Macs do nothing but sign, so a run's slot frees when its signing ends."""
+    sign = next((job for job in jobs if job.get("name") == SIGN_JOB and job.get("conclusion") != "skipped"), None)
+    return sign or next((job for job in jobs if job.get("name") == ONE_JOB), None)
 
 
 def finishing(jobs: list[dict]) -> bool:
@@ -556,11 +566,11 @@ def _decide_overlap(now, open_runs, jobs_once, published, slots, since_start, ca
         if run.get("id") in repeats:
             repeat_runs += 1
             continue
-        one = next((job for job in jobs if job.get("name") == ONE_JOB), None)
+        one = slot_job(jobs)
         if one is None or one.get("status") != "in_progress":
             waiting_runs += 1
             continue
-        if finishing(jobs):
+        if one.get("name") == ONE_JOB and finishing(jobs):
             continue
         building.append(run)
     spacing = min(cadence_minutes, OVERLAP_SPACING_MINUTES) if cadence_minutes else 0
