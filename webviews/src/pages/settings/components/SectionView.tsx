@@ -120,6 +120,8 @@ export function SectionView({
     .filter((group) => group.rows.length > 0);
   // Each row's level and the merged cards (rowLevels.ts).
   const cards = arrangeGroups(category.id, groups, focus);
+  // Keyboard renders its Open Keyboard Shortcuts action inline as the first row of Shortcuts and Layout.
+  const trailingActions = category.id === "keyboard" ? [] : actions;
   return (
     <div className="section" data-section={category.id}>
       <h1 className="section-title">{text(category.title)}</h1>
@@ -145,7 +147,7 @@ export function SectionView({
       {trail.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />
       ))}
-      {actions.map((id) => (
+      {trailingActions.map((id) => (
         <SectionActions key={id} section={id} />
       ))}
       {APPEARANCE_CATEGORIES.includes(category.id) && !phase1Cards?.hideAppearanceBar && (

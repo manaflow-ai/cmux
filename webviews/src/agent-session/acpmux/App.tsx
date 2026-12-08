@@ -508,7 +508,14 @@ import { artifactLiveSource, mergeArtifactVersions } from "./conversation/artifa
 import { RenderPages, renderPages, renderVersions } from "./conversation/renderCall";
 import { ShortcutsContext, type ShortcutLabels } from "./shortcuts";
 import { revealedAsk, runRevealedAsk } from "./needsYou/askReveal";
-import { notifyRevealRowsChanged, revealedMessage, revealMessageWhenShown, revealTurnWhenShown } from "./links";
+import {
+  notifyRevealRowsChanged,
+  openAppLink,
+  revealedMessage,
+  revealMessageWhenShown,
+  revealTurnWhenShown,
+  settingsLink,
+} from "./links";
 import { useNeedsYou } from "./needsYou/useNeedsYou";
 import type { ChatImage } from "./conversation/chatImages";
 import { viewerImages } from "./summary/chatGallery";
@@ -7156,15 +7163,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [showToolRow],
   );
-  // The Quick Composer cannot show the Harnesses page: it registers no opener, so its + hides.
+  // Add new harness (+) opens Settings > Models directly instead of switching the tab to HarnessesScreen.
+  // The Quick Composer registers no opener, so its + stays hidden.
   useEffect(
     () =>
       quick
         ? undefined
         : registerHarnessesPage(() => {
-            setupContinuation.current = undefined;
-            setupStart.current = undefined;
-            setHarnessesOpen(true);
+            openAppLink(settingsLink("models"));
           }),
     [quick],
   );
