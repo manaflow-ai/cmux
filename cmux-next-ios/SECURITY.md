@@ -178,14 +178,19 @@ every resource operation, on any of the person's machines and sessions.
   roots is refused with `remote.cwd_outside_roots` (the phone says a chat
   can't start in that folder). A change
   of how the record serves the link (the switch, a removal) ends the link
-  and refuses requests and Stops read before it ended; a new credential
+  and refuses requests and Stops read before it ended
+  (`device.full_access_changed`): the daemon hands a queued message over
+  again on a new link, under the new setting, and a start or attach in
+  flight tries once more on a new link; a new credential
   alone (the Mac app issues one at each launch and reconnect, with the same
   setting) leaves it open, and its prompts and Stop run as before: acpmux
   reads the lane's phone from its record's name on each request, so a turn's
   device and a request forwarded to a peer name the phone's live credential.
   A phone with no record yet (the seconds between pairing and the Mac app
   issuing it one) gets no lane: `_acpmux/phone_lane` is refused with
-  `device.pending` (`retryable`), and the phone tries again quietly, so a
+  `device.pending` (`retryable`; the daemon answers `*.unavailable` with that
+  reason and never uses its own link instead), and the phone tries again
+  quietly, so a
   chat it starts then runs under its record's setting, not the dashboard
   token's rules. The Cloud mobile marker (`via: cloud-mobile`)
   gives such a link nothing. An agent message (`agent.message.send`) or a
@@ -200,7 +205,11 @@ every resource operation, on any of the person's machines and sessions.
   folder (`chat-folder-add`) also run on the daemon's own link, so this lane
   gets them only while acpmux serves it with Full access; otherwise they are
   refused (`*.not_trusted`) as for any client acpmux does not serve as the
-  Mac.
+  Mac. When acpmux cannot say (older, still setting up the phone, or not
+  answering) they are `*.unavailable` with that reason instead; an agent
+  update still runs past an older acpmux while the pairing store says the
+  phone's Full access is on, since the update is what replaces that acpmux.
+  A transfer and an update ask again before their long steps.
   A review's threads keep the phone that sent them (`sentBy`): the chase that
   sends an unanswered thread again goes on that phone's link, drops a removed
   phone's threads, and skips a thread edited since it was sent. A turn the
@@ -222,8 +231,12 @@ every resource operation, on any of the person's machines and sessions.
   of the lane goes on. A link share's Drive role, whose guests
   prompt with no owner approval on the daemon's own link, is granted from
   this lane only while acpmux serves it with Full access (otherwise
-  `share.not_trusted`); View and Talk grants are unchanged, since a Talk
-  guest's prompt waits for an approval acpmux judges on the approver's link.
+  `share.not_trusted`), and the invite records the phone that granted it:
+  while that phone's Full access is off or the phone is removed, its Drive
+  guests are held to Talk, and a bound guest binds again as Talk. The
+  person's own invites are unchanged. View and Talk grants are unchanged,
+  since a Talk guest's prompt waits for an approval acpmux judges on the
+  approver's link.
 - The daemon keeps incognito workspaces from a remote device
   (`incognito_remote.rs`): a request that names one, or its sidebar item,
   gets the unknown-object answer; replies leave them out (session snapshot,
