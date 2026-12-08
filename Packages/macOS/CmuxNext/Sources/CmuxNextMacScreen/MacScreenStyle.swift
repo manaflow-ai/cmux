@@ -15,6 +15,15 @@ struct MacScreenColors: Equatable {
     var popup = ThemeTokens.unresolved.elevatedBackground.nsColor
     /// A group of rows on the home page: a tint, never an opaque fill.
     var card = ThemeTokens.unresolved.cardFill.nsColor
+    /// A quiet recessed sub-surface inside a card (backend footer bar, active session strip, expanded offline rows).
+    var inset = ThemeTokens.unresolved.isDark
+        ? NSColor.black.withAlphaComponent(0.18)
+        : ThemeTokens.unresolved.textPrimary.withAlpha(0.028).nsColor
+    /// A subtle neutral icon well inside a row (device icon, guide info badge).
+    var iconWell = ThemeTokens.unresolved.hoverFill.nsColor
+    /// A subtle amber warning badge fill and edge for missing macOS permissions.
+    var warningFill = ThemeTokens.unresolved.attention.withAlpha(ThemeTokens.unresolved.isDark ? 0.11 : 0.08).nsColor
+    var warningBorder = ThemeTokens.unresolved.attention.withAlpha(ThemeTokens.unresolved.isDark ? 0.22 : 0.18).nsColor
     var primary = ThemeTokens.unresolved.textPrimary.nsColor
     var secondary = ThemeTokens.unresolved.textSecondary.nsColor
     var tertiary = ThemeTokens.unresolved.textTertiary.nsColor
@@ -48,6 +57,10 @@ struct MacScreenColors: Equatable {
                 // glass-opaque-allow: the connect, connecting and failed cards sit over the remote Mac's live picture, and the
                 // host's approval panel floats over any app; glass would show moving pixels through a security prompt's text.
                 popup: color(Palette.popupSurface), card: card,
+                inset: color(isDark ? NSColor.black.withAlphaComponent(0.18) : Palette.textPrimary.withAlphaComponent(0.028)),
+                iconWell: color(Palette.hoverFill),
+                warningFill: color(Palette.attention.withAlphaComponent(isDark ? 0.11 : 0.08)),
+                warningBorder: color(Palette.attention.withAlphaComponent(isDark ? 0.22 : 0.18)),
                 primary: color(Palette.textPrimary), secondary: color(Palette.textSecondary), tertiary: color(Palette.textTertiary),
                 hover: color(Palette.hoverFill), selection: color(Palette.selectionFill), pressed: color(Palette.pressedFill),
                 separator: color(Palette.separator), accent: color(Palette.accentFill), onAccent: color(Palette.onAccent), litGlyph: color(Palette.litGlyph),
@@ -126,11 +139,15 @@ class MacScreenThemedView: NSView {
 /// Mac Screen's type: the design system's scale (`Typography`).
 @MainActor
 enum MacScreenType {
+    /// Flush 22 pt semibold page heading (Settings Phase 1 parity), scaling with Interface Size.
+    static var pageTitle: NSFont { Typography.system(size: TypeScale.heading + 2 * Typography.userScale, weight: TypeScale.emphasis) }
     static var title: NSFont { Typography.title }
     static var subtitle: NSFont { Typography.subtitle }
     static var body: NSFont { Typography.body }
     static var emphasized: NSFont { Typography.bodyEmphasized }
     static var header: NSFont { Typography.header }
+    /// Row descriptions and quiet status lines (12 pt regular, matching Settings Phase 1 copy).
+    static var detail: NSFont { Typography.system(size: TypeScale.detail, weight: TypeScale.regular) }
     static var caption: NSFont { Typography.caption }
     /// A card's title.
     static var cardTitle: NSFont { Typography.system(size: Typography.subtitle.pointSize, weight: .semibold) }
@@ -142,7 +159,9 @@ enum MacScreenType {
     static var code: NSFont { Typography.system(.monospaced, size: Typography.caption.pointSize) }
     /// A card's or a row's glyph.
     static var glyph: NSFont { Typography.system(size: Typography.title.pointSize) }
+    /// A device glyph centered inside a 30×30 icon well.
+    static var deviceGlyph: NSFont { Typography.system(size: TypeScale.title) }
     /// The scale's sizes now. A surface that keeps them in what it shows (read under Observation)
     /// is built again when density, the font size or the interface scale changes, as SwiftUI redrew.
-    static var sizes: [CGFloat] { [title, subtitle, body, caption].map(\.pointSize) }
+    static var sizes: [CGFloat] { [pageTitle, title, subtitle, body, detail, caption].map(\.pointSize) }
 }

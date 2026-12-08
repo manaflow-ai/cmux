@@ -16,6 +16,7 @@ import sys
 import tempfile
 from threading import Event, Thread
 import time
+import traceback
 from urllib.request import Request, urlopen
 import uuid
 
@@ -183,11 +184,45 @@ def select_workspace(app, events, session, workspace, timeout, app_process=None,
     return sample
 
 
+def prime_stream_workspace(app, events, session, workspace, index, timeout):
+    # The workspace may restore its terminal as the active tab. Focus the actual chat before pinning it.
+    tab = bm.chat_tab_of(app, workspace)
+    if not tab:
+        raise RuntimeError(f"streaming fixture {index} has no chat tab in its workspace")
+    started, begin = time.monotonic(), time.time()
+    action(app, "goToWorkspace", workspace=workspace, focus=True, wait=False)
+    focused = app.call("action.run", {"action": "palette.goToTab", "target": {"kind": "tab", "id": tab},
+                                     "focus": True}, timeout=30)
+    if focused.get("error") or focused.get("code"):
+        raise RuntimeError(f"could not focus streaming fixture {index}: {str(focused)[:300]}")
+    opened = wait_for_paint(events, session, begin, started + timeout)
+    if opened["status"] != "painted":
+        raise RuntimeError(f"streaming fixture {index} had no visible chat paint: {opened.get('mark')}")
+    if not load.pin_chat(app, workspace):
+        raise RuntimeError(f"could not pin streaming fixture {index}")
+    print(f"workspace-open primed streaming fixture {index}", flush=True)
+
+
 def streaming_control(pid, bundle, window_ms):
     before = cpu_sample(pid, bundle)
     started = time.monotonic()
     time.sleep(window_ms / 1000)
     return cpu_delta(before, cpu_sample(pid, bundle), started)
+
+
+def app_daemon_socket(app):
+    path = app.call("agent.acpmux", timeout=10).get("socket_path")
+    if not isinstance(path, str) or not path:
+        raise RuntimeError("the benchmark app did not report its chat daemon socket")
+    return os.path.realpath(path)
+
+
+def chat_daemon_identity(socket):
+    status = load.rpc(socket, "_acpmux/status", {}, timeout=15)
+    pid, started_at = status.get("pid"), status.get("startedAt")
+    if not isinstance(pid, int) or pid <= 1 or not started_at:
+        raise RuntimeError("the app’s chat daemon did not report its PID and start time")
+    return pid, started_at
 
 
 def history_probe(socket, session):
@@ -205,8 +240,23 @@ def open_chat_workspace(app, session, name):
     made = action(app, "agent.openSessionWorkspace", session=session, key=str(uuid.uuid4()), name=name)
     workspace = next((item for item in made.get("created", []) if item.startswith("ws_")), None)
     if not workspace:
-        raise RuntimeError("app returned no workspace for an answered fixture")
+        raise RuntimeError(f"app returned no workspace for {name}: {str(made)[:300]}")
     return workspace
+
+
+def fill_registry(app, count, source):
+    """Seed inactive workspaces without starting a shell or an agent in each one."""
+    existing = bm.workspace_ids(app)
+    command = [app.cli_path, "--app-socket", app.socket]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CMUX_")}
+    for index in range(1, count + 1):
+        fixture_cli(command, env, source, "workspace", "create", "--empty", "--name", f"Registry workspace {index}")
+    deadline = time.monotonic() + 45
+    while len(current := bm.workspace_ids(app) - existing) < count:
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"the app published only {len(current)} of {count} inactive workspaces")
+        time.sleep(0.25)
+    print(f"workspace-open seeded {count} inactive workspaces", flush=True)
 
 
 def connect_peer(socket, entry):
@@ -265,7 +315,7 @@ def send_streams(command, env, source, sessions, seconds):
 
 
 def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0, *,
-            expected_source=None, artifact_digest=None, relaunch_app=None, cold_peer=False):
+            expected_source=None, artifact_digest=None, relaunch_app=None, cold_peer=False, registry_fill=0):
     bundle, socket, pid, info = running_side_copy(side, expected_source)
     app = bm.App(str(bundle), str(socket))
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
@@ -329,13 +379,18 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                     workspace = open_chat_workspace(app, session, name) if precreate else None
                     samples.append((index, route, session, name, workspace))
 
+            if registry_fill:
+                fill_registry(app, registry_fill, source)
             topology = app.call("snapshot.get")
             shown = len(((topology.get("topology") or topology).get("workspaces")) or [])
-            target_workspaces = 0 if cold_peer else 2 * pairs
-            if workspace_fill and shown < workspace_fill + target_workspaces:
-                raise RuntimeError(f"only {shown} workspaces appear in the app's topology")
+            target_workspaces = 2 * pairs if workspace_fill and not cold_peer else 0
+            expected_workspaces = registry_fill + workspace_fill + target_workspaces
+            if shown < expected_workspaces:
+                raise RuntimeError(f"only {shown} of at least {expected_workspaces} workspaces appear in the app's topology")
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
                               "streaming_chats": streaming, "chunks_per_second_per_chat": STREAM_CHUNKS_PER_SECOND}
+            if registry_fill:
+                report["load"]["inactive_registry_workspaces"] = registry_fill
             executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
             predicate = ('subsystem == "com.cmuxterm.app.next" AND '
                          '(category == "chat-open" OR (category == "agent-pane.webview" AND '
@@ -350,10 +405,8 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                         raise RuntimeError("the app's chat-open log stream did not become ready")
                     live_sessions = background[:streaming]
                     if live_sessions:
-                        for session, workspace in zip(live_sessions, background_workspaces):
-                            opened = select_workspace(app, events, session, workspace, timeout)
-                            if opened["status"] != "painted" or not load.pin_chat(app, workspace):
-                                raise RuntimeError("a foregrounded streaming fixture could not be pinned")
+                        for index, (session, workspace) in enumerate(zip(live_sessions, background_workspaces), 1):
+                            prime_stream_workspace(app, events, session, workspace, index, timeout)
                         before_send = stream_latest(local_socket, live_sessions)
                         stream_seconds = 4 * pairs * timeout + (150 if relaunch_app else 60)
                         stream_deadline = time.monotonic() + stream_seconds
@@ -387,14 +440,19 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                             sample["streaming_only_cpu"] = streaming_control(pid, bundle, sample["cpu_window_ms"])
                         report["samples"].append({"pair": index, "route": route, **sample})
                         print(f"workspace-open pair={index} route={route} {sample['status']} "
-                              f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')}",
-                              flush=True)
+                              f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')} "
+                              f"last_mark={sample.get('mark')}", flush=True)
 
                     if relaunch_app:
                         if sample["status"] != "painted":
-                            raise RuntimeError("could not paint the local workspace before relaunch")
-                        report["relaunch"] = measure_relaunch(side, bundle, socket, pid, session, events,
-                                                            relaunch_app, local_socket, live_sessions, expected_source)
+                            report["relaunch"] = {"status": "target_not_painted"}
+                        else:
+                            try:
+                                report["relaunch"] = measure_relaunch(side, bundle, socket, pid, session, events,
+                                                                    relaunch_app, local_socket, live_sessions, expected_source)
+                            except (OSError, RuntimeError) as error:
+                                report["relaunch"] = {"status": "invalid", "reason": str(error)}
+                                print(f"workspace-open relaunch invalid: {error}", flush=True)
                     if live_sessions:
                         later = stream_latest(local_socket, live_sessions)
                         advancing = sum(old != new for old, new in zip(earlier, later))
@@ -426,13 +484,17 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
 
 def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_socket, live_sessions, source):
     # Restore the last selected target’s transcript while its daemon and other chats keep running.
-    before = relaunch.daemon_pids(str(bundle))
+    app = bm.App(str(bundle), str(socket))
+    daemon_socket = os.path.realpath(daemon_socket)
+    if app_daemon_socket(app) != daemon_socket:
+        raise RuntimeError("the app is not attached to the daemon carrying the benchmark streams")
+    before = chat_daemon_identity(daemon_socket)
     stream_before = stream_latest(daemon_socket, live_sessions)
     relaunch.quit_app(str(socket), str(bundle))
-    after_quit = relaunch.daemon_pids(str(bundle))
-    problem = relaunch.kept_daemon("warm", sorted(after_quit), bm.dev_reapers(str(bundle)))
+    after_quit = chat_daemon_identity(daemon_socket)
+    problem = relaunch.kept_daemon("warm", [after_quit[0]], bm.dev_reapers(str(bundle)))
     if problem or before != after_quit:
-        raise RuntimeError(problem or "the daemon PID changed when the app quit")
+        raise RuntimeError(problem or f"the chat daemon PID or start time changed on quit: {before} -> {after_quit}")
     started, begin = time.monotonic(), time.time()
     with launch() as launcher:
         try:
@@ -457,8 +519,11 @@ def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_
         finally:
             if launcher.poll() is None:
                 launcher.terminate()
-    if relaunch.daemon_pids(str(bundle)) != before:
-        raise RuntimeError("the daemon PID changed on app reconnect")
+    if app_daemon_socket(app) != daemon_socket:
+        raise RuntimeError("the restarted app attached to a different chat socket")
+    after_launch = chat_daemon_identity(daemon_socket)
+    if after_launch != before:
+        raise RuntimeError(f"the chat daemon PID or start time changed on reconnect: {before} -> {after_launch}")
     stream_after = stream_latest(daemon_socket, live_sessions)
     advanced = sum(old != new for old, new in zip(stream_before, stream_after))
     if advanced != len(live_sessions):
@@ -472,7 +537,8 @@ def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_
     zero = timings.get("process_start_epoch_ms")
     if sample["status"] == "painted" and isinstance(zero, (int, float)):
         sample["process_start_to_paint_ms"] = round(painted * 1000 - zero, 2)
-    sample.update(target_route="local", daemon_pids=sorted(before), verified_advancing_streams=advanced)
+    sample.update(target_route="local", daemon_pids=[before[0]], daemon_started_at=before[1],
+                  verified_advancing_streams=advanced)
     return sample
 
 
@@ -488,6 +554,22 @@ def download_build(digest, destination):
         raise RuntimeError("the managed build store returned no download URL")
     with urlopen(Request(url, headers=headers), timeout=600) as response, destination.open("xb") as out:
         shutil.copyfileobj(response, out)
+
+
+def preserve_failure_artifacts(side, name, root, report_path):
+    destination = Path(f"{report_path}.failure")
+    destination.mkdir(parents=True, exist_ok=True)
+    details = subprocess.run([side, "logs", name], env={**os.environ, "CMUX_SIDE_ROOT": str(root / "side")},
+                             text=True, capture_output=True, check=False)
+    (destination / "side-instance-logs.txt").write_text(
+        details.stdout + ("\n" + details.stderr if details.stderr else ""))
+    (destination / "exception.txt").write_text(traceback.format_exc())
+    side_root = root / "side" / name
+    for filename in ("app.stdout.log", "app.stderr.log", "app-health.json", ".side-instance", "pid"):
+        source = side_root / filename
+        if source.is_file():
+            shutil.copy2(source, destination / filename)
+    print(f"workspace-open failure artifacts: {destination}", flush=True)
 
 
 def measure_copy(args):
@@ -532,9 +614,12 @@ def measure_copy(args):
                 raise RuntimeError("the app zip does not carry the requested source commit")
             subprocess.run([side, "make", name, "--from", source, "--neutral-shell"], env=env, check=True)
 
+        launch_env = ["--env", "CMUX_DEV_KEEP_HELPERS=1"]
+        if args.relaunch:
+            launch_env += ["--env", f"ACPMUX_HOME={root / 'acpmux'}"]
+
         def launch():
-            return subprocess.Popen([side, "launch", name, "--env", "CMUX_DEV_KEEP_HELPERS=1",
-                                     "--", "--skip-onboarding"], env=env)
+            return subprocess.Popen([side, "launch", name, *launch_env, "--", "--skip-onboarding"], env=env)
 
         try:
             with launch() as launcher:
@@ -543,8 +628,11 @@ def measure_copy(args):
             subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
-                    relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer)
+                    relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer,
+                    registry_fill=args.registry_fill)
         finally:
+            if sys.exc_info()[0] is not None:
+                preserve_failure_artifacts(side, name, root, args.report)
             command = [side, "remove", name]
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
             if subprocess.run(command, env=env).returncode:
@@ -566,11 +654,13 @@ if __name__ == "__main__":
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
     parser.add_argument("--workspace-fill", type=int, default=0, help="additional chat workspaces")
+    parser.add_argument("--registry-fill", type=int, default=0, help="additional inactive workspaces without chats")
     parser.add_argument("--streaming", type=int, default=0, help="filled chat workspaces streaming during the samples")
     args = parser.parse_args()
     if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 100000 and args.rows % 2 == 0
-            and 1 <= args.timeout <= 120 and 0 <= args.streaming <= min(args.workspace_fill, 16)
-            and 0 <= args.workspace_fill <= 1500):
+            and 1 <= args.timeout <= 120 and 0 <= args.registry_fill
+            and 0 <= args.streaming <= min(args.workspace_fill, 16)
+            and 0 <= args.workspace_fill and args.workspace_fill + args.registry_fill <= 1500):
         parser.error("expected 1–100 pairs, 0–100000 even rows, 1–120 seconds, 0–1500 additional workspaces, up to 16 streams")
     if args.relaunch and (args.side or not args.streaming):
         parser.error("--relaunch requires a disposable app bundle and at least one verified live stream")
@@ -592,6 +682,6 @@ if __name__ == "__main__":
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.side:
         measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
-                cold_peer=args.cold_peer)
+                cold_peer=args.cold_peer, registry_fill=args.registry_fill)
     else:
         measure_copy(args)
