@@ -31,6 +31,8 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
     }
     /// The constraints that put `topBar` above or below the content; one set is active.
     private let barEdge = ToolbarEdgeConstraints()
+    /// The page across the view, or outside the window while a paint hold has it drawn unseen (`PanePaintHoldPagePlacing`).
+    private(set) lazy var pagePlacement = PageUnseenPlacement(content, in: self)
 
     init(key: String, page: InternalPageID, content: NSView, topBar: NSView? = nil) {
         self.key = key
@@ -64,10 +66,7 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
                 content.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
         }
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
+        _ = pagePlacement
         setAccessibilityIdentifier("cmux.page.\(page.rawValue)")
     }
 
