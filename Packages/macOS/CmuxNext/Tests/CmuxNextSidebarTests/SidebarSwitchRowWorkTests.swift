@@ -10,7 +10,11 @@ import Testing
 /// switch, so a switch sets up at most the rows the list realizes at one place, at 200 workspaces as at 2,000, near
 /// as far, and the frame that shows the new selection shows its row.
 ///
-/// These tests need a window on an awake screen: off one every reveal snaps and they prove nothing. The first three
+/// The jump lands on rows standing in their slots: a reload that moves the selected row there applies without motion
+/// where the list lands, a row still opening there stands open, and a slide still under way ends. The rule measures
+/// the rows in sight, the clip less what covers its ends.
+///
+/// These tests need a window on an awake screen: off one every reveal snaps and they prove nothing. The first six
 /// read the list in the turn of the change; the last three run the display's frames.
 @MainActor @Suite(.serialized) struct SidebarSwitchRowWorkTests {
     final class Harness {
@@ -26,12 +30,11 @@ import Testing
         private(set) var moves = 0
 
         /// `count` loose workspaces in one machine's section, the first selected, in a window on screen `height` tall.
-        init(_ count: Int, height: CGFloat = 900) {
+        /// With `folded`, the workspaces of that range are the members of one collapsed group in their place.
+        init(_ count: Int, height: CGFloat = 900, folded: Range<Int>? = nil) {
             _ = NSApplication.shared
-            let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
             ids = (0..<count).map { WorkspaceID("switch-\($0)") }
-            let nodes = ids.map { SidebarNode.workspace(SidebarWorkspace(id: $0, title: $0.rawValue)) }
-            model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: nodes)], activeWorkspaceID: ids.first)
+            model = SidebarModel(sections: Harness.sections(ids, folded: folded), activeWorkspaceID: ids.first)
             sidebar = SidebarView(model: model, design: DesignSettings())
             window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 260, height: height), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -46,6 +49,19 @@ import Testing
                                                               queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated { self?.moves += 1 }
             }
+        }
+
+        /// One machine's section of `ids` as loose workspaces, in that order; with `folded`, the workspaces of that
+        /// range are the members of one group in their place, `collapsed` or open.
+        static func sections(_ ids: [WorkspaceID], folded: Range<Int>? = nil, collapsed: Bool = true) -> [SidebarSection] {
+            let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+            var nodes = ids.map { SidebarNode.workspace(SidebarWorkspace(id: $0, title: $0.rawValue)) }
+            if let folded {
+                let members = ids[folded].map { SidebarWorkspace(id: $0, title: $0.rawValue) }
+                let group = SidebarGroup(id: GroupID("switch-fold"), name: "Fold", isCollapsed: collapsed, workspaces: members)
+                nodes.replaceSubrange(folded, with: [SidebarNode.group(group)])
+            }
+            return [SidebarSection(kind: .machine(machine), nodes: nodes)]
         }
 
         func close() {
@@ -149,20 +165,27 @@ import Testing
         }
     }
 
-    /// Movement animates until `restore`, as it does for a person with Reduce Motion off.
+    /// Movement animates until `restore`, as it does for a person with Reduce Motion off, at the normal speed, and
+    /// rows new to the list open (`ui.animations.newWorkspace`, off by default: a group that opens lists workspace rows).
     struct Animating {
         private let old = (DesignSettings.shared.animationsEnabled, DesignSettings.shared.disabledAnimationCategories,
                            Motion.reduceMotionOverride)
+        private let speed = DesignSettings.shared.animationSpeed
+        private let kinds = DesignSettings.shared.enabledAnimations
 
         init() {
             DesignSettings.shared.animationsEnabled = true
             DesignSettings.shared.disabledAnimationCategories.remove(.sidebar)
+            DesignSettings.shared.animationSpeed = .normal
+            DesignSettings.shared.enabledAnimations.insert(.newWorkspace)
             Motion.reduceMotionOverride = false
         }
 
         func restore() {
             (DesignSettings.shared.animationsEnabled, DesignSettings.shared.disabledAnimationCategories,
              Motion.reduceMotionOverride) = old
+            DesignSettings.shared.animationSpeed = speed
+            DesignSettings.shared.enabledAnimations = kinds
         }
     }
 
@@ -216,9 +239,10 @@ import Testing
         }
     }
 
-    /// A list of `count` workspaces that can animate, at its top with the first workspace selected.
-    private static func list(_ count: Int) throws -> Harness {
-        let h = Harness(count)
+    /// A list of `count` workspaces that can animate, at its top with the first workspace selected. With `folded`,
+    /// the workspaces of that range are the members of one collapsed group.
+    private static func list(_ count: Int, folded: Range<Int>? = nil) throws -> Harness {
+        let h = Harness(count, folded: folded)
         guard Motion.canAnimate(in: h.clip), Motion.sidebar.animatesMovement(in: h.window), h.shows(0), h.offset == 0,
               h.fold >= 10, h.fold + 8 < count else {
             h.close()
@@ -315,6 +339,94 @@ import Testing
         #expect(work.rowsConfigured <= h.realizedWindow, "set up \(work.rowsConfigured) rows, the list realizes \(h.realizedWindow)")
     }
 
+    /// Why workspace `index`'s row does not stand whole in its slot now, nil when it does: it has no view, the view
+    /// is off the slot or not opaque, the row is still opening, or the view is on a spring of the render server
+    /// (`RowMotion`: an additive spring of its position or its size).
+    private static func notWhole(_ index: Int, in h: Harness) -> String? {
+        let key = SidebarRowKey.workspace(h.ids[index])
+        guard let row = h.list.displayed.row(for: key) else { return "the list has no row for it" }
+        guard let view = h.list.rowViews[key] else { return "its row has no view" }
+        let slot = h.list.frame(for: row)
+        let springs = view.layer.map { layer in
+            (layer.animationKeys() ?? []).filter { name in
+                (layer.animation(forKey: name) as? CASpringAnimation).map {
+                    $0.isAdditive && ($0.keyPath == "position" || $0.keyPath == "bounds.size")
+                } ?? false
+            }.count
+        } ?? 0
+        let opening = h.list.openingRows[key] != nil
+        if view.frame == slot, view.alphaValue == 1, springs == 0, !opening { return nil }
+        return "its view is at \(view.frame), alpha \(view.alphaValue), on \(springs) springs, "
+            + "\(opening ? "still opening" : "not opening"); its slot is \(slot)"
+    }
+
+    /// A reload that moves the selected row past the view (Move to Top, a sort) lands on the row standing in its
+    /// slot: the list jumps first and the rows take their places there with no motion. Applied with motion and then
+    /// jumped, the row crossed the list on its spring after the list was there, its slot empty meanwhile.
+    @Test(.enabled("needs a window on an awake screen: off one no reveal slides") { await hasAwakeScreen() })
+    func aReloadThatMovesTheSelectedRowPastTheViewShowsItInItsSlot() throws {
+        let motion = Animating()
+        defer { motion.restore() }
+        let h = try Self.list(2_000)
+        defer { h.close() }
+        try #require(h.list.rowViews[.workspace(h.ids[0])] != nil, "the selected row has no view before it moves")
+        var order = h.ids
+        let selected = order.removeFirst()
+        order.insert(selected, at: 1_500)
+        h.model.noteUserIntent()
+        h.model.sections = Harness.sections(order)
+        h.startCounting()
+        h.list.reload(animated: true)
+        #expect(h.shows(0) && h.moves == 1, "the reload left the list at \(h.offset) after \(h.moves) moves")
+        let fault = Self.notWhole(0, in: h)
+        #expect(fault == nil, "the selected row after the reload: \(fault ?? "")")
+    }
+
+    /// Reveal Workspace in Sidebar on a row a group just let out, past the view: the row stands whole where the list
+    /// lands, under its flash. Its open was armed for a slide to it; after a jump its gap is open already, and a row
+    /// growing from nothing in it shows an empty slot.
+    @Test(.enabled("needs a window on an awake screen: off one no reveal slides") { await hasAwakeScreen() })
+    func revealInSidebarPastTheViewShowsARowStillOpeningWhole() throws {
+        let motion = Animating()
+        defer { motion.restore() }
+        let members = 1_400..<1_410
+        let h = try Self.list(2_000, folded: members)
+        defer { h.close() }
+        let key = SidebarRowKey.workspace(h.ids[1_404])
+        try #require(h.list.displayed.row(for: key) == nil, "the collapsed group lists its member")
+        h.model.noteUserIntent()
+        h.model.sections = Harness.sections(h.ids, folded: members, collapsed: false)
+        h.list.reload(animated: true)
+        try #require(h.list.openingRows[key] != nil && h.list.rowViews[key] == nil && h.offset == 0,
+                     "the group's member is not opening out of view, or the list moved to \(h.offset): nothing to show here")
+        h.startCounting()
+        #expect(h.list.revealRow(h.ids[1_404], centre: true))
+        #expect(h.shows(1_404) && h.moves == 1, "the reveal left the list at \(h.offset) after \(h.moves) moves")
+        let fault = Self.notWhole(1_404, in: h)
+        #expect(fault == nil, "the revealed row: \(fault ?? "")")
+        #expect(h.list.revealFlash?.key == key, "the flash is not on the revealed row")
+    }
+
+    /// The rule measures the rows in sight: with the clip's top covered (the traffic lights' band; the Needs You tray
+    /// covers its end the same way), a scroll longer than the rows that show jumps, though it is shorter than the clip.
+    @Test(.enabled("needs a window on an awake screen: off one no reveal slides") { await hasAwakeScreen() })
+    func aScrollLongerThanTheRowsInSightJumpsThoughShorterThanTheClip() throws {
+        let motion = Animating()
+        defer { motion.restore() }
+        let h = try Self.list(2_000)
+        defer { h.close() }
+        let clip = h.clip.bounds.height, covered = (clip / 3).rounded()
+        h.list.stickyTopInset = covered
+        try #require(h.offset == 0 && h.list.coveredEnds.top == covered && h.list.coveredEnds.bottom == 0,
+                     "the list is at \(h.offset) with \(h.list.coveredEnds) covered")
+        let sight = clip - covered
+        #expect(h.list.slides(to: sight - 1) && !h.list.slides(to: sight) && !h.list.slides(to: clip - 1),
+                "a scroll of less than the \(sight) pt in sight slides; one of that or more jumps")
+        h.startCounting()
+        h.list.scrollClip(to: clip - 1, animated: true)
+        #expect(h.offset == clip - 1 && h.moves == 1, "the scroll left the list at \(h.offset) after \(h.moves) moves")
+    }
+
     /// The switches of one list of `count` workspaces on the display's frames, in order: near (a row a few past the
     /// fold), nearly a viewport (the longest reveal that still slides), far down (the middle of the list), to its
     /// end, far up (back to the first row).
@@ -389,16 +501,27 @@ import Testing
     func aSwitchPastTheViewDuringASlideEndsOnItsRow() async throws {
         let motion = Animating()
         defer { motion.restore() }
-        let h = try await Self.shownList(2_000)
+        // The far switch must come while the near slide is under way. A loaded host can miss that window (the slide
+        // not begun, or over, when this task runs again), so a try that missed it runs again on a new list.
+        var caught = false
+        for _ in 0..<3 where !caught { caught = try await Self.switchPastTheViewDuringASlide() }
+        #expect(caught, "in 3 tries the near slide was never under way when the far switch came")
+    }
+
+    /// One try of `aSwitchPastTheViewDuringASlideEndsOnItsRow`: false when the near slide was not under way at the
+    /// far switch, so the try showed nothing.
+    private static func switchPastTheViewDuringASlide() async throws -> Bool {
+        let h = try await shownList(2_000)
         defer { h.close() }
         let start = h.offset
         h.select(h.fold + 4)
         for _ in 0..<40 where h.offset == start { try? await Task.sleep(for: .milliseconds(4)) }
-        #expect(h.offset != start && !h.shows(h.fold + 4), "the near slide was not under way: the list is at \(h.offset)")
+        guard h.offset != start, !h.shows(h.fold + 4) else { return false }
         h.startCounting()
         h.select(1_500)
         #expect(h.shows(1_500), "the switch left the list at \(h.offset)")
         try? await Task.sleep(for: .milliseconds(500))
         #expect(h.shows(1_500) && h.moves <= 2, "the slide went on under the jump: \(h.moves) moves, the list rests at \(h.offset)")
+        return true
     }
 }
