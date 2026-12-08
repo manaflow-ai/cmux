@@ -332,7 +332,6 @@ pub fn start_fallback(scope: &cmux_scope::Scope, hub: &std::sync::Arc<crate::hub
     });
 }
 
-#[cfg(feature = "hub-carrier")]
 fn socket_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(path).ok().map(|metadata| (metadata.dev(), metadata.ino()))

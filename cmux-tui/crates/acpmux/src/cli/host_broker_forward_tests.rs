@@ -238,6 +238,30 @@ fn the_held_socket_sits_beside_lane_ghs_default() {
 }
 
 #[test]
+fn the_default_broker_socket_is_dead_when_missing_or_stale() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("broker.sock");
+    assert!(socket_dead(&missing), "a missing ssh forward is dead");
+
+    let listener = UnixListener::bind(&missing).unwrap();
+    assert!(!socket_dead(&missing), "a listening ssh forward is live");
+    drop(listener);
+    assert!(socket_dead(&missing), "a socket with no listener is dead");
+}
+
+#[test]
+fn a_rebound_broker_socket_gets_a_new_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broker.sock");
+    let first = UnixListener::bind(&path).unwrap();
+    let first_id = socket_identity(&path);
+    drop(first);
+    let second = bind(&path).unwrap();
+    assert_ne!(socket_identity(&path), first_id, "the fallback owns the rebound inode");
+    drop(second);
+}
+
+#[test]
 fn lane_gh_carrier_takes_machine_names_or_none() {
     use crate::config::Config;
     let mut config = Config::default();
