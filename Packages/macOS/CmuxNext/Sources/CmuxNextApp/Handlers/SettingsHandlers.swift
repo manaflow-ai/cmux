@@ -157,8 +157,7 @@ enum SettingsHandlers {
             ?? base.appending(path: "ghostty/config")
         try createIfMissing(url, contents: "")
         // With no window to open it in (or a top page covering the panes), the system open is the only way.
-        guard let window = context.services.windows.active, window.shownTopPage == nil,
-              let pane = window.focusedPane else { return try context.open(url) }
+        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try context.open(url) }
         context.services.linkOpener.openFile(url, from: pane, asText: true, besideChat: true)
     }
 

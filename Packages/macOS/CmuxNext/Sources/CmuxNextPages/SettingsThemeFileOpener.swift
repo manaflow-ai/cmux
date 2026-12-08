@@ -26,9 +26,9 @@ public struct SettingsThemeFileOpener {
     let settingsFile: @MainActor () -> URL
     /// The settings as last read (`appearance.themeFile`).
     let root: @MainActor () -> JSONValue
-    /// Read at the click, before any export: what opens the file in cmux beside the Settings tab; it
-    /// answers false when the file did not open there.
-    let beside: @MainActor () -> @MainActor (URL) -> Bool
+    /// Read at the click, before any export: what opens the file in cmux beside the Settings tab, or
+    /// nil when no pane is visible to open beside; the closure answers false when it did not open there.
+    let beside: @MainActor () -> (@MainActor (URL) -> Bool)?
 
     nonisolated static let baseName = "my-look"
     /// The names tried for a new file before giving up (`my-look` … `my-look-100`).
@@ -36,7 +36,7 @@ public struct SettingsThemeFileOpener {
     nonisolated static let exportTimeout: Duration = .seconds(20)
 
     public init(cli: @escaping @Sendable () async -> URL?, settingsFile: @escaping @MainActor () -> URL,
-                root: @escaping @MainActor () -> JSONValue, beside: @escaping @MainActor () -> @MainActor (URL) -> Bool) {
+                root: @escaping @MainActor () -> JSONValue, beside: @escaping @MainActor () -> (@MainActor (URL) -> Bool)?) {
         self.cli = cli
         self.settingsFile = settingsFile
         self.root = root
@@ -60,7 +60,7 @@ public struct SettingsThemeFileOpener {
             try await export(["theme", "export", "--save", name, "--use"], settingsFile: settingsFile)
         }
         let url = ThemeFileSetting.url(named: name, configDirectory: configDirectory)
-        if show(url) { return .object([:]) }
+        if show?(url) == true { return .object([:]) }
         NSWorkspace.shared.openInBackground(url) { opened in
             if !opened { NSWorkspace.shared.revealInBackground([url]) }
         }
