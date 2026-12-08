@@ -78,8 +78,8 @@ const REFERENCE_TOKENS: Record<string, number> = {
 };
 
 const CHROME_OMNIBAR_HEIGHT = 34;
-const CHROME_TOOLBAR_GAP = 6;
-const DEFAULT_STRIP_PADDING = 5;
+const CHROME_TOOLBAR_GAP = 3;
+const DEFAULT_STRIP_PADDING = 2.5;
 const DEFAULT_OMNIBAR_CAP_HEIGHT = 11;
 const DEFAULT_STAR_PLATE_SIZE = 28;
 /** Swift `DensityPreset.starGlyphSides`: the half-point star sides that draw whole rows at 2x. */
@@ -111,7 +111,7 @@ function preset(id: string, name: string, nameKey: string, factor: number, row: 
   tokens.browserRowHeight = row;
   tokens.tabStripHeight = row + 2 * half(3 * factor);
   // Default and the densities above it take Default's Chrome spacing times their factor (Swift `DensityPreset`): the strip
-  // padding (Default's 5 pt) and the omnibar row's gap (Chrome's 6 pt). Ultra-compact and Compact keep 3 pt times theirs.
+  // padding (Default's 2.5 pt) and the omnibar row's gap (3 pt, half of Chrome's 6). Ultra-compact and Compact keep 3 pt times theirs.
   if (factor >= 1) {
     // Spacious's half-point bar takes half-point gaps (Swift `DensityPreset.spaciousGapNudge`).
     const nudge = id === "spacious" ? 0.5 : 0;

@@ -7,9 +7,9 @@
   "tokens": {
     "sidebarRowHeight": 38,
     "browserRowHeight": 30,
-    "browserRowGap": 5,
-    "tabStripHeight": 40,
-    "omnibarRowGap": 6,
+    "browserRowGap": 2.5,
+    "tabStripHeight": 35,
+    "omnibarRowGap": 3,
     "tabTitleSize": 14,
     "sidebarTitleSize": 14,
     "chatEditorMin": 35,
