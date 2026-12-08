@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47999243414",
+  "recorded_at": "2026-12-08T06:14:40Z",
+  "reason": "cmux-tui d7b55f1a15be changes the image's cmux-tui (pinned 849ed6fa08db)",
+  "dry_run": false,
+  "cmux_tui": "d7b55f1a15be25a04c6551ba84941232cca0db6c",
+  "fixes": [
+    {
+      "sha": "138f4ab8e9414ab6a099cd909c7a3a04750d152f",
+      "mergedAt": "2026-12-08T05:47:30Z",
+      "subject": "Share Python SDK list handle construction (#76942)"
+    },
+    {
+      "sha": "11f787b120a0e861ad7e811e811b2a87d3392514",
+      "mergedAt": "2026-12-08T05:46:20Z",
+      "subject": "moves::promote: Cloud copy promotion rule and FFI ops (RFD 0206 option 3, step 1) (#76208)"
+    },
+    {
+      "sha": "d3a886dbecc6fa40e98069320e58999c4fb596e1",
+      "mergedAt": "2026-12-07T21:37:25-08:00",
+      "subject": "Cloud v2 included models, picker, limits, billing & Plus  rollup (#76925)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-08T06:14:40Z",
+    "snapshot_id": "sh-5672c1d469b34e0694c00655f718e0a5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47999243414): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "83dc806904789dd56e1cf84940081ce269551a7c",
+    "image": "cloud-native-auto-d7b55f1a-47999243414-1",
+    "revision": "ci-47999243414-1",
+    "at": "2026-12-08T06:14:40Z"
+  },
+  "rolled_back": false
+}
