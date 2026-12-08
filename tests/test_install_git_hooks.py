@@ -82,6 +82,9 @@ class InstallGitHooksTests(unittest.TestCase):
             "scripts/web_lint_prepush.py",
             "scripts/cmux-next/prepush-gate.py",
             "scripts/cmux-next/git_batch.py",
+            # The pre-push typecheck phase scopes its Swift files with it (#76355); without it every fixture push
+            # let the scope through, so no pass was recorded and a retry judged the push again.
+            "scripts/cmux-next/push_range.py",
             "scripts/ci/base_merge_warning.py",
             "scripts/ci/github_release_download.py",
             "scripts/ci/deadline_http.py",
