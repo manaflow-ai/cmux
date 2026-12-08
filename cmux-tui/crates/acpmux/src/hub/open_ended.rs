@@ -4,10 +4,9 @@
 //!
 //! An open delivery is sent again only when its peer's link is ready again, at most once per
 //! doubling wait (`open_delivery::resend_due`: 1 min, 2, 4, ... 16 times). A resend to a session
-//! that is gone is refused, and only then did the delivery fail and bounce to its sender. NOW
-//! escalations sent on 2026-12-07 to `cmux21/chief` (session `01a222cf`) and
-//! `cmux34/ci-scheduler-v3-2` (`01a251f8`) were taken by those sessions, which then ended; they
-//! bounced 19 to 25 hours later (2026-12-08 18:32 to 19:17Z), and the reds they carried reached
+//! that is gone is refused, and only then did the delivery fail and bounce to its sender.
+//! Escalations sent on 2026-12-07 to two agent sessions on other machines were taken by those
+//! sessions, which then ended; they bounced 19 to 25 hours later, and what they carried reached
 //! nobody meanwhile.
 //!
 //! Ended, as opposed to asleep: the peer's link is up and this link's whole list is applied

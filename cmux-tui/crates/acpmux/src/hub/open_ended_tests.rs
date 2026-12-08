@@ -31,8 +31,8 @@ fn still_open(hub: &Hub, id: &str) -> bool {
     d.state == State::Delivered && d.open_on_peer
 }
 
-/// 2026-12-07: NOW escalations to `cmux21/chief` and `cmux34/ci-scheduler-v3-2` were taken by
-/// those sessions, which then ended; they bounced only at a resend 19 to 25 hours later. Now a
+/// 2026-12-07: escalations to two agent sessions on other machines were taken by those
+/// sessions, which then ended; they bounced only at a resend 19 to 25 hours later. Now a
 /// message to a session that left its peer's list bounces when the list says so, with
 /// `reason: no_session`; one to a hibernating or closed session, and one to a peer that is down
 /// or has not listed yet, keeps waiting.
