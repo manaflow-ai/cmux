@@ -76,8 +76,7 @@ export type PickerAction =
   | { type: "setFastOffFor"; key: ModelKey | undefined }
   | { type: "harnessChanged"; nextTab: string; keepCurrentTab: boolean };
 
-export const modelKeyOf = (model: Pick<QuickModel, "family" | "id">): ModelKey =>
-  `${model.family}\u0000${model.id}`;
+export const modelKeyOf = (model: Pick<QuickModel, "family" | "id">): ModelKey => `${model.family}\u0000${model.id}`;
 
 export const tuneKeyOf = (row: TuneRow): string =>
   row.kind === "level" ? `level:${row.choice.id}` : row.kind === "offer" ? `offer:${row.offer.id}` : "fast";
@@ -278,10 +277,7 @@ export function isModelRunning(
   return model.family === currentFamily && (model.id === currentModel || runsOffers(model, currentModel));
 }
 
-export function isModelHeld(
-  model: QuickModel,
-  heldFor: NonNullable<QuickMenu["families"]>["held"],
-): boolean {
+export function isModelHeld(model: QuickModel, heldFor: NonNullable<QuickMenu["families"]>["held"]): boolean {
   return !!heldFor && model.family === heldFor.family && heldFor.id !== undefined && model.id === heldFor.id;
 }
 
@@ -389,10 +385,7 @@ export function resolveShownSettings(params: {
   return {
     model: picked ?? row,
     effort:
-      named?.effort ??
-      picked?.effort ??
-      mine?.effort ??
-      (runsRow ? effort?.current : (row.effort ?? carriedLevel())),
+      named?.effort ?? picked?.effort ?? mine?.effort ?? (runsRow ? effort?.current : (row.effort ?? carriedLevel())),
     fast: named?.fast ? true : picked ? !!picked.fast : (mine?.fast ?? (runsRow ? !!fast?.checked : carriedFast())),
     // A level shows a check when really chosen: the session's, or picked here, or named.
     chosen: runsRow || !!picked?.effort || !!named?.effort,

@@ -262,7 +262,9 @@ function ColumnsPopoverSession({
     [families.list, starredText],
   );
 
-  const [state, dispatch] = useReducer(pickerSessionReducer, undefined, () => createInitialSessionState(list, families));
+  const [state, dispatch] = useReducer(pickerSessionReducer, undefined, () =>
+    createInitialSessionState(list, families),
+  );
 
   // Clear optimistic session edit once the session reports its updated effort/fast.
   const [seenSession, setSeenSession] = useState({ effort: currentEffort, fast: fast?.checked });
@@ -282,10 +284,7 @@ function ColumnsPopoverSession({
   if (currentFamily !== seenCurrent) {
     setSeenCurrent(currentFamily);
     const pickedOnStarred =
-      !!state.pendingPick &&
-      state.pendingPick.model.family === currentFamily &&
-      !!shown?.starred &&
-      !state.query;
+      !!state.pendingPick && state.pendingPick.model.family === currentFamily && !!shown?.starred && !state.query;
     if (currentFamily) {
       dispatch({
         type: "harnessChanged",
@@ -396,16 +395,7 @@ function ColumnsPopoverSession({
     });
 
   const ladder = focus ? levelsOf(focus) : [];
-  const {
-    align,
-    anchor,
-    setBodyNode,
-    setFrameNode,
-    natural,
-    startResize,
-    resetWidth,
-    resetHeight,
-  } = usePickerLayout({
+  const { align, anchor, setBodyNode, setFrameNode, natural, startResize, resetWidth, resetHeight } = usePickerLayout({
     chipElement,
     modelsListElement,
     side,
@@ -766,9 +756,7 @@ function ColumnsPopoverSession({
           ref={setBodyNode}
           className="acpmux-cols-body"
           style={
-            natural?.effort
-              ? ({ "--acpmux-cols-tune-fit": `${natural.effort}px` } as React.CSSProperties)
-              : undefined
+            natural?.effort ? ({ "--acpmux-cols-tune-fit": `${natural.effort}px` } as React.CSSProperties) : undefined
           }
           data-tune-fit={natural?.effort}
         >

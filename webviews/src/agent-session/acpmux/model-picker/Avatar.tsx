@@ -21,7 +21,9 @@ export function Avatar({ face, size, badge }: { face?: Face; size: number; badge
           width: size,
           height: size,
           fontSize: Math.round(size * 0.45),
-          ...(face ? { background: `oklch(0.62 0.09 ${hue})` /* colour-allow: deterministic per-account avatar hue */ } : {}),
+          ...(face
+            ? { background: `oklch(0.62 0.09 ${hue})` /* colour-allow: deterministic per-account avatar hue */ }
+            : {}),
         }}
       >
         {!face || face.glyph === "person" ? (

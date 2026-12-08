@@ -121,9 +121,7 @@ export function ModelSettingsColumn({
                   () => onPickLevel(choice.id, key),
                   <>
                     <span className="acpmux-cols-name">{choice.name}</span>
-                    <span className="acpmux-cols-check">
-                      {levelChosen && choice.id === level && <CheckIcon />}
-                    </span>
+                    <span className="acpmux-cols-check">{levelChosen && choice.id === level && <CheckIcon />}</span>
                   </>,
                   "radio",
                   undefined,
