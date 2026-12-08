@@ -71,10 +71,11 @@ await requireBrowserLane("updated-card-native-glass.test.ts", async () => {
      import { UpdatedCard } from ${JSON.stringify(path.join(source, "pages/changelog/UpdateSurfaces.tsx"))};
      import { createStrings } from ${JSON.stringify(path.join(source, "pages/shared/i18n.ts"))};
      import table from ${JSON.stringify(path.join(source, "pages/changelog/generated/strings.json"))};
-     (window as any).mount = (glass: boolean | undefined, data: unknown, previewOpen?: boolean) => {
+     (window as any).mount = (glass: boolean | undefined, data: unknown, previewOpen?: boolean, nativeCardSurface?: boolean) => {
        const strings = createStrings(table);
        const root = createRoot(document.getElementById("root")!);
-       const props: any = { data, strings, actions: { openChangelog() {}, dismiss() {} }, closeButton: false, previewMode: "above" };
+       const props: any = { data, strings, actions: { openChangelog() {}, dismiss() {} }, closeButton: false, previewMode: nativeCardSurface ? "beside" : "above" };
+       if (nativeCardSurface) props.decoration = null;
        if (glass !== undefined) props.glass = glass;
        if (previewOpen !== undefined) props.previewOpen = previewOpen;
        flushSync(() => root.render(createElement(UpdatedCard, props)));
@@ -121,17 +122,29 @@ await requireBrowserLane("updated-card-native-glass.test.ts", async () => {
           previewOpen,
           look,
           seeThrough,
-        }: { previewOpen?: boolean; look?: "light" | "dark"; seeThrough?: boolean } = {},
+          nativeCardSurface,
+        }: {
+          previewOpen?: boolean;
+          look?: "light" | "dark";
+          seeThrough?: boolean;
+          nativeCardSurface?: boolean;
+        } = {},
       ): Promise<Page> {
         const page = await browser.newPage({ viewport: { width: 300, height: 300 } });
         const attrs = `${surface ? ` data-surface="${surface}"` : ""} data-glass="${glassMode}"${seeThrough ? " data-cmux-see-through" : ""}`;
+        const native = nativeCardSurface ? " data-native-card-surface" : "";
         const style = look ? themes[look] : theme;
         await page.setContent(
-          `<!doctype html><html${attrs} style="${style}"><head><style>${css}</style><style id="cmux-theme">${bootstrap}</style></head>` +
+          `<!doctype html><html${attrs}${native} style="${style}"><head><style>${css}</style><style id="cmux-theme">${bootstrap}</style></head>` +
             `<body><div id="root"></div></body></html>`,
         );
         await page.addScriptTag({ content: script });
-        await page.evaluate(([g, d, p]) => (window as any).mount(g, d, p), [glass, data, previewOpen] as const);
+        await page.evaluate(([g, d, p, n]) => (window as any).mount(g, d, p, n), [
+          glass,
+          data,
+          previewOpen,
+          nativeCardSurface,
+        ] as const);
         return page;
       }
 
@@ -153,6 +166,17 @@ await requireBrowserLane("updated-card-native-glass.test.ts", async () => {
         const match = /\/\s*([\d.]+)\)$/.exec(color) ?? /rgba\([^)]*,\s*([\d.]+)\)$/.exec(color);
         return match ? Number(match[1]) : 1;
       };
+
+      for (const glassMode of ["plain", "off"]) {
+        test(`the compact native card surface leaves the page transparent (${glassMode})`, async () => {
+          const page = await open("updated", glassMode, false, { nativeCardSurface: true });
+          const got = await paint(page);
+          expect(got.card).toBe("rgba(0, 0, 0, 0)");
+          expect(got.shadow).toBe("none");
+          expect(await page.locator(".wn-card").innerText()).toContain("Updated to");
+          await page.close();
+        });
+      }
 
       for (const glassMode of ["plain", "lens"]) {
         test(`the Updated surface paints the composer's translucent material and nothing around it (${glassMode})`, async () => {

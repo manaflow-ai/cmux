@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Testing
@@ -15,6 +16,7 @@ struct UpdatedCardKeptPictureTests {
         let view = NSView()
         var contentHeight: CGFloat = 0
         var contentSettled = false
+        var nativeCardSurface = false
         var onHeightChange: (() -> Void)?
         var onAction: (() -> Void)?
         var onDismiss: (() -> Void)?
@@ -94,6 +96,33 @@ struct UpdatedCardKeptPictureTests {
         #expect(!host.showsPicture, "the page took over")
         #expect(host.pictureLayer.contents == nil)
         #expect(Self.drawn(host) == first, "a view showed, hid or moved when the page took over")
+    }
+
+    @Test func theCompactSurfaceFollowsWidthBeforeAnotherPageReport() throws {
+        let suite = "UpdatedCardKeptPictureTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (host, surfaces) = Self.host(defaults)
+        let key = try #require(host.pictureKey)
+        let png = try #require(Self.picture(Self.size).pngData())
+        host.pictures.save(png: png, for: key, needsSurface: true)
+        host.layout()
+        #expect(host.showsPicture)
+        #expect(!host.compactSurface.isHidden)
+        #expect(host.compactSurface.frame == host.cardRect)
+
+        let island = try #require(surfaces.islands.last)
+        island.nativeCardSurface = true
+        island.report(height: Self.size.height)
+        let widths: [CGFloat] = [300, 185, 245]
+        for width in widths {
+            host.setFrameSize(NSSize(width: width, height: Self.size.height))
+            host.layoutSubtreeIfNeeded()
+            #expect(host.compactSurface.frame.width == width)
+            #expect(!host.compactSurface.isHidden)
+            #expect(host.glass.isHidden)
+        }
+        #expect(!host.showsPicture)
     }
 
     /// Another look (other words, width or appearance) draws no picture: the card waits for its page as before.

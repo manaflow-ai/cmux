@@ -3,7 +3,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 
-/// The Updated card's kept picture (``SidebarUpdatedCardPicture``): drawn as this view's own layer contents under
+/// The Updated card's kept picture (``SidebarUpdatedCardPicture``): drawn beneath
 /// its page in the card's first frame, while the page loads, then cleared when the page reports its words. The
 /// page's view is drawn (alpha 1, still clear) from that first frame, so the hand-off adds, shows or moves no view
 /// and the pixels stay those of the settled card when its look is the one kept.
@@ -22,8 +22,9 @@ extension SidebarUpdatedCardHost {
         if showsPicture { placePicture() }
         guard !pictureTried, !drawn, let key = pictureKey else { return }
         pictureTried = true
-        guard let image = pictures.load(key) else { return }
-        pictureLayer.contents = image
+        guard let picture = pictures.load(key) else { return }
+        pictureNeedsSurface = picture.needsSurface
+        pictureLayer.contents = picture.image
         pictureLayer.contentsScale = window?.backingScaleFactor ?? 2
         showsPicture = true
         placePicture()
@@ -33,7 +34,7 @@ extension SidebarUpdatedCardHost {
     /// The picture over the card's own rect, in the layer's geometry.
     private func placePicture() {
         var rect = cardRect
-        if isFlipped, layer?.isGeometryFlipped != true { rect.origin.y = bounds.height - rect.maxY }
+        if isFlipped, pictureView.layer?.isGeometryFlipped != true { rect.origin.y = bounds.height - rect.maxY }
         pictureLayer.frame = rect
     }
 
@@ -52,12 +53,16 @@ extension SidebarUpdatedCardHost {
             // main-hop-allow: an async page capture (its await suspends off the main thread) that no frame or scheduler queue can await; bounded to one per settled card look per run and cancelled by the next report
             self?.pictureKeep = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled, drawn, let key = pictureKey, key != keptPictureKey,
-                      let island, island.view.bounds.size == cardRect.size, let image = await island.picture(),
-                      !Task.isCancelled, key == pictureKey, Self.keepsClearCorners(image) else { return }
+                      let island, island.view.bounds.size == cardRect.size else { return }
+                let needsSurface = island.nativeCardSurface
+                guard let image = await island.picture(), !Task.isCancelled, key == pictureKey,
+                      self.island === island, island.nativeCardSurface == needsSurface,
+                      Self.keepsClearCorners(image) else { return }
                 // The PNG encodes off the main thread (hang-watch 3cbda935f7; PNGEncodeCallSiteTests).
-                guard let png = await image.pngDataOffMain(), !Task.isCancelled, key == pictureKey else { return }
+                guard let png = await image.pngDataOffMain(), !Task.isCancelled, key == pictureKey,
+                      self.island === island, island.nativeCardSurface == needsSurface else { return }
                 keptPictureKey = key
-                pictures.save(png: png, for: key)
+                pictures.save(png: png, for: key, needsSurface: needsSurface)
             }
         }
     }

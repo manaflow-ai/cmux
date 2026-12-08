@@ -44,6 +44,8 @@ public protocol SidebarSurfaceIsland: AnyObject {
     /// answered); the host holds its remembered height only until then. False for a page that does not say:
     /// the hold stays, as before.
     var contentSettled: Bool { get }
+    /// The compact Updated page leaves the card's fill and rim to the host.
+    var nativeCardSurface: Bool { get }
     /// Points per CSS px of the page (its interface scale); 1 for a surface that is not zoomed.
     var zoom: CGFloat { get }
     /// Tells the page whether the pointer is on its view (the host's tracking area): WebKit sends a
@@ -65,6 +67,7 @@ extension SidebarSurfaceIsland {
     public var previewHeight: CGFloat { 0 }
     public var titleLineMid: CGFloat { 0 }
     public var contentSettled: Bool { false }
+    public var nativeCardSurface: Bool { false }
     public var zoom: CGFloat { 1 }
     public func setPointerInside(_ inside: Bool) {}
     public var onDrag: ((SidebarCardDrag) -> Void)? {

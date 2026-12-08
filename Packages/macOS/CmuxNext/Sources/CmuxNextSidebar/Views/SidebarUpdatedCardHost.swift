@@ -6,13 +6,10 @@ import CmuxNextWakeups
 /// The "cmux Updated!" card's slot view: the updated surface, sized to the page's
 /// height, and the card's x. Hidden without a card or a surface.
 ///
-/// The page paints the card's glass: the agent composer's material and one-line
-/// height (webviews `ui/glass/composerMaterial.css`), so the card beside the
-/// composer has its edge, fill and height (Leo 2026-11-07: "the border styles, the
-/// glass intensity is different. For two, it's like the heights never match up
-/// with anything"). The fill is translucent, as the sidebar cards' native veil
-/// was (Leo 2026-10-30: "I don't like the non-glassness"), and opaque only under
-/// Reduce Transparency.
+/// The compact card's native fill and rim follow the sidebar's width. The page owns its words and
+/// its one-line height. The other card looks keep the agent composer's material
+/// (webviews `ui/glass/composerMaterial.css`). The fill is solid with Liquid Glass off or
+/// Reduce Transparency on.
 ///
 /// Under the page this view draws the frost (``glass``): the page's own blur
 /// cannot reach the native rows the open preview and a dragged card stand over,
@@ -22,7 +19,7 @@ import CmuxNextWakeups
 /// glass though, right?"). It is the card's size and its open preview's, and runs
 /// the page's preview motion with it (``MotionGate/cardCurve``). It shows only while
 /// the card stands over rows (an open or closing preview, a held or settling card): at
-/// rest the page's material is the card's one glass (Leo 2026-11-27: "there's a glass
+/// rest the card has one material (Leo 2026-11-27: "there's a glass
 /// back that shouldnt be there").
 ///
 /// Resting on the card opens its changes beside the sidebar, in the app's one hover card window
@@ -62,8 +59,10 @@ final class SidebarUpdatedCardHost: NSView {
     /// "inside" over the rows and reopened the list (Leo 2026-11-08: "flicker upon hovering over what's new").
     private var pointerHover: PointerHover?
     /// The frost behind the page: the card and its open preview, at the composer's corner. Only the
-    /// material: the page paints the composer's tint over it.
+    /// material: the compact surface or page paints the tint over it.
     let glass = GlassPanelView(cornerRadius: LayoutGrid.composerRadius) // glass-level-allow: the material only; the page paints the composer's popover-level tint over it
+    /// The compact card's only fill and rim, sized by sidebar layout with the workspace group cards.
+    let compactSurface = CardSurfaceView(cornerRadius: LayoutGrid.composerRadius)
     /// The glass's frame for the preview height it was last laid out at.
     private(set) var glassFrame = NSRect.zero
     /// The glass's frame before a close that is still running: the preview still shows there, so the
@@ -107,8 +106,8 @@ final class SidebarUpdatedCardHost: NSView {
             island.view.autoresizingMask = [.width, .height]
             // Undrawn until the page reports its words (``drawn``).
             island.view.alphaValue = drawn || showsPicture ? 1 : 0
-            // Over the glass and under the x: the page never covers it.
-            addSubview(island.view, positioned: .above, relativeTo: glass)
+            // Over the cached words and under the x: the page never covers it.
+            addSubview(island.view, positioned: .above, relativeTo: pictureView)
             island.onHeightChange = { [weak self] in self?.pageDidReportHeight() }
             island.onDismiss = { [weak self] in self?.onDismiss?() }
             island.onDrag = { [weak self] in self?.pageDragged($0) }
@@ -116,7 +115,9 @@ final class SidebarUpdatedCardHost: NSView {
     }
 
     /// The kept picture of the card's look, drawn under its page until the page reports (``SidebarUpdatedCardHost+Picture``).
+    let pictureView = NSView()
     let pictureLayer = CALayer()
+    var pictureNeedsSurface = false
     /// Where the card's picture is kept between launches.
     var pictures = SidebarUpdatedCardPicture()
     /// The kept picture shows now.
@@ -229,8 +230,8 @@ final class SidebarUpdatedCardHost: NSView {
     /// A height the page reported before the card's width was known: remembered at that width once the
     /// slot gives it (``holdFirstFrame()``), after the hold has read the height remembered before it.
     private var pendingRememberedHeight: CGFloat?
-    /// The one armed observation of `app.uiScale` (``observeScale()``).
-    private let scaleTracking = SingleArmedTracking()
+    /// The one armed observation of the card's appearance settings (``observeAppearance()``).
+    private let appearanceTracking = SingleArmedTracking()
 
     /// Holds the first frame's height: the slot calls it once it has set ``slotWidth``, before it reads
     /// ``height``. Armed at the card's first layout whether or not the page has reported yet: a report
@@ -238,7 +239,7 @@ final class SidebarUpdatedCardHost: NSView {
     /// is still the one this layout draws.
     func holdFirstFrame() {
         guard card != nil, island != nil, slotWidth > 0 else { return }
-        observeScale()
+        observeAppearance()
         if !holdArmed {
             holdArmed = true
             (heldHeight, heldScale) = (Self.rememberedHeight(width: slotWidth), DesignSettings.shared.uiScale)
@@ -249,17 +250,19 @@ final class SidebarUpdatedCardHost: NSView {
         }
     }
 
-    /// Lays the card out again when `app.uiScale` changes: its hold and remembered height are read at the
-    /// scale now, and before the page's first report nothing else tells the sidebar (review F2 of #38150).
+    /// Refreshes the native surface when appearance changes and reads the held height at the current
+    /// interface scale, including before the page's first report (review F2 of #38150).
     /// One registration at a time, re-armed by the layout the change asks for; it stops when the host goes
     /// (weak) or the card does (``holdFirstFrame()`` runs only while a card shows).
-    private func observeScale() {
-        _ = scaleTracking.track(shape: []) {
-            DesignSettings.shared.uiScale
+    private func observeAppearance() {
+        _ = appearanceTracking.track(shape: []) {
+            let settings = DesignSettings.shared
+            return (settings.uiScale, settings.liquidGlass, settings.borders)
         } onChange: { [weak self] in
-            // Inside the setting's write: the layout this asks for reads the new scale.
+            // Inside the setting's write: the layout and display this asks for read the new values.
             MainDelivery().run {
                 guard let self, self.card != nil else { return }
+                self.compactSurface.needsDisplay = true
                 self.needsLayout = true
                 self.onHeightChange?()
             }
@@ -334,8 +337,17 @@ final class SidebarUpdatedCardHost: NSView {
         wantsLayer = true
         pictureLayer.contentsGravity = .resize
         pictureLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        layer?.insertSublayer(pictureLayer, at: 0)
         addSubview(glass)
+        compactSurface.takesThemeTint = true
+        compactSurface.usesWebAppearance = true
+        compactSurface.isHidden = true
+        addSubview(compactSurface)
+        pictureView.setAccessibilityElement(false)
+        pictureView.wantsLayer = true
+        pictureView.autoresizingMask = [.width, .height]
+        pictureView.frame = bounds
+        pictureView.layer?.addSublayer(pictureLayer)
+        addSubview(pictureView)
         let hover = PointerHover(self) { [weak self] hovering in self?.setHovered(hovering) }
         hover.region = { [weak self] _ in
             guard let self, drawn else { return .zero }
@@ -485,9 +497,15 @@ final class SidebarUpdatedCardHost: NSView {
         super.layout()
         showPictureIfKept()
         layoutGlass()
+        let rect = cardRect
+        let paintsSurface = drawn ? island?.nativeCardSurface == true : showsPicture && pictureNeedsSurface
+        Motion.withoutAnimation {
+            compactSurface.isHidden = !paintsSurface || rect.isEmpty
+            compactSurface.cornerRadius = glass.cornerRadius
+            compactSurface.frame = rect
+        }
         // On the title line, at the corner's trailing inset (the glass laid out first: its corner follows the zoom).
         let corner = Metrics.cornerControl(outerRadius: glass.cornerRadius, side: Self.closeSide)
-        let rect = cardRect
         var words = rect
         (words.origin.y, words.size.height) = (wordsTop, rect.maxY - wordsTop)
         closeButton.frame = Self.closeFrame(corner: corner.topTrailingFrame(side: Self.closeSide, in: rect, flipped: true), card: words,
@@ -518,7 +536,7 @@ final class SidebarUpdatedCardHost: NSView {
         let tall = min(bounds.height, (height > 0 ? height : bounds.height) + preview)
         let next = NSRect(x: 0, y: anchor == .top ? 0 : bounds.height - tall, width: bounds.width, height: tall)
         // The frost only where the card stands over the sidebar's rows (an open preview, a held or settling
-        // card): at rest the card has its own room and the page's material is the card's one glass, so a
+        // card): at rest the card has its own room and its own material, so a
         // second panel under it was a glass back the card should not have (Leo 2026-11-27, ask-d2dd4431bf).
         defer { glass.isHidden = card == nil || tall <= 0 || !drawn || !frosts(preview: preview) }
         // The composer's corner at the page's zoom: the page's corner grows with the interface scale.
@@ -571,6 +589,7 @@ final class SidebarUpdatedCardHost: NSView {
     /// closing preview's room, and the room asked for before it opens, pass clicks to the rows.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let superview, owns(convert(point, from: superview)) else { return nil }
-        return super.hitTest(point)
+        let target = super.hitTest(point)
+        return target === pictureView ? self : target
     }
 }

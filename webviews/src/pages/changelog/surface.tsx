@@ -80,6 +80,8 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   const strings = createStrings(table);
   document.documentElement.lang = strings.language;
   document.documentElement.dataset.surface = kind;
+  const nativeCardSurface = kind === "updated" && location.hash === "#/surface/updated/native-card";
+  document.documentElement.toggleAttribute("data-native-card-surface", nativeCardSurface);
   // The sidebar draws the Updated card's glass natively under this page (SidebarUpdatedCardHost):
   // the lens draws no wallpaper copy over it, not even around a tooltip's glass.
   if (kind === "updated") document.documentElement.setAttribute(NATIVE_GLASS_ATTRIBUTE, "");
@@ -171,6 +173,8 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
               actions={actions}
               closeButton={false}
               glass={false}
+              decoration={nativeCardSurface ? null : undefined}
+              previewMode={nativeCardSurface ? "beside" : undefined}
               hostPointer={hostPointer}
               onPreviewSize={previewSize}
               onPreviewGlass={previewGlass}
@@ -223,7 +227,15 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
       const key = `${height}x0x${overlay}x${glass}x${title}x${final}`;
       if (key === reported) return;
       reported = key;
-      call(SurfaceOps.size, { height, width: 0, overlay, preview: glass, title, settled: final });
+      call(SurfaceOps.size, {
+        height,
+        width: 0,
+        overlay,
+        preview: glass,
+        title,
+        settled: final,
+        nativeCardSurface,
+      });
       return;
     }
     if (!settled()) return;
