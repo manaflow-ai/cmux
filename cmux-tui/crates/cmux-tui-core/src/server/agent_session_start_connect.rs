@@ -1,11 +1,17 @@
 //! Part of `agent-session-start` (`agent_session_start.rs`): a link to this machine's acpmux,
-//! starting it once when nothing listens. A phone's lane acpmux refuses is never started over or
-//! opened as the daemon's own link instead.
+//! starting it once when nothing listens, and a new one when acpmux went away under a call or a
+//! phone's lane ended because its Full access changed. A phone's lane acpmux refuses is never
+//! started over or opened as the daemon's own link instead.
 
 use std::sync::Arc;
+use std::time::Instant;
 
-use super::super::agent_session_link::{AcpmuxLink, AcpmuxSocket, lane_refusal};
-use super::Refusal;
+use serde_json::Value;
+
+use super::super::agent_session_link::{
+    AcpmuxLink, AcpmuxSocket, LinkError, lane_refusal, lane_refused,
+};
+use super::{RECONNECT_PAUSE, RECONNECT_WAIT, Refusal};
 use crate::mux::Mux;
 
 /// A link to acpmux, starting it once when nothing listens (also an
@@ -70,6 +76,47 @@ fn connect_starting(mux: &Mux, socket: &AcpmuxSocket) -> Result<(Arc<AcpmuxLink>
     }
     starter().map_err(|cause| Unopened::Down(Some(cause)))?;
     open().map(|link| (link, true))
+}
+
+/// acpmux went away under a call (restarting): it closed the link, or its stop answered the
+/// call it cut with the typed `daemon.restarting` (retryable) refusal before it hung up (acpmux
+/// `shutdown_drain.rs`). The staging Cloud chat proof (cmux run 46167191461, 2026-11-28) got
+/// the typed answer to its `session/new` and refused, where a close was already sent again.
+pub(super) fn gone_under(error: &LinkError) -> bool {
+    match error {
+        LinkError::Closed => true,
+        LinkError::Rpc(_, data) => {
+            data.get("errorKind").and_then(Value::as_str) == Some("daemon.restarting")
+                && data.get("retryable").and_then(Value::as_bool) == Some(true)
+        }
+        _ => false,
+    }
+}
+
+/// A new link to an acpmux that closed this start's (restarting): a restart brings its acpmux up
+/// in seconds; one that stays down past [`RECONNECT_WAIT`] (or the start's `until`) is gone.
+/// It never runs the starter again: the restart brings its own acpmux, and a second start here
+/// would race it.
+pub(super) fn reconnect(socket: &AcpmuxSocket, until: Instant) -> Option<Arc<AcpmuxLink>> {
+    let back_by = until.min(Instant::now() + RECONNECT_WAIT);
+    loop {
+        std::thread::sleep(RECONNECT_PAUSE);
+        match AcpmuxLink::open(socket, |_| {}) {
+            Ok(link) => return Some(link),
+            // A phone's lane acpmux refuses (the phone was removed meanwhile) stays refused.
+            Err(error) if lane_refused(&error) => return None,
+            Err(_) if Instant::now() < back_by => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// acpmux refused a call on a phone's lane because the phone's Full access changed since the lane
+/// opened, on or off (`device.full_access_changed`, acpmux `pairing::device_refusal`): it ran
+/// nothing and ended the lane, and a new lane is served by the setting as it is now.
+pub(in crate::server) fn access_changed(error: &LinkError) -> bool {
+    matches!(error, LinkError::Rpc(_, data)
+        if data.get("reason").and_then(Value::as_str) == Some("device.full_access_changed"))
 }
 
 /// Runs `restart` (an acpmux handoff, `agent_update.rs`: the running acpmux

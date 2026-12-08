@@ -113,23 +113,108 @@ impl AcpmuxSocket {
     /// while its Full access is on. A phone held to the Web's rules, a removed one, one this
     /// acpmux cannot serve, and a socket that does not answer are not.
     pub(crate) fn served_as_the_mac(&self) -> bool {
-        let Some(phone) = self.phone() else { return true };
+        self.serves_as_the_mac().is_ok()
+    }
+
+    /// [`AcpmuxSocket::served_as_the_mac`], and why not when it is not ([`NotMac`]).
+    pub(crate) fn serves_as_the_mac(&self) -> Result<(), NotMac> {
+        let Some(phone) = self.phone() else { return Ok(()) };
         let asked = UnixStream::connect(&self.path).and_then(|mut stream| {
             stream.set_write_timeout(Some(CONNECT_TIMEOUT))?;
             name_phone(&mut stream, phone)
         });
-        asked.unwrap_or(false)
+        match asked {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(NotMac::Refused),
+            Err(error) => Err(match refused_lane(&error) {
+                Some(LaneRefused::Removed | LaneRefused::Other) => NotMac::Refused,
+                Some(LaneRefused::Outdated) => NotMac::Outdated,
+                Some(LaneRefused::Pending) => NotMac::Pending,
+                None => NotMac::Unavailable,
+            }),
+        }
     }
 }
 
+/// Why acpmux does not serve a client's links as the Mac app ([`mac_rules`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotMac {
+    /// acpmux holds the phone's lane to the Web's rules, or the phone was removed: refused as any
+    /// client acpmux does not serve as the Mac is (`*.not_trusted`).
+    Refused,
+    /// acpmux is older than the lane (`acpmux.outdated`): unavailable until it updates.
+    Outdated,
+    /// The phone has no pairing record here yet (`device.pending`): unavailable, retryable.
+    Pending,
+    /// acpmux did not answer (down, or slower than [`CONNECT_TIMEOUT`]).
+    Unavailable,
+}
+
+impl NotMac {
+    /// Whether the answer is a refusal of the client (`not_trusted`), not an unavailable acpmux.
+    pub(crate) fn refused(self) -> bool {
+        self == Self::Refused
+    }
+
+    /// What the reply says.
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Refused => "this needs the Mac app's rights on this Mac",
+            Self::Outdated => PHONE_LANE_OUTDATED,
+            Self::Pending => PHONE_LANE_PENDING,
+            Self::Unavailable => "this Mac's agent service did not answer",
+        }
+    }
+
+    /// The reply's `data` (its `reason`, and `retryable` for one that clears by itself).
+    pub(crate) fn data(self) -> Option<Value> {
+        match self {
+            Self::Outdated => Some(reason_data("acpmux.outdated")),
+            Self::Pending => Some(reason_data("device.pending")),
+            Self::Refused | Self::Unavailable => None,
+        }
+    }
+}
+
+/// A refusal's `data`: its `reason`, with `retryable: true` for `device.pending` (the phone's
+/// pairing record comes in seconds; the phone asks again quietly).
+pub(crate) fn reason_data(reason: &str) -> Value {
+    if reason == "device.pending" {
+        return json!({"reason": reason, "retryable": true});
+    }
+    json!({"reason": reason})
+}
+
 /// Whether `client`'s acpmux links are served as the Mac app: any connection but a phone's lane,
-/// and a phone's while acpmux serves it with Full access ([`AcpmuxSocket::served_as_the_mac`]).
+/// and a phone's while acpmux serves it with Full access ([`AcpmuxSocket::serves_as_the_mac`]).
 /// What the daemon does for a client on its own link, not the client's (a Drive grant, an agent
 /// transfer or update, a chat's added folder), reads it: a phone's lane held to the Web's rules,
-/// or a removed phone's, is refused there as any client acpmux does not serve as the Mac is.
-pub(crate) fn mac_rules(mux: &crate::mux::Mux, client: u64) -> bool {
-    mux.control_clients().phone_lane_device(client).is_none()
-        || AcpmuxSocket::of_client(mux, client).is_some_and(|socket| socket.served_as_the_mac())
+/// or a removed phone's, is refused there as any client acpmux does not serve as the Mac is; an
+/// acpmux that is older, not answering, or without the phone's record yet says so instead.
+pub(crate) fn mac_rules(mux: &crate::mux::Mux, client: u64) -> Result<(), NotMac> {
+    if mux.control_clients().phone_lane_device(client).is_none() {
+        return Ok(());
+    }
+    AcpmuxSocket::of_client(mux, client).ok_or(NotMac::Unavailable)?.serves_as_the_mac()
+}
+
+/// Whether this Mac's pairing store holds `client`'s phone with its Full access on: a live
+/// `phone` record under the phone's pairing name (acpmux `pairing::phone_record_name`) whose
+/// `full_access` is true, read on the daemon's own link (`_acpmux/pair_list`). What an acpmux too
+/// old to serve the phone's lane (`acpmux.outdated`) would serve it by. Anything else is no: no
+/// record, a removed or off one, a list without the setting (an acpmux older still), no answer.
+pub(crate) fn phone_on_in_the_store(mux: &crate::mux::Mux, client: u64) -> bool {
+    let Some(device) = mux.control_clients().phone_lane_device(client) else { return false };
+    let Some(own) = AcpmuxSocket::own(mux) else { return false };
+    let Ok(link) = AcpmuxLink::connect(own.path(), |_| {}) else { return false };
+    let Ok(list) = link.call("_acpmux/pair_list", json!({}), CONNECT_TIMEOUT) else { return false };
+    let device = device.to_lowercase();
+    let id = device.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(74);
+    let name = format!("phone-{}", id.collect::<String>());
+    let devices = list.get("devices").and_then(Value::as_array).into_iter().flatten();
+    devices.filter(|d| d["name"] == name.as_str() && d["role"] == "phone").any(|d| {
+        d["revoked_at"].is_null() && d.get("full_access").and_then(Value::as_bool) == Some(true)
+    })
 }
 
 /// Largest acpmux line the daemon reads: an attach or events page of
@@ -199,23 +284,29 @@ fn sort_newest_first(rows: &mut [Value]) {
 /// JSON-RPC's method-not-found code (acpmux `RpcError::method_not_found`).
 const METHOD_NOT_FOUND: i64 = -32601;
 
-/// Whether acpmux refused a phone's lane ([`AcpmuxLink::open`]): the phone was removed, or this
-/// acpmux cannot serve the lane. Never answered by starting acpmux or by the daemon's own link.
+/// Whether acpmux refused a phone's lane ([`AcpmuxLink::open`]): the phone was removed, has no
+/// record here yet, or this acpmux cannot serve the lane. Never answered by starting acpmux or by
+/// the daemon's own link. Read from the error's own type ([`LaneRefused`]), never its kind alone:
+/// a socket that refuses the daemon's own connection is not a lane refusal.
 pub(crate) fn lane_refused(error: &std::io::Error) -> bool {
-    matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported)
+    refused_lane(error).is_some()
+}
+
+/// acpmux's refusal of a phone's lane inside `error`, if that is what it is.
+pub(crate) fn refused_lane(error: &std::io::Error) -> Option<LaneRefused> {
+    error.get_ref()?.downcast_ref::<LaneRefused>().copied()
 }
 
 /// The refusal a reply carries when acpmux refused a phone's lane ([`lane_refused`]): a removed
-/// phone's (`device.revoked`), an acpmux older than this daemon's (`acpmux.outdated`), else not
-/// trusted. `None`: not a lane refusal.
+/// phone's (`device.revoked`), one with no record yet (`device.pending`, retryable), an acpmux
+/// older than this daemon's (`acpmux.outdated`), else not trusted. `None`: not a lane refusal.
 pub(crate) fn lane_refusal(error: &std::io::Error) -> Option<super::Refusal> {
-    let removed = error.get_ref().is_some_and(|inner| inner.is::<PhoneRemoved>());
-    let refusal = match error.kind() {
-        _ if removed => super::Refusal::PhoneRemoved,
-        std::io::ErrorKind::Unsupported => super::Refusal::PhoneLaneOutdated,
-        _ => super::Refusal::NotTrusted,
-    };
-    lane_refused(error).then_some(refusal)
+    Some(match refused_lane(error)? {
+        LaneRefused::Removed => super::Refusal::PhoneRemoved,
+        LaneRefused::Pending => super::Refusal::PhoneLanePending,
+        LaneRefused::Outdated => super::Refusal::PhoneLaneOutdated,
+        LaneRefused::Other => super::Refusal::NotTrusted,
+    })
 }
 
 /// What a phone is told while this Mac's acpmux is older than its daemon and serves no phone lane
@@ -223,17 +314,35 @@ pub(crate) fn lane_refusal(error: &std::io::Error) -> Option<super::Refusal> {
 pub(crate) const PHONE_LANE_OUTDATED: &str =
     "this Mac's agent service is from an older cmux and takes this phone's chats once it updates";
 
-/// acpmux's answer that the lane's phone was removed from this Mac (`device.revoked`).
-#[derive(Debug)]
-struct PhoneRemoved;
+/// What a phone is told in the seconds before this Mac's app gives it its pairing record.
+pub(crate) const PHONE_LANE_PENDING: &str =
+    "this Mac is still setting up this phone's access; try again in a moment";
 
-impl std::fmt::Display for PhoneRemoved {
+/// acpmux's refusal of a phone's lane, carried as the `io::Error`'s own error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaneRefused {
+    /// The phone was removed from this Mac (`device.revoked`).
+    Removed,
+    /// The phone has no pairing record here yet (`device.pending`).
+    Pending,
+    /// acpmux is older than the lane: its first line is an unknown method.
+    Outdated,
+    /// Any other refusal of the lane.
+    Other,
+}
+
+impl std::fmt::Display for LaneRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("this phone was removed from this Mac (device.revoked)")
+        f.write_str(match self {
+            Self::Removed => "this phone was removed from this Mac (device.revoked)",
+            Self::Pending => PHONE_LANE_PENDING,
+            Self::Outdated => PHONE_LANE_OUTDATED,
+            Self::Other => "acpmux refused this phone's lane",
+        })
     }
 }
 
-impl std::error::Error for PhoneRemoved {}
+impl std::error::Error for LaneRefused {}
 
 /// The phone lane's first line on `stream` and acpmux's answer, read before the link's reader
 /// starts (one short line, read byte by byte so nothing after it is taken): whether acpmux serves
@@ -259,13 +368,18 @@ fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<bool> {
         return Ok(answer["result"]["origin"] == "local");
     }
     let error = &answer["error"];
-    if error["data"]["reason"] == "device.revoked" {
-        return Err(Error::new(ErrorKind::PermissionDenied, PhoneRemoved));
-    }
-    if error["code"] == METHOD_NOT_FOUND {
-        return Err(Error::new(ErrorKind::Unsupported, PHONE_LANE_OUTDATED));
-    }
-    Err(Error::new(ErrorKind::PermissionDenied, "acpmux refused this phone's lane"))
+    let refused = match error["data"]["reason"].as_str() {
+        Some("device.revoked") => LaneRefused::Removed,
+        Some("device.pending") => LaneRefused::Pending,
+        _ if error["code"] == METHOD_NOT_FOUND => LaneRefused::Outdated,
+        _ => LaneRefused::Other,
+    };
+    let kind = if refused == LaneRefused::Outdated {
+        ErrorKind::Unsupported
+    } else {
+        ErrorKind::PermissionDenied
+    };
+    Err(Error::new(kind, refused))
 }
 
 /// What the reader thread hands the link's owner.

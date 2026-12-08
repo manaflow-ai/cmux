@@ -81,6 +81,10 @@ struct FakeAcpmux {
     /// Sessions in a mode that does not ask: a prompt on an `off` phone's link is refused
     /// (`remote.mode_not_asking`), as acpmux's Web rule refuses it.
     not_asking: Mutex<std::collections::HashSet<String>>,
+    /// Paired phone id -> the Full access it is switched to when its lane's next prompt comes:
+    /// that prompt is refused (`device.full_access_changed`) and the lane ends, as acpmux's gate
+    /// does for a lane whose phone's setting changed since it opened.
+    changes: Mutex<HashMap<String, String>>,
 }
 
 pub struct Daemon {
@@ -258,6 +262,11 @@ impl Daemon {
     /// How acpmux serves a link that names paired phone `device`: `on`, `off` or `removed`.
     pub fn phone(&self, device: &str, access: &str) {
         self.fake.phones.lock().unwrap().insert(device.to_owned(), access.to_owned());
+    }
+
+    /// `device`'s Full access switches to `access` as its lane's next prompt comes.
+    pub fn change_access(&self, device: &str, access: &str) {
+        self.fake.changes.lock().unwrap().insert(device.to_owned(), access.to_owned());
     }
 
     /// `session` runs in a mode that does not ask (`bypassPermissions`).
@@ -777,6 +786,19 @@ fn answer(stream: UnixStream, sessions: &Sessions, fake: &FakeAcpmux) {
             }
             lane = Some((device, access));
             continue;
+        }
+        if request["method"] == "session/prompt"
+            && let Some((device, _)) = &lane
+            && let Some(access) = fake.changes.lock().unwrap().remove(device)
+        {
+            fake.phones.lock().unwrap().insert(device.clone(), access);
+            let changed = error(
+                -32003,
+                "this phone's Full access changed",
+                json!("device.full_access_changed"),
+            );
+            let _ = writeln!(writer, "{changed}");
+            return;
         }
         let web = lane.as_ref().is_some_and(|(_, access)| access != "on");
         let reply = match (request["method"].as_str(), workspace) {

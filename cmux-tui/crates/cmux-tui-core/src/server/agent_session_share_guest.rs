@@ -1,0 +1,152 @@
+//! A link share's guest (`agent_session_shares.rs`): the author it binds as
+//! (`agent-session-proxy-bind {link_guest}`) and the check of each frame it sends after.
+//!
+//! A Drive role a paired phone's lane granted ([`Invitee::granted_by`]) needs that phone's Full
+//! access as it is now, as the grant did (Rule 4, T45): while acpmux does not serve the phone as
+//! the Mac app (switched off, removed, or acpmux not answering), the guest binds and sends as
+//! Talk, its prompts waiting for the owner's approval. The person's own invites, from the Mac app
+//! or any connection that is not a phone's lane, are unaffected.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use base64::Engine as _;
+use cmux_json::JsonSet as _;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{
+    GUEST_PREFIX, Guest, InviteState, LinkShare, Refusal, Role, Teammate, digest, role_of,
+    tab_session, valid_id,
+};
+use crate::mux::Mux;
+use crate::server::agent_session_attach::agent_session_link::AcpmuxSocket;
+
+/// The phone whose lane granted `guest`'s Drive role, if a phone's lane did ([`role_of`]: the
+/// account's live invite).
+pub(super) fn drive_granted_by(share: &LinkShare, guest: &Guest) -> Option<String> {
+    let account = guest.account.as_ref()?;
+    if role_of(guest, &share.invitees) != Role::Drive {
+        return None;
+    }
+    let invite = share.invitees.iter().find(|i| i.account == *account);
+    invite.filter(|i| i.state == InviteState::Invited)?.granted_by.clone()
+}
+
+/// `author` with the role it has now: a Drive role granted `by` a phone's lane reads as Talk
+/// (with the owner's approval, as [`super::author_of`] writes one) while acpmux does not serve
+/// that phone as the Mac app. Asked on a link of its own, never under the shares lock.
+fn as_granted(mux: &Mux, mut author: Value, by: Option<String>) -> Value {
+    let Some(phone) = by else { return author };
+    let socket: Option<PathBuf> = mux.control_clients().agent_sessions.socket();
+    if socket.is_some_and(|path| AcpmuxSocket::for_phone(path, Some(phone)).served_as_the_mac()) {
+        return author;
+    }
+    author.set("role", json!(Role::Talk));
+    author.set("approval", json!("owner"));
+    author
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `agent-session-proxy-bind {link_guest: {share_id, guest_id}}`: the author of a live guest.
+pub(in crate::server) fn guest_author(mux: &Arc<Mux>, link: Value) -> Result<Value, Refusal> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Link {
+        share_id: String,
+        guest_id: String,
+    }
+    let link: Link = serde_json::from_value(link).map_err(|_| Refusal::BadRequest)?;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let directory = mux.session_state_directory();
+    shares.serve(mux);
+    let found = shares.guest(directory.as_deref(), &link.share_id, &link.guest_id);
+    shares.settle(mux);
+    #[cfg(test)]
+    if let Some(hook) = shares.bind_hook.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        hook();
+    }
+    found.map(|(_, _, author, by)| as_granted(mux, author, by)).map_err(|_| Refusal::ShareEnded)
+}
+
+/// The acpmux prompt id of a guest's prompt: `g-` and 22 characters of base64url SHA-256 of the
+/// share, the guest and the prompt's `client_id`.
+pub(super) fn guest_prompt_id(share_id: &str, guest_id: &str, client_id: &str) -> String {
+    let hash = digest(&[share_id, guest_id, client_id]);
+    let prompt_id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hash);
+    format!("g-{}", prompt_id.get(..22).unwrap_or(&prompt_id))
+}
+
+/// A bound guest's frame: its share and guest are still live, it names no other author or chat,
+/// and it goes to the surface that shows the share's chat (whatever surface it named). A prompt's
+/// id is `g-` and 22 characters of base64url SHA-256 of the share, the guest and the frame's
+/// `client_id`, so acpmux's prompt ledger runs a retried prompt once.
+pub(in crate::server) fn check_guest(
+    mux: &Mux,
+    client: u64,
+    bound: Value,
+    supplied: Option<Value>,
+    pinned: Option<Value>,
+    object: &mut serde_json::Map<String, Value>,
+) -> Result<Teammate, Refusal> {
+    let id = bound["id"].as_str().unwrap_or_default();
+    let (share_id, guest_id) = id
+        .strip_prefix(GUEST_PREFIX)
+        .and_then(|rest| rest.split_once('.'))
+        .ok_or(Refusal::NotTrusted)?;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let directory = mux.session_state_directory();
+    let found = shares.guest(directory.as_deref(), share_id, guest_id);
+    shares.settle(mux);
+    let (session, surface, author, by) = found.map_err(|_| Refusal::ShareEnded)?;
+    let phone_granted = by.is_some();
+    let author = as_granted(mux, author, by);
+    if author != bound && phone_granted {
+        // The granting phone's Full access changed since the guest bound: its connection closes
+        // and its relay binds again with the role it has now, as for an owner's role change.
+        lock(&shares.rebound).push(format!("{share_id}.{guest_id}"));
+        shares.settle(mux);
+    }
+    if author != bound
+        || supplied.is_some_and(|a| a != bound)
+        || pinned.is_some_and(|p| p.as_str() != Some(session.as_str()))
+    {
+        return Err(Refusal::NotTrusted);
+    }
+    let cmd = object.get("cmd").and_then(Value::as_str).unwrap_or_default().to_owned();
+    if cmd == "agent-session-prompt" {
+        let client_id = object.remove("client_id");
+        let client_id = client_id.as_ref().and_then(Value::as_str).filter(|c| valid_id(c));
+        let Some(client_id) = client_id else { return Err(Refusal::BadRequest) };
+        object.insert("prompt_id".into(), json!(guest_prompt_id(share_id, guest_id, client_id)));
+    }
+    if cmd == "agent-session-detach" {
+        // This connection's attachment to the shared chat, on whatever surface it resolved to
+        // (after a restart that is not the share's stored one).
+        let attached = mux
+            .control_clients()
+            .agent_sessions
+            .lock()
+            .attachments
+            .iter()
+            .find(|((c, _), a)| *c == client && a.record_session == session)
+            .map(|((_, s), _)| *s);
+        object.insert("surface".into(), json!(attached.unwrap_or(surface)));
+        return Ok(Teammate { author, pinned: None });
+    }
+    let surface = chat_surface(mux, &session, surface).ok_or(Refusal::NotShared)?;
+    object.insert("surface".into(), json!(surface));
+    Ok(Teammate { author, pinned: Some(session) })
+}
+
+/// The share's surface, or (after a restart renumbered the surfaces) the one showing its chat.
+pub(in crate::server) fn chat_surface(mux: &Mux, session: &str, surface: u64) -> Option<u64> {
+    let shown = Some(surface).filter(|s| tab_session(mux, *s).as_deref() == Some(session));
+    shown.or_else(|| {
+        let surfaces = mux.with_state(|state| state.surfaces.keys().copied().collect::<Vec<_>>());
+        surfaces.into_iter().find(|s| tab_session(mux, *s).as_deref() == Some(session))
+    })
+}

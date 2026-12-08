@@ -14,6 +14,9 @@ pub(crate) enum Refusal {
     /// (method-not-found on `_acpmux/phone_lane`): refused, never run on the daemon's own link.
     /// Its code is `not_trusted`'s, with `data.reason` `acpmux.outdated`.
     PhoneLaneOutdated,
+    /// A paired phone's lane before this Mac's app gave the phone its pairing record (acpmux
+    /// `device.pending`): `agent_session.unavailable`, `data.reason` `device.pending`, retryable.
+    PhoneLanePending,
     Unavailable,
     BadRequest,
     UnknownTab,
@@ -77,7 +80,7 @@ impl Refusal {
             Self::NotTrusted | Self::PhoneRemoved | Self::PhoneLaneOutdated => {
                 "agent_session.not_trusted"
             }
-            Self::Unavailable => "agent_session.unavailable",
+            Self::Unavailable | Self::PhoneLanePending => "agent_session.unavailable",
             Self::BadRequest => "agent_session.bad_request",
             Self::UnknownTab => "agent_session.unknown_tab",
             Self::NotAttached => "agent_session.not_attached",
@@ -115,6 +118,7 @@ impl Refusal {
             Self::NotTrusted => "agent session attach needs a trusted local connection",
             Self::PhoneRemoved => "this phone was removed from this Mac",
             Self::PhoneLaneOutdated => agent_session_link::PHONE_LANE_OUTDATED,
+            Self::PhoneLanePending => agent_session_link::PHONE_LANE_PENDING,
             Self::Unavailable => "this daemon has no acpmux to attach to",
             Self::BadRequest => "bad request",
             Self::UnknownTab => "not an agent tab with a session in this daemon",
@@ -169,8 +173,15 @@ impl Refusal {
         match self {
             Self::PhoneRemoved => Some("device.revoked"),
             Self::PhoneLaneOutdated => Some("acpmux.outdated"),
+            Self::PhoneLanePending => Some("device.pending"),
             _ => None,
         }
+    }
+
+    /// The `data` a reply with this refusal carries: its [`Refusal::reason`], `retryable` for one
+    /// that clears by itself (`device.pending`).
+    pub(crate) fn data(self) -> Option<Value> {
+        self.reason().map(agent_session_link::reason_data)
     }
 
     pub(super) fn of(error: LinkError) -> Self {

@@ -121,12 +121,13 @@ impl crate::mux::Mux {
             }
         }) {
             Ok(link) => link,
-            // The phone was removed (or this acpmux serves no phone lane): it never runs.
+            // The phone was removed (or this acpmux serves no phone lane): it never runs. A phone
+            // whose pairing record has not come yet takes it once it has (`device.pending`).
             Err(error) => {
                 return match lane_refusal(&error) {
                     Some(Refusal::PhoneRemoved) => Handover::PhoneRemoved,
+                    Some(Refusal::PhoneLanePending) | None => Handover::Unreachable,
                     Some(_) => Handover::Failed(error.to_string()),
-                    None => Handover::Unreachable,
                 };
             }
         };
@@ -177,11 +178,18 @@ impl crate::mux::Mux {
             {
                 Handover::Unreachable
             }
-            // The phone was removed after its lane opened (acpmux `pairing::gate`).
+            // The phone was removed after its lane opened (acpmux `pairing::device_refusal`).
             Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
                 if socket.phone().is_some() && data["reason"] == "device.revoked" =>
             {
                 Handover::PhoneRemoved
+            }
+            // The phone's Full access changed after its lane opened, on or off: acpmux ran
+            // nothing, and the next hand-over goes on a fresh lane under the rules it has now.
+            Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
+                if socket.phone().is_some() && data["reason"] == "device.full_access_changed" =>
+            {
+                Handover::Unreachable
             }
             Ok(Heard::Answered(Err(
                 LinkError::Rpc(message, _)

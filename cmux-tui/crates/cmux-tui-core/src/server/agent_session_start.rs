@@ -92,7 +92,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::agent_session_home_pull::{AgentHomePuller, HomePull, then_spawn};
-use super::agent_session_link::{AcpmuxLink, AcpmuxSocket, LinkError, Patience, lane_refused};
+use super::agent_session_link::{AcpmuxLink, AcpmuxSocket, LinkError, Patience};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
@@ -170,8 +170,10 @@ use app_tab::{app_host_valid, start_app_tab};
 
 #[path = "agent_session_start_connect.rs"]
 mod acpmux_connect;
-use acpmux_connect::connect_noting;
-pub(in crate::server) use acpmux_connect::{connect, connect_with_cause, restart_with};
+pub(in crate::server) use acpmux_connect::{
+    access_changed, connect, connect_with_cause, restart_with,
+};
+use acpmux_connect::{connect_noting, gone_under, reconnect};
 
 #[path = "agent_session_start_hosted_mcp.rs"]
 mod hosted_mcp;
@@ -1093,46 +1095,16 @@ fn ask_again(
     loop {
         match ask(link, until, method, params.clone()) {
             Ok(answer) => return Ok(answer),
-            Err(error) if gone_under(&error) && Instant::now() < until => link.close(),
+            // A phone's lane whose Full access changed under it ran nothing: asked on a new one.
+            Err(e) if (gone_under(&e) || access_changed(&e)) && Instant::now() < until => {
+                link.close()
+            }
             Err(error) => {
                 link.close();
                 return Err(Refusal::of(error));
             }
         }
         *link = reconnect(socket, until).ok_or(Refusal::Unavailable)?;
-    }
-}
-
-/// acpmux went away under a call (restarting): it closed the link, or its stop answered the
-/// call it cut with the typed `daemon.restarting` (retryable) refusal before it hung up (acpmux
-/// `shutdown_drain.rs`). The staging Cloud chat proof (cmux run 46167191461, 2026-11-28) got
-/// the typed answer to its `session/new` and refused, where a close was already sent again.
-fn gone_under(error: &LinkError) -> bool {
-    match error {
-        LinkError::Closed => true,
-        LinkError::Rpc(_, data) => {
-            data.get("errorKind").and_then(Value::as_str) == Some("daemon.restarting")
-                && data.get("retryable").and_then(Value::as_bool) == Some(true)
-        }
-        _ => false,
-    }
-}
-
-/// A new link to an acpmux that closed this start's (restarting): a restart brings its acpmux up
-/// in seconds; one that stays down past [`RECONNECT_WAIT`] (or the start's `until`) is gone.
-/// It never runs the starter again: the restart brings its own acpmux, and a second start here
-/// would race it.
-fn reconnect(socket: &AcpmuxSocket, until: Instant) -> Option<Arc<AcpmuxLink>> {
-    let back_by = until.min(Instant::now() + RECONNECT_WAIT);
-    loop {
-        std::thread::sleep(RECONNECT_PAUSE);
-        match AcpmuxLink::open(socket, |_| {}) {
-            Ok(link) => return Some(link),
-            // A phone's lane acpmux refuses (the phone was removed meanwhile) stays refused.
-            Err(error) if lane_refused(&error) => return None,
-            Err(_) if Instant::now() < back_by => {}
-            Err(_) => return None,
-        }
     }
 }
 
@@ -1172,7 +1144,7 @@ fn create_session(
     if let (Some(key), Some(meta)) = (&key, new.pointer_mut("/_meta/acpmux")) {
         meta.insert(CREATE_KEY, json!(key));
     }
-    let mut resends = 0;
+    let (mut resends, mut reopened) = (0, false);
     loop {
         // acpmux goes on spawning the agent after a start stops waiting: a session it makes
         // later is bound to no tab, so it ends as soon as its answer comes.
@@ -1203,6 +1175,13 @@ fn create_session(
                     return Err(LinkError::Closed);
                 }
                 resends += 1;
+            }
+            // The phone's Full access changed under the start (on or off): acpmux made nothing,
+            // so once more on a lane served by the setting as it is now.
+            Err(error) if access_changed(&error) && !reopened => {
+                link.close();
+                *link = reconnect(socket, until).ok_or(LinkError::Closed)?;
+                reopened = true;
             }
             other => return other,
         }

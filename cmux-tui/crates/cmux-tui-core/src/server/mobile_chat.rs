@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::agent_session_attach::agent_session_link::{
-    AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal,
+    AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal, reason_data,
 };
 use super::*;
 use crate::server::remote_relay::MuxRemoteRelayExt;
@@ -112,7 +112,12 @@ pub(super) fn try_handle(
             // A phone's lane acpmux refused says so (a removed phone: `device.revoked`).
             Err(error) => Err(match lane_refusal(&error) {
                 Some(refusal) => Failed(
-                    "not_trusted",
+                    // A phone with no record here yet asks again (`device.pending`, retryable).
+                    if refusal.reason() == Some("device.pending") {
+                        "unavailable"
+                    } else {
+                        "not_trusted"
+                    },
                     refusal.message().to_owned(),
                     refusal.reason().map(str::to_owned),
                 ),
@@ -500,7 +505,7 @@ fn refuse_with_reason(
         Response {
             id,
             ok: false,
-            data: reason.map(|reason| json!({"reason": reason})),
+            data: reason.map(|reason| reason_data(&reason)),
             error: Some(message.to_owned()),
             error_code: Some(code.to_owned()),
             error_delivery: None,

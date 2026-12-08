@@ -2047,8 +2047,8 @@ fn ok(writer: &MessageWriter, id: Option<Value>, data: Value) -> bool {
 }
 
 fn refuse(writer: &MessageWriter, id: Option<Value>, refusal: Refusal) -> bool {
-    if let Some(reason) = refusal.reason() {
-        return refuse_with_data(writer, id, refusal, json!({"reason": reason}));
+    if let Some(data) = refusal.data() {
+        return refuse_with_data(writer, id, refusal, data);
     }
     send_response(
         writer,

@@ -50,6 +50,10 @@ enum Served {
     Removed,
     /// An acpmux older than the lane: its first line is an unknown method (-32601).
     Outdated,
+    /// The phone has no pairing record yet (the acpmux helper's `device.pending`, retryable).
+    Pending,
+    /// acpmux takes the lane's first line and never answers it.
+    Silent,
 }
 
 /// A Mac daemon whose acpmux answers a start and folder trust (the folder trusted), behind a
@@ -81,6 +85,42 @@ fn mac_with(label: &str, served: Served, trusted: bool) -> Mac {
 struct LaneDoor {
     socket: PathBuf,
     frames: Receiver<Value>,
+    state: Arc<Mutex<DoorState>>,
+}
+
+/// What the door does next, which a test may change while the daemon runs.
+#[derive(Default)]
+struct DoorState {
+    /// How the next lanes are served, one each in order; the last stays.
+    served: Vec<Served>,
+    /// A method whose next request on a phone's lane is refused because the phone's Full access
+    /// changed since the lane opened (`device.full_access_changed`), the lane then ended, once.
+    changes: Option<&'static str>,
+    /// What `_acpmux/pair_list` answers on the daemon's own link (the pairing store), if set.
+    store: Option<Value>,
+}
+
+impl LaneDoor {
+    /// Serves the next lanes as `served` says, one each in order (the last stays).
+    fn serve(&self, served: Vec<Served>) {
+        self.state.lock().unwrap().served = served;
+    }
+
+    /// The next `method` on a phone's lane meets a change of the phone's Full access.
+    fn change_at(&self, method: &'static str) {
+        self.state.lock().unwrap().changes = Some(method);
+    }
+
+    /// The pairing store holds `PHONE`'s live record with Full access `on`, or (`None`) a record
+    /// from an acpmux older than the setting, without it.
+    fn store(&self, on: Option<bool>) {
+        let mut phone = json!({"id": "d1", "name": format!("phone-{}", PHONE.to_lowercase()),
+            "role": "phone", "revoked_at": null});
+        if let Some(on) = on {
+            phone["full_access"] = json!(on);
+        }
+        self.state.lock().unwrap().store = Some(json!({"tickets": [], "devices": [phone]}));
+    }
 }
 
 impl LaneDoor {
@@ -96,15 +136,18 @@ impl LaneDoor {
         let listener = UnixListener::bind(&socket).unwrap();
         let (frames_tx, frames) = channel();
         let upstream = fake.socket.clone();
+        let state =
+            Arc::new(Mutex::new(DoorState { served: vec![served], ..DoorState::default() }));
+        let door = state.clone();
         std::thread::spawn(move || {
             for client in listener.incoming() {
                 let Ok(client) = client else { return };
-                let (upstream, frames_tx, served) =
-                    (upstream.clone(), frames_tx.clone(), served.clone());
-                std::thread::spawn(move || pass(client, &upstream, &served, &frames_tx));
+                let (upstream, frames_tx, door) =
+                    (upstream.clone(), frames_tx.clone(), door.clone());
+                std::thread::spawn(move || pass(client, &upstream, &door, &frames_tx));
             }
         });
-        Self { socket, frames }
+        Self { socket, frames, state }
     }
 }
 
@@ -121,6 +164,10 @@ fn lane_answer(served: &Served, id: &Value) -> Value {
             "message":"refused","data":{"reason":"device.revoked"}}}),
         Served::Outdated => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,
             "message":"method not found: _acpmux/phone_lane"}}),
+        Served::Pending => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32003,
+            "message":"this phone's access is still being set up",
+            "data":{"reason":"device.pending","retryable":true}}}),
+        Served::Silent => Value::Null,
     }
 }
 
@@ -152,7 +199,7 @@ fn web_refusal(served: &Served, frame: &Value) -> Option<Value> {
 /// One link through the door: a phone lane's first line answered here, what the lane's rules
 /// refuse refused here, every other line passed to the fake and its answers passed back, whole
 /// lines only.
-fn pass(client: UnixStream, upstream: &Path, served: &Served, frames: &Sender<Value>) {
+fn pass(client: UnixStream, upstream: &Path, door: &Mutex<DoorState>, frames: &Sender<Value>) {
     let back = Arc::new(Mutex::new(client.try_clone().unwrap()));
     let say = |line: &Value| {
         let mut back = back.lock().unwrap();
@@ -163,10 +210,20 @@ fn pass(client: UnixStream, upstream: &Path, served: &Served, frames: &Sender<Va
     let opening: Value = serde_json::from_str(&first).unwrap();
     let lane =
         (opening["method"] == "_acpmux/phone_lane").then(|| opening["params"]["device"].clone());
+    let served = lane.is_some().then(|| {
+        let mut door = door.lock().unwrap();
+        if door.served.len() > 1 { door.served.remove(0) } else { door.served[0].clone() }
+    });
+    let served = served.unwrap_or(Served::On);
     if lane.is_some() {
         let _ = frames.send(opening.clone());
-        say(&lane_answer(served, &opening["id"]));
-        if matches!(served, Served::Removed | Served::Outdated) {
+        if matches!(served, Served::Silent) {
+            // Held unanswered until the daemon hangs up.
+            for _ in lines.by_ref() {}
+            return;
+        }
+        say(&lane_answer(&served, &opening["id"]));
+        if matches!(served, Served::Removed | Served::Outdated | Served::Pending) {
             let _ = client.shutdown(Shutdown::Both);
             return;
         }
@@ -183,7 +240,6 @@ fn pass(client: UnixStream, upstream: &Path, served: &Served, frames: &Sender<Va
         }
         let _ = answered.lock().unwrap().shutdown(Shutdown::Both);
     });
-    let served = if lane.is_some() { served.clone() } else { Served::On };
     for line in lane.is_none().then_some(first).into_iter().chain(lines) {
         let mut frame: Value = serde_json::from_str(&line).unwrap();
         if let Some(phone) = &lane {
@@ -194,6 +250,24 @@ fn pass(client: UnixStream, upstream: &Path, served: &Served, frames: &Sender<Va
             say(&refusal);
             continue;
         }
+        let mut state = door.lock().unwrap();
+        if lane.is_some() && state.changes.is_some_and(|m| frame["method"] == m) {
+            state.changes = None;
+            drop(state);
+            say(&json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32003,
+                "message":"this phone's Full access changed","data":{"reason":"device.full_access_changed"}}}));
+            let _ = client.shutdown(Shutdown::Both);
+            break;
+        }
+        if lane.is_none()
+            && frame["method"] == "_acpmux/pair_list"
+            && let Some(store) = state.store.clone()
+        {
+            drop(state);
+            say(&json!({"jsonrpc":"2.0","id":frame["id"],"result":store}));
+            continue;
+        }
+        drop(state);
         if writeln!(fake, "{line}").is_err() {
             break;
         }
@@ -672,4 +746,244 @@ fn the_daemon_says_back_the_phone_its_lane_serves() {
             "device_id": device, "capabilities": ["phone-lane-v1"]}));
         assert_eq!(marked["data"]["phone_lane"], json!(PHONE), "{marked}");
     }
+}
+
+/// A phone the Mac app has not given its pairing record yet (acpmux `device.pending`): its start,
+/// attach and mobile chat send, and the verbs that run on the daemon's own link, are unavailable
+/// with that reason, retryable (`data.reason: device.pending`, `data.retryable: true`), and
+/// nothing runs on the daemon's own link instead.
+#[test]
+fn a_pending_phones_lane_is_unavailable_retryable_and_never_the_daemons_own() {
+    let mut mac = mac("lane-pending", Served::Pending);
+    mac.mark_phone(PHONE);
+    let surface = mac.tab();
+    let attachable = agent_tab(&mac.mux, Some(SESSION));
+    let requests = [
+        (
+            json!({"cmd": "agent-session-start", "app_host": APP, "surface": surface,
+            "cwd": folder("pending")}),
+            "agent_session.unavailable",
+        ),
+        (
+            json!({"cmd":"agent-session-attach","surface":attachable,"limit":400,
+            "kinds":["transcript"]}),
+            "agent_session.unavailable",
+        ),
+        (
+            json!({"cmd": "mobile-chat-send", "session_id": SESSION, "text": "from the phone",
+            "prompt_id": "pending-1"}),
+            "unavailable",
+        ),
+        (json!({"cmd": "agent-transfer-info", "sessionId": SESSION}), "agent_transfer.unavailable"),
+        (json!({"cmd": "agent-update-apply", "ids": ["claude"]}), "agent_update.unavailable"),
+        (
+            json!({"cmd": "chat-folder-add", "session": SESSION, "path": "/tmp"}),
+            "chat_folder.unavailable",
+        ),
+    ];
+    for (request, code) in requests {
+        let reply = mac.answered_promptly(request);
+        assert_eq!(reply["error_code"], json!(code), "{reply}");
+        assert_eq!(reply["data"]["reason"], json!("device.pending"), "{reply}");
+        assert_eq!(reply["data"]["retryable"], json!(true), "{reply}");
+    }
+    let frames = mac.sent();
+    assert!(!lanes(&frames).is_empty(), "{frames:?}");
+    assert!(frames.iter().all(|f| f["method"] == "_acpmux/phone_lane"), "{frames:?}");
+}
+
+/// The verbs that run on the daemon's own link (an agent transfer, an agent update, a chat's
+/// added folder) say why acpmux does not serve a phone's lane as the Mac app: an acpmux older than
+/// the lane is `acpmux.outdated`, one that does not answer is unavailable, each `*.unavailable`,
+/// never `*.not_trusted`, which stays the answer for a phone acpmux holds to the Web's rules.
+#[test]
+fn a_phones_own_link_verbs_say_why_acpmux_does_not_serve_its_lane() {
+    let requests = [
+        (json!({"cmd": "agent-transfer-info", "sessionId": SESSION}), "agent_transfer"),
+        (json!({"cmd": "agent-update-apply", "ids": ["claude"]}), "agent_update"),
+        (json!({"cmd": "chat-folder-add", "session": SESSION, "path": "/tmp"}), "chat_folder"),
+    ];
+    for (served, reason) in [(Served::Outdated, Some("acpmux.outdated")), (Served::Silent, None)] {
+        let mut mac = mac("lane-own-why", served);
+        mac.mark_phone(PHONE);
+        for (request, verb) in &requests {
+            let reply = mac.client.request(request.clone());
+            assert_eq!(reply["error_code"], json!(format!("{verb}.unavailable")), "{reply}");
+            assert_eq!(reply["data"]["reason"].as_str(), reason, "{reply}");
+        }
+        // The lane's question, and for the update the pairing store's read on the daemon's own
+        // link: nothing runs.
+        let frames = mac.sent();
+        let asked = |f: &Value| {
+            f["method"] == "_acpmux/phone_lane"
+                || (f["method"] == "_acpmux/pair_list" && f.get("_lane").is_none())
+        };
+        assert!(frames.iter().all(asked), "{frames:?}");
+    }
+}
+
+/// An acpmux too old to serve the phone's lane lets the phone's agent update through while this
+/// Mac's pairing store says the phone's Full access is on (an update is what brings acpmux up to
+/// date): read on the daemon's own link (`_acpmux/pair_list`). Off, or a store without the
+/// setting, it stays `acpmux.outdated`; a transfer and an added folder stay refused either way.
+#[test]
+fn an_outdated_acpmux_lets_a_phones_agent_update_through_while_the_store_says_on() {
+    for (store, passes) in [(Some(true), true), (Some(false), false), (None, false)] {
+        let mut mac = mac("lane-outdated-update", Served::Outdated);
+        mac.door.store(store);
+        mac.mark_phone(PHONE);
+        // An `ids` that is no list: past the gate, the verb's own refusal.
+        let update = mac.client.request(json!({"cmd": "agent-update-apply", "ids": "claude"}));
+        let expected = if passes { "agent_update.bad_request" } else { "agent_update.unavailable" };
+        assert_eq!(update["error_code"], json!(expected), "{store:?}: {update}");
+        let transfer =
+            mac.client.request(json!({"cmd": "agent-transfer-info", "sessionId": SESSION}));
+        assert_eq!(transfer["data"]["reason"], json!("acpmux.outdated"), "{transfer}");
+        let asked = named(&mac.sent(), "_acpmux/pair_list");
+        assert!(asked.iter().all(|f| f.get("_lane").is_none()), "on the daemon's own: {asked:?}");
+    }
+}
+
+/// A phone's Full access switched off while its agent transfer or update waits (acpmux starting,
+/// the chat narrowed) stops it before the long step that hands the chat over or updates the
+/// agents: acpmux is asked again there, and the chat never moves nor the agents update.
+#[test]
+fn a_phones_transfer_and_update_ask_again_before_their_long_step() {
+    let off = Served::Off { roots: vec!["/".into()] };
+    let mut mac = mac("lane-recheck", Served::On);
+    mac.mark_phone(PHONE);
+    let surface = agent_tab(&mac.mux, Some(SESSION));
+    for (request, refused, long_step) in [
+        (
+            json!({"cmd": "agent-transfer-begin", "surface": surface}),
+            "agent_transfer",
+            "_acpmux/transfer_begin",
+        ),
+        (
+            json!({"cmd": "agent-update-apply", "ids": ["claude"]}),
+            "agent_update",
+            "_acpmux/harness/update",
+        ),
+    ] {
+        // The gate asks first (on), the long step asks again (off).
+        mac.door.serve(vec![Served::On, off.clone()]);
+        let reply = mac.client.request(request);
+        assert_eq!(reply["error_code"], json!(format!("{refused}.not_trusted")), "{reply}");
+        let frames = mac.sent();
+        assert_eq!(lanes(&frames).len(), 2, "asked at the gate and again: {frames:?}");
+        assert!(named(&frames, long_step).is_empty(), "{frames:?}");
+    }
+}
+
+/// A phone's Full access that changes while its start or attach is in flight (on or off): acpmux
+/// refuses the request that met the change (`device.full_access_changed`) and ends the lane, and
+/// the daemon asks once more on a new lane, served by the setting as it is now, instead of
+/// failing the start or the attach.
+#[test]
+fn a_phones_start_and_attach_go_on_a_new_lane_after_its_access_changed() {
+    for method in ["_acpmux/harnesses", "session/new"] {
+        let mut mac = mac("lane-changed-start", Served::On);
+        mac.mark_phone(PHONE);
+        let surface = mac.tab();
+        mac.door.change_at(method);
+        let started = mac.start(surface, &folder("changed"));
+        assert_eq!(started["ok"], json!(true), "{method}: {started}");
+        let frames = mac.sent();
+        let asked = named(&frames, method);
+        assert_eq!(asked.len(), 2, "{method}: once refused, once taken: {frames:?}");
+        assert!(asked.iter().all(|f| f["_lane"] == PHONE), "{method}: {asked:?}");
+    }
+    let mut mac = mac("lane-changed-attach", Served::On);
+    mac.mark_phone(PHONE);
+    let surface = agent_tab(&mac.mux, Some(SESSION));
+    mac.door.change_at("_acpmux/attach");
+    let attached = mac.client.request(json!({"cmd":"agent-session-attach","surface":surface,
+        "limit":400,"kinds":["transcript"]}));
+    assert_eq!(attached["ok"], json!(true), "{attached}");
+    let asked = named(&mac.sent(), "_acpmux/attach");
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked.iter().all(|f| f["_lane"] == PHONE), "{asked:?}");
+}
+
+/// A share of the tab's chat, made by the Mac app (a connection that is not the phone's lane),
+/// with `account` invited as Drive by `granter` and redeemed: the share and the guest.
+fn drive_guest(mux: &Arc<Mux>, granter: &mut Client, surface: u64) -> (Value, Value) {
+    let mut owner = Client::connect(mux, "lane-drive-owner");
+    let share = owner.request(json!({"cmd":"agent-session-share-create", "surface":surface}));
+    let share = share["data"].clone();
+    let invited = granter.request(json!({"cmd": "agent-session-share-invite",
+        "share_id": share["share_id"], "account": "ann@example.com", "role": "drive"}));
+    assert_eq!(invited["ok"], json!(true), "{invited}");
+    let guest = owner.request(json!({"cmd":"agent-session-share-redeem",
+        "share_id":share["share_id"], "account":"ann@example.com", "name":"Ann Lee",
+        "attempt_id":"a1"}));
+    assert_eq!(guest["data"]["role"], json!("drive"), "{guest}");
+    (share, guest)
+}
+
+/// The guest bound and attached to the shared chat: its connection, and the author acpmux read on
+/// its attach.
+fn bound_guest(mac: &Mac, share: &Value, guest: &Value, surface: u64) -> (Client, Value) {
+    let mut client = Client::connect(&mac.mux, "lane-drive-guest");
+    let bound = client.request(json!({"cmd":"agent-session-proxy-bind",
+        "link_guest": {"share_id": share["share_id"], "guest_id": guest["data"]["guest_id"]}}));
+    assert_eq!(bound["ok"], json!(true), "{bound}");
+    let attached = client.request(json!({"cmd":"agent-session-attach","surface":surface}));
+    assert_eq!(attached["ok"], json!(true), "{attached}");
+    let attach = named(&mac.sent(), "_acpmux/attach");
+    (client, attach.last().unwrap()["params"]["_meta"]["acpmux"]["author"].clone())
+}
+
+/// A Drive invite a phone's lane made while its Full access was on needs that access as it is now
+/// (Rule 4): switched off or removed, its guest binds as Talk (its prompts wait for the owner's
+/// approval). The phone's lane back on a new connection (a reissued credential) keeps Drive, and
+/// the person's own Drive invite does not depend on any phone.
+#[test]
+fn a_phones_drive_invite_reads_as_talk_while_the_phone_is_off_or_removed() {
+    let off = Served::Off { roots: vec!["/".into()] };
+    for (case, now, by_phone, role) in [
+        ("off", off.clone(), true, "talk"),
+        ("removed", Served::Removed, true, "talk"),
+        ("reissued", Served::On, true, "drive"),
+        ("the person's own", off, false, "drive"),
+    ] {
+        let mut mac = mac("lane-drive", Served::On);
+        mac.mark_phone(PHONE);
+        let surface = agent_tab(&mac.mux, Some(SESSION));
+        let mut person = Client::connect(&mac.mux, "lane-drive-person");
+        let granter = if by_phone { &mut mac.client } else { &mut person };
+        let (share, guest) = drive_guest(&mac.mux, granter, surface);
+        if case == "reissued" {
+            mac.client = Client::connect(&mac.mux, "lane-drive-again");
+            mac.mark_phone(PHONE);
+        }
+        mac.door.serve(vec![now]);
+        let (_, author) = bound_guest(&mac, &share, &guest, surface);
+        assert_eq!(author["role"], json!(role), "{case}: {author}");
+        let approval = if role == "talk" { json!("owner") } else { Value::Null };
+        assert_eq!(author["approval"], approval, "{case}: {author}");
+    }
+}
+
+/// A guest bound as Drive while the granting phone was on is held to it on every frame: once the
+/// phone is off, its next frame is refused and its connection closes, so its relay binds again,
+/// as Talk; nothing it sent ran as Drive.
+#[test]
+fn a_bound_drive_guest_binds_again_as_talk_once_the_granting_phone_is_off() {
+    let mut mac = mac("lane-drive-bound", Served::On);
+    mac.mark_phone(PHONE);
+    let surface = agent_tab(&mac.mux, Some(SESSION));
+    let (share, guest) = drive_guest(&mac.mux, &mut mac.client, surface);
+    let (mut drive, author) = bound_guest(&mac, &share, &guest, surface);
+    assert_eq!(author["role"], json!("drive"), "{author}");
+    mac.door.serve(vec![Served::Off { roots: vec!["/".into()] }]);
+    drive.send(json!({"cmd":"agent-session-prompt", "surface":surface, "client_id":"c1",
+        "text":"run it"}));
+    assert!(drive.ends_within(PROMPT), "the guest's connection closes to bind again");
+    assert!(named(&mac.sent(), "session/prompt").is_empty());
+    let (_, author) = bound_guest(&mac, &share, &guest, surface);
+    assert_eq!(
+        (author["role"].clone(), author["approval"].clone()),
+        (json!("talk"), json!("owner"))
+    );
 }

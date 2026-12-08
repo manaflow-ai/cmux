@@ -112,3 +112,24 @@ fn a_message_from_the_mac_names_no_phone() {
     assert_eq!(prompts.len(), 1, "{prompts:?}");
     assert!(prompts[0].get("_lane").is_none(), "{prompts:?}");
 }
+
+/// The phone's Full access switched while its message was being handed over (acpmux refuses the
+/// prompt on the lane that met the change, `device.full_access_changed`, and ends it): the message
+/// is handed over again on a new lane, under the setting as it is now, and delivered. On to off in
+/// a chat that asks: the asking rule takes it. Off to on in a chat that does not: the Mac app's
+/// rules take it. Before, the delivery failed with acpmux's refusal.
+#[test]
+fn a_phones_message_is_handed_over_again_after_its_full_access_changed() {
+    for (from, to, recipient) in [("on", "off", "acp:c"), ("off", "on", "acp:b")] {
+        let daemon = mac(&format!("phone-msg-changed-{from}"));
+        daemon.phone(PHONE, from);
+        daemon.change_access(PHONE, to);
+        let body = format!("from the phone, {from} then {to}");
+        let message = from_phone_to(&daemon, recipient, &body);
+        assert_eq!(state_of(&message, recipient), "delivered", "{from}->{to}: {message}");
+        let prompts = prompts_with(&daemon, &body);
+        assert_eq!(prompts.len(), 1, "{from}->{to}: {prompts:?}");
+        assert_eq!(prompts[0]["_lane"], PHONE, "{from}->{to}: {prompts:?}");
+        assert!(prompts[0].get("_refused").is_none(), "{from}->{to}: {prompts:?}");
+    }
+}
