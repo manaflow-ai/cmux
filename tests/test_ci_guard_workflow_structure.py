@@ -109,10 +109,11 @@ def test_ci_group_has_one_authoritative_dag_owner() -> None:
     fast = ci["jobs"]["fast-guards"]
     assert fast["name"] == "CI fast guards"
     assert "needs" not in fast
-    assert any(
-        step.get("run", "").startswith("scripts/ci/guards-local.sh --no-stamp --jobs 8")
-        for step in fast["steps"]
-    )
+    run = next(step["run"] for step in fast["steps"] if step.get("name") == "Run the fast guard tests")
+    assert "args=(--no-stamp --jobs 8)" in run
+    assert 'EVENT_NAME" == "pull_request"' in run
+    assert 'args+=(--affected "$CMUX_GUARDS_BASE_SHA")' in run
+    assert 'scripts/ci/guards-local.sh "${args[@]}"' in run
     assert "fast-guards" in ci["jobs"]["macos-admission-gate"]["needs"]
     assert "fast-guards" in ci["jobs"]["linux-preflight"]["needs"]
     assert "fast-guards" in ci["jobs"]["ci-status"]["needs"]

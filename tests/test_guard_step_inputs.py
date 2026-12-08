@@ -311,6 +311,7 @@ class GuardStepInputs(unittest.TestCase):
         self.assertIn("cannot read scripts/ci/helper.py", g.inputs_of(tree, STEPS[0]).whole)
 
     def test_the_selection_itself_and_a_huge_change_run_everything(self):
+        self.assertIn("selection itself", g.everything_reason([".github/workflows/ci.yml"]))
         self.assertIn("selection itself", g.everything_reason([".github/workflows/ci-guards.yml"]))
         self.assertIn("selection itself", g.everything_reason(["scripts/ci/guard_step_inputs.py"]))
         self.assertIn("over", g.everything_reason([f"f{i}" for i in range(g.MAX_CHANGED + 1)]))
