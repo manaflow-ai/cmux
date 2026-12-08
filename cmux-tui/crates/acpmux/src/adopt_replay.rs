@@ -132,6 +132,8 @@ pub struct Fold {
     answer_limit: usize,
     /// What the last line folded was, as a reader that starts later sees it ([`ItemLine`]).
     last: ItemLine,
+    /// True when the last line folded was a Codex `event_msg` step (not `response_item`).
+    last_from_event_msg: bool,
 }
 
 /// A Codex line, as it decides where a read that starts at a later line folds message items.
@@ -166,12 +168,14 @@ impl Fold {
             tool_items: false,
             answer_limit,
             last: ItemLine::Other,
+            last_from_event_msg: false,
         }
     }
 
     /// Folds one line (a record; anything that does not parse is skipped).
     pub fn line(&mut self, line: &[u8]) {
         self.last = ItemLine::Other;
+        self.last_from_event_msg = false;
         if let Ok(record) = serde_json::from_slice::<Value>(line) {
             self.record(&record);
         }
@@ -179,6 +183,7 @@ impl Fold {
 
     fn record(&mut self, record: &Value) {
         self.last = ItemLine::Other;
+        self.last_from_event_msg = false;
         let answer_limit = self.answer_limit;
         let at = record.get("timestamp").and_then(Value::as_str).and_then(parse_ms);
         if !self.codex {
@@ -207,6 +212,7 @@ impl Fold {
                 add_limited(into, step, at, answer_limit);
             }
         } else if let Some(step) = codex_step(record) {
+            self.last_from_event_msg = true;
             add_limited(&mut self.turns, step, at, answer_limit);
         } else if let Some(step) = codex_item_step(record) {
             if was_current && !kinds && matches!(step, Step::Prompt(_)) {
@@ -229,6 +235,11 @@ impl Fold {
     /// What the last line folded was ([`ItemLine`]).
     pub fn last_line(&self) -> ItemLine {
         self.last
+    }
+
+    /// True when the last line folded was a Codex `event_msg` step (not `response_item`).
+    pub fn last_from_event_msg(&self) -> bool {
+        self.last_from_event_msg
     }
 
     /// Promotes Codex `items` into `turns` and switches the fold into `current` mode when a

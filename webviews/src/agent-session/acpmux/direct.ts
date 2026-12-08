@@ -2114,6 +2114,9 @@ export class AcpmuxDirectClient {
   private attachedGeneration = -1;
   /// Selection generation whose `_acpmux/attach` frame has been dispatched on the wire.
   private attachSentGeneration = -1;
+  /// Selection generation whose `_acpmux/attach` RPC actually landed (unlike `attachedGeneration`,
+  /// which `resumeCarried()` sets eagerly before re-attaching on reconnect).
+  private attachLandedGeneration = -1;
   /// Monotonic counter invalidated on every rail jump / `returnToLatest` / session reset so
   /// concurrent out-of-order jump RPCs during rapid scrubbing never overwrite newer jumps.
   private jumpEpoch = 0;
@@ -3262,6 +3265,7 @@ export class AcpmuxDirectClient {
     this.loadingNewer = undefined;
     this.jumpEpoch += 1;
     this.attachSentGeneration = -1;
+    this.attachLandedGeneration = -1;
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();
     this.shedPromptsVersion += 1;
@@ -7121,6 +7125,7 @@ export class AcpmuxDirectClient {
           Number(result?.lastSeq) || 0;
       this.commands = commandsFromUpdate(this.summary.availableCommands) ?? this.commands;
       this.attachedGeneration = generation;
+      this.attachLandedGeneration = generation;
       this.attachLandings += 1;
       this.takeCursor(sessionId, result);
       if (!sent.reads) this.startAttachReads(sessionId);
@@ -7396,6 +7401,7 @@ export class AcpmuxDirectClient {
     const appendSkippedOlder = Boolean(append && page.some((event) => event.seq < (this.firstSeq ?? 0)));
     if (!forward && result?.hasMore === false && !appendSkippedOlder) this.historyExhausted = true;
     this.attachedGeneration = generation;
+    this.attachLandedGeneration = generation;
     this.attachLandings += 1;
     this.resumePromptIndexAfterAttach(sessionId, generation);
     if (repairTo !== undefined) this.applyRewind(sessionId, generation, repairTo, repairHeld);
@@ -8875,13 +8881,13 @@ export class AcpmuxDirectClient {
 
   /// To latest (Jump, send, End) with `newerLeft`: one read of the newest page, as an open; one
   /// meeting the held records folds onto them.
-  returnToLatest(): Promise<void> {
+  returnToLatest(epoch = ++this.jumpEpoch): Promise<void> {
     const left = this.newerLeft;
     const sessionId = this.selectedSessionId;
     if (!left || !sessionId) return Promise.resolve();
-    if (this.loadingNewer) return this.loadingNewer.then(() => this.returnToLatest());
+    if (this.loadingNewer)
+      return this.loadingNewer.then(() => (epoch === this.jumpEpoch ? this.returnToLatest(epoch) : undefined));
     const generation = this.selectionGeneration;
-    const epoch = ++this.jumpEpoch;
     const stale = () =>
       this.closed ||
       this.newerLeft !== left ||
@@ -17948,14 +17954,15 @@ export class AcpmuxDirectClient {
     const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
     const connected = this.socket?.readyState === WebSocket.OPEN;
     // Wait until the socket is open (and `_acpmux/attach` has been dispatched for session-scoped
-    // `_acpmux/prompt_index`) so a pre-attach kept-tail draw never triggers `transport.session_not_in_pane`.
+    // `_acpmux/prompt_index`) so a pre-attach kept-tail draw or reconnect never triggers
+    // `transport.session_not_in_pane`.
     const attachReady =
       !this.promptIndexEndpointSupported ||
       this.attachSentGeneration === this.selectionGeneration ||
-      this.attachedGeneration === this.selectionGeneration;
+      this.attachLandedGeneration === this.selectionGeneration;
     if (connected && attachReady) {
       if (!current) void this.readPromptIndex(sessionId, cursorSeq, 0, true);
-      else if (index.waitingForAttach && this.attachedGeneration === this.selectionGeneration && !index.read)
+      else if (index.waitingForAttach && this.attachLandedGeneration === this.selectionGeneration && !index.read)
         void this.readPromptIndex(sessionId, cursorSeq, index.tries, true);
       else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
         void this.readPromptIndex(sessionId, cursorSeq, index.tries, true);
@@ -18450,10 +18457,10 @@ export class AcpmuxDirectClient {
           if (error?.code === "transport.session_not_in_pane") {
             // `_acpmux/prompt_index` is session-scoped in `AgentPaneTransport`: if it raced ahead
             // of `_acpmux/attach`, wait cleanly for `resumePromptIndexAfterAttach` without burning
-            // retries. If attach already settled yet the transport still refused (e.g. non-gesture
+            // retries. If attach already landed yet the transport still refused (e.g. non-gesture
             // tab switch), fall back for this session to non-session-scoped `_acpmux/events`
             // without permanently disabling `_acpmux/prompt_index` for other sessions.
-            if (this.attachedGeneration !== entry.generation) {
+            if (this.attachLandedGeneration !== entry.generation) {
               entry.waitingForAttach = true;
               entry.read = undefined;
               entry.cancel = undefined;
@@ -18722,20 +18729,43 @@ export class AcpmuxDirectClient {
   }
 
   /// Computes the next backward `j1:` native cursor for Codex/Pi seeked windows using
-  /// `promptIndex.heads`, stepping back by `SEEK_OLDER_TURNS` prompts so scrolling up past any
-  /// seeked Codex/Pi tick pages older turns seamlessly.
+  /// `promptIndex.heads`, staying strictly within the same transcript file (`family` + `depth`)
+  /// so a fork-chain boundary never skips earlier turns in the newer file.
   private priorNativeSeekCursor(
     heads: PromptHeads | undefined,
     beforeHeadIndex: number,
-  ): { before: number; mark: string } | undefined {
+  ): { before: number; mark: string; startIndex: number; upperIndex: number } | undefined {
     if (!heads || beforeHeadIndex <= 0) return undefined;
-    const prevIdx = Math.max(0, beforeHeadIndex - 10);
-    const prevLoc = PromptHeads.nativeAt(heads, prevIdx);
-    if (!prevLoc) return undefined;
+    // Find the nearest preceding head with a native locator.
+    let anchorIdx = Math.min(beforeHeadIndex - 1, heads.length - 1);
+    while (anchorIdx >= 0 && !PromptHeads.nativeAt(heads, anchorIdx)) anchorIdx -= 1;
+    if (anchorIdx < 0) return undefined;
+    const anchorLoc = PromptHeads.nativeAt(heads, anchorIdx)!;
+    // Step back up to 9 more turns ONLY within the same `(family, depth)` file.
+    let prevIdx = anchorIdx;
+    const floor = Math.max(0, anchorIdx - 9);
+    while (prevIdx > floor) {
+      const candidate = PromptHeads.nativeAt(heads, prevIdx - 1);
+      if (!candidate || candidate.family !== anchorLoc.family || candidate.depth !== anchorLoc.depth) break;
+      prevIdx -= 1;
+    }
+    const prevLoc = PromptHeads.nativeAt(heads, prevIdx)!;
     return {
       before: Math.max(1, prevLoc.before || prevLoc.end),
       mark: `j1:${prevLoc.family}:${prevLoc.depth}:${prevLoc.offset}`,
+      startIndex: prevIdx,
+      upperIndex: anchorIdx + 1,
     };
+  }
+
+  /// Resolves a fetched native `user_message` event back to its index in `heads` (by `seq`,
+  /// falling back to `promptId`).
+  private nativeHeadIndexOf(heads: PromptHeads, event: EventRecord | undefined): number {
+    if (!event) return -1;
+    const bySeq = PromptHeads.indexOfSeq(heads, event.seq);
+    if (bySeq >= 0) return bySeq;
+    const pid = typeof event.msg?.promptId === "string" ? event.msg.promptId : undefined;
+    return pid ? PromptHeads.indexOfPromptId(heads, pid) : -1;
   }
 
   /// O(1) direct seek into an unadopted native transcript (`claude`, `codex`, or `pi`) using a
@@ -19336,9 +19366,48 @@ export class AcpmuxDirectClient {
         before = next;
         mark = typeof result?.mark === "string" ? result.mark : undefined;
       } else if (askedSeek && page.length > 0 && this.promptIndex?.heads) {
-        const firstPrompt = page.find((e) => e.kind === "user_message");
-        const firstIdx = firstPrompt ? PromptHeads.indexOfSeq(this.promptIndex.heads, firstPrompt.seq) : -1;
-        const prior = this.priorNativeSeekCursor(this.promptIndex.heads, firstIdx);
+        const heads = this.promptIndex.heads;
+        const promptEvents = page.filter((e) => e.kind === "user_message");
+        const firstIdx = this.nativeHeadIndexOf(heads, promptEvents[0]);
+        const lastIdx = this.nativeHeadIndexOf(heads, promptEvents.at(-1));
+        // Determine the exclusive upper head index already held so if a byte-capped `j1:` fetch
+        // stopped short of `heldFrom`, we fill the remaining gap `[lastIdx + 1 .. upperIdx)` before
+        // advancing `before` older than `firstIdx` (no permanently skipped turns).
+        const heldPrompt = this.events.find((e) => e.kind === "user_message" && e.seq >= heldFrom);
+        const upperIdx = this.nativeHeadIndexOf(heads, heldPrompt);
+        if (lastIdx >= 0 && upperIdx > lastIdx + 1) {
+          let gapCursor = lastIdx + 1;
+          for (let gapTries = 0; gapCursor < upperIdx && gapTries < 4; gapTries += 1) {
+            const gapLoc = PromptHeads.nativeAt(heads, gapCursor);
+            if (!gapLoc) break;
+            let gapRes: any;
+            try {
+              gapRes = await this.request(
+                "_acpmux/native_history",
+                {
+                  sessionId,
+                  before: Math.max(1, gapLoc.before || gapLoc.end),
+                  mark: `j1:${gapLoc.family}:${gapLoc.depth}:${gapLoc.offset}`,
+                },
+                15_000,
+              );
+            } catch {
+              break;
+            }
+            if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return;
+            if (epoch !== this.historyEpoch) return;
+            const gapPage = records(gapRes?.events).filter(
+              (event) => typeof event?.seq === "number" && event.seq < 1 && event.seq < heldFrom,
+            );
+            if (gapPage.length === 0) break;
+            older = mergeEventRecords(older, gapPage);
+            const gapLast = gapPage.filter((e) => e.kind === "user_message").at(-1);
+            const gapLastIdx = this.nativeHeadIndexOf(heads, gapLast);
+            if (gapLastIdx < gapCursor) break;
+            gapCursor = gapLastIdx + 1;
+          }
+        }
+        const prior = this.priorNativeSeekCursor(heads, firstIdx);
         before = prior?.before ?? 0;
         mark = prior?.mark;
       } else {
