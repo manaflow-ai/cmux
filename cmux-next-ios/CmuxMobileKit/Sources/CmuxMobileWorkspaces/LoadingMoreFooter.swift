@@ -14,6 +14,10 @@ private let theme = CmuxMobileTheme.standard
 struct LoadingMoreFooter: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The trailing band the New Task button floats in (its width and its margin), kept free on
+    /// both sides so the words stay centred.
+    static let buttonColumn = NewTaskFloatingButton.size + theme.metrics.sideMargin
+
     var body: some View {
         HStack(spacing: 8) {
             if reduceMotion {
@@ -26,7 +30,13 @@ struct LoadingMoreFooter: View {
             Text("Loading workspaces…")
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
+        // Centred between two bands as wide as the New Task button's column, so the button that
+        // floats at the bottom trailing corner never covers the words, even when the footer is the
+        // last item of a short first page, where the list's bottom room does not lift it.
+        .padding(.horizontal, Self.buttonColumn)
         .frame(maxWidth: .infinity, minHeight: WorkspaceRow.minHeight - 20)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
