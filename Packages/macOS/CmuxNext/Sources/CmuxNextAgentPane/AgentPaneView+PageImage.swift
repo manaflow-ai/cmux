@@ -4,7 +4,8 @@ public import CmuxNextDesign
 extension AgentPaneView {
     /// An image of the page as shown (the next launch draws it until this
     /// page paints again, and so does a released page built again,
-    /// `AgentPageHibernation`); nil when no picture can stand in for it
+    /// `AgentPageHibernation`), a finished bitmap: a layer that shows it decodes
+    /// nothing. nil when no picture can stand in for it
     /// (``PageImageBackground/cover(_:color:pageIsOpaque:keepsClearAreas:)``). Counted by who asks (`use`,
     /// ``pictureCounts``).
     public func pageImage(for use: PagePictureCounts.Use) async -> NSImage? {
@@ -13,11 +14,11 @@ extension AgentPaneView {
         pictureCounts.asked(use)
         let image = await snapshotPage()
         let under = performWithTheme { AgentPaneTheme.underPageColor(themeTokens, surface: surfaceKind) }
-        let cover = PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
-                                              keepsClearAreas: snapshotKeepsClearAreas)
-        // The cover drew the picture over an opaque color here, on the main actor.
-        if cover != nil, PageImageBackground.isOpaque(under) { pictureCounts.drew(onMain: true) }
-        return cover
+        // Drawn off the main actor: the engine's picture is encoded, and a page's worth of pixels is decoded and copied.
+        guard let cover = await PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
+                                                          keepsClearAreas: snapshotKeepsClearAreas) else { return nil }
+        pictureCounts.drew(onMain: cover.drawnOnMain)
+        return cover.image
     }
 
     /// A small picture of the page for a hover card (#51768), at most `maxPixelWidth` pixels wide: the page's
