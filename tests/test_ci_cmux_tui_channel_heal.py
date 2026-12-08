@@ -40,6 +40,38 @@ class Decide(unittest.TestCase):
                                 conclusion=None, event="workflow_dispatch")], NOW)
         self.assertEqual((a, rid), ("waiting", 2))
 
+    def test_a_doomed_dispatch_does_not_hold_a_starved_tick(self):
+        # 2026-12-08 13:53Z-15:19Z: dispatch 48079768384's daemon tests failed at 14:19Z (runner disk under the
+        # floor), yet every tick said waiting on it while the channel sat 3.3 h behind.
+        runs = [run(3, status="in_progress", conclusion=None, event="workflow_dispatch", age_h=0.2),
+                run(2, conclusion="failure")]
+        a, rid, why = heal.decide(200, runs, NOW, doomed=lambda r: "its job 'cmux_next_ daemon tests' already failed"
+                                  if r == 3 else None)
+        self.assertEqual((a, rid), ("rerun", 2))
+        self.assertIn("in-flight dispatch 3 no longer holds the tick", why)
+
+    def test_a_dispatch_past_its_bound_does_not_hold_a_starved_tick(self):
+        runs = [run(3, status="in_progress", conclusion=None, event="workflow_dispatch", age_h=2)]
+        self.assertEqual(heal.decide(200, runs, NOW, dispatch_bound_min=90)[0], "dispatch")
+
+    def test_a_rerun_attempt_is_timed_from_its_own_start(self):
+        r = run(3, status="in_progress", conclusion=None, event="workflow_dispatch", age_h=2)
+        r.started = NOW - 600
+        self.assertEqual(heal.decide(200, [r], NOW, dispatch_bound_min=90)[:2], ("waiting", 3))
+
+    def test_a_healthy_dispatch_still_waits(self):
+        runs = [run(3, status="in_progress", conclusion=None, event="workflow_dispatch", age_h=0.2)]
+        self.assertEqual(heal.decide(200, runs, NOW, doomed=lambda r: None)[:2], ("waiting", 3))
+
+    def test_required_job_failed_reads_daemon_tests_and_build_legs(self):
+        self.assertIsNone(heal.required_job_failed({"jobs": [
+            {"name": "warm compile check beside the build legs", "conclusion": "failure"},
+            {"name": "cmux_next_ daemon tests", "conclusion": None}]}))
+        self.assertIn("daemon tests", heal.required_job_failed({"jobs": [
+            {"name": "cmux_next_ daemon tests", "conclusion": "failure"}]}))
+        self.assertIn("build-linux", heal.required_job_failed({"jobs": [
+            {"name": "build-linux / build x86_64-unknown-linux-musl", "conclusion": "failure"}]}))
+
     def test_newest_failed_run_is_rerun(self):
         a, rid, _ = heal.decide(120, [run(3, conclusion="failure"), run(2)], NOW)
         self.assertEqual((a, rid), ("rerun", 3))
