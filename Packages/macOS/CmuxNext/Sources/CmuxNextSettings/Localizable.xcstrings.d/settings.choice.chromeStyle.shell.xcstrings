@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.choice.chromeStyle.panes" : {
+    "settings.choice.chromeStyle.shell" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Panes"
+            "value" : "Shell"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أجزاء"
+            "value" : "غلاف"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Okna"
+            "value" : "Okvir"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ruder"
+            "value" : "Skal"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bereiche"
+            "value" : "Rahmen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paneles"
+            "value" : "Marco"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Panneaux"
+            "value" : "Cadre"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Riquadri"
+            "value" : "Guscio"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ペイン"
+            "value" : "シェル"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ផ្ទាំង"
+            "value" : "សំបក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "창 분할"
+            "value" : "셸"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ruter"
+            "value" : "Skall"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Panele"
+            "value" : "Powłoka"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Painéis"
+            "value" : "Moldura"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Панели"
+            "value" : "Оболочка"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "บานหน้าต่าง"
+            "value" : "เชลล์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bölmeler"
+            "value" : "Kabuk"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Панелі"
+            "value" : "Оболонка"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ngăn"
+            "value" : "Khung"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "窗格"
+            "value" : "外壳"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "窗格"
+            "value" : "外殼"
           }
         }
       }
