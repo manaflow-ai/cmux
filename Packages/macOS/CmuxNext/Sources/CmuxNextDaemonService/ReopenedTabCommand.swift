@@ -1,0 +1,87 @@
+public import CmuxNextDaemon
+
+/// The store side of Reopen Closed Tab's first frame (tab-close/reopen-in-turn): a stand-in of the closed tab is in
+/// its pane's store in the caller's turn, made from the record the store kept when the tab closed
+/// (``ClosedTabLook``), so the strip shows the tab with its title and icon in the key's frame, selected, and the pane
+/// shows that tab's row; `closed.reopen` runs behind it.
+///
+/// The daemon reopens a tab under its own id. Its `tab-added` carrying that id takes the stand-in's place in the
+/// apply that lists it (``ProvisionalTab/matched(_:in:)``), before or after the reply; the reply's tab id pairs
+/// the two when the event did not (``Pending/landed``). A refused reopen takes the stand-in back. A stand-in the
+/// person closed first is a cancelled creation: the daemon's tab closes once named.
+///
+/// A terminal's stand-in has a terminal id of its own, never the closed tab's (a find by that terminal must not
+/// name a tab the daemon does not hold): the view the app makes for it waits, empty, and moves to the daemon's tab
+/// as a new terminal tab's does (`DaemonCreations.standIn(replacedBy:)`). A browser
+/// tab's stand-in has no page of its own: the reopened tab's page restores the closed tab's history
+/// (`ClosedBrowserHistories`), which a stand-in's page never does, so the page starts when the daemon's tab is
+/// listed, as before. The daemon reopens a browser tab with no title and no icon; the tab keeps the closed tab's
+/// until its page reports its own (``DaemonStore/carry(_:to:)``).
+///
+/// Stood in for: a terminal tab and an app-rendered browser tab that this app closed and that was not pinned.
+/// Not stood in for, shown when the daemon lists them as before: a pinned tab (its slot is among the pinned
+/// tabs), a page tab, an agent chat, a remote terminal, and any tab with no kept record.
+public struct ReopenedTabCommand {
+    /// The pane the item names, where its tab comes back.
+    public let pane: PaneModel
+    /// The tab the reopened one goes right after, at its old slot (`TabModel.id`); nil: the pane's first slot.
+    public let anchor: String?
+    let look: ClosedTabLook
+
+    /// Nil when nothing stands in for `item` (see the type's comment), or its pane is gone.
+    /// - Parameters:
+    ///   - item: the closed item being reopened.
+    ///   - daemon: the daemon that holds it.
+    @MainActor public init?(reopening item: ClosedItem, on daemon: DaemonService) {
+        guard let look = daemon.store.closedLook(of: item), Self.standsIn(for: look.snapshot),
+              let pane = item.paneID.flatMap({ daemon.store.pane(idOrResource: $0.rawValue) }) else { return nil }
+        self.pane = pane
+        self.anchor = pane.tabs.prefix(max(item.index, 0)).last?.id
+        self.look = look
+    }
+
+    /// Whether a stand-in can show closed tab `closed`.
+    static func standsIn(for closed: TabSnapshot) -> Bool {
+        guard closed.pinned != true else { return false }
+        if closed.kind == .pty { return true }
+        return closed.kind == .browser && closed.browserRenderer == "frontend" && closed.url != nil
+    }
+
+    /// The stand-in tab, and what ends it.
+    public struct Pending {
+        /// The stand-in's tab id (`TabModel.id`), in the pane when ``ReopenedTabCommand/intendNow(on:)`` returns.
+        public let tab: String
+        /// Its surface.
+        public let surface: SurfaceID
+        /// The reopen's reply named `tab`: the daemon's tab has the stand-in's place once the store applied what
+        /// came before the reply. Returns that tab's surface; nil when the reply names no tab the records hold
+        /// (the stand-in goes) or the person closed the stand-in first.
+        public let landed: @MainActor (_ tab: ResourceID?) async -> SurfaceID?
+        /// The reopen failed or never ran: the stand-in goes, and the closed tab's record is kept again.
+        public let failed: @MainActor () -> Void
+    }
+
+    /// Shows the stand-in now (the store's intent log), before any await.
+    @MainActor public func intendNow(on daemon: DaemonService) -> Pending {
+        let provisional = ProvisionalTab(), transaction = ClientTransactionID.generate(), store = daemon.store, look = look
+        let closed = look.snapshot
+        var standIn = closed.kind == .pty
+            ? provisional.terminal(TerminalID.generate(), cwd: closed.cwd)
+            : provisional.browser(closed.url ?? "about:blank")
+        if !closed.title.isEmpty { standIn.title = closed.title }
+        standIn.titleActivity = closed.titleActivity
+        standIn.name = closed.name
+        standIn.faviconURL = closed.faviconURL
+        store.intend(.createTab(pane: pane.handle, provisional: standIn), transaction: transaction)
+        store.reopens(look, by: transaction)
+        return Pending(tab: provisional.id, surface: provisional.surface, landed: { tab in
+            // The records hold the daemon's tab once the store applied what came before the reply.
+            let sequence = await daemon.connection?.eventSequence()
+            await store.applied(through: sequence)
+            return store.reopenLanded(transaction, tab: tab, through: sequence)
+        }, failed: {
+            store.reopenAnswered(transaction, refused: true)
+            store.rejectIntent(transaction)
+        })
+    }
+}
