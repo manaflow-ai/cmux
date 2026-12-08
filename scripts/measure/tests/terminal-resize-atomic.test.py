@@ -391,6 +391,14 @@ class Numbers(unittest.TestCase):
             self.assertIn("wait taken split 1/1, close 0/1,", TOOL.summary(fixed, 1))
             self.assertEqual(TOOL.all_totals([fixed, json.loads(json.dumps(fixed))])["wait_taken"]["split"], {"wait_taken_acts": 2, "acts": 2, "wait_ticks": 6})
 
+    def test_a_take_with_reduce_motion_asked_is_judged_and_one_without_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            still = {"reduce_motion": True, "animations_enabled": True, "pane_animations": True, "disabled_categories": []}
+            asked = run_of(folder, "asked", [(trace(0, 0), take()["acts"])], motion=still, reduce_motion_asked=True)
+            found = run_of(folder, "found", [(trace(0, 0), take()["acts"])], motion=still)
+        self.assertEqual((asked["failures"], asked["reduce_motion_asked"], asked["totals"]["size_mismatch_frames"]), ([], True, 0))
+        self.assertIn("animates no pane motion", found["failures"][0])
+
     def test_the_host_beside_a_take(self):
         with tempfile.TemporaryDirectory() as folder:
             # No build process in a sample: the run is clean. (The fixed app's split key is at 100.325 s, its close key at 101.625 s.)

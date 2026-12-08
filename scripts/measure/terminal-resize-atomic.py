@@ -167,7 +167,8 @@ change in the trace after a key; the pane count of a trace does not change by th
 shows in the window of the next key (it came while the motion before it ran) has `pane_count_in_its_window` in its row.
 
   terminal-resize-atomic.py --app "<cmux DEV tag.app>" [--scenario column|zoom|all] [--program shell|eraser|altscreen|stream]
-      [--repaint-ms 40] [--gap-ms 200] [--splits 7] [--runs N] [--host-sample-s 3] [--app-env KEY=VALUE ...] --out DIR
+      [--repaint-ms 40] [--gap-ms 200] [--splits 7] [--runs N] [--host-sample-s 3] [--app-env KEY=VALUE ...]
+      [--appearance light|dark] [--reduce-motion] [--split-verb splitRight] [--wrapped-lines N] --out DIR
   terminal-resize-atomic.py --app APP --scenario zoom-type|zoom-stream [--repeats 5] [--settle-ms 700] --out DIR
   terminal-resize-atomic.py --app APP --scenario key-resize|divider-drag [--program altscreen] [--repaint-ms 0|40|200]
       [--repeats 5] --out DIR
@@ -1371,7 +1372,8 @@ class Take:
         act did not happen; the workspace is closed in each case."""
         rpc, st, opts, out = self.rpc, self.st, self.opts, self.opts.out
         take = {"scenario": self.scenario, "program": program, "repaint_ms": opts.repaint_ms, "gap_ms": opts.gap_ms, "name": self.name,
-                "act_window_ms": opts.act_window_ms, "tolerance_px": opts.tolerance_px, "split_verb": opts.split_verb, "wrapped_lines": opts.wrapped_lines}
+                "act_window_ms": opts.act_window_ms, "tolerance_px": opts.tolerance_px, "split_verb": opts.split_verb, "wrapped_lines": opts.wrapped_lines,
+                "reduce_motion_asked": bool(getattr(opts, "reduce_motion", False))}
         self.workspace = st.new_workspace()
         if not self.workspace:
             raise RunFailed(f"no new workspace: {st.refusals[-1:]}")
@@ -1531,11 +1533,12 @@ def measure(take, out, ffmpeg):
         if not -50 <= clock <= 2000:
             failures.append(f"the trace's clock is not the script's: the first tick of {segment['trace_file']} is {clock} ms from its trace_start call")
     motion = take.get("motion") or {}
-    if motion.get("reduce_motion") is True or motion.get("animations_enabled") is False or motion.get("pane_animations") is False \
-            or "panes" in (motion.get("disabled_categories") or []):
+    # --reduce-motion asked for an app that animates no pane motion: each frame is judged all the same.
+    if not take.get("reduce_motion_asked") and (motion.get("reduce_motion") is True or motion.get("animations_enabled") is False
+                                                or motion.get("pane_animations") is False or "panes" in (motion.get("disabled_categories") or [])):
         failures.append(f"the app animates no pane motion: {motion}")
     report = {key: take.get(key) for key in ("scenario", "program", "repaint_ms", "gap_ms", "name", "movie", "panes_before", "panes_after",
-                                             "motion", "recorder")}
+                                             "motion", "recorder", "reduce_motion_asked")}
     grew = any(stat.get("terminals_grew") for stat in stats)
     at_rest = [value for stat in stats for value in stat.get("main_ms_per_frame_rest_values") or []]
     report.update(
@@ -2161,6 +2164,9 @@ def main():
     parser.add_argument("--program", default="shell", choices=PROGRAMS)
     parser.add_argument("--split-verb", choices=("splitDown", "splitRight"),
                         help="how the second terminal is made (not column): splitRight puts it beside the first, so a zoom changes the first one's width and its wrapped lines reflow")
+    parser.add_argument("--appearance", choices=("light", "dark"), help="the launched app's own appearance (`debug.appearance`), set before the first run; needs --app")
+    parser.add_argument("--reduce-motion", action="store_true",
+                        help="the launched app's Reduce Motion on (`debug.motion` `reduce`): a change shows with no motion, and each frame is judged all the same; needs --app")
     parser.add_argument("--wrapped-lines", type=int, default=1, help="how many lines of 321 characters the set-up of each terminal prints (numbered when more than 1)")
     parser.add_argument("--repaint-ms", type=float, default=40)
     parser.add_argument("--gap-ms", type=float, default=200)
@@ -2208,6 +2214,8 @@ def main():
     opts.app_env = dict(pair.split("=", 1) for pair in opts.app_env)
     if opts.app_env and (opts.stress or not opts.app):
         parser.error("--app-env needs --app and no --stress: this script does not launch the app otherwise")
+    if (opts.appearance or opts.reduce_motion) and not opts.app:
+        parser.error("--appearance and --reduce-motion change the app: they need --app (an app that this script launched)")
     if opts.stress and not opts.app:
         print("terminal-resize-atomic: --stress launches and loads the app: it needs --app", file=sys.stderr)
         return 3
@@ -2247,6 +2255,18 @@ def main():
         if not isinstance(hooks, dict) or "speed" not in hooks:
             print(f"terminal-resize-atomic: the app has no `debug.motion` (a debug or a bench build has it): {str(hooks)[:300]}", file=sys.stderr)
             return 3
+        if opts.appearance:
+            facts["appearance"] = rpc("debug.appearance", {"mode": opts.appearance})
+            if not isinstance(facts["appearance"], dict) or facts["appearance"].get("effective") != opts.appearance:
+                print(f"terminal-resize-atomic: the app is not {opts.appearance}: {str(facts['appearance'])[:300]}", file=sys.stderr)
+                return 3
+            time.sleep(1.5)  # sleep-ok: the terminals' theme of the new appearance is loaded before the first take
+        if opts.reduce_motion:
+            said = rpc("debug.motion", {"action": "reduce", "value": True})
+            facts["reduce_motion"] = said.get("reduce_motion") if isinstance(said, dict) else str(said)[:200]
+            if facts["reduce_motion"] is not True:
+                print(f"terminal-resize-atomic: the app's Reduce Motion is not on: {facts['reduce_motion']}", file=sys.stderr)
+                return 3
         scenarios = SCENARIOS if opts.scenario == "all" else (opts.scenario,)
         for scenario in scenarios:
             program = {"zoom-type": "shell", "zoom-stream": "stream"}.get(scenario, opts.program)
