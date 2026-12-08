@@ -53,6 +53,12 @@ public final class PerfTools {
         public var wholeList = false
         /// Tabs a workspace of the fake Mac: 1, or 4 over two panes (the usual shape of one in use).
         public var tabs = 1
+        /// Rows of the bench's Mac the list is asked to reveal, by the number in their title, one
+        /// every `revealEvery` seconds from the start: Reveal in Workspaces List, as a workspace's
+        /// tab menu asks for it (`AppStore.requestReveal`), so a row far outside the pages the list
+        /// holds can be asked for on an iPhone, where the list is under the workspace's page.
+        public var reveals: [Int] = []
+        public static let revealEvery: Double = 10
 
         public init(id: String, title: String, rows: Int, agents: Int, titleHz: Double = 3, addEvery: Double = 2,
                     closeEvery: Double = 0, moveEvery: Double = 0, burst: Int = 0, autoScroll: Bool = false, seconds: Double = 0) {

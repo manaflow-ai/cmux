@@ -113,7 +113,12 @@ proves with a canary at every spawn (the
 [remote floor](../../cmux-tui/crates/acpmux/src/hub/remote_floor.rs), the
 [sandbox and canary](../../cmux-tui/crates/acpmux/src/hub/remote_sandbox.rs),
 the [profile](../../cmux-tui/crates/acpmux/sandbox/remote-chain.sb)). The
-threat is a stolen paired device. Accepted residuals:
+threat is a stolen paired device. The owner's approved phone, on its own
+credential with Full access on (the default; the person turns it off per phone
+on the Mac), is not a remote chain: its turns and chats run as the Mac app's do
+(T45, 2026-12-06; [SECURITY.md](../../cmux-next-ios/SECURITY.md) "An approved
+phone has the Mac app's rights"). Revoking the phone on the Mac ends its
+access. Accepted residuals:
 
 - Outbound connections on ports 443 and 80 can reach listeners on this Mac's
   own LAN or tailnet address. Seatbelt cannot match a remote IP address, so

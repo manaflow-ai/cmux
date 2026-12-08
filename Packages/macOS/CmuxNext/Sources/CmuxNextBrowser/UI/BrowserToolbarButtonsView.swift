@@ -31,9 +31,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
         let side = ProfileBadgeView.side(forGlyph: OmnibarStyle.toolbarIconSize, limit: OmnibarStyle.buttonSize - 4)
         let avatar = profileAvatar ?? ProfileBadgeView(side: side)
         avatar.setSide(side)
-        avatar.show(profileBadge)
         profileAvatar = avatar
+        // Attach before `show` so `ProfileBadgeView.updateLayer` sees its `BrowserChromeView` ancestor on first paint.
         button.glyphReplacement = avatar
+        avatar.show(profileBadge)
     }
     /// The App's downloads, read while rendering so an observable list
     /// redraws the button as downloads start and end. Set after `bind`, so
@@ -95,9 +96,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
     private var pageURL: URL?
     /// The last facts rendered: zoom and Downloads show only on some.
     private var facts = BrowserToolbarFacts(engine: .webkit, hostsDevTools: false)
-    /// The More menu while it is open on cmux's glass (``presentGlass(_:from:)``): its zoom row
-    /// reads the page's zoom again when the page reports a new one.
+    /// The glass menu open under a toolbar button (``presentGlass(_:from:)``), e.g. More or Profile.
     var openGlassMenu: GlassMenu?
+    /// Which toolbar button opened ``openGlassMenu`` (a second press toggles it closed; another button switches).
+    var openGlassButton: BrowserToolbarButton?
     /// Shows a glass menu under its anchor, trailing edges lined up; false when it cannot show.
     /// Tests replace it: a real one needs a window on a screen.
     var showGlassMenu: (GlassMenu, NSView) -> Bool = { menu, anchor in menu.show(from: anchor, trailing: true) }
@@ -118,7 +120,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
         view.setAccessibilityIdentifier(button.identifier)
         view.rightClickPresses = button.opensMenu
         view.opensOnPress = button.followsPress
-        // One ⋮ in the pane: More draws the tab bar's glyph at its size (Lawrence msg 19627).
+        // One ⋮ in the pane: More draws the tab bar's glyph at Chrome's 20 pt box / 12 pt ink size (Lawrence msg 19627).
         if button == .overflow { view.iconSide = { OverflowButton.paneGlyphSize } }
         let order = BrowserToolbarButton.allCases
         view.tag = order.firstIndex(of: button) ?? 0
@@ -225,7 +227,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
             // Pressed while the menu is open, normal again when it closes (Chrome).
             let pressed = anchor as? ChromeIconButton
             pressed?.isMenuOpen = true
-            self.popUpMenu(menu, CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: 4), anchor)
+            self.popUpMenu(menu, CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: PopupPlacement.defaultGap), anchor)
             pressed?.isMenuOpen = false
         }
     }

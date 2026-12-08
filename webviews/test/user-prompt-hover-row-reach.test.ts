@@ -15,53 +15,53 @@ import { chromium, webkit, type BrowserType, type Page } from "playwright";
 import { papercutPane, type PapercutStep } from "./support/papercutChat";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
-const FILE = "user-prompt-hover-row-reach.test.ts";
-const update = (text: string) => ({
-  method: "session/update",
-  params: { sessionId: "agent-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
-});
-
-/// Messages `texts` one after another, nothing drawn between them, then the reply to the last.
-function run(texts: readonly string[], steer: boolean): PapercutStep[] {
-  const steps: PapercutStep[] = [];
-  texts.forEach((text, index) => {
-    if (index === 0 || !steer) {
-      steps.push(["mux", "user_message", { text, promptId: `p-${index}` }]);
-      steps.push(["mux", "turn_started", {}]);
-      // A quiet turn (it ended and wrote nothing): the next message sits right under this one, its
-      // turn's empty footer between them.
-      if (index < texts.length - 1) steps.push(["mux", "turn_result", { status: "completed" }]);
-    } else steps.push(["mux", "user_message", { text, steer: true, promptId: `p-${index}` }]);
-  });
-  steps.push(["in", "agent_message_chunk", update("Answer: both panes read the same workspace.")]);
-  steps.push(["mux", "turn_result", { status: "completed" }]);
-  return steps;
-}
-
 type Probe = { shown: boolean; under: boolean; stack: string[] };
 
-/// At the pointer's place: the row of message `index` shown (its computed opacity) and the element
-/// under the pointer inside it, with the stack of what is there for a failure's message.
-async function probe(page: Page, index: number, x: number, y: number): Promise<Probe> {
-  return page.evaluate(
-    ([index, x, y]) => {
-      const user = document.querySelectorAll<HTMLElement>(".cv-user")[index]!;
-      const row = user.querySelector<HTMLElement>(".cv-user__actions")!;
-      const hit = document.elementFromPoint(x, y);
-      return {
-        shown: Number(getComputedStyle(row).opacity) > 0.99,
-        under: Boolean(hit && row.contains(hit)),
-        stack: document
-          .elementsFromPoint(x, y)
-          .slice(0, 6)
-          .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 3).join(".")}`),
-      };
-    },
-    [index, x, y] as const,
-  );
-}
+await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
+  const FILE = "user-prompt-hover-row-reach.test.ts";
+  const update = (text: string) => ({
+    method: "session/update",
+    params: { sessionId: "agent-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
+  });
 
-await requireBrowserLane(FILE, async () => {
+  /// Messages `texts` one after another, nothing drawn between them, then the reply to the last.
+  function run(texts: readonly string[], steer: boolean): PapercutStep[] {
+    const steps: PapercutStep[] = [];
+    texts.forEach((text, index) => {
+      if (index === 0 || !steer) {
+        steps.push(["mux", "user_message", { text, promptId: `p-${index}` }]);
+        steps.push(["mux", "turn_started", {}]);
+        // A quiet turn (it ended and wrote nothing): the next message sits right under this one, its
+        // turn's empty footer between them.
+        if (index < texts.length - 1) steps.push(["mux", "turn_result", { status: "completed" }]);
+      } else steps.push(["mux", "user_message", { text, steer: true, promptId: `p-${index}` }]);
+    });
+    steps.push(["in", "agent_message_chunk", update("Answer: both panes read the same workspace.")]);
+    steps.push(["mux", "turn_result", { status: "completed" }]);
+    return steps;
+  }
+
+  /// At the pointer's place: the row of message `index` shown (its computed opacity) and the element
+  /// under the pointer inside it, with the stack of what is there for a failure's message.
+  async function probe(page: Page, index: number, x: number, y: number): Promise<Probe> {
+    return page.evaluate(
+      ([index, x, y]) => {
+        const user = document.querySelectorAll<HTMLElement>(".cv-user")[index]!;
+        const row = user.querySelector<HTMLElement>(".cv-user__actions")!;
+        const hit = document.elementFromPoint(x, y);
+        return {
+          shown: Number(getComputedStyle(row).opacity) > 0.99,
+          under: Boolean(hit && row.contains(hit)),
+          stack: document
+            .elementsFromPoint(x, y)
+            .slice(0, 6)
+            .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 3).join(".")}`),
+        };
+      },
+      [index, x, y] as const,
+    );
+  }
+
   const engines: [string, BrowserType][] = [];
   for (const engine of [
     ["chromium", chromium],

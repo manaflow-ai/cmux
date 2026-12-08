@@ -45,7 +45,7 @@
 .nt-row.is-selected{background:var(--ds-color-selection);color:var(--agent-text)}
 /* Hover lights a row without changing the keyboard selection. Not in the suggestions: there the pointer moves the
    selection itself (NewTabScreen.tsx), so the selected row is the only lit one. */
-.nt-row:not(.is-selected,.nt-rows > *):hover,.nt-fix-chip:not(.is-selected):hover{background:var(--ds-color-hover);color:var(--agent-text)}
+.nt-row:not(.is-selected,.nt-rows > *):hover{background:var(--ds-color-hover);color:var(--agent-text)}
 /* One box for every row glyph: an icon, a command symbol, a mark and a favicon all draw centered in it, sized from one
    ink size, `--nt-glyph-ink` (the whole box here, 14 of its 16 in the suggestions), so no glyph is bigger or
    off-center beside another at any density (Lucas 2026-11-18). */
@@ -73,9 +73,6 @@
 /* Filled logos (harness marks and favicons) need less room than outline icons for matching ink height: 12 of the
    outline icons' 14, at every density (Lucas 2026-11-18: Google's favicon read bigger than Claude's mark). */
 .nt-row-glyph > :is(.agent-mark,.nt-row-favicon){width:calc(var(--nt-glyph-ink) * 12 / 14);height:calc(var(--nt-glyph-ink) * 12 / 14)}
-.nt-fix-actions{display:flex;flex-wrap:wrap;gap:var(--ds-space-1);margin-top:var(--ds-space-1);padding-top:var(--ds-space-1);border-top:1px solid var(--ds-color-separator);overflow:hidden}
-.nt-fix-chip{display:flex;flex:1 1 0;align-items:center;justify-content:center;gap:var(--ds-space-2);min-width:0;min-height:var(--acpmux-composer-control);padding:0 var(--ui-row-padding-inline);border-radius:var(--ui-row-radius);color:var(--acpmux-composer-dim);font-size:var(--text-detail);white-space:nowrap;letter-spacing:var(--text-detail--letter-spacing)}
-.nt-fix-error{flex-basis:100%;margin:0;color:var(--agent-status-error,var(--agent-muted));font-size:var(--text-caption);letter-spacing:var(--text-caption--letter-spacing)}
 .nt-chats{margin-top:var(--ds-space-5)}
 .nt-chats-head{display:flex;align-items:center;gap:var(--ds-space-3);height:28px;font-size:var(--text-body);letter-spacing:var(--text-body--letter-spacing)}
 .nt-chats-tab{color:var(--acpmux-composer-dim)}
@@ -277,18 +274,21 @@
    it where centering put the resting page (the composer and the create row, 212px between 32px
    and 24px insets). When an extremely long prompt encroaches on the bottom reserve, useComposerLift
    sets --nt-composer-lift on the screen so its first child pulls up into the top padding (never
-   closer than 32px to the top edge, and without changing .nt-screen's own padding-top or content box). */
+   closer than 32px to the top edge, and without changing .nt-screen's own padding-top or content box).
+   --nt-rest-pad-top is that resting place; the lift can take back only what of it lies above the 32px floor
+   (useComposerLift reads the same: the computed padding-top less COMPOSER_LIFT_MIN_PAD_TOP_PX). */
 .nt-screen[data-template="composer"] {
-  padding-top: max(32px, calc(50vh - 102px));
+  --nt-rest-pad-top: calc(50vh - 102px);
+  padding-top: max(32px, var(--nt-rest-pad-top));
 }
 .nt-screen[data-template="composer"] > :first-child {
-  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 134px))));
+  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
 }
 /* When `.nt-composer` itself is `:first-child` (no `props.above`), it carries `--cmux-composer-zoom`,
    so convert the screen-pixel lift into its zoomed CSS pixels once to avoid double-scaling. */
 .nt-screen[data-template="composer"] > .nt-composer:first-child {
   margin-top: calc(
-    -1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 134px))) / var(--cmux-composer-zoom, 1)
+    -1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)) / var(--cmux-composer-zoom, 1)
   );
 }
 .nt-screen[data-template="composer"] .nt-box {
@@ -1319,10 +1319,11 @@
    extremely long prompt approaches the bottom reserve, useComposerLift sets --nt-composer-lift (and
    --nt-room-lift on short panes after the top padding reaches 32px) so room stays below the box. */
 .nt-screen[data-minimal] {
-  padding-top: max(32px, calc(50vh - 150px));
+  --nt-rest-pad-top: calc(50vh - 150px);
+  padding-top: max(32px, var(--nt-rest-pad-top));
 }
 .nt-screen[data-minimal] > :first-child {
-  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, calc(50vh - 182px))));
+  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
 }
 .nt-screen[data-minimal] .nt-create {
   justify-content: center;
@@ -1982,123 +1983,4 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-dictation-wave > [data-bar
 }
 html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starting"], [data-state="listening"], [data-state="finalizing"]) > svg {
   opacity: 0;
-}
-
-/* Split-only surface launcher dock under the New Tab composer (Unified Segmented Dock) */
-.nt-surface-row {
-  display: flex;
-  justify-content: center;
-  width: 100%;
-  margin-top: 14px;
-  user-select: none;
-}
-.nt-surface-dock {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  max-width: 100%;
-  padding: 3px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-text, currentColor) 4%, var(--cmux-surface-solid, transparent));
-  box-shadow:
-    inset 0 0 0 0.5px color-mix(in srgb, var(--agent-text, currentColor) 11%, transparent),
-    0 1px 4px rgb(0 0 0 / 0.12),
-    0 4px 12px -4px rgb(0 0 0 / 0.16);
-}
-.nt-surface-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 11px 0 9px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: color-mix(in srgb, var(--agent-text, currentColor) 66%, transparent);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: default;
-  touch-action: manipulation;
-  transition: background-color 90ms ease-out, color 90ms ease-out, transform 100ms ease-out;
-}
-.nt-surface-pill:active {
-  background: color-mix(in srgb, var(--agent-text, currentColor) 14%, transparent);
-}
-.nt-surface-ico {
-  flex: none;
-  color: color-mix(in srgb, var(--agent-text, currentColor) 52%, transparent);
-  transition: color 90ms ease-out;
-}
-@media (hover: hover) and (pointer: fine) {
-  .nt-surface-pill:hover {
-    background: color-mix(in srgb, var(--agent-text, currentColor) 9%, transparent);
-    color: var(--agent-text, currentColor);
-  }
-  .nt-surface-pill:hover .nt-surface-ico {
-    color: var(--agent-text, currentColor);
-  }
-}
-.nt-surface-pill:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--agent-text, currentColor) 40%, transparent);
-  outline-offset: 1px;
-}
-.nt-surface-sep {
-  width: 0.5px;
-  height: 12px;
-  margin: 0 1px;
-  background: color-mix(in srgb, var(--agent-text, currentColor) 13%, transparent);
-  transition: opacity 80ms ease-out;
-}
-.nt-surface-pill:hover + .nt-surface-sep,
-.nt-surface-sep:has(+ .nt-surface-pill:hover) {
-  opacity: 0;
-}
-.nt-surface-more {
-  position: relative;
-  display: inline-flex;
-}
-.nt-surface-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--layer-dropdown, 100);
-  min-width: 168px;
-  padding: 5px;
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.nt-surface-menu-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: color-mix(in srgb, var(--agent-text, currentColor) 82%, transparent);
-  font-size: 12.5px;
-  text-align: left;
-  cursor: default;
-  transition: background-color 90ms ease-out, color 90ms ease-out;
-}
-@media (hover: hover) and (pointer: fine) {
-  .nt-surface-menu-item:hover {
-    background: color-mix(in srgb, var(--agent-text, currentColor) 10%, transparent);
-    color: var(--agent-text, currentColor);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .nt-surface-pill,
-  .nt-surface-ico,
-  .nt-surface-sep,
-  .nt-surface-menu-item {
-    transition: none;
-  }
 }

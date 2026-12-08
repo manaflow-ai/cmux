@@ -2,6 +2,6 @@
 
 - Section: Agents
 - Mac sends: daemon subscribe event `agent-resume-offer {surface, terminal_id, agent, name}`; Turn On runs `cmux agent hook install <id>` on the Mac
-- Phone: no offer; the hooks are files in the Mac's home, and the Mac shows the offer when the CLI starts
-- State: not from a phone
-- Notes: the offer is about hook files in the Mac's home; changing an agent's own config files on the Mac from the phone is a new trust class, so the phone gets no offer. The choices are the settings `sessions.askAgentResume` and `sessions.agentResumeNeverAsk`.
+- Phone: no offer yet; the Mac shows it when the CLI starts
+- State: missing
+- Notes: the offer is about hook files in the Mac's home. Since T45 (2026-12-06) no trust rule keeps it off an approved phone ([SECURITY.md](../../SECURITY.md) "An approved phone has the Mac app's rights"); a phone version shows the same `agent-resume-offer` event and has the Mac run the same install (a follow-up). The choices are the settings `sessions.askAgentResume` and `sessions.agentResumeNeverAsk`.

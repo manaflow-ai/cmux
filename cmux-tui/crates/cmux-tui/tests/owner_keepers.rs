@@ -324,7 +324,7 @@ mod owner_keepers {
         // owners outlived their app by 2 to 34 days. The owner held a stream
         // to each host, so no host's no-client grace ever started, and the
         // live hosts kept the owner. Here the day is 2 s and the hosts'
-        // orphan grace 2 s (a normal install's is a week): the owner stops,
+        // orphan grace 2 s (a normal install's is 10 minutes): the owner stops,
         // and each host with no peer left ends by itself.
         let owner = Owner::ensure_with(
             "unattended",
@@ -535,10 +535,17 @@ mod owner_keepers {
         })
         .to_string();
         let brains: &'static str = Box::leak(brains.into_boxed_str());
+        let tunables = files.join("debug-tunables.json");
+        fs::write(&tunables, r#"{"values":{"home.multipleChiefs":true},"version":1}"#).unwrap();
+        let tunables_path: &'static str =
+            Box::leak(tunables.to_string_lossy().into_owned().into_boxed_str());
         let owner = Owner::ensure_session(
             "cmux-chief-0b7a1e55",
             "brains",
-            vec![("CMUX_TUI_CHIEF_BRAINS", brains)],
+            vec![
+                ("CMUX_TUI_CHIEF_BRAINS", brains),
+                ("CMUX_NEXT_DEBUG_TUNABLES_FILE", tunables_path),
+            ],
         );
         let app = Client::app(&owner.socket);
         let mut cli = Client::connect(&owner.socket);
