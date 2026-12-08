@@ -118,6 +118,10 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var webAuthnModes: [(browser: Int32, mode: Int32)] = []
     /// Each `cmux_shim_tab_set_history_actor` call: the browser and 1 for an agent's.
     nonisolated(unsafe) static var historyActors: [(browser: Int32, isAgent: Int32)] = []
+    /// Each `cmux_shim_browser_set_background_color` call: the browser and ARGB color.
+    nonisolated(unsafe) static var backgrounds: [(browser: Int32, argb: UInt32)] = []
+    /// Each `cmux_shim_tab_set_transparent_background` call: the browser and 1 on / 0 off.
+    nonisolated(unsafe) static var transparent: [(browser: Int32, on: Int32)] = []
     /// What `cmux_shim_popup_window_attach` answers (1: the fork attached the popup window).
     nonisolated(unsafe) static var popupAttachAnswer: Int32 = 1
     /// The URL each `cmux_shim_create_window` was given, in order.
@@ -168,6 +172,8 @@ nonisolated enum SpareSpy {
         log = []
         webAuthnModes = []
         historyActors = []
+        backgrounds = []
+        transparent = []
         createWindowCalls = 0
         createdURLs = []
     }
@@ -238,6 +244,15 @@ nonisolated enum SpareSpy {
             SpareSpy.log.append("history \(browser) \(isAgent)")
             return 1
         }
+        let setBrowserBackground: @convention(c) (Int32, UInt32) -> Int32 = { browser, argb in
+            SpareSpy.backgrounds.append((browser, argb))
+            return 1
+        }
+        let setTransparentBackground: @convention(c) (Int32, Int32) -> Int32 = { browser, on in
+            guard SpareSpy.forkAPI >= 17 else { return 0 }
+            SpareSpy.transparent.append((browser, on))
+            return 1
+        }
         let popupAttach: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32) -> Int32 = { _, _, _, _ in SpareSpy.popupAttachAnswer }
         let forkAPIVersion: @convention(c) () -> Int32 = { SpareSpy.forkAPI }
         let nothing: @convention(c) () -> Int = { 0 }
@@ -255,6 +270,8 @@ nonisolated enum SpareSpy {
             case "cmux_shim_fork_api_version": unsafeBitCast(forkAPIVersion, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_webauthn_mode": unsafeBitCast(setWebAuthnMode, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_tab_set_history_actor": unsafeBitCast(setHistoryActor, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_browser_set_background_color": unsafeBitCast(setBrowserBackground, to: UnsafeMutableRawPointer.self)
+            case "cmux_shim_tab_set_transparent_background": unsafeBitCast(setTransparentBackground, to: UnsafeMutableRawPointer.self)
             case "cmux_shim_popup_window_attach": unsafeBitCast(popupAttach, to: UnsafeMutableRawPointer.self)
             default: unsafeBitCast(nothing, to: UnsafeMutableRawPointer.self)
             }

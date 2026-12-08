@@ -165,17 +165,24 @@ extension CEFTab {
         applyHostBackdrop()
         guard let browser = browserID, let shim = runtime.shim else { return }
         let clear = showsPaneGround
-        // Never overwrite an already see-through page's transparent canvas with an opaque fill when
-        // themes or window backgrounds update live (Chromium otherwise paints solid #101216 below topBar).
-        if !clear || !seeThroughSent {
-            if let pageThemeSurface {
-                _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
-            } else {
-                _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
+        // Keep a see-through page's Chromium canvas transparent without writing an opaque fill:
+        // calling `browser_set_background_color` on a browser that already has `tab_set_transparent_background(1)`
+        // active paints an opaque canvas (e.g., solid #101216) that a subsequent `tab_set_transparent_background(1)`
+        // call does not undo (including when adopting a prewarmed spare placeholder browser).
+        if clear {
+            if shim.tabSetTransparentBackground(browser, 1) != 0 {
+                seeThroughSent = true
+                return
             }
+            // Fork without the see-through switch (or refused): fall back to the opaque base color below.
         }
-        if clear || seeThroughSent { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
-        seeThroughSent = clear
+        if let pageThemeSurface {
+            _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
+        } else {
+            _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
+        }
+        if seeThroughSent { _ = shim.tabSetTransparentBackground(browser, 0) }
+        seeThroughSent = false
     }
 
     /// The shared host view under the page window takes this tab's page
