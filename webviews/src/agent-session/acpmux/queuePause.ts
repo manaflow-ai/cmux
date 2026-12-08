@@ -3,6 +3,10 @@
 // it, so a paused queue never just holds messages without saying why.
 import type { AcpmuxRow, AcpmuxSnapshot, QueueEdit } from "./model";
 
+export function activeRateHold(until: unknown): until is number {
+  return typeof until === "number" && Number.isFinite(until) && until > Date.now();
+}
+
 /// The error of the chat's latest failed turn: a prompt sent meanwhile runs now and may end well
 /// while the queue stays held, so a later good turn does not hide why. Undefined with none.
 export function queuePauseReason(rows: readonly AcpmuxRow[]): string | undefined {
