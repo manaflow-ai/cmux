@@ -36,18 +36,25 @@ struct AHoldsEndCountsItsTabKeyPairsAndLostCloseKeysTests {
         return [report?["cancelled_pairs"]?.doubleValue, report?["lost_close_keys"]?.doubleValue]
     }
 
-    /// A normal end. The first New Tab key makes a terminal and opens the hold: Cmd-T, Cmd-T, Cmd-W, in one turn, and
-    /// the hold keeps the second and the third key. Its end lets those two go together: 1 pair, no lost key.
+    /// A normal end. A split key opens the hold: Cmd-D, Cmd-T, Cmd-T as a repeat, Cmd-W, in one turn, and the hold
+    /// keeps the second New Tab key and the Close Tab key. An end lets those two go together: 1 pair, no lost key.
+    ///
+    /// A New Tab key that makes a terminal does not open this row's hold: that hold keeps no New Tab key, so no key of
+    /// it goes in a pair (`CreationInputBuffer.makerRunsNow`). The row has two New Tab keys because the split's own
+    /// view can take its keys before the daemon's answer: the first New Tab key then runs again and opens a creation
+    /// of its own, the hold keeps the two other keys for it, and its end takes their pair. With one New Tab key that
+    /// order has no pair. The row of `ACloseTabKeyAfterKeptNewTabKeysTests` with the same keys checks the tabs.
     @Test func aNormalEndCountsThePairOfAKeptNewTabKeyAndAKeptCloseTabKey() async throws {
         try await Rows.withTerminalPane { services, window, log in
             services.agentTabs.holdsTabs = { _ in false }
             let keys = Rows.Keys(services: services, window: window, log: log)
             try #require(Self.counts(services) == [0, 0], "setup: the counts are \(Self.counts(services)) before the keys (want 0 and 0)")
-            // One turn of the main actor: the daemon's answer to the first creation cannot come between the keys.
-            let first = try keys.newTab()
-            try #require(first == .ran && services.keyRouter.creationInputCoordinator.isHolding(in: window),
-                         "setup: the first New Tab key did not run, or it opened no hold; \(keys.said)")
-            let second = try keys.newTab(), close = try keys.closeTab()
+            // One turn of the main actor: the daemon's answer to the split cannot come between the keys.
+            let split = try keys.split()
+            try #require(split == .ran && services.keyRouter.creationInputCoordinator.isHolding(in: window),
+                         "setup: the split key did not run, or it opened no hold; \(keys.said)")
+            try keys.newTab()
+            let second = try keys.newTab(repeats: true), close = try keys.closeTab()
             try #require(second == .kept && close == .kept, "setup: the hold did not keep the second New Tab key and the Close Tab key; \(keys.said)")
             try await Rows.settle(keys, in: window, services: services)
             let counted = Self.counts(services)

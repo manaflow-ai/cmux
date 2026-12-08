@@ -66,7 +66,6 @@ final class CreationInputCoordinator {
 
     /// The person acted in `window` (a click, one of their actions), answering input `event`: their claim there ends, and the
     /// keys typed after it are no longer their new workspace's (``CreationInputBuffer/personMovedOn()``).
-
     func personActed(in window: NSWindow?, event: NSEvent?) {
         guard let window, !claims.isEmpty, case let number = (router?.focus(for: window).0?.window ?? window).windowNumber else { return }
         if claims.personActed(inWindow: number, input: event?.timestamp) { buffers[number]?.personMovedOn() }
@@ -94,12 +93,12 @@ final class CreationInputCoordinator {
 
     /// Opens the window's buffer for one creation that moves focus under the user intent
     /// `generation`; nil without a window, or when the creation may not move focus (a CLI,
-    /// script or agent run without `focus`), which leaves the keys where they are. `newTerminal`, `standInSends`, `typesIntoTab`: `CreationInputBuffer.open`'s.
-    func begin(in window: NSWindow?, generation: UInt64?, earlyTab: String? = nil, tab: String? = nil, machine: String? = nil, newTerminal: Bool = false, standInSends: Bool = true, typesIntoTab: Bool = true) -> CreationInputBuffer.Ticket? {
+    /// script or agent run without `focus`), which leaves the keys where they are. `newTerminal`, `standInSends`, `typesIntoTab`, `staysInPane`: `CreationInputBuffer.open`'s.
+    func begin(in window: NSWindow?, generation: UInt64?, earlyTab: String? = nil, tab: String? = nil, machine: String? = nil, newTerminal: Bool = false, standInSends: Bool = true, typesIntoTab: Bool = true, staysInPane: Bool = false) -> CreationInputBuffer.Ticket? {
         guard let window, let generation, ActionRunScope.viewChangeAllowed() else { return nil }
         defer { router?.newTabInputCoordinator.creationTookKeys(in: window) } // the newer intent: a New Tab hold's keys come here, in order
         defer { if let focus = router?.focus(for: window).0?.focus, focus.state.awaitsOtherTab, let pane = focus.state.pane { focus.send(.contentPresented(pane: pane)) } } // the page the person left gives this hold the keys now (P0 INVERSE-KEY)
-        return buffer(in: window).open(generation: generation, earlyTab: earlyTab, tab: tab, machine: machine ?? router?.focus(for: window).0?.content?.daemon.machineID, newTerminal: newTerminal, standInSends: standInSends, typesIntoTab: typesIntoTab)
+        return buffer(in: window).open(generation: generation, earlyTab: earlyTab, tab: tab, machine: machine ?? router?.focus(for: window).0?.content?.daemon.machineID, newTerminal: newTerminal, standInSends: standInSends, typesIntoTab: typesIntoTab, staysInPane: staysInPane)
     }
 
     /// ``CreationInputBuffer/keepsKeysFromLeftPage(awaitsOtherTab:generation:focusedTab:)`` for `window`'s hold.
@@ -236,8 +235,9 @@ final class CreationInputCoordinator {
         // Automation's focus move (a new generation) does not take the key from it: the claim decides first.
         let forNewWorkspace = claimHolds(in: shell) || controller.map { buffer.newestGeneration == $0.focus.state.generation } ?? false
         if kind == .content, let controller, buffer.passesOn(focusedTab: controller.focus.state.typingTab), Self.responderTakesKeys(controller, window: shell) { return false } // moved on
+        let act = controller.map { Self.act(event, in: shell, controller: $0, router: router) }; if kind == .content, act?.tabKey == .makes, buffer.makerRunsNow { return false } // a key that makes another tab of its pane (Ctrl-`, Cmd-T) runs in its own turn, whatever replies the hold waits for (``CreationInputBuffer/makerRunsNow``): the keys held so far stay, each for its creation's terminal
         // A close key (Cmd-W) acts now on what it closes; in the content the Close Tab key waits behind a held key that makes or closes a tab, of its pane or of the shown new workspace's terminal (a panel's key is the panel's).
-        let closes = controller.map { focused in let act = Self.act(event, in: shell, controller: focused, router: router); return kind == .content ? buffer.closeKeyActsNow(act, pane: focused.focus.state.pane, shown: focused.focus.currentState().topology.workspace) { Self.act($0, in: shell, controller: focused, router: router).tabKey } : act.closes } ?? false
+        let closes = controller.flatMap { focused in act.map { act in kind == .content ? buffer.closeKeyActsNow(act, pane: focused.focus.state.pane, shown: focused.focus.currentState().topology.workspace) { Self.act($0, in: shell, controller: focused, router: router).tabKey } : act.closes } } ?? false
         // A close of a pending creation of this hold (the focus it asked for is still on its way):
         // the keys typed for it go with it, the others keep waiting in order, and the close runs now
         // (TabLifecycle cancels the creation). Nothing is run into whatever has the focus first.

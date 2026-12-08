@@ -32,7 +32,7 @@ import Testing
 /// - The limits of `ACloseTabKeyAfterKeptNewTabKeysTests`: no HID event, the keys of a test in one turn of the main
 ///   actor, the store's tab lists and the terminals' text, not the pixels.
 /// - Text only: no row has an app shortcut of another kind between the two keys.
-/// - The normal end is the end of a hold that a New Tab key opened. The forced end is the reply bound of a hold that the
+/// - The normal end is the end of a hold that a split key opened. The forced end is the reply bound of a hold that the
 ///   test opens itself, with a value of 1 second in place of the product's value.
 /// - A failure of a line that starts with `setup:` is no result.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
@@ -61,9 +61,13 @@ struct TextBetweenANewTabKeyAndACloseTabKeyTests {
         return showing
     }
 
-    /// A normal end. The first New Tab key makes a terminal and opens the hold: Cmd-T, Cmd-T, the text, Cmd-W, in one
-    /// turn. At the end: one new tab, the terminal of the first key. The text went to the tab of the second key, which
-    /// the Close Tab key closed: no terminal that is open at the end shows it.
+    /// A normal end. A split key opens the hold: Cmd-D, Cmd-T, the text, Cmd-W, in one turn, and the hold keeps each
+    /// key after the split key. At the end: one new tab, the terminal of the split's pane. The text went to the tab of
+    /// the New Tab key, which the Close Tab key closed: no terminal that is open at the end shows it. By a read of the
+    /// hold, the result is the same in each order of the split's answers (the split's own view can take its keys
+    /// before the daemon's answer): the New Tab key runs again first and opens a creation of its own, and a hold keeps
+    /// the text and the Close Tab key for that creation's terminal. A New Tab key that makes a terminal does not open
+    /// this row's hold: that hold keeps no New Tab key (`CreationInputBuffer.makerRunsNow`).
     @Test func textBetweenAKeptNewTabKeyAndACloseTabKeyRunsInNoTabThatStays() async throws {
         try await Rows.withTerminalPane { services, window, log in
             services.agentTabs.holdsTabs = { _ in false }
@@ -71,17 +75,17 @@ struct TextBetweenANewTabKeyAndACloseTabKeyTests {
             let text = "zq\(UInt32.random(in: 1000...9999))"
             var failure: (any Error)?
             do {
-                // One turn of the main actor: the daemon's answer to the first creation cannot come between the keys.
-                let first = try keys.newTab()
-                try #require(first == .ran && services.keyRouter.creationInputCoordinator.isHolding(in: window),
-                             "setup: the first New Tab key did not run, or it opened no hold; \(keys.said)")
-                let second = try keys.newTab()
-                try #require(second == .kept, "setup: the hold did not keep the second New Tab key; \(keys.said)")
+                // One turn of the main actor: the daemon's answer to the split cannot come between the keys.
+                let split = try keys.split()
+                try #require(split == .ran && services.keyRouter.creationInputCoordinator.isHolding(in: window),
+                             "setup: the split key did not run, or it opened no hold; \(keys.said)")
+                let newTab = try keys.newTab()
+                try #require(newTab == .kept, "setup: the hold did not keep the New Tab key; \(keys.said)")
                 try Self.type(text, keys)
                 try keys.closeTab()
                 try await Rows.settle(keys, in: window, services: services)
             } catch { failure = error }
-            Rows.check(keys, "a held New Tab key that makes terminals, a New Tab key, text, a Close Tab key", lateAnswers: 1)
+            Rows.check(keys, "a split key, a New Tab key that makes a terminal, text, a Close Tab key", lateAnswers: 1)
             let counted = AHoldsEndCountsItsTabKeyPairsAndLostCloseKeysTests.counts(services)
             #expect(counted == [0, 0], "the debug read counts \(counted) (want 0 cancelled pairs, then 0 lost Close Tab keys: the keys ran as the person pressed them); \(keys.said)")
             if failure == nil {
