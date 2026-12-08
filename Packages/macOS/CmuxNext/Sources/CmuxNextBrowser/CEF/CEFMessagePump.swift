@@ -26,6 +26,8 @@ final class CEFMessagePump {
     #if DEBUG || CMUX_BENCH_HOOKS
     /// The armed fire's kind for the ledger (bench builds): immediate, or delayed by how long it was armed for.
     private var armedDetail = ""
+    /// Every firing by length, the long ones with the page steps before them (``CEFPumpFirings``).
+    private var firings = CEFPumpFirings()
     #endif
     private var counters = CEFPumpStats()
     /// What Chromium threads ask whether a delayed request must wake the main thread.
@@ -34,6 +36,9 @@ final class CEFMessagePump {
     var stats: CEFPumpStats {
         var stats = counters
         stats.keptCrossThreadRequests = Int(clamping: gate.kept)
+        #if DEBUG || CMUX_BENCH_HOOKS
+        stats.firings = firings
+        #endif
         return stats
     }
 
@@ -182,7 +187,15 @@ final class CEFMessagePump {
         }
         rearm()
         pumpMark("pump-start")
+        #if DEBUG || CMUX_BENCH_HOOKS
+        // The call alone, wall and this thread's CPU: a firing that waits on another process has the first without
+        // the second (CEFPumpFirings). Two clock reads a firing, in debug and bench builds only.
+        let workStarted = clock(), cpuStarted = Self.threadCPU()
         work()
+        firings.record(start: workStarted, wall: clock() - workStarted, cpu: Self.threadCPU() - cpuStarted)
+        #else
+        work()
+        #endif
         pumpMark("pump-end")
         let finished = clock()
         let elapsed = finished - started
@@ -218,6 +231,21 @@ final class CEFMessagePump {
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS
+    /// The calling thread's CPU time, in seconds.
+    nonisolated static func threadCPU() -> TimeInterval {
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9
+    }
+
+    /// Main thread: a page lifecycle step (``BrowserLifecycleTrace``), for the firings that follow it.
+    func note(tab: String, event: String) {
+        firings.note(tab: tab, event: event, now: clock())
+    }
+
+    /// Main thread, once: the journal reads every page lifecycle step of `trace` from now on.
+    func journalPageSteps(of trace: BrowserLifecycleTrace = .shared) {
+        trace.tap { [weak self] tab, event in self?.note(tab: tab, event: event) }
+    }
+
     /// A fire's ledger detail: `immediate` (nil: a pass for "now"), else `delayed` and its armed delay's bucket.
     static func delayBucket(_ delay: TimeInterval?) -> String {
         guard let delay else { return "immediate" }

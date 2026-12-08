@@ -20,10 +20,14 @@ extension CEFMessagePump {
         return InTreePages.shared.isRequested && CEFInTreeCalls.support(shim: shim, apiVersion: api) == .supported
     }
 
-    /// ``start()``, then the step passes when this launch runs them (``runsAtSteps(shim:environment:)``).
+    /// ``start()``, then the step passes when this launch runs them (``runsAtSteps(shim:environment:)``). Debug and
+    /// bench builds: the firing journal reads the page lifecycle steps from here on (``journalPageSteps(of:)``).
     func start(shim: CEFShimLibrary, environment: [String: String]) {
         start()
         if Self.runsAtSteps(shim: shim, environment: environment) { runAtSteps() }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        journalPageSteps()
+        #endif
     }
 
     /// Main thread, once: each window and divider step's start runs one pass of the due work

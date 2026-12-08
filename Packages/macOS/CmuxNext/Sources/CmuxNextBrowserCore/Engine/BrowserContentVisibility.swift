@@ -29,6 +29,7 @@ public protocol BrowserContentVisibilityReporting: AnyObject {
 @MainActor
 public final class BrowserLifecycleTrace {
     private var sink: ((String, String) -> Void)?
+    private var taps: [(String, String) -> Void] = []
 
     /// The process-wide trace used by default browser hosts.
     public static let shared = BrowserLifecycleTrace()
@@ -45,7 +46,14 @@ public final class BrowserLifecycleTrace {
         self.sink = sink
     }
 
+    /// Adds a reader of every event beside the sink, kept for the life of the trace (debug and bench builds: the
+    /// Chromium pump's firing journal reads the steps that came before a long firing).
+    public func tap(_ reader: @escaping (String, String) -> Void) {
+        taps.append(reader)
+    }
+
     package func record(_ tab: BrowserTabID, _ event: String) {
         sink?(tab.rawValue, event)
+        for tap in taps { tap(tab.rawValue, event) }
     }
 }

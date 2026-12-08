@@ -491,6 +491,8 @@ The pinned fork's `MessagePumpExternal` (libcef/browser/browser_message_loop.cc)
 
 Measured on tagged builds with one static Chromium tab, 60 s windows: the old pump made 28.8-31.4 wakeups/s at 0.58-1.33% app CPU. The new pump makes 0.0-0.9 wakeups/s after Chromium settles, and up to 2.7/s in the first minutes, at 0.02-0.27% app CPU. With CEF started and no browser, it makes 0.27 wakeups/s at 0.07% CPU. `debug.cef` `pump` reports the counters.
 
+Firing journal (2026-12-07, debug and bench builds): `debug.cef` `pump_firings` (`CEFPumpFirings`) counts every `CefDoMessageLoopWork` call by its length (`buckets`: wall and main-thread CPU milliseconds), keeps the last 128 calls of 8 ms or more with the page lifecycle steps of the 100 ms before each (`long_firings`: `hide`, `show`, `resync`, `present`, `conceal`, `created`, `closed`, by tab), adds those calls up by the steps before them (`by_cause`), and counts the ones that slept (`waited`: CPU under half of the wall time). One call is one stay inside Chromium on the app's main thread, so a Chromium task that waits for another process holds the app as long: at 1,500 workspaces under load a call took 297 ms with 13.6 ms of CPU, in the synchronous destruction of a hidden page's compositor (`viz.mojom.FrameSinkManager.DestroyCompositorFrameSink`, after the saved frame's eviction). It changes no scheduling.
+
 ## Chrome extensions: end-to-end verification (2026-09-30)
 
 "Every extension on the Chrome Web Store" cannot be tested: the store has more than 100,000. The coverage is two suites, run on a tagged Debug build with `scripts/cmux-next/ext-e2e.py api|store --tag <tag>`; `ext-e2e.py report` writes `plans/cmux-next/extensions-matrix.md`.

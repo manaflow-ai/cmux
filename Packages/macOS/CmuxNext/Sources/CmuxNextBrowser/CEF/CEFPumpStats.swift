@@ -33,6 +33,8 @@ public nonisolated struct CEFPumpStats: Equatable, Sendable {
     public var stepRuns = 0
     public var stepNotDue = 0
     public var stepSkippedInPass = 0
+    /// The firing journal (`debug.cef` `pump_firings`); nil outside debug and bench builds.
+    public var firings: CEFPumpFirings?
 
     public init() {}
 
@@ -48,5 +50,13 @@ public nonisolated struct CEFPumpStats: Equatable, Sendable {
          "step_runs": Double(stepRuns), "step_not_due": Double(stepNotDue),
          "step_skipped_in_pass": Double(stepSkippedInPass),
          "work_ms": workSeconds * 1_000, "fallback_ms": fallbackInterval * 1_000]
+    }
+
+    /// What `debug.cef` adds for the pump, by its key: `pump` (``reportFields``) and, in debug and bench builds,
+    /// `pump_firings` (``CEFPumpFirings/report``).
+    public var report: [String: Any] {
+        var report: [String: Any] = ["pump": reportFields]
+        if let firings { report["pump_firings"] = firings.report }
+        return report
     }
 }

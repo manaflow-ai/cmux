@@ -47,7 +47,7 @@ enum DebugCEF {
         }
         object["runtime"] = runtime(services.chromiumRuntime)
         object["devtools"] = .array(devTools(services))
-        if let pump = services.cache.cef.pumpStats { object["pump"] = .object(pump.reportFields.mapValues { .number($0) }) }
+        if let pump = services.cache.cef.pumpStats { for (key, value) in pump.report { object[key] = JSONValue(foundation: value) ?? .null } }
         object["tracker"] = .object(services.cache.cef.trackerStats.reportFields.mapValues { .number($0) })
         // In-tree pages: "off", "pending" (engine not ready), "on", or "unsupported_fork: <why>".
         object["in_tree"] = .string(InTreePages.shared.status)
