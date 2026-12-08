@@ -2193,12 +2193,29 @@ jobs:
           echo "Package policy base: $base"
 
       - name: Set up Python 3.9
+        id: setup-python
+        # The lane-host label also lands on Ubuntu 26.04 boxes (cherry-chi-2-lhr-*), where the setup-python manifest
+        # has no 3.9 build, so this step failed and the guard was red on main and every PR (cmux#74218). The next step
+        # falls back to the runner's own python3, the same fallback as #38351.
+        continue-on-error: true
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
-        run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
+        env:
+          SETUP_PYTHON: ${{ steps.setup-python.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "$SETUP_PYTHON" != success ]]; then
+            venv="$RUNNER_TEMP/workflow-guard-python"
+            rm -rf "$venv"
+            python3 -m venv "$venv"
+            echo "$venv/bin" >> "$GITHUB_PATH"
+            export PATH="$venv/bin:$PATH"
+            echo "::warning::setup-python 3.9 failed on $RUNNER_NAME; the guard runs on the runner's $(python3 --version) in a venv"
+          fi
+          python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate SwiftPM lockfile policy
         run: |
@@ -2265,12 +2282,29 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python 3.9
+        id: setup-python
+        # The lane-host label also lands on Ubuntu 26.04 boxes (cherry-chi-2-lhr-*), where the setup-python manifest
+        # has no 3.9 build, so this step failed and the guard was red on main and every PR (cmux#74218). The next step
+        # falls back to the runner's own python3, the same fallback as #38351.
+        continue-on-error: true
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
           python-version: "3.9"
 
       - name: Install workflow guard Python dependencies
-        run: python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
+        env:
+          SETUP_PYTHON: ${{ steps.setup-python.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "$SETUP_PYTHON" != success ]]; then
+            venv="$RUNNER_TEMP/workflow-guard-python"
+            rm -rf "$venv"
+            python3 -m venv "$venv"
+            echo "$venv/bin" >> "$GITHUB_PATH"
+            export PATH="$venv/bin:$PATH"
+            echo "::warning::setup-python 3.9 failed on $RUNNER_NAME; the guard runs on the runner's $(python3 --version) in a venv"
+          fi
+          python3 -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 bashlex==0.18
 
       - name: Validate source-lint guard structure
         if: ${{ matrix.group == 'sidebar-layout' }}

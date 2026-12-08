@@ -65,6 +65,12 @@ STAGED: dict[tuple[str, str], str] = {}
 # CI_OVERFLOW_LINUX switch every cmux-linux job carries stays ahead of it.
 POOL_LABEL = "cmux-linux"
 POOL_VALUE = FORK_BRANCH + "vars.CI_OVERFLOW_LINUX || '" + POOL_LABEL + "' }}"
+# A pull_request_target pool job also sends a fork PR's head to the gate label first: the pool's fork guard fails it at
+# Set up runner (cmux#74167). Merge-group bridges never see a fork head and keep POOL_VALUE.
+FORK_HEAD_POOL_VALUE = (FORK_BRANCH + "github.event_name == 'pull_request_target' && "
+                        "github.event.pull_request.head.repo.full_name != github.repository && "
+                        "'" + GATE_LABEL + "' || vars.CI_OVERFLOW_LINUX || '" + POOL_LABEL + "' }}")
+FORK_HEAD_POOL_JOBS = {("backend-migrations.yml", "gate-no-change")}
 POOL_JOBS = {
     ("merge-group-policy-checks.yml", "cla-assistant"),
     ("merge-group-policy-checks.yml", "cla-policy-guard"),
@@ -138,7 +144,9 @@ class RequiredGateLabelTest(unittest.TestCase):
                 continue
             with self.subTest(workflow=name, job=job_id, check=check):
                 value = runs_on(load(name)["jobs"][job_id])
-                self.assertEqual(value, POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                expected = (FORK_HEAD_POOL_VALUE if (name, job_id) in FORK_HEAD_POOL_JOBS
+                            else POOL_VALUE if (name, job_id) in POOL_JOBS else GATE_VALUE)
+                self.assertEqual(value, expected)
 
     def test_a_staged_job_keeps_the_admitted_selector_until_its_step(self) -> None:
         for (name, job_id), step in sorted(STAGED.items()):
@@ -169,7 +177,8 @@ class RequiredGateLabelTest(unittest.TestCase):
     def test_only_gate_jobs_ask_for_the_gate_label(self) -> None:
         # The label stays reserved: a PR or build job on it would put the backlog back in front of the gates.
         found = {(name, job_id) for name, job_id, job in all_jobs() if GATE_LABEL in runs_on(job)}
-        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - POOL_JOBS)
+        # A pool job that sends fork heads to the gate label (FORK_HEAD_POOL_JOBS) asks for it too, for fork heads only.
+        self.assertEqual(found, set(GATE_JOBS) - set(STAGED) - (POOL_JOBS - FORK_HEAD_POOL_JOBS))
 
     def test_no_gate_job_reads_a_variable_for_its_runner(self) -> None:
         # A gate job's runner is a literal: a variable in front of it could move a required check back behind the

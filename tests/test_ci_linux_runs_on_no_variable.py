@@ -7,7 +7,8 @@ tools/fleet-reconcilers/now_linux_pickers.py (NOW's linux_pickers); this mirrors
 sees the count before NOW does:
 
 - the fork branch (`github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' ||`) is set aside;
-- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` is the one sanctioned
+- the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (or a literal label array
+  starting with cmux-linux, `fromJSON('["cmux-linux","cmux-has-netem"]')`) is the one sanctioned
   variable (docs/design/ci-v2.md "Blacksmith is a switch, not a route");
 - `fromJSON(inputs.X)` reads a workflow input, not a variable;
 - a value naming only macOS labels is not Linux;
