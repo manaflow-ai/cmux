@@ -20,6 +20,9 @@ final class SidebarListDrag {
     let lift: DragLiftView
     /// A lifted group's rows on the card (`SidebarLiftBlockView`): each gets its view when it can first be seen.
     var liftBlock: SidebarLiftBlockView?
+    /// Rows the drag's look brought into the window still wait for a view (`SidebarListView.showLookRows`), and the
+    /// pass that gives the drag's waiting rows their views is on its way (`SidebarListView.fillDragRows`).
+    var lookRowsWait = false, fillScheduled = false
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
