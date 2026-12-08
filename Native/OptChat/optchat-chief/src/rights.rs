@@ -733,8 +733,8 @@ pub fn add_turn_hooks(settings: &mut Value, exe: &str, socket: &Path) {
 /// The hook command's socket word: a socket under `home` is written as
 /// `"$HOME"/rest`, so a settings file copied to another user or host (a
 /// folder's `.claude/settings.json` synced between Macs) names that user's
-/// own Chief home, never the first user's (`/Users/leoli/...` on a host
-/// whose user is `cmux`, 2026-12-07). Any other socket stays quoted whole.
+/// own Chief home, never the first user's (another user's `/Users/...`
+/// path on a host whose user differs, 2026-12-07). Any other socket stays quoted whole.
 fn socket_word(socket: &Path, home: Option<&Path>) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     match home.and_then(|h| socket.strip_prefix(h).ok()) {
@@ -748,8 +748,8 @@ fn socket_word(socket: &Path, home: Option<&Path>) -> String {
 /// Why a call is refused when no host answers on `socket`, with the path
 /// checked and the next step. A guard that passed whenever its socket was
 /// missing would pass whenever it is broken, so it refuses; the message
-/// makes the refusal one step to clear (2026-12-07: two lanes on cmux34 hit
-/// a hook copied from another user's settings and saw only "not running").
+/// makes the refusal one step to clear (2026-12-07: two lanes on a build host
+/// hit a hook copied from another user's settings and saw only "not running").
 fn no_host_reason(socket: &Path, error: &str) -> String {
     let home = socket.parent().and_then(Path::parent);
     let where_ = match home {
@@ -1637,8 +1637,8 @@ mod tests {
 
     #[test]
     fn the_hook_names_a_socket_under_home_through_home() {
-        let home = Path::new("/Users/leoli");
-        let sock = Path::new("/Users/leoli/.cmux/chief/default/optchat/tools.sock");
+        let home = Path::new("/Users/alice");
+        let sock = Path::new("/Users/alice/.cmux/chief/default/optchat/tools.sock");
         assert_eq!(
             socket_word(sock, Some(home)),
             "\"$HOME\"/'.cmux/chief/default/optchat/tools.sock'"
@@ -1647,12 +1647,12 @@ mod tests {
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!("printf %s {}", socket_word(sock, Some(home))))
-            .env("HOME", "/Users/cmux")
+            .env("HOME", "/Users/bob")
             .output()
             .unwrap();
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            "/Users/cmux/.cmux/chief/default/optchat/tools.sock"
+            "/Users/bob/.cmux/chief/default/optchat/tools.sock"
         );
         assert_eq!(
             socket_word(Path::new("/h/t.sock"), Some(home)),
