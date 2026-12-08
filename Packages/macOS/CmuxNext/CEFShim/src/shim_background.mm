@@ -21,8 +21,14 @@ std::set<int>& own_background_browsers() {
   return set;
 }
 
+std::set<int>& transparent_browsers() {
+  static std::set<int> set;
+  return set;
+}
+
 void ForgetOwnBackground(int browser_id) {
   own_background_browsers().erase(browser_id);
+  transparent_browsers().erase(browser_id);
 }
 
 }  // namespace cmux_shim
@@ -36,9 +42,10 @@ void cmux_shim_set_background_color(unsigned int argb) {
   g_background_color = static_cast<cef_color_t>(argb);
   // Fork API 12: live tabs still on the theme color follow a theme change;
   // tabs past their first real page keep their own (white) background.
+  // See-through tabs (fork API 17) must never be painted with an opaque fill.
   if (changed && argb && fork_api().browser_set_background_color) {
     for (auto& [id, browser] : browsers()) {
-      if (own_background_browsers().count(id)) continue;
+      if (own_background_browsers().count(id) || transparent_browsers().count(id)) continue;
       fork_api().browser_set_background_color(id, argb);
     }
   }
@@ -53,7 +60,16 @@ int cmux_shim_browser_set_background_color(int browser_id, unsigned int argb) {
 
 int cmux_shim_tab_set_transparent_background(int browser_id, int transparent) {
   if (!fork_api().tab_set_transparent_background) return 0;
-  return fork_api().tab_set_transparent_background(browser_id, transparent ? 1 : 0);
+  const int result = fork_api().tab_set_transparent_background(browser_id, transparent ? 1 : 0);
+  if (result) {
+    if (transparent) {
+      transparent_browsers().insert(browser_id);
+      own_background_browsers().insert(browser_id);
+    } else {
+      transparent_browsers().erase(browser_id);
+    }
+  }
+  return result;
 }
 
 unsigned int cmux_shim_browser_set_layer_hosting(int browser_id, int enabled) {

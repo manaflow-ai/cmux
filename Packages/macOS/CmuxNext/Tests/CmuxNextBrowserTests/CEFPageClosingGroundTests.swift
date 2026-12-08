@@ -95,6 +95,58 @@ import Testing
         #expect(tab.pageGround == nil)
     }
 
+    /// Regression for #77277: a see-through cmux page (agent chat) enables `tabSetTransparentBackground(1)` without
+    /// writing an opaque `browserSetBackgroundColor` on attach, commit, or live theme changes, and falls back to the
+    /// opaque color only when the fork lacks/refuses the see-through switch or when leaving see-through mode.
+    @Test func aSeeThroughCmuxPageNeverOverwritesItsTransparentCanvas() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: rig.runtime)
+        let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: rig.runtime)
+        tab.pageThemeSurface = .internalPage
+        tab.pageSeeThrough = true
+        host.add(tab)
+        host.ensureCreated(tab)
+        let request = try #require(rig.runtime.pendingWindows.keys.first)
+        rig.runtime.handle(.afterCreated(browser: Rig.browser, request: request, window: 1))
+        try #require(tab.browserID == Rig.browser)
+
+        #expect(ShimLog.transparent == [1], "attaching a see-through page enables transparent background")
+        #expect(ShimLog.backgrounds.isEmpty, "see-through attach never writes an opaque browser background")
+
+        rig.runtime.handle(.loadStart(browser: Rig.browser, url: "cmux-page://cmux.agent/", fromPost: false))
+        tab.pageThemeDidChange()
+        #expect(ShimLog.backgrounds.isEmpty, "commit and live theme updates never paint an opaque fill over a see-through page")
+        #expect(ShimLog.transparent.last == 1)
+
+        // Leaving see-through mode writes the opaque base and turns transparency off.
+        tab.pageSeeThrough = false
+        tab.reachedFirstRealPage(settled: true)
+        #expect(!ShimLog.backgrounds.isEmpty, "leaving see-through mode writes the opaque base color")
+        #expect(ShimLog.transparent.last == 0, "leaving see-through mode disables transparent background")
+    }
+
+    /// When the fork refuses or lacks `tab_set_transparent_background`, a see-through page still falls back to its
+    /// opaque theme surface background rather than leaving Chromium's white default.
+    @Test func aSeeThroughPageFallsBackToOpaqueBackgroundWhenForkRefusesTransparency() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        ShimLog.transparentAnswer = 0
+        let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: rig.runtime)
+        let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: rig.runtime)
+        tab.pageThemeSurface = .internalPage
+        tab.pageSeeThrough = true
+        host.add(tab)
+        host.ensureCreated(tab)
+        let request = try #require(rig.runtime.pendingWindows.keys.first)
+        rig.runtime.handle(.afterCreated(browser: Rig.browser, request: request, window: 1))
+        try #require(tab.browserID == Rig.browser)
+
+        #expect(ShimLog.transparent == [1])
+        #expect(!ShimLog.backgrounds.isEmpty, "a refused transparent switch falls back to the theme surface color")
+        #expect(!tab.seeThroughSent)
+    }
+
     /// A page that follows `prefers-color-scheme`, light when it loaded; cmux's appearance turns dark: the scheme the
     /// page hears changes, and its background is read again, so the pane closes on the page's dark color.
     @Test func aColorSchemeChangeReadsThePagesBackgroundAgain() async throws {
@@ -198,6 +250,8 @@ private nonisolated enum ShimLog {
     nonisolated(unsafe) static var backgrounds: [UInt32] = []
     /// Each see-through switch (fork API 17), 1 on and 0 off.
     nonisolated(unsafe) static var transparent: [Int32] = []
+    /// What `cmux_shim_tab_set_transparent_background` returns (1: fork applied it, 0: unsupported/refused).
+    nonisolated(unsafe) static var transparentAnswer: Int32 = 1
     nonisolated(unsafe) static var evaluates = 0
     nonisolated(unsafe) static var lastEvaluate: Int32?
     nonisolated(unsafe) static var nextMessage: Int32 = 100
@@ -207,6 +261,7 @@ private nonisolated enum ShimLog {
     static func reset() {
         backgrounds = []
         transparent = []
+        transparentAnswer = 1
         evaluates = 0
         lastEvaluate = nil
     }
@@ -221,7 +276,7 @@ private nonisolated enum ShimLog {
         }
         let setTransparent: @convention(c) (Int32, Int32) -> Int32 = { _, on in
             ShimLog.transparent.append(on)
-            return 1
+            return ShimLog.transparentAnswer
         }
         let devToolsCall: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, method, params in
             ShimLog.nextMessage += 1

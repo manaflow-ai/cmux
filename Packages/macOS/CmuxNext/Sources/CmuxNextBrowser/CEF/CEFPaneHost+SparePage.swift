@@ -49,6 +49,7 @@ extension CEFPaneHost {
         } else {
             url = ""
         }
+        let inheritedSeeThrough = blank.seeThroughSent
         blank.handBrowserOver()
         // Activated as `joinSparePage` does: a never-shown placeholder may still count hidden in Chromium.
         hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
@@ -56,6 +57,9 @@ extension CEFPaneHost {
         // Defer synchronous `CEFTab.load` calls while `thawDevToolsFreeze` is in flight so a load
         // never runs inside the still-frozen placeholder browser (including empty-URL `PageWebView.attachChromium`).
         tab.placeholderThaw = (true, nil)
+        // Carry over the placeholder's see-through state before `register` attaches `tab`, so `applyPageBackground`
+        // knows whether Chromium's canvas is already transparent (and turns it off if `tab` starts opaque).
+        tab.seeThroughSent = inheritedSeeThrough
         runtime.register(tab, browser: browser)
         runtime.pageSpareWindow?.placeholdersAdopted += 1
         // No browser left, so this only leaves the host (`CEFTab.close`).

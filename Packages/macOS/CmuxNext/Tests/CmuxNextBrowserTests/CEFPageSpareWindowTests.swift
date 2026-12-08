@@ -276,5 +276,54 @@ extension CEFSparePageSuites {
             #expect(pages.host === spare, "the pages' spare again")
             #expect(runtime.host(for: Self.pageKey(profile)) === spare, "and the next page takes it")
         }
+
+        /// Regression for #77277: every cmux chat page after the first adopts the prewarmed spare window's
+        /// placeholder browser, which already enabled `tab_set_transparent_background(1)`. Adopting it as a
+        /// see-through page must carry over `seeThroughSent` and never call `browser_set_background_color` on it
+        /// (which overwrote Chromium's transparent canvas with an opaque dark-gray fill).
+        @Test func anAdoptedSeeThroughPageNeverOverwritesThePlaceholdersTransparentCanvas() throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let profile = BrowserProfileID(rawValue: UUID())
+            runtime.usePageSpareWindow(profile: profile)
+            let pages = try #require(runtime.pageSpareWindow)
+            defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
+
+            let (first, _) = Self.openPage(runtime, profile)
+            try Self.windowArrives(runtime, first, browser: 100, window: 50)
+            #expect(pages.prepare(runtime: runtime))
+            let spare = try #require(pages.host)
+            try Self.windowArrives(runtime, spare, browser: 101, window: 51)
+            #expect(spare.placeholder?.seeThroughSent == true, "the placeholder browser is already see-through")
+            #expect(SpareSpy.transparent.contains { $0.browser == 101 && $0.on == 1 })
+            #expect(SpareSpy.backgrounds.filter { $0.browser == 101 }.isEmpty)
+            SpareSpy.clearRecords()
+
+            // Mirror ChromiumPageHost.makePage: configure the cmux chat tab before creating/adopting its browser.
+            let host = runtime.host(for: Self.pageKey(profile))
+            host.endOfTurn = { $0() }
+            let tab = CEFTab(id: .random(), profile: profile, host: host, runtime: runtime)
+            tab.pageThemeSurface = .internalPage
+            tab.pageSeeThrough = true
+            host.add(tab)
+            tab.agentRelay.createBrowser()
+
+            #expect(host === spare, "the chat page took the spare window")
+            #expect(tab.browserID == 101, "and adopted the placeholder browser")
+            #expect(tab.seeThroughSent, "the adopted tab inherits the placeholder's see-through state")
+            #expect(SpareSpy.backgrounds.isEmpty, "adopting the placeholder never paints an opaque browser background")
+            #expect(SpareSpy.transparent.last?.browser == 101 && SpareSpy.transparent.last?.on == 1)
+
+            // Live theme/window-background updates on the adopted chat page also never paint an opaque fill.
+            tab.pageThemeDidChange()
+            #expect(SpareSpy.backgrounds.isEmpty, "live theme updates on the adopted chat never write an opaque fill")
+
+            // If an adopted tab later leaves see-through mode, transparency turns off cleanly.
+            tab.pageSeeThrough = false
+            tab.reachedFirstRealPage(settled: true)
+            #expect(!SpareSpy.backgrounds.isEmpty)
+            #expect(SpareSpy.transparent.last?.browser == 101 && SpareSpy.transparent.last?.on == 0)
+        }
     }
 }
