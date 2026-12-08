@@ -92,6 +92,11 @@ pub(super) fn list_workspaces_delta(
     since: &super::list_workspaces_delta::DeltaCursor,
 ) -> anyhow::Result<Value> {
     let mut reply = super::incognito_remote::list_with_one_view(mux, client, |view| match view {
+        // `workspace-list-sync-v1` names rows by id and never sends the whole tree: the view's
+        // workspaces leave its order, and `list_with_one_view` prunes its rows.
+        Some(hidden) if !since.whole => {
+            super::list_workspaces_delta::list_workspaces_reply_sync(mux, since, Some(hidden))
+        }
         Some(_) => list_workspaces_reply(mux),
         None => super::list_workspaces_delta::list_workspaces_reply_delta(mux, since),
     })?;

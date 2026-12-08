@@ -91,6 +91,20 @@ import Testing
         store.handleMacData(.connecting, macID: "m")
         #expect(store.macDataPhase("m") == .loading)
     }
+
+    /// The loading line (`listsLoadingMore`) stays only while rows arrive: a line that drops, fails
+    /// or connects again takes it away, so no spinner sits beside "couldn't load" (review N2 of #77177).
+    @MainActor @Test func theLoadingLineGoesWhenRowsStopComing() {
+        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+        store.tracksMacData = true
+        for end: MacDataMachine.Event in [.disconnected(at: Date()), .failed("Offline"), .connecting, .offline] {
+            store.listsLoadingMore = ["m", "other"]
+            store.handleMacData(.received(count: 40), macID: "m")
+            #expect(store.listsLoadingMore.contains("m"), "rows still arriving")
+            store.handleMacData(end, macID: "m")
+            #expect(store.listsLoadingMore == ["other"], "\(end) leaves the line on")
+        }
+    }
 }
 
 @Suite struct MacStatusLineTests {
