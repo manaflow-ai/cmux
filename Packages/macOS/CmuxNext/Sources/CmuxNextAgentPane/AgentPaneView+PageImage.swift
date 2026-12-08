@@ -5,19 +5,24 @@ extension AgentPaneView {
     /// An image of the page as shown (the next launch draws it until this
     /// page paints again, and so does a released page built again,
     /// `AgentPageHibernation`); nil when no picture can stand in for it
-    /// (``PageImageBackground/cover(_:color:pageIsOpaque:keepsClearAreas:)``).
-    public func pageImage() async -> NSImage? {
+    /// (``PageImageBackground/cover(_:color:pageIsOpaque:keepsClearAreas:)``). Counted by who asks (`use`,
+    /// ``pictureCounts``).
+    public func pageImage(for use: PagePictureCounts.Use) async -> NSImage? {
         // Read before and after: the page can move to or from Chromium while its picture is taken.
         guard snapshotKeepsClearAreas || Self.pageIsOpaque(surfaceKind, in: self) else { return nil }
+        pictureCounts.asked(use)
         let image = await snapshotPage()
         let under = performWithTheme { AgentPaneTheme.underPageColor(themeTokens, surface: surfaceKind) }
-        return PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
-                                         keepsClearAreas: snapshotKeepsClearAreas)
+        let cover = PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
+                                              keepsClearAreas: snapshotKeepsClearAreas)
+        // The cover drew the picture over an opaque color here, on the main actor.
+        if cover != nil, PageImageBackground.isOpaque(under) { pictureCounts.drew(onMain: true) }
+        return cover
     }
 
     /// A small picture of the page for a hover card (#51768), at most `maxPixelWidth` pixels wide: the page's
     /// clear-area-keeping picture (``PageWebView/picture(maxPixelWidth:)``, a PNG in Chromium) laid over the chat's own
-    /// ground, the color the pane shows under its page. ``pageImage()`` is a JPEG in Chromium: the chat page is clear
+    /// ground, the color the pane shows under its page. ``pageImage(for:)`` is a JPEG in Chromium: the chat page is clear
     /// over that ground, so its picture came out flat white (capture of 2026-11-23); nil when there is none.
     ///
     /// Where that ground is see-through (a glass window, a backdrop picture), the page is laid over what the window
@@ -50,7 +55,7 @@ extension AgentPaneView {
 
     /// Whether a saved picture of a page (`AgentPaneLaunchImages`) may stand in for it under the
     /// pane: one that keeps clear pixels always, one with no alpha only when the page paints an
-    /// opaque background. The draw side of ``pageImage()``'s rule, so a picture an older version saved
+    /// opaque background. The draw side of ``pageImage(for:)``'s rule, so a picture an older version saved
     /// (a Chromium JPEG of a see-through page, black where the page is clear) is never drawn by the
     /// first launch after an update.
     ///

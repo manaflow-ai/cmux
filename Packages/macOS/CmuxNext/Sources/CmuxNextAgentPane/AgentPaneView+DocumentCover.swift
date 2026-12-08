@@ -175,7 +175,7 @@ extension AgentPaneView {
         }
     }
 
-    /// Takes the page's picture (``pageImage()``) as the cover's last frame. Not of a page that has not drawn,
+    /// Takes the page's picture (``pageImage(for:)``) as the cover's last frame. Not of a page that has not drawn,
     /// one whose renderer ended (its picture is empty), one frozen (its thaw is work for nobody), one out of a
     /// window, or one under the cover (but for a reload asked for while the old document still draws).
     /// `fresh`: a reload was asked for, so the throttle does not apply; `done` runs when the picture was kept.
@@ -191,7 +191,7 @@ extension AgentPaneView {
         Task { [weak self, weak cover] in
             guard let self, let cover else { return }
             let image: NSImage?
-            if let take = cover.takePicture { image = await take(self) } else { image = await pageImage() }
+            if let take = cover.takePicture { image = await take(self) } else { image = await pageImage(for: .cover) }
             if cover.captureEnded(image, size: size, appearance: appearance, serial: serial) { done?() }
         }
     }

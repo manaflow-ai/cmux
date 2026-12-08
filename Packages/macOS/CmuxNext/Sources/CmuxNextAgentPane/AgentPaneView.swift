@@ -171,6 +171,7 @@ public final class AgentPaneView: NSView {
         state["usesPageHost"] = pageEvents != nil
         if let pageEvents { state["provider"] = pageEvents.debugState }
         state["blank_recovery"] = documentCover.report // ``AgentPaneDocumentCover``'s detector
+        state["pictures"] = pictureCounts.report // who asked for this page's picture, and which thread drew it
         return state
     }
     struct QuestionKeyBinding: Equatable {
@@ -581,6 +582,8 @@ public final class AgentPaneView: NSView {
     lazy var snapshotPage: () async -> NSImage? = { [weak self] in
         await self?.pageSnapshot()
     }
+    /// How often this page was pictured, by who asked, and which thread drew each picture (`debug.agent_pane pacer`).
+    public internal(set) var pictureCounts = PagePictureCounts()
     /// Times the re-apply's steps (tests set it).
     var clock: any Clock<Duration> = ContinuousClock()
 

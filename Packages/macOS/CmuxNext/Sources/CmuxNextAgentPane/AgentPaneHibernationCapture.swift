@@ -26,7 +26,7 @@ public struct AgentPaneHibernationCapture {
     public func frame() async -> (image: CGImage, size: NSSize, appearance: NSAppearance.Name?)? {
         let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         let frame = try? await ControlDeadline.shared.run(method: "hibernation.agentSnapshot", deadline: .now + .seconds(2)) { @MainActor in
-            await self.view.pageImage().flatMap { image in image.cgImage(forProposedRect: nil, context: nil, hints: nil).map { ($0, image.size, appearance) } }
+            await self.view.pageImage(for: .released).flatMap { image in image.cgImage(forProposedRect: nil, context: nil, hints: nil).map { ($0, image.size, appearance) } }
         }
         return frame.flatMap { $0 }
     }
