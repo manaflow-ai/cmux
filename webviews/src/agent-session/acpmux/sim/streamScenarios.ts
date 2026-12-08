@@ -839,6 +839,16 @@ export const STREAM_SCENARIOS: StreamScenario[] = [
     harness: "elsewhere",
     heldBy: "status-label shimmer unit test + gallery (helper PR)",
   },
+  {
+    id: "ST-05",
+    axis: "status",
+    title: "Follow-up sent after a turn fails with a timed rate limit",
+    expected:
+      "The partial reply and failure stay visible while the follow-up queues. The queue shows the reset time and offers Send now after the hold clears. Thinking starts only when a turn runs.",
+    owner: own.sim,
+    harness: "elsewhere",
+    heldBy: "queuePausedState.test.ts and ComposerQueue.test.tsx",
+  },
   // Markdown across chunk boundaries
   ...(
     [
