@@ -47,7 +47,9 @@ test("shared web test runner isolates module mocks across files", async () => {
   expect(result.output).toContain("tests/feedback-route.test.ts:");
   expect(result.output).toContain("tests/founders-welcome-route.test.ts:");
   expect(result.output).toContain("0 fail");
-});
+  // The child runs two route suites (32 tests, about 5.5 s on a CI runner),
+  // past bun's 5 s default.
+}, 30_000);
 
 test("shared web test runner preserves recursive discovery", async () => {
   const fixtureRoot = createRunnerFixture();

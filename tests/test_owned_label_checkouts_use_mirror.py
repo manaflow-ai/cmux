@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Leo's checkout-429 order: a nightly makes 0 github.com git fetches.
+
+A job on an owned runner label (the cmux-gcp-nightly Linux runners and the glaeda Macs) has the host's cmux mirror.
+Each actions/checkout of this repo in such a job must come after a ./.github/actions/mirror-checkout step and be
+gated on that step's `served` output, so the checkout from github.com runs only as the fallback. The job must also
+bring the action from the mirror first and drop any borrowed .git at its end.
+
+Jobs not converted yet are listed in PENDING with the reason, so each one is a named, known github.com fetch.
+"""
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+LABEL = re.compile(r"cmux-gcp-nightly-(jit-)?x64|glaeda-")
+# Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
+PENDING = {
+    "cmux-next-ios-kit.yml": "iOS workflow, held by the iOS merge pause",
+    "first-user-journey-ios.yml": "iOS workflow, held by the iOS merge pause",
+    "ios-app-review-readiness.yml": "iOS workflow, held by the iOS merge pause",
+    "ios-asc-ops.yml": "iOS workflow, held by the iOS merge pause",
+    "ios-reliability-matrix.yml": "iOS workflow, held by the iOS merge pause",
+    "auto-resume-nightly-notarization.yml": "its own mirror pack and serve steps land in #67733",
+    "nightly-next-tick.yml": "its own mirror steps land in #68012; convert to the action after",
+    "nightly-sign.yml:admit": "a shadow job: its test allows only a pinned actions/checkout and main's admit tool",
+}
+ACTION = "./.github/actions/mirror-checkout"
+
+
+def main() -> int:
+    action = ROOT / ".github/actions/mirror-checkout/action.yml"
+    text = action.read_text(encoding="utf-8")
+    for needle in ("cmux-ready", "glaeda-verified", "glaeda-repair-pending", "objects/info/alternates", "served=true", "extraheader"):
+        assert needle in text, f"mirror-checkout action lost {needle!r}"
+    failures = []
+    for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        if wf.name in PENDING:
+            continue
+        doc = yaml.load(wf.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        for name, job in (doc.get("jobs") or {}).items():
+            if not isinstance(job, dict) or not LABEL.search(str(job.get("runs-on", ""))):
+                continue
+            steps = job.get("steps") or []
+            checkouts = [k for k, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout@")
+                         and not (s.get("with") or {}).get("repository")]
+            if not checkouts:
+                continue
+            where = f"{wf.name}:{name}"
+            if where in PENDING:
+                continue
+            inline = {s.get("id"): k for k, s in enumerate(steps) if s.get("id") and "cmux-git" in str(s.get("run", ""))}
+            if all(any(re.search(rf"steps\.{re.escape(i)}\.outputs\.", str(steps[k].get("if", ""))) and j < k
+                       for i, j in inline.items()) for k in checkouts):
+                continue  # served by the job's own inline mirror steps, as in nightly.yml
+            ids = {s.get("id"): k for k, s in enumerate(steps) if s.get("uses") == ACTION}
+            boot = next((k for k, s in enumerate(steps) if s.get("id") == "mirror-action"), None)
+            if boot is None:
+                failures.append(f"{where}: no 'mirror-action' step brings the mirror-checkout action"); continue
+            gated = set()
+            for k in checkouts:
+                gate = str(steps[k].get("if", ""))
+                # A retry of an earlier gated checkout runs only when that checkout ran and failed, so never after a serve.
+                if any(re.search(rf"steps\.{re.escape(str(steps[j].get('id')))}\.(outcome|conclusion) == 'failure'", gate)
+                       for j in gated if steps[j].get("id")):
+                    continue
+                m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outputs\.served != 'true'", gate)
+                if not m or m.group(1) not in ids or not (boot < ids[m.group(1)] < k):
+                    failures.append(f"{where}: step {k} ({steps[k].get('name', 'checkout')}) is not gated on an earlier mirror-checkout step")
+                    continue
+                # The mirror serves what the fallback would have checked out: same commit, path and sparse list.
+                got, want = steps[ids[m.group(1)]].get("with") or {}, steps[k].get("with") or {}
+                norm = lambda v: [x.strip().strip("/") for x in str(v or "").splitlines() if x.strip()]
+                if (str(got.get("ref", "")) != str(want.get("ref", "")) or norm(got.get("path") or ".") != norm(want.get("path") or ".")
+                        or norm(got.get("sparse")) != norm(want.get("sparse-checkout"))):
+                    failures.append(f"{where}: step {k}'s mirror step serves other ref, path or sparse paths than the checkout")
+                gated.add(k)
+            if not any(s.get("name") == "Drop the mirror-borrowing git store" and "always()" in str(s.get("if", ""))
+                       for s in steps) and any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts):
+                failures.append(f"{where}: no always() step drops the mirror-borrowing .git")
+    for f in failures:
+        print("FAIL:", f)
+    if failures:
+        return 1
+    print("PASS: every checkout on an owned runner label is served from the host's git mirror first")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

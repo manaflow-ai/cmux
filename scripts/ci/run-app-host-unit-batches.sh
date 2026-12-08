@@ -149,7 +149,7 @@ PY
         if sample "$hang_pid" 3 -mayDie -file "$hang_sample" >/dev/null 2>&1; then
           {
             echo "app-host hang sample: $hang_sample"
-            awk '/^Call graph:/{p=1} p' "$hang_sample" | head -900
+            awk '/^Call graph:/{p=1} p && n++ < 900' "$hang_sample"
           } >>"$batch_output" 2>&1
         fi
       done

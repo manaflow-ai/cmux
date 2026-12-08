@@ -170,6 +170,7 @@ select_packages() {
     CmuxAppKitSupportUI
     CmuxCanvas
     CmuxCloudBannerCore
+    CmuxCloudResizeCore
     CmuxCloudImagePaste
     CmuxCloudTunnelCore
     CMUXDebugLog
@@ -346,7 +347,8 @@ package_args() {
   # second package build or changing the existing startup retry.
   case "$pkg" in
     CMUXAgentLaunch|CmuxAgentJournal)
-      swift_test_args+=(-Xswiftc -warnings-as-errors)
+      # A pull request keeps warnings soft (CI_WARNINGS=soft, scripts/ci/warnings_policy.py; Leo, 2026-11-19).
+      [[ "${CI_WARNINGS:-deny}" == soft ]] || swift_test_args+=(-Xswiftc -warnings-as-errors)
       ;;
   esac
 }
@@ -440,6 +442,9 @@ run_package_tests() {
   has_other_error() {
     awk '
       /unexpected binary/ { next }
+      # macOS framework logging on privileged runners, not a build or test error: CoreData prints
+      # "CoreData: error: Failed to create NSXPCConnection" when a test touches it without an XPC session.
+      /CoreData: error: Failed to create NSXPCConnection/ { next }
       /^[[:space:]]*warning:/ { next }
       /:[0-9]+:[0-9]+:[[:space:]]+warning:/ { next }
       /(^|[^a-zA-Z])error:/ { found = 1 }

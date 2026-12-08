@@ -324,6 +324,9 @@ def pr_context(workflow: dict, event: str, number: int, run: int) -> dict[str, A
         "head": {"sha": sha, "ref": f"topic-{number}", "repo": {"full_name": "manaflow-ai/cmux", "fork": False}},
         "base": {"ref": base, "sha": "b" * 40},
         "draft": False,
+        "state": "open",
+        # An agent PR: a person's PR runs no agent-gate job (risk evidence, merge freeze) at all.
+        "user": {"login": "cmux-agents-lander[bot]", "type": "Bot"},
         "labels": [],
         "body": "",
         "title": f"PR {number}",

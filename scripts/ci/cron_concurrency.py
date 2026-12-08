@@ -76,6 +76,12 @@ EXCLUDED_SHARED: dict[tuple[str, str], str] = {
     ("nightly-next-tick.yml", "request"): "the tick dispatches no build itself; a sha request has its own group",
     ("nightly-next-tick.yml", "unstick"): "reads every run's state when it starts; builds nothing",
     ("nightly.yml", ""): "the scheduled cache seed builds the branch tip when it starts; pushes are per run",
+    ("nightly.yml", "decide"): (
+        "main's app ticks decide one at a time so the in-flight cap sees the previous tick's build; "
+        "each decides main HEAD when it starts and builds nothing in decide itself"),
+    ("nightly.yml", "decide-main"): (
+        "decide on main's first attempt, on the App's read budget: the same one-at-a-time tick slot as decide, "
+        "and it builds nothing itself"),
     ("nightly.yml", "promote-nightly-next"): "a promotion request builds nothing; decideNewest() covers an evicted one",
     ("nightly.yml", "await-release-surface-ack"): "retired (if: false); it never runs",
     ("nightly.yml", "publish-nightly"): (
@@ -101,19 +107,32 @@ PER_SOURCE_RUN: dict[str, str] = {
     "cmux-tui-artifacts-retry.yml": "each run retries the one failed artifacts run that fired it",
     "merge-group-fail-fast.yml": "each run watches the one merge-group run that fired it",
     "pr-media.yml": "each run renders media for the one pull request run that fired it; tours are per PR",
+    "red-autofix.yml": (
+        "each run fixes the one red run (and attempt) that fired it; a shared group would drop a pending red. "
+        "Same-incident runs meet in the per-key open and land groups"),
 }
 
 # workflow_run workflows whose shared group is keyed by the source run's workflow, repository or pull request:
 # runs on one branch are not all interchangeable, so the queue janitor never collapses their stuck runs.
 SOURCE_KEYED: dict[str, str] = {
     "ci-failure-attribution.yml": "one group per source head repository and branch",
-    "ci-guard-attribution.yml": "one group per pull request branch, or per source workflow on main",
+    "ci-guard-attribution.yml": (
+        "one group per pull request branch, per source workflow for main's push and dispatch runs, and per "
+        "event and branch for every other source run (merge_group, feat-cmux-next, schedule)"),
 }
 
 # cancel-in-progress expressions that are false on the schedule event, which the shared reader
 # (delivery_concurrency) cannot prove through a `!`.
 CANCEL_FALSE_ON_SCHEDULE: dict[str, str] = {
     "ci-owned-pool-rescue.yml": "!(schedule || dispatch without run_id): false for every schedule run",
+}
+
+# Scheduled sweeps that cancel a running sweep on purpose, each with why: a sweep that is cut short
+# loses nothing, because the next one reads the queue afresh and redoes it.
+CANCEL_ON_SCHEDULE_IDEMPOTENT: dict[str, str] = {
+    "ci-shed-superseded-runs.yml": (
+        "#48064: each sweep reads the queue afresh and a repeated cancel is a no-op, while a sweep held in its "
+        "group (44749834573, queued for its label from 2026-11-20 14:03Z) starved every later one"),
 }
 
 # Trivial pull request checks that keep superseded runs, and why.
@@ -268,7 +287,8 @@ def cron_findings(workflow: Workflow) -> list[str]:
                 problems.append(f"{where}: group {block['group']!r} is unique per run on {event}, so runs pile up. "
                                 "Key it so every scheduled run shares it (dispatches may keep their own key).")
             kinds = _cancel_kinds(block, workflow, event)
-            if event == "schedule" and kinds != {dc.FALSY} and workflow.name not in CANCEL_FALSE_ON_SCHEDULE:
+            if event == "schedule" and kinds != {dc.FALSY} and workflow.name not in CANCEL_FALSE_ON_SCHEDULE \
+                    and workflow.name not in CANCEL_ON_SCHEDULE_IDEMPOTENT:
                 problems.append(f"{where}: cancel-in-progress {block.get('cancel-in-progress')!r} can cut a running "
                                 "scheduled run short; use false (or true only for pull request events).")
             if event == "workflow_run" and kinds == {dc.CONST}:

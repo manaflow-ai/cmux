@@ -158,9 +158,10 @@ export function DownloadButton({
             onClick={captureMac}
             className={downloadZone}
             style={downloadStyle}
+            aria-label={t("downloadAccessibleName")}
           >
             {macIcon}
-            {t("downloadForMac")}
+            {t("download")}
           </a>
         ) : (
           <Link
@@ -168,9 +169,10 @@ export function DownloadButton({
             onClick={captureMac}
             className={downloadZone}
             style={downloadStyle}
+            aria-label={t("downloadAccessibleName")}
           >
             {macIcon}
-            {t("downloadForMac")}
+            {t("download")}
           </Link>
         )}
 

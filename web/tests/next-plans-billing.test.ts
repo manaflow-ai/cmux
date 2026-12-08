@@ -10,7 +10,7 @@ import {
   nextPlanPriceId,
 } from "../services/billing/nextPlans";
 import { nextPlanCards } from "../dashboard-app/screens/billing/next-plan-model";
-import { nextPlanMirrorMetadata } from "../services/billing/nextPlanBilling";
+import { nextPlanMirrorMetadata, syncNextPlanMetadata } from "../services/billing/nextPlanBilling";
 import { NextPlanUnavailableError, resolveNextPlanPrice } from "../services/billing/stripe";
 
 function subscription(price: { id: string; lookup_key?: string | null }, plan?: string) {
@@ -45,21 +45,21 @@ describe("cmux NEXT subscription plans", () => {
     expect(nextPlanIdForSubscription(subscription({ id: "price_nm" }, "next_plus"), null, env)).toBe("next_max");
   });
 
-  test("NEXT Plus is the lowest plan: $20 with 30,000 machine minutes, 1,500 per dollar like the others", () => {
+  test("NEXT Plus is the lowest plan: $20 with 90,000 machine minutes, 4,500 per dollar like the others", () => {
     expect(NEXT_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
     expect(NEXT_PLAN_OFFERS.map((offer) => offer.id)).toEqual([...NEXT_PLAN_IDS]);
     expect(NEXT_PLAN_OFFERS[0]).toEqual({
       id: "next_plus",
       priceUsdPerMonth: 20,
-      includedMachineMinutes: 30_000,
-      includedUsageUsd: 37,
+      includedMachineMinutes: 90_000,
+      includedUsageUsd: 154.5,
       maxRunningMachines: 8,
-      maxKeptMachines: 20,
-      maxSnapshots: 20,
+      maxKeptMachines: 32,
+      maxSnapshots: 32,
       largestMachine: { vcpus: 4, memoryGib: 16 },
       maxDiskGib: 64,
     });
-    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(1_500);
+    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(4_500);
     expect(higherNextPlanId("next_plus", null)).toBe("next_plus");
     expect(higherNextPlanId("next_plus", "next_pro")).toBe("next_pro");
     expect(higherNextPlanId("next_max", "next_plus")).toBe("next_max");
@@ -149,5 +149,28 @@ describe("cmux NEXT metadata mirror", () => {
     expect(nextPlanIdFromMetadata({ cmuxNextVmPlan: "next_pro", cmuxNextPlan: "next_plus" })).toBe("next_pro");
     expect(nextPlanIdFromMetadata({ cmuxNextPlan: "next_plus", cmuxPlan: "pro" })).toBe("next_plus");
     expect(nextPlanIdFromMetadata(null)).toBeNull();
+  });
+
+  test("an App Store NEXT plan and a Stripe NEXT subscription mirror the higher one, and a Stripe lapse keeps the App Store plan", async () => {
+    const lease = { refresh: async () => undefined } as unknown as Parameters<typeof syncNextPlanMetadata>[2];
+    const userWith = (metadata: Record<string, unknown>) => {
+      const user = {
+        id: "user-a",
+        clientReadOnlyMetadata: metadata as unknown,
+        update: async ({ clientReadOnlyMetadata }: { clientReadOnlyMetadata: unknown }) => {
+          user.clientReadOnlyMetadata = clientReadOnlyMetadata;
+        },
+      };
+      return user;
+    };
+    const both = userWith({});
+    await syncNextPlanMetadata(both, "next_plus", lease, "next_max");
+    expect(both.clientReadOnlyMetadata).toEqual({ cmuxNextPlan: "next_max", cmuxPlan: "next_max" });
+    const stripeLapsed = userWith({ cmuxNextPlan: "next_pro", cmuxPlan: "next_pro" });
+    expect(await syncNextPlanMetadata(stripeLapsed, null, lease, "next_pro")).toBeNull();
+    expect(stripeLapsed.clientReadOnlyMetadata).toEqual({ cmuxNextPlan: "next_pro", cmuxPlan: "next_pro" });
+    const appleLapsed = userWith({ cmuxNextPlan: "next_pro", cmuxPlan: "next_pro" });
+    await syncNextPlanMetadata(appleLapsed, null, lease, null);
+    expect(appleLapsed.clientReadOnlyMetadata).toEqual({});
   });
 });

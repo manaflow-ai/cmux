@@ -1,6 +1,11 @@
+import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
+import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
+import { nextEditionHref, nextEditionLaunched } from "@/app/lib/next-edition";
+import { Link } from "@/i18n/navigation";
+import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { AppleMark } from "@/app/[locale]/components/apple-mark";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
@@ -9,7 +14,6 @@ import {
   ctaButtonDefaultSize,
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
-import { nightlyDownloadMetadata } from "../nightly-download-page";
 import { NextShot } from "./next-shot";
 
 export async function generateMetadata({
@@ -18,49 +22,172 @@ export async function generateMetadata({
   params: Promise<{ locale: string }>;
 }) {
   const { locale } = await params;
-  const meta = await nightlyDownloadMetadata(locale, "next", "/next");
   const t = await getTranslations({ locale, namespace: "next" });
-  const images = [
-    { url: "/next/hero-dark.webp", width: 1100, height: 720, alt: t("landing.heroAlt") },
-  ];
-  return { ...meta, openGraph: { ...meta.openGraph, images } };
+  const alternates = buildAlternates(locale, nextEditionHref("/"));
+  const title = t("metaTitle");
+  const description = t("metaDescription");
+  return {
+    title,
+    description,
+    alternates,
+    openGraph: {
+      ...openGraphDefaults(locale, "website"),
+      title,
+      description,
+      url: alternates.canonical,
+      images: [
+        { url: "/next/hero-dark.webp", width: 1100, height: 720, alt: t("landing.heroAlt") },
+      ],
+    },
+    twitter: twitterSummary(locale, title, description),
+    // The cmux NEXT copy of the site stays out of search until it ships
+    // (app/lib/next-edition.ts).
+    ...(nextEditionLaunched ? {} : { robots: { index: false, follow: true } }),
+  };
 }
 
-// Same order as the bullets read best: what it is, where you talk to it,
-// what it runs, then the tools around the agents.
-const FEATURES = [
+// The order Lawrence set: the engines first, then layout, then notification
+// rings, then programmability; everything else is one line near the bottom.
+const ENGINES = ["ghostty", "chromium", "webkit"] as const;
+const LAYOUT = [
+  "workspaces",
+  "tabs",
+  "scroll",
+  "splits",
+  "screens",
+  "spaces",
+  "groups",
+  "docks",
+  "templates",
+] as const;
+const RINGS = ["jump", "any", "clear"] as const;
+const PROGRAMMABLE = ["cli", "socket", "mcp", "scripts", "config"] as const;
+const MORE = [
   "chief",
   "home",
   "agents",
   "floating",
   "search",
-  "spaces",
-  "browser",
   "machines",
   "history",
-  "terminal",
   "sidebar",
   "phone",
 ] as const;
 
-// Each demo is a real capture of cmux NEXT (light and dark) from the fleet
-// capture rig; `shot` is the file stem under /public/next.
+// Each demo is a real capture of cmux NEXT NIGHTLY (light and dark) from the
+// fleet capture rig; `shot` is the file stem under /public/next.
 const DEMOS = [
+  { key: "screens", shot: "screens" },
+  { key: "groups", shot: "groups" },
+  { key: "spaces", shot: "spaces" },
+  { key: "rings", shot: "rings" },
   { key: "docked", shot: "docked" },
-  { key: "floating", shot: "floating" },
-  { key: "agents", shot: "agents" },
   { key: "palette", shot: "palette" },
-  { key: "history", shot: "history" },
-  { key: "machines", shot: "hosts" },
+] as const;
+
+const FAQ = [
+  "whatIs",
+  "ghostty",
+  "browser",
+  "layout",
+  "platform",
+  "agents",
+  "orchestration",
+  "notifications",
+  "scriptable",
+  "remote",
+  "sessions",
+  "shortcuts",
+  "customize",
+  "tmux",
+  "skills",
+  "classic",
+  "free",
+  "ios",
+  "support",
+  "feature",
 ] as const;
 
 const linkClass =
   "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
 
+function external(href: string) {
+  return function ExternalLink(chunks: ReactNode) {
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer" className={linkClass}>
+        {chunks}
+      </a>
+    );
+  };
+}
+
+function internal(href: string) {
+  return function InternalLink(chunks: ReactNode) {
+    return (
+      <Link href={href} className={linkClass}>
+        {chunks}
+      </Link>
+    );
+  };
+}
+
+/** Every tag a FAQ answer may use. */
+const faqTags = {
+  code: (chunks: ReactNode) => (
+    <code className="text-xs bg-code-bg px-1.5 py-0.5 rounded">{chunks}</code>
+  ),
+  ghosttyLink: external("https://github.com/ghostty-org/ghostty"),
+  layoutLink: internal(nextEditionHref("/docs/layout")),
+  notificationsLink: internal(nextEditionHref("/docs/notifications")),
+  cliLink: internal(nextEditionHref("/docs/cli")),
+  shortcutsLink: internal(nextEditionHref("/docs/keyboard-shortcuts")),
+  skillsLink: external("https://github.com/manaflow-ai/cmux-skills"),
+  githubLink: external("https://github.com/manaflow-ai/cmux"),
+  proLink: (chunks: ReactNode) => (
+    <a href={PRO_CHECKOUT_URL} className={linkClass}>
+      {chunks}
+    </a>
+  ),
+  issuesLink: external("https://github.com/manaflow-ai/cmux/issues"),
+  prLink: external("https://github.com/manaflow-ai/cmux/pulls"),
+  discordLink: external("https://discord.gg/xsgFEVrWCZ"),
+  mailLink: (chunks: ReactNode) => (
+    <a
+      href="mailto:founders@cmux.com?subject=%5Bcmux%20NEXT%20feedback%5D"
+      className={linkClass}
+    >
+      {chunks}
+    </a>
+  ),
+};
+
+function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <h2 className="text-xs font-medium text-muted tracking-tight mb-3">{children}</h2>
+  );
+}
+
+function Bullets({ items }: { items: { key: string; title: string; body: string }[] }) {
+  return (
+    <ul className="space-y-3 text-[15px]" style={{ lineHeight: 1.275 }}>
+      {items.map(({ key, title, body }) => (
+        <li key={key} className="flex gap-3">
+          <span className="text-muted shrink-0">-</span>
+          <span>
+            <strong className="font-medium">{title}</strong>{" "}
+            <span className="text-muted">{body}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
- * cmux NEXT landing page. It follows the cmux.com home page layout (one text
- * column, bullet one-liners, a wide product shot) so it can replace the home
- * page when cmux NEXT ships.
+ * cmux NEXT landing page, the home page of the cmux NEXT copy of the site
+ * (app/lib/next-edition.ts). It keeps the cmux.com home page layout (one text
+ * column, bullet one-liners, wide product shots) and leads with the engines,
+ * then layout, notification rings and programmability.
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
@@ -76,9 +203,29 @@ export default function NextLandingPage() {
     </a>
   );
 
+  const stripTags = (s: string) => s.replace(/<\/?[a-zA-Z]+>/g, "");
+  const faqJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: FAQ.map((key) => ({
+      "@type": "Question",
+      name: t(`landing.faq.${key}.q`),
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: stripTags(t.raw(`landing.faq.${key}.a`) as string),
+      },
+    })),
+  };
+
   return (
     <div className="min-h-screen">
-      <SiteHeader section="NEXT" />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
+      <SiteHeader section="NEXT" edition="next" />
 
       <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
         <div className="flex items-center gap-4 mb-10">
@@ -110,39 +257,43 @@ export default function NextLandingPage() {
           {download}
           <GitHubButton location="next" />
         </div>
-        <p className="text-[13px] text-muted mb-4">{t("landing.requirements")}</p>
-
-        <section style={{ paddingTop: 12, paddingBottom: 15 }}>
-          <h2 className="text-xs font-medium text-muted tracking-tight mb-3">
-            {t("landing.featuresTitle")}
-          </h2>
-          <ul className="space-y-3 text-[15px]" style={{ lineHeight: 1.275 }}>
-            {FEATURES.map((key) => (
-              <li key={key} className="flex gap-3">
-                <span className="text-muted shrink-0">-</span>
-                <span>
-                  <strong className="font-medium">
-                    {t(`landing.features.${key}.title`)}
-                  </strong>{" "}
-                  <span className="text-muted">
-                    {t(`landing.features.${key}.body`)}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <p className="text-[13px] text-muted mb-4">
+          {t("landing.requirements")} ·{" "}
+          <Link href={nextEditionHref("/docs")} className={linkClass}>
+            {t("landing.docsLink")}
+          </Link>
+        </p>
 
         {/* Wide product shot: bleeds past the text column like the home page
             screenshot, capped at the capture's native 1100px width. */}
-        <div className="mt-12 mb-16 relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)]">
+        <div className="mt-10 mb-12 relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)]">
           <NextShot name="hero" alt={t("landing.heroAlt")} eager />
         </div>
 
+        <section className="mb-10">
+          <SectionTitle>{t("landing.engines.title")}</SectionTitle>
+          <Bullets
+            items={ENGINES.map((key) => ({
+              key,
+              title: t(`landing.engines.items.${key}.title`),
+              body: t(`landing.engines.items.${key}.body`),
+            }))}
+          />
+        </section>
+
+        <section className="mb-12">
+          <SectionTitle>{t("landing.layout.title")}</SectionTitle>
+          <Bullets
+            items={LAYOUT.map((key) => ({
+              key,
+              title: t(`landing.layout.items.${key}.title`),
+              body: t(`landing.layout.items.${key}.body`),
+            }))}
+          />
+        </section>
+
         <section className="mb-16">
-          <h2 className="text-xs font-medium text-muted tracking-tight mb-6">
-            {t("landing.demosTitle")}
-          </h2>
+          <SectionTitle>{t("landing.demosTitle")}</SectionTitle>
           <div className="relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)] grid gap-x-8 gap-y-10 md:grid-cols-2">
             {DEMOS.map(({ key, shot }) => (
               <figure key={key}>
@@ -155,35 +306,65 @@ export default function NextLandingPage() {
           </div>
         </section>
 
+        <section className="mb-10">
+          <SectionTitle>{t("landing.rings.title")}</SectionTitle>
+          <p className="text-[15px] mb-3" style={{ lineHeight: 1.5 }}>
+            {t("landing.rings.body")}
+          </p>
+          <ul className="space-y-2 text-[15px] text-muted" style={{ lineHeight: 1.4 }}>
+            {RINGS.map((key) => (
+              <li key={key} className="flex gap-3">
+                <span className="shrink-0">-</span>
+                <span>{t(`landing.rings.items.${key}`)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="mb-10">
+          <SectionTitle>{t("landing.programmable.title")}</SectionTitle>
+          <Bullets
+            items={PROGRAMMABLE.map((key) => ({
+              key,
+              title: t(`landing.programmable.items.${key}.title`),
+              body: t(`landing.programmable.items.${key}.body`),
+            }))}
+          />
+        </section>
+
+        <section className="mb-12">
+          <SectionTitle>{t("landing.featuresTitle")}</SectionTitle>
+          <ul className="grid gap-x-8 gap-y-3 text-[14px] sm:grid-cols-2" style={{ lineHeight: 1.35 }}>
+            {MORE.map((key) => (
+              <li key={key}>
+                <strong className="font-medium">{t(`landing.features.${key}.title`)}</strong>{" "}
+                <span className="text-muted">{t(`landing.features.${key}.body`)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section id="faq" className="mb-12">
+          <SectionTitle>{t("landing.faqTitle")}</SectionTitle>
+          <div className="space-y-5 text-[15px]" style={{ lineHeight: 1.5 }}>
+            {FAQ.map((key) => (
+              <div key={key}>
+                <p className="font-medium mb-1">{t(`landing.faq.${key}.q`)}</p>
+                <p className="text-muted">{t.rich(`landing.faq.${key}.a`, faqTags)}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
         <section id="download" className="mb-10">
-          <h2 className="text-xs font-medium text-muted tracking-tight mb-3">
-            {t("landing.nightlyTitle")}
-          </h2>
+          <SectionTitle>{t("landing.nightlyTitle")}</SectionTitle>
           <div className="space-y-3 text-[15px] text-muted" style={{ lineHeight: 1.5 }}>
             <p>{t("landing.nightlyBody")}</p>
             <p>{t("description")}</p>
             <p>
               {t.rich("warning", {
-                githubLink: (chunks) => (
-                  <a
-                    href="https://github.com/manaflow-ai/cmux/issues"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={linkClass}
-                  >
-                    {chunks}
-                  </a>
-                ),
-                discordLink: (chunks) => (
-                  <a
-                    href="https://discord.gg/xsgFEVrWCZ"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={linkClass}
-                  >
-                    {chunks}
-                  </a>
-                ),
+                githubLink: faqTags.issuesLink,
+                discordLink: faqTags.discordLink,
               })}
             </p>
           </div>

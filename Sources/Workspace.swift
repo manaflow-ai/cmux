@@ -6719,10 +6719,19 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     }
 
     func panelNeedsConfirmClose(panelId: UUID, fallbackNeedsConfirmClose: Bool) -> Bool {
-        Self.resolveCloseConfirmation(
+        guard Self.resolveCloseConfirmation(
             shellActivityState: panelShellActivityStates[panelId],
             fallbackNeedsConfirmClose: fallbackNeedsConfirmClose
-        )
+        ) else { return false }
+        // A coding agent stays the shell's foreground command between turns.
+        // One that finished its turn or is waiting on the user has no work to
+        // lose, so only a working (or unreported) agent keeps the prompt.
+        switch agentHibernationLifecycleState(panelId: panelId, fallback: nil) {
+        case .idle, .needsInput:
+            return false
+        case .running, .backgroundWorkPending, .unknown:
+            return true
+        }
     }
 
     func panelNeedsConfirmClose(panelId: UUID) -> Bool {
@@ -8138,12 +8147,6 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             "cmux_freestyle_cli=\"${CMUX_BUNDLED_CLI_PATH:-}\"",
             "if [ -z \"$cmux_freestyle_cli\" ] || [ ! -x \"$cmux_freestyle_cli\" ]; then cmux_freestyle_cli=\"$(command -v cmux 2>/dev/null || true)\"; fi",
             "if [ -z \"$cmux_freestyle_cli\" ]; then printf '%s\\n' '[cmux] bundled CLI not found for Cloud VM SSH attach.' >&2; exit 127; fi",
-            "CMUX_SSH_RECONNECT_LIMIT=\"${CMUX_SSH_RECONNECT_LIMIT:-\(SSHReconnectBudget().maximumLimit)}\"",
-            "CMUX_SSH_RECONNECT_DELAY_SECONDS=\"${CMUX_SSH_RECONNECT_DELAY_SECONDS:-2}\"",
-            "CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT=\"${CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT:-$CMUX_SSH_RECONNECT_LIMIT}\"",
-            "CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS=\"${CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS:-$CMUX_SSH_RECONNECT_DELAY_SECONDS}\"",
-            "export CMUX_SSH_RECONNECT_LIMIT CMUX_SSH_RECONNECT_DELAY_SECONDS",
-            "export CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS",
             "cmux_freestyle_attach() {",
             "  if [ -n \"${CMUX_SOCKET_PATH:-}\" ]; then",
             "    if [ -n \"${CMUX_REMOTE_PTY_SESSION_ID:-}\" ]; then",
@@ -8159,21 +8162,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             "    fi",
             "  fi",
             "}",
-            "cmux_freestyle_retry=0",
-            "while :; do",
-            "  if [ \"$cmux_freestyle_retry\" -gt 0 ]; then",
-            "    export CMUX_CLOUD_RECONNECT_ATTEMPT=\"$cmux_freestyle_retry\"",
-            "  else",
-            "    unset CMUX_CLOUD_RECONNECT_ATTEMPT",
-            "  fi",
-            "  cmux_freestyle_attach",
-            "  cmux_freestyle_status=$?",
-            "  case \"$cmux_freestyle_status\" in 254|255) ;; *) exit \"$cmux_freestyle_status\" ;; esac",
-            "  if [ \"$cmux_freestyle_retry\" -ge \"$CMUX_SSH_RECONNECT_LIMIT\" ]; then exit \"$cmux_freestyle_status\"; fi",
-            "  cmux_freestyle_retry=$((cmux_freestyle_retry + 1))",
-            "  sleep \"$CMUX_SSH_RECONNECT_DELAY_SECONDS\"",
-            "done",
-        ]
+        ] + SSHReconnectBudget().attachRetryLoopShellLines(attachCommand: "cmux_freestyle_attach")
         return "/bin/sh -c \(Self.shellQuote(lines.joined(separator: "\n")))"
     }
 
@@ -12437,6 +12426,19 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
             for terminal in terminalPanels(projectedFromPanelID: panelID) {
                 terminal.hostedView.setVisibleInUI(false)
                 TerminalWindowPortalRegistry.hideHostedView(terminal.hostedView)
+            }
+        }
+    }
+
+    /// Forces terminal representables to reconcile their portal host after this
+    /// workspace is attached to a different window. SwiftUI can reuse the
+    /// representable identity across a cross-window move, so the destination
+    /// window may otherwise keep the old host's detached geometry and show a
+    /// blank surface until another update arrives.
+    func requestTerminalViewReattachAfterWindowMove() {
+        for panelID in panels.keys {
+            for terminal in terminalPanels(projectedFromPanelID: panelID) {
+                terminal.requestViewReattach()
             }
         }
     }

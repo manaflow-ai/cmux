@@ -375,7 +375,8 @@ beforeEach(async () => {
   events.length = 0;
   billingErrors.length = 0;
   await sql`truncate apple_account_tokens, apple_subscriptions, apple_transactions, apple_notifications,
-    apple_notification_history_cursors, account_mutation_leases, stripe_subscriptions, stripe_customers`;
+    apple_notification_history_cursors, account_mutation_leases, stripe_subscriptions, stripe_customers,
+    billing_double_subscription_incidents`;
   // Steady state: the history backfill caught up an hour ago on every history it reads.
   for (const bundleId of ["com.cmux.app", "dev.cmux.app.beta"]) {
     for (const environment of ["Production", "Sandbox"]) {
@@ -1011,5 +1012,19 @@ describe("Apple in-app purchase scenarios, end to end", () => {
     expect(await deliver(apple.refund(purchase.originalTransactionId))).toBe("processed");
     await expectPlan("user-a", "pro", "stripe");
     expect(accounts.get("user-a")!.writes).toEqual([{ cmuxPlan: "max" }, { cmuxPlan: "pro" }]);
+
+    // Paying Stripe Pro and Apple Max at once is double billing: the purchase
+    // records one incident for the pair and alerts once (doubleBilling.ts).
+    const incidents = await sql!`select user_id, stripe_subscription_id, apple_original_transaction_id,
+      stripe_plan_id, apple_plan_id from billing_double_subscription_incidents`;
+    expect(incidents.map((row) => ({ ...row }))).toEqual([{
+      user_id: "user-a",
+      stripe_subscription_id: "sub_e2e",
+      apple_original_transaction_id: purchase.originalTransactionId,
+      stripe_plan_id: "pro",
+      apple_plan_id: "max",
+    }]);
+    expect(billingErrors.map((error) => (error as Error).name)).toEqual(["DoubleBillingDetectedError"]);
+    billingErrors.length = 0;
   });
 });

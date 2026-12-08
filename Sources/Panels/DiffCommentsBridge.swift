@@ -1,6 +1,7 @@
 import AppKit
 import CmuxBrowser
 import CmuxDiffComments
+import CmuxWorkspaces
 import Foundation
 import WebKit
 
@@ -210,9 +211,36 @@ final class DiffCommentsBridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             DiffCommentSubmissionPool.shared.removePending(commentId: id)
             return ["deleted": store.delete(id: id, repoRoot: repoRoot)]
+        case "files.openInEditor":
+            guard let path = params["path"] as? String,
+                  let fileURL = Self.fileURL(repoRoot: repoRoot, relativePath: path) else {
+                throw BridgeError.invalidRequest("Missing or invalid file path")
+            }
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                throw BridgeError.invalidRequest("File no longer exists")
+            }
+            // Same opener as terminal Cmd-click and the file explorer, so the
+            // diff viewer honors the user's preferred editor setting.
+            PreferredEditorService(defaults: .standard).open(fileURL)
+            return ["opened": fileURL.path]
         default:
             throw BridgeError.invalidRequest("Unsupported method '\(method)'")
         }
+    }
+
+    /// Resolves a diff path (repository-relative) to a file URL inside
+    /// `repoRoot`. Returns nil for empty paths and for paths that escape the
+    /// repository root (`..`, absolute paths elsewhere).
+    nonisolated static func fileURL(repoRoot: String, relativePath: String) -> URL? {
+        let trimmed = relativePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
+        let root = URL(fileURLWithPath: repoRoot, isDirectory: true).standardizedFileURL
+        let candidate = trimmed.hasPrefix("/")
+            ? URL(fileURLWithPath: trimmed).standardizedFileURL
+            : root.appendingPathComponent(trimmed).standardizedFileURL
+        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard candidate.path.hasPrefix(rootPath) else { return nil }
+        return candidate
     }
 
     // MARK: - Viewed files

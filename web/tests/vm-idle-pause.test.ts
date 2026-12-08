@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -45,6 +45,12 @@ import { runChild } from "./helpers/run-child";
 // against fake repository and provider layers, the guest probe script runs for
 // real against a fake /proc, and the SQL runs against Postgres when
 // CMUX_DB_TEST=1.
+
+// Most tests here spawn the guest probe (runProbeScript: a python3 child bounded at 30 s), often several in a row,
+// at about 0.4 s each on a CI runner. Bun's 5 s default fails a 12-probe test on a slightly busy runner: main's
+// web-tests went red that way at 470a4210b (run 46228844508, "only the exact a9b104f3 daemon refusal", 5023 ms).
+// The test bound matches the child's.
+setDefaultTimeout(30_000);
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-10-21T12:00:00Z");
@@ -2291,7 +2297,7 @@ describe("legacy daemon fallback", () => {
   });
 
   test("only the exact a9b104f3 daemon refusal is legacy: lookalike commands and embedded copies stay unknown", async () => {
-    for (const error of [
+    const lookalikes = [
       // A later command whose name starts the same way.
       "bad request: unknown variant `subscribe-activity-v2`, expected one of `hello`, `subscribe-activity`",
       // The refusal quoted inside another error.
@@ -2304,23 +2310,26 @@ describe("legacy daemon fallback", () => {
       `${LEGACY_DAEMON_ERROR}\npanicked at server.rs:6316`,
       // Not a whole serde variant list.
       "bad request: unknown variant `subscribe-activity`, expected one of `hello`, ",
-    ]) {
-      await withDaemonSocket(JSON.stringify({ id: null, ok: false, error }) + "\n", async (socketPath) => {
-        expect((await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon).toBeNull();
-      });
-    }
+    ];
+    // Independent cases (each its own socket and fake /proc): run them at once, not 12 probes back to back.
+    await Promise.all(lookalikes.map((error) =>
+      withDaemonSocket(JSON.stringify({ id: null, ok: false, error }) + "\n", async (socketPath) => {
+        expect({ error, daemon: (await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon })
+          .toEqual({ error, daemon: null });
+      })));
     // The exact refusal is legacy: serde's one, two or many expected variants, with or without its position.
-    for (const error of [
+    const exact = [
       LEGACY_DAEMON_ERROR,
       "bad request: unknown variant `subscribe-activity`, expected one of `hello`, `list-workspaces`, `attach`",
       "bad request: unknown variant `subscribe-activity`, expected `hello`",
       "bad request: unknown variant `subscribe-activity`, expected `hello` or `attach` at line 1 column 31",
       `${LEGACY_DAEMON_ERROR}\n`,
-    ]) {
-      await withDaemonSocket(JSON.stringify({ id: null, ok: false, error }) + "\n", async (socketPath) => {
-        expect((await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon).toEqual({ legacy: true });
-      });
-    }
+    ];
+    await Promise.all(exact.map((error) =>
+      withDaemonSocket(JSON.stringify({ id: null, ok: false, error }) + "\n", async (socketPath) => {
+        expect({ error, daemon: (await runProbeScript(idleFiles, "NONE", { daemonSocket: socketPath })).daemon })
+          .toEqual({ error, daemon: { legacy: true } });
+      })));
   });
 
   test("only the exact a9b104f3 acp refusal means no acpmux: other codes and embedded copies stay unknown", async () => {
