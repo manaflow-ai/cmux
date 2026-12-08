@@ -23,6 +23,8 @@ fn harness_ids_read_as_their_engine_and_route() {
         ("pi", "Pi".into()),
         ("opencode", "OpenCode".into()),
         ("muse", "Muse Code".into()),
+        ("muse-code", "Muse Code".into()),
+        ("github-copilot", "GitHub (Copilot)".into()),
         ("", String::new()),
     ] {
         assert_eq!(op("harnessName", json!({ "id": id })), json!(name), "{id}");
@@ -82,6 +84,26 @@ fn two_harnesses_of_one_name_read_apart_in_the_picker() {
     titles.sort_unstable();
     titles.dedup();
     assert_eq!(titles.len(), count, "no two items share a title");
+}
+
+#[test]
+fn an_official_engine_this_mac_lacks_is_not_offered() {
+    // This Mac's acpmux has Muse Code only as a terminal harness (not listed) and no UniiChat: the
+    // picker offers Claude, Codex and the listed harnesses. A paired server's brain (no list)
+    // offers every official engine.
+    let values = |request: Value| -> Vec<String> {
+        op("harnessItems", request)
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["value"].as_str().expect("a value").to_owned())
+            .collect()
+    };
+    assert_eq!(
+        values(json!({ "listed": ["codex", "muse-code", "opencode"] })),
+        ["claude", "codex", "muse-code", "opencode"]
+    );
+    assert_eq!(values(json!({})), ["claude", "codex", "muse", "unii"]);
 }
 
 #[test]
