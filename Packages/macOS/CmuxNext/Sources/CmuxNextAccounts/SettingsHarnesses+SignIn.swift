@@ -19,11 +19,11 @@ extension SettingsHarnesses: AgentSignInSource {
     /// install (Claude Code, Codex) is listed as not installed, for the step's Install; one with no
     /// row only when the daemon answered the list.
     var signInRows: [OnboardingAgent] {
-        let ids = Set(rows.filter { $0.kind != "terminal" }.map { $0.id.lowercased() })
+        let ids = Set(rows.filter { $0.kind != "terminal" && !$0.isCloudBridge }.map { $0.id.lowercased() })
         let listed: [OnboardingAgent] = rows.compactMap { row in
             // A row with a problem (a failed `--version` probe, a launcher error) stays: it is installed, its
             // status is the problem, and its Sign In stays (it never vanishes from onboarding).
-            guard row.kind != "terminal", OnboardingAgent.listsAsAgent(row.id, among: ids) else { return nil }
+            guard row.kind != "terminal", !row.isCloudBridge, OnboardingAgent.listsAsAgent(row.id, among: ids) else { return nil }
             let health = health[row.id]
             // Missing only by a current answer: rows and health kept from before a failed read prove nothing now.
             let missing = listAnswered && healthAnswered && health?["path"]?.stringValue == nil && health?["version"]?.stringValue == nil

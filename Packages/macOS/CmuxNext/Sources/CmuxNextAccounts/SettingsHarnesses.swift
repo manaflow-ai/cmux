@@ -112,7 +112,8 @@ public final class SettingsHarnesses {
             "problem": problem.map(JSONValue.string) ?? .null,
             "jobs": updateState(),
             "accounts": accountsState,
-            "harnesses": .array(rows.map { row -> JSONValue in
+            // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
+            "harnesses": .array(rows.filter { !$0.isCloudBridge }.map { row -> JSONValue in
                 let health = health[row.id]
                 let update = health?["update"].flatMap { plan -> JSONValue? in
                     guard let command = plan["command"]?.stringValue else { return nil }

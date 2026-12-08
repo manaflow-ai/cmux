@@ -37,11 +37,11 @@ import Testing
 
     /// `_acpmux/harnesses` rows joined with `_acpmux/harness/health`: a terminal profile, a
     /// harness that cannot start and one the check did not find on this Mac stay out.
-    private func make(health: String?) async -> (SettingsHarnesses, Terminal) {
-        await make(health: Health(health))
+    private func make(health: String?, extra: [AcpmuxHarnessRow] = []) async -> (SettingsHarnesses, Terminal) {
+        await make(health: Health(health), extra: extra)
     }
 
-    private func make(health: Health) async -> (SettingsHarnesses, Terminal) {
+    private func make(health: Health, extra: [AcpmuxHarnessRow] = []) async -> (SettingsHarnesses, Terminal) {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-agents-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
                                             socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
@@ -53,7 +53,7 @@ import Testing
             .init(id: "broken", kind: "acp", source: "config", problem: "launcher failed"),
             .init(id: "shell", kind: "terminal", source: "user-file"),
             .init(id: "mine", name: "My Agent", kind: "acp", source: "user-file"),
-        ]
+        ] + extra
         let harnesses = SettingsHarnesses(environment: { environment },
             fetch: { _ in
                 guard await health.listed else { throw AcpmuxRPCError(code: -32000, message: "daemon gone") }
@@ -106,6 +106,27 @@ import Testing
         #expect(rows.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
         #expect(rows.allSatisfy { $0.auth == .unknown })
         #expect(rows.first { $0.id == "broken" }?.problem == "launcher failed", "a harness that cannot start is listed with why")
+    }
+
+    /// cmux's Cloud bridge (`cloud-v2`) is no agent: neither onboarding's Agents list nor Settings > Harnesses shows
+    /// a row for it, found and signed in or not (a from-zero Mac listed "Cloud v2" as an agent).
+    @Test func theCloudBridgeIsNeverListedAsAnAgent() async {
+        let bridge = AcpmuxHarnessRow(id: "cloud-v2", name: "Cloud v2", kind: "acp", source: "config")
+        let (harnesses, _) = await make(health: """
+        {"harnesses":[
+          {"id":"claude","path":"/opt/homebrew/bin/claude","version":"2.1.0","auth":"signedIn"},
+          {"id":"cloud-v2","path":"/usr/local/bin/cmux-bridge","version":"1.0.0","auth":"signedIn"}
+        ]}
+        """, extra: [bridge])
+        #expect(bridge.isCloudBridge)
+        let rows = await harnesses.agentSignIns(recheck: false)
+        #expect(!rows.contains { $0.id == "cloud-v2" || $0.name == "Cloud v2" })
+        let settings = harnesses.state["harnesses"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? []
+        #expect(settings.contains("claude"))
+        #expect(!settings.contains("cloud-v2"))
+
+        let (none, _) = await make(health: nil, extra: [bridge])
+        #expect(!(await none.agentSignIns(recheck: false)).contains { $0.id == "cloud-v2" }, "nor with no health answer")
     }
 
     /// An installed agent whose `--version` probe fails (a wrapper script that does not take the flag) is not
