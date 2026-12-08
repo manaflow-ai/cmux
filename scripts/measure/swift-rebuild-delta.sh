@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# One-file Swift edit, three ways, on one fleet Mac (docs/cmux-next/live-code.md). Every build is the
-# live-code build (scripts/live-code/build.sh), so patch.py has the compile commands to reuse:
-#   cold    : build.sh of the checkout
-#   warm    : build.sh again after a comment is added to CmuxNextDesign/Text/TitleRoll.swift
-#   patch   : the same kind of edit compiled by scripts/live-code/patch.py into the running build, no relink
+# One-file Swift edit, three ways, on one fleet Mac (docs/cmux-next/live-code.md):
+#   cold    : reload.sh --tag build of the checkout, fresh derived data
+#   warm    : the same build again after a comment is added to CmuxNextDesign/Text/TitleRoll.swift
+#   patch   : the same edit compiled as a live-code patch (scripts/live-code/patch.py), no relink
 # result.txt in OUT has the seconds of each.
 #   scripts/measure/swift-rebuild-delta.sh OUT
 set -uo pipefail
@@ -22,19 +21,19 @@ fi
 file=Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/TitleRoll.swift
 res="$out/result.txt"; : > "$res"
 echo "commit $(git rev-parse --short HEAD) host $(hostname -s)" >> "$res"
-export CMUX_DEV_BACKEND_MODE=local
 t=$SECONDS
-./scripts/live-code/build.sh "$out/cold" swift-delta debug > "$out/cold.log" 2>&1; rc=$?
-echo "cold_build_s $((SECONDS - t)) rc=$rc" >> "$res"
+CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag swift-delta --config debug --build-only > "$out/cold.log" 2>&1
+echo "cold_build_s $((SECONDS - t)) exit_ok=$?" >> "$res"
 printf '\n// swift-delta %s\n' "$RANDOM" >> "$file"
 t=$SECONDS
-./scripts/live-code/build.sh "$out/warm" swift-delta debug > "$out/warm.log" 2>&1; rc=$?
-echo "warm_one_file_build_s $((SECONDS - t)) rc=$rc" >> "$res"
-git checkout -- "$file"
-printf '\n// swift-delta %s\n' "$RANDOM" >> "$file"
-t=$SECONDS
-python3 scripts/live-code/patch.py --log "$out/warm/xcodebuild.log" --live "$out/live" "$file" > "$out/patch.log" 2>&1; rc=$?
-echo "patch_compile_link_s $((SECONDS - t)) rc=$rc" >> "$res"
-tail -n 3 "$out/patch.log" >> "$res"
-git checkout -- "$file"
+CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag swift-delta --config debug --build-only > "$out/warm.log" 2>&1
+echo "warm_one_file_build_s $((SECONDS - t))" >> "$res"
+log="$(sed -n 's/^==> log: //p' "$out/warm.log" | tail -n 1)"
+if [ -f "$log" ]; then
+  printf '\n// swift-delta %s\n' "$RANDOM" >> "$file"
+  t=$SECONDS
+  python3 scripts/live-code/patch.py --log "$log" --module CmuxNextDesign --live "$out/live" "$file" > "$out/patch.log" 2>&1
+  echo "patch_compile_link_s $((SECONDS - t)) rc=$?" >> "$res"
+  tail -n 3 "$out/patch.log" >> "$res"
+fi
 cat "$res"
