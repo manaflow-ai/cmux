@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""large-session-run-here.sh: the parts that decide without an app or a Mac mini (its functions, sourced).
+
+Three things a person relies on and nothing else checks: which processes count as somebody else's work beside a timed
+side (a look), what a side does when such work shows up (stopped, run again, then kept and marked contaminated, its
+record written), and the line of callers that wait for the Mac (first come, first served).
+"""
+
+from __future__ import annotations
+
+import json, os, signal, subprocess, sys, tempfile, time, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "scripts", "cmux-next", "large-session-run-here.sh")
+
+
+def text_of(*path) -> str:
+    with open(os.path.join(*path)) as handle:
+        return handle.read()
+
+
+def shell(body: str, env: dict, timeout: float = 120) -> subprocess.CompletedProcess:
+    """`body` in a bash that has sourced the runner's functions (LARGE_SESSION_LIB=1: nothing of it runs)."""
+    full = dict(os.environ, LARGE_SESSION_LIB="1", SCRIPT=SCRIPT, **{k: str(v) for k, v in env.items()})
+    return subprocess.run(["bash", "-c", 'source "$SCRIPT"\n' + body], env=full, capture_output=True, text=True, timeout=timeout)
+
+
+class Look(unittest.TestCase):
+    """look_for_load on a fixed process table (a `ps` of our own first on PATH)."""
+
+    APP = "/Users/x/apps/cmux DEV t1.app"
+    # The last line is a real program on purpose: a look must never run what it reads.
+    TABLE = [  # pid, parent, CPU, executable, arguments
+        (200, 1, 55.0, APP + "/Contents/MacOS/cmux", ""),
+        (201, 200, 130.0, APP + "/Contents/Frameworks/cmux Helper (Renderer).app/Contents/MacOS/cmux Helper (Renderer)", "--type=renderer"),
+        (210, 1, 30.0, APP + "/Contents/Resources/bin/acpmux", "daemon"),
+        (300, 1, 40.0, "cmux-holder", "--socket /tmp/cmux-hd-501/99b3.sock --owner com.cmuxterm.app.debug.t1:t1@200"),
+        (301, 300, 60.0, "top", "-o cpu -s 2"),
+        (400, 77, 0.2, "/opt/homebrew/bin/python3", "scripts/cmux-next/split-spring-terminal.py"),
+        (401, 400, 90.0, "/Users/x/.cargo/bin/cargo", "build --release"),
+        (402, 401, 95.0, "/Users/x/.rustup/toolchains/stable/bin/rustc", "--crate-name mock"),
+        (500, 1, 80.0, "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild", "-scheme cmux"),
+        (501, 500, 99.0, "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend", "-c"),
+        (502, 500, 3.0, "/usr/bin/clang", "-c a.c"),
+        (600, 1, 45.0, "/Library/Developer/CoreSimulator/Volumes/iOS/launchd_sim", ""),
+        (601, 1, 19.0, "/usr/bin/something", ""),
+        (602, 1, 35.0, "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer", "-daemon"),
+        (603, 1, 25.0, "/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent", ""),
+        (604, 1, 70.0, "/Users/runner/actions-runner/bin/Runner.Worker", "spawnclient"),
+        (605, 1, 33.0, "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", ""),
+    ]
+
+    def look(self, *arguments, env=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "comm"), "w") as handle:
+                handle.writelines(f"{pid} {parent} {cpu} {exe}\n" for pid, parent, cpu, exe, _ in self.TABLE)
+            with open(os.path.join(tmp, "args"), "w") as handle:
+                handle.writelines(f"{pid} {exe} {args}\n" for pid, _, _, exe, args in self.TABLE)
+            fake = os.path.join(tmp, "bin")
+            os.makedirs(fake)
+            with open(os.path.join(fake, "ps"), "w") as handle:
+                handle.write(f'#!/bin/bash\ncase "$*" in *command=*) cat "{tmp}/args" ;; *) cat "{tmp}/comm" ;; esac\n')
+            os.chmod(os.path.join(fake, "ps"), 0o755)
+            done = shell("look_for_load " + " ".join(f"'{a}'" for a in arguments), dict(env or {}, PATH=fake + os.pathsep + os.environ["PATH"]))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return sorted(line.split(" ", 3) for line in done.stdout.splitlines())
+
+    def test_the_benchmarks_own_processes_are_never_somebodys_work(self):
+        seen = self.look("400", self.APP, "t1")
+        self.assertEqual([(row[0], row[1], row[3]) for row in seen],
+                         [("build", "500", "xcodebuild"), ("build", "501", "swift-frontend"), ("load", "600", "launchd_sim"), ("load", "604", "Runner.Worker")])
+
+    def test_without_a_suite_its_cargo_build_is_a_build_like_any_other(self):
+        names = [row[3] for row in self.look("0", self.APP, "t1")]
+        self.assertIn("cargo", names)
+        self.assertIn("rustc", names)
+
+    def test_with_no_app_named_its_processes_are_load(self):
+        names = [row[3] for row in self.look("400", "", "") if row[0] == "load"]
+        self.assertIn("cmux", names)   # nothing says whose it is: before a side starts, a running app is somebody's
+        self.assertIn("top", names)
+
+    def test_the_floor_is_a_setting(self):
+        names = [row[3] for row in self.look("400", self.APP, "t1", env={"LARGE_SESSION_LOAD_CPU": "10"})]
+        self.assertIn("something", names)
+
+
+class Rows(unittest.TestCase):
+    def test_a_process_busy_in_looks_in_a_row_is_counted_per_pid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body = ('printf "load 7 30%% a\\nload 8 40%% b\\nbuild 9 50%% clang\\n" | load_streak "$S"\n'
+                    'printf "load 8 41%% b\\n" | load_streak "$S"\n'
+                    'printf "load 7 41%% a\\n" | load_streak "$S"\n'
+                    'printf "" | load_streak "$S"\n')
+            done = shell(body, {"S": os.path.join(tmp, "rows")})
+        self.assertEqual(done.stdout.split(), ["1", "2", "1", "0"], done.stderr)
+
+
+SIDE = r'''
+RUN="$TMP/run"; mkdir -p "$RUN"
+runs=1 loaded_ok="${LOADED_OK:-0}" code=0 harness="$TMP" bench_pid="" app_running="" measure_lock_mine=0
+bench_args=()
+start_bench() {
+  echo start >> "$RUN/starts"
+  ( sleep "$BENCH_SECONDS"; echo '{"verdict": "pass"}' > "$2/report.json" ) > "$2/bench.log" 2>&1 &
+  bench_pid=$!
+}
+end_app() { echo "ended" >> "$RUN/ended"; }
+heavy_builds() { :; }
+busy_now() { :; }
+wait_quiet() { echo "$*" >> "$RUN/waits"; return "${QUIET_RC:-0}"; }
+# What a look sees: the lines of $TMP/look-<try>-<look> when that file is there, else of $TMP/look-<try>, else nothing.
+look_for_load() {
+  local try n
+  try="$(wc -l < "$RUN/starts" | tr -d ' ')"
+  n=$(( $(cat "$RUN/looks" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$RUN/looks"
+  cat "$TMP/look-$try-$n" 2>/dev/null || cat "$TMP/look-$try" 2>/dev/null || true
+}
+measure_side head 1 "$TMP/apps/cmux DEV t1.app" abc123abc123
+echo "code=$code"
+'''
+
+
+class Side(unittest.TestCase):
+    """measure_side with a suite that sleeps and looks the test writes: stopped, run again, kept, recorded."""
+
+    def side(self, looks: dict, seconds: float = 3, **env):
+        tmp = tempfile.mkdtemp(prefix="ls-runner-")
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", tmp], check=False))
+        for name, lines in looks.items():
+            with open(os.path.join(tmp, f"look-{name}"), "w") as handle:
+                handle.write("\n".join(lines) + "\n")
+        settings = {"TMP": tmp, "BENCH_SECONDS": seconds, "LARGE_SESSION_ROOT": os.path.join(tmp, "root"), "LARGE_SESSION_LOOK_SECONDS": 1,
+                    "LARGE_SESSION_MEASURE_LOCK": os.path.join(tmp, "measure.lock"), "LARGE_SESSION_STOP_WAIT": 10}
+        # The looks counter restarts with each try.
+        body = SIDE.replace('echo start >> "$RUN/starts"', 'echo start >> "$RUN/starts"; rm -f "$RUN/looks"')
+        done = shell(body, dict(settings, **env))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        run = os.path.join(tmp, "run")
+        read = lambda *path: json.loads(text_of(run, *path))  # noqa: E731
+        return done.stdout, run, read
+
+    def test_a_quiet_side_is_kept_as_measured(self):
+        out, run, read = self.side({})
+        record = read("head-1", "report.json")["run_here"]
+        self.assertIs(record["contaminated"], False)
+        self.assertEqual((record["try"], record["voided_tries"], record["state"], record["build_looks"], record["load_looks"]), (1, [], "kept", 0, 0))
+        self.assertGreaterEqual(record["looks"], 1)
+        self.assertEqual(read("head-1", "side.json")["contaminated"], False)
+        self.assertIn("quiet: head run 1", out)
+        self.assertFalse(os.path.exists(os.path.join(run, "void", "head-1.try1")))
+        self.assertIsNotNone(record["load_before"])
+
+    def test_a_build_in_two_looks_in_a_row_stops_the_side_and_it_runs_again(self):
+        out, run, read = self.side({"1": ["build 500 80.0% xcodebuild", "build 501 99.0% swift-frontend"]}, seconds=6)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertIs(record["contaminated"], False)  # the try that is kept was quiet
+        self.assertEqual(record["try"], 2)
+        self.assertEqual(len(record["voided_tries"]), 1)
+        self.assertEqual(record["voided_tries"][0]["builds_during"], ["swift-frontend", "xcodebuild"])
+        self.assertEqual(record["voided_tries"][0]["build_looks_in_a_row"], 2)
+        stopped = read("void", "head-1.try1", "side.json")
+        self.assertEqual((stopped["state"], stopped["contaminated"]), ("voided", True))
+        self.assertFalse(os.path.exists(os.path.join(run, "void", "head-1.try1", "report.json")))  # stopped before its end
+        self.assertIn("VOID: head run 1, try 1", out)
+        self.assertEqual(text_of(run, "waits").split(), ["soft"])  # it waited for quiet before the second try
+        self.assertEqual(text_of(run, "ended").count("ended"), 2)  # the app was ended after both tries
+
+    def test_after_two_retries_the_side_runs_to_its_end_and_is_kept_contaminated(self):
+        build = ["build 500 80.0% xcodebuild"]
+        out, run, read = self.side({"1": build, "2": build, "3": build}, seconds=4)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertIs(record["contaminated"], True)
+        self.assertEqual((record["try"], len(record["voided_tries"])), (3, 2))
+        self.assertIn("somebody's build ran while it was timed", record["contaminated_why"])
+        self.assertGreaterEqual(record["build_lines_during"], 2)
+        self.assertIn("CONTAMINATED: head run 1 (try 3)", out)
+        self.assertEqual(text_of(run, "starts").count("start"), 3)
+
+    def test_one_busy_process_two_looks_in_a_row_voids_and_two_passing_ones_do_not(self):
+        out, run, read = self.side({"1": ["load 600 45.0% launchd_sim"]}, seconds=6)
+        self.assertIn("VOID: head run 1, try 1", out)
+        self.assertEqual(read("head-1", "report.json")["run_here"]["voided_tries"][0]["load_during"]["launchd_sim"]["looks"], 2)
+        # A different process in each look (a disk sweep, then a fetch): written down, never two looks in a row.
+        out, run, read = self.side({"1-1": ["load 700 53.0% top"], "1-2": ["load 701 61.0% git"]}, seconds=4)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertNotIn("VOID", out)
+        self.assertIs(record["contaminated"], False)
+        self.assertEqual((record["try"], record["load_looks"], record["load_looks_in_a_row"]), (1, 2, 1))
+        self.assertEqual(sorted(record["load_during"]), ["git", "top"])
+
+    def test_loaded_ok_stops_nothing_and_marks_the_side(self):
+        out, run, read = self.side({"1": ["build 500 80.0% xcodebuild"]}, seconds=4, LOADED_OK=1)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual((record["try"], record["contaminated"], record["loaded_ok"]), (1, True, True))
+        self.assertNotIn("VOID", out)
+
+    def test_builds_only_mode_writes_other_load_down_and_does_not_stop_for_it(self):
+        out, run, read = self.side({"1": ["load 600 45.0% launchd_sim"]}, seconds=4, LARGE_SESSION_VOID="builds")
+        record = read("head-1", "report.json")["run_here"]
+        self.assertNotIn("VOID", out)
+        self.assertEqual((record["try"], record["contaminated"]), (1, False))  # written down, not held against the side
+        self.assertGreaterEqual(record["load_looks"], 2)
+        self.assertIn("quiet: head run 1", out)
+
+    def test_off_stops_nothing_and_still_marks_the_side(self):
+        out, run, read = self.side({"1": ["load 600 45.0% launchd_sim"]}, seconds=4, LARGE_SESSION_VOID="off")
+        record = read("head-1", "report.json")["run_here"]
+        self.assertNotIn("VOID", out)
+        self.assertEqual((record["try"], record["contaminated"]), (1, True))
+        self.assertIn("CONTAMINATED: head run 1 (try 1)", out)
+
+    def test_a_mac_that_never_got_quiet_is_timed_anyway_and_marked(self):
+        build = ["build 500 80.0% xcodebuild"]
+        out, run, read = self.side({"1": build, "2": build}, seconds=4, QUIET_RC=1)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual((record["try"], record["contaminated"]), (2, True))  # the second try was not stopped: no quiet to wait for
+        self.assertIn("not quiet when it started", record["contaminated_why"])
+
+    def test_a_stopped_suites_leftover_is_ended_by_its_pid(self):
+        out, run, read = self.side({"1": ["build 500 80.0% xcodebuild"]}, seconds=30)
+        self.assertIn("ending a process the stopped suite left", out)  # the stub's `sleep 30`, orphaned by the stop
+
+
+class Line(unittest.TestCase):
+    """The line of waiting callers: tickets by arrival, the dead removed, the held passed."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ls-line-")
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.tmp], check=False))
+        self.env = dict(os.environ, LARGE_SESSION_LIB="1", SCRIPT=SCRIPT, LARGE_SESSION_ROOT=self.tmp)
+        self.waiters = []
+
+    def tearDown(self):
+        for waiter in self.waiters:
+            if waiter.poll() is None:
+                os.kill(waiter.pid, signal.SIGCONT)
+                waiter.kill()
+                waiter.wait()
+            waiter.stdout.close()
+
+    def waiter(self, who: str) -> tuple:
+        """A caller that took its ticket and waits: (process, ticket)."""
+        process = subprocess.Popen(["bash", "-c", f'source "$SCRIPT"; take_ticket "{who}" BASE HEAD --arms small; echo "$ticket"; exec sleep 120'],
+                                   env=self.env, stdout=subprocess.PIPE, text=True)
+        self.waiters.append(process)
+        return process, process.stdout.readline().strip()
+
+    def ask(self, body: str) -> list:
+        done = subprocess.run(["bash", "-c", 'source "$SCRIPT"\n' + body], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.split("\n")[:-1]
+
+    def test_the_line_is_in_order_of_arrival_and_the_first_has_nobody_ahead(self):
+        (_, one), (_, two), (_, three) = self.waiter("a"), self.waiter("b"), self.waiter("c")
+        self.assertEqual(self.ask("queue_line"), [one, two, three])
+        self.assertEqual(self.ask(f"queue_ahead {one}"), [])
+        self.assertEqual(self.ask(f"queue_ahead {three}"), [one, two])
+        self.assertEqual(self.ask("queue_ahead"), [one, two, three])  # a caller with no ticket passes nobody
+        status = "\n".join(self.ask("queue_status"))
+        self.assertIn("waiting 1: pid", status)
+        self.assertIn("a: BASE HEAD --arms small", status)
+
+    def test_a_waiter_that_is_gone_loses_its_place(self):
+        (first, one), (_, two) = self.waiter("a"), self.waiter("b")
+        first.kill()
+        first.wait()
+        self.assertEqual(self.ask(f"queue_ahead {two}"), [])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "queue", one)))
+
+    def test_a_ticket_whose_pid_is_another_process_now_is_removed(self):
+        os.makedirs(os.path.join(self.tmp, "queue"))
+        stale = os.path.join(self.tmp, "queue", f"{'0' * 20}-{os.getpid()}")
+        with open(stale, "w") as handle:
+            handle.write("Thu Jan 1 00:00:00 1970\nold\nBASE HEAD\n")
+        self.assertEqual(self.ask("queue_line"), [])
+        self.assertFalse(os.path.exists(stale))
+
+    def test_a_waiter_held_stopped_keeps_its_place_and_lets_later_ones_pass(self):
+        (first, one), (_, two) = self.waiter("a"), self.waiter("b")
+        os.kill(first.pid, signal.SIGSTOP)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and self.ask(f"queue_ahead {two}"):
+            time.sleep(0.2)
+        self.assertEqual(self.ask(f"queue_ahead {two}"), [])
+        self.assertEqual(self.ask("queue_line"), [one, two])
+        self.assertIn("held stopped", "\n".join(self.ask("queue_status")))
+        os.kill(first.pid, signal.SIGCONT)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not self.ask(f"queue_ahead {two}"):
+            time.sleep(0.2)
+        self.assertEqual(self.ask(f"queue_ahead {two}"), [one])
+
+
+class Script(unittest.TestCase):
+    def test_help_is_the_header_and_the_version_is_stated(self):
+        done = subprocess.run(["bash", SCRIPT, "--help"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("large-session-run-here.sh BASE HEAD", done.stdout)
+        self.assertIn("first come, first served", done.stdout)
+        self.assertNotIn("set -euo pipefail", done.stdout)
+        version = shell('runner_version "$SCRIPT"; runner_version /dev/null; echo end', {})
+        self.assertEqual(version.stdout.split(), [str(int(version.stdout.split()[0])), "end"])
+        self.assertGreaterEqual(int(version.stdout.split()[0]), 2)
+
+    def test_the_job_keeps_the_arguments_a_waiting_caller_of_the_older_script_passes(self):
+        # Callers that were already waiting when the script was replaced start `runner.sh --job RUN BASE HEAD --tag-who W ...`.
+        text = text_of(SCRIPT)
+        for flag in ("--runs", "--harness", "--build-only", "--loaded-ok", "--tag-who", "--tag", "--fixture", "--head-app", "--verify-pr",
+                     "--base-from", "--target", "--base-app"):
+            self.assertIn(f"      {flag})", text, flag)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,6 +13,12 @@ median (or within STABLE_ABS of each other when the median is small): only a sta
 difference between base and head counts as a change only when it is larger than both sides' spread.
 A row that failed in a run (a refused action, chat tabs that were not made) gives no number for that run; the run's other
 rows still count. A run with no report is listed and has no numbers.
+
+A side that was timed beside somebody else's work on the Mac (a build, a simulator, a disk sweep: the runner's
+`run_here.contaminated`) is `contaminated`. Its times, and the counts that are times in disguise (stalls, missed
+frames), are left out of every median, range, noise judgment and verdict; the counts of work the app did (rows made,
+bridge calls, task runs, refusals, conformance diffs) are the same on a busy Mac and are kept. A verdict that has
+fewer quiet sides than were asked for says "not enough quiet sides", never pass or fail.
 """
 
 from __future__ import annotations
@@ -24,6 +30,13 @@ STABLE_ABS = 1.0   # or this close to each other (medians under 10: a count of 0
 CHANGE_PCT = 10.0  # base against head: less than this is no change, whatever the spread
 MEASURED = ("pass", "fail")
 COUNT_WORDS = ("counts.", "main_task_runs", "over_100ms", "over_250ms", "refusals", "stalls", "watched.", "frames_missed")
+# The counts of work the app did: the same whatever else ran on the Mac, so they hold on a contaminated side. A stall
+# or a missed frame is counted too, but it counts what the Mac's clock did: void beside somebody else's work.
+LOAD_PROOF_WORDS = ("counts.", "main_task_runs", "refusals", "watched.", ".sidebar.", ".sidebar_relaunch.")
+# The report's pass lines that are read off a clock: void on a contaminated side.
+TIMED_LINES = ("action chrome in the next frame", "zero stalls over 100 ms during bursts",
+               "content ready within 10% of the competitor under the same pressure")
+NOT_ENOUGH = "not enough quiet sides"
 
 
 def number(value):
@@ -33,6 +46,43 @@ def number(value):
 def kind_of(metric: str) -> str:
     """`count` or `time` (pure)."""
     return "count" if any(word in metric for word in COUNT_WORDS) else "time"
+
+
+def holds_under_load(metric: str) -> bool:
+    """Whether a metric is a count of work the app did, which a busy Mac does not change (pure)."""
+    return any(word in metric for word in LOAD_PROOF_WORDS)
+
+
+def load_average(text) -> list | None:
+    """[1, 5, 15 minute load average] of an `uptime` line, None when it has none (pure)."""
+    import re
+    found = re.search(r"load averages?:\s*(\d+[.,]\d+),?\s+(\d+[.,]\d+),?\s+(\d+[.,]\d+)", str(text or ""))
+    return [float(value.replace(",", ".")) for value in found.groups()] if found else None
+
+
+def contamination(state: dict | None) -> dict:
+    """What the runner recorded about the Mac around one side, as the summary uses it (pure): {"contaminated": True,
+    False or None (no record), "why", "build_lines", "load_lines", "looks", "load_before", "load_after", "tries",
+    "voided_tries"}. A record from before the runner voided sides has no verdict of its own: two or more build
+    lines seen while it was timed make it contaminated (one line is one tool in one look, which the runner's own rule
+    lets pass; that runner did not tell the suite's own cargo build from others')."""
+    if not isinstance(state, dict) or not state:
+        return {"contaminated": None, "why": "the runner left no record of the Mac for this side", "build_lines": None, "load_lines": None,
+                "looks": None, "load_before": None, "load_after": None, "tries": None, "voided_tries": 0}
+    builds = number(state.get("build_lines_during"))
+    if builds is None:
+        builds = number(state.get("build_samples_during")) or 0
+    out = {"build_lines": int(builds), "load_lines": state.get("load_lines_during"), "looks": state.get("looks"),
+           "load_before": state.get("load_before") or load_average(state.get("uptime_before")),
+           "load_after": state.get("load_after") or load_average(state.get("uptime_after")),
+           "tries": state.get("try"), "voided_tries": len(state.get("voided_tries") or []), "loaded_ok": bool(state.get("loaded_ok"))}
+    if isinstance(state.get("contaminated"), bool):
+        out["contaminated"], out["why"] = state["contaminated"], state.get("contaminated_why")
+    else:
+        out["contaminated"] = builds >= 2
+        out["why"] = (f"{int(builds)} build lines while it was timed ({', '.join(state.get('builds_during') or []) or '?'}); "
+                      "measured by a runner from before sides were voided" if builds >= 2 else None)
+    return out
 
 
 def flatten(report: dict) -> dict:
@@ -126,7 +176,7 @@ def compare(base: dict, head: dict) -> dict:
 
 def summarize(runs: list, meta: dict | None = None) -> dict:
     """The summary of `runs` ([{"side", "n", "report"}]) (pure)."""
-    rows, sides = [], {}
+    rows, sides, left_out = [], {}, {}
     for run in runs:
         report = run["report"] if isinstance(run.get("report"), dict) else {}
         measured = report.get("verdict") in MEASURED
@@ -139,18 +189,30 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
                      "reproduced": repro.get("reproduced"), "repro_large": repro.get("large"),
                      "perfect": [{"name": p.get("name"), "pass": p.get("pass"), "detail": str(p.get("detail"))[:300]}
                                  for p in report.get("perfect") or []],
-                     "sizes": report.get("sizes"), "host_state": report.get("run_here"), "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]]})
+                     "sizes": report.get("sizes"), "host_state": report.get("run_here") or run.get("side_record"),
+                     "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]]})
+        state = contamination(rows[-1]["host_state"])
+        rows[-1]["contaminated"], rows[-1]["contamination"], rows[-1]["has_report"] = state["contaminated"], state, bool(report)
+        if state["contaminated"]:
+            for line in rows[-1]["perfect"]:
+                line["void"] = line["name"] in TIMED_LINES
         # A metric of a row that ran is a number whatever the verdict said about another row; a run with no arms
-        # (skipped, crashed) has none.
+        # (skipped, crashed) has none. A contaminated side gives its counts of work and no time.
         for metric, value in flatten(report).items():
+            if state["contaminated"] and not holds_under_load(metric):
+                left_out.setdefault(run["side"], {}).setdefault(metric, 0)
+                left_out[run["side"]][metric] += 1
+                continue
             sides.setdefault(run["side"], {}).setdefault(metric, []).append(value)
         rows[-1]["measured"] = measured
     metrics = {}
-    for metric in sorted({m for side in sides.values() for m in side}):
-        entry = {"kind": kind_of(metric)}
-        for side in ("base", "head"):
-            if side in sides:
-                entry[side] = spread(sides[side].get(metric) or [])
+    ran_sides = [side for side in ("base", "head") if any(r["side"] == side for r in rows)]
+    for metric in sorted({m for side in list(sides.values()) + list(left_out.values()) for m in side}):
+        entry = {"kind": kind_of(metric), "holds_under_load": holds_under_load(metric)}
+        for side in ran_sides:
+            entry[side] = spread((sides.get(side) or {}).get(metric) or [])
+            if (left_out.get(side) or {}).get(metric):
+                entry[side]["left_out_contaminated"] = left_out[side][metric]
         if "base" in entry and "head" in entry:
             entry.update(compare(entry["base"], entry["head"]))
         metrics[metric] = entry
@@ -163,10 +225,47 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
     # The repro is the base's to show (the head is the fix); with one side only, that side's. The sides are the runs'
     # own, not the metrics': a run with no report has no metric and is still a run that measured nothing.
     ran = {r["side"] for r in rows}
-    reproduced = [r["reproduced"] for r in rows if r["side"] == "base" or len(ran) == 1]
+    shown = [r for r in rows if r["side"] == "base" or len(ran) == 1]
+    reproduced = [r["reproduced"] for r in shown if not r["contaminated"]]  # a stall beside a build is no repro
     out["repro"] = {"runs": len(reproduced), "reproduced": sum(1 for r in reproduced if r is True),
-                    "not_measured": sum(1 for r in reproduced if r is None)}
+                    "not_measured": sum(1 for r in reproduced if r is None),
+                    "left_out_contaminated": len(shown) - len(reproduced)}
+    out["sides"] = quiet_sides(rows)
     return out
+
+
+def quiet_sides(rows: list) -> dict:
+    """Per side: how many runs were asked for, how many of them are quiet (a report, and not contaminated), and which
+    were not (pure). {side: {"asked", "quiet", "contaminated": [n, ...], "no_report": [n, ...], "not_recorded": [n, ...]}}.
+    A side the runner left no record for counts as quiet and is named in `not_recorded`."""
+    out: dict = {}
+    for row in rows:
+        entry = out.setdefault(row["side"], {"asked": 0, "quiet": 0, "contaminated": [], "no_report": [], "not_recorded": []})
+        entry["asked"] += 1
+        if row.get("contaminated"):
+            entry["contaminated"].append(row["n"])
+        elif not row.get("has_report", True):
+            entry["no_report"].append(row["n"])
+        else:
+            entry["quiet"] += 1
+            if row.get("contaminated") is None:
+                entry["not_recorded"].append(row["n"])
+    return out
+
+
+def quiet_words(sides: dict) -> str:
+    """One sentence a person reads: the quiet sides of the asked ones, and what was left out (pure)."""
+    parts = []
+    for side, entry in sides.items():
+        text = f"{side}: {entry['quiet']} quiet of {entry['asked']} asked"
+        if entry["contaminated"]:
+            text += f" (contaminated: run {', '.join(str(n) for n in entry['contaminated'])})"
+        if entry["no_report"]:
+            text += f" (no report: run {', '.join(str(n) for n in entry['no_report'])})"
+        parts.append(text)
+    dirty = any(entry["contaminated"] for entry in sides.values())
+    return "; ".join(parts) + ((". A contaminated side was timed beside somebody else's work on the Mac: its times are left out of every "
+                                "median, range, noise judgment and verdict here; its counts of work are kept") if dirty else "")
 
 
 HIGHER_IS_BETTER = ("steps_per_s", "turns_per_s")
@@ -226,6 +325,21 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
     out["verdict"] = "pass" if not reasons else "fail"
     out["reasons"] = reasons
     out["kind"] = "target moved, nothing worse" if target else "no target named: a correctness change with no regression"
+    # Fewer quiet sides than were asked for: what is left cannot carry a verdict either way. One thing still fails:
+    # a crash report, which no amount of somebody else's work on the Mac writes.
+    short = {side: entry for side, entry in (summary.get("sides") or {}).items() if entry["quiet"] < entry["asked"]}
+    out["quiet_sides"] = {side: {"quiet": entry["quiet"], "asked": entry["asked"]} for side, entry in (summary.get("sides") or {}).items()}
+    if short:
+        missing = [f"{side}: {entry['quiet']} quiet of {entry['asked']} asked"
+                   + (f", run {', '.join(str(n) for n in entry['contaminated'])} timed beside somebody else's work" if entry["contaminated"] else "")
+                   + (f", run {', '.join(str(n) for n in entry['no_report'])} left no report" if entry["no_report"] else "")
+                   for side, entry in short.items()]
+        out["verdict_without_the_rule"] = out["verdict"]
+        if out["crash_reports"]:
+            out["reasons"] = reasons + [f"{NOT_ENOUGH} for the times ({text})" for text in missing]
+        else:
+            out["verdict"] = NOT_ENOUGH
+            out["reasons"] = missing + [f"seen on what was measured, no verdict: {reason}" for reason in reasons]
     return out
 
 
@@ -296,8 +410,24 @@ def host_cell(state: dict | None) -> str:
         return "-"
     load = lambda text: str(text or "?").split("load averages:")[-1].strip()  # noqa: E731
     builds = ", ".join(state.get("builds_during") or []) or "none"
+    others = ", ".join(f"{name} ({value.get('looks')} looks, up to {fmt(value.get('max_cpu_pct'))}%)" for name, value in (state.get("load_during") or {}).items())
     return (f"load {fmt(load(state.get('uptime_before')))} then {fmt(load(state.get('uptime_after')))}; builds during: {fmt(builds)}"
-            f"<br><small>{fmt(state.get('host'))}, {fmt(state.get('memory_gib'))} GiB, macOS {fmt(state.get('macos'))}, commit {fmt(str(state.get('commit'))[:12])}</small>")
+            + (f"; other busy processes: {fmt(others)}" if others else "")
+            + f"<br><small>{fmt(state.get('host'))}, {fmt(state.get('memory_gib'))} GiB, macOS {fmt(state.get('macos'))}, commit {fmt(str(state.get('commit'))[:12])}</small>")
+
+
+def quiet_cell(row: dict) -> str:
+    """Whether one side was quiet: the word, the build and load lines, the load average at its start and end, the tries."""
+    state = row.get("contamination") or {}
+    word = {True: "<b class='fail'>CONTAMINATED</b>", False: "<b class='pass'>quiet</b>", None: "<b class='not'>not recorded</b>"}[row.get("contaminated")]
+    one = lambda load: fmt(load[0]) if isinstance(load, list) and load else "-"  # noqa: E731
+    text = (f"{word}<br>build lines {fmt(state.get('build_lines'))}, other load lines {fmt(state.get('load_lines'))}, looks {fmt(state.get('looks'))}"
+            f"<br>load average {one(state.get('load_before'))} at the start, {one(state.get('load_after'))} at the end")
+    if state.get("voided_tries"):
+        text += f"<br>try {fmt(state.get('tries'))}: {state['voided_tries']} earlier tries were stopped"
+    if state.get("why"):
+        text += f"<br><small>{fmt(state['why'])}</small>"
+    return text
 
 
 def page(summary: dict) -> str:
@@ -307,6 +437,8 @@ def page(summary: dict) -> str:
     parts = ["<h1>Large-session check</h1>",
              f"<p>Host {fmt(meta.get('host'))}. Base <code>{fmt(meta.get('base'))}</code>, head <code>{fmt(meta.get('head'))}</code>, "
              f"harness <code>{fmt(meta.get('harness'))}</code>. {len(runs)} runs. Folder <code>{fmt(meta.get('run'))}</code>.</p>"]
+    if summary.get("sides"):
+        parts.append(f"<p><b>Quiet sides.</b> {fmt(quiet_words(summary['sides']))}.</p>")
     check = summary.get("verify")
     if check:
         rows = [["launched and stayed up", fmt(check["launch_ok"]) + f" (crash reports: {len(check.get('crash_reports') or [])})"],
@@ -318,7 +450,7 @@ def page(summary: dict) -> str:
         if check.get("target"):
             t = check["target"]
             rows.append([f"target row {fmt(t['metric'])}", f"{fmt(t['base'])} then {fmt(t['head'])} ({fmt(t['delta_pct'])}%): moved as claimed: {fmt(t['moved_as_claimed'])}"])
-        parts.append(f"<h2>Verify{' #' + fmt(check['pr']) if check.get('pr') else ''}: <b class='{check['verdict']}'>{check['verdict'].upper()}</b></h2>"
+        parts.append(f"<h2>Verify{' #' + fmt(check['pr']) if check.get('pr') else ''}: <b class='{check['verdict'].split()[0]}'>{check['verdict'].upper()}</b></h2>"
                      f"<p>{fmt(check['kind'])}." + "".join(f"<br>{fmt(r)}" for r in check["reasons"]) + "</p>" + table(["check", "result"], rows)
                      + (table(["worse on head", "base", "head", "change"], [[fmt(w["metric"]), fmt(w["base"]), fmt(w["head"]), f"{fmt(w['delta_pct'])}%"]
                                                                             for w in check["worse"]]) if check["worse"] else ""))
@@ -340,8 +472,8 @@ def page(summary: dict) -> str:
                          fmt(((r.get("repro_large") or {}).get("watched_owner_runs") or {}).get("AgentPaneLinkPlaces")),
                          word[r.get("reproduced")], fmt((r.get("repro_large") or {}).get("error"))] for r in runs]))
     parts.append("<h2>Runs</h2>" + table(
-        ["run", "verdict", "counts over the bound", "seconds", "sizes reached", "the Mac: uptime before and after, other builds during", "reasons"],
-        [[f"{r['side']} {r['n']}", f"<b class='{html.escape(str(r['verdict']))}'>{fmt(str(r['verdict']).upper())}</b>",
+        ["run", "verdict (counts)", "quiet or contaminated (times)", "counts over the bound", "seconds", "sizes reached", "the Mac: uptime before and after, other builds during", "reasons"],
+        [[f"{r['side']} {r['n']}", f"<b class='{html.escape(str(r['verdict']))}'>{fmt(str(r['verdict']).upper())}</b>", quiet_cell(r),
           f"{r['count_rows_failed']} of {r['count_rows']}", fmt(r.get("seconds")),
           fmt(", ".join(f"{k} {v.get('reached')}/{v.get('wanted')}" for k, v in (r.get("sizes") or {}).items())),
           host_cell(r.get("host_state")),
@@ -349,7 +481,8 @@ def page(summary: dict) -> str:
          for r in runs]))
     names = list(dict.fromkeys(p["name"] for r in runs for p in r["perfect"]))
     if names:
-        cell = lambda r, name: next((f"<b class='{word[p['pass']].split()[0].lower()}'>{word[p['pass']]}</b><br><small>{fmt(p['detail'])}</small>"  # noqa: E731
+        cell = lambda r, name: next((("<b class='not'>VOID</b><br><small>a time, on a contaminated side</small>" if p.get("void") else  # noqa: E731
+                                      f"<b class='{word[p['pass']].split()[0].lower()}'>{word[p['pass']]}</b><br><small>{fmt(p['detail'])}</small>")
                                      for p in r["perfect"] if p["name"] == name), "-")
         parts.append("<h2>Perfect?</h2><p>Not measured never passes.</p>"
                      + table(["line"] + [f"{r['side']} {r['n']}" for r in runs], [[fmt(name)] + [cell(r, name) for r in runs] for name in names]))
@@ -403,7 +536,12 @@ def main(argv=None) -> int:
                 report = json.load(handle)
         except (OSError, ValueError):
             report = {}
-        runs.append({"side": side, "n": int(n), "report": report})
+        try:
+            with open(os.path.join(folder, "side.json")) as handle:
+                record = json.load(handle)
+        except (OSError, ValueError):
+            record = None
+        runs.append({"side": side, "n": int(n), "report": report, "side_record": record})
     runs.sort(key=lambda r: (r["n"], r["side"]))
     summary = summarize(runs, {"run": os.path.abspath(opts.run), "base": opts.base, "head": opts.head, "harness": opts.harness, "host": opts.host})
     summary["launch"] = launch_check(runs, crash_reports(opts.run))
@@ -411,6 +549,8 @@ def main(argv=None) -> int:
     print(f"large-session-summary: launch_ok: {str(one['launch_ok']).lower()} ({one['launched']} of {one['arms']} arm launches came up, "
           f"{one['alive_at_end']} ended alive); crash_reports: {len(one['crash_reports'])}"
           + (": " + ", ".join(one["crash_reports"][:6]) if one["crash_reports"] else ""), flush=True)
+    if summary["sides"]:
+        print(f"large-session-summary: quiet sides: {quiet_words(summary['sides'])}", flush=True)
     if opts.verify or opts.target:
         stable = None
         try:
@@ -428,6 +568,10 @@ def main(argv=None) -> int:
         handle.write(page(summary))
     for row in summary["runs"]:
         large = row.get("repro_large") or {}
+        state = row.get("contamination") or {}
+        print(f"large-session-summary: {row['side']} {row['n']}: {'CONTAMINATED' if row.get('contaminated') else 'quiet' if row.get('contaminated') is False else 'not recorded'}"
+              f" (build lines {state.get('build_lines')}, other load lines {state.get('load_lines')}, load average {(state.get('load_before') or ['?'])[0]} then "
+              f"{(state.get('load_after') or ['?'])[0]}" + (f"; {state['why']}" if state.get("why") else "") + ")", flush=True)
         print(f"large-session-summary: {row['side']} {row['n']}: {str(row['verdict']).upper()}, counts over the bound "
               f"{row['count_rows_failed']} of {row['count_rows']}, stall reproduced: {row['reproduced']} "
               f"(stalled ms per tab {json.dumps(large.get('stalled_ms_per_tab'))}, owners {large.get('owners')})"

@@ -135,7 +135,7 @@ class Summarize(unittest.TestCase):
 
     def test_the_fix_shows_as_a_change_and_the_repro_is_counted_on_the_base(self):
         out = summary.summarize(self.runs())
-        self.assertEqual(out["repro"], {"runs": 3, "reproduced": 3, "not_measured": 0})
+        self.assertEqual(out["repro"], {"runs": 3, "reproduced": 3, "not_measured": 0, "left_out_contaminated": 0})
         self.assertIn("large.new_chat_tab.counts.rows_made", out["changed"])
         self.assertIn("large.chat_tab_load.stalled_ms_per_tab.median", out["changed"])
         self.assertIn("large.new_chat_tab.counts.rows_made", out["noise"]["stable"])
@@ -168,6 +168,159 @@ class Summarize(unittest.TestCase):
                 self.assertEqual(len(json.load(handle)["runs"]), 6)
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(summary.main(["--run", folder]), 1)  # no report: not a success
+
+
+def record(contaminated=False, builds=0, loads=0, before=3.1, after=3.4, voided=0, **more):
+    """What the runner writes about the Mac around one side (`run_here` in its report, and side.json)."""
+    why = None
+    if contaminated:
+        why = f"somebody's build ran while it was timed ({builds} lines in 40 looks: xcodebuild)" if builds else "launchd_sim was busy in 9 looks in a row"
+    return dict({"side": "head", "host": "mini", "contaminated": contaminated, "contaminated_why": why, "build_lines_during": builds,
+                 "load_lines_during": loads, "looks": 40, "load_before": [before, 3.0, 2.9], "load_after": [after, 3.2, 3.0], "try": voided + 1,
+                 "voided_tries": [{"try": n + 1, "builds_during": ["xcodebuild"]} for n in range(voided)], "builds_during": ["xcodebuild"] if builds else [],
+                 "uptime_before": f"10:00  up 3 days, 2 users, load averages: {before} 3.00 2.90"}, **more)
+
+
+def beside(run_here, **more):
+    """A report of a side with the runner's record of the Mac in it."""
+    return dict(report(**more), run_here=run_here)
+
+
+class Contaminated(unittest.TestCase):
+    """A side timed beside somebody else's work: its times are out, its counts of work stay, and the page says so."""
+
+    TIME, STALLS, ROWS, RUNS = ("large.new_chat_tab.call_ms_p95", "large.burst_keys.over_100ms", "large.new_chat_tab.counts.rows_made",
+                                "large.new_chat_tab.main_task_runs")
+
+    def runs(self, dirty=(("head", 3),), head_call=(200.0, 204.0, 900.0), asked=3):
+        out = []
+        for n in range(1, asked + 1):
+            out.append({"side": "base", "n": n, "report": beside(record(("base", n) in dirty, builds=25 if ("base", n) in dirty else 0), call=200.0 + n)})
+            out.append({"side": "head", "n": n, "report": beside(record(("head", n) in dirty, builds=177 if ("head", n) in dirty else 0, voided=2 if ("head", n) in dirty else 0),
+                                                              rows_made=3.0, call=head_call[n - 1], verdict="pass", reproduced=False)})
+        return out
+
+    def test_which_metrics_hold_beside_somebody_elses_work(self):
+        for metric in (self.ROWS, self.RUNS, "large.split.refusals", "small.sidebar.diff_total", "large.sidebar_relaunch.diff_total",
+                       "large.chat_tab_load.watched.AgentPaneLinkPlaces"):
+            self.assertTrue(summary.holds_under_load(metric), metric)
+        # A stall and a missed frame are counts of what the clock did.
+        for metric in (self.TIME, self.STALLS, "large.churn.stalls", "large.scroll.frames_missed", "large.relaunch.first_window_frame_ms",
+                       "large.chat_tab_load.stalled_ms_per_tab.median"):
+            self.assertFalse(summary.holds_under_load(metric), metric)
+
+    def test_a_contaminated_side_gives_its_counts_and_none_of_its_times(self):
+        out = summary.summarize(self.runs())
+        time, rows = out["metrics"][self.TIME], out["metrics"][self.ROWS]
+        self.assertEqual((time["head"]["n"], time["head"]["max"], time["head"]["left_out_contaminated"]), (2, 204.0, 1))  # the 900 is not in the range
+        self.assertEqual((time["base"]["n"], "left_out_contaminated" in time["base"]), (3, False))
+        self.assertEqual((rows["head"]["n"], "left_out_contaminated" in rows["head"]), (3, False))                      # the count of all three
+        self.assertEqual(out["metrics"][self.STALLS]["head"]["n"], 2)
+        self.assertEqual(out["metrics"][self.RUNS]["head"]["n"], 3)
+        self.assertNotIn(self.TIME, out["changed"])       # two quiet 200s against base's 201 to 203: no change
+        self.assertNotIn(self.TIME, out["noise"]["unstable"])
+        dirty = summary.summarize(self.runs(dirty=()))
+        self.assertEqual(dirty["metrics"][self.TIME]["head"]["max"], 900.0)  # the same run, believed: the time looks unstable
+        self.assertIn(self.TIME, dirty["noise"]["unstable"])
+
+    def test_the_sides_say_how_many_were_quiet_of_how_many_asked(self):
+        out = summary.summarize(self.runs(dirty=(("head", 3), ("base", 1), ("base", 2))))
+        self.assertEqual(out["sides"]["head"], {"asked": 3, "quiet": 2, "contaminated": [3], "no_report": [], "not_recorded": []})
+        self.assertEqual((out["sides"]["base"]["quiet"], out["sides"]["base"]["contaminated"]), (1, [1, 2]))
+        words = summary.quiet_words(out["sides"])
+        self.assertIn("head: 2 quiet of 3 asked (contaminated: run 3)", words)
+        self.assertIn("left out of every median, range, noise judgment and verdict", words)
+        self.assertNotIn("contaminated", summary.quiet_words(summary.summarize(self.runs(dirty=()))["sides"]))
+        row = next(r for r in out["runs"] if (r["side"], r["n"]) == ("head", 3))
+        self.assertEqual((row["contaminated"], row["contamination"]["build_lines"], row["contamination"]["voided_tries"], row["contamination"]["load_before"][0]),
+                         (True, 177, 2, 3.1))
+
+    def test_the_repro_does_not_count_a_stall_seen_beside_a_build(self):
+        out = summary.summarize(self.runs(dirty=(("base", 2),)))
+        self.assertEqual(out["repro"], {"runs": 2, "reproduced": 2, "not_measured": 0, "left_out_contaminated": 1})
+
+    def test_a_line_read_off_a_clock_is_void_on_a_contaminated_side(self):
+        runs = self.runs()
+        for run in runs:
+            run["report"]["perfect"].append({"name": "zero stalls over 100 ms during bursts", "pass": False, "detail": "8"})
+        out = summary.summarize(runs)
+        lines = lambda side, n: {p["name"]: p.get("void") for p in next(r for r in out["runs"] if (r["side"], r["n"]) == (side, n))["perfect"]}  # noqa: E731
+        self.assertEqual(lines("head", 3), {"no agent died": False, "state correct after bursts": False, "zero stalls over 100 ms during bursts": True})
+        self.assertEqual(lines("head", 1)["zero stalls over 100 ms during bursts"], None)
+
+    def test_a_verdict_with_fewer_quiet_sides_than_asked_is_neither_pass_nor_fail(self):
+        def check(runs, target="large.new_chat_tab.counts.rows_made", crash=()):
+            out = summary.summarize(runs)
+            out["launch"] = {"launch_ok": not crash, "crash_reports": list(crash)}
+            return summary.verify(out, None, target, "1")
+        quiet = check(self.runs(dirty=()))
+        self.assertEqual((quiet["verdict"], quiet["quiet_sides"]["head"], "verdict_without_the_rule" in quiet), ("pass", {"quiet": 3, "asked": 3}, False))
+        short = check(self.runs())
+        self.assertEqual((short["verdict"], short["verdict_without_the_rule"], short["quiet_sides"]["head"]),
+                         (summary.NOT_ENOUGH, "pass", {"quiet": 2, "asked": 3}))
+        self.assertIn("head: 2 quiet of 3 asked, run 3 timed beside somebody else's work", short["reasons"][0])
+        failing = check(self.runs(), target="large.new_chat_tab.call_ms_p95")  # a target that did not move: still no fail
+        self.assertEqual((failing["verdict"], failing["verdict_without_the_rule"]), (summary.NOT_ENOUGH, "fail"))
+        self.assertIn("seen on what was measured, no verdict: the target row", " ".join(failing["reasons"]))
+        crashed = check(self.runs(), crash=("cmux-2026-12-07-150200.ips",))             # a crash report is nobody else's doing
+        self.assertEqual(crashed["verdict"], "fail")
+        self.assertIn("not enough quiet sides for the times (head: 2 quiet of 3 asked", " ".join(crashed["reasons"]))
+        one = check(self.runs(dirty=(("head", 1),), asked=1, head_call=(200.0,)))        # --verify's one run a side
+        self.assertEqual((one["verdict"], one["quiet_sides"]["head"]), (summary.NOT_ENOUGH, {"quiet": 0, "asked": 1}))
+
+    def test_a_side_with_no_report_is_not_a_quiet_side(self):
+        runs = self.runs(dirty=())
+        runs[-1]["report"] = {}
+        out = summary.summarize(runs)
+        self.assertEqual(out["sides"]["head"], {"asked": 3, "quiet": 2, "contaminated": [], "no_report": [3], "not_recorded": []})
+        out["launch"] = {"launch_ok": True, "crash_reports": []}
+        check = summary.verify(out, None, None, "1")
+        self.assertEqual(check["verdict"], summary.NOT_ENOUGH)
+        self.assertIn("run 3 left no report", check["reasons"][0])
+
+    def test_a_record_from_the_older_runner_is_contaminated_by_two_build_lines(self):
+        old = {"host": "mini", "uptime_before": "10:00  up 3 days, 2 users, load averages: 75.20 60.10 40.00",
+               "uptime_after": "10:20  up 3 days, 2 users, load averages: 9,50 20,10 30,00", "builds_during": ["rustc", "swift-frontend"], "build_samples_during": 278}
+        state = summary.contamination(old)
+        self.assertEqual((state["contaminated"], state["build_lines"], state["load_before"], state["load_after"]), (True, 278, [75.2, 60.1, 40.0], [9.5, 20.1, 30.0]))
+        self.assertIn("278 build lines while it was timed (rustc, swift-frontend)", state["why"])
+        self.assertIs(summary.contamination(dict(old, build_samples_during=0, builds_during=[]))["contaminated"], False)
+        self.assertIs(summary.contamination(dict(old, build_samples_during=1, builds_during=["ld"]))["contaminated"], False)  # one tool, one look
+        none = summary.contamination(None)
+        self.assertEqual((none["contaminated"], none["voided_tries"]), (None, 0))
+        self.assertIsNone(summary.load_average("no such line"))
+        out = summary.summarize([{"side": "head", "n": 1, "report": report()}])   # no record at all: counted, and named
+        self.assertEqual(out["sides"]["head"], {"asked": 1, "quiet": 1, "contaminated": [], "no_report": [], "not_recorded": [1]})
+
+    def test_the_page_and_the_printed_lines_name_the_contaminated_side(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as folder:
+            for run in self.runs():
+                os.makedirs(os.path.join(folder, f"{run['side']}-{run['n']}"))
+                with open(os.path.join(folder, f"{run['side']}-{run['n']}", "report.json"), "w") as handle:
+                    json.dump(run["report"], handle)
+            # A side whose suite left no report still has the runner's record beside it.
+            os.makedirs(os.path.join(folder, "head-4"))
+            with open(os.path.join(folder, "head-4", "side.json"), "w") as handle:
+                json.dump(record(True, loads=31), handle)
+            os.makedirs(os.path.join(folder, "void", "head-3.try1"))  # a stopped try is no run
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                self.assertEqual(summary.main(["--run", folder, "--base", "a" * 40, "--head", "b" * 40, "--host", "mini", "--verify", "7"]), 0)
+            with open(os.path.join(folder, "summary.html")) as handle:
+                text = handle.read()
+            with open(os.path.join(folder, "summary.json")) as handle:
+                data = json.load(handle)
+        self.assertIn("head: 2 quiet of 4 asked (contaminated: run 3, 4)", said.getvalue())
+        self.assertIn("head 3: CONTAMINATED (build lines 177, other load lines 0, load average 3.1 then 3.4", said.getvalue())
+        self.assertIn("base 1: quiet (build lines 0", said.getvalue())
+        self.assertIn("<b>Quiet sides.</b>", text)
+        self.assertIn("CONTAMINATED</b><br>build lines 177", text)
+        self.assertIn("try 3: 2 earlier tries were stopped", text)
+        self.assertIn("NOT ENOUGH QUIET SIDES", text)
+        self.assertEqual(len(data["runs"]), 7)
+        self.assertEqual((data["verify"]["verdict"], data["sides"]["head"]["contaminated"]), (summary.NOT_ENOUGH, [3, 4]))
+        self.assertEqual(next(r for r in data["runs"] if (r["side"], r["n"]) == ("head", 4))["contamination"]["load_lines"], 31)
 
 
 if __name__ == "__main__":

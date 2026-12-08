@@ -56,6 +56,27 @@
 # harness itself, never for a time anybody will compare. Each report.json gets `run_here`: the side and commit, `uptime` before and after, and the builds seen on the
 # Mac before, during and after the run.
 #
+# A side timed beside somebody else's work is void for timings. While a side is timed the Mac is looked at every
+# LARGE_SESSION_LOOK_SECONDS (10) for two things that are not the benchmark's own: compilers and build tools (5% CPU
+# or more), and any other process at LARGE_SESSION_LOAD_CPU (20) % CPU or more (a simulator, a CI job, a disk
+# sweep). The benchmark's own are the suite and what it started, the app and its daemons (their executable is in the
+# app bundle), its terminal hosts and holders (their --owner names the tag) and what those started; the system
+# services the app itself keeps busy (the window server, WebKit's processes, Terminal.app as a competitor, ...:
+# SYSTEM_NAMES) are not counted either. A build seen in LARGE_SESSION_VOID_LOOKS (2) looks in a row, or one other
+# process busy in that many looks in a row, ends the side early: the suite is stopped, the Mac is waited quiet, and
+# the side runs again, at most LARGE_SESSION_VOID_RETRIES (2) times; what the stopped tries left is kept under
+# <run>/void/. The last try runs to its end whatever starts and is kept, marked `contaminated` in its `run_here` and
+# in <side>-<n>/side.json, with every sighting (builds-during.txt, load-during.txt), the looks and the load average
+# at its start and end: its counts hold, its times do not, and the summary leaves them out of every median, range
+# and verdict. --loaded-ok never stops a side; it is marked the same way. LARGE_SESSION_VOID=builds stops and marks
+# for builds alone (other busy processes are still written down); =off stops nothing and marks as usual. These
+# LARGE_SESSION_* settings are read from the caller's environment and handed to the job.
+#
+# --wait is first come, first served: each waiting caller takes a ticket in ~/large-session/queue when it arrives and
+# starts only when the lock is free and nobody who came earlier is still waiting (--status lists the line). A waiter
+# whose process is gone loses its place; one that somebody holds stopped (SIGSTOP) keeps its place and lets later
+# ones pass until it is continued. Without --wait a caller is told BUSY while a run holds the lock or others wait.
+#
 # It refuses a Mac whose console user is not this account (the app would get no window), and the 1,500-workspace arm
 # or the huge arm on a Mac with under 32 GiB of memory (--allow-small-host overrides: it would measure swapping).
 #
@@ -86,6 +107,25 @@ MIN_FREE_GIB="${LARGE_SESSION_MIN_FREE_GIB:-12}"
 MEASURE_LOCK="${LARGE_SESSION_MEASURE_LOCK:-$HOME/measure.lock}"
 QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
 LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
+# The installed copy (~/large-session/run-here.sh) is replaced by a harness's only when that one is not older.
+RUNNER_VERSION=2
+# A side is void for timings when somebody's build was seen in VOID_LOOKS looks, LOOK_SECONDS apart, while it was
+# timed; such a side is stopped and run again at most VOID_RETRIES times.
+LOOK_SECONDS="${LARGE_SESSION_LOOK_SECONDS:-10}"
+VOID_LOOKS="${LARGE_SESSION_VOID_LOOKS:-2}"
+VOID_RETRIES="${LARGE_SESSION_VOID_RETRIES:-2}"
+# What voids: `load` (somebody's build, or any other busy process that is not the benchmark's), `builds`, or `off`.
+VOID_ON="${LARGE_SESSION_VOID:-load}"
+# A process that is not the benchmark's own counts as load from this share of one core.
+LOAD_CPU="${LARGE_SESSION_LOAD_CPU:-20}"
+BUILD_NAMES='^(xcodebuild|swift-frontend|swift-build|swiftc|clang|clang[+][+]|rustc|cargo|ld|zig|ibtool|actool|esbuild)$'
+# System services the app under test keeps busy itself (drawing, web content, launches, its own hang and crash
+# reports), and Terminal.app and Finder, which the tab content lane asks to open things: never somebody else's load.
+# No backslash in either pattern: awk reads them as strings first.
+SYSTEM_NAMES="${LARGE_SESSION_SYSTEM_NAMES:-^(WindowServer|kernel_task|launchd|logd|Terminal|Finder|com[.]apple[.]WebKit[.].*|com[.]apple[.]AppKit[.].*|runningboardd|launchservicesd|lsd|tccd|syspolicyd|trustd|cfprefsd|distnoted|coreaudiod|ReportCrash|spindump|osanalyticshelper|diagnosticd|sandboxd|securityd|secd|opendirectoryd|fseventsd|notifyd|VTDecoderXPCService|VTEncoderXPCService|MTLCompilerService|ViewBridgeAuxiliary|pboard|loginwindow|universalaccessd|hidd|fontd|iconservicesagent|iconservicesd|coreservicesd|sysmond)\$}"
+# The line of callers that wait for the Mac (--wait), and how often a waiter looks.
+QUEUE="$ROOT/queue"
+QUEUE_POLL="${LARGE_SESSION_QUEUE_POLL:-15}"
 
 say() { printf 'large-session-run: %s\n' "$*"; }
 die() { printf 'large-session-run: %s\n' "$1" >&2; exit "${2:-1}"; }
@@ -98,6 +138,9 @@ job_running() {
   [[ "$printed" == *"state = running"* ]]
 }
 
+# xml TEXT: TEXT as the content of a property list string.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
 holder() {
   if [[ -f "$ROOT/lock/owner" ]]; then cat "$ROOT/lock/owner"; else echo "(no owner file)"; fi
 }
@@ -106,14 +149,92 @@ status() {
   if job_running; then
     say "RUNNING on $(hostname -s): $(holder)"
     [[ -f "$ROOT/lock/run" ]] && say "log: $(cat "$ROOT/lock/run")/run.log"
+    queue_status
     return 0
   fi
   say "idle on $(hostname -s)"
+  queue_status
   # shellcheck disable=SC2012 # run ids are timestamps
   ls -1t "$ROOT/runs" 2>/dev/null | head -n 5 | while read -r id; do
     say "  run $id: $(cat "$ROOT/runs/$id/exit" 2>/dev/null || echo unfinished) $(head -c 200 "$ROOT/runs/$id/owner" 2>/dev/null || true)"
   done
   return 1
+}
+
+# ---------------------------------------------------------------- the line of waiting callers (first come, first served)
+
+# stamp_now: the time now as twenty digits (nanoseconds since 1970), so tickets sort by arrival.
+stamp_now() { python3 -c 'import time; print("%020d" % time.time_ns())' 2>/dev/null || printf '0%s000000000\n' "$(date +%s)"; }
+
+# born_of PID: when the process started (ps lstart): a PID alone may be another process later.
+born_of() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed -e 's/^ //' -e 's/ $//'; }
+
+# held PID: whether somebody holds the process stopped (SIGSTOP).
+held() { [[ "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" == T* ]]; }
+
+# take_ticket WHO ARGUMENTS...: this caller's place in the line, the file $QUEUE/<arrival>-<PID> (its start time, who,
+# what it asked for); sets `ticket`.
+take_ticket() {
+  local who="$1"
+  shift
+  mkdir -p "$QUEUE"
+  ticket="$(stamp_now)-$$"
+  { born_of "$$"; printf '%s\n' "$who"; printf '%s\n' "$*"; } > "$QUEUE/.$ticket.tmp"
+  mv "$QUEUE/.$ticket.tmp" "$QUEUE/$ticket"
+}
+
+# drop_ticket: this caller leaves the line (it got the Mac, or it ends).
+drop_ticket() {
+  if [[ -n "${ticket:-}" ]]; then rm -f "$QUEUE/$ticket"; fi
+  ticket=""
+}
+
+# queue_line: the tickets of the waiters that are alive, the one that came first first, one a line. A ticket whose
+# process is gone (or whose PID is another process now) is removed.
+queue_line() {
+  local name pid
+  # shellcheck disable=SC2012 # the names are digits and a PID
+  for name in $(ls -1 "$QUEUE" 2>/dev/null | sort); do
+    pid="${name##*-}"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && [[ "$(born_of "$pid")" == "$(head -n 1 "$QUEUE/$name" 2>/dev/null)" ]]; then
+      printf '%s\n' "$name"
+    else
+      rm -f "$QUEUE/$name"
+    fi
+  done
+  return 0
+}
+
+# queue_ahead [TICKET]: the waiters that go before TICKET (before anybody, with none): alive, came earlier, not held.
+queue_ahead() {
+  local name
+  for name in $(queue_line); do
+    [[ -n "${1:-}" && "$name" == "$1" ]] && break
+    held "${name##*-}" || printf '%s\n' "$name"
+  done
+  return 0
+}
+
+# queue_status: the line, as --status prints it.
+queue_status() {
+  local name pid n=0
+  for name in $(queue_line); do
+    n=$((n + 1))
+    pid="${name##*-}"
+    say "  waiting $n: pid $pid$(if held "$pid"; then printf ' (held stopped: later ones pass)'; fi), $(sed -n 2p "$QUEUE/$name" 2>/dev/null): $(sed -n 3p "$QUEUE/$name" 2>/dev/null | cut -c1-200)"
+  done
+  return 0
+}
+
+# The lock: the folder $ROOT/lock, made atomically by the caller that starts a run and removed by the run's job when it
+# ends. It is held while the job runs or while the caller that made it is still starting the job (its PID).
+lock_held() {
+  job_running && return 0
+  [[ -d "$ROOT/lock" ]] || return 1
+  local pid
+  pid="$(cat "$ROOT/lock/pid" 2>/dev/null || true)"
+  if [[ -n "$pid" ]]; then kill -0 "$pid" 2>/dev/null; return $?; fi
+  [[ -n "$(find "$ROOT/lock" -maxdepth 0 -mmin -1 2>/dev/null)" ]]  # made this minute, its PID not written yet
 }
 
 # follow RUN: prints the run's log as it grows until its `exit` file is there; this command's exit code is the run's.
@@ -143,7 +264,66 @@ follow() {
 
 # heavy_builds: the compilers and build tools at work on this Mac now, anybody's (one line each: pid, CPU %, name).
 heavy_builds() {
-  ps -axc -o pid=,pcpu=,command= | awk '$2 >= 5 && $3 ~ /^(xcodebuild|swift-frontend|swift-build|swiftc|clang|clang\+\+|rustc|cargo|ld|zig|ibtool|actool|esbuild)$/ { print $1 " " $2 "% " $3 }'
+  ps -axc -o pid=,pcpu=,command= | awk -v builds="$BUILD_NAMES" '$2 >= 5 && $3 ~ builds { print $1 " " $2 "% " $3 }'
+}
+
+# look_for_load SUITE APP TAG: one look at what runs on this Mac that is not the benchmark's own. One line each:
+# `build PID CPU% NAME` for a compiler or build tool (5% CPU or more), `load PID CPU% NAME` for any other process at
+# LOAD_CPU or more. The benchmark's own: this runner and what it started (the suite SUITE and its children: the
+# suite's cargo build of the mock agent is the suite's work), every process whose executable or arguments name the
+# app bundle APP, the terminal hosts and holders whose --owner names TAG, and everything those started.
+look_for_load() {
+  { ps -axo pid=,ppid=,pcpu=,comm= || true; echo "--arguments--"; ps -axo pid=,command= || true; } | awk \
+    -v runner="$$" -v suite="${1:-0}" -v app="${2:-}" -v tag="${3:-}" -v least="$LOAD_CPU" -v builds="$BUILD_NAMES" -v spared="$SYSTEM_NAMES" '
+    $0 == "--arguments--" { second = 1; next }
+    !second { n++; pid[n] = $1; parent[$1] = $2; cpu[$1] = $3 + 0; p = $1; $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); exe[p] = $0; next }
+    { p = $1; $1 = ""; line[p] = $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        p = pid[i]
+        if (p == runner || p == suite) own[p] = 1
+        else if (app != "" && (index(exe[p], app) == 1 || index(line[p], app) > 0)) own[p] = 1
+        else if (tag != "" && index(line[p], ":" tag "@") > 0) own[p] = 1
+      }
+      for (i = 1; i <= n; i++) {
+        p = pid[i]
+        mine = 0
+        q = p
+        for (hops = 0; q + 0 > 1 && hops < 64; hops++) {
+          if (q in own) { mine = 1; break }
+          q = (q in parent) ? parent[q] : 0
+        }
+        if (mine) continue
+        name = exe[p]
+        sub(/.*\//, "", name)
+        if (name ~ builds) { if (cpu[p] >= 5) print "build " p " " cpu[p] "% " name }
+        else if (cpu[p] >= least + 0 && name !~ spared) print "load " p " " cpu[p] "% " name
+      }
+    }'
+}
+
+# load_streak STATE: the lines of one look on stdin; the file STATE keeps, per PID of a `load` line, in how many looks
+# in a row that process was busy. Prints the longest such row now (0: no process was busy in this look).
+load_streak() {
+  awk -v state="$1" '
+    BEGIN { while ((getline row < state) > 0) { split(row, part, " "); was[part[1]] = part[2] }; close(state) }
+    $1 == "load" { now[$2] = (($2 in was) ? was[$2] : 0) + 1; if (now[$2] > best) best = now[$2] }
+    END { printf "" > state; for (p in now) print p, now[p] > state; print best + 0 }'
+}
+
+# descendants PID: every process that descends from PID, one a line: its PID, a bar, when it started.
+descendants() {
+  ps -ax -o pid=,ppid=,lstart= | awk -v root="$1" '
+    { pid[NR] = $1; parent[$1] = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); born[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        p = parent[pid[i]]
+        for (hops = 0; p + 0 > 1 && hops < 64; hops++) {
+          if (p == root) { print pid[i] "|" born[i]; break }
+          p = (p in parent) ? parent[p] : 0
+        }
+      }
+    }'
 }
 
 # wait_lock_free: until no other task holds ~/measure.lock (a build must not start under somebody's timing).
@@ -180,34 +360,120 @@ release_measure_lock() {
   measure_lock_mine=0
 }
 
-# wait_quiet: until no compiler or build runs on this Mac (two looks 10 s apart); exits 75 past QUIET_WAIT.
+# busy_now: what makes this Mac not quiet now: somebody's build, or (unless LARGE_SESSION_VOID=builds|off) any other
+# busy process that is not this runner's. One line each, as look_for_load prints them.
+busy_now() {
+  if [[ "$VOID_ON" == load ]]; then look_for_load || true; else heavy_builds | sed 's/^/build /' || true; fi
+}
+
+# wait_quiet [soft]: until nothing of anybody's is busy on this Mac (two looks 10 s apart). Past QUIET_WAIT it exits
+# 75; with `soft` it returns 1 instead (a run that holds measured sides goes on, and marks the side it then times).
 wait_quiet() {
-  local deadline=$((SECONDS + QUIET_WAIT)) seen told=0
+  local deadline=$((SECONDS + QUIET_WAIT)) seen told=0 soft="${1:-}"
   while :; do
-    seen="$(heavy_builds)"
+    seen="$(busy_now)"
     if [[ -z "$seen" ]]; then
       sleep 10
-      seen="$(heavy_builds)"
+      seen="$(busy_now)"
       [[ -z "$seen" ]] && return 0
     fi
-    (( told )) || say "not timing yet: a build is running on this Mac ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';'))"
+    (( told )) || say "not timing yet: this Mac is busy with somebody's work ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';'))"
     told=1
-    (( SECONDS < deadline )) || die "refused to time: a build was still running after $QUIET_WAIT s ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';'))" 75
+    if (( SECONDS >= deadline )); then
+      if [[ "$soft" == soft ]]; then
+        say "this Mac was still busy after $QUIET_WAIT s ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';')): timing beside it, the side is marked contaminated"
+        return 1
+      fi
+      die "refused to time: this Mac was still busy after $QUIET_WAIT s ($(printf '%s' "$seen" | head -n 4 | tr '\n' ';'))" 75
+    fi
     sleep 30
   done
 }
 
-# record_host OUT SIDE SHA: adds `run_here` to OUT/report.json: the side, the commit, uptime and builds around the run.
+# record_host OUT SIDE SHA STATE TRY SECONDS TRIES: what the Mac did around one try of a side, written to
+# OUT/side.json and, for a try that is kept, into OUT/report.json as `run_here`: the side, the commit, uptime and
+# load average before and after, what of somebody else's was seen while it was timed (builds and other busy
+# processes: lines, looks, the longest row of looks), whether that makes it `contaminated`, and the tries stopped
+# before it. STATE is `kept` or `voided` (a stopped try: one line is added to the file TRIES, which the kept try
+# reads back). The looks come in LS_LOOKS, LS_BUILD_LOOKS, LS_LOAD_LOOKS, LS_BUILD_ROW, LS_LOAD_ROW, LS_NOT_QUIET.
 record_host() {
-  python3 - "$1" "$2" "$3" <<'PY' || true
-import json, os, subprocess, sys
-out, side, sha = sys.argv[1:4]
+  LS_VOID_LOOKS="$VOID_LOOKS" LS_LOOK_SECONDS="$LOOK_SECONDS" LS_VOID_RETRIES="$VOID_RETRIES" LS_LOADED_OK="${loaded_ok:-0}" \
+    LS_VOID_ON="$VOID_ON" LS_LOAD_CPU="$LOAD_CPU" LS_RUNNER_VERSION="$RUNNER_VERSION" python3 - "$@" <<'PY' || true
+import json, os, re, subprocess, sys
+out, side, sha, state, attempt, seconds, tries = (sys.argv[1:8] + [""] * 7)[:7]
 def lines(name):
     try:
         with open(os.path.join(out, name)) as handle:
             return [line.strip() for line in handle if line.strip()]
     except OSError:
         return []
+def load(text):
+    found = re.search(r"load averages?:\s*(\d+[.,]\d+),?\s+(\d+[.,]\d+),?\s+(\d+[.,]\d+)", text or "")
+    return [float(value.replace(",", ".")) for value in found.groups()] if found else None
+def whole(text, default=0):
+    return int(text) if str(text or "").isdigit() else default
+env = lambda name, default=0: whole(os.environ.get(name), default)
+def tool(*command):
+    try:
+        return subprocess.run(list(command), capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+builds, others = lines("builds-during.txt"), lines("load-during.txt")
+# `PID CPU% NAME` and `LOOK PID CPU% NAME`: the name is everything after the share of a core.
+name_of = lambda row: row.split("% ", 1)[-1].strip()
+seen = {}
+for row in others:
+    part = row.split()
+    entry = seen.setdefault(name_of(row), {"looks": set(), "max_cpu": 0.0})
+    entry["looks"].add(part[0])
+    try:
+        entry["max_cpu"] = max(entry["max_cpu"], float(part[2].rstrip("%").replace(",", ".")))
+    except (IndexError, ValueError):
+        pass
+rule = {"looks_in_a_row": env("LS_VOID_LOOKS", 2), "look_seconds": env("LS_LOOK_SECONDS", 10), "retries": env("LS_VOID_RETRIES", 2),
+        "on": os.environ.get("LS_VOID_ON") or "load", "load_cpu_pct": env("LS_LOAD_CPU", 20)}
+looks, build_looks, load_looks = env("LS_LOOKS"), env("LS_BUILD_LOOKS"), env("LS_LOAD_LOOKS")
+build_row, load_row = env("LS_BUILD_ROW"), env("LS_LOAD_ROW")
+why = []
+if build_row >= rule["looks_in_a_row"]:
+    why.append(f"somebody's build ran while it was timed: {build_row} looks in a row, {build_looks} of {looks} in all "
+               f"({', '.join(sorted({name_of(row) for row in builds})) or '?'})")
+if load_row >= rule["looks_in_a_row"] and rule["on"] != "builds":
+    why.append(f"a process that is not the benchmark's was busy while it was timed: {load_row} looks in a row, {load_looks} of {looks} in all "
+               f"({', '.join(sorted(seen)) or '?'})")
+if os.environ.get("LS_NOT_QUIET") == "1":
+    why.append("the Mac was not quiet when it started (the wait for quiet ran out)")
+before, after = (lines("uptime-before.txt") or [None])[0], (lines("uptime-after.txt") or [None])[0]
+entry = {
+    "side": side, "commit": sha, "host": os.uname().nodename,
+    "memory_gib": whole(tool("sysctl", "-n", "hw.memsize")) >> 30, "macos": tool("sw_vers", "-productVersion"),
+    "uptime_before": before, "uptime_after": after, "load_before": load(before), "load_after": load(after),
+    "builds_before": lines("builds-before.txt"), "builds_after": lines("builds-after.txt"),
+    "builds_during": sorted({name_of(row) for row in builds}), "build_samples_during": len(builds),
+    "build_lines_during": len(builds), "load_lines_during": len(others),
+    "looks": looks, "build_looks": build_looks, "load_looks": load_looks, "build_looks_in_a_row": build_row, "load_looks_in_a_row": load_row,
+    "load_during": {name: {"looks": len(value["looks"]), "max_cpu_pct": value["max_cpu"]} for name, value in sorted(seen.items())},
+    "contaminated": bool(why), "contaminated_why": "; ".join(why) or None,
+    "state": state or "kept", "try": whole(attempt, 1), "seconds": whole(seconds), "loaded_ok": os.environ.get("LS_LOADED_OK") == "1",
+    "void_rule": rule, "runner_version": env("LS_RUNNER_VERSION")}
+if state == "voided":
+    brief = {key: entry[key] for key in ("try", "seconds", "looks", "build_looks", "load_looks", "build_looks_in_a_row", "load_looks_in_a_row",
+                                         "build_lines_during", "load_lines_during", "builds_during", "load_during", "load_before", "load_after")}
+    if tries:
+        with open(tries, "a") as handle:
+            handle.write(json.dumps(brief) + "\n")
+else:
+    stopped = []
+    try:
+        with open(tries) as handle:
+            stopped = [json.loads(line) for line in handle if line.strip()]
+    except (OSError, ValueError):
+        pass
+    entry["voided_tries"] = stopped
+with open(os.path.join(out, "side.json"), "w") as handle:
+    json.dump(entry, handle, indent=1)
+if state == "voided":
+    sys.exit(0)
 path = os.path.join(out, "report.json")
 try:
     with open(path) as handle:
@@ -216,14 +482,7 @@ except (OSError, ValueError):
     sys.exit(0)
 if not isinstance(report, dict):
     sys.exit(0)
-names = lambda rows: sorted({row.split()[-1] for row in rows})
-report["run_here"] = {
-    "side": side, "commit": sha, "host": os.uname().nodename,
-    "memory_gib": int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout or 0) >> 30,
-    "macos": subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip(),
-    "uptime_before": (lines("uptime-before.txt") or [None])[0], "uptime_after": (lines("uptime-after.txt") or [None])[0],
-    "builds_before": lines("builds-before.txt"), "builds_after": lines("builds-after.txt"),
-    "builds_during": names(lines("builds-during.txt")), "build_samples_during": len(lines("builds-during.txt"))}
+report["run_here"] = entry
 with open(path, "w") as handle:
     json.dump(report, handle, indent=1)
 PY
@@ -257,6 +516,9 @@ link_build() {
   mkdir -p "$ROOT/builds"
   ln -sfn "$ROOT/cache/apps/$2" "$ROOT/builds/$1"
 }
+
+# runner_version FILE: the RUNNER_VERSION a copy of this script states (nothing for one from before it had any).
+runner_version() { sed -n 's/^RUNNER_VERSION=\([0-9][0-9]*\).*/\1/p' "$1" 2>/dev/null | head -n 1; }
 
 # build_tag SHA: the tag a build of the commit by this task gets.
 build_tag() { if [[ -n "${FIXED_TAG:-}" ]]; then printf '%s\n' "$FIXED_TAG"; else printf 'ls-%s-%s\n' "$TAG_WHO" "${1:0:8}"; fi; }
@@ -329,6 +591,151 @@ build() {
   printf '%s\n' "$app"
 }
 
+# start_bench APP OUT: the suite on APP, in the background, its output in OUT/bench.log; sets bench_pid.
+start_bench() {
+  local app="$1" out="$2"
+  ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/cmux-next/split-spring-terminal.py \
+      --tag "$(basename "$app" .app | sed 's/^cmux DEV //')" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
+      --symbols "$(dirname "$app")/symbols" \
+      ${bench_args[@]+"${bench_args[@]}"} ) > "$out/bench.log" 2>&1 &
+  bench_pid=$!
+}
+
+# end_app APP: the tagged app and its daemons, ended (after the suite, or after a side that was stopped).
+end_app() { python3 "$harness/scripts/cmux-next/tag_teardown.py" "$1" >/dev/null 2>&1 || true; }
+
+# stop_bench APP: ends a suite that is being timed (its PID; its own handlers end what it started), then the tagged
+# app, then whatever the suite had started that is still there (each by its PID and start time, never by a name).
+stop_bench() {
+  local app="$1" strays line pid born
+  [[ -n "${bench_pid:-}" ]] || return 0
+  strays="$(descendants "$bench_pid" || true)"
+  kill -TERM "$bench_pid" 2>/dev/null || true
+  # Its handlers end the app and the agents it started; one that does not end in STOP_WAIT seconds is killed.
+  local waited=0
+  while kill -0 "$bench_pid" 2>/dev/null && (( waited < ${LARGE_SESSION_STOP_WAIT:-180} )); do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$bench_pid" 2>/dev/null; then
+    say "the stopped suite (pid $bench_pid) did not end in $waited s: killed"
+    kill -KILL "$bench_pid" 2>/dev/null || true
+  fi
+  wait "$bench_pid" 2>/dev/null || true
+  bench_pid=""
+  end_app "$app"
+  while IFS= read -r line; do
+    pid="${line%%|*}" born="${line#*|}"
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    if kill -0 "$pid" 2>/dev/null && [[ "$(born_of "$pid")" == "$born" ]]; then
+      say "ending a process the stopped suite left: pid $pid ($(ps -o comm= -p "$pid" 2>/dev/null | cut -c1-80))"
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done <<< "$strays"
+}
+
+# measure_side SIDE I APP SHA: one side of one run, timed. A side timed beside somebody else's work is void for
+# timings: a build seen in VOID_LOOKS looks in a row while the suite runs, or one other process that is not the
+# benchmark's busy in that many looks in a row, ends this try (the suite is stopped, what it wrote goes to
+# $RUN/void/), the Mac is waited quiet and the side runs again, at most VOID_RETRIES times. The last try runs to its
+# end whatever starts beside it and is kept, marked contaminated (record_host). --loaded-ok stops nothing.
+measure_side() {
+  local side="$1" i="$2" app="$3" sha="$4" out="$RUN/$1-$2" tries="$RUN/void/$1-$2.tries" tag
+  local attempt=0 need_quiet=0 not_quiet looks build_looks load_looks build_row build_worst load_row load_worst seen builds loads stop began tick follow_pid
+  tag="$(basename "$app" .app | sed 's/^cmux DEV //')"
+  mkdir -p "$RUN/void"
+  : > "$tries"
+  while :; do
+    attempt=$((attempt + 1))
+    not_quiet=0
+    if (( loaded_ok )); then
+      say "--loaded-ok: timing beside whatever else runs on this Mac; counts hold, times do not"
+    elif (( need_quiet )) || [[ -n "$(busy_now)" ]]; then
+      # Somebody's work started under the lock: the lock goes back while this run waits for it.
+      release_measure_lock
+      wait_quiet soft || not_quiet=1
+      take_measure_lock
+    fi
+    mkdir -p "$out"
+    uptime > "$out/uptime-before.txt"
+    heavy_builds > "$out/builds-before.txt"
+    : > "$out/builds-during.txt"
+    : > "$out/load-during.txt"
+    rm -f "$out/.load-rows"
+    say "measuring $side ${sha:0:12}, run $i of $runs$(if (( attempt > 1 )); then printf ', try %d of %d' "$attempt" "$((VOID_RETRIES + 1))"; fi) (log $out/bench.log); uptime:$(cat "$out/uptime-before.txt")"
+    app_running="$app"
+    began=$SECONDS looks=0 build_looks=0 load_looks=0 build_row=0 build_worst=0 load_row=0 load_worst=0 stop=0 seen=""
+    start_bench "$app" "$out"
+    # The suite's own lines, as they come, in the run's log.
+    tail -n +1 -F "$out/bench.log" 2>/dev/null > >(grep --line-buffered -E '^(large-session|LARGE-SESSION)') &
+    follow_pid=$!  # the tail; its grep ends with it
+    # Somebody else's work that starts while this side is timed is seen here, every LOOK_SECONDS, and written down
+    # (builds-during.txt: `PID CPU% NAME`; load-during.txt: `LOOK PID CPU% NAME`).
+    while kill -0 "$bench_pid" 2>/dev/null; do
+      for (( tick = 0; tick < LOOK_SECONDS; tick++ )); do
+        kill -0 "$bench_pid" 2>/dev/null || break 2
+        sleep 1
+      done
+      seen="$(look_for_load "$bench_pid" "$app" "$tag" || true)"
+      looks=$((looks + 1))
+      builds="$(printf '%s\n' "$seen" | sed -n 's/^build //p')"
+      loads="$(printf '%s\n' "$seen" | sed -n 's/^load //p')"
+      if [[ -n "$builds" ]]; then
+        build_looks=$((build_looks + 1)) build_row=$((build_row + 1))
+        printf '%s\n' "$builds" >> "$out/builds-during.txt"
+      else
+        build_row=0
+      fi
+      if (( build_row > build_worst )); then build_worst=$build_row; fi
+      if [[ -n "$loads" ]]; then
+        load_looks=$((load_looks + 1))
+        printf '%s\n' "$loads" | sed "s/^/$looks /" >> "$out/load-during.txt"
+      fi
+      load_row="$(printf '%s\n' "$seen" | load_streak "$out/.load-rows" || echo 0)"
+      if (( load_row > load_worst )); then load_worst=$load_row; fi
+      if (( loaded_ok || not_quiet || attempt > VOID_RETRIES )) || [[ "$VOID_ON" == off ]]; then continue; fi
+      if (( build_row >= VOID_LOOKS )) || { [[ "$VOID_ON" == load ]] && (( load_row >= VOID_LOOKS )); }; then
+        stop=1
+        break
+      fi
+    done
+    if (( stop )); then
+      say "VOID: $side run $i, try $attempt, $((SECONDS - began)) s in: somebody else's work ran while it was timed ($(printf '%s\n' "$seen" | awk '{ $2 = ""; print }' | tr -s ' ' | tr '\n' ';' | cut -c1-300)): this try is stopped and the side runs again when the Mac is quiet"
+      uptime > "$out/uptime-after.txt"
+      stop_bench "$app"
+      app_running=""
+      kill "$follow_pid" 2>/dev/null || true
+      wait "$follow_pid" 2>/dev/null || true
+      heavy_builds > "$out/builds-after.txt"
+      LS_LOOKS="$looks" LS_BUILD_LOOKS="$build_looks" LS_LOAD_LOOKS="$load_looks" LS_BUILD_ROW="$build_worst" LS_LOAD_ROW="$load_worst" LS_NOT_QUIET="$not_quiet" \
+        record_host "$out" "$side" "$sha" voided "$attempt" "$((SECONDS - began))" "$tries"
+      rm -rf "${RUN:?}/void/$side-$i.try$attempt"
+      mv "$out" "$RUN/void/$side-$i.try$attempt"
+      need_quiet=1
+      continue
+    fi
+    wait "$bench_pid" || code=$?
+    bench_pid=""
+    sleep 1
+    kill "$follow_pid" 2>/dev/null || true
+    wait "$follow_pid" 2>/dev/null || true
+    end_app "$app"
+    app_running=""
+    uptime > "$out/uptime-after.txt"
+    heavy_builds > "$out/builds-after.txt"
+    LS_LOOKS="$looks" LS_BUILD_LOOKS="$build_looks" LS_LOAD_LOOKS="$load_looks" LS_BUILD_ROW="$build_worst" LS_LOAD_ROW="$load_worst" LS_NOT_QUIET="$not_quiet" \
+      record_host "$out" "$side" "$sha" kept "$attempt" "$((SECONDS - began))" "$tries"
+    # side.json holds the verdict (record_host): one rule, written once.
+    if grep -q '"contaminated": true' "$out/side.json" 2>/dev/null; then
+      say "CONTAMINATED: $side run $i (try $attempt): a build in $build_looks and another busy process in $load_looks of $looks looks (in a row: $build_worst and $load_worst)$(if (( not_quiet )); then printf ', and the Mac was not quiet at its start'; fi): its counts are kept, its times are void (the summary leaves them out)"
+    else
+      say "quiet: $side run $i (try $attempt): a build in $build_looks and another busy process in $load_looks of $looks looks (in a row: $build_worst and $load_worst)"
+    fi
+    [[ -f "$out/report.json" ]] || say "NO REPORT from $side run $i (exit $code): the last lines of $out/bench.log: $(tail -n 5 "$out/bench.log" | tr '\n' ' ' | cut -c1-600)"
+    return 0
+  done
+}
+
 job() {
   RUN="$1"
   shift
@@ -354,7 +761,7 @@ job() {
       *) bench_args+=("$1"); shift ;;
     esac
   done
-  bench_pid="" app_running="" sampler_pid="" measure_lock_mine=0
+  bench_pid="" app_running="" measure_lock_mine=0
   # shellcheck disable=SC2329 # run by the trap
   finish() {
     local code=$?
@@ -366,7 +773,6 @@ job() {
     if [[ -n "$app_running" && -n "${harness:-}" ]]; then
       python3 "$harness/scripts/cmux-next/tag_teardown.py" "$app_running" >/dev/null 2>&1 || true
     fi
-    if [[ -n "${sampler_pid:-}" ]]; then kill "$sampler_pid" 2>/dev/null || true; fi
     release_measure_lock
     echo "$code" > "$RUN/exit"
     rm -rf "$ROOT/lock"
@@ -397,8 +803,15 @@ job() {
   # The installed copy follows the default harness's own; a run on another harness (a task's branch, --harness)
   # leaves it alone (such a run put its older runner over the installed one, mini-cmux15 2026-12-07).
   if [[ -z "$harness_ref" ]] && ! cmp -s "$harness/scripts/cmux-next/large-session-run-here.sh" "$ROOT/run-here.sh" 2>/dev/null; then
-    cp "$harness/scripts/cmux-next/large-session-run-here.sh" "$ROOT/run-here.sh.new" && chmod +x "$ROOT/run-here.sh.new" \
-      && mv "$ROOT/run-here.sh.new" "$ROOT/run-here.sh" && say "installed this harness's runner as $ROOT/run-here.sh"
+    local theirs mine
+    theirs="$(runner_version "$harness/scripts/cmux-next/large-session-run-here.sh")"
+    mine="$(runner_version "$ROOT/run-here.sh")"
+    if (( ${theirs:-0} >= ${mine:-0} )); then
+      cp "$harness/scripts/cmux-next/large-session-run-here.sh" "$ROOT/run-here.sh.new" && chmod +x "$ROOT/run-here.sh.new" \
+        && mv "$ROOT/run-here.sh.new" "$ROOT/run-here.sh" && say "installed this harness's runner as $ROOT/run-here.sh"
+    else
+      say "kept the installed runner (version ${mine:-0}): this harness's is older (version ${theirs:-0})"
+    fi
   fi
 
   wait_lock_free
@@ -464,6 +877,7 @@ job() {
       n=$((n + 1))
       mkdir -p "$RUN/base-$n"
       cp "$d/report.json" "$RUN/base-$n/report.json"
+      [[ -f "$d/side.json" ]] && cp "$d/side.json" "$RUN/base-$n/side.json"
     done
     (( n > 0 )) || die "--base-from $base_from: no report under $ROOT/runs/$from_run/$from_side-*" 66
     grep -q "\"commit\": \"$base\"" "$RUN/base-1/report.json" || die "--base-from $base_from: those reports are not of the base commit ${base:0:12}" 66
@@ -474,53 +888,14 @@ job() {
   # Quiet first, then the lock: a run that waits for somebody's build must not hold the lock while it waits.
   (( loaded_ok )) || wait_quiet
   take_measure_lock
-  local i side app sha out order
+  local i side app sha order
   for (( i = 1; i <= runs; i++ )); do
     order=("${sides[@]}")
     # Interleaved: base, head, then head, base, so a drift of the Mac over the hour is not one side's.
     if (( ${#sides[@]} == 2 && i % 2 == 0 )); then order=(head base); fi
     for side in "${order[@]}"; do
       if [[ "$side" == base ]]; then app="$base_app" sha="$base"; else app="$head_app" sha="$head"; fi
-      out="$RUN/$side-$i"
-      mkdir -p "$out"
-      if (( loaded_ok )); then
-        say "--loaded-ok: timing beside whatever builds run on this Mac; counts hold, times do not"
-      elif [[ -n "$(heavy_builds)" ]]; then
-        # A build started under the lock: the lock goes back while this run waits for it.
-        release_measure_lock
-        wait_quiet
-        take_measure_lock
-      fi
-      uptime > "$out/uptime-before.txt"
-      heavy_builds > "$out/builds-before.txt"
-      say "measuring $side ${sha:0:12}, run $i of $runs (log $out/bench.log); uptime:$(cat "$out/uptime-before.txt")"
-      # Other builds that start while this run is timed are written down every 30 s (the suite's own cargo build of
-      # the mock agent is one of them, once per harness).
-      ( while :; do sleep 30; heavy_builds; done ) > "$out/builds-during.txt" 2>/dev/null &
-      sampler_pid=$!
-      app_running="$app"
-      ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/cmux-next/split-spring-terminal.py \
-          --tag "$(basename "$app" .app | sed 's/^cmux DEV //')" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
-          --symbols "$(dirname "$app")/symbols" \
-          ${bench_args[@]+"${bench_args[@]}"} ) > "$out/bench.log" 2>&1 &
-      bench_pid=$!
-      # The suite's own lines, as they come, in the run's log.
-      tail -n +1 -F "$out/bench.log" 2>/dev/null > >(grep --line-buffered -E '^(large-session|LARGE-SESSION)') &
-      local follow_pid=$!  # the tail; its grep ends with it
-      wait "$bench_pid" || code=$?
-      bench_pid=""
-      sleep 1
-      kill "$follow_pid" 2>/dev/null || true
-      wait "$follow_pid" 2>/dev/null || true
-      python3 "$harness/scripts/cmux-next/tag_teardown.py" "$app" >/dev/null 2>&1 || true
-      app_running=""
-      kill "$sampler_pid" 2>/dev/null || true
-      wait "$sampler_pid" 2>/dev/null || true
-      sampler_pid=""
-      uptime > "$out/uptime-after.txt"
-      heavy_builds > "$out/builds-after.txt"
-      record_host "$out" "$side" "$sha"
-      [[ -f "$out/report.json" ]] || say "NO REPORT from $side run $i (exit $code): the last lines of $out/bench.log: $(tail -n 5 "$out/bench.log" | tr '\n' ' ' | cut -c1-600)"
+      measure_side "$side" "$i" "$app" "$sha"
     done
   done
   release_measure_lock
@@ -543,12 +918,17 @@ job() {
 
 # ---------------------------------------------------------------- the command (an ssh shell)
 
+# Sourced by its tests (LARGE_SESSION_LIB=1): the functions above, nothing run.
+if [[ "${LARGE_SESSION_LIB:-}" == 1 ]]; then
+  # shellcheck disable=SC2317 # reached when the file is run, not sourced
+  return 0 2>/dev/null || exit 0
+fi
 if [[ "${1:-}" == "--job" ]]; then
   shift
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,64p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
@@ -598,32 +978,34 @@ if (( memory_gib < 32 && ! small_host_ok )); then
 fi
 launchctl print "$DOMAIN" >/dev/null 2>&1 || die "$(id -un) has no console session on this Mac ($DOMAIN): log it in on the screen (auto-login or Screen Sharing)" 69
 mkdir -p "$ROOT/runs"
-# The lock: the folder $ROOT/lock, made atomically by the caller that starts a run and removed by the run's job when it
-# ends. It is held while the job runs or while the caller that made it is still starting the job (its PID).
-lock_held() {
-  job_running && return 0
-  [[ -d "$ROOT/lock" ]] || return 1
-  local pid
-  pid="$(cat "$ROOT/lock/pid" 2>/dev/null || true)"
-  if [[ -n "$pid" ]]; then kill -0 "$pid" 2>/dev/null; return $?; fi
-  [[ -n "$(find "$ROOT/lock" -maxdepth 0 -mmin -1 2>/dev/null)" ]]  # made this minute, its PID not written yet
-}
+# First come, first served: a caller that waits takes its ticket now, and starts only when the lock is free and
+# nobody who came earlier still waits. A caller that does not wait never passes one that does.
+ticket="" told=""
+trap drop_ticket EXIT
 while :; do
-  if mkdir "$ROOT/lock" 2>/dev/null; then
-    echo "$$" > "$ROOT/lock/pid"
-    break
-  fi
-  if ! lock_held; then
-    rm -rf "$ROOT/lock"  # left by a run that was killed: nobody holds it
-    continue
+  if (( wait_for_lock )) && [[ -z "$ticket" ]]; then take_ticket "$who" "${passed[@]}"; fi
+  ahead="$(queue_ahead "$ticket")"
+  if [[ -z "$ahead" ]]; then
+    if mkdir "$ROOT/lock" 2>/dev/null; then
+      echo "$$" > "$ROOT/lock/pid"
+      drop_ticket
+      break
+    fi
+    if ! lock_held; then
+      rm -rf "$ROOT/lock"  # left by a run that was killed: nobody holds it
+      continue
+    fi
+    now="waiting for: $(holder)"
+  else
+    now="waiting in line behind $(printf '%s\n' "$ahead" | wc -l | tr -d ' ') earlier caller(s), the first: $(sed -n 2p "$QUEUE/$(printf '%s\n' "$ahead" | head -n 1)" 2>/dev/null || true)"
   fi
   if (( ! wait_for_lock )); then
-    say "BUSY on $(hostname -s): $(holder)"
+    if lock_held; then say "BUSY on $(hostname -s): $(holder)"; else say "BUSY on $(hostname -s): $(printf '%s\n' "$ahead" | wc -l | tr -d ' ') caller(s) wait in line for it (first come, first served)"; fi
     say "one run at a time: wait for it (--wait), follow it (--attach), or take another Mac"
     exit 75
   fi
-  say "waiting for: $(holder)"
-  sleep 60  # the other run's end is the only thing waited for
+  if [[ "$now" != "$told" ]]; then say "$now"; told="$now"; fi
+  sleep "$QUEUE_POLL"  # the other run's end is the only thing waited for
 done
 launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true  # a dead run's label, if one was left
 id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -638,11 +1020,17 @@ cp "$0" "$run/runner.sh"
   # A login zsh, for the account's PATH (cargo, the toolchain store, Homebrew), then this script as the job.
   printf '<string>/bin/zsh</string><string>-lc</string><string>exec /bin/bash "$0" --job "$@"</string>\n'
   for arg in "$run/runner.sh" "$run" "${passed[@]:0:2}" --tag-who "${tag_who:-run}" "${passed[@]:2}"; do
-    printf '<string>%s</string>\n' "$(printf '%s' "$arg" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+    printf '<string>%s</string>\n' "$(xml "$arg")"
   done
   printf '</array>\n<key>ProcessType</key><string>Interactive</string>\n<key>RunAtLoad</key><true/>\n'
   printf '<key>StandardOutPath</key><string>%s/run.log</string>\n<key>StandardErrorPath</key><string>%s/run.log</string>\n' "$run" "$run"
-  printf '<key>EnvironmentVariables</key><dict><key>LARGE_SESSION_ROOT</key><string>%s</string></dict>\n</dict></plist>\n' "$ROOT"
+  # The job gets the caller's LARGE_SESSION_* settings (launchd gives it no environment of the caller's).
+  printf '<key>EnvironmentVariables</key><dict><key>LARGE_SESSION_ROOT</key><string>%s</string>\n' "$(xml "$ROOT")"
+  for name in $(compgen -A variable LARGE_SESSION_ || true); do
+    if [[ "$name" == LARGE_SESSION_ROOT || "$name" == LARGE_SESSION_LIB ]]; then continue; fi
+    printf '<key>%s</key><string>%s</string>\n' "$name" "$(xml "${!name}")"
+  done
+  printf '</dict>\n</dict></plist>\n'
 } > "$run/job.plist"
 if ! launchctl bootstrap "$DOMAIN" "$run/job.plist"; then
   rm -rf "$ROOT/lock"
