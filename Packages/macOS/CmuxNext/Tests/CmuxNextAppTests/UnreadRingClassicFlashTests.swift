@@ -93,7 +93,7 @@ import Testing
         let view = PaneOverlayView()
         view.setFrameSize(NSSize(width: 400, height: 300))
         func update(_ mark: AttentionMark?, readByEntry: Bool) {
-            view.update(showsRing: false, dim: 0, focusRing: FocusRingSettings(), border: PaneOverlayView.Border(shows: false),
+            view.update(dim: 0, border: PaneOverlayView.Border(shows: false),
                         attention: mark, attentionSettings: AttentionSettings(), readByEntry: readByEntry, animated: true)
         }
         update(AttentionMark(generation: 7), readByEntry: false)
@@ -111,7 +111,7 @@ import Testing
         view.setFrameSize(NSSize(width: 400, height: 300))
         let orange = ThemeRGB(hex: 0xFF8800)
         func update(_ mark: AttentionMark?, readByEntry: Bool) {
-            view.update(showsRing: false, dim: 0, focusRing: FocusRingSettings(), border: PaneOverlayView.Border(shows: false),
+            view.update(dim: 0, border: PaneOverlayView.Border(shows: false),
                         attention: mark, attentionSettings: AttentionSettings(), readByEntry: readByEntry, animated: true)
         }
         update(AttentionMark(color: orange, generation: 7), readByEntry: false)

@@ -186,11 +186,6 @@ export const ROW_LEVELS: {
     "layout.paneBorderColor": "hidden",
     "layout.paneBorderWidth": "hidden",
     "layout.paneBorder": "more",
-    "focusRing.style": "more",
-    "focusRing.contrast": "more",
-    "focusRing.showWhenSinglePane": "more",
-    "focusRing.color": "more",
-    "focusRing.width": "hidden",
     "sidebar.showChats": "more",
     "tabs.newTabNowPlaying": "more",
     "tabs.newTabWidgets.greeting": "more",
@@ -543,11 +538,6 @@ export const ROW_LEVELS: {
         into: "tabs.3",
         from: ["tabs.5"],
         title: "Opening and Focus",
-      },
-      {
-        into: "settings.group.panes",
-        from: ["settings.group.focusRing"],
-        title: "Pane Style",
       },
     ],
     newTab: [

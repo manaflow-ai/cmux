@@ -3,10 +3,10 @@
 //! `ConfigFieldReader`, `PaneRingConfigParser`, `StatusIndicatorConfigParser`, `ColumnLayoutSettings`
 //! and `ContextMenusSetting`.
 //!
-//! - `fields.focus_ring`, `fields.attention`, `fields.status_indicator`, `fields.status_behavior`
+//! - `fields.attention`, `fields.status_indicator`, `fields.status_behavior`
 //!   `{root}` answer `{values, defaults, diagnostics}`. `values` holds the keys the file set to a good
-//!   value (a color is `null` for the theme, else `{red, green, blue, alpha}`; `focusRing.cornerRadius`
-//!   `null` is "follow the pane"), `defaults` every key's default; the caller takes `values[k] ?? defaults[k]`.
+//!   value (a color is `null` for the theme, else `{red, green, blue, alpha}`), `defaults` every key's
+//!   default; the caller takes `values[k] ?? defaults[k]`.
 //! - `fields.column_layout` `{root}` answers `{values, diagnostics}`: every key resolved (`newColumnWidth`
 //!   is `{mode, fixed}`, `fixed` a number when the file named a share).
 //! - `fields.context_menus` `{root, contexts}` answers `{showCustomizeItem, layouts, diagnostics}`:
@@ -39,7 +39,6 @@ use reader::Reader;
 /// The ops this area answers; `None` for an op of another area.
 pub fn call(op: &str, request: &Value) -> Option<Result<Value, OpError>> {
     Some(match op {
-        "fields.focus_ring" => with_root(request, focus_ring),
         "fields.attention" => with_root(request, attention),
         "fields.status_indicator" => with_root(request, status_indicator),
         "fields.status_behavior" => with_root(request, status_behavior),
@@ -84,40 +83,6 @@ fn finish(
 }
 
 const FOCUS_STYLE: &[&str] = &["ring", "glow", "none"];
-
-#[allow(
-    clippy::indexing_slicing,
-    reason = "positions come from the value's own length or search, so they are in range"
-)]
-fn focus_ring(root: &Value) -> (Value, Vec<Value>) {
-    let mut direct = Vec::new();
-    let mut reader = Reader::open(root, "focusRing", &mut direct);
-    if let Some(r) = reader.as_mut() {
-        r.bool("enabled");
-        r.choice("style", FOCUS_STYLE);
-        r.choice("contrast", &["subtle", "standard", "strong"]);
-        r.color("color");
-        r.number("width");
-        match r.members.get("cornerRadius") {
-            Some(Value::String(text)) if text == "pane" => {
-                r.values.insert("cornerRadius".into(), Value::Null);
-            }
-            Some(Value::Null) => {
-                r.values.insert("cornerRadius".into(), Value::Null);
-            }
-            _ => r.points("cornerRadius", 0.0, 24.0),
-        }
-        r.bool("showWhenSinglePane");
-    }
-    let (mut out, diags) = finish(
-        reader,
-        direct,
-        &["enabled", "style", "contrast", "color", "width", "showWhenSinglePane"],
-        "focusRing",
-    );
-    out["defaults"]["cornerRadius"] = Value::Null;
-    (out, diags)
-}
 
 fn attention(root: &Value) -> (Value, Vec<Value>) {
     let mut direct = Vec::new();

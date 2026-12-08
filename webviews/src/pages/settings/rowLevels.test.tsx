@@ -133,19 +133,6 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(document.querySelector("[data-bg-shelf-drawer]")).not.toBeNull();
 });
 
-// Leo, 2026-11-19: "just have them be highlights." The active pane highlight color
-// (focusRing.color) is on its home page, Tabs and Panes, behind the More Options of the card that
-// holds the focus ring rows (Pane Style), and a link to the key opens that page.
-test("the active pane highlight color shows directly on Tabs and Panes inside the Focus and Style card", async () => {
-  expect(routeSection("appearance", "focusRing.color")).toBe("tabs");
-  page = await renderPage({ path: "/settings/tabs" });
-  const rows = [...page.container.querySelectorAll<HTMLElement>('[data-row-key="focusRing.color"]')];
-  expect(rows.length).toBe(1);
-  expect(rows[0]!.closest(".more-options-rows")).toBeNull();
-  const card = rows[0]!.closest("[data-group]");
-  expect(card?.querySelector('[data-row-key="focusRing.enabled"]')).not.toBeNull();
-});
-
 test("BackgroundShelf snaps opacity to 100% on None and restores last wallpaper opacity or 80% default", async () => {
   window.localStorage.removeItem("cmux.settings.lastWallpaperOpacity");
   page = await renderPage({

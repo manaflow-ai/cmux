@@ -114,7 +114,6 @@ public final class SettingsApplier {
         if design.minimumPaneContentSize != snapshot.minimumPaneContentSize { design.minimumPaneContentSize = snapshot.minimumPaneContentSize }
         if design.closeFocus != snapshot.closeFocus { design.closeFocus = snapshot.closeFocus }
         if design.defaultColumnWidth != snapshot.defaultColumnWidth { design.defaultColumnWidth = snapshot.defaultColumnWidth }
-        if design.focusRing != snapshot.focusRing { design.focusRing = snapshot.focusRing }
         if design.flourishes != snapshot.flourishes { design.flourishes = snapshot.flourishes }
         if design.sidebarBorder != snapshot.sidebarBorder { design.sidebarBorder = snapshot.sidebarBorder }
         if design.attention != snapshot.attention { design.attention = snapshot.attention }

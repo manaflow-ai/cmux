@@ -78,7 +78,7 @@ import Testing
         overlay.appearance = NSAppearance(named: .darkAqua)
         overlay.setShape(padding: 6, cornerRadius: 10, headerHeight: 0)
         func show(_ mark: AttentionMark?, readByEntry: Bool) {
-            overlay.update(showsRing: false, dim: 0, focusRing: FocusRingSettings(), border: .init(shows: false),
+            overlay.update(dim: 0, border: .init(shows: false),
                            attention: mark, attentionSettings: AttentionSettings(), readByEntry: readByEntry, animated: true)
         }
         show(AttentionMark(generation: 4), readByEntry: false)

@@ -1412,11 +1412,11 @@ Object.assign(variants, {
     options: { values: { "browser.customSearchEngine.search": "https://search.example.test/" } },
   }),
   "invalid-color": variant("tabs", {
-    focus: "focusRing.color",
+    focus: "layout.paneBorderColor",
     steps: [
-      input(`${row("focusRing.color")} .hex`, "not-a-color"),
-      { selector: `${row("focusRing.color")} .hex`, action: "enter" },
-      wait(`${row("focusRing.color")} [role="alert"]`),
+      input(`${row("layout.paneBorderColor")} .hex`, "not-a-color"),
+      { selector: `${row("layout.paneBorderColor")} .hex`, action: "enter" },
+      wait(`${row("layout.paneBorderColor")} [role="alert"]`),
     ],
   }),
   "invalid-host": variant("browser", {

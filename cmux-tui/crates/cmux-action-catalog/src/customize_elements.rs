@@ -115,7 +115,7 @@ pub static ELEMENTS: &[CustomizeElement] = &[
         title: PANE,
         surface: "pane",
         menus: &["pane"],
-        settings: &["layout.paneBorder", "layout.paneBorderColor", "layout.paneBorderWidth", "layout.paneCornerRadius", "layout.panePadding", "layout.paneSeparation", "appearance.paneBackgrounds", "focusRing.showWhenSinglePane"],
+        settings: &["layout.paneBorder", "layout.paneBorderColor", "layout.paneBorderWidth", "layout.paneCornerRadius", "layout.panePadding", "layout.paneSeparation", "appearance.paneBackgrounds"],
         tokens: &["contentBackground", "paneBorder", "focusRing"],
     },
     CustomizeElement {

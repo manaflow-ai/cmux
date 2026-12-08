@@ -38,11 +38,6 @@
     "workspaceColors.indicatorStyle": "dot",
 
     // The address field takes the control corner.
-    "browser.omnibar.cornerRadius": 8,
-
-    // Focus is a 2 px ring in the ink, not a glow.
-    "focusRing.enabled": true,
-    "focusRing.style": "ring",
-    "focusRing.width": 2
+    "browser.omnibar.cornerRadius": 8
   }
 }

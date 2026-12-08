@@ -2712,16 +2712,11 @@ pre.cv-math-source {
   border-radius: 8px;
   background: color-mix(in srgb, var(--agent-accent) 8%, transparent); /* chat-surface-allow: the accent role colour, not a surface level */
 }
-/* Response focus rings are opt-in (focusRing.enabled, #23745): the shared desktop ring leaves the
-   row out (desktop.css), so without the setting the row draws nothing, not the engine's own
-   `outline: auto`. */
+/* Response rows draw no focus ring (#23745): the shared desktop ring leaves the row out
+   (desktop.css), so the row draws nothing, not the engine's own `outline: auto`. The selected
+   row's fill above marks keyboard selection. */
 .acpmux-row:focus-visible {
   outline: none;
-}
-[data-focus-ring-enabled="true"] .acpmux-row[data-transcript-active="true"]:focus-visible {
-  outline: 1.5px solid color-mix(in srgb, var(--agent-accent) 55%, transparent);
-  outline-offset: -1.5px;
-  border-radius: 8px;
 }
 /* An answer's footer row draws no box around itself (Leo, 2026-10-20: the outline read as a box
    around the message); its action row shows while it holds focus instead. */

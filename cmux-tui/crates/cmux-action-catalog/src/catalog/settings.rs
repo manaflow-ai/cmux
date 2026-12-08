@@ -939,50 +939,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "focusRing.toggle",
-        group: GROUP,
-        title: t("ActionCatalog", "action.focusRing.toggle", "Focus Ring"),
-        keywords: &["focus", "ring", "outline", "highlight", "pane", "appearance"],
-        category: "settings",
-        symbol: "square.dashed.inset.filled",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "settings toggle-focus-ring",
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "focusRing.style.ring",
-        group: GROUP,
-        title: t("ActionCatalog", "action.focusRing.style.ring", "Use Ring Focus Style"),
-        keywords: &["focus", "ring", "outline", "stroke", "pane", "appearance"],
-        category: "settings",
-        symbol: "square",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "settings use-ring-focus-style",
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "focusRing.style.glow",
-        group: GROUP,
-        title: t("ActionCatalog", "action.focusRing.style.glow", "Use Glow Focus Style"),
-        keywords: &["focus", "glow", "inner", "shadow", "pane", "appearance"],
-        category: "settings",
-        symbol: "square.fill.on.square",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "settings use-glow-focus-style",
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "focusRing.singlePane.toggle",
-        group: GROUP,
-        title: t("ActionCatalog", "action.focusRing.singlePane.toggle", "Focus Ring for a Single Pane"),
-        keywords: &["focus", "ring", "single", "one", "pane", "appearance"],
-        category: "settings",
-        symbol: "square.inset.filled",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
-        cli_name: "settings toggle-single-pane-focus-ring",
-        ..Action::DEFAULT
-    },
-    Action {
         id: "appearance.paneBorderWidth.toggle",
         group: GROUP,
         title: t("ActionCatalog", "action.appearance.paneBorderWidth.toggle", "Thick Pane Borders"),

@@ -5233,53 +5233,6 @@
       "title" : "Unfocused Pane Tabs",
       "type" : "string"
     },
-    "focusRing.color" : {
-      "description" : "Color",
-      "title" : "Color",
-      "type" : "string"
-    },
-    "focusRing.contrast" : {
-      "default" : "subtle",
-      "description" : "Contrast",
-      "enum" : [
-        "subtle",
-        "standard",
-        "strong"
-      ],
-      "title" : "Contrast",
-      "type" : "string"
-    },
-    "focusRing.enabled" : {
-      "default" : false,
-      "description" : "Show Focus Ring",
-      "title" : "Show Focus Ring",
-      "type" : "boolean"
-    },
-    "focusRing.showWhenSinglePane" : {
-      "default" : false,
-      "description" : "Show With One Pane",
-      "title" : "Show With One Pane",
-      "type" : "boolean"
-    },
-    "focusRing.style" : {
-      "default" : "ring",
-      "description" : "Style",
-      "enum" : [
-        "ring",
-        "glow",
-        "none"
-      ],
-      "title" : "Style",
-      "type" : "string"
-    },
-    "focusRing.width" : {
-      "default" : 1,
-      "description" : "Width",
-      "maximum" : 8,
-      "minimum" : 0.5,
-      "title" : "Width",
-      "type" : "number"
-    },
     "freeModel.enabled" : {
       "default" : true,
       "description" : "Agents can use the free cmux model while signed out. cmux checks this is a real Mac.",

@@ -329,12 +329,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `layout.paneBorder` | string | `"subtle"` | `subtle`, `none` | Border |
 | `layout.paneBorderColor` | string |  |  | Border Color |
 | `layout.paneBorderWidth` | real |  | 0.5 to 4 | Border Width |
-| `focusRing.enabled` | boolean | `false` |  | Show Focus Ring |
-| `focusRing.style` | string | `"ring"` | `ring`, `glow`, `none` | Style |
-| `focusRing.contrast` | string | `"subtle"` | `subtle`, `standard`, `strong` | Contrast |
-| `focusRing.color` | string |  |  | Color |
-| `focusRing.width` | real | `1` | 0.5 to 8 | Width |
-| `focusRing.showWhenSinglePane` | boolean | `false` |  | Show With One Pane |
 | `appearance.agentSignature` | boolean | `false` |  | Agent Dot Signatures. Give each agent a small dot glyph made from its session, on sidebar rows and the running line. |
 | `appearance.accentGlow.dark` | string |  |  | Accent Glow (Dark). A soft glow in this color around the focused pane in the dark appearance. Unset, no glow. |
 | `appearance.accentGlow.light` | string |  |  | Accent Glow (Light). The glow's color in the light appearance. Unset, the dark color. |

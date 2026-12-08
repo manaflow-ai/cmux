@@ -59,8 +59,6 @@ public nonisolated struct LayoutStyle: Hashable, Sendable {
     /// `layout.paneSeparation`: whether a divider draws at rest and whether
     /// it shows a line on hover or drag (none shows nothing).
     public var paneSeparation: PaneSeparation = .borders
-    /// The focus ring (`focusRing.*`). Drawn in the overlay plane only.
-    public var focusRing = FocusRingSettings()
     /// The theme's glow around the focused pane (`appearance.accentGlow.*`); nil draws none.
     public var accentGlow: ThemeFlourishes.Glow?
     /// The attention ring of panes with an unread notification
@@ -75,10 +73,6 @@ public nonisolated struct LayoutStyle: Hashable, Sendable {
     /// The Ghostty config's unfocused-pane dim; when it dims, it replaces
     /// `inactivePaneDimming` on every unfocused pane.
     public var unfocusedPaneDim = UnfocusedPaneDim()
-    /// Debug Settings `focus.ringAlpha`: the ring's foreground share in place
-    /// of `focusRing.contrast`; nil follows the setting. Read here, in the
-    /// observed style, so a slider move repaints the ring at once.
-    public var focusRingAlphaOverride: CGFloat?
     /// `appearance.focusIndicator`, and how unfocused panes' tabs draw
     /// subtler when it marks tabs (`ChromeEmphasis.forPane`).
     public var focusIndicator: FocusIndicator = .tabs
@@ -162,7 +156,6 @@ extension LayoutStyle {
         style.showsPaneBorder = Metrics.paneBorder == .subtle
         style.drawsLines = Borders.drawsLines
         style.paneSeparation = Metrics.paneSeparation
-        style.focusRing = DesignSettings.shared.focusRing
         style.accentGlow = DesignSettings.shared.flourishes.accentGlow
         style.focusIndicator = DesignSettings.shared.effectiveFocusIndicator
         style.inactiveTabStyle = DesignSettings.shared.effectiveInactiveTabStyle
@@ -173,11 +166,8 @@ extension LayoutStyle {
         if !style.drawsLines {
             // No outlines: the focused pane is marked by the others' dim
             // (`inactivePaneDimming`), the unread mark by the sidebar badge.
-            style.focusRing.enabled = false
             style.attention.width = 0
         }
-        // Floating panes: no ring; the dim marks the focused pane (`inactiveDim`).
-        if Metrics.floatingPanesHideFocusRing { style.focusRing.enabled = false }
         style.paneBorderColor = DesignSettings.shared.paneChrome.borderColor
         style.paneBorderWidth = Metrics.paneBorderWidth
         // cmux.json `layout.minimumPaneWidth` / `layout.minimumPaneHeight`.
@@ -188,7 +178,6 @@ extension LayoutStyle {
         // Debug Settings overrides only (no override keeps the base style's
         // value; the tunables' defaults equal the literals above).
         if let value = LayoutTunables.inactivePaneDimming.override { style.inactivePaneDimming = value }
-        if let value = LayoutTunables.focusRingAlpha.override { style.focusRingAlphaOverride = value }
         if let value = LayoutTunables.dropEdgeFraction.override { style.dropEdgeFraction = value }
         let edgeMinimum = LayoutTunables.dropEdgeMinimum.override, edgeMaximum = LayoutTunables.dropEdgeMaximum.override
         if edgeMinimum != nil || edgeMaximum != nil {

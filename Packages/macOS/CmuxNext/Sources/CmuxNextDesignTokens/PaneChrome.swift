@@ -56,7 +56,7 @@ public nonisolated enum PaneSeparation: String, Sendable, CaseIterable, Codable 
 /// `layout.paneCornerRadius`, `layout.cornerPadding`, `layout.paneBorder`, `layout.paneBorderColor`,
 /// `layout.paneBorderWidth` and `layout.paneSeparation`). Nil fields follow the defaults in
 /// `Metrics` (density padding and radius, a subtle one-pixel border in the
-/// Ghostty theme's border color). The focus ring is `focusRing.*`.
+/// Ghostty theme's border color).
 public nonisolated struct PaneChromeOverrides: Hashable, Sendable {
     public var padding: CGFloat?
     /// `layout.paneCornerRadius`: the one outer corner radius of panes, the curved main pane and

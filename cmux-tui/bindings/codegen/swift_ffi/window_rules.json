@@ -428,8 +428,6 @@
     "openWith": {"op": "window_files_open_with", "args": "app, byPerson, selection", "reply": "Open",
                  "doc": ["The file explorer's Open With."]},
     "appearance": {"op": "window_appearance_verb", "reply": "AppearanceVerb"},
-    "focusRingStyle": {"op": "window_appearance_focus_ring_style", "args": "_ style, wasEnabled", "field": "edits", "reply": "[RingEdit]",
-                       "doc": ["Choosing a focus ring style (it also turns a ring that was off on)."]},
     "keymapToast": {"op": "window_appearance_keymap_toast", "args": "preset, changed", "reply": "KeymapToast"},
     "browserOpen": {"op": "window_tabs_browser_open"},
     "browserPlacement": {"op": "window_tabs_browser_placement"},
