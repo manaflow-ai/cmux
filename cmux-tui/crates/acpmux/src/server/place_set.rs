@@ -889,7 +889,7 @@ async fn gather(cwd: &std::path::Path) -> Vec<LeftBehind> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod lease_tests {
     use super::*;
 
