@@ -11,19 +11,28 @@
 // "uh this was a weird preview idk i guess i accidentally queued?"). Removing a video's tile in an
 // edit drops all its frames.
 import React, { useContext, useEffect, useRef, useState } from "react";
-import type { QueuedPromptImage } from "./model";
+import type { PromptContentPart, QueuedPromptImage } from "./model";
 import type { Translate } from "./i18n";
 import { imageLabel } from "./imageLabel";
 import { ImageViewerContext } from "./conversation/imageViewerContext";
 import { formatDuration } from "./chips/replyMediaModel";
-import { PlayTriangle } from "./conversation/icons";
-import { QUEUED_TILES_SHOWN, type QueuedTile, type QueuedVideo, queuedTiles } from "./queuedImagesModel";
+import { FileDoc, Folder, ImageIcon, PlayTriangle, Speaker } from "./conversation/icons";
+import {
+  QUEUED_TILES_SHOWN,
+  type QueuedFileAttachment,
+  type QueuedTile,
+  type QueuedVideo,
+  queuedFileAttachments,
+  queuedTiles,
+} from "./queuedImagesModel";
 import { RemoveGlyph } from "./composer/RemoveGlyph";
 import { useVideoLengthFit } from "./composer/videoLengthFit";
 import { signed } from "../../ui/Typography";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { dataUrl } from "./conversation/imageViewerModel";
 import { postNative } from "./native";
+import { readLinkedImage } from "./chips/host";
+import { sentImageEntry } from "./conversation/imageEntries";
 
 /// How many times a failed read is tried again, and the first wait (it doubles each time).
 export const READ_RETRIES = 4;
@@ -32,6 +41,7 @@ export const READ_RETRY_MS = 1000;
 export function QueuedImages({
   images,
   videos,
+  inlineParts,
   dropped,
   t,
   read,
@@ -42,6 +52,8 @@ export function QueuedImages({
   images: readonly QueuedPromptImage[];
   /// The prompt's videos in order (its parts' `video`), for their tiles.
   videos?: readonly QueuedVideo[];
+  /// The prompt's inline/strip parts, for linked image thumbnails and non-image attachment chips.
+  inlineParts?: readonly PromptContentPart[];
   /// While the prompt is edited: the images removed so far. Their tiles go, and the rest keep the
   /// videos they had (each video's tile is made from all the prompt's images first).
   dropped?: ReadonlySet<string>;
@@ -70,10 +82,11 @@ export function QueuedImages({
         cancelled.current = false;
       }
     : undefined;
-  const tiles = queuedTiles(images, videos).filter((tile) =>
+  const tiles = queuedTiles(images, videos, inlineParts).filter((tile) =>
     tile.kind === "video" ? !tile.ids.every((id) => dropped?.has(id)) : !dropped?.has(tile.image.id),
   );
-  if (tiles.length === 0) return null;
+  const files = queuedFileAttachments(inlineParts, videos, images);
+  if (tiles.length === 0 && files.length === 0) return null;
   // While edited, every tile shows, so each can be removed.
   const capped = !editing && tiles.length > QUEUED_TILES_SHOWN;
   const shown = capped ? tiles.slice(0, QUEUED_TILES_SHOWN - 1) : tiles;
@@ -91,31 +104,70 @@ export function QueuedImages({
         if (to || document.hasFocus()) onLeave?.();
       }}
     >
-      <span className="acpmux-queued-tiles">
-        {shown.map((tile, index) => {
-          const image = tile.kind === "video" ? tile.poster : tile.image;
-          return (
-            <QueuedImage
-              // The same picture attached twice has one id, so its copies count up to keep keys unique
-              // (removing it drops every copy: the edit keeps images by id).
-              key={`${image.id}-${shown.slice(0, index).filter((other) => idOf(other) === image.id).length}`}
-              image={image}
-              video={tile.kind === "video" ? tile : undefined}
-              t={t}
-              read={read}
-              editing={editing}
-              onEscape={escape}
-              // An image acpmux has not named yet (sent a moment ago) cannot be kept or dropped by id.
-              onRemove={
-                onRemove && !image.local
-                  ? () => (tile.kind === "video" ? tile.ids : [image.id]).forEach((id) => onRemove(id))
-                  : undefined
-              }
-            />
-          );
-        })}
-      </span>
+      {shown.length > 0 && (
+        <span className="acpmux-queued-tiles">
+          {shown.map((tile, index) => {
+            const image = tile.kind === "video" ? tile.poster : tile.image;
+            return (
+              <QueuedImage
+                // The same picture attached twice has one id, so its copies count up to keep keys unique
+                // (removing it drops every copy: the edit keeps images by id).
+                key={`${image.id}-${shown.slice(0, index).filter((other) => idOf(other) === image.id).length}`}
+                image={image}
+                linkedPath={tile.kind === "image" ? tile.linkedPath : undefined}
+                video={tile.kind === "video" ? tile : undefined}
+                t={t}
+                read={read}
+                editing={editing}
+                onEscape={escape}
+                // An image acpmux has not named yet (sent a moment ago) cannot be kept or dropped by id.
+                onRemove={
+                  onRemove && !image.local
+                    ? () => (tile.kind === "video" ? tile.ids : [image.id]).forEach((id) => onRemove(id))
+                    : undefined
+                }
+              />
+            );
+          })}
+        </span>
+      )}
       {more > 0 && <span className="acpmux-queued-images-more">{signed(t("multiplayer.more", { count: more }))}</span>}
+      {files.length > 0 && (
+        <span className="acpmux-queued-files">
+          {files.map((file) => (
+            <QueuedFileChip key={file.key} file={file} />
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function isFilesystemPath(path: string): boolean {
+  return path.startsWith("/") || path.startsWith("~") || /^[a-zA-Z]:[\\/]/.test(path);
+}
+
+function QueuedFileChip({ file }: { file: QueuedFileAttachment }) {
+  const folder = file.kind === "file" && file.name.endsWith("/");
+  const icon =
+    file.kind === "image" ? (
+      <ImageIcon size={12} />
+    ) : file.kind === "audio" ? (
+      <Speaker size={12} />
+    ) : folder ? (
+      <Folder size={12} />
+    ) : (
+      <FileDoc size={12} />
+    );
+  return (
+    <span
+      className="acpmux-queued-file"
+      data-attachment-kind={file.kind}
+      /* tooltip-allow: chip filename may truncate; full path or name is secondary detail */
+      title={file.path ?? file.name}
+    >
+      {icon}
+      <span className="acpmux-queued-file-name">{file.name}</span>
     </span>
   );
 }
@@ -124,6 +176,7 @@ const idOf = (tile: QueuedTile) => (tile.kind === "video" ? tile.poster.id : til
 
 function QueuedImage({
   image,
+  linkedPath,
   video,
   t,
   read,
@@ -132,6 +185,8 @@ function QueuedImage({
   onRemove,
 }: {
   image: QueuedPromptImage;
+  /// A local image file path (pasted/dropped file or original link) loaded via the host when not already primed.
+  linkedPath?: string;
   /// The video this tile stands for: `image` is its first frame.
   video?: Extract<QueuedTile, { kind: "video" }>;
   t: Translate;
@@ -147,10 +202,12 @@ function QueuedImage({
   const keepFocus = editing ? (event: React.MouseEvent) => event.preventDefault() : undefined;
   const openImage = useContext(ImageViewerContext);
   const [loaded, setLoaded] = useState<{ id: string; src?: string }>();
-  const src = image.src ?? (loaded?.id === image.id ? loaded.src : undefined);
+  const primed = linkedPath ? sentImageEntry(image.id)?.src : undefined;
+  const src = image.src ?? primed ?? (loaded?.id === image.id ? loaded.src : undefined);
+  const canLoadLinked = Boolean(linkedPath && isFilesystemPath(linkedPath));
   // Whether its picture drew, for chat_state (queuedRowsState.ts): the slot says how far it got.
   const [drawn, setDrawn] = useState<{ src: string; ok: boolean }>();
-  const reading = !image.src && read !== undefined && loaded?.id !== image.id;
+  const reading = !image.src && !primed && (linkedPath ? canLoadLinked : read !== undefined) && loaded?.id !== image.id;
   const thumbnail = !src
     ? reading
       ? "reading"
@@ -165,9 +222,20 @@ function QueuedImage({
   // gray tiles under a queued message). Its slot reads "missing" meanwhile, as before.
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (image.src || !read) return;
+    if (image.src || primed) return;
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    if (linkedPath) {
+      if (!canLoadLinked) return;
+      readLinkedImage(linkedPath).then(
+        (url) => live && setLoaded({ id: image.id, ...(url ? { src: url } : {}) }),
+        () => live && setLoaded({ id: image.id }),
+      );
+      return () => {
+        live = false;
+      };
+    }
+    if (!read) return;
     const failed = () => {
       if (!live) return;
       setLoaded({ id: image.id });
@@ -178,11 +246,26 @@ function QueuedImage({
       live = false;
       clearTimeout(retry);
     };
-  }, [image.id, image.src, read, attempt]);
+  }, [image.id, image.src, primed, linkedPath, canLoadLinked, read, attempt]);
   const length = video?.durationMs ? formatDuration(video.durationMs / 1000) : undefined;
   const tile = useRef<HTMLButtonElement>(null);
   useVideoLengthFit(tile, length);
   const label = video ? [video.name, length].filter(Boolean).join(", ") : imageLabel(t, { name: image.name });
+  // A linked image whose bytes aren't readable locally (remote/Cloud path, stand-in, or moved file)
+  // falls back to a compact image chip instead of staying a blank gray square.
+  if (linkedPath && !src && !reading) {
+    return (
+      <QueuedFileChip
+        file={{
+          key: image.id,
+          kind: "image",
+          name: label,
+          mimeType: image.mimeType,
+          ...(canLoadLinked ? { path: linkedPath } : {}),
+        }}
+      />
+    );
+  }
   // Its right-click menu: Copy for a picture (the host puts its file and bytes on the pasteboard,
   // conversation/imageMenuActions.ts; Leo, 2026-11-27: "i need to be able to copy images that i
   // pasted"), then Open.

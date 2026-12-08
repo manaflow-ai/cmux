@@ -1692,9 +1692,14 @@ export function drawPaneComposer({
                 restoreComposerDraft(composerHandle, heldBack, own.text, own.attachments);
                 return true;
               }
-              const removed = startingSends.owns(promptId)
-                ? startingSends.remove(promptId)
-                : await removeQueued(promptId);
+              if (startingSends.owns(promptId)) {
+                const row = startingSends.rows.find((each) => each.id === promptId);
+                const removed = startingSends.remove(promptId);
+                if (removed)
+                  restoreComposerDraft(composerHandle, heldBack, row?.text ?? text, row?.attachments ?? attachments);
+                return removed;
+              }
+              const removed = await removeQueued(promptId);
               if (removed) restoreComposerDraft(composerHandle, heldBack, text, attachments);
               return removed;
             }}
