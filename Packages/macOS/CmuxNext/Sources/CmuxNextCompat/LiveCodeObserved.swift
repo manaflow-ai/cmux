@@ -27,8 +27,14 @@ public final class LiveCodeTick: ObservableObject, @unchecked Sendable {
 /// memberwise initializer.
 public struct LiveCodeObserved: DynamicProperty {
     #if DEBUG || CMUX_BENCH_HOOKS || CMUX_LIVE_CODE
-    @ObservedObject private var tick = LiveCodeTick.shared
+    @ObservedObject private var tick: LiveCodeTick
     #endif
 
-    public init() {}
+    /// Main actor, as ObservedObject is: a view builds it from its own (main actor) initializer.
+    @MainActor
+    public init() {
+        #if DEBUG || CMUX_BENCH_HOOKS || CMUX_LIVE_CODE
+        _tick = ObservedObject(wrappedValue: LiveCodeTick.shared)
+        #endif
+    }
 }
