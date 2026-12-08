@@ -97,7 +97,10 @@ where a section below says otherwise, this section wins.
   (Settings > Mobile, `SessionExposure`) is their own choice and stays.
 - **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
   credential, as before. Turning its Full access off ends its open connections, and it connects
-  again under acpmux's Web rules.
+  again under acpmux's Web rules. What it sent as the app and that has not run yet (a queued
+  prompt, a steer its agent reads only after the turn it went into ended) is refused then with
+  `remote.full_access_ended` (`Hub::phone_as_app_ended`); the phone sends it again under the
+  rules it has now.
 
 ## Who the peer is
 

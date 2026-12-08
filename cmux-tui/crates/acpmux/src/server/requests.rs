@@ -270,6 +270,15 @@ pub(super) async fn handle_notification(
     mut params: Value,
 ) {
     super::remote_guard::note_vouched_phone(hub, conn, &params);
+    // A paired phone's connection that runs nothing more (a replaced credential, a removed phone,
+    // its Full access gone off): its notifications neither, as its requests (`pairing.rs` `gate`).
+    if let Some(refusal) = super::pairing::device_refusal(hub, conn) {
+        if m == method::SESSION_CANCEL {
+            let sent = params.get("sessionId").cloned().unwrap_or(Value::Null);
+            cancel_refused::tell(hub, conn, &sent, &refusal);
+        }
+        return;
+    }
     match m {
         method::SESSION_CANCEL => {
             // Notifications have no response channel, but they still cross
