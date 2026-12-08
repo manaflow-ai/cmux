@@ -259,4 +259,59 @@ describe("Settings > Cloud GitHub controls", () => {
     const reads = sectionReads(page.store, "cloud");
     expect(reads.some((read) => read.options.queryKey === settingsKeys.accounts)).toBe(true);
   });
+
+  test("Settings > Cloud offers inline GitHub CLI sign-in when no local gh login is detected", async () => {
+    page = await renderPage({
+      path: "/settings/cloud",
+      setup: (provider) => {
+        provider.accounts = {
+          ...provider.accounts,
+          github: baseGitHub,
+          signInAccounts: [],
+        };
+      },
+    });
+
+    const loginRow = rowElement(page.container, "cloud.useMyGitHubLogin");
+    expect(loginRow.querySelector("[data-cloud-github-local-missing]")?.textContent).toBe("Not signed in");
+    const cliBtn = loginRow.querySelector<HTMLButtonElement>('[data-cloud-github-action="cli-sign-in"]')!;
+    expect(cliBtn.textContent).toBe("Sign in with GitHub CLI");
+    await act(async () => cliBtn.click());
+    await settle();
+    expect(page.provider.accountRuns.some((run) => run.action === "signInStart" || run.action === "signInFinish")).toBe(
+      true,
+    );
+  });
+
+  test("Settings > Accounts GitHub card shows connected auth method badges and Cloud access summary", async () => {
+    page = await renderPage({
+      path: "/settings/accounts",
+      mock: {
+        values: {
+          "cloud.githubAuthMode": "app",
+          "cloud.useMyGitHubLogin": false,
+        },
+      },
+      setup: (provider) => {
+        provider.accounts = {
+          ...provider.accounts,
+          github: connectedGitHub,
+          signInAccounts: [...ACCOUNT_LISTS.oneEach],
+        };
+      },
+    });
+
+    const card = page.container.querySelector<HTMLElement>('[data-card="github-connection"]')!;
+    expect(card.querySelector('[data-github-method="app"]')?.textContent).toBe("GitHub App");
+    expect(card.querySelector('[data-github-method="cli"]')?.textContent).toBe("GitHub CLI");
+    const summary = card.querySelector<HTMLElement>("[data-github-cloud-summary]")!;
+    expect(summary.textContent).toContain("Cloud GitHub access");
+    expect(summary.textContent).toContain("GitHub App");
+
+    const cloudBtn = summary.querySelector<HTMLButtonElement>('[data-github-action="cloud-settings"]')!;
+    await act(async () => cloudBtn.click());
+    await settle();
+    expect(page.history.location.pathname).toBe("/settings/cloud");
+    expect(page.history.location.search).toContain("cloud.githubAuthMode");
+  });
 });

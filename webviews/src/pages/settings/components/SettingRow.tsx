@@ -14,7 +14,7 @@ import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
 import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
-import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, CloudGitHubLocalBadge } from "./CloudGitHubRows";
+import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, CloudGitHubLocalBadge, CloudGitHubLoginRowBody } from "./CloudGitHubRows";
 import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
@@ -155,6 +155,7 @@ const SettingRowBody = memo(function SettingRowBody({
           onCancel={() => setAsking(false)}
         />
       )}
+      {row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && <CloudGitHubLoginRowBody />}
       {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
     </RowFrame>
   );

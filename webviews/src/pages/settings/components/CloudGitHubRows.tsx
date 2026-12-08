@@ -1,9 +1,10 @@
-// Unified GitHub controls for Settings > Cloud:
+// Unified GitHub setup & auth controls for Settings > Cloud:
 // - `cloud.githubAuthMode` (synced choice menu for App vs local Mac `gh` proxy vs Off)
-// - `cloud.githubApp` (live cmux GitHub App connection status + Connect / Configure actions)
-// - `cloud.useMyGitHubLogin` (synced toggle for Mac `gh` fallback proxy, showing detected `gh` login)
+// - `cloud.githubApp` (Option 1: live cmux GitHub App status + Connect / Configure / Sign In)
+// - `cloud.useMyGitHubLogin` (Option 2: synced toggle for Mac `gh` proxy, live `gh` CLI status,
+//   and inline `gh` sign-in if no local account is connected yet)
 import { Button } from "../../../ui/Button";
-import { ProviderMark } from "../../shared/signIn/DeviceSignInCard";
+import { DeviceSignInCard, ProviderMark } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow } from "../../shared/signIn/accountSignIn";
 import { useRowState, useSettingsSelector, useStore } from "../context";
 import { Select } from "../editors/Select";
@@ -11,6 +12,7 @@ import { Switch } from "../editors/ToggleEditor";
 import type { EditorProps } from "../editors/types";
 import type { SettingsStore } from "../store";
 import { locale, text } from "../strings";
+import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
 
 export const CLOUD_GITHUB_AUTH_MODE_KEY = "cloud.githubAuthMode";
 export const CLOUD_USE_MY_GITHUB_LOGIN_KEY = "cloud.useMyGitHubLogin";
@@ -142,19 +144,90 @@ export function CloudGitHubLoginEditor({ value, disabled, labelId }: EditorProps
   );
 }
 
-/** Compact badge showing the active local `gh` CLI account on the `cloud.useMyGitHubLogin` row. */
+/**
+ * Full-width inline setup bar under `cloud.useMyGitHubLogin` when no signed-in local `gh` CLI
+ * account is detected: offers one-click in-place `gh` device sign-in (with terminal fallback on
+ * older hosts) right inside Settings > Cloud.
+ */
+export function CloudGitHubLoginRowBody() {
+  const store = useStore();
+  const accounts = useSettingsSelector((state) => state.accounts);
+  const loginState = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
+  const signIn = useSettingsSignIn(() => void store.refreshAccounts());
+
+  const githubCliRows = (accounts?.signInAccounts ?? [])
+    .flatMap((raw) => parseAccountRow(raw) ?? [])
+    .filter((row) => row.family === "github");
+  const hasLocalCli = githubCliRows.some((row) => row.signedIn);
+  const running = signIn.running?.family === "github" ? signIn.running : null;
+  const managedOff = loginState.managed !== null && loginState.value !== true;
+  const canOfferCliSignIn =
+    !managedOff && Boolean(accounts?.github || Array.isArray(accounts?.signInAccounts)) && !hasLocalCli;
+
+  if (!canOfferCliSignIn && !running) return null;
+
+  const startCliSignIn = () => {
+    if (!signIn.inPlace) {
+      void store.runHarnesses(terminalSignIn("github", null));
+      return;
+    }
+    signIn.begin("github", null, () => void store.runHarnesses(terminalSignIn("github", null)));
+  };
+
+  return (
+    <div className="accounts-body" data-cloud-github-cli-setup="">
+      {canOfferCliSignIn && !running && (
+        <div className="accounts-buttons">
+          <Button
+            type="button"
+            variant="ghost"
+            className="button accounts-connect-btn"
+            data-cloud-github-action="cli-sign-in"
+            onClick={startCliSignIn}
+          >
+            Sign in with GitHub CLI
+          </Button>
+        </div>
+      )}
+      {running && (
+        <div data-cloud-github-cli-signin="">
+          <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Compact status badge showing the local `gh` CLI login state on the `cloud.useMyGitHubLogin` row. */
 export function CloudGitHubLocalBadge() {
-  const signInAccounts = useSettingsSelector((state) => state.accounts?.signInAccounts);
-  const githubCliRows = (signInAccounts ?? [])
+  const accounts = useSettingsSelector((state) => state.accounts);
+  const loginState = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
+  const githubCliRows = (accounts?.signInAccounts ?? [])
     .flatMap((raw) => parseAccountRow(raw) ?? [])
     .filter((row) => row.family === "github" && row.signedIn);
   const active = githubCliRows.find((row) => row.default) ?? githubCliRows[0];
-  if (!active) return null;
-  return (
-    <span className="accounts-badge" data-cloud-github-local-account="">
-      {active.name}
-    </span>
-  );
+  if (active) {
+    return (
+      <>
+        <span className="accounts-badge" data-cloud-github-local-account="">
+          {active.name}
+        </span>
+        {loginState.value === true && (
+          <span className="accounts-status" data-status="success" data-cloud-github-local-active="">
+            Active
+          </span>
+        )}
+      </>
+    );
+  }
+  if (Array.isArray(accounts?.signInAccounts)) {
+    return (
+      <span className="accounts-status" data-cloud-github-local-missing="">
+        Not signed in
+      </span>
+    );
+  }
+  return null;
 }
 
 function GitHubIcon() {
@@ -187,6 +260,9 @@ export function CloudGitHubAppRow() {
   const store = useStore();
   const connected = useSettingsSelector((state) => state.connected);
   const github = useSettingsSelector((state) => state.accounts?.github);
+  const modeState = useRowState(CLOUD_GITHUB_AUTH_MODE_KEY);
+  const mode = typeof modeState.value === "string" ? modeState.value : "unset";
+  const appActive = mode === "app" || mode === "unset";
 
   if (github && github.connections.length > 0) {
     return (
@@ -208,7 +284,10 @@ export function CloudGitHubAppRow() {
                 <div className="row-label">
                   <div className="accounts-title-line">
                     <span className="row-title">{connection.account}</span>
-                    <span className="accounts-badge">cmux GitHub App</span>
+                    <span className="accounts-badge">GitHub App</span>
+                    <span className="accounts-status" data-status="success" data-cloud-github-app-status="connected">
+                      {appActive ? "Active" : "Connected"}
+                    </span>
                   </div>
                   {detail && <div className="row-help">{detail}</div>}
                 </div>
@@ -252,7 +331,12 @@ export function CloudGitHubAppRow() {
         <div className="row-main">
           <GitHubIcon />
           <div className="row-label">
-            <div className="row-title">cmux GitHub App</div>
+            <div className="accounts-title-line">
+              <span className="row-title">cmux GitHub App</span>
+              <span className="accounts-status" data-cloud-github-app-status="signed-out">
+                Not connected
+              </span>
+            </div>
             <div className="row-help">{github.detail}</div>
           </div>
           <div className="row-control accounts-buttons">
@@ -280,7 +364,12 @@ export function CloudGitHubAppRow() {
       <div className="row-main">
         <GitHubIcon />
         <div className="row-label">
-          <div className="row-title">cmux GitHub App</div>
+          <div className="accounts-title-line">
+            <span className="row-title">cmux GitHub App</span>
+            <span className="accounts-status" data-cloud-github-app-status="disconnected">
+              Not connected
+            </span>
+          </div>
           <div className="row-help">{detail}</div>
         </div>
         <div className="row-control accounts-buttons">
