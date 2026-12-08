@@ -77,20 +77,22 @@ class GateLanes(unittest.TestCase):
     def test_lanes_overlap_and_a_lane_runs_in_order(self) -> None:
         # Each gate's own start and end, not the batch's wall time: on a busy runner three Python starts once took
         # 1.507 s against a 1.5 s bound (#75986's pr pipeline / linux, 2026-12-06), though the lanes overlapped.
+        # Each sleep is 1.5 s, so the two lanes overlap unless one Python start lags the other by over 1.5 s.
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             lint_done = work / "lint.done"
             spans = {name: work / f"{name}.span" for name in ("web lint", "crash-class rules", "webviews checks")}
             lanes = fast_gates.gate_lanes([
-                ("web lint", sleeper(0.6, marker=lint_done, span=spans["web lint"])),
-                ("crash-class rules", sleeper(1.0, span=spans["crash-class rules"])),
+                ("web lint", sleeper(1.5, marker=lint_done, span=spans["web lint"])),
+                ("crash-class rules", sleeper(1.5, span=spans["crash-class rules"])),
                 ("webviews checks", sleeper(0.1, wait_for=lint_done, span=spans["webviews checks"])),
             ])
             results = fast_gates.run_gate_batch(lanes, work, None, work / "logs")
+            # The exit codes first: a gate that never ran fails here, by name, not as a missing span file.
+            self.assertEqual({name: result[0] for name, result in results.items()},
+                             {"web lint": 0, "crash-class rules": 0, "webviews checks": 0})
             lint, crash, webviews = (read_span(spans[name])
                                      for name in ("web lint", "crash-class rules", "webviews checks"))
-        self.assertEqual({name: result[0] for name, result in results.items()},
-                         {"web lint": 0, "crash-class rules": 0, "webviews checks": 0})
         # Side by side: crash-class rules runs while web lint does (one batch, not the sum of two).
         self.assertLess(crash[0], lint[1])
         self.assertLess(lint[0], crash[1])
