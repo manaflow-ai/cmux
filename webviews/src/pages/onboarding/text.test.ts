@@ -3,6 +3,7 @@ import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import type { OnboardingFooter } from "./ops";
 import {
+  computerUseNote,
   countsLine,
   keychainLine,
   keyIntent,
@@ -106,4 +107,15 @@ describe("Return and Escape", () => {
       "next",
     );
   });
+});
+
+// The Computer Use notes name the running app's channel: a release user is never told to install NIGHTLY.
+test("the Computer Use install and update notes name the running channel", () => {
+  const release = computerUseNote(en, "unavailable", "cmux") ?? "";
+  expect(release).toContain("Install cmux to");
+  expect(release).not.toContain("NIGHTLY");
+  expect(release).not.toContain("dev build");
+  expect(computerUseNote(en, "helperVersionMismatch", "cmux NIGHTLY")).toContain("Update cmux NIGHTLY");
+  // An older host sends no name: plain cmux.
+  expect(computerUseNote(en, "unavailable")).toContain("Install cmux to");
 });

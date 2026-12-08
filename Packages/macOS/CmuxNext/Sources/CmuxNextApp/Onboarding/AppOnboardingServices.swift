@@ -28,9 +28,7 @@ final class AppOnboardingServices: OnboardingServices {
     unowned let owner: OnboardingService
     var services: AppServices { owner.services }
 
-    init(owner: OnboardingService) {
-        self.owner = owner
-    }
+    init(owner: OnboardingService) { self.owner = owner }
 
     /// Folder grants: a browser's profiles are read only after the person picked its folder.
     private let folderAccess = BrowserFolderAccess()
@@ -117,7 +115,8 @@ final class AppOnboardingServices: OnboardingServices {
     }
 
     func openExternal(_ url: URL) { _ = NSWorkspace.shared.openInForeground(url) } // in front: onboarding steps aside for it
-    func requestNotificationPermission() { services.notifications.desktop.askPermissionNow() }
+    // Banners picked: macOS asks now, through the banners' own center (a launch that never asks has none).
+    func requestNotificationPermission() { if let center = try? services.notifications.desktop.permission() { Task { _ = try? await center.request() } } }
     func importFromFiles(into profile: String?) { BrowserFileImport(services: services).run(profile: profile ?? BrowserProfileRecord.defaultID) }
 
     /// Computer Use Setup's grants (`ComputerUseSetup`, the same state the palette action and Settings show). The step

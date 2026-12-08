@@ -360,13 +360,6 @@ package final class DesktopNotifier: NSObject {
         return true
     }
 
-    /// Asks macOS for banner permission now, once, when the person turns banners on (onboarding's
-    /// Banners pick). Otherwise the first banner asks, and macOS holds that banner back while it does,
-    /// so the person's first notification was the one lost.
-    package func askPermissionNow() {
-        _ = resolvedCenter()
-    }
-
     /// The center for a banner: the first one asks for authorization.
     private func resolvedCenter() -> UNUserNotificationCenter? {
         guard let center = configuredCenter() else { return nil }
