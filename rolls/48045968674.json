@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48045968674",
+  "recorded_at": "2026-12-08T15:32:01Z",
+  "reason": "cmux-tui de4481e53459 changes the image's cmux-tui (pinned c539a92c3c2e)",
+  "dry_run": false,
+  "cmux_tui": "de4481e53459b0cb25ccc65b8a2eaf973422192a",
+  "fixes": [
+    {
+      "sha": "ac9260072a44856583ad44e8cccd747d610f5c41",
+      "mergedAt": "2026-12-08T01:37:04-08:00",
+      "subject": "fix(next menus): move Focus Mode and Design Mode out of browser Options submenu (#77117) (#77130)"
+    },
+    {
+      "sha": "610cd6291f0425cea3f00c78d1949607c311aae2",
+      "mergedAt": "2026-12-08T09:08:39Z",
+      "subject": "screen-share-vs: a leg's rig stop leaves the pair's peer_relay running (#70192)"
+    },
+    {
+      "sha": "0dc20fec4c7fcf9ab46748b9c368c1c40b47283f",
+      "mergedAt": "2026-12-08T09:01:22Z",
+      "subject": "acpmux ci wait: read through the daemon's shared GitHub poller, not straight onto the caller's token (#73655)"
+    },
+    {
+      "sha": "2ebe5fed7fcac201167409136d2bad12992fc137",
+      "mergedAt": "2026-12-08T00:51:42-08:00",
+      "subject": "fix(next): agy/Kimi/Rovo Dev hooks reach cmux; one notification per finished turn (#76627)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-08T15:32:01Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
