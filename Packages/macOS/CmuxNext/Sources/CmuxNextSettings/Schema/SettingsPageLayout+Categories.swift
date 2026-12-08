@@ -35,9 +35,12 @@ extension SettingsPageLayout {
     public static func cardRoute(_ setting: String?) -> String? {
         guard let setting, setting.hasPrefix("card."),
               let name = setting.dropFirst("card.".count).split(separator: ".", maxSplits: 1).first,
-              let card = Card(rawValue: String(name)),
-              let category = sidebarSections.flatMap(\.categories)
-                  .first(where: { $0.lead.contains(card) || $0.trail.contains(card) }) else { return nil }
+              let card = Card(rawValue: String(name)) else { return nil }
+        if card == .cloudModels {
+            return "#/settings/models?focus=\(setting)"
+        }
+        guard let category = sidebarSections.flatMap(\.categories)
+            .first(where: { $0.lead.contains(card) || $0.trail.contains(card) }) else { return nil }
         return "#/settings/\(category.id)?focus=\(setting)"
     }
 }

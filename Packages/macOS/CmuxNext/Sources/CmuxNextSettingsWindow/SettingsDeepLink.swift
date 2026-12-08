@@ -71,9 +71,9 @@ public struct SettingsDeepLink: Equatable, Sendable {
     /// Settings has that name (the caller reports it).
     public var anchor: SettingsAnchor? { setting.flatMap { SettingsAnchor(key: $0) } }
 
-    /// The localized Cloud model destination shared with the web Settings page.
+    /// The localized Cloud connections destination shared with the web Settings page.
     public static var cloudModelsTitle: String {
-        String(localized: "settingsWindow.cloud.models.title", defaultValue: "Cloud models", bundle: .localizedModule)
+        String(localized: "settingsWindow.cloud.models.title", defaultValue: "Cloud connections", bundle: .localizedModule)
     }
 
     private static func text(_ value: ActionValue?) -> String? {

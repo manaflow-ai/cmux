@@ -17,7 +17,7 @@ struct AgentPaneCloudSettingsActionTests {
         model.onRunAction = { id, args in ran.append(id); arguments.append(args); return .ran }
         #expect(await model.respond(to: .runAction("openSettings"))["ok"] as? Bool == true)
         #expect(ran == ["openSettings"])
-        #expect(arguments == [["route": "#/settings/cloud"]])
+        #expect(arguments == [["route": "#/settings/models?focus=card.cloudModels"]])
     }
 
     @Test func cloudOptionsOpensANamedSettingsPageAndNothingElse() async {
@@ -30,7 +30,7 @@ struct AgentPaneCloudSettingsActionTests {
         }
         #expect(arguments.map { $0["route"] } == [
             "#/settings/projects", "#/settings/integrations", "#/settings/machines?focus=cloud.defaultMachineSize",
-            "#/settings/cloud", "#/settings/cloud", "#/settings/cloud",
+            "#/settings/cloud", "#/settings/models?focus=card.cloudModels", "#/settings/models?focus=card.cloudModels",
         ])
     }
 
