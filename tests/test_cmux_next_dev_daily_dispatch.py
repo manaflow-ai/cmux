@@ -262,6 +262,7 @@ def script_body():
 HARNESS = r"""
 const fixture = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 const calls = [];
+const dispatch = async (args) => { calls.push(['dispatch', args.workflow_id, args.inputs]); };
 const github = { rest: {
   // fixture.tips: successive answers (the tip moving during the tick); the last one repeats.
   git: { getRef: async () => {
@@ -276,15 +277,26 @@ const github = { rest: {
       calls.push(['jobs', run_id]);
       return { data: { jobs: fixture.jobs[String(run_id)] || [] } };
     },
-    createWorkflowDispatch: async (args) => { calls.push(['dispatch', args.workflow_id, args.inputs]); },
+    createWorkflowDispatch: async (args) => {
+      if (fixture.workflowTokenSpent && args.workflow_id === 'cmux-next.yml') {
+        const error = new Error('API rate limit exceeded for installation.');
+        error.status = 403;
+        error.response = { headers: { 'x-ratelimit-remaining': '0' } };
+        throw error;
+      }
+      return dispatch(args);
+    },
   },
 } };
 // fixture.app: 'ok' (an App client that answers like github), 'limited' (every
 // call is HTTP 403 with the budget spent) or 'broken' (403 that is no rate limit).
 const appClient = { rest: {
   git: { getRef: async (args) => app('getRef', () => github.rest.git.getRef(args)) },
-  actions: Object.fromEntries(Object.entries(github.rest.actions).map(([name, fn]) =>
-    [name, async (args) => app(name, () => fn(args))])),
+  actions: {
+    ...Object.fromEntries(Object.entries(github.rest.actions).map(([name, fn]) =>
+      [name, async (args) => app(name, () => fn(args))])),
+    createWorkflowDispatch: async (args) => app('createWorkflowDispatch', () => dispatch(args)),
+  },
 } };
 async function app(name, answer) {
   calls.push(['app', name]);
@@ -323,9 +335,9 @@ def app_job(conclusion):
             {"name": "cmux-next path routing", "conclusion": "success"}]
 
 
-def run(source_runs, jobs, publish_runs=(), app=None, expect_failure=False, tips=None):
+def run(source_runs, jobs, publish_runs=(), app=None, expect_failure=False, tips=None, workflow_token_spent=False):
     fixture = {"tip": TIP, "tips": tips, "sourceRuns": list(source_runs), "publishRuns": list(publish_runs),
-               "jobs": {str(k): v for k, v in jobs.items()}, "app": app}
+               "jobs": {str(k): v for k, v in jobs.items()}, "app": app, "workflowTokenSpent": workflow_token_spent}
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS.replace("SCRIPT", script_body()))
@@ -437,6 +449,13 @@ check(built(calls) == [TIP], f"an unmoved tip is asked for as before, got {built
 calls = run([dev_run(9, "9" * 40, "success")], {9: app_job("success")}, app="ok")
 check(published(calls) == ["9"] and ["app", "getRef"] in calls,
       f"with a working App token the dispatcher must read through it, got {calls}")
+
+# The exact refusal in run 48053007278: publication was already handled, and
+# the workflow token's budget ran out before the build request.
+calls = run([], {}, app="ok", workflow_token_spent=True)
+dispatch_failure = built(calls) != [TIP] or calls.count(["app", "createWorkflowDispatch"]) != 1
+print(f"DEV dispatch fixture failures: {int(dispatch_failure)}/1")
+check(not dispatch_failure, f"a healthy routing App must dispatch the exact tip once, got {calls}")
 
 # 2026-11-01: the App's 5000/h was spent and every tick failed on its first read
 # while GITHUB_TOKEN sat unused. The tick now moves to GITHUB_TOKEN and still
