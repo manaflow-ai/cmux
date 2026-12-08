@@ -51,4 +51,26 @@ public enum InternalSettings {
     /// The choice this launch runs with, read once: the list is built for one of them, and a
     /// change in Settings takes effect at the next launch.
     public static let launchWorkspacesIndicator: String? = workspacesIndicator()
+
+    // MARK: The chat's scroll indicator
+
+    /// `UserDefaults` key: what the chat transcript's scroll indicator shows its place in.
+    public static let chatIndicatorKey = "cmuxMobile.internal.chatIndicator"
+    /// The choice when nothing is stored: every build's (`DevSwitch.chatIndicator`'s default).
+    public static let chatIndicatorDefault = "pages"
+    /// What the section offers, in picker order. `pages`: the place in the turns the list holds.
+    /// `length`: the list is as long as the whole chat (`ChatListLength`), on the steady list
+    /// (`ChatListEngine`), which cmux INTERNAL runs only with this choice.
+    public static let chatIndicators: [(value: String, title: String)] = [
+        ("pages", "Place in the Loaded Turns"),
+        ("length", "Place in the Whole Chat"),
+    ]
+
+    /// The stored choice, where the section is offered and the value is one it offers. Read as
+    /// each chat opens: a change takes effect in the next chat opened.
+    public static func chatIndicator(in defaults: UserDefaults = .standard, available: Bool = isAvailable) -> String? {
+        guard available, let value = defaults.string(forKey: chatIndicatorKey),
+              chatIndicators.contains(where: { $0.value == value }) else { return nil }
+        return value
+    }
 }

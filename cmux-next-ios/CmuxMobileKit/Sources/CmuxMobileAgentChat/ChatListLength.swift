@@ -30,16 +30,16 @@ final class ChatListLength {
     static let switchName = "chat.indicator"
 
     /// Developer builds with the switch at `length` (a bench's launch environment says it with
-    /// `CMUX_MOBILE_CHAT_INDICATOR`). With VoiceOver on the list keeps its own length: VoiceOver
-    /// reads and adjusts the indicator of the rows it can reach.
+    /// `CMUX_MOBILE_CHAT_INDICATOR`), then cmux INTERNAL's own choice (Settings > Internal,
+    /// `InternalSettings.chatIndicator`). With VoiceOver on the list keeps its own length:
+    /// VoiceOver reads and adjusts the indicator of the rows it can reach.
     static var isOn: Bool {
-        #if DEBUG
         guard !UIAccessibility.isVoiceOverRunning else { return false }
+        #if DEBUG
         if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_INDICATOR"] { return asked == "length" }
-        return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "length"
-        #else
-        return false
+        if let mode = UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) { return mode == "length" }
         #endif
+        return InternalSettings.chatIndicator() == "length"
     }
 
     /// A turn's height until turns were measured: a prompt and a short answer.
