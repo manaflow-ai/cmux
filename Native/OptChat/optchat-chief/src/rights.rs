@@ -745,29 +745,31 @@ fn socket_word(socket: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// Whether `socket` names a Chief home that exists on this host: its
-/// folder (`<MUX_HOME>/optchat`) is there. A hook whose socket folder is
-/// missing came from another user or host, so no host here will ever
-/// answer it.
-fn chief_home_here(socket: &Path) -> bool {
-    socket.parent().is_some_and(Path::is_dir)
+/// Why a call is refused when no host answers on `socket`, with the path
+/// checked and the next step. A guard that passed whenever its socket was
+/// missing would pass whenever it is broken, so it refuses; the message
+/// makes the refusal one step to clear (2026-12-07: two lanes on cmux34 hit
+/// a hook copied from another user's settings and saw only "not running").
+fn no_host_reason(socket: &Path, error: &str) -> String {
+    let home = socket.parent().and_then(Path::parent);
+    let where_ = match home {
+        Some(h) if !h.is_dir() => format!(
+            " No Chief home {} exists on this host: this hook came in a settings file from another user or host; remove its `rights-hook` lines there.",
+            h.display()
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "the Chief host did not answer the rights check at {} ({error}). Next: start the Chief (open cmux Home, or run `cmux chief` in a terminal, which starts its host).{where_}",
+        socket.display()
+    )
 }
 
 /// `optchat-chief rights-hook pre|post --socket PATH`: Claude Code's hook
 /// input on stdin, the host's answer on stdout. A host that does not answer
 /// gives no decision, so the call reaches the turn's own policy (the ask
-/// floor refuses it in another person's turn). A socket whose Chief home is
-/// not on this host (the hook came in a settings file from another user or
-/// host) fails open with one stderr line: no host here would ever answer,
-/// and refusing every call stopped whole sessions (2026-12-07, cmux34).
+/// floor refuses it in another person's turn).
 pub fn hook(phase: &str, socket: &Path, stdin: &mut dyn std::io::Read) -> String {
-    if !chief_home_here(socket) {
-        eprintln!(
-            "optchat-chief rights-hook: no Chief home at {} on this host; allowing (a hook from another user's or host's settings)",
-            socket.parent().unwrap_or(socket).display()
-        );
-        return String::new();
-    }
     let mut text = String::new();
     if stdin.read_to_string(&mut text).is_err() {
         return String::new();
@@ -783,7 +785,7 @@ pub fn hook(phase: &str, socket: &Path, stdin: &mut dyn std::io::Read) -> String
         Err(e) if phase == "pre" => serde_json::json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": format!("the Chief host did not answer the rights check ({e})"),
+            "permissionDecisionReason": no_host_reason(socket, &e),
         }})
         .to_string(),
         Err(_) => String::new(),
@@ -1603,25 +1605,34 @@ mod tests {
 
     #[test]
     fn a_hook_with_no_host_refuses_before_and_says_nothing_after() {
-        // The Chief home is here but its host is down: refused before.
+        // The Chief home is here but its host is down: refused before,
+        // naming the path it checked and how to bring the host up.
         let dir = std::env::temp_dir().join(format!("rights-nohost-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let socket = dir.join("tools.sock");
+        let optchat = dir.join("optchat");
+        std::fs::create_dir_all(&optchat).unwrap();
+        let socket = optchat.join("tools.sock");
         let out = hook("pre", &socket, &mut "{\"tool_name\":\"Bash\"}".as_bytes());
         assert!(out.contains("\"deny\""), "{out}");
+        assert!(out.contains(&socket.display().to_string()), "{out}");
+        assert!(out.contains("run `cmux chief` in a terminal"), "{out}");
+        assert!(!out.contains("another user"), "{out}");
         assert_eq!(hook("post", &socket, &mut "{}".as_bytes()), "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_hook_whose_chief_home_is_not_on_this_host_allows() {
+    fn a_hook_whose_chief_home_is_not_on_this_host_refuses_and_says_so() {
         // A settings file synced from another user's Mac names their home.
-        let out = hook(
-            "pre",
-            Path::new("/nonexistent-user/.cmux/chief/default/optchat/tools.sock"),
-            &mut "{\"tool_name\":\"Bash\"}".as_bytes(),
+        let socket = Path::new("/nonexistent-user/.cmux/chief/default/optchat/tools.sock");
+        let out = hook("pre", socket, &mut "{\"tool_name\":\"Bash\"}".as_bytes());
+        assert!(out.contains("\"deny\""), "{out}");
+        assert!(out.contains(&socket.display().to_string()), "{out}");
+        assert!(out.contains("run `cmux chief` in a terminal"), "{out}");
+        assert!(
+            out.contains("No Chief home /nonexistent-user/.cmux/chief/default exists"),
+            "{out}"
         );
-        assert_eq!(out, "");
+        assert!(out.contains("remove its `rights-hook` lines"), "{out}");
     }
 
     #[test]
