@@ -265,6 +265,48 @@ import Testing
         #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name))
     }
 
+    /// Re-review of 60febcee: a rows reply at the seq of a `since` already applied may carry the
+    /// order the Mac kept with an earlier read; it never moves the order back (no flicker).
+    @Test func aRowsReplyAtTheSameSeqNeverMovesTheOrderBack() throws {
+        let daemon = SyncDaemon(count: 10, perReply: 10)
+        var load = WorkspaceListLoad()
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        let kept = daemon.answer(Self.body(load.rowsParams([3])))
+        // Only the order moves; the cursor stays where it was.
+        daemon.move(10, to: 0)
+        daemon.seq -= 1
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        let moved = load.order
+        #expect(moved.first == 10)
+        try load.apply(kept, asked: [3])
+        #expect(load.order == moved, "the older order came back: \(load.order.prefix(3))")
+    }
+
+    /// A stale row that leaves the order and comes back (hidden, then shown again) is read whole,
+    /// as the Mac has it now, never the row held before it left.
+    @Test func aStaleRowThatLeavesAndComesBackIsReadWhole() async throws {
+        let daemon = SyncDaemon(count: 100, perReply: 10)
+        let (_, held) = try await Self.read(daemon)
+        for id in 1...40 { daemon.rename(id, "renamed \(id)") }
+        var load = held
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        #expect(load.staleIDs.contains(35))
+        daemon.order.removeAll { $0 == 35 }
+        daemon.seq += 1
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        #expect(!load.heldIDs.contains(35) && !load.staleIDs.contains(35))
+        // Shown again: no change names it, so it is read because it is not held.
+        daemon.order.insert(35, at: 34)
+        daemon.seq += 1
+        let requestsBefore = daemon.requests.count
+        let (list, after) = try await Self.read(daemon, from: load)
+        let asked = daemon.requests.dropFirst(requestsBefore).flatMap { ($0["since"] as? [String: Any])?["ids"] as? [Int] ?? [] }
+        #expect(asked.contains(35))
+        #expect(Self.rows(list).first { $0.id == 35 }?.name == "renamed 35")
+        #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
+        #expect(after.isComplete)
+    }
+
     /// While rows not held at all are still to read, a stale row waits: it may change again, and
     /// the rows the person has never seen come first.
     @Test func rowsNeverHeldAreReadBeforeStaleOnes() throws {

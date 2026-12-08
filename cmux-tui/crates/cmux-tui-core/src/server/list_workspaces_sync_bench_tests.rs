@@ -290,7 +290,7 @@ impl Load {
         if self.epoch.as_ref() != Some(&epoch) {
             *self = Load { epoch: Some(epoch.clone()), ..Load::default() };
         }
-        if self.order_seq.is_none_or(|at| seq >= at) {
+        if self.order_seq.is_none_or(|at| seq > at || (asked.is_none() && seq == at)) {
             self.order_seq = Some(seq);
             self.order = Self::ints(&reply["sidebar_order"])
                 .into_iter()

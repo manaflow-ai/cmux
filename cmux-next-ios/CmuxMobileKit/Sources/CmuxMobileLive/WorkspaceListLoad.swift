@@ -202,7 +202,10 @@ public struct WorkspaceListLoad: @unchecked Sendable {
             self.epoch = epoch
             dirty = true
         }
-        if seq >= orderSeq {
+        // A rows reply's order only when it is newer: one at the same seq may be the order the Mac
+        // kept with an earlier read, older than a `since` at that seq (re-review of 60febcee: the
+        // top would flicker back once).
+        if seq > orderSeq || (ids == nil && seq == orderSeq) {
             orderSeq = seq
             let order = order.filter { id in closed[id].map { $0 < seq } ?? true }
             if order != self.order { dirty = true }
