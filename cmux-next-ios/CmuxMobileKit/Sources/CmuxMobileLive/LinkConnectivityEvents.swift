@@ -1,13 +1,18 @@
 import CmuxConnectivityTelemetry
 import CmuxMobileTransport
+import CmuxTelemetryUplink
 import Foundation
 
 /// What the phone's link to a Mac reports to connectivity telemetry
 /// (``ConnectivityTelemetry``): one event per phase change, dial, probe, drop, roam and media
 /// change. Fixed words and numbers go to everyone; the Mac id, error text and reasons are
 /// ``ConnectivityEvent/Value/text`` and reach only the cmux team's records.
+///
+/// The link's numbers also go to ``LatencyRecorder`` (docs/OBSERVABILITY.md): `link_rtt` from the
+/// round trip a connect and each probe measured, `dial` from each step of a dial and its total.
 struct LinkConnectivityEvents: Sendable {
     let telemetry: ConnectivityTelemetry
+    var latency: LatencyRecorder = .shared
 
     func phaseChanged(_ phase: LinkMachine.Phase, macID: String?) {
         var fields: [String: ConnectivityEvent.Value] = ["phase": .code(Self.name(phase))]
@@ -55,10 +60,45 @@ struct LinkConnectivityEvents: Sendable {
         ])
     }
 
-    func connected(_ timings: [(String, Double)]) {
+    func connected(_ timings: [(String, Double)], transport: TransportKind? = nil) {
         var fields: [String: ConnectivityEvent.Value] = [:]
-        for (step, ms) in timings { fields["ms_\(Self.word(step))"] = .number(ms.rounded()) }
+        for (step, ms) in timings {
+            fields["ms_\(Self.word(step))"] = .number(ms.rounded())
+            latency.record(surface: .dial, op: Self.word(step), ms: ms, context: .init(transport: transport.map(LatencyRecorder.Transport.init)))
+        }
         telemetry.record(.link, "dial_ok", outcome: .success, fields: fields)
+    }
+
+    /// The failure's code for telemetry: the Rust link's own code when it is one short word, else a fixed word.
+    static func errorCode(_ error: any Error) -> String {
+        if let error = error as? LinkError {
+            let isWord = (1...40).contains(error.code.utf8.count) && error.code.utf8.allSatisfy { byte in
+                (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39) || byte == 0x5F || byte == 0x2D
+            }
+            return isWord ? error.code : "other"
+        }
+        return error is LiveAPI.Failure ? "service_refused" : "other"
+    }
+
+    /// How long one dial took end to end (the token excluded), and how it ended. A dial a newer
+    /// one cancelled is not an outcome and is not reported.
+    func dialTimed(since start: TimeInterval, outcome: LatencyRecorder.Outcome, transport: TransportKind) {
+        latency.record(surface: .dial, op: "total", since: start, outcome: outcome,
+                       context: .init(transport: LatencyRecorder.Transport(transport)))
+    }
+
+    /// The link is back after it dropped under the phone, `start` being when it dropped
+    /// (``LatencyRecorder/now()``): time to usable by `reconnect`, never mixed with a launch's.
+    func reconnected(since start: TimeInterval, transport: TransportKind, path: LinkPathKind) {
+        latency.record(surface: .ttu, op: "link", since: start,
+                       context: .init(transport: .init(transport), path: .init(path), population: .reconnect))
+    }
+
+    /// The link came up with `rtt` (the round trip the dial measured; nil when it measured none).
+    func linkUp(transport: TransportKind, path: LinkPathKind, rtt: UInt32?) {
+        guard let rtt else { return }
+        latency.record(surface: .linkRTT, op: "connect", ms: Double(rtt),
+                       context: .init(transport: .init(transport), path: .init(path)))
     }
 
     func dialFailed(_ error: any Error, transport: TransportKind) {
@@ -73,14 +113,20 @@ struct LinkConnectivityEvents: Sendable {
         telemetry.record(.link, "dial_failed", outcome: .failure, fields: fields, detail: String(describing: error))
     }
 
-    func probed(_ result: Result<UInt32?, any Error>) {
+    func probed(_ result: Result<UInt32?, any Error>, transport: TransportKind? = nil, path: LinkPathKind? = nil) {
+        let context = LatencyRecorder.Context(transport: transport.map(LatencyRecorder.Transport.init), path: path.map(LatencyRecorder.Path.init))
         switch result {
         case .success(let rtt):
             var fields: [String: ConnectivityEvent.Value] = ["answered_by": .code(rtt == nil ? "traffic" : "pong")]
-            if let rtt { fields["rtt_ms"] = .number(Double(rtt)) }
+            if let rtt {
+                fields["rtt_ms"] = .number(Double(rtt))
+                latency.record(surface: .linkRTT, op: "probe", ms: Double(rtt), context: context)
+            }
             telemetry.record(.link, "probe_ok", outcome: .success, fields: fields)
         case .failure(let error):
             let code = (error as? LinkError).map { ConnectivityEvent.Value.safeCode($0.code) } ?? .code("other")
+            // The probe's duration is its timeout, not a round trip: only the failure is counted.
+            latency.record(surface: .linkRTT, op: "probe", ms: 0, outcome: (error as? LinkError)?.isTimeout == true ? .timeout : .fail, context: context)
             telemetry.record(.link, "probe_failed", outcome: .failure, fields: ["error_code": code],
                              detail: String(describing: error))
         }
@@ -92,7 +138,11 @@ struct LinkConnectivityEvents: Sendable {
 
     func roamed(_ steps: [(String, Double)]) {
         var fields: [String: ConnectivityEvent.Value] = ["steps": .number(Double(steps.count))]
-        for (step, ms) in steps { fields["ms_\(Self.word(step))"] = .number(ms.rounded()) }
+        for (step, ms) in steps {
+            fields["ms_\(Self.word(step))"] = .number(ms.rounded())
+            let word = Self.word(step)
+            latency.record(surface: .dial, op: word.hasPrefix("roam_") ? word : "roam_" + String(word.prefix(30)), ms: ms)
+        }
         telemetry.record(.network, "roamed", outcome: steps.isEmpty ? .failure : .success, fields: fields)
     }
 
@@ -125,5 +175,27 @@ struct LinkConnectivityEvents: Sendable {
         let mapped = raw.lowercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" }
         let word = String(mapped.prefix(36))
         return word.isEmpty ? "unknown" : word
+    }
+}
+
+extension LatencyRecorder.Transport {
+    init(_ kind: TransportKind) {
+        switch kind {
+        case .webRTC: self = .webrtc
+        case .wireGuard: self = .wireguard
+        case .tailnet: self = .tailscale
+        }
+    }
+}
+
+extension LatencyRecorder.Path {
+    init(_ kind: LinkPathKind) {
+        switch kind {
+        case .direct: self = .direct
+        case .turn: self = .turn
+        case .turnTLS: self = .turnTLS
+        case .httpsRelay: self = .relay
+        case .noPath: self = .unknown
+        }
     }
 }

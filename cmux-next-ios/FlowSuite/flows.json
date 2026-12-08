@@ -31,7 +31,7 @@
       "id": "browser-site-data-destination",
       "title": "Open on iPhone hands sign-in data to the destination browser store and cancels obsolete handoffs",
       "source": ["regression:21"],
-      "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests"],
+      "kit": ["CmuxMobileWorkspacesTests/NativeBrowserTabTests", "CmuxMobileWorkspacesTests/MacSignInConsentTests"],
       "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
@@ -130,6 +130,18 @@
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/**"
+      ]
+    },
+    {
+      "id": "terminal-keybar-customize",
+      "title": "Customize Keys: the key row's trailing key opens the sheet; remove, reorder, add from the catalog, custom keys, kept after a relaunch, Reset to Default",
+      "source": ["aziz:keybar-customize-2026-12-03"],
+      "kit": ["CmuxMobileTerminalTests/KeyBarLayoutTests"],
+      "ui": ["KeyBarCustomizeUITests"],
+      "build_for_testing": true,
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift"
       ]
     },
     {
@@ -488,10 +500,10 @@
     },
     {
       "id": "list-refresh-keeps-rows",
-      "title": "Pull to refresh on the iPhone's lists (Workspaces, Home's Chiefs, PagedList) never moves the rows: the wheel turns over them under the search field while the rows spring back to their top, then shrinks away",
+      "title": "Pull to refresh on the iPhone's lists (Workspaces, PagedList) no longer holds the rows 60 pt down in one jump and back: since list-refresh-rests-in-slot (Aziz, 2026-12-05, against Mail) the rows spring into the slot under the wheel when the finger lifts and ride back up with it when the refresh ends, never jumping",
       "source": ["regression:30"],
       "kit": ["CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"],
-      "ui": ["HomePullToRefreshUITests"],
+      "ui": ["WorkspacesPullToRefreshUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",

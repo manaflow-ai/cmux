@@ -1,0 +1,90 @@
+{
+  "kind": "link_event",
+  "version": 1,
+  "description": "One raw connectivity step kept on its own: every failure, successes sampled. Mirrors ConnectivityRecord for everyone (no text).",
+  "fields": {
+    "area": {
+      "type": "code",
+      "values": [
+        "link",
+        "hub",
+        "pairing",
+        "phone_host",
+        "cloud_link",
+        "network"
+      ]
+    },
+    "name": {
+      "type": "code"
+    },
+    "outcome": {
+      "type": "code",
+      "values": [
+        "info",
+        "success",
+        "failure"
+      ]
+    },
+    "phase": {
+      "type": "code"
+    },
+    "state": {
+      "type": "code"
+    },
+    "error_code": {
+      "type": "code"
+    },
+    "reason_code": {
+      "type": "code"
+    },
+    "attempt": {
+      "type": "number"
+    },
+    "rtt_ms": {
+      "type": "number"
+    },
+    "retry_in_ms": {
+      "type": "number"
+    },
+    "sample_rate": {
+      "type": "number"
+    },
+    "dropped_before": {
+      "type": "number"
+    },
+    "link_id": {
+      "type": "code"
+    },
+    "transport": {
+      "type": "code",
+      "values": [
+        "wireguard",
+        "webrtc",
+        "tailscale",
+        "websocket",
+        "unknown"
+      ]
+    },
+    "path": {
+      "type": "code",
+      "values": [
+        "direct",
+        "lan",
+        "tailnet",
+        "turn",
+        "turn_tls",
+        "relay",
+        "unknown"
+      ]
+    },
+    "network": {
+      "type": "code",
+      "values": [
+        "wifi",
+        "cellular",
+        "other",
+        "none"
+      ]
+    }
+  }
+}

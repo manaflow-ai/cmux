@@ -1710,7 +1710,9 @@ def process_rows():
 
 
 BUNDLE = re.compile(r"/cmux DEV ([^/]+)\.app/Contents/")
-OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)@(\d+)(?:\s|$)")
+# A terminal host's `--owner <bundle id>:<tag>@<daemon pid>`, or a holder's `--owner <bundle id>:<tag>` (no pid: a holder
+# outlives each daemon; host_session.rs holder_owner_args).
+OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)(?:@(\d+))?(?:\s|$)")
 
 
 def slug(name):
@@ -1721,8 +1723,8 @@ def tag_processes(tag, rows, exclude=()):
     """The commands in `rows` ({pid: (ppid, start, command)}) that are processes of `tag`, by what each one says
     itself, as whole words: a daemon of the tag's session (`--session cmux-app-<tag>`), a process that runs from a
     `cmux DEV <name>.app` bundle whose name gives this tag (the name is not always the tag: `cmux DEV Chrome Parity
-    v2.app` is chrome-parity-v2), and a terminal host that names the tag (`--owner <bundle id>:<tag>@<pid>`; a host
-    stays after its daemon). Never a substring of another tag's name."""
+    v2.app` is chrome-parity-v2), and a terminal host or holder that names the tag (`--owner <bundle id>:<tag>@<pid>`,
+    a holder's without `@<pid>`; both stay after their daemon). Never a substring of another tag's name."""
     session = re.compile(r"(?:^|\s)--session(?:=|\s+)cmux-app-" + re.escape(tag) + r"(?:\s|$)")
     found = {}
     for pid, (_, _, command) in rows.items():
@@ -2159,7 +2161,7 @@ def tag_of_app(app):
 def hosts_of(daemon_pid, rows):
     """The pids in `rows` of the terminal hosts that name this daemon pid as their owner (`--owner ...@<pid>`)."""
     return sorted(pid for pid, (_, _, command) in rows.items()
-                  if (found := OWNER.search(command)) and int(found.group(3)) == daemon_pid)
+                  if (found := OWNER.search(command)) and found.group(3) and int(found.group(3)) == daemon_pid)
 
 
 def end_build_daemon(daemon, sock, rows=process_rows, connect=None, kill=os.kill, wait=30):

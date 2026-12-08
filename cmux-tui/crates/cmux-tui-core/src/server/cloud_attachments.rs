@@ -23,12 +23,11 @@ use serde_json::{Value, json};
 use super::Mux;
 use super::cloud_conversations::lease_user;
 use super::conversation_attachments::{
-    LinkParams, ReadParams, UploadParams, checked_name, derived, link_reply, piece, required,
+    LinkParams, ReadParams, UploadParams, checked_name, link_reply, piece, required,
+    upload_chunk_or_cancel,
 };
 use crate::cloud_conversations::{CloudConversations, CloudError};
-use crate::conversation_store::attachments::{
-    MAX_CHUNK_BYTES, Piece, UploadDeclaration, cloud::CloudUpload,
-};
+use crate::conversation_store::attachments::{MAX_CHUNK_BYTES, Piece, cloud::CloudUpload};
 
 pub(super) use crate::cloud_conversations::CLOUD_ATTACHMENTS_CAPABILITY as CAPABILITY;
 use crate::server::remote_relay::MuxRemoteRelayExt;
@@ -127,18 +126,7 @@ pub(super) fn put(mux: &Mux, client: u64, params: UploadParams) -> anyhow::Resul
     let service = lease_user(mux, client)?;
     match params.op.as_str() {
         "begin" => {
-            let conversation = required(params.conversation, "conversation")?;
-            let declaration = UploadDeclaration {
-                sha256: required(params.sha256, "sha256")?,
-                byte_count: required(params.byte_count, "byte_count")?,
-                mime_type: required(params.mime_type, "mime_type")?,
-                name: required(params.name, "name")?,
-                width: params.width,
-                height: params.height,
-                duration_ms: params.duration_ms,
-                poster: derived(params.poster, "poster")?,
-                preview: derived(params.preview, "preview")?,
-            };
+            let (conversation, declaration) = params.declaration()?;
             // The same rules as the local owner, and room for one more upload,
             // before the owner is asked for a slot (a slot takes its quota).
             crate::conversation_store::attachments::declared_record(&declaration)?;
@@ -181,37 +169,13 @@ pub(super) fn put(mux: &Mux, client: u64, params: UploadParams) -> anyhow::Resul
             })?;
             Ok(json!({"upload": upload, "needs": needs, "stored": null}))
         }
-        "chunk" => {
-            let upload = required(params.upload, "upload")?;
-            let piece = piece(params.piece, "piece")?;
-            let offset = required(params.offset, "offset")?;
-            let data = required(params.data, "data")?;
-            anyhow::ensure!(
-                data.len() <= MAX_CHUNK_BYTES.div_ceil(3) * 4,
-                crate::conversation_store::attachments::AttachmentRejected("chunk_too_large")
-            );
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(data.as_bytes())
-                .map_err(|_| anyhow::anyhow!("bad request: data must be base64"))?;
-            let received = mux.with_conversations(|store| {
-                store.attachment_chunk(client, &upload, piece, offset, &bytes)
-            })?;
-            Ok(json!({"received": received}))
-        }
         "commit" => {
             let upload = required(params.upload, "upload")?;
             let taken = mux.with_conversations(|store| store.cloud_upload_take(client, &upload))?;
             // The files are opened after the store lock is released.
             Ok(json!({"stored": send_upload(service, taken)?}))
         }
-        "cancel" => {
-            let upload = required(params.upload, "upload")?;
-            mux.with_conversations(|store| store.attachment_cancel(client, &upload))?;
-            Ok(json!({}))
-        }
-        other => {
-            anyhow::bail!("bad request: op must be begin, chunk, commit or cancel, not {other:?}")
-        }
+        _ => upload_chunk_or_cancel(mux, client, params),
     }
 }
 

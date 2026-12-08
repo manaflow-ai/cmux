@@ -137,7 +137,7 @@ const SettingRowBody = memo(function SettingRowBody({
             ) : face === "menu" ? (
               <MenuFace row={row} value={state.value} disabled={disabled} labelId={labelId} onOpen={lazy.open} />
             ) : (
-              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} />
+              <Editor row={row} value={state.value} disabled={disabled} labelId={labelId} syncAppTheme={!searching} />
             )}
           </div>
         </ContextMenu>
@@ -159,8 +159,7 @@ const SettingRowBody = memo(function SettingRowBody({
 });
 
 /**
- * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts): AutoCloud's
- * rows (`cloud.autoCloud`, `cloud.autoCloudEnroll`) show only with `labs.autoCloud` on.
+ * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts).
  */
 export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
   const gate = labsGateOf(props.row.key);

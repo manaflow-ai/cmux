@@ -1,7 +1,7 @@
 // Another agent's message waiting in the queue (a `QUEUED_MESSAGE` row, queuedMessages.ts): its
 // received line, as it reads once delivered, in the one group of messages that wait
-// (PendingMessagesCard.tsx), with no "Read after this turn" (Leo, 2026-10-29: "why the fuck do you
-// guys keep doing this fucking bullshit with the red after this turn?"). Its actions are a message's,
+// (PendingMessagesCard.tsx), with no "Read after this turn" (Leo, 2026-10-29: "why do you
+// guys keep doing this nonsense with the red after this turn?"). Its actions are a message's,
 // never the person's queue row's (Leo, 2026-10-29: "WHY AM I SEEING TURN OFF QUEUING ON AGENT
 // MESSAGES????"): ⋯ with Send now (into the running turn, `send_now`,
 // once) and Dismiss (the agent never gets it), in one group as on a delivered message's line. No

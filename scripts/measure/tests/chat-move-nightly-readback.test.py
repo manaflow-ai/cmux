@@ -25,12 +25,12 @@ cmv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cmv)
 
 
-def make_app(root: Path, lsenv: dict) -> Path:
+def make_app(root: Path, lsenv: dict, bundle: str = "com.cmuxterm.app.nightly.side.chatmove") -> Path:
     app = root / "cmux chatmove.app"
     (app / "Contents" / "Resources" / "bin").mkdir(parents=True)
     (app / "Contents" / "Resources" / "bin" / "cmux").write_text("#!/bin/sh\n")
     with open(app / "Contents" / "Info.plist", "wb") as handle:
-        plistlib.dump({"CFBundleIdentifier": "com.cmuxterm.app.nightly.side.chatmove", "LSEnvironment": lsenv}, handle)
+        plistlib.dump({"CFBundleIdentifier": bundle, "LSEnvironment": lsenv}, handle)
     return app
 
 
@@ -41,6 +41,18 @@ class CliEnv(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_the_persons_own_app_is_never_driven(self):
+        # 2026-12-05: a run against /Applications/cmux NIGHTLY.app put its chats, machines and Bring Back toasts in
+        # Leo's own app. Only a side copy (side-instance.sh's <original>.side-NAME-<hash>) is driven.
+        for bundle in ("com.cmuxterm.app.nightly", "com.cmuxterm.app", ""):
+            with self.subTest(bundle=bundle), tempfile.TemporaryDirectory() as tmp:
+                app = make_app(Path(tmp), {}, bundle)
+                with self.assertRaisesRegex(cmv.Rig, "not a side copy"):
+                    cmv.cli_of(app)
+        with tempfile.TemporaryDirectory() as tmp:
+            app = make_app(Path(tmp), {}, "com.cmuxterm.app.nightly.side-movelat-3f9a1c")
+            self.assertTrue(cmv.cli_of(app)[0].endswith("/cmux"))
 
     def test_runner_acpmux_names_never_reach_the_cli(self):
         app = make_app(self.root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock", "ACPMUX_HOME": "/plist/home"})

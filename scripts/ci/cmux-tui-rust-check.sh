@@ -286,6 +286,14 @@ use_pinned_toolchain() { export RUSTUP_TOOLCHAIN="$pinned_toolchain"; }
 # on cmux7 had rustfmt installed and still failed with "no such command").
 toolchain_cargo="$(rustup which cargo)" || { echo "error: rustup which cargo failed" >&2; exit 3; }
 export PATH="$(dirname "$toolchain_cargo"):$PATH"
+# Cargo's job count from the slot's memory and the giant rustc one at a time (scripts/ci/cargo-mem-env.sh; a caller's
+# CARGO_BUILD_JOBS wins; nothing changes where every core fits). A Linux-routed step can land in an 8-CPU container
+# slot under a 24 GiB memory cap, where one job per CPU had the kernel SIGKILL clippy-driver on `acpmux (lib test)`
+# (feat-parity-check.sh clippy-changed, cmux#74280, 2026-12-04).
+if [[ -f "$root/scripts/ci/cargo-mem-env.sh" ]]; then
+  # shellcheck source=scripts/ci/cargo-mem-env.sh
+  source "$root/scripts/ci/cargo-mem-env.sh"
+fi
 if [[ -n "$affected_base" ]]; then
   # The step's checkout may hold only HEAD's history: fetch BASE when it is missing. With no
   # BASE to diff against, the scope stays the whole workspace (it never skips a test).

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import CmuxMobileModel
 
@@ -139,6 +140,83 @@ import Testing
         #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [true])
         store.groupFolds.set(macID: mac, groupID: "grp_e", collapsed: false)
         #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [false], "the Mac's fold showed over the phone's")
+    }
+
+    /// Set from an observation's `onChange` (called off the test's actor).
+    final class Told: @unchecked Sendable {
+        var value = false
+    }
+
+    /// Whether `change` tells a reader of the Mac's empty groups' headers (what the Workspaces list
+    /// draws them from) to read again.
+    private func tellsEmptyHeaders(_ creator: WorkspaceCreator, mac: String, _ change: () -> Void) -> Bool {
+        let told = Told()
+        withObservationTracking { _ = creator.emptyGroups(on: mac) } onChange: { told.value = true }
+        change()
+        return told.value
+    }
+
+    /// A tap on an empty group's header (Aziz, 2026-12-04: "i should be able to open / close empty
+    /// groups as well, they don't function atm"): the fold changes, and what draws the header hears of
+    /// it. No row carries an empty group's fold, so before the fix it was saved and nothing redrew:
+    /// the chevron never turned.
+    @Test func foldingAnEmptyGroupRedrawsItsHeader() {
+        let (_, creator, recorder, mac) = setup()
+        recorder.known = [red, MacWorkspaceGroup(id: "grp_e", name: "Empty", color: "blue")]
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [false])
+        let folded = tellsEmptyHeaders(creator, mac: mac) { creator.setGroupCollapsed(creator.emptyGroups(on: mac)[0], on: mac, true) }
+        #expect(folded, "the empty group's fold was saved and its header was never told")
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [true])
+        let opened = tellsEmptyHeaders(creator, mac: mac) { creator.setGroupCollapsed(creator.emptyGroups(on: mac)[0], on: mac, false) }
+        #expect(opened, "opening the empty group again was never told")
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [false])
+        #expect(recorder.calls.isEmpty, "a fold went to the Mac: \(recorder.calls)")
+    }
+
+    /// Collapse All Groups, Expand All Groups and Collapse Others (a group header's Options) fold the
+    /// empty groups too: every header the list draws folds the same way.
+    @Test func collapseAllExpandAllAndOthersFoldEmptyGroupsToo() {
+        let (store, creator, recorder, mac) = setup()
+        let empty = MacWorkspaceGroup(id: "grp_e", name: "Empty", color: "blue")
+        recorder.known = [red, empty, MacWorkspaceGroup(id: "grp_f", name: "Folded", color: "green", isCollapsed: true)]
+        creator.setAllGroupsCollapsed(on: mac, true)
+        #expect(ws(store, "b").group?.isCollapsed == true)
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [true, true], "Collapse All Groups left an empty group open")
+        creator.setAllGroupsCollapsed(on: mac, false)
+        #expect(ws(store, "b").group?.isCollapsed == false)
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [false, false], "Expand All Groups left an empty group folded")
+        #expect(creator.canCollapseOthers(keeping: red, on: mac), "the open empty groups are others to fold")
+        creator.collapseOtherGroups(keeping: red, on: mac)
+        #expect(ws(store, "b").group?.isCollapsed == false)
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [true, true])
+        #expect(!creator.canCollapseOthers(keeping: red, on: mac))
+        // Keeping an empty group open folds the others, Red with its rows among them.
+        creator.collapseOtherGroups(keeping: creator.emptyGroups(on: mac)[0], on: mac)
+        #expect(ws(store, "b").group?.isCollapsed == true)
+        #expect(creator.emptyGroups(on: mac).map(\.isCollapsed) == [false, true])
+        #expect(recorder.calls.isEmpty, "a fold went to the Mac: \(recorder.calls)")
+    }
+
+    /// An empty group's fold is kept as any group's: across a relaunch, and when the Mac puts its
+    /// first workspace in it (the row shows under the phone's fold, not the Mac's).
+    @Test func anEmptyGroupsFoldOutlivesARelaunchAndItsFirstWorkspace() {
+        let defaults = UserDefaults(suiteName: "folds-empty-\(UUID().uuidString)")!
+        let (_, creator, recorder, mac) = setup(folds: WorkspaceGroupFolds(defaults: defaults))
+        let empty = MacWorkspaceGroup(id: "grp_e", name: "Empty", color: "blue")
+        recorder.known = [red, empty]
+        creator.setGroupCollapsed(creator.emptyGroups(on: mac)[0], on: mac, true)
+
+        let relaunched = AppStore.mock(tabMemory: .inMemory(), groupFolds: WorkspaceGroupFolds(defaults: defaults))
+        relaunched.replaceWorkspaces(macID: mac, with: rows(mac: mac, group: red))
+        let again = WorkspaceCreator(store: relaunched, backend: recorder,
+                                     defaults: UserDefaults(suiteName: "folds-empty-creator-\(UUID().uuidString)")!)
+        #expect(again.emptyGroups(on: mac).map(\.isCollapsed) == [true], "the empty group's fold was lost in the relaunch")
+
+        var list = relaunched.workspaces.filter { $0.macID == mac }
+        list[0].group = empty
+        relaunched.replaceWorkspaces(macID: mac, with: list)
+        #expect(relaunched.workspaces.first { $0.id == "a" }?.group?.isCollapsed == true,
+                "the group's first workspace showed the Mac's fold over the phone's")
     }
 
     /// Kill and relaunch: the next launch's store shows the fold the phone chose, whatever the

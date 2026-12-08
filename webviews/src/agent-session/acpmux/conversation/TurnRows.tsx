@@ -606,7 +606,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
       if (retrying) return;
       runRetry(recovery.run, recovery.label);
     });
-  // A failed turn's card goes once the chat went on and a later turn finished (turns.ts
+  // A failed turn's card goes once the chat went on and the agent answered after it (turns.ts
   // `markRecovered`), or once the person closed it with its × (cmux#48434). The footer's own Retry
   // stays for the turn that is still the chat's last.
   const chat = useContext(SteerChatContext);

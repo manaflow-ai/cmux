@@ -139,7 +139,11 @@ final class StripPanesMatrixUITests: XCTestCase {
         let element = app.descendants(matching: .any).matching(identifier: "tabs.strip.chip.\(id)").firstMatch
         guard element.waitForExistence(timeout: 3) else { return XCTFail("chip \(id) missing") }
         let f = liveFrame(app, id) ?? element.frame
-        let x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
+        var x = f.midX > app.frame.midX ? f.minX + min(24, f.width * 0.3) : f.maxX - min(24, f.width * 0.3)
+        // Right of the middle a chip shows left of the New Tab chip, held at the strip's trailing
+        // edge (`PagedTabStrip.newTabPeek`); from 12 pt into the New Tab chip, a tap is New Tab's.
+        let newTab = app.descendants(matching: .any)["tabs.strip.new"]
+        if f.midX > app.frame.midX, newTab.exists { x = min(x, newTab.frame.minX + 8) }
         print("CMUX_MATRIX_TAP \(id) live=\(f) own=\(element.frame)")
         // Kept in the evidence (the runner's stdout is not): where each tap went, and why.
         let note = XCTAttachment(string: "tap \(id) at x \(Int(x)) y \(Int(f.midY)); live \(f); own \(element.frame); "

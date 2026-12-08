@@ -123,7 +123,7 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(page.container.querySelector("[data-accent-swatches]")).not.toBeNull();
   expect(page.container.querySelector('[data-accent-option="art"]')).toBeNull();
   expect(page.container.querySelector("[data-transparency-picker]")).not.toBeNull();
-  expect(page.container.querySelector("[data-theme-file-open]")?.textContent).toBe("Open theme file");
+  expect(page.container.querySelector("[data-theme-file-open]")?.textContent).toBe("Open Ghostty config");
   const bgGroup = page.container.querySelector('[data-group="appearance.wallpaper"]')!;
   expect(bgGroup.querySelector('[data-card="backgroundShelf"]')).not.toBeNull();
   expect(bgGroup.querySelectorAll(".bg-shelf-grid .bg-shelf-tile").length).toBeGreaterThanOrEqual(4);
@@ -133,7 +133,7 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(document.querySelector("[data-bg-shelf-drawer]")).not.toBeNull();
 });
 
-// Leo, 2026-11-19: "just fucking have them be highlights." The active pane highlight color
+// Leo, 2026-11-19: "just have them be highlights." The active pane highlight color
 // (focusRing.color) is on its home page, Tabs and Panes, behind the More Options of the card that
 // holds the focus ring rows (Pane Style), and a link to the key opens that page.
 test("the active pane highlight color shows directly on Tabs and Panes inside the Focus and Style card", async () => {

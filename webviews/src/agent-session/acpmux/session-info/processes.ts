@@ -39,6 +39,8 @@ export type SessionInfoProcess = {
   /// The page it serves: a loopback address its own output printed that accepted a connect
   /// (hub/processes.rs). Only while it runs.
   preview?: ProcessPreview;
+  /// `false`: `_acpmux/process/kill` cannot stop it (an ACP agent's command, hub/acp_background.rs).
+  stoppable?: false;
 };
 
 /// A dev server's page: `http://localhost:5173/` and its port.
@@ -78,6 +80,7 @@ function processOf(value: unknown, sessionId: string): SessionInfoProcess | unde
     ...(typeof raw.endedAt === "number" ? { endedAt: raw.endedAt } : {}),
     state: raw.state,
     ...(preview ? { preview } : {}),
+    ...(raw.stoppable === false ? { stoppable: false as const } : {}),
   };
 }
 
@@ -473,12 +476,20 @@ export type BackgroundCommand = {
   toolCallId?: string;
   /// The registry's id, which Stop (`_acpmux/process/kill`) takes; none for transcript-only.
   processId?: string;
+  /// `false`: the registry lists it, but nothing can stop it on its own (an ACP agent's command):
+  /// no Stop (`stopId`).
+  stoppable?: false;
   /// Epoch ms, for its elapsed time.
   startedAt?: number;
   endedAt?: number;
   /// The page it serves, from the registry (`SessionInfoProcess.preview`).
   preview?: ProcessPreview;
 };
+
+/// The id a command's Stop sends (`_acpmux/process/kill`): its registry id, unless acpmux says it
+/// cannot stop it. Undefined: no Stop.
+export const stopId = (command: BackgroundCommand): string | undefined =>
+  command.stoppable === false ? undefined : command.processId;
 
 /// The key a command enters its list under (ui/presence.ts `useArrivals`): the starting call, which
 /// stays when the registry lists a command only the transcript knew.
@@ -527,6 +538,7 @@ export function backgroundCommands(
     ...(process.toolCallId ? { toolCallId: process.toolCallId } : {}),
     ...(process.endedAt !== undefined ? { endedAt: process.endedAt } : {}),
     ...(process.preview ? { preview: process.preview } : {}),
+    ...(process.stoppable === false ? { stoppable: false as const } : {}),
   }));
   const known = new Set(processes.flatMap((process) => (process.toolCallId ? [process.toolCallId] : [])));
   const fromTranscript = transcript

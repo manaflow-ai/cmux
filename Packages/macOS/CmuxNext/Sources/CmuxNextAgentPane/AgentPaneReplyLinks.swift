@@ -207,8 +207,10 @@ extension AgentPaneModel {
             var places: [String: Any] = [:]
             for path in paths {
                 let image = AgentPaneReplyPaths.isImagePath(path)
+                // A video is placed as `media.load` reads it: with the image roots (a screen
+                // recording on the Desktop or in /tmp plays inline, as a screenshot there shows).
                 let resolved: AgentPaneReplyPaths.Resolved? = if let resolver {
-                    image ? resolver.resolveImage(path) : resolver.resolve(path)
+                    resolver.resolveShown(path)
                 } else {
                     remoteChat && image ? AgentPaneReplyPaths.Resolved(place: .root, path: path, isFolder: false) : nil
                 }
@@ -241,14 +243,15 @@ extension AgentPaneModel {
                     "outsideRoots": setting.outsideRoots.rawValue, "remoteImages": setting.remoteImages.rawValue,
                     "supportsFileLine": true,
                     "clickFreeImageHosts": AgentPaneSafeFetch.clickFreeImageHosts.sorted(),
+                    "clickFreeMediaSources": AgentPaneSafeFetch.clickFreeMediaSources,
                 ],
             ])
         case .openPath(let path, let line):
             return Self.replyResult(await openReplyPath(path, line: line))
         case .loadImage(let src, let auto):
             return await loadReplyImage(src, auto: auto)
-        case .loadMedia(let src):
-            return await loadReplyMedia(src)
+        case .loadMedia(let src, let auto):
+            return await loadReplyMedia(src, auto: auto)
         case .videoInfo(let src):
             return await videoInfo(src)
         case .videoProbes(let src):
@@ -287,7 +290,7 @@ extension AgentPaneModel {
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
         guard !chatIsElsewhere else { return await openMachinePath(text) }
         let paths = replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(text) ? paths.resolveImage(text) : paths.resolve(text)
+        let resolved = paths.resolveShown(text)
         guard let resolved else { return .failure(.pathInvalid) }
         switch resolved.place {
         case .denied: return .failure(.pathDenied)

@@ -70,8 +70,8 @@ def pick_build(xml: bytes, build: str) -> dict[str, str]:
     return matches[0]
 
 
-def newest_build(xml: bytes) -> str:
-    """The highest numbered build the feed holds: a dispatch without a build tests this one."""
+def feed_builds(xml: bytes) -> list[str]:
+    """The numbered builds the feed holds, newest first."""
     builds = []
     for item in ET.fromstring(xml).iter("item"):
         enclosure = item.find("enclosure")
@@ -82,7 +82,29 @@ def newest_build(xml: bytes) -> str:
             builds.append(version)
     if not builds:
         raise ValueError("the feed holds no numbered NIGHTLY")
-    return max(builds, key=int)
+    return sorted(set(builds), key=int, reverse=True)
+
+
+def newest_build(xml: bytes) -> str:
+    """The highest numbered build the feed holds."""
+    return feed_builds(xml)[0]
+
+
+def newest_proven_build(xml: bytes, notes_head=None) -> tuple[str, list[str]]:
+    """(the newest feed build whose signed release notes are published, the newer builds passed over).
+
+    A dispatch without a build tests this one. The feed can list a build before its signed notes are up, or one
+    whose notes never went up (build 4733687470701, 2026-12-04: notes 404 hours after it was served); its source is
+    not proven, so the journey skips to the newest build that is, and says which it passed over. A build named
+    explicitly is still held to its own notes (expected_commit)."""
+    notes_head = notes_head or (lambda build: artifact.signed_notes_head(build, FEED.rsplit("/", 1)[0] + "/notes",
+                                                                         artifact.fetch_url))
+    skipped = []
+    for build in feed_builds(xml):
+        if notes_head(build):
+            return build, skipped
+        skipped.append(build)
+    raise ValueError(f"no build in the feed has signed release notes (feed holds {', '.join(skipped)})")
 
 
 def run(*args: str, timeout: int = 120) -> str:
@@ -157,7 +179,10 @@ def prepare(build: str | None, out: Path, repo: Path, required: str, feed_file: 
             "cmux-journal-nightly-recovery/1", "-H",
             "Cache-Control: no-cache", "-o", str(feed), FEED, timeout=70)
     if not build:
-        build = newest_build(feed.read_bytes())
+        build, skipped = newest_proven_build(feed.read_bytes())
+        if skipped:
+            print(f"newest build with signed release notes: {build}; passed over (no signed notes yet): "
+                  f"{', '.join(skipped)}", file=sys.stderr)
     selected = pick_build(feed.read_bytes(), build)
     dmg = out / "nightly.dmg"
     run("curl", "-fsSL", "--proto", "=https", "--max-time", "600", "-A",

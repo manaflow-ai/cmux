@@ -1,7 +1,7 @@
 """The PR capture check: native UI changes show a real capture in the description.
 
 Native UI is what scripts/cmux-next/media/path_map.py maps to a Mac tour. The check never blocks a land
-(Leo, 2026-10-31: "WE DONT NEED FUCKIGN SCREENSHOTS JUST LET ME TRY THE SHIT OUT"): it always exits 0, and
+(Leo, 2026-10-31: "We dont need screenshots just let me try the stuff out"): it always exits 0, and
 what it flags is a `::warning title=...` annotation. run_check returns 1 for a flagged body, 0 otherwise.
 """
 import importlib.util

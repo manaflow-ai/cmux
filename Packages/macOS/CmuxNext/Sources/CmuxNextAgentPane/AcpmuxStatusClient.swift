@@ -435,9 +435,11 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
     var agentLaunch: String?
     /// The app launch the daemon follows (``OwnerApp``); nil for none, or from an older daemon.
     var ownerApp: OwnerApp?
+    /// The daemon's macOS GUI login (`guiSession`, audit session id); nil for ssh or an older daemon.
+    var guiSession: UInt32?
 
     init(webURL: String? = nil, build: String? = nil, pid: Int32? = nil, capabilities: Set<String> = [], agentHosts: Bool = false, chatsOnDisk: Bool = false,
-         chiefMuxHome: String? = nil, home: String? = nil, agentLaunch: String? = nil, ownerApp: OwnerApp? = nil) {
+         chiefMuxHome: String? = nil, home: String? = nil, agentLaunch: String? = nil, ownerApp: OwnerApp? = nil, guiSession: UInt32? = nil) {
         self.capabilities = capabilities
         self.webURL = webURL
         self.build = build
@@ -448,6 +450,7 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
         self.home = home
         self.agentLaunch = agentLaunch
         self.ownerApp = ownerApp
+        self.guiSession = guiSession
     }
 
     init(_ result: [String: Any]) {
@@ -461,6 +464,7 @@ nonisolated struct AcpmuxStatus: Sendable, Equatable {
         home = result["home"] as? String
         agentLaunch = result["agentLaunch"] as? String
         ownerApp = OwnerApp(status: result)
+        guiSession = (result["guiSession"] as? NSNumber).map { UInt32(truncating: $0) }
     }
 
     /// The WebSocket endpoint; `.noWebSocket` when the listener failed to bind.

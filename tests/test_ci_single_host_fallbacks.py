@@ -572,6 +572,14 @@ class SingleHostFallbacks(unittest.TestCase):
         grant = "format('cmux-{0}-{1}-linux', github.run_id, github.run_attempt)"
         for value in (f"${{{{ {grant} }}}}",
                       "${{ format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', "
+                      "github.run_id, github.run_attempt)) }}",
+                      # RFD 0106 warm affinity (cmuxterm-hq#49137 sched/warm.go): `cmux-warm-<family>` after the grant.
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-golden\"]', "
+                      "github.run_id, github.run_attempt)) }}",
+                      "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format("
+                      "'[\"cmux-{0}-{1}-mac\",\"cmux-size-6c\",\"cmux-mem-16g\",\"cmux-warm-ios-ffi\"]', "
+                      "github.run_id, github.run_attempt)) }}",
                       "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                       "github.event_name == 'pull_request' && (vars.CI_OVERFLOW_LINUX != '' && "
                       f"vars.CI_OVERFLOW_LINUX || {grant}) || fromJSON(vars.RUNNER_POOLS).linux_4 }}}}"):
@@ -579,7 +587,13 @@ class SingleHostFallbacks(unittest.TestCase):
                 self.assertEqual([f for f in self.runs_on(value) if "cannot settle" in f], [])
         for value in ("${{ format('cmux-{0}-{1}-linux', github.run_id, needs.a.outputs.x) }}",
                       "${{ format('glaeda-{0}-{1}-linux', github.run_id, github.run_attempt) }}",
-                      "${{ format('cmux-{0}-{1}-linux-x', github.run_id, github.run_attempt) }}"):
+                      "${{ format('cmux-{0}-{1}-linux-x', github.run_id, github.run_attempt) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"glaeda-mini-7\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"{2}\"]', github.run_id, github.run_attempt, vars.X)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-Golden\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-golden\",\"glaeda-mini-7\"]', "
+                      "github.run_id, github.run_attempt)) }}"):
             with self.subTest(runs_on=value):
                 self.assertTrue([f for f in self.runs_on(value) if "cannot settle" in f], value)
 
