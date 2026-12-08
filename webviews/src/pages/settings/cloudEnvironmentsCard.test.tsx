@@ -241,7 +241,9 @@ test("Add environment menu picker offers folders, GitHub repository, and Connect
       },
     };
   });
-  await click(card(page.container).querySelector<HTMLButtonElement>('[data-menu="environments-add"]')!);
+  expect(card(page.container).querySelector('[data-menu="environments-add"]')).toBeNull();
+  expect(card(page.container).querySelector('[data-environments="refresh"]')).toBeNull();
+  await click(card(page.container).querySelector<HTMLButtonElement>('[data-menu="environments-add-row"]')!);
   await settle();
   expect(document.querySelector('[data-value="add-github-repo"]')).not.toBeNull();
   expect(document.querySelector('[data-value="connect-github-app"]')).not.toBeNull();
@@ -434,19 +436,24 @@ test("with Cloud off the page explains instead of listing, and Refresh asks agai
 });
 
 test("a failed read says so, and Refresh reads again", async () => {
+  let fail = true;
   const page = await open((provider) => {
-    provider.cloudEnvironments.environments = [];
+    const fresh = provider.cloudEnvironments.run.bind(provider.cloudEnvironments);
+    provider.cloudEnvironments.run = (call) => {
+      if (fail && call.method === "cloud.environment.list") {
+        throw Object.assign(new Error("down"), { code: "cloud_environment.unavailable" });
+      }
+      return fresh(call);
+    };
   });
-  page.provider.cloudEnvironments.run = () => {
-    throw Object.assign(new Error("down"), { code: "cloud_environment.unavailable" });
-  };
-  await act(async () => {
-    card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!.click();
-  });
-  await settle();
-  expect(card(page.container).querySelector("[data-environments-error]")!.textContent).toBe(
-    "Couldn't read your Cloud environments. Try Refresh.",
+  expect(card(page.container).querySelector("[data-environments-error]")!.textContent).toContain(
+    "Couldn't read your Cloud environments.",
   );
+  fail = false;
+  await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
+  await settle();
+  expect(card(page.container).querySelector("[data-environments-error]")).toBeNull();
+  expect(envRow(page.container, mockTeamEnvironment.id).textContent).toContain("web");
   page.unmount();
 });
 
@@ -463,7 +470,15 @@ test("an older list reply that lands after a newer one does not overwrite it", a
       return fresh(call);
     };
   });
-  await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
+  // Navigating away and back starts a newer read; the stale first reply must not overwrite it.
+  await act(async () => {
+    page.history.push("/settings/general");
+  });
+  await settle();
+  await act(async () => {
+    page.history.push("/settings/projects");
+  });
+  await settle();
   await settle();
   expect(reads).toBe(2);
   expect(envRow(page.container, mockTeamEnvironment.id).textContent).toContain("web");

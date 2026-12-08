@@ -735,21 +735,6 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 {t(L.envSave)}
               </Button>
             )}
-            <Button
-              icon
-              variant="ghost"
-              size="sm"
-              className="project-setup-quiet-btn"
-              data-environments="refresh"
-              disabled={busy}
-              onClick={() => {
-                openId.current = undefined;
-                void run(refresh);
-              }}
-              aria-label={refreshLabel}
-            >
-              <Icon name="reset" />
-            </Button>
           </div>
         </div>
         <div className="project-setup-hero" data-project-setup-part="overview">
@@ -873,40 +858,11 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     </>
   );
 
-  // List view: search bar always first (including while loading), No folder + Add project… pinned at top,
+  // List view: quiet header, search bar always first (including while loading), `+ Add project…` pinned at top,
   // followed only by configured environments linked with their local project/repo icons and metadata.
   return (
     <section ref={sectionRootRef} data-environments-view="list">
-      <GroupHeader title={title} help={t("settingsPage.cloudEnvironments.intro")}>
-        {listing.kind !== "unavailable" && (
-          <Menu>
-            <MenuButton
-              className="button project-setup-add-menu-btn"
-              data-menu="environments-add"
-              disabled={busy}
-              label={t("settingsPage.cloudEnvironments.add")}
-            >
-              <span>{t("settingsPage.cloudEnvironments.add")}</span>
-              <Icon name="chevron.popup" className="project-setup-add-caret" />
-            </MenuButton>
-            <MenuPopup align="end" className="project-setup-add-menu">
-              {renderAddProjectMenuItems()}
-            </MenuPopup>
-          </Menu>
-        )}
-        <Button
-          icon
-          variant="ghost"
-          size="sm"
-          className="project-setup-quiet-btn"
-          data-environments="refresh"
-          disabled={busy}
-          onClick={() => void run(refresh)}
-          aria-label={refreshLabel}
-        >
-          <Icon name="reset" />
-        </Button>
-      </GroupHeader>
+      <GroupHeader title={title} help={t("settingsPage.cloudEnvironments.intro")} />
       {(listing.kind === "loading" || listing.kind === "listed") && (
         <div className="search project-setup-search">
           <Icon name="search" />
@@ -927,12 +883,42 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         )}
         {listing.kind === "unavailable" && (
           <div className="row" data-environments-unavailable="">
-            <span className="row-help">{t("settingsPage.cloudEnvironments.unavailable")}</span>
+            <div className="row-main">
+              <span className="row-help">{t("settingsPage.cloudEnvironments.unavailable")}</span>
+              <div className="row-control">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="project-setup-quiet-btn"
+                  data-environments="refresh"
+                  disabled={busy}
+                  onClick={() => void run(refresh)}
+                >
+                  {refreshLabel}
+                </Button>
+              </div>
+            </div>
           </div>
         )}
         {listing.kind === "failed" && (
           <div className="row row-error" data-environments-error="">
-            {t("settingsPage.cloudEnvironments.loadFailed")}
+            <div className="row-main">
+              <span>{t("settingsPage.cloudEnvironments.loadFailed")}</span>
+              <div className="row-control">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="project-setup-quiet-btn"
+                  data-environments="refresh"
+                  disabled={busy}
+                  onClick={() => void run(refresh)}
+                >
+                  {refreshLabel}
+                </Button>
+              </div>
+            </div>
           </div>
         )}
         {listing.kind === "listed" && environments.length === 0 && addMode === null && (
