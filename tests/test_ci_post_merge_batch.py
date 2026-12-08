@@ -1326,6 +1326,9 @@ class EarlyJudgeTest(unittest.TestCase):
     def test_the_final_judge_skips_them_only_after_judge_early_succeeded(self) -> None:
         job = self.jobs["judge"]
         self.assertIn("judge-early", job["needs"])
+        # A failed suite is evidence for the final judge to classify. Without always(), GitHub's implicit success()
+        # skips this job as soon as any needed suite is red, leaving the batch with no verdict.
+        self.assertTrue(str(job["if"]).strip().startswith("${{ always() && !cancelled()"))
         step = next(st for st in job["steps"] if st.get("id") == "judge")
         self.assertEqual(step["env"]["SKIP_SUITES"],
                          "${{ inputs.mode != 'probe' && needs.judge-early.result == 'success' && env.POST_MERGE_EARLY_SUITES || '' }}")
