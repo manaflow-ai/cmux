@@ -452,6 +452,8 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
+        case AgentPaneRenderActionRequest.runCommandMethod, AgentPaneRenderActionRequest.openUrlMethod:
+            self = AgentPaneRenderActionRequest(method: method, params: params).map(AgentPaneRequest.renderAction) ?? .unsupported(method)
         case "browser.open":
             if let text = params?["url"] as? String, text.count <= Self.maximumOpenTabText,
                let url = URL(string: text), url.isAgentPanePreview {

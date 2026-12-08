@@ -399,7 +399,7 @@ fn build_harness_command(
         if remote_environment { None } else { family },
     );
     if !remote_environment {
-        crate::login_env::restore_machine_tokio(&mut cmd);
+        crate::machine_env_files::apply_with_machine_env(&mut cmd, cwd);
     }
     // Every other harness's login, from the daemon's env, the login shell or
     // machine env (`foreign_login.rs`). The profile's env, applied below, may
