@@ -164,7 +164,8 @@ def list_probe(arm) -> dict:
     rows = [r for r in window.get("rows") or [] if str(r.get("key", "")).startswith("workspace(")]
     first = next((r for r in rows if isinstance(r.get("frame"), dict) and isinstance(r.get("window_frame"), dict)), None)
     selected = next((r for r in rows if r.get("selected")), None)
-    return {"rows": len(rows), "with_view": sum(1 for r in rows if isinstance(r.get("view_frame"), dict)),
+    return {"rows": len(rows), "all_rows": len(window.get("rows") or []), "sections": len(window.get("sections") or []),
+            "with_view": sum(1 for r in rows if isinstance(r.get("view_frame"), dict)),
             "first_row_window_y": round(first["window_frame"].get("y", 0), 1) if first else None,
             "selected_window_y": round(selected["window_frame"].get("y", 0), 1) if selected and isinstance(selected.get("window_frame"), dict) else None,
             "paging": window.get("paging")}
@@ -416,7 +417,9 @@ def run(arm) -> dict:
         rows["collapsed_flick"] = {"frames": None, "error": f"workspaceGroup.collapseAll: {str(folded['error'])[:200]}"}
     else:
         time.sleep(1)
+        collapsed = list_probe(arm)  # how long the list is with every group collapsed: one that fits cannot scroll
         scenario("collapsed_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
+        rows["collapsed_flick"]["list"] = collapsed
         arm.act("workspaceGroup.expandAll", focus=True)
         time.sleep(1)
     pinned = []
