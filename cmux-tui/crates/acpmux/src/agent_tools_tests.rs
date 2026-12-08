@@ -1335,7 +1335,8 @@ fn an_adapter_launch_asks_the_codex_its_profile_names() {
         ("CODEX_PATH".to_owned(), codex.to_string_lossy().into_owned()),
         ("PATH".to_owned(), path),
     ]);
-    let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: None };
+    // No `Default` for `&Path`; each field is the case under test.
+    let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: None }; // struct-literal-ok
     let entry = super::persons_cmux_entry_under(false, launch, &env);
     assert_eq!(entry, CmuxEntry::None, "the profile's codex answered: no `cmux` of its own");
     assert!(!entry.skips(), "a sure answer keeps cmux's server");
