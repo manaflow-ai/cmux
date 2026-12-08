@@ -871,10 +871,22 @@ def _scheme_phase_rust_inputs(root: Path) -> list[str]:
         text = (root / APP_PROJECT).read_text(encoding="utf-8")
     except OSError:
         return [CMUX_TUI]
-    found = set()
-    for entry in PHASE_INPUT.findall(text):
-        found.add(entry + "/" if (root / entry).is_dir() else entry)
-    return sorted(found)
+    entries = set(PHASE_INPUT.findall(text))
+    directories = {entry for entry in entries if (root / entry).is_dir()}
+    missing = sorted(entry for entry in entries if not (root / entry).exists())
+    if missing:
+        # The ordinary PR router checks out only the Cargo manifests under cmux-tui. Its Git
+        # trees still tell us which phase inputs match every child path.
+        try:
+            tracked = subprocess.run(
+                ["git", "--literal-pathspecs", "-C", str(root), "ls-tree", "-d", "--name-only", "-z", "HEAD", "--", *missing],
+                check=True, capture_output=True, text=True, timeout=10,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            pass
+        else:
+            directories.update(tracked.rstrip("\0").split("\0"))
+    return sorted(entry + "/" if entry in directories else entry for entry in entries)
 
 
 def matches(path: str, pattern: str) -> bool:

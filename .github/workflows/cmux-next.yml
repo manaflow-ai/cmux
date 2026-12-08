@@ -1140,7 +1140,22 @@ jobs:
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt
+          POOL_RUNNER: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          CI_FULL_CI_ONE_SHOT: ${{ vars.CI_FULL_CI_ONE_SHOT || '1' }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+        run: |
+          set -euo pipefail
+          patterns=scripts/ci/path-route-sparse-checkout.txt
+          # The classifier strips full-ci for these events. The ordinary Cargo route reads manifests.
+          if [[ "$POOL_RUNNER" != true && "$GITHUB_EVENT_NAME" == pull_request &&
+                "${CI_FULL_CI_ONE_SHOT:-1}" != 0 && "$PR_BASE_REF" == feat-cmux-next ]] &&
+             ! [[ "$EVENT_ACTION" == labeled && "$EVENT_LABEL" == full-ci ]]; then
+            sed 's@^/cmux-tui/$@/cmux-tui/**/Cargo.toml@' "$patterns" | bash scripts/ci/prefetch-sparse-checkout.sh
+          else
+            bash scripts/ci/prefetch-sparse-checkout.sh < "$patterns"
+          fi
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         continue-on-error: true
         run: if [ -x scripts/ci/reset-stale-submodules.sh ]; then scripts/ci/reset-stale-submodules.sh; fi

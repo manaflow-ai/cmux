@@ -636,6 +636,33 @@ class PullRequestTiers(unittest.TestCase):
                 self.assertEqual(result["scheme"], "true")
                 self.assertEqual(result["native"], "false")
 
+    def test_scheme_inputs_keep_tracked_directories_in_a_manifest_only_checkout(self):
+        import subprocess
+        import tempfile
+        import cmux_next_route as route_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / route_module.APP_PROJECT
+            project.parent.mkdir()
+            directory = "cmux-tui/bindings/typescript"
+            lockfile = "cmux-tui/Cargo.lock"
+            project.write_text(f'"$(SRCROOT)/{directory}"\n"$(SRCROOT)/{lockfile}"\n')
+            (root / directory).mkdir(parents=True)
+            (root / directory / "client.ts").touch()
+            (root / lockfile).touch()
+            git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-qm", "scheme inputs"], check=True)
+            expected = [lockfile, directory + "/"]
+            self.assertEqual(route_module._scheme_phase_rust_inputs(root), expected)
+            subprocess.run([*git, "sparse-checkout", "set", "--no-cone", f"/{route_module.APP_PROJECT}",
+                            "/cmux-tui/**/Cargo.toml"], check=True)
+            self.assertFalse((root / directory).exists())
+            self.assertFalse((root / lockfile).exists())
+            self.assertEqual(route_module._scheme_phase_rust_inputs(root), expected)
+
     def test_a_file_a_test_reads_selects_that_test(self):
         # CmuxNextSettingsTests reads the schema. The schema is also a web-bundle input, but
         # no suite reads a built bundle (BundleInputs), so only the targets that read it run.
