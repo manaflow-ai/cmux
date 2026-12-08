@@ -68,8 +68,8 @@ test("first run keeps Chrome profile names through selection and a partial impor
   await act(async () => root.render(<ImmersiveOnboardingRoot client={client} initial={initial} strings={strings} />));
   try {
     expect(container.textContent).toContain("Google Chrome (4 profiles)");
-    const checkbox = container.querySelector<HTMLButtonElement>('[aria-label="Google Chrome · Work (Profile 2)"]');
-    expect(checkbox?.getAttribute("aria-checked")).toBe("true");
+    const checkbox = container.querySelector<HTMLInputElement>('input[aria-label="Google Chrome · Work (Profile 2)"]');
+    expect(checkbox?.checked).toBe(true);
     await act(async () => checkbox?.click());
     expect(calls).toContainEqual({ action: "importToggleProfile", id: "chrome/2" });
 
@@ -87,11 +87,13 @@ test("first run keeps Chrome profile names through selection and a partial impor
         },
       });
     });
-    expect(container.querySelector(".imm-import-summary")?.textContent).toContain(
+    expect(container.querySelector(".bi-summary")?.textContent).toContain(
       strings.t("onboarding.import.cookiesNotRead"),
     );
-    expect(container.querySelector(".imm-import-summary")?.getAttribute("data-warning")).toBe("true");
-    expect(container.querySelectorAll(".imm-row-title")[2]?.textContent).toBe("Google Chrome · Work (Profile 2)");
+    expect(container.querySelector(".bi-summary")?.getAttribute("data-warn")).toBe("true");
+    expect(container.querySelectorAll(".bi-profile-row .bi-row-title")[2]?.textContent).toBe(
+      "Google Chrome · Work (Profile 2)",
+    );
   } finally {
     await act(async () => root.unmount());
     container.remove();
