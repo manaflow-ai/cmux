@@ -64,7 +64,7 @@ final class CEFPaneHost {
         self.lifecycleTrace = lifecycleTrace
         self.contextMenus = contextMenus
         hostView.liveResizeWillStart = { [weak self] in self?.visibleTab?.samplePageBackdrop() }
-        hostView.inTree.onAttached = { [weak self] in self?.visibleTab?.grantPendingFocusIfShown() }
+        hostView.inTree.onAttached = { [weak self] in self?.visibleTab?.applyPageBackground(); self?.visibleTab?.grantPendingFocusIfShown() }
         hostView.fileDrag.target = { [weak self] in self?.visibleTab }
         // The page holds the keyboard: its window is key, or its focus ask waits (a resize motion keeps it attached).
         hostView.layerHosting.holdsFocus = { [weak self] in
@@ -217,7 +217,7 @@ final class CEFPaneHost {
     /// Creates `tab`'s browser after the current run-loop pass committed its frame: one main
     /// run loop observer after every other one of the pass (Core Animation's commit runs before
     /// it), once. The run loop is woken after, so what the creation changed commits in the next pass.
-    private func createAfterCommit(_ tab: CEFTab) {
+    func createAfterCommit(_ tab: CEFTab) {
         guard !deferredCreations.contains(where: { $0.tab === tab }) else { return }
         deferredCreations.append(WeakCEFTab(tab))
         guard deferredCreations.count == 1 else { return }

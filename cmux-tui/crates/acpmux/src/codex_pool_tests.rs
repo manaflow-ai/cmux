@@ -292,6 +292,8 @@ fn unanswered_requests_are_sent_again_or_answered_with_an_error() {
     let (to_server, to_chat) = rejoin.server_ended(true);
     let sent: Vec<&Value> = to_server.iter().map(|m| &m["id"]).collect();
     assert_eq!(sent, [&json!(3), &json!(2)], "{to_server:?}");
+    // Client-originated resumes may request the transcript; keep their params intact.
+    assert_eq!(to_server[1], resume);
     let errored: Vec<&Value> = to_chat.iter().map(|m| &m["id"]).collect();
     assert_eq!(errored, [&json!(1), &json!(4)], "{to_chat:?}");
     assert!(to_chat.iter().all(|m| m["error"]["message"] == UNANSWERED));
@@ -309,11 +311,13 @@ fn resumes_on_a_new_server_carry_the_threads_params_and_env() {
     assert_eq!(t["params"]["cwd"], "/w");
     assert_eq!(t["params"]["sandbox"], "read-only");
     assert_eq!(t["params"]["approvalPolicy"], "never");
+    assert_eq!(t["params"]["excludeTurns"], true);
     assert!(t["params"].get("ephemeral").is_none());
     let set = &t["params"]["config"]["shell_environment_policy"]["set"];
     assert_eq!(set["S"], "1");
     assert_eq!(set["ACPMUX_SESSION_ID"], "chat");
     let sub = resumes.iter().find(|r| r["params"]["threadId"] == "sub").unwrap();
+    assert_eq!(sub["params"]["excludeTurns"], true);
     assert_eq!(
         sub["params"]["config"]["shell_environment_policy"]["set"]["ACPMUX_SESSION_ID"],
         "chat"
