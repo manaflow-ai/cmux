@@ -103,7 +103,7 @@ public final class RemoteLocalhostService {
     /// then cmux.json `browser.remoteLocalhost*`.
     public func isEnabled(workspace id: String?) -> Bool {
         if let id, let address = machines.personalAddress(ofWorkspace: id),
-           let choice = machines.local.store.personal.workspace(session: address.session, key: address.key)?.remoteLocalhost {
+           let choice = machines.local.store.personal.choices(session: address.session, key: address.key)?.remoteLocalhost {
             return choice
         }
         return setting.isEnabled(workspace: id)
@@ -170,22 +170,15 @@ public final class RemoteLocalhostService {
         return configuration
     }
 
-    /// The store plan of `tab` showing `url` (``RemoteLocalhostStorePlan/plan(route:url:)``). A tab
-    /// bound to a chat's machine never reaches this Mac's localhost: when that machine's localhost
-    /// cannot be reached (it left, or remote localhost was turned off), a loopback page stays blank
-    /// and any other page may not navigate to loopback.
+    /// The store plan of `tab` showing `url`: bound tabs fail closed when unreachable (and
+    /// unregistered `cloud-v2:` tabs stay `.blank` across relaunches rather than using the main profile).
     public func storePlan(for tab: TabModel, url: URL?) -> RemoteLocalhostStorePlan {
         let route = route(for: tab, engine: .cef, url: url)
         if let binding = boundTabs[tab.id] {
-            if let url, LoopbackHost(url: url)?.isLoopback == true, let callback = binding.callback, !callback.allows(url) {
-                return .blank
-            }
-            if binding.machine == nil, url.flatMap(LoopbackHost.init(url:))?.isLoopback != true {
-                return .profile(.noLoopback)
-            }
-            if case .thisMacInstead = route {
-                return url.flatMap(LoopbackHost.init(url:))?.isLoopback == true ? .blank : .profile(.noLoopback)
-            }
+            if let url, LoopbackHost(url: url)?.isLoopback == true, let callback = binding.callback, !callback.allows(url) { return .blank }
+            if let machine = binding.machine, machine.hasPrefix(Self.proxyMachinePrefix), proxyMachines[machine] == nil { return .blank }
+            if binding.machine == nil, url.flatMap(LoopbackHost.init(url:))?.isLoopback != true { return .profile(.noLoopback) }
+            if case .thisMacInstead = route { return url.flatMap(LoopbackHost.init(url:))?.isLoopback == true ? .blank : .profile(.noLoopback) }
         }
         return RemoteLocalhostStorePlan.plan(route: route, url: url)
     }
@@ -370,12 +363,12 @@ public final class RemoteLocalhostService {
         }
     }
 
-    /// The tab with durable id `id` on any machine.
+    /// The tab with durable id `id` on any machine: one index lookup per machine (`DaemonStore.tab(id:)`). Every
+    /// browser chrome asks this for its omnibar chip on each render; a walk of every workspace's tab lists made each
+    /// chrome track every tab array and visit the session on each page-state tick.
     public func tab(id: String) -> TabModel? {
         for daemon in machines.daemons {
-            if let tab = daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first(where: { $0.id == id }) {
-                return tab
-            }
+            if let tab = daemon.store.tab(id: id) { return tab }
         }
         return nil
     }
@@ -492,8 +485,13 @@ public final class RemoteLocalhostService {
         let port: UInt16
         do {
             port = try await proxy.listen(for: key, route: proxyRoute(proxied, machine: id))
-            // The switch moved while the listener was bound: build the page for the choice now.
-            if proxied.everyHost, cloudBrowserEgress(machine: id) != egress { return await proxiedConfiguration(base, machine: id) }
+            // The switch moved while the listener was bound: close the stale store listener and rebuild.
+            if proxied.everyHost, cloudBrowserEgress(machine: id) != egress {
+                if cloudStoreKey(machine: id, egress: cloudBrowserEgress(machine: id)) != key {
+                    proxy.closeListener(for: key)
+                }
+                return await proxiedConfiguration(base, machine: id)
+            }
         } catch {
             logger.error("remote-localhost proxy for \(proxied.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return nil

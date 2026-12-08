@@ -69,7 +69,7 @@ extension CEFTab {
             paintAsk = nil
             if !hasDocument { host.lifecycleTrace.record(id, "cef-commit real=\(PageBackground.isRealPage(committedURL)) painted=\(documentPainted)") }
             pageInfoDocumentCommitted(URL(string: url))
-            resetPageBackdrop()
+            resetPageBackdrop(for: committedURL, clearsChrome: !PageBackground.isRealPage(committedURL))
             // The document that just committed is the only one that can hear
             // `prefers-color-scheme`, and after a renderer restart it never did
             // (`rendererTerminated` forgets what the dead one was told). Costs
@@ -115,7 +115,11 @@ extension CEFTab {
                 // paints, the very flash this stands in for.
                 if error.engineShowsPage { reachedFirstRealPage() }
             }
-        case .address(_, let url): machine.apply(.urlChanged(URL(string: url)))
+        case .address(_, let url):
+            let next = URL(string: url)
+            let changed = next != state.url
+            machine.apply(.urlChanged(next))
+            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop() }
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }

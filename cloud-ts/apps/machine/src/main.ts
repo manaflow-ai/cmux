@@ -2,7 +2,7 @@
 // over a single WebSocket (no inbound port, no tunnel to set up before the first byte), hosts
 // agent harnesses with a warm pool, PTYs and exec, and streams everything back on that socket.
 
-import { installGithubWiring } from "./ext/github.ts";
+import { installGithubWiring, syncGithubEnv } from "./ext/github.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmdirSync } from "node:fs";
@@ -413,6 +413,8 @@ function bind(next: Identity) {
       process.env[k] = v;
       envChanged = true;
     }
+    // Re-sync GitHub PlatformEdge loopback proxy wiring once late boot.json env arrives.
+    if (envChanged) syncGithubEnv();
     // Harnesses warmed before the identity arrived lack its env: replace them, off the dial path.
     if (envChanged) for (const k of ACP_KINDS) acpHosts[k].shutdown();
     for (const [k, n] of next.warm === undefined ? warmTargets : parseWarm(next.warm)) hosts[k]?.fill(n);

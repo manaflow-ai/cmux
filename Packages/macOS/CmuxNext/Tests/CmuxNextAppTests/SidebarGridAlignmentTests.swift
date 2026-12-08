@@ -329,10 +329,9 @@ extension SidebarGridAlignmentTests {
                 row.group = group
                 if case .group = key { row.depth = depth } else { row.depth = depth + 1 }
                 let frame = list.frame(for: row)
-                let reach = list.railReach(for: row)
-                #expect(abs(frame.minX + reach - CGFloat((comfortable ? 8 : 6) + depth * 7)) <= 0.5)
+                #expect(abs(frame.minX - CGFloat((comfortable ? 8 : 6) + depth * 7)) <= 0.5)
                 #expect(abs(frame.maxX - (320 - SidebarStyle.rowEdgeGap)) <= 0.5)
-                let columns = SidebarStyle.columns(rowWidth: frame.width, leadingOffset: reach)
+                let columns = SidebarStyle.columns(rowWidth: frame.width)
                 #expect(abs(frame.minX + columns.lead - Self.lead(comfortable) - CGFloat(depth * 7)) <= 0.5)
                 #expect(abs(frame.minX + columns.trailingCenter() - (320 - SidebarStyle.rowEdgeGap - Self.trailingInset(comfortable))) <= 0.5)
             }
@@ -389,25 +388,19 @@ extension SidebarGridAlignmentTests {
     }
 
     /// Base rail/bar geometry is independent of text and icon columns. At default interface
-    /// density the rail reach is four points, the outer inset is 6/8, each nested step is seven, and the
-    /// bar keeps `groupEdgePadding` (the inset less the rail reach: 2/4, Lawrence 63d46f83) from the edge.
+    /// density each nested step is seven from the rows' inset; a header's bar starts on its members' pill edge
+    /// and the rail sits `groupRailOffset` inside it (Lawrence 2026-12-06).
     @Test(arguments: [false, true], Array(0...6))
     func groupBarAndRailXStayAtBaseEveryDepth(comfortable: Bool, depth: Int) {
         Self.withDensity(comfortable) {
             let list = SidebarListView(model: SidebarModel(sections: []))
             list.frame = NSRect(x: 0, y: 0, width: 320, height: 600)
-            let inset: CGFloat = comfortable ? 8 : 6
+            let inset = list.inset // the density's row inset (`SidebarStyle.horizontalInset`), the ungrouped rows' edge
             #expect(SidebarStyle.groupGutter == 7)
-            let padding: CGFloat = comfortable ? 4 : 2
-            #expect(SidebarStyle.groupEdgePadding == padding)
             var row = Self.row(.group(GroupID("base-rail")), height: SidebarDensityTokens.rowHeight)
             row.depth = depth
             let membersX = inset + CGFloat(depth * 7)
-            let railX = max(0, membersX - 4)
-            let barX = min(membersX, max(max(0, railX - SidebarStyle.groupHeaderOverhang), padding))
-            #expect(abs(list.frame(for: row).minX - barX) <= 0.5)
-            #expect(abs(list.frame(for: row).minX + list.railReach(for: row) - membersX) <= 0.5)
-            #expect(abs(SidebarStyle.groupLineX(membersMinX: membersX) - railX) <= 0.5)
+            #expect(abs(list.frame(for: row).minX - membersX) <= 0.5)
             #expect(abs(list.frame(for: row).maxX - (320 - SidebarStyle.rowEdgeGap)) <= 0.5)
         }
     }
