@@ -58,7 +58,7 @@ struct AgentPaneLanguageTests {
         let refreshed = PageWebView.languageScript("zh-Hans", refresh: true)
         #expect(!scripts.contains(refreshed))
 
-        DesignSettings.shared.languagePackRevision &+= 1
+        LanguagePackRevision.shared.count &+= 1
         try await Self.until { scripts.contains(refreshed) }
         #expect(scripts.contains(refreshed))
     }

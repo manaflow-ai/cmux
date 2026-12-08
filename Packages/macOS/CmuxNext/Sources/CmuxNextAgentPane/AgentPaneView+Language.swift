@@ -16,7 +16,7 @@ extension AgentPaneView {
 
     /// The old host only: `AppLanguageApplier` pushes every change to the registered pages, which
     /// the page host's ``PageWebView`` is and the old host's web view is not. A language pack that
-    /// becomes active (``DesignSettings/languagePackRevision``) refreshes the document's locale
+    /// becomes active (``LanguagePackRevision``) refreshes the document's locale
     /// table too: a NIGHTLY's chats restored at launch load before the pack is in, and without it
     /// they stayed in English while Settings, a registered page, switched (`Working for`, `Thinking`,
     /// the composer's placeholder in a Japanese or Chinese app).
@@ -24,8 +24,8 @@ extension AgentPaneView {
         guard page == nil else { return }
         // task-owner: this pane (cancelled in close() and deinit); event-driven (Observation).
         languageObservation = Task { [weak self] in
-            var revision = DesignSettings.shared.languagePackRevision
-            for await change in ObservationStream({ LanguageFollow(DesignSettings.shared) }) {
+            var revision = LanguagePackRevision.shared.count
+            for await change in ObservationStream({ LanguageFollow(DesignSettings.shared, LanguagePackRevision.shared) }) {
                 guard let self else { return }
                 let packChanged = change.packRevision != revision
                 revision = change.packRevision
@@ -55,8 +55,8 @@ private struct LanguageFollow: Equatable, Sendable {
     let code: String?
     let packRevision: Int
 
-    @MainActor init(_ settings: DesignSettings) {
+    @MainActor init(_ settings: DesignSettings, _ packs: LanguagePackRevision) {
         code = settings.appLanguage
-        packRevision = settings.languagePackRevision
+        packRevision = packs.count
     }
 }

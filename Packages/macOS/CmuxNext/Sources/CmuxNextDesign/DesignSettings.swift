@@ -90,11 +90,6 @@ public final class DesignSettings {
     public var uiScale: CGFloat = 1
     /// `app.language`: the code cmux's own text is in, nil for System; pages get it on every document.
     public var appLanguage: String?
-    /// Counts language pack activations (`AppLanguageApplier`): the same language code now reads its
-    /// strings from a newly downloaded pack, so a document loaded before it asks for its locale
-    /// table again. The page host's pages get that call from `PageRegistry`; the agent pane's old
-    /// host (`agent.pageHost` off, the default) is no registered page and follows this instead.
-    public var languagePackRevision = 0
     /// `appearance.interfaceScale`: the opt-in multiplier for the app chrome. A single token
     /// multiplier drives type, spacing and control heights across native surfaces.
     public var interfaceScale: CGFloat = 1
