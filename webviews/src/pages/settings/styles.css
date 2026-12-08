@@ -1390,7 +1390,6 @@ mark {
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease;
 }
 
