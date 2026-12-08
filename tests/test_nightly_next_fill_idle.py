@@ -31,6 +31,31 @@ class FillIdleTest(unittest.TestCase):
         go, why = self.decide([run(1)])
         self.assertTrue(go, why)
 
+    def test_a_healthy_build_of_the_head_starts_no_second_one(self):
+        # 2026-12-08: 48042129390 of 3fc62c3a was notarizing when two more of it started (11:05Z, 11:15Z).
+        started = (NOW - dt.timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        jobs = lambda _: [{"name": "nightly-next-one", "status": "in_progress", "started_at": started}]
+        go, why = self.decide([run(1, event="push")], jobs=jobs)
+        self.assertFalse(go)
+        self.assertIn("building", why)
+
+    def test_a_stalled_build_of_the_head_still_gets_a_candidate(self):
+        started = (NOW - dt.timedelta(minutes=55)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        jobs = lambda _: [{"name": "nightly-next-one", "status": "in_progress", "started_at": started}]
+        go, why = self.decide([run(1, event="push", minutes_ago=60)], jobs=jobs)
+        self.assertTrue(go, why)
+
+    def test_a_run_queued_for_its_build_still_gets_a_candidate(self):
+        jobs = lambda _: [{"name": "nightly-next-one", "status": "queued", "started_at": None}]
+        go, why = self.decide([run(1, event="push")], jobs=jobs)
+        self.assertTrue(go, why)
+
+    def test_a_healthy_build_of_another_commit_does_not_hold_the_head(self):
+        started = (NOW - dt.timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        jobs = lambda rid: [{"name": "nightly-next-one", "status": "in_progress", "started_at": started}] if rid == 2 else []
+        go, why = self.decide([run(1), run(2, sha="b" * 40)], jobs=jobs)
+        self.assertTrue(go, why)
+
     def test_full_slots_start_nothing(self):
         go, _ = self.decide([run(1), run(2, sha="b" * 40), run(3)])
         self.assertFalse(go)

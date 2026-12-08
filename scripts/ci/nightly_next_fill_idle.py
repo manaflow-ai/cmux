@@ -16,7 +16,13 @@ It starts nothing when any of these holds:
 - --slots or more loop runs are open;
 - the head already has --max-per-sha runs, failed ones included, so a head that is broken in code does not
   loop;
-- the newest loop run started less than --spacing-minutes ago.
+- the newest loop run started less than --spacing-minutes ago;
+- an open run of the head is building it healthily: its nightly-next-one job is running and started less than
+  HEALTHY_BUILD_MINUTES ago. On 2026-12-08 run 48042129390 of 3fc62c3a was at its notarize step when this script
+  started two more of it (48046329979 at 11:05Z, 48047874038 at 11:15Z), and 29ebc387 got two the same way
+  (09:54Z, 10:02Z): Mac and notary time for builds that could only lose to the first. A candidate is for a head
+  whose run is not building: queued for a runner, stalled past the bound (the overloaded host of 2026-12-07), or
+  failed.
 
 It starts at most one run per tick. Any read failure starts nothing.
 """
@@ -34,6 +40,10 @@ LOOP_EVENTS = ("push", "workflow_dispatch")
 # "Finish a published nightly-next build" dispatch starts only after a publication. nightly-next-one alone is not
 # proof: it also succeeds when it leaves its slot.
 PUBLISH_JOBS = ("published-build",)
+BUILD_JOB = "nightly-next-one"
+# nightly-next-one holds a signer about 32.5 min end to end (build 7.1, notarize 7.4, appcast deltas 4.3, uploads 4.8;
+# nightly_next_rolling.py); past 40 min a running one counts as stalled and a candidate may start beside it.
+HEALTHY_BUILD_MINUTES = 40
 FINISH_TITLE = "Finish a published nightly-next build"
 
 
@@ -64,6 +74,20 @@ def published(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[i
     return False
 
 
+def healthy_build(jobs: Sequence[Mapping[str, Any]], now: dt.datetime) -> float | None:
+    """Minutes since the run's nightly-next-one started, when it is running and younger than the bound; else None."""
+    for job in jobs:
+        if job.get("name") != BUILD_JOB or job.get("status") != "in_progress" or not job.get("started_at"):
+            continue
+        try:
+            minutes = (now - parse_time(str(job["started_at"]))).total_seconds() / 60
+        except ValueError:
+            continue
+        if 0 <= minutes < HEALTHY_BUILD_MINUTES:
+            return minutes
+    return None
+
+
 def decide(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[int], Sequence[Mapping[str, Any]]],
            slots: int, max_per_sha: int, spacing_minutes: float, now: dt.datetime) -> tuple[bool, str]:
     if published(head, runs, jobs_of):
@@ -78,6 +102,13 @@ def decide(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[int]
     at_head = [run for run in loop if run.get("head_sha") == head]
     if len(at_head) >= max_per_sha:
         return False, f"nightly-next's head {head[:12]} already has {len(at_head)} runs (cap {max_per_sha})"
+    for run in at_head:
+        if run.get("status") == "completed":
+            continue
+        minutes = healthy_build(jobs_of(int(run["id"])), now)
+        if minutes is not None:
+            return False, (f"run {run['id']} is building {head[:12]} ({BUILD_JOB} running {int(minutes)} min, under "
+                           f"{HEALTHY_BUILD_MINUTES}): a parallel candidate waits until it stalls or fails")
     newest = max((parse_time(str(run["created_at"])) for run in loop if run.get("created_at")), default=None)
     if newest is not None and (now - newest).total_seconds() < spacing_minutes * 60:
         return False, f"the newest loop run started {int((now - newest).total_seconds())}s ago (spacing {spacing_minutes:g} min)"
