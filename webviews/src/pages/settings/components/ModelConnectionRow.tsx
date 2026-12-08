@@ -190,8 +190,8 @@ export function ModelConnectionRow({
         mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
         nameId={nameId}
-        detail={legacyClaude ? undefined : kind}
-        account={builtin ? (connection.email ?? undefined) : undefined}
+        detail={legacyClaude || !(endpoint || apiKey) ? undefined : kind}
+        account={connection.email ?? undefined}
         status={status}
         warning={warning}
         loading={connecting || checking}
