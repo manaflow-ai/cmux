@@ -380,7 +380,7 @@ class Evidence(unittest.TestCase):
                           if not runner_pools.owned_lead(m) and not runner_pools.TIER_LINUX.match(m)
                           and not runner_pools.namespace(m)})
 
-    def test_every_x64_linux_label_a_pool_can_name_is_probed(self) -> None:
+    def test_every_routed_x64_linux_label_is_probed(self) -> None:
         # 2026-11-18: linux_16 and linux_32 sat on blacksmith-32vcpu-ubuntu-2404 while it started nothing
         # from about 23:12Z (488 jobs queued, none running, at 01:01Z). The probe asked only for 4 and 16
         # vCPU, and the janitor's snapshot was truncated (2,500 queued runs), so nothing ever said 32 vCPU
@@ -389,6 +389,8 @@ class Evidence(unittest.TestCase):
         pools = runner_pools.load_pools()
         reachable = {label for spec in pools.values() for label in runner_pools.allowed(spec, pools)
                      if runner_pools.X64_UBUNTU.match(label) and not runner_pools.TIER_LINUX.match(label)}
+        # CI_OVERFLOW_LINUX routes to Namespace 4x8 separately from the typed pools.
+        reachable.add("nscloud-ubuntu-24.04-amd64-4x8")
         self.assertEqual(set(switch.HEALTH_LABELS), reachable)
         self.assertEqual(switch.HEALTH_LABELS[:len(switch.PROBE_LABELS)], switch.PROBE_LABELS)
 
