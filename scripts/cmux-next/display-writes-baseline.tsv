@@ -35,7 +35,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/PresenceDotsView.swift	1	p
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Priority/SidebarArchivedChatRowView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Priority/SidebarPriorityFilterBarView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Priority/SidebarPriorityPanelView.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
-Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Priority/SidebarPriorityRowView.swift	5	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SectionHeaderRowView.swift	6	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Sections/SidebarItemRowView.swift	6	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarAnswerButtons.swift	2	predates the rule (display-pass audit 2026-12-07): write the view where its state changes
