@@ -65,6 +65,49 @@ struct ChiefComputerControlTests {
         #expect(store.state(.machine(machine))?.holder == .chief)
     }
 
+    /// The Chief asks the person: the lease reads the person holding it with the reason, the next `status` sees it,
+    /// and the Chief's own hand_back ends its ask. The ask is made at the store: the action takes none for a machine
+    /// the app does not list, and it lists none since Cloud v1 went (#76577).
+    @Test func theChiefAsksThePersonAndEndsItsOwnAsk() async throws {
+        let services = Self.services()
+        let machine = Self.machine(), store = services.cloud.computerControl
+        var changes = 0
+        let token = store.observe(.machine(machine)) { changes += 1 }
+
+        let asked = try store.perform(.requestHuman, machine: machine, reason: "  Sign in to Gmail  ", byPerson: false)
+        #expect(asked == HomeChiefComputerControlState(holder: .human, sinceMs: 1_700_000_000_000, reason: "Sign in to Gmail"))
+        #expect(changes == 1)
+
+        let status = await Self.run(services, ["machine": .string(machine), "action": .string("status")], origin: .mcp)
+        #expect(status.fields?["holder"] == .string("human"))
+
+        let released = await Self.run(services, ["machine": .string(machine), "action": .string("hand_back")], origin: .cli)
+        #expect(released.fields?["holder"] == .string("chief"), "refused: \(released.refusal ?? "")")
+        #expect(store.state(.machine(machine))?.holder == .chief)
+        #expect(changes == 2)
+        withExtendedLifetime(token) {}
+    }
+
+    /// While the person holds a machine's computer the lease refuses automation (the Chief's tool runs as the CLI, an
+    /// agent as MCP) with `computer.human_has_control` and lets the person's own gesture pass; once given back,
+    /// automation passes too. The Cloud v1 actions that asked it (exec, file writes, a chat start on a machine) went
+    /// with #76577; this holds the rule they asked, for whatever acts on a machine next.
+    @Test func theLeaseRefusesAutomationWhileThePersonHolds() throws {
+        let services = Self.services()
+        let machine = Self.machine(), store = services.cloud.computerControl
+        try store.perform(.takeOver, machine: machine, byPerson: true)
+        for origin in [ActionOrigin.cli, .mcp] {
+            let run = ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), arguments: [:], origin: origin)
+            #expect(store.heldRefusal(run, machine: machine)?.hasPrefix("computer.human_has_control") == true, "\(origin)")
+        }
+        #expect(throws: Never.self) { try store.checkNotHeld(machine: machine, byPerson: true) }
+        #expect(throws: ChiefComputerControlStore.Refusal.humanHasControl) { try store.checkNotHeld(machine: machine, byPerson: false) }
+        try store.perform(.handBack, machine: machine, byPerson: true)
+        #expect(throws: Never.self) { try store.checkNotHeld(machine: machine, byPerson: false) }
+        // A machine nobody took over is the Chief's.
+        #expect(throws: Never.self) { try store.checkNotHeld(machine: Self.machine(), byPerson: false) }
+    }
+
     /// T45 (Aziz, 2026-12-06: "everything should be allowed by default"): another client (the person's phone,
     /// another Mac) changes the lease as automation on this Mac does; it was refused ("changes only on this Mac").
     /// The person's own gesture still owns a take-over, for it as for the CLI.
