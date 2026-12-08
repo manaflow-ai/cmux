@@ -395,6 +395,7 @@ jobs:
           LAND_STATUS_RETRY_S: '20'
           # Keep one transient retry, then hand rate-limited posts to land-tier-status instead of sleeping on the gate runner.
           # This bounds the route-side backoff at 20 s (the dedicated retry job still gets its two rounds and reset wait).
+          # The route job does not own the reset wait; land-tier-status does.
           LAND_STATUS_ROUNDS: '2'
         run: &land-tier-post |
           if [ "$STATE" = success ]; then
