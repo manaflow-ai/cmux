@@ -1328,6 +1328,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             try await eventually("the Mac's next answer on the slow path (step \(steps))") {
                 channel.heldBytes > 0 || rig.phase == .live
             }
+            // The list says "Updating…" the whole time it is read (the TURN rig: 70 s of dimmed rows
+            // with nothing said before the list was whole).
+            #expect(rig.store.macListReading.contains("m1"), "nothing said the list was updating at step \(steps)")
             channel.deliverLine()
             // About 2 s a page: the list's bound passes every five pages.
             rig.clock.advance(by: .seconds(2))
@@ -1337,6 +1340,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             steps += 1
             try #require(steps < pages * 3, "the list never went live")
         }
+        try await eventually("the list's updating to end once whole") { !rig.store.macListReading.contains("m1") }
         #expect(rig.dialer.daemonOpens == opened + 1, "the list was asked for again on a new channel")
         let firstReadPages = rig.dialer.pagesAfter.prefix(pages)
         #expect(Array(firstReadPages) == Array(0..<pages), "a page was asked for twice, or the read started over")
@@ -1422,16 +1426,19 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         try await eventually("the first pages to show", within: .seconds(30)) { rig.phase == .live }
         #expect(rig.session.showsFirstRows)
         #expect(rig.store.workspaces.filter { $0.macID == "m1" }.count < pages)
+        #expect(rig.store.macListReading.contains("m1"), "first rows hid that the list is still coming")
         // Page 20 stalls: the bound sees the pages above, then nothing, and the read goes on from there.
         try await nextTry(rig, in: Self.deadline, "the bound after the pages")
         try await nextTry(rig, in: Self.deadline, "the bound with nothing")
         try await eventually("the stalled channel to close", within: .seconds(30)) { first.closedByPhone }
+        #expect(rig.store.macListReading.contains("m1"), "the resume after the stall said nothing")
         rig.dialer.dripsDaemon = false
         try await nextTry(rig, in: Self.tries[0], "the rebind's first try")
         try await eventually("the whole list", within: .seconds(30)) {
             rig.phase == .live && !rig.session.showsFirstRows
                 && rig.store.workspaces.filter({ $0.macID == "m1" }).count == pages
         }
+        try await eventually("the list's updating to end once whole") { !rig.store.macListReading.contains("m1") }
         let asked = rig.dialer.pagesAfter
         // The first channel asked pages 0 through 20 (page 20's answer never came).
         let second = Array(asked.dropFirst(21))
