@@ -911,8 +911,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         const range = virtualApi.getOffsetForIndex(idx, "start");
         const rangeOffset = range?.[0];
         if (rangeOffset !== undefined) {
+          const landed = writeProgrammaticScrollTop(el, Math.max(0, rangeOffset), "anchor");
           virtualApi.cancelScroll();
-          virtualApi.syncOffset(Math.max(0, rangeOffset));
+          virtualApi.syncOffset(landed);
         }
         return false;
       }
