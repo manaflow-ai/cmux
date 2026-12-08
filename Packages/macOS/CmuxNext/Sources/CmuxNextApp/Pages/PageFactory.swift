@@ -277,11 +277,12 @@ struct PageFactory {
         }
         provider.themeOverrides = { GhosttyRuntime.shared.configDiagnosticsSnapshot?.colorOverrides ?? [] }
         provider.openThemeOverride = { [weak services] override in
-            guard let services else { return false }
-            return services.linkOpener.openFile(URL(fileURLWithPath: override.file), from: services.windows.active?.focusedPane,
-                                                asText: true, at: FilePosition(line: override.line))
+            services?.linkOpener.openFile(URL(fileURLWithPath: override.file), from: services?.windows.active?.focusedPane, asText: true, at: FilePosition(line: override.line), besideChat: true) ?? false
         }
-        provider.openThemeFile = SettingsThemeFileOpener(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settingsFile: { settings.file.url }, root: { settings.snapshot.root })
+        provider.openThemeFile = SettingsThemeFileOpener(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settingsFile: { settings.file.url }, root: { settings.snapshot.root }) { [weak services] in
+            guard let window = services?.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return nil }
+            return { [weak services, weak pane] url in pane.map { services?.linkOpener.openFile(url, from: $0, asText: true, besideChat: true) ?? false } ?? false }
+        }
         provider.themeFiles = SettingsThemeFiles(
             folders: {
                 .init(resources: GhosttyRuntime.resourcesDirectory(), home: FileManager.default.homeDirectoryForCurrentUser,
