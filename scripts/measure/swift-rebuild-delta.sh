@@ -23,6 +23,10 @@ file=Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/TitleRoll.swift
 res="$out/result.txt"; : > "$res"
 echo "commit $(git rev-parse --short HEAD) host $(hostname -s)" >> "$res"
 export CMUX_DEV_BACKEND_MODE=local
+# Breakdown of the warm rebuild: swift-driver job timing and xcodebuild per-task timing (same flags cold and warm).
+export CMUX_SWIFT_INCREMENTAL_DIAGNOSTICS=1
+# Breakdown of the warm rebuild: swift-driver job timing and xcodebuild per-task timing (same flags cold and warm).
+export CMUX_SWIFT_INCREMENTAL_DIAGNOSTICS=1
 t=$SECONDS
 ./scripts/live-code/build.sh "$out/cold" swift-delta debug > "$out/cold.log" 2>&1; rc=$?
 echo "cold_build_s $((SECONDS - t)) rc=$rc" >> "$res"
@@ -30,11 +34,41 @@ printf '\n// swift-delta %s\n' "$RANDOM" >> "$file"
 t=$SECONDS
 ./scripts/live-code/build.sh "$out/warm" swift-delta debug > "$out/warm.log" 2>&1; rc=$?
 echo "warm_one_file_build_s $((SECONDS - t)) rc=$rc" >> "$res"
+grep -E "Build Timing Summary|seconds|CompileSwiftSources|SwiftDriver|Ld " "$out/warm/xcodebuild.log" 2>/dev/null | head -80 > "$out/warm-breakdown.txt"
+echo "warm_breakdown: $out/warm-breakdown.txt" >> "$res"
+grep -E "Build Timing Summary|seconds|CompileSwiftSources|SwiftDriver|Ld " "$out/warm/xcodebuild.log" 2>/dev/null | head -80 > "$out/warm-breakdown.txt"
+echo "warm_breakdown: $out/warm-breakdown.txt" >> "$res"
 git checkout -- "$file"
 printf '\n// swift-delta %s\n' "$RANDOM" >> "$file"
 t=$SECONDS
 python3 scripts/live-code/patch.py --log "$out/warm/xcodebuild.log" --live "$out/live" "$file" > "$out/patch.log" 2>&1; rc=$?
 echo "patch_compile_link_s $((SECONDS - t)) rc=$rc" >> "$res"
 tail -n 3 "$out/patch.log" >> "$res"
+git checkout -- "$file"
+# New function: a new func plus a call to it from an existing body, patched into the same live build.
+python3 - "$file" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("shape.wraps && shape.truncatesLastVisibleLine ? size.height : nil", "shape.wraps && shape.truncatesLastVisibleLine ? swiftDeltaHeight(size) : nil", 1)
+s += "\nprivate func swiftDeltaHeight(_ size: NSSize) -> CGFloat { size.height }\n"
+open(p, "w").write(s)
+PY
+t=$SECONDS
+python3 scripts/live-code/patch.py --log "$out/warm/xcodebuild.log" --live "$out/live" "$file" > "$out/patch-newfunc.log" 2>&1; rc=$?
+echo "patch_new_function_s $((SECONDS - t)) rc=$rc" >> "$res"
+tail -n 3 "$out/patch-newfunc.log" >> "$res"
+git checkout -- "$file"
+# New function: a new func plus a call to it from an existing body, patched into the same live build.
+python3 - "$file" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("shape.wraps && shape.truncatesLastVisibleLine ? size.height : nil", "shape.wraps && shape.truncatesLastVisibleLine ? swiftDeltaHeight(size) : nil", 1)
+s += "\nprivate func swiftDeltaHeight(_ size: NSSize) -> CGFloat { size.height }\n"
+open(p, "w").write(s)
+PY
+t=$SECONDS
+python3 scripts/live-code/patch.py --log "$out/warm/xcodebuild.log" --live "$out/live" "$file" > "$out/patch-newfunc.log" 2>&1; rc=$?
+echo "patch_new_function_s $((SECONDS - t)) rc=$rc" >> "$res"
+tail -n 3 "$out/patch-newfunc.log" >> "$res"
 git checkout -- "$file"
 cat "$res"

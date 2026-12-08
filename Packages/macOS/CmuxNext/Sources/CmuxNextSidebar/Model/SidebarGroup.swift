@@ -176,6 +176,32 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
         return collapsed && loading ? loadingActivity : .idle
     }
 
+    /// Whether a collapsed group has both active loading/work and an unread or done member (with no
+    /// stronger error or waiting state), so its header can draw the combined `SidebarBusyUnreadMark`.
+    public func hasBusyAndUnread(collapsed: Bool) -> Bool {
+        guard collapsed else { return false }
+        var success = false
+        var loading = false
+        for workspace in workspaces {
+            switch workspace.activity {
+            case .error, .waiting:
+                return false
+            case .busy, .working:
+                loading = true
+            case .success:
+                success = true
+            case .idle, .paused:
+                break
+            }
+            switch workspace.unread {
+            case .none: break
+            case .dot: success = true
+            case let .count(n): if n > 0 { success = true }
+            }
+        }
+        return success && loading
+    }
+
     /// Strongest activity among children, shown on a collapsed group header
     /// with `sidebar.detailedStatusIcons` on.
     public var aggregateActivity: StatusIndicatorState {

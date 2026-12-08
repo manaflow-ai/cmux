@@ -180,11 +180,9 @@ test("free for everyone signed in: the title says free, and the lead says cmux k
   const { port } = fakePort();
   const { doc } = await render(view, port, on);
   const text = doc.body.textContent ?? "";
-  expect(text).toContain("Use Particle free in shared-data mode?");
-  expect(text).toContain(
-    "Particle and cmux may keep your prompts and outputs and use them to improve and train models.",
-  );
-  expect(text).toContain("free while you are signed in");
+  expect(text).toContain("Use Particle free with shared data?");
+  expect(text).toContain("Particle and cmux may keep and use your prompts and outputs to improve and train models.");
+  expect(text).toContain("Free while signed in, within fair-use limits.");
   expect(text).not.toContain("more included usage");
   expect(consentView(tiers())).toMatchObject({ free: false });
 });
