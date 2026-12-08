@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextSidebar
+import CmuxNextUpdater
 
 /// Static `SidebarUpdateSurfaces` provider for the Sidebar Cards Playground so every real
 /// `SidebarView` mounts real native `UpdatedCardView`, `UpdatedNotesView`, and
