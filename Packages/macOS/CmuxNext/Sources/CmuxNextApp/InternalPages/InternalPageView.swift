@@ -87,8 +87,8 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
 
     /// Times the page came on screen (unparked, into a window) or changed theme: its hover picture's staleness (``PageTabPictures``).
     private(set) var shownGeneration = 0
-    override func viewDidUnhide() { super.viewDidUnhide(); shownGeneration += 1 }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { shownGeneration += 1 } }
+    override func viewDidUnhide() { super.viewDidUnhide(); shownGeneration += 1; (content as? PageWebView)?.drawn.cameOnScreen(in: self) }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { shownGeneration += 1; (content as? PageWebView)?.drawn.cameOnScreen(in: self) } }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); shownGeneration += 1 }
 
     /// Runs Go Back (true) or Go Forward (false): the mouse side buttons and a
