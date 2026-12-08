@@ -8,6 +8,7 @@ import CmuxNextCompat
 @MainActor
 final class GlassMenuStepperRowView: PopupRowView {
     let item: GlassMenuStepperItem
+    let box: GlassMenuStepperBox
     let minus: GlassMenuStepperButton
     let plus: GlassMenuStepperButton
     let resetButton: GlassMenuStepperButton
@@ -35,8 +36,10 @@ final class GlassMenuStepperRowView: PopupRowView {
         // "500%" fits, so the buttons stay put while the value changes.
         value.widthAnchor.constraint(equalToConstant: Self.valueWidth(digits)).isActive = true
         valueLabel = value
-        // − · value · + in one box, as the ChatGPT Atlas zoom row; reset beside it.
-        let controls = NSStackView(views: [GlassMenuStepperBox(minus: minus, value: value, plus: plus), reset])
+        // − · value · + in one capsule; reset beside it.
+        let box = GlassMenuStepperBox(minus: minus, value: value, plus: plus)
+        self.box = box
+        let controls = NSStackView(views: [box, reset])
         controls.orientation = .horizontal
         controls.spacing = 6
         super.init(leading: leading, title: item.title, trailing: controls, layout: layout)

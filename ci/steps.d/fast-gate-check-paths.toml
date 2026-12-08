@@ -1,0 +1,18 @@
+# cmux#65009 added a fast-gate script without listing it in check-paths.txt. tt-check-paths found
+# it after the merge (cmux#65461); the tooling shard was absent from the affected-tier landing route.
+[step.fast-gate-check-paths]
+job = "linux"
+land_gate = true
+# The suite reads the tracked-file list as well as the inputs below, and a base-red excuse depends
+# on the first parent. Always check the candidate that lands.
+reuse = false
+timeout = 60
+title = "Fast-gate inputs are listed in check-paths.txt"
+about = "tests/test_check_paths.py checks the registry on the PR and its landing candidate"
+inputs = [
+  "scripts/ci/check-paths.txt",
+  "scripts/ci/cmux_next_fast_gates.py",
+  "scripts/ci/new_red_only.sh",
+  "tests/test_check_paths.py",
+]
+run = 'scripts/ci/new_red_only.sh fast-gate-check-paths -- python3 tests/test_check_paths.py'
