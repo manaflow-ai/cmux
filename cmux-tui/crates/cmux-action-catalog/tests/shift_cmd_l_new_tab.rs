@@ -91,7 +91,33 @@ fn catalog_json_exports_shift_cmd_l_for_new_tab_default() {
     assert_eq!(entry["command"], "newTab.default");
     assert!(entry["when_text"].is_null());
     assert!(entry["argument"].is_null());
+    assert!(entry["arguments"].as_object().is_some_and(|m| m.is_empty()));
     assert_eq!(entry["source"], "default");
+
+    let new_tab = value["actions"]
+        .as_array()
+        .expect("actions array")
+        .iter()
+        .find(|a| a["id"] == "newTab.default")
+        .expect("newTab.default action exported");
+    let aliases = new_tab["computed"]["default_aliases"]
+        .as_array()
+        .expect("newTab.default computed.default_aliases");
+    assert!(
+        aliases.iter().any(|a| {
+            a["when"].is_null()
+                && a["keys"].as_array().is_some_and(|keys| {
+                    keys.len() == 1
+                        && keys[0]["key"] == "l"
+                        && keys[0]["modifiers"].as_array().is_some_and(|m| {
+                            m.len() == 2
+                                && m.iter().any(|v| v == "shift")
+                                && m.iter().any(|v| v == "cmd")
+                        })
+                })
+        }),
+        "Shift-Cmd-L missing from newTab.default computed.default_aliases: {aliases:?}"
+    );
 
     let open_browser = value["actions"]
         .as_array()
