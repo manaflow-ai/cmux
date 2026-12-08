@@ -82,7 +82,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
 import proof_record  # noqa: E402
-import ui_shot_check  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
 GATE_JOB = "ui proof status"
@@ -804,6 +803,9 @@ def chief_only(receipt: dict) -> str | None:
     tried to open the screen."""
     if not isinstance(receipt, dict) or "route" not in receipt:
         return None
+    # Imported here: the gate, status and sweep jobs check out only this file and its helpers (pr-router.yml's
+    # sparse lists); `record` (hot-verify's publish job) has ui_shot_check, ui_routes and the routes table too.
+    import ui_shot_check  # noqa: PLC0415
     try:
         return ui_shot_check.problem(list((receipt.get("plan") or {}).get("changed") or []), receipt)
     except ui_shot_check.ui_routes.RouteError:
