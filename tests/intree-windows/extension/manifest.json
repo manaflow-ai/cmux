@@ -1,7 +1,0 @@
-{
-  "manifest_version": 3,
-  "name": "cmux in-tree action popup probe",
-  "version": "1.0",
-  "description": "Test extension: an action popup, as a password manager's toolbar button opens (tests/intree-windows).",
-  "action": { "default_popup": "popup.html", "default_title": "In-tree probe" }
-}
