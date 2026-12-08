@@ -130,6 +130,7 @@ extension LiveCoordinator {
             // watched by the list's bound (whichever path read it: a bind, a try, a refresh), never
             // left as if it were the list.
             self.noteListReading(session, true)
+            self.store.setMacListPartial(true, macID: macID)
             // (Re-armed: a part is progress, so the silence window starts again here.)
             if let link = session.currentLink, session.servedLink === link {
                 self.armWorkspacesDeadline(session, link)
@@ -1519,6 +1520,7 @@ extension LiveCoordinator {
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         session.showsFirstRows = false
+        store.setMacListPartial(false, macID: macID)
         noteListReading(session, false)
         // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
         scheduleSnapshotSave(paced: true)
@@ -1556,7 +1558,15 @@ extension LiveCoordinator {
     private func updateMacState(_ session: MacSession) {
         let macID = session.macID
         guard !macID.isEmpty, sessions[macID] === session else { return }
-        if !session.link.phase.isConnected { noteListReading(session, false) }
+        // A link that went down ends the read, unless it is only redialing under a part of the list
+        // (a missed probe redials, its standby kept): that part is still not the list, and its read
+        // goes on once the link answers (the rig, 2026-12-08: "Updating…" went at a probe's redial,
+        // 4.5 s before the list was whole).
+        switch session.link.phase {
+        case .connected: break
+        case .connecting, .waiting: if !session.showsFirstRows { noteListReading(session, false) }
+        case .idle, .macOffline, .signedOut: noteListReading(session, false)
+        }
         switch session.link.phase {
         case .idle:
             // The link closed (idle, or the Mac left the policy): the list on

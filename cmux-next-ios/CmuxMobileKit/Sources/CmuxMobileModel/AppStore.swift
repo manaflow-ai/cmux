@@ -148,9 +148,18 @@ public final class AppStore {
     /// rows, is still coming (the TURN rig, 2026-12-08: dimmed rows for 70 s with nothing said).
     public internal(set) var macListReading: Set<String> = []
 
+    /// Live mode: Macs showing part of their list (a long list's first pages, read on): "Updating…"
+    /// shows at once over them, with no slow-refresh wait, since the rows on screen are not the list.
+    public internal(set) var macListPartial: Set<String> = []
+
     public func setMacListReading(_ reading: Bool, macID: String) {
         guard macListReading.contains(macID) != reading else { return }
         if reading { macListReading.insert(macID) } else { macListReading.remove(macID) }
+    }
+
+    public func setMacListPartial(_ partial: Bool, macID: String) {
+        guard macListPartial.contains(macID) != partial else { return }
+        if partial { macListPartial.insert(macID) } else { macListPartial.remove(macID) }
     }
     /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
     public var macStarts = MacStarts()

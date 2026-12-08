@@ -1521,6 +1521,42 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(rig.dialer.channels(on: link).count >= 2)
     }
 
+    /// The rig on bfdc3688 (cold load, cellular): the partial list showed for 16.6 s and "Updating…" for
+    /// 2.1 s of it: nothing for the slow-refresh wait, then gone when a missed probe redialed the link.
+    /// A part says it is a part at once (`macListPartial`, the toast's no-wait case) and keeps saying
+    /// so through the link's redial, until the list is whole.
+    @Test(.timeLimit(.minutes(2))) func aPartOfTheListSaysUpdatingAtOnceAndThroughALinkBlip() async throws {
+        WorkspaceSync.notePages(true, macID: "m1")
+        defer { WorkspaceSync.forgetPages(macID: "m1") }
+        let pages = 8
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.pagedWorkspaces = pages
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        let first = try #require(rig.dialer.channels(on: link).last)
+        var lines = 0
+        while !(rig.phase == .live && rig.session.showsFirstRows) {
+            try await eventually("answer \(lines) on the slow path", within: .seconds(30)) { first.heldBytes > 0 }
+            first.deliverLine()
+            try await letWokenTasksRun()
+            lines += 1
+            try #require(lines < 20, "the first rows never showed")
+        }
+        // At once: no clock moved since the first rows.
+        #expect(rig.store.macListPartial.contains("m1"), "the part was not said to be a part")
+        #expect(rig.store.macListReading.contains("m1"))
+        // A missed probe redials the link (its standby kept): the part is still a part.
+        rig.dialer.holdsDials = true
+        let generation = rig.session.link.dialGeneration
+        rig.session.link.send(.probeFailed(generation: generation, reason: "probe timed out"))
+        try await eventually("the link to redial") { !rig.session.link.phase.isConnected }
+        try await letWokenTasksRun()
+        #expect(rig.store.macListReading.contains("m1"), "the link's redial hid that the list is still coming")
+        #expect(rig.store.macListPartial.contains("m1"))
+    }
+
     /// First rows a read shows on a bound line with no bound armed (a refresh whose line had no tree:
     /// its setup's list failed) say the list is still coming and arm the list's bound, so a part is
     /// never left on screen as if it were the list (review of bfdc3688).
