@@ -134,3 +134,47 @@ fn engine_show_prints_the_resolved_cli_of_each_role() {
         );
     }
 }
+
+/// A Mac reported 2026-12-08: engine.json ran the turns on
+/// `claude-sr2-pipe` and the compactor followed it, but the subagents stayed
+/// on the default `claude` route, which that Mac's acpmux refuses (its
+/// `claude` profile runs a launcher, not `claude`). Every
+/// spawn then said "Chief answers through Claude Code, which is not on this
+/// Mac yet" while the turns themselves answered on Claude Code. With no
+/// subagent harness set, subagents follow engine.json's harness when it is an
+/// admitted Claude one, as the compactor does; a set harness wins, and a
+/// codex or refused engine harness leaves the host's own.
+#[test]
+fn subagents_follow_the_engines_claude_harness() {
+    use optchat_chief::engine::EngineChoice;
+    use optchat_chief::harness_gate::plan;
+    use optchat_chief::host::subagent_harness_for;
+    let answer = json!({"harnesses": {
+        "claude": {"kind": "claude-stdio", "family": "claude",
+                   "argv": ["/u/.local/bin/claude-launcher", "/u/bin/sr2", "claude2"]},
+        "claude-sr2-pipe": {"kind": "claude-stdio", "family": "claude-sr2",
+                            "argv": ["/u/.local/bin/claude-launcher", "/u/bin/sr2", "claude2"]},
+        "claude-gone": {"kind": "claude-stdio", "argv": ["/u/bin/claude"], "unavailable": "not found"},
+        "codex": {"argv": ["/x/codex-acp"], "family": "codex"},
+    }});
+    // The reported Mac: the default route is refused, the engine's is not.
+    assert!(plan(&answer, "claude").admitted.is_err());
+    assert!(plan(&answer, "claude-sr2-pipe").admitted.is_ok());
+    let engine = |harness: Option<&str>| EngineChoice {
+        harness: harness.map(str::to_owned),
+        ..EngineChoice::default()
+    };
+    for (set, engine_harness, turn, sub) in [
+        (None, Some("claude-sr2-pipe"), "claude", "claude-sr2-pipe"),
+        (None, None, "claude", "claude"),
+        (None, Some("codex"), "claude", "claude"),
+        (None, Some("claude-gone"), "claude", "claude"),
+        (Some("codex"), Some("claude-sr2-pipe"), "claude", "codex"),
+    ] {
+        assert_eq!(
+            subagent_harness_for(&answer, set, turn, &engine(engine_harness)),
+            sub,
+            "set {set:?}, engine.json harness {engine_harness:?}, host turn {turn}"
+        );
+    }
+}

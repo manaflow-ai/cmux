@@ -72,6 +72,8 @@ export interface WorkerBindings {
   readonly HAND_DO: DurableObjectNamespace<HandDO>
   /** "1": Chief hands are on (the /hand and /v1/hands routes, and the brain's hands tools). Off by default; production keeps it off until hands are ready (decision 2026-10-19). */
   readonly HANDS_ENABLED?: string
+  /** Who may pair a hand (hand-api.ts handsAllowed): comma-separated team or user ids, "*" = everyone; unset = nobody. */
+  readonly HANDS_ALLOWED_TEAMS?: string
   /** "1": Cloud requests may reach a `mac` profile hand. Off until the Mac hand trust post (#13742) is confirmed. */
   readonly HANDS_MAC_ENABLED?: string
   /** Comma list of user ids: with HANDS_MAC_ENABLED, only their mac hands take Cloud requests (a scoped test). */
