@@ -25,13 +25,22 @@ pub(crate) fn is_capacity(reason: RetryReason) -> bool {
 
 /// The chat's capacity wait, or none. `last`: the row's raw `lastTurn` (its `errorText`,
 /// `turnId`, `endedAt`); `retry`: the continuation that waits; `deciding`: a continuation is being
-/// decided or runs; `rate_until`: the account's rate-limit hold.
+/// decided or runs; `rate_until`: the account's rate-limit hold; `answered`: a turn runs and its
+/// model answered it.
+///
+/// A wait is tied to its cause: once the running turn's model answers, capacity is back and there
+/// is no wait, though that turn (the continuation, or the person's next message) still runs.
+/// Lawrence, 2026-12-07: "we have capacity now but the error message still exists".
 pub(crate) fn of(
     last: Option<&Value>,
     retry: Option<&RetrySummary>,
     deciding: bool,
     rate_until: Option<u64>,
+    answered: bool,
 ) -> Option<CapacityWait> {
+    if answered {
+        return None;
+    }
     let failed = last.filter(|l| l.get("status").and_then(Value::as_str) == Some("failed"));
     let error = failed.and_then(|l| l.get("errorText")).and_then(Value::as_str).unwrap_or_default();
     // A route whose upstream account needs reauth is no capacity wait, even under a continuation

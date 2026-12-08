@@ -41,6 +41,7 @@ NIGHTLY_NEXT_FEED_BASE. Every key passes nightly-next-guard.py r2-key first.
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import datetime as dt
 import email.utils
@@ -50,6 +51,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -129,13 +131,22 @@ def stored_digest(key: str) -> tuple[int, str]:
     """(size, SHA-256) of the object's bytes as R2 stores them, read back through the S3 API.
 
     Straight from R2, not the public base: a CDN read can trickle (files.cmux.com served a binary at
-    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries."""
+    4-35 KB/s), and upload-r2-object.py --download-to bounds each attempt and retries. A transient
+    read-back transport failure after the write is retried by upload_one."""
     with tempfile.TemporaryDirectory(prefix="nightly-next-r2-readback-") as scratch:
         copy = Path(scratch) / "object"
         subprocess.run([sys.executable, str(UPLOADER), "--endpoint-url", env("R2_ENDPOINT"),
                         "--bucket", env("NIGHTLY_NEXT_R2_BUCKET"), "--key", key, "--download-to", str(copy)],
                        check=True)
         return copy.stat().st_size, file_sha256(copy)
+
+
+def verification_attempts() -> int:
+    return max(1, int(os.environ.get("CMUX_R2_VERIFICATION_ATTEMPTS", "3")))
+
+
+def verification_retry_delay() -> float:
+    return float(os.environ.get("CMUX_R2_VERIFICATION_RETRY_DELAY", "5"))
 
 
 def upload_one(path: Path) -> str:
@@ -148,18 +159,42 @@ def upload_one(path: Path) -> str:
     elif path.suffix == ".txt":
         content_type = "text/plain; charset=utf-8"
     subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
+    written_at = time.monotonic()
     size, sha256 = path.stat().st_size, file_sha256(path)
-    # The stored bytes, not only a length: an object of the right length with other bytes (stale or
-    # corrupt) must not pass the readback.
-    stored = stored_digest(key)
-    if stored != (size, sha256):
-        raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
-                           f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+    hashed_at = time.monotonic()
     url = public_base() + path.name
-    served = public_length(url)
-    if served != size:
-        raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
-    return f"{path.name}: {size} bytes, SHA-256 {sha256}, in {time.monotonic() - started:.1f} s, live at {url}"
+    attempts = verification_attempts()
+    delay = verification_retry_delay()
+    storage_verified_at = None
+    for attempt in range(1, attempts + 1):
+        if storage_verified_at is None:
+            try:
+                stored = stored_digest(key)
+            except subprocess.CalledProcessError:
+                if attempt == attempts:
+                    raise
+                print(f"{key}: R2 read-back attempt {attempt} of {attempts} failed; retrying in {delay * attempt:g}s",
+                      file=sys.stderr, flush=True)
+                _sleep(delay * attempt)
+                continue
+            if stored != (size, sha256):
+                raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
+                                   f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+            # The object is write-once. Keep its verified digest across public length retries.
+            storage_verified_at = time.monotonic()
+        served = public_length(url)
+        if served == size:
+            finished = time.monotonic()
+            return (f"{path.name}: {size} bytes, SHA-256 {sha256}, in {finished - started:.1f} s "
+                    f"(write {written_at - started:.1f} s, local hash {hashed_at - written_at:.1f} s, "
+                    f"R2 read-back {storage_verified_at - hashed_at:.1f} s, "
+                    f"public verification {finished - storage_verified_at:.1f} s), live at {url}")
+        if attempt == attempts:
+            raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
+        print(f"{url}: public verification attempt {attempt} of {attempts} served {served} bytes; "
+              f"retrying in {delay * attempt:g}s", file=sys.stderr, flush=True)
+        _sleep(delay * attempt)
+    raise AssertionError("verification loop exhausted")
 
 
 def upload(files: list[Path]) -> int:
@@ -183,10 +218,112 @@ def upload(files: list[Path]) -> int:
 
 
 ENCLOSURE_URL = re.compile(r'(url=")([^"]+)(")')
+PQ_ALGORITHM = "ML-DSA-87"
+MLDSA87_SIGNATURE_SIZE = 4627
 
 
-def signature(feeds: list[Path], name: str, out: Path) -> int:
-    """Writes out from the item enclosures (not deltas) in feeds whose URL ends in /name."""
+def is_valid_archive_name(name: str) -> bool:
+    return bool(name) and name not in (".", "..") and not any(c in name for c in ("/", "\\", "\n", "\r"))
+
+
+def canonical_pq_message(name: str, length: int, sha256_hex: str, signed_at: int, ed_signature: str) -> bytes:
+    """Domain-separated canonical message matching ArchiveSignaturePQ.canonicalMessage in Swift."""
+    if not is_valid_archive_name(name):
+        raise ValueError(f"invalid archive name: {name!r}")
+    if "\n" in ed_signature or "\r" in ed_signature or not ed_signature:
+        raise ValueError("ed_signature must be a non-empty single-line value")
+    text = f"cmux-sparkle-archive-v1\n{name}\n{length}\n{sha256_hex.lower()}\n{signed_at}\n{ed_signature}"
+    return text.encode("utf-8")
+
+
+def _openssl_supports_mldsa87(binary: str) -> bool:
+    try:
+        probe = subprocess.run(
+            [binary, "list", "-signature-algorithms"],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+        )
+        return probe.returncode == 0 and "ML-DSA-87" in probe.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def resolve_openssl_bin(explicit: str | None = None) -> str:
+    if explicit and explicit.strip():
+        return explicit.strip()
+    env_bin = os.environ.get("CMUX_OPENSSL_BIN", "").strip()
+    if env_bin:
+        return env_bin
+    fallback: str | None = None
+    for candidate in ("/opt/homebrew/opt/openssl@4/bin/openssl", "/opt/homebrew/opt/openssl@3/bin/openssl", "openssl"):
+        found = shutil.which(candidate) if "/" not in candidate else (candidate if os.access(candidate, os.X_OK) else None)
+        if not found:
+            continue
+        if fallback is None:
+            fallback = found
+        if _openssl_supports_mldsa87(found):
+            return found
+    return fallback or "openssl"
+
+
+def sign_mldsa87(message: bytes, key_pem: str, openssl_bin: str | None = None) -> str:
+    """Signs `message` with a FIPS 204 ML-DSA-87 private key PEM via OpenSSL pkeyutl -rawin."""
+    openssl = resolve_openssl_bin(openssl_bin)
+    with tempfile.TemporaryDirectory(prefix="cmux-sparkle-pq-") as scratch:
+        scratch_dir = Path(scratch)
+        msg_path = scratch_dir / "message.bin"
+        sig_path = scratch_dir / "signature.bin"
+        msg_path.write_bytes(message)
+        if key_pem.lstrip().startswith("-----BEGIN "):
+            key_path = scratch_dir / "key.pem"
+            pem_bytes = (key_pem if key_pem.endswith("\n") else key_pem + "\n").encode("utf-8")
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(pem_bytes)
+        else:
+            if "\n" in key_pem or "\r" in key_pem or len(key_pem) > 256:
+                raise RuntimeError("ML-DSA-87 inline PEM is malformed (missing '-----BEGIN ' header)")
+            key_path = Path(key_pem)
+            if not key_path.is_file():
+                raise RuntimeError("ML-DSA-87 signing key file not found (or inline PEM missing '-----BEGIN ' header)")
+        proc = subprocess.run(
+            [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path), "-in", str(msg_path), "-out", str(sig_path)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"openssl ML-DSA-87 sign failed ({openssl}): {proc.stderr.strip()}")
+        raw_sig = sig_path.read_bytes()
+        if len(raw_sig) != MLDSA87_SIGNATURE_SIZE:
+            raise RuntimeError(f"unexpected ML-DSA-87 signature size {len(raw_sig)} (expected {MLDSA87_SIGNATURE_SIZE})")
+        return base64.b64encode(raw_sig).decode("ascii")
+
+
+def signature(
+    feeds: list[Path],
+    name: str,
+    out: Path,
+    *,
+    archive: Path | None = None,
+    pq_key_pem: str | None = None,
+    pq_key_id: str | None = None,
+    signed_at: int | None = None,
+    openssl_bin: str | None = None,
+) -> int:
+    """Writes out from the item enclosures (not deltas) in feeds whose URL ends in /name.
+
+    When `archive` is given, verifies its size against the enclosure length and records
+    `sha256` and `signedAt` (CUP-style freshness timestamp). When `pq_key_pem` and
+    `pq_key_id` (or env `CMUX_SPARKLE_PQ_SIGNING_KEY_PEM` + `CMUX_SPARKLE_PQ_KEY_ID`)
+    are also supplied, adds a hybrid FIPS 204 ML-DSA-87 signature (CMUX-2531).
+    """
+    if not is_valid_archive_name(name):
+        print(f"invalid archive name: {name!r}", file=sys.stderr)
+        return 1
     found = set()
     for feed in feeds:
         if not feed.is_file():
@@ -199,11 +336,49 @@ def signature(feeds: list[Path], name: str, out: Path) -> int:
         print(f"{len(found)} different enclosures name {name}, expected 1: {sorted(found)}", file=sys.stderr)
         return 1
     signed, length = found.pop()
-    if not signed or not length.isdigit():
-        print(f"the enclosure {name} has no sparkle:edSignature or length", file=sys.stderr)
+    if not signed or not length.isdigit() or "\n" in signed or "\r" in signed:
+        print(f"the enclosure {name} has no valid sparkle:edSignature or length", file=sys.stderr)
         return 1
-    out.write_text(json.dumps({"name": name, "edSignature": signed, "length": int(length)}) + "\n", encoding="utf-8")
-    print(f"{out.name}: {name}, {length} bytes")
+    length_int = int(length)
+    payload: dict[str, object] = {"name": name, "edSignature": signed, "length": length_int}
+
+    raw_key_pem = pq_key_pem if pq_key_pem is not None else os.environ.get("CMUX_SPARKLE_PQ_SIGNING_KEY_PEM", "")
+    raw_key_id = pq_key_id if pq_key_id is not None else os.environ.get("CMUX_SPARKLE_PQ_KEY_ID", "")
+    key_pem = raw_key_pem.strip() or None
+    key_id = raw_key_id.strip() or None
+    if bool(key_pem) != bool(key_id):
+        print("both --pq-key-pem/CMUX_SPARKLE_PQ_SIGNING_KEY_PEM and --pq-key-id/CMUX_SPARKLE_PQ_KEY_ID are required together", file=sys.stderr)
+        return 1
+    if key_pem and archive is None:
+        print("ML-DSA-87 signing requires --archive so sha256 can be bound into the signed envelope", file=sys.stderr)
+        return 1
+
+    if archive is not None:
+        if not archive.is_file():
+            print(f"archive not found: {archive}", file=sys.stderr)
+            return 1
+        actual_size = archive.stat().st_size
+        if actual_size != length_int:
+            print(f"archive {archive} is {actual_size} bytes, feed enclosure says {length_int}", file=sys.stderr)
+            return 1
+        archive_sha = file_sha256(archive)
+        ts = int(time.time()) if signed_at is None else int(signed_at)
+        payload["sha256"] = archive_sha
+        payload["signedAt"] = ts
+        if key_pem and key_id:
+            try:
+                msg = canonical_pq_message(name, length_int, archive_sha, ts, signed)
+                pq_sig = sign_mldsa87(msg, key_pem, openssl_bin=openssl_bin)
+            except Exception as error:
+                print(f"ML-DSA-87 signing failed: {error}", file=sys.stderr)
+                return 1
+            payload["pqAlgorithm"] = PQ_ALGORITHM
+            payload["pqKeyId"] = key_id
+            payload["pqSignature"] = pq_sig
+
+    out.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    pq_note = f", PQ={payload['pqAlgorithm']}:{payload['pqKeyId']}" if "pqSignature" in payload else ""
+    print(f"{out.name}: {name}, {length} bytes{pq_note}")
     return 0
 
 
@@ -766,6 +941,11 @@ def main(argv: list[str]) -> int:
     sg.add_argument("--feed", action="append", type=Path, required=True)
     sg.add_argument("--name", required=True)
     sg.add_argument("--out", type=Path, required=True)
+    sg.add_argument("--archive", type=Path, help="local DMG path to hash (sha256 + signedAt + optional ML-DSA-87)")
+    sg.add_argument("--pq-key-pem", help="ML-DSA-87 private key PEM path (or inline PEM); defaults to CMUX_SPARKLE_PQ_SIGNING_KEY_PEM")
+    sg.add_argument("--pq-key-id", help="ML-DSA-87 key ID; defaults to CMUX_SPARKLE_PQ_KEY_ID")
+    sg.add_argument("--signed-at", type=int, help="UTC Unix epoch seconds for signedAt (default: now)")
+    sg.add_argument("--openssl-bin", help="explicit openssl binary path for ML-DSA-87 signing")
     rw = sub.add_parser("rewrite")
     rw.add_argument("--feed", type=Path, required=True)
     rw.add_argument("--name", action="append", default=[])
@@ -780,7 +960,16 @@ def main(argv: list[str]) -> int:
     if args.command == "upload":
         return upload(args.file)
     if args.command == "signature":
-        return signature(args.feed, args.name, args.out)
+        return signature(
+            args.feed,
+            args.name,
+            args.out,
+            archive=args.archive,
+            pq_key_pem=args.pq_key_pem,
+            pq_key_id=args.pq_key_id,
+            signed_at=args.signed_at,
+            openssl_bin=args.openssl_bin,
+        )
     if args.command == "rewrite":
         if not args.name and not args.if_public:
             parser.error("rewrite needs --name or --if-public")

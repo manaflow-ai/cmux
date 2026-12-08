@@ -24,9 +24,6 @@
 .github/workflows/ci-queue-janitor.yml	sweep
 .github/workflows/ci-shed-superseded-runs.yml	shed
 .github/workflows/cloud-capture-provision.yml	provision
-.github/workflows/cloud-claude-matrix.yml	matrix
-.github/workflows/cloud-journey-prod.yml	journey
-.github/workflows/cloud-journey-prod.yml	preclaim
 .github/workflows/cmux-browser.yml	host-tests
 .github/workflows/cmux-next-dev-daily-dispatch.yml	dispatch
 .github/workflows/cmux-next-web-pieces.yml	switch

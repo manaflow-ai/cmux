@@ -30,6 +30,13 @@
     "agentPane.composerLook": "studio",
     "agentPane.emptyChatComposerPosition": "center",
 
+    // The model chip (parity table, model/effort picker): the reference opens a short list of models
+    // with a check on the current one and sets effort from its own chip beside it, not one popover with
+    // a search field, a provider rail and a reasoning column. The search field shows once you type.
+    "agentPane.display.modelPickerStyle": "menu",
+    "agentPane.display.modelMenu.searchField": "typed",
+    "agentPane.display.modelMenu.accountRow": false,
+
     // The sidebar, top to bottom: New thread and Search rows (cmux#46508), then the threads by
     // project, each a card with its project and age on the first line and its title under it
     // (sidebar.showTimestamps), and the chats you have read folded into Settled (N) at the end
@@ -38,6 +45,9 @@
       "palette.newAgentChat | New thread | square.and.pencil",
       "search.chats | Search | magnifyingglass"
     ],
+    // The reference's sidebar starts at New thread: cmux's top section (Home, drawn as Chief, and the
+    // App Store) is hidden, as the codex look does.
+    "sidebar.sections.hidden": ["sec_top"],
     "sidebar.density": "comfortable",
     "sidebar.groupBy": "folder",
     "sidebar.settleFinished": true,

@@ -331,11 +331,7 @@ final class AppReviewGateUITests: XCTestCase {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .camera)
         addUIInterruptionMonitor(withDescription: "camera") { alert in
-            for label in ["Don’t Allow", "Don't Allow"] where alert.buttons[label].exists {
-                alert.buttons[label].tap()
-                return true
-            }
-            return false
+            Self.tapDontAllow(in: alert)
         }
         let launched = launch(app: app, arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "devices"])
         defer { launched.terminate() }
@@ -345,16 +341,44 @@ final class AppReviewGateUITests: XCTestCase {
             return
         }
         scan.tap()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for label in ["Don’t Allow", "Don't Allow"] where springboard.buttons[label].waitForExistence(timeout: 4) {
-            springboard.buttons[label].tap()
+        // One tap on the camera alert's Don't Allow. On the Xcode 27.2 iPad simulator the
+        // alert's tree matches that label more than once, so a bare `springboard.buttons[label]`
+        // fails "Multiple matching elements found" (every such gate run since 2026-12-07, run
+        // 47879734375). Look only inside the camera alert and tap its hittable match.
+        if !Self.dismissCameraAlert(XCUIApplication(bundleIdentifier: "com.apple.springboard")) {
+            launched.tap() // no alert reached: a touch sets off the interruption monitor above
         }
-        launched.tap()
         let explained = launched.staticTexts["Camera access is off"]
         XCTAssertTrue(explained.waitForExistence(timeout: 8),
                       "Scan with the camera denied must explain; on screen: \(onScreen(launched))")
         XCTAssertTrue(launched.buttons["Open Settings"].exists, "the camera-denied page must offer Open Settings")
         capture("hostile-01-camera-denied", launched)
+    }
+
+    /// Taps Don't Allow on the camera permission alert, if one comes within 4 s. Only the camera
+    /// alert (TCC's `kTCCServiceCamera-alert`, or an alert that names the camera) is looked at, so
+    /// another system alert's Don't Allow is never tapped.
+    @MainActor
+    static func dismissCameraAlert(_ springboard: XCUIApplication) -> Bool {
+        let camera = springboard.alerts.matching(NSPredicate(
+            format: "identifier == %@ OR label CONTAINS[c] %@", "kTCCServiceCamera-alert", "camera"
+        )).firstMatch
+        guard camera.waitForExistence(timeout: 4) else { return false }
+        return tapDontAllow(in: camera)
+    }
+
+    /// Taps the first hittable Don't Allow (either apostrophe) inside `alert`: the iPad tree can
+    /// hold the label more than once, and only one of them is the button a finger reaches.
+    @MainActor
+    @discardableResult
+    static func tapDontAllow(in alert: XCUIElement) -> Bool {
+        for label in ["Don’t Allow", "Don't Allow"] {
+            let matches = alert.buttons.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+            guard let button = matches.first(where: \.isHittable) ?? matches.first else { continue }
+            button.tap()
+            return true
+        }
+        return false
     }
 
     /// Rotation with Chief open and an unsent draft: the conversation, the
@@ -421,6 +445,8 @@ final class AppReviewGateUITests: XCTestCase {
         let email = app.buttons["Continue with email"]
         XCTAssertTrue(email.waitForExistence(timeout: 20), "sign-in must show; on screen: \(onScreen(app))")
         capture("type-xxxl-signin", app)
+        // The screen the reviewer first sees, before any scroll.
+        assertNothingOffscreen(app, step: "type-xxxl-signin")
         for label in ["Continue with Apple", "Continue with Google", "Continue with GitHub", "Continue with email"] {
             let button = app.buttons[label]
             scrollTo(button, in: app)
@@ -527,12 +553,34 @@ final class AppReviewGateUITests: XCTestCase {
         let bar = app.tabBars.firstMatch
         let window = surface(app)
         // A bottom bar only: iPad's tab bar sits at the top.
-        guard bar.exists, bar.frame.minY > window.frame.midY else { return }
+        if bar.exists, bar.frame.minY > window.frame.midY {
+            for _ in 0..<3 {
+                let overlap = target.frame.maxY - bar.frame.minY
+                guard overlap > -8 else { break }
+                let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            }
+        }
+        scrollClearOfNavigationBar(target, in: app)
+    }
+
+    /// The same at the top: the walk's "settings-bottom" screen is Settings scrolled to its end,
+    /// where the Developer section's top rows rest under the glass navigation bar. XCUITest still
+    /// calls such a row hittable, so its tap landed on the bar and the row read as dead
+    /// (settings.developer.switches in run 47510666020, settings.developer.performance in run
+    /// 47678297730; carried from #75145). A person scrolls the row down into view first; so
+    /// does the walk.
+    @MainActor
+    private func scrollClearOfNavigationBar(_ target: XCUIElement, in app: XCUIApplication) {
+        let bar = app.navigationBars.firstMatch
+        let window = surface(app)
+        guard bar.exists, bar.frame.maxY < window.frame.midY else { return }
         for _ in 0..<3 {
-            let overlap = target.frame.maxY - bar.frame.minY
+            let overlap = bar.frame.maxY - target.frame.minY
             guard overlap > -8 else { return }
             let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(overlap + 48))))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: overlap + 48)))
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
     }
@@ -635,11 +683,14 @@ final class AppReviewGateUITests: XCTestCase {
         return app
     }
 
-    /// Signed in: the shell's tab bar, or setup's team picker (the step after
-    /// sign-in on a first run).
+    /// Signed in: the shell's tab bar, or a first run's setup: its intro strip (the page sign-in
+    /// opens on since the first-run onboarding came back, #73735) or its team picker. The iPad
+    /// leg's first run lands on the intro, so all four providers read as "not signed in" there
+    /// though each signed in (run 47678297730: on screen setup.intro.skip after every provider).
     @MainActor
     private func waitForSignedIn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
-        waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"]], timeout: timeout)
+        waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
+                    app.buttons["setup.intro.continue"], app.buttons["setup.intro.skip"]], timeout: timeout)
     }
 
     /// What the reviewer would see, short enough for a failure message: the
@@ -761,6 +812,14 @@ final class AppReviewGateUITests: XCTestCase {
             guard button.exists, button.isHittable else { continue }
             let frame = button.frame
             if keyboards.contains(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) { continue }
+            // A row the list has scrolled past the top edge is half gone like one past the
+            // bottom, and on iPad its frame is not in screen space: the iPhone app's scaled
+            // compatibility window reported such a row in what reads as the app's own unscaled
+            // points (run 47678297730, iPad Air 11-inch, the leg #75026 moved to: Continue with
+            // Apple at (20, -148, 335, 217.5) in a window at (79, 0, 663, 1180), while the
+            // same check passed on iPhone and on the rows wholly on screen). Rows wholly on screen are judged; the screen is also judged before any
+            // scroll, where nothing is cut at the top.
+            if frame.minY < window.minY - 1 { continue }
             // A row of a scrolling list may run past the bottom edge; a
             // control cut off at the sides is a layout glitch.
             XCTAssertTrue(

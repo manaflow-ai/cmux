@@ -141,7 +141,7 @@ fn the_setting_opts_back_into_a_workspace_per_subagent() {
 
     assert_eq!(recorder.opened.lock().unwrap()[0].2, "", "in the sidebar");
 
-    // Off again: the next short spawn goes to the Chief's group, still with a workspace.
+    // Off again: the next short spawn still gets a normal sidebar workspace (the default).
     h.brain
         .set_setting("subagents.showWorkspaces", "false")
         .unwrap();
@@ -149,7 +149,7 @@ fn the_setting_opts_back_into_a_workspace_per_subagent() {
     assert!(!answer.contains("hidden"), "{answer}");
     let opened = recorder.opened.lock().unwrap().clone();
     assert_eq!(opened.len(), 2, "{answer}");
-    assert_eq!(opened[1].2, "Chief's workspaces");
+    assert_eq!(opened[1].2, "", "in the sidebar");
     assert!(workspace(&h, "a1").is_some());
     assert!(workspace(&h, "a2").is_some());
 }

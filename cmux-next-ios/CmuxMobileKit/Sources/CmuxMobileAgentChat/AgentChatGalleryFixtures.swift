@@ -528,6 +528,15 @@ enum AgentChatGalleryFixtures {
                                        rawInput: .object(["command": .string("bun run dev")]))),
                       say("The dev server is up on port 5173.", "t1-m"),
                   ]), open: [.tools]),
+            // `DisclosureContent`: a row with nothing under it draws no chevron and takes no tap.
+            .init(id: "tool-nothing-to-open", group: g, title: "A call that returned nothing (no chevron, no tap) over one that opens",
+                  events: turn("t1", "Is the old dialer still used?", [
+                      call(ACPToolCall(id: "s0", title: "Search LegacyDialer", kind: .search, status: .completed, content: [],
+                                       rawInput: .object(["pattern": .string("LegacyDialer")]))),
+                      say("Nothing matches `LegacyDialer`.", "t1-m"),
+                      call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
+                      say("The only dialer is `dial()`.", "t1-m2"),
+                  ]), open: [.worked]),
             .init(id: "tool-group", group: g, title: "Grouped calls (reads, search, run), collapsed",
                   events: turn("t1", "Explore the link code.", [
                       call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/lib.rs")), call(read("r2", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),

@@ -1211,7 +1211,8 @@ fn dial_raw(
             }
             bail!("{why}; asked {asks} times over {} s", began.elapsed().as_secs());
         }
-        std::thread::sleep(patience.pauses[asks - 1]);
+        let pause = patience.pauses.get(asks - 1).or(patience.pauses.last());
+        std::thread::sleep(pause.copied().unwrap_or_default());
     }
 }
 
