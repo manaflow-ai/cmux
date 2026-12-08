@@ -243,16 +243,8 @@ extension VerticalTabListView {
     // MARK: Menus
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        guard let menu = contextMenu(at: convert(event.locationInWindow, from: nil)) else { return nil }
-        if let window, window.isVisible {
-            let menus = MenuTracking()
-            menuEnd = menus
-            return GlassMenu.popUpContextMenu(menu, for: event, in: self, onClose: { [weak self] in
-                self?.menuEnd = nil
-                self?.collapseIfPointerLeft()
-            })
-        }
-        trackMenu(menu)
+        let menu = contextMenu(at: convert(event.locationInWindow, from: nil))
+        if let menu { trackMenu(menu) }
         return NSMenu.withoutSystemItems(menu)
     }
 

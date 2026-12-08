@@ -36,8 +36,6 @@ public final class GlassMenu {
     public var onClose: (() -> Void)?
     /// Called once after any chosen row's action has run (nil when dismissed without choosing a row).
     public var onFinished: ((NSMenuItem?) -> Void)?
-    /// The right-click event that opened this root menu, used to suppress AppKit responder-chain cascade.
-    var triggerEventKey: ContextEventKey?
 
     let panel = NativePopupPanel(identifier: "cmux.glass-menu")
     let host: NativePopupHost
@@ -109,7 +107,7 @@ public final class GlassMenu {
         return true
     }
 
-    private func attachAnchorControl(_ control: (any GlassMenuAnchorControl)?) {
+    func attachAnchorControl(_ control: (any GlassMenuAnchorControl)?) {
         guard let control else { return }
         anchorControl = control
         control.isMenuOpen = true

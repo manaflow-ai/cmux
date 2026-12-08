@@ -35,8 +35,5 @@ final class HomeChatComposeButton: ClickableButton {
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func menu(for event: NSEvent) -> NSMenu? {
-        guard let menu = contextMenu?() else { return super.menu(for: event) }
-        return GlassMenu.popUpContextMenu(menu, for: event, in: self)
-    }
+    override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(contextMenu?() ?? super.menu(for: event)) }
 }

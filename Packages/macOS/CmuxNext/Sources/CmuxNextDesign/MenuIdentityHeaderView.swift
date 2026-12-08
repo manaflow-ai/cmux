@@ -9,15 +9,31 @@ public import AppKit
 public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
     public let field: MenuNameField?
     public let strip: MenuSwatchStrip?
-    /// Inside a ``GlassMenu`` (which has no native 1 pt border offset and already adds top padding).
-    public var usesGlassMenuInsets = false {
+    /// Concentric layout metrics when hosted inside a ``GlassMenu`` (where the list already pads
+    /// the card's top edge by `boxInset` and draws hover pills with `boxInset` and `boxRadius`).
+    public struct GlassMenuLayout: Equatable, Sendable {
+        public let boxInset: CGFloat
+        public let boxRadius: CGFloat
+        public let contentInset: CGFloat
+
+        public init(boxInset: CGFloat, boxRadius: CGFloat, contentInset: CGFloat = MenuMetrics.separatorInset) {
+            self.boxInset = boxInset
+            self.boxRadius = boxRadius
+            self.contentInset = contentInset
+        }
+    }
+
+    /// Set by ``GlassMenuListView`` so the rename box is concentric with the menu card's outer corners.
+    public var glassMenuLayout: GlassMenuLayout? {
         didSet {
-            guard usesGlassMenuInsets != oldValue else { return }
+            guard glassMenuLayout != oldValue else { return }
             layoutParts()
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
     }
+    /// Whether this header is laid out inside a ``GlassMenu``.
+    public var usesGlassMenuInsets: Bool { glassMenuLayout != nil }
     /// Closes the hosting ``GlassMenu`` when the field commits/cancels or a swatch is picked.
     public var onCloseMenu: (() -> Void)? {
         didSet {
@@ -47,12 +63,22 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
     /// The field's text as far into the box as a row's highlight sits from the menu's edge.
     static var boxTextInset: CGFloat { MenuMetrics.highlightInset }
 
-    private var activeTop: CGFloat { usesGlassMenuInsets ? Self.glassTop : Self.top }
-    private var activeInset: CGFloat { usesGlassMenuInsets ? MenuMetrics.separatorInset : Self.inset }
-    private var activeBoxInset: CGFloat { activeInset - 1 }
+    private var activeTop: CGFloat {
+        guard glassMenuLayout != nil else { return Self.top }
+        // GlassMenuListView already starts the header at `verticalPadding` (= boxInset), so a field
+        // box at y = 0 sits equidistant from the card's top, leading, and trailing edges.
+        return field == nil ? Self.glassTop : 0
+    }
+    private var activeInset: CGFloat { glassMenuLayout?.contentInset ?? Self.inset }
+    private var activeBoxInset: CGFloat { glassMenuLayout?.boxInset ?? Self.boxInset }
+    private var activeBoxRadius: CGFloat { glassMenuLayout?.boxRadius ?? Self.boxRadius }
+    private var activeBoxTextInset: CGFloat {
+        guard let glass = glassMenuLayout else { return Self.boxTextInset }
+        return max(Self.boxTextInset, glass.contentInset - glass.boxInset)
+    }
     private var preferredWidth: CGFloat { max(Self.minimumWidth, 2 * activeInset + (strip?.naturalWidth ?? 0)) }
     private var preferredHeight: CGFloat {
-        activeTop + (field == nil ? 0 : Self.fieldHeight + Self.gap) + (strip == nil ? 0 : MenuSwatchStrip.height) + (usesGlassMenuInsets ? 2 : 0)
+        activeTop + (field == nil ? 0 : Self.fieldHeight + Self.gap) + (strip == nil ? 0 : MenuSwatchStrip.height) + (glassMenuLayout != nil ? 4 : 0)
     }
 
     public override var intrinsicContentSize: NSSize { NSSize(width: preferredWidth, height: preferredHeight) }
@@ -88,7 +114,7 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
         guard field != nil else { return }
         performWithTheme {
             Palette.textPrimary.withAlphaComponent(0.07).setFill()
-            NSBezierPath(roundedRect: fieldBox, xRadius: Self.boxRadius, yRadius: Self.boxRadius).fill()
+            NSBezierPath(roundedRect: fieldBox, xRadius: activeBoxRadius, yRadius: activeBoxRadius).fill()
         }
     }
 
@@ -108,10 +134,10 @@ public final class MenuIdentityHeaderView: NSView, ThemedMenuItemView {
         var y = bounds.height - activeTop
         if let field {
             let box = fieldBox
-            // The text `boxTextInset` into the box; the field one line high, centered in the box.
+            // The text `activeBoxTextInset` into the box; the field one line high, centered in the box.
             let height = ceil(field.intrinsicContentSize.height)
-            let x = box.minX + Self.boxTextInset - field.textPadding
-            field.frame = NSRect(x: x, y: box.minY + floor((box.height - height) / 2), width: box.maxX - Self.boxTextInset - x, height: height)
+            let x = box.minX + activeBoxTextInset - field.textPadding
+            field.frame = NSRect(x: x, y: box.minY + floor((box.height - height) / 2), width: box.maxX - activeBoxTextInset - x, height: height)
             y = box.minY - Self.gap
         }
         strip?.frame = NSRect(x: activeInset, y: y - MenuSwatchStrip.height, width: bounds.width - 2 * activeInset, height: MenuSwatchStrip.height)

@@ -192,9 +192,7 @@ public final class BookmarksBarView: NSView {
         folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: PopupPlacement.defaultGap), in: view)
     }
 
-    public override func menu(for event: NSEvent) -> NSMenu? {
-        GlassMenu.popUpContextMenu(source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength), for: event, in: self)
-    }
+    public override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength)) }
 
     // MARK: Drag and drop (BookmarksBarView+Drag)
 

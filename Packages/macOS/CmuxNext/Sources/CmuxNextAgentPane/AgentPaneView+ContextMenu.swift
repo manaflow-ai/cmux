@@ -284,8 +284,8 @@ extension AgentPaneView {
         menu.themeRows(in: themeScope.fullStrength)
         guard let anchor else {
             let pt = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-            if !GlassMenu.popUpAtPointer(menu, at: pt, in: view, onFinished: { [weak self] _ in self?.reportMessageMenuClosed(popupID) }) {
-                menu.popUpAtPointer(pt, in: view); reportMessageMenuClosed(popupID)
+            GlassMenu.popUpOrFallback(menu, at: CGRect(origin: pt, size: .zero), in: view, preferred: .below, onClose: { [weak self] in self?.reportMessageMenuClosed(popupID) }) {
+                menu.popUpAtPointer(pt, in: view)
             }
             return
         }

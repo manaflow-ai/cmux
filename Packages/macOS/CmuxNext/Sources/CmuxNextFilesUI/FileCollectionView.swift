@@ -28,6 +28,6 @@ final class FileCollectionView: NSCollectionView {
             selectionIndexPaths = [path]
             delegate?.collectionView?(self, didSelectItemsAt: [path])
         }
-        return GlassMenu.popUpContextMenu(menuProvider?(path?.item), for: event, in: self)
+        return NSMenu.withoutSystemItems(menuProvider?(path?.item))
     }
 }

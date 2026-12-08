@@ -95,7 +95,12 @@ final class GlassMenuListView: NSView {
                 return GlassMenuSeparatorView(inset: look.resolvedPadding, inkShare: look.separator.inkShare)
             }
             if let header = item.view as? MenuIdentityHeaderView {
-                header.usesGlassMenuInsets = true
+                let inset = horizontalInset
+                header.glassMenuLayout = MenuIdentityHeaderView.GlassMenuLayout(
+                    boxInset: inset,
+                    boxRadius: resolvedHighlightRadius(inset: inset),
+                    contentInset: MenuMetrics.separatorInset
+                )
                 if let scope { header.adoptMenuScope(scope) }
                 header.onCloseMenu = { [weak self] in self?.onCancel() }
                 header.onArrowOut = { [weak self] direction in self?.moveFromHeader(by: direction) }
@@ -118,6 +123,15 @@ final class GlassMenuListView: NSView {
         highlight(step(from: nil, by: direction))
     }
 
+    /// Corner radius concentric with the menu card's outer corner at `inset`.
+    private func resolvedHighlightRadius(inset: CGFloat) -> CGFloat {
+        let defaultPanelRadius = chromeStyle == .browserMore
+            ? (GlassMenuMaterial.cornerRadius == 0 ? 0 : GlassMenu.browserMoreCornerRadius)
+            : GlassMenuMaterial.menuCornerRadius
+        let panelRadius = look.cornerRadius ?? defaultPanelRadius
+        return look.highlightRadius ?? Metrics.cornerRadius(nestedIn: panelRadius, inset: inset)
+    }
+
     private func makeRow(_ item: NSMenuItem, iconColumn: Bool) -> PopupRowView {
         var layout = PopupRowView.Layout()
         let inset = horizontalInset
@@ -138,11 +152,7 @@ final class GlassMenuListView: NSView {
         layout.hoverFills = false
         // The pill is concentric with the panel (outer radius minus padding) unless a
         // theme file's menu look sets it (`appearance.menu.highlightRadius`).
-        let defaultPanelRadius = chromeStyle == .browserMore
-            ? (GlassMenuMaterial.cornerRadius == 0 ? 0 : GlassMenu.browserMoreCornerRadius)
-            : GlassMenuMaterial.menuCornerRadius
-        let panelRadius = look.cornerRadius ?? defaultPanelRadius
-        layout.fillRadius = look.highlightRadius ?? Metrics.cornerRadius(nestedIn: panelRadius, inset: inset)
+        layout.fillRadius = resolvedHighlightRadius(inset: inset)
         if let stepper = item as? GlassMenuStepperItem {
             let row = GlassMenuStepperRowView(stepper, leading: iconColumn ? icon(item.image) : nil, layout: layout)
             row.onNewValue = { [weak self, weak row] value in

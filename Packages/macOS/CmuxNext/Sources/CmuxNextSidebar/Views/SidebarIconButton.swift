@@ -156,16 +156,7 @@ final class SidebarIconButton: ClickableButton {
     var menuProvider: (() -> NSMenu?)?
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let menu = menuProvider?() else { return super.menu(for: event) }
-        if window?.isVisible == true {
-            changeHover { $0.pressed = true }
-            onMenuOpenChange?(true)
-            return GlassMenu.popUpContextMenu(menu, for: event, in: self, onClose: { [weak self] in
-                self?.changeHover { $0.pressed = false }
-                self?.onMenuOpenChange?(false)
-            })
-        }
-        return NSMenu.withoutSystemItems(menu)
+        NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event))
     }
 
     /// Told `true` while a right-click menu this button opened is open, `false` once it closes

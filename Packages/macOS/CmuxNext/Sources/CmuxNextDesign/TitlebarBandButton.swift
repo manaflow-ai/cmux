@@ -3,7 +3,7 @@ import CmuxNextDesignTokens
 
 /// An icon button of the toolbar band and the pane's tab bar controls: the chrome's hover and
 /// pressed look.
-public final class TitlebarBandButton: ClickableButton {
+public final class TitlebarBandButton: ClickableButton, GlassMenuAnchorControl {
     /// The top row's button size (``TopRowSpacing/buttonSide``): the top-left band and the sidebar's + draw at it. A
     /// pane's tab row draws its tools a tab tall instead (``Metrics/tabBarControlSide``, Lawrence 2026-11-23).
     public static var side: CGFloat { TopRowSpacing.buttonSide }
@@ -191,7 +191,8 @@ public final class TitlebarBandButton: ClickableButton {
     /// Shows a menu under the button as a ``GlassMenu`` (tests record it instead).
     public var presentMenu: @MainActor (NSMenu, TitlebarBandButton) -> Void = { menu, button in
         let anchor = button.menuAnchorView ?? button
-        if GlassMenu.popUp(menu, from: anchor, preferred: .below, onClose: { [weak button] in button?.setMenuOpen(false) }) {
+        if GlassMenu.popUp(menu, at: anchor.bounds, in: anchor, preferred: .below, toggleAnchor: button,
+                           onClose: { [weak button] in button?.setMenuOpen(false) }) {
             button.holdsGlassMenu = true
             return
         }
@@ -201,12 +202,8 @@ public final class TitlebarBandButton: ClickableButton {
     /// The right-click (and Control-click) menu opens while the button is disabled too (Back
     /// with nowhere to go still lists Recently Closed); its click and long press stay off.
     public var opensMenuWhenDisabled = false
-    /// Shows the right-click menu as a ``GlassMenu`` (tests record it instead).
+    /// Shows the right-click menu as a standard native `NSMenu` (tests record it instead).
     public var presentContextMenu: @MainActor (NSMenu, NSEvent, TitlebarBandButton) -> Void = { menu, event, button in
-        if GlassMenu.popUpContextMenu(menu, for: event, in: button, onClose: { [weak button] in button?.setMenuOpen(false) }) == nil {
-            button.holdsGlassMenu = true
-            return
-        }
         NSMenu.popUpContextMenu(menu.withoutSystemItems(), with: event, for: button)
     }
 
@@ -216,6 +213,12 @@ public final class TitlebarBandButton: ClickableButton {
     /// the menu it opened is open).
     public var onMenuOpenChange: ((Bool) -> Void)?
 
+    public var holdsPress = false
+    public var pressTracker: ((NSEvent) -> Void)?
+    public var isMenuOpen: Bool {
+        get { isHighlighted }
+        set { setMenuOpen(newValue) }
+    }
     private var holdsGlassMenu = false
 
     private func setMenuOpen(_ open: Bool) {
@@ -254,13 +257,17 @@ public final class TitlebarBandButton: ClickableButton {
 
     /// A long press shows the menu like a browser's Back button; a click runs.
     override public func mouseDown(with event: NSEvent) {
+        pressTracker = nil
+        holdsPress = false
         // Control-click is a right-click: a disabled button may still open its menu.
         if event.modifierFlags.contains(.control), menuProvider != nil, pressMenu == nil {
             return rightMouseDown(with: event)
         }
         guard isEnabled else { return }
         if pressMenu != nil {
+            holdsPress = true
             performPressMenu()
+            if pressTracker == nil { holdsPress = false }
             return
         }
         guard menuProvider != nil, longPressOpensMenu, let window else { return super.mouseDown(with: event) }
@@ -268,6 +275,23 @@ public final class TitlebarBandButton: ClickableButton {
         while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: deadline, inMode: .eventTracking, dequeue: true) {
             if next.type == .leftMouseUp { sendAction(action, to: target); return }
         }
-        if let menu = menuProvider?() { showMenu { presentMenu(menu, self) } }
+        if let menu = menuProvider?() {
+            holdsPress = true
+            showMenu { presentMenu(menu, self) }
+            if pressTracker == nil { holdsPress = false }
+        }
+    }
+
+    override public func mouseDragged(with event: NSEvent) {
+        guard holdsPress else { return super.mouseDragged(with: event) }
+        pressTracker?(event)
+    }
+
+    override public func mouseUp(with event: NSEvent) {
+        guard holdsPress else { return super.mouseUp(with: event) }
+        holdsPress = false
+        let tracker = pressTracker
+        pressTracker = nil
+        tracker?(event)
     }
 }

@@ -19,6 +19,6 @@ final class FileTableView: NSTableView {
         if row >= 0, !selectedRowIndexes.contains(row) {
             selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        return GlassMenu.popUpContextMenu(menuProvider?(row), for: event, in: self)
+        return NSMenu.withoutSystemItems(menuProvider?(row))
     }
 }

@@ -6,7 +6,7 @@ import CmuxNextDesignTokens
 /// like Chrome's menu button (Leo 2026-10-20). Every more button uses it, so the glyph, its size and
 /// the chrome's hover and pressed look are the same in the sidebar, pane toolbars and cards; the host
 /// gives it the frame of its row of buttons and says what a press does.
-public final class OverflowButton: ClickableButton {
+public final class OverflowButton: ClickableButton, GlassMenuAnchorControl {
     /// The glyph every more button draws.
     public static let glyph: IconName = .actionMoreVertical
     /// The glyph's point size, read at layout time so density changes apply live.
@@ -46,6 +46,15 @@ public final class OverflowButton: ClickableButton {
     public private(set) lazy var hover = ChromeHover(self, behindContent: true)
     /// What a click or VoiceOver's press does (the sidebar row's menu, the group editor).
     public var onPress: (() -> Void)?
+    /// Opens ``onPress`` on mouse-down so a ``GlassMenu`` tracks drag-and-release like a pop-up button.
+    public var opensMenuOnMouseDown = false
+    /// Held press tracking for ``GlassMenuAnchorControl`` (press-drag-release on the menu).
+    public var holdsPress = false
+    public var pressTracker: ((NSEvent) -> Void)?
+    public var isMenuOpen: Bool {
+        get { showsMenu }
+        set { showsMenu = newValue }
+    }
     /// A menu that opens on press, like a pop-up button (the pane toolbar's): press, drag to a row
     /// and release to run it. VoiceOver's press runs ``onPress``, else opens this menu.
     public var pressMenu: (() -> NSMenu?)?
@@ -156,8 +165,7 @@ public final class OverflowButton: ClickableButton {
     }
 
     override public func menu(for event: NSEvent) -> NSMenu? {
-        guard let menu = menuProvider?() else { return super.menu(for: event) }
-        return GlassMenu.popUpContextMenu(menu, for: event, in: self)
+        NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event))
     }
 
     private func renderGlyph() {
@@ -223,18 +231,42 @@ public final class OverflowButton: ClickableButton {
         needsDisplay = true
     }
 
-    /// A press menu opens on mouse-down, pressed while it is open; otherwise NSButton tracks the
-    /// click inside `super.mouseDown` and returns on release.
+    /// A press menu opens on mouse-down and forwards drag/release to ``GlassMenu/trackPress(_:)``;
+    /// otherwise NSButton tracks the click inside `super.mouseDown` and returns on release.
     override public func mouseDown(with event: NSEvent) {
+        pressTracker = nil
+        holdsPress = false
         guard isEnabled else { return super.mouseDown(with: event) }
+        if event.modifierFlags.contains(.control), menuProvider != nil { return super.mouseDown(with: event) }
         changeHover { $0.pressed = true }
         defer { changeHover { [showsMenu] in $0.pressed = showsMenu } }
         if let pressMenu {
             guard let menu = pressMenu(), !menu.items.isEmpty else { return }
+            holdsPress = true
             presentMenu(menu, self)
+            if pressTracker == nil { holdsPress = false }
+            return
+        }
+        if opensMenuOnMouseDown, let onPress {
+            holdsPress = true
+            onPress()
+            if pressTracker == nil { holdsPress = false }
             return
         }
         super.mouseDown(with: event)
+    }
+
+    override public func mouseDragged(with event: NSEvent) {
+        guard holdsPress else { return super.mouseDragged(with: event) }
+        pressTracker?(event)
+    }
+
+    override public func mouseUp(with event: NSEvent) {
+        guard holdsPress else { return super.mouseUp(with: event) }
+        holdsPress = false
+        let tracker = pressTracker
+        pressTracker = nil
+        tracker?(event)
     }
 
     /// A button hidden under the pointer (a row's hover controls) gets no exit event: the hover

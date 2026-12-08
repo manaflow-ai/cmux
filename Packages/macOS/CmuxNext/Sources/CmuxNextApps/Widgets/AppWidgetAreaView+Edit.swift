@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextDesign
 
 /// A tile lifted in edit mode: the order the area shows while it moves, and where the pointer
 /// holds it.
@@ -81,7 +80,7 @@ extension AppWidgetAreaView {
             menu.addItem(.separator())
         }
         for item in areaMenuItems() { menu.addItem(item) }
-        return GlassMenu.popUpContextMenu(menu, for: event, in: self)
+        return NSMenu.withoutSystemItems(menu)
     }
 
     /// The area's own items (also the section header's menu): Edit Widgets or Done, Add Widget.

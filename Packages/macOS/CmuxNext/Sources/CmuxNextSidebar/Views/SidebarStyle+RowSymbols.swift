@@ -56,6 +56,7 @@ extension OverflowButton {
     static func rowControl(label: String) -> OverflowButton {
         let button = OverflowButton(label: label)
         button.glyphSide = { SidebarStyle.rowSymbolSide }
+        button.opensMenuOnMouseDown = true
         return button
     }
 }

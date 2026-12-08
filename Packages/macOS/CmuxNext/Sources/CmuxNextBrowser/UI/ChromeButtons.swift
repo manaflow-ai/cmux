@@ -245,7 +245,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        isEnabled ? (menuProvider?().map { GlassMenu.popUpContextMenu($0, for: event, in: self) } ?? super.menu(for: event)) : nil
+        isEnabled ? NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event)) : nil
     }
 
     /// A right-click presses a button whose press opens a menu (the toolbar's

@@ -1,20 +1,8 @@
 public import AppKit
 
-/// Unified ``GlassMenu`` entry points for context menus, anchored control menus, and pointer menus
-/// across the app, replacing raw `NSMenu.popUp` and `NSMenu.popUpContextMenu` calls.
+/// Unified ``GlassMenu`` entry points for left-click anchored control menus across the app.
+/// Standard right-click context menus stay native AppKit `NSMenu`.
 extension GlassMenu {
-    struct ContextEventKey: Equatable {
-        let windowNumber: Int
-        let eventNumber: Int
-        let timestamp: TimeInterval
-
-        init(_ event: NSEvent) {
-            windowNumber = event.windowNumber
-            eventNumber = event.eventNumber
-            timestamp = event.timestamp
-        }
-    }
-
     /// Finds any open root ``GlassMenu`` hosted in `window`'s child windows (or across `NSApp.windows`
     /// when `window` is nil), avoiding any global singleton or mutable static state.
     static func activeRoot(in window: NSWindow? = nil) -> GlassMenu? {
@@ -39,27 +27,6 @@ extension GlassMenu {
         return nil
     }
 
-    /// Opens `menu` as a ``GlassMenu`` at `event`'s pointer in `view`'s visible window and returns `nil`
-    /// so `NSView.menu(for:)` suppresses AppKit's native menu. When `view` has no visible window (for
-    /// example headless unit tests inspecting `view.menu(for:)`), returns `menu.withoutSystemItems()`.
-    @discardableResult
-    public static func popUpContextMenu(_ menu: NSMenu?, for event: NSEvent, in view: NSView,
-                                        onClose: (() -> Void)? = nil) -> NSMenu? {
-        let key = ContextEventKey(event)
-        if let window = view.window, activeRoot(in: window)?.triggerEventKey == key { return nil }
-        guard let menu = NSMenu.withoutSystemItems(menu) else { return nil }
-        guard let window = view.window, window.isVisible else { return menu }
-        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
-        let glass = GlassMenu(menu: menu)
-        glass.triggerEventKey = key
-        glass.onClose = onClose
-        if !glass.show(at: CGRect(origin: screenPoint, size: .zero), in: window, preferred: .below,
-                       scope: view.themeScope.fullStrength) {
-            onClose?()
-        }
-        return nil
-    }
-
     /// Opens `menu` as a ``GlassMenu`` anchored to `control` (with `preferred` side and `trailing`
     /// edge alignment). Clicking the same `control` while its menu is open toggles it closed.
     /// Returns `true` when shown or toggled closed; returns `false` without invoking `onClose` when
@@ -80,7 +47,8 @@ extension GlassMenu {
     }
 
     /// Opens `menu` as a ``GlassMenu`` anchored to `rect` in `view`'s coordinates.
-    /// Pass `toggleAnchor` so clicking the same control toggles the open menu closed.
+    /// Pass `toggleAnchor` so clicking the same control toggles the open menu closed and forwards
+    /// held-press drag/release events when `toggleAnchor` conforms to ``GlassMenuAnchorControl``.
     /// Returns `false` without invoking `onClose` when `view` has no visible window or the menu cannot show.
     @discardableResult
     public static func popUp(_ menu: NSMenu, at rect: CGRect, in view: NSView,
@@ -97,23 +65,10 @@ extension GlassMenu {
         let glass = GlassMenu(menu: menu)
         glass.anchorView = toggleAnchor
         glass.onClose = onClose
-        return glass.show(at: screenRect, in: window, preferred: preferred, trailing: trailing,
-                          scope: view.themeScope.fullStrength)
-    }
-
-    /// Opens `menu` as a ``GlassMenu`` at a view-local `point` (pointer / page context menus).
-    /// `onFinished` runs after any chosen row's action has fired (or with `nil` when dismissed).
-    /// Returns `false` without invoking `onFinished` when `view` has no visible window or the menu cannot show.
-    @discardableResult
-    public static func popUpAtPointer(_ menu: NSMenu, at point: CGPoint, in view: NSView,
-                                      onFinished: ((NSMenuItem?) -> Void)? = nil) -> Bool {
-        menu.withoutSystemItems()
-        guard let window = view.window, window.isVisible else { return false }
-        let screenPoint = window.convertPoint(toScreen: view.convert(point, to: nil))
-        let glass = GlassMenu(menu: menu)
-        glass.onFinished = onFinished
-        return glass.show(at: CGRect(origin: screenPoint, size: .zero), in: window, preferred: .below,
-                          scope: view.themeScope.fullStrength)
+        guard glass.show(at: screenRect, in: window, preferred: preferred, trailing: trailing,
+                         scope: view.themeScope.fullStrength) else { return false }
+        glass.attachAnchorControl(toggleAnchor as? any GlassMenuAnchorControl)
+        return true
     }
 
     /// Opens `menu` as a ``GlassMenu`` from `control` when visible; otherwise runs `fallback` then `onClose`.
@@ -127,17 +82,11 @@ extension GlassMenu {
     /// Opens `menu` as a ``GlassMenu`` at `rect` in `view` when visible; otherwise runs `fallback` then `onClose`.
     public static func popUpOrFallback(_ menu: NSMenu, at rect: CGRect, in view: NSView,
                                        preferred: PopupPlacement.Side = .below, trailing: Bool = false,
-                                       onClose: (() -> Void)? = nil, fallback: () -> Void) {
-        if popUp(menu, at: rect, in: view, preferred: preferred, trailing: trailing, onClose: onClose) { return }
+                                       toggleAnchor: NSView? = nil, onClose: (() -> Void)? = nil, fallback: () -> Void) {
+        if popUp(menu, at: rect, in: view, preferred: preferred, trailing: trailing,
+                 toggleAnchor: toggleAnchor, onClose: onClose) { return }
         fallback()
         onClose?()
-    }
-
-    /// Opens `menu` as a ``GlassMenu`` at `event` when visible; otherwise falls back to `NSMenu.popUpContextMenu`.
-    public static func presentContextMenu(_ menu: NSMenu, for event: NSEvent, in view: NSView) {
-        if popUpContextMenu(menu, for: event, in: view) != nil {
-            NSMenu.popUpContextMenu(menu.withoutSystemItems(), with: event, for: view)
-        }
     }
 
     // MARK: Press tracking

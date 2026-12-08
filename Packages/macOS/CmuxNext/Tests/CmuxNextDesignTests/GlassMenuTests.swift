@@ -43,6 +43,14 @@ import Testing
         list.load(rows)
         #expect(list.identityHeader === header)
         #expect(header.usesGlassMenuInsets)
+        let expectedInset = MenuMetrics.highlightInset
+        let expectedRadius = Metrics.cornerRadius(nestedIn: GlassMenuMaterial.menuCornerRadius, inset: expectedInset)
+        #expect(header.glassMenuLayout?.boxInset == expectedInset)
+        #expect(header.glassMenuLayout?.boxRadius == expectedRadius)
+        header.frame = NSRect(x: 0, y: 0, width: 260, height: header.fittingSize.height)
+        header.layoutSubtreeIfNeeded()
+        #expect(header.fieldBox.minX == expectedInset)
+        #expect(header.fieldBox.maxY == header.bounds.height, "field box sits at top of header so card top inset equals side inset")
         #expect(list.fittingMenuSize().height >= header.fittingSize.height + GlassMenuMaterial.rowHeight)
 
         list.moveFromHeader(by: 1)
@@ -201,20 +209,13 @@ import Testing
         #expect(closed, "onClose fires synchronously so replacement menus cannot have their state clobbered on the next run-loop turn")
     }
 
-    @Test func popUpOnOffscreenViewReturnsFalseWithoutInvokingOnCloseAndContextMenuReturnsMenu() throws {
+    @Test func popUpOnOffscreenViewReturnsFalseWithoutInvokingOnClose() {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open", action: nil, keyEquivalent: "")
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 40, height: 24))
         var closed = false
         #expect(!GlassMenu.popUp(menu, from: view, onClose: { closed = true }))
         #expect(!closed, "a failed popUp leaves cleanup to the caller/fallback without double-firing onClose")
-
-        let event = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 1,
-            windowNumber: 0, context: nil, eventNumber: 42, clickCount: 1, pressure: 1
-        ))
-        let returned = GlassMenu.popUpContextMenu(menu, for: event, in: view)
-        #expect(returned === menu, "headless views without a visible window keep the NSMenu for unit tests")
     }
 }
 

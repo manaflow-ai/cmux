@@ -335,7 +335,7 @@ class AppSceneNodeNSView: NSView {
             self?.send("menu", ["path": .array(path.map { .number(Double($0)) })])
         }
         contextMenuOwner = owner
-        return GlassMenu.popUpContextMenu(owner.menu, for: event, in: self)
+        return NSMenu.withoutSystemItems(owner.menu)
     }
 
     /// The target of the last context menu this view showed.

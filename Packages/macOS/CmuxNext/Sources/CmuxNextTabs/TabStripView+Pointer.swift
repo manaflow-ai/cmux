@@ -277,9 +277,9 @@ extension TabStripView {
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        guard let menu = contextMenu(for: event) else { return nil }
-        menuTracking.begin(menu)
-        return GlassMenu.popUpContextMenu(menu, for: event, in: self, onClose: { [weak self] in self?.menuTracking.end() })
+        let menu = contextMenu(for: event)
+        if let menu { menuTracking.begin(menu) }
+        return NSMenu.withoutSystemItems(menu)
     }
 
     private func contextMenu(for event: NSEvent) -> NSMenu? {
