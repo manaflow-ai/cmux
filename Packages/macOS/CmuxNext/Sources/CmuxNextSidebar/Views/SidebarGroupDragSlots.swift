@@ -109,6 +109,7 @@ import CoreGraphics
         cover(y)
         let at = lastBlock(startingAtOrAbove: y)
         var low = max(0, at - 2), high = min(blocks.count, at + 3)
+        // wakeup-allow: ends within the list: each round widens low..<high by a block or grows the run by at least a row toward an end of the list, and at the list's two ends both sides are known
         while true {
             let found = count(Array(blocks[low..<high]))
             let aboveKnown = found > 0 || (low == 0 && rows.lowerBound == 0)
@@ -152,6 +153,7 @@ import CoreGraphics
     private func nearest(to raw: Int, centre: CGFloat) -> Int {
         var raw = raw
         var reach = 0
+        // wakeup-allow: ends within the list: the reach rises by one a round and the run grows to hold it, until a slot takes the drop or the reach covers every block of the list
         while true {
             raw += grow(toHold: raw - reach - 1, raw + reach)
             let up = raw - reach, down = raw + reach
@@ -201,6 +203,7 @@ import CoreGraphics
         } else {
             start(at: y)
         }
+        // wakeup-allow: ends within the list: each round adds at least a row above or below the run, or returns
         while true {
             let at = lastBlock(startingAtOrAbove: y)
             if at < 2, rows.lowerBound > 0 {

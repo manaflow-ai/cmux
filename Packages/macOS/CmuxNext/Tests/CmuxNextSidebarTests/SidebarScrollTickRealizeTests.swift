@@ -42,6 +42,7 @@ import Testing
         clip.postsBoundsChangedNotifications = true
         let passes = realizes {
             h.list.prepareContent(in: clip.bounds)
+            // global-notice-allow: the list's one clip observer (SidebarView.swift:373) listens on the default center and takes no center, as AppKit posts a clip's bounds change there; posted on the main thread, the object is this suite's own clip view
             NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
         }
         #expect(passes == 1, "one clip move ran \(passes) realize passes")
@@ -72,6 +73,7 @@ import Testing
         move(h, to: 400)
         #expect(missing(h.list).isEmpty, "the move back realized nothing: \(missing(h.list))")
         // A notification alone (no ask) for bounds an ask saw two moves ago still realizes.
+        // global-notice-allow: the list's one clip observer (SidebarView.swift:373) listens on the default center and takes no center, as AppKit posts a clip's bounds change there; posted on the main thread, the object is this suite's own clip view
         let passes = realizes { NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip) }
         #expect(passes == 1, "a notification with no ask before it ran \(passes) realize passes")
     }
