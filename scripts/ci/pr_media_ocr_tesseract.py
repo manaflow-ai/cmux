@@ -34,6 +34,50 @@ TIMEOUT = 120
 # from the publishing step; one thread each, since frames already run in parallel.
 TOOL_ENV = {key: value for key, value in os.environ.items() if key in {"PATH", "HOME", "LANG", "TMPDIR"}}
 TOOL_ENV["OMP_THREAD_LIMIT"] = "1"
+MAX_WORKERS = 8
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+
+def usable_cores() -> int:
+    """The cores this process may run on, based on its CPU affinity."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except (AttributeError, OSError):
+        return max(1, os.cpu_count() or 1)
+
+
+def cgroup_cpu_limit(root: Path = CGROUP_ROOT, self_cgroup: Path = Path("/proc/self/cgroup")) -> float | None:
+    """The tightest cgroup v2 CPU quota in cores, including limits on parent cgroups."""
+    try:
+        relative = next((line.split("::", 1)[1].strip() for line in self_cgroup.read_text().splitlines()
+                         if line.startswith("0::")), "/")
+    except OSError:
+        relative = "/"
+    folder = root / relative.lstrip("/")
+    limits = []
+    while True:
+        try:
+            quota, period = (folder / "cpu.max").read_text().split()[:2]
+            if quota != "max" and float(period) > 0:
+                limits.append(float(quota) / float(period))
+        except (OSError, ValueError):
+            pass
+        if folder == root or root not in folder.parents:
+            break
+        folder = folder.parent
+    return min(limits) if limits else None
+
+
+def worker_count(env=os.environ) -> int:
+    """Size the pool to the runner's CPU allocation so parallel OCR stays within its timeout."""
+    override = env.get("PR_MEDIA_OCR_WORKERS", "").strip()
+    if override:
+        return max(1, int(override))
+    count = min(usable_cores(), MAX_WORKERS)
+    limit = cgroup_cpu_limit()
+    if limit is not None:
+        count = min(count, max(1, int(limit)))
+    return max(1, count)
 
 
 def fail(message: str) -> int:
@@ -98,7 +142,7 @@ def main(argv: list[str]) -> int:
             pictures = frames(media, Path(scratch))
             if not pictures:
                 return fail(f"no readable frames in {media.name}")
-            with ThreadPoolExecutor(max_workers=max(1, os.cpu_count() or 1)) as pool:
+            with ThreadPoolExecutor(max_workers=worker_count()) as pool:
                 for index, lines in enumerate(pool.map(read_picture, pictures)):
                     print(f"@@frame {index}")
                     if lines:
