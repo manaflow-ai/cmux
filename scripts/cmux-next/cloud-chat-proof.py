@@ -1465,6 +1465,19 @@ if args.model_stub:
                                  "--no-github-login", "--json", timeout=900)
     holder = parsed(out_text) if code == 0 else {}
     machine = holder.get("machine_id") or v2_machine_by_title(args.tag)
+    # A start without --wait answers as soon as the chat exists; a new machine is named on the chat a moment later
+    # (ops.ts chatStart: machine_id is the createThread answer's, null until the backend places it). Run 48127109428
+    # (prod) failed here 6.5 s in with thread_id set and no machine_id, so the proof asks the chat until it names one.
+    thread_for_machine = holder.get("thread_id") if isinstance(holder.get("thread_id"), str) else None
+    if not machine and thread_for_machine:
+        def machine_of_chat():
+            s_code, s_out, _s_err = bridge("status", thread_for_machine, "--json", timeout=60)
+            state = parsed(s_out) if s_code == 0 else {}
+            if isinstance(state.get("machine_id"), str) and state["machine_id"]:
+                return state["machine_id"]
+            return "failed" if state.get("status") == "error" or state.get("state") == "failed" else None
+        found = poll(600, 5, machine_of_chat)
+        machine = found if found and found != "failed" else v2_machine_by_title(args.tag)
     record("cloud start-chat (machine for the model stub)", 0 if machine else (code or 1), "",
            "" if machine else failure_text(err, out_text), machine_id=clean(machine or "") or None,
            thread_id=clean(holder.get("thread_id") or "") or None,
