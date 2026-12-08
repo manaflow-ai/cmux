@@ -695,6 +695,8 @@ jobs:
     uses: ./.github/workflows/cmux-next-ui-shells.yml
     permissions:
       contents: read
+      # gallery-shots reads the base's newest ui-gallery-shots artifact to diff a PR's shots against.
+      actions: read
 
   cmux-next-sidebar-bench:
     name: cmux-next sidebar bench
