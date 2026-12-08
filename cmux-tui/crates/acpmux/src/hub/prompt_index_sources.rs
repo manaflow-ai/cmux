@@ -375,7 +375,8 @@ fn read_seek_window_reader<R: Read>(
                 .and_then(Value::as_str)
                 .and_then(cmux_chat_index::time::parse_rfc3339_ms)
                 .and_then(|ms| u64::try_from(ms).ok());
-            let text = msg.get("content").and_then(crate::adopt_replay::text_of).unwrap_or_default();
+            let text =
+                msg.get("content").and_then(crate::adopt_replay::text_of).unwrap_or_default();
             match role {
                 Some("user") => {
                     if turns.len() >= SEEK_WINDOW_TURNS
@@ -383,7 +384,8 @@ fn read_seek_window_reader<R: Read>(
                     {
                         break;
                     }
-                    let prompt = if text.trim().is_empty() { "[attachment]".to_owned() } else { text };
+                    let prompt =
+                        if text.trim().is_empty() { "[attachment]".to_owned() } else { text };
                     turns.push(SeekTurn {
                         turn: PastTurn { prompt, prompt_at: at, ..Default::default() },
                         offset: line_start,
@@ -509,8 +511,7 @@ pub(crate) async fn handle_seek(
 ) -> Result<Value, RpcError> {
     let seed_before = find_native_seed_before(hub, &session.id);
     let sources = resolve_native_sources(hub, session, meta, seed_before).await;
-    let Some(spec) =
-        sources.into_iter().find(|s| s.family == seek.family && s.depth == seek.depth)
+    let Some(spec) = sources.into_iter().find(|s| s.family == seek.family && s.depth == seek.depth)
     else {
         return Err(stale());
     };
@@ -603,7 +604,9 @@ fn build_seek_reply(
         let prompt_id = native_prompt_id(spec.family, spec.depth, st.offset);
         let turn_id = format!("native-seek-{}-{}-{}", spec.family.as_str(), spec.depth, st.offset);
         let mut turn_seq = 0i64;
-        for (k, record) in turn_records(&st.turn, agent_sid, &turn_id, &prompt_id).into_iter().enumerate() {
+        for (k, record) in
+            turn_records(&st.turn, agent_sid, &turn_id, &prompt_id).into_iter().enumerate()
+        {
             let raw_seq = chain::seq(spec.depth, st.end, k);
             let seq = if raw_seq <= prev_seq { prev_seq + 1 } else { raw_seq };
             prev_seq = seq;

@@ -26,12 +26,12 @@ use crate::adopt_replay::ECHOES;
 
 #[path = "prompt_index_scan_codex.rs"]
 mod codex_pi;
+pub(crate) use codex_pi::{
+    read_codex_forked_from_id, scan_codex_range, scan_codex_zst, scan_pi_range,
+};
 #[cfg(test)]
 pub(crate) use codex_pi::{
     read_pi_parent_session, scan_codex_range_with_workers, scan_pi_range_with_workers,
-};
-pub(crate) use codex_pi::{
-    read_codex_forked_from_id, scan_codex_range, scan_codex_zst, scan_pi_range,
 };
 
 /// Fixed per-worker streaming buffer (64 KiB) so memory stays O(workers) regardless of file size.

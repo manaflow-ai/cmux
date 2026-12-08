@@ -495,8 +495,8 @@ fn build_prompt_index(
 
     // Run native file scans AND `events-index` read concurrently.
     let (native_outcomes, events_res) = std::thread::scope(|scope| {
-        let events_handle = scope
-            .spawn(|| hub.prompt_index_with_options(session_id, None, usize::MAX, None, true));
+        let events_handle =
+            scope.spawn(|| hub.prompt_index_with_options(session_id, None, usize::MAX, None, true));
 
         let file_handles: Vec<_> = native_sources
             .iter()
