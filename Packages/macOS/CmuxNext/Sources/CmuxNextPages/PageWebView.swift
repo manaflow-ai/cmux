@@ -592,7 +592,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.pagePainted)
         #endif
-        paintedUptime = ProcessInfo.processInfo.systemUptime
+        paintedUptime = ProcessInfo.processInfo.systemUptime; drawn.painted()
         let waiters = paintWaiters
         paintWaiters = []
         waiters.forEach { $0() }
@@ -672,7 +672,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func layout() {
         super.layout()
-        _webView?.frame = bounds
+        _webView?.frame = bounds; drawn.reconcile()
         // Window entry can precede the offscreen page's first nonempty frame under an alpha-zero workspace.
         setChromiumVisibility(true)
         if !nativeRects.isEmpty { applyNativeRects() } // the unflipped Chromium view's rects move with the height
@@ -742,13 +742,13 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         didSet {
             guard (oldValue == nil) != (paintedUptime == nil) else { return }
             // A new document draws again wherever it is; a page out of sight hides once it drew (AwayDrawing).
-            if paintedUptime == nil { awayDrawing.drawnSize = nil }
+            if paintedUptime == nil { awayDrawing.drawnSize = nil; drawn.forget() }
             awayDrawing.resetUnpaintedBound()
             setChromiumVisibility(true)
         }
     }
-    /// What lets the page draw while it lies out of sight (`PageWebView+AwayDrawing`).
-    let awayDrawing = PageAwayDrawing()
+    /// What lets the page draw while it lies out of sight (`PageWebView+AwayDrawing`); the size of the frame it shows.
+    let awayDrawing = PageAwayDrawing(); public private(set) lazy var drawn = PageDrawnSize(self)
     /// Its owner holds it outside the window until it drew where it will show (a moved chat,
     /// `AgentPaneView.holdsPageAway`): out of sight, it keeps drawing until then.
     public var drawsWhileAway = false {
@@ -818,7 +818,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if chromiumSession != nil { evaluateInPage(chromiumZoomScript) }
         // Its tab or window closed: the page's popup ends with it.
         if window == nil { popupHost?.dismiss() }
-        setChromiumVisibility(true)
+        setChromiumVisibility(true); drawn.reconcile()
         let visible = window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
@@ -850,7 +850,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public override func viewDidUnhide() {
         super.viewDidUnhide()
         let visible = window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
-        setChromiumVisibility(true)
+        setChromiumVisibility(true); drawn.reconcile()
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
         applyTheme()
