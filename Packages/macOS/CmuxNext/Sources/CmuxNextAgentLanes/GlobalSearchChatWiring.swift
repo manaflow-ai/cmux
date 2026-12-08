@@ -1,6 +1,6 @@
 public import CmuxNextAgentPane
 public import CmuxNextPalette
-import Foundation
+public import Foundation
 
 /// Live wiring of Search All Windows (⌥⌘F) to acpmux's indexed chats (`ChatText`),
 /// cross-session search (`_acpmux/session_search`), and Home conversations.
