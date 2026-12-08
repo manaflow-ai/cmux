@@ -18,7 +18,6 @@ extension PaneController {
     /// daemon's echo finds the focus where its own topology would put it. No pane is named here (a
     /// run that may not move the view still has the focus taken off the closed pane: a topology is
     /// no view change).
-    /// `sizedByDaemon`: false when a tab move empties the pane (``LayoutModel/showPaneClose(_:sizedByDaemon:)``).
     func showPaneClose(sizedByDaemon: Bool = true) -> PendingPaneClose? {
         guard let workspace else { return nil }
         return beginDeferredPaneClose(for: self, in: workspace, sizedByDaemon: sizedByDaemon)
@@ -35,8 +34,7 @@ extension PaneController {
 }
 
 @MainActor
-private func beginDeferredPaneClose(for controller: PaneController, in workspace: WorkspaceContentController,
-                                    sizedByDaemon: Bool) -> PendingPaneClose? {
+private func beginDeferredPaneClose(for controller: PaneController, in workspace: WorkspaceContentController, sizedByDaemon: Bool) -> PendingPaneClose? {
     // The held topology, what this turn queued built while this pane still shows (else it lacks the pane and its moved tabs).
     let held = workspace.focus.currentState().topology
     let focused = controller.isFocusedInWorkspace

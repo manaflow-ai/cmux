@@ -79,6 +79,13 @@ public struct LayoutSizingBatch {
         }
     }
 
+    /// The shown closes that left the daemon's tree in `newScreens`, and those of them whose command
+    /// carried `close_sizing` (`PaneCloseHold.sizedByDaemon`), read before the snapshot resolves the holds.
+    static func landedCloses(_ closes: [PaneID: PaneCloseHold], in newScreens: [LayoutScreen]) -> (all: Set<PaneID>, sizedByDaemon: Set<PaneID>) {
+        let landed = Set(closes.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
+        return (landed, landed.filter { closes[$0]?.sizedByDaemon != false })
+    }
+
     static func finishSync(previous: [LayoutScreen], newScreens: [LayoutScreen], landed: Set<PaneID>,
                            sizedByDaemon: Set<PaneID>, in model: LayoutModel) {
         // Keep fenced fallback close-sizing active for un-shown external closes (shell exit / Ctrl+D / CLI);
