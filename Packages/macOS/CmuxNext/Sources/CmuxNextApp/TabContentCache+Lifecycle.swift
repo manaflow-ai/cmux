@@ -168,7 +168,7 @@ extension TabContentCache {
         // tab's visibility from here.
         shownPages.insert(key)
         hibernation?.tabDidShow(key)
-        if let entry = browsers[key] { entry.tab.setContentVisible(true) }
+        if let entry = browsers[key] { entry.tab.setContentVisible(true); browserTabs.pageShown(key, true) }
     }
 
     private func conceal(_ key: String, token: ContentLifecycle<String>.Token) {
@@ -185,6 +185,7 @@ extension TabContentCache {
                 capturePagePreview(entry, key: key, token: token)
             }
             entry.tab.setContentVisible(false)
+            browserTabs.pageShown(key, false)
         }
         hibernation?.tabDidHide(key)
     }
