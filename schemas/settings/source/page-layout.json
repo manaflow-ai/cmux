@@ -237,8 +237,8 @@
             ]},
             {"group": "settings.group.columns"},
             {"title": {"key": "settings.pageGroup.newPanes", "text": "New Panes"}, "keys": [
-              "layout.newPanePlacement", "layout.tileBrowsers", "layout.linkPlacement"
-            ]},
+              "layout.newPanePlacement", "layout.tileBrowsers", "layout.linkPlacement", "appearance.borders"
+            ], "note": "Borders sits with the pane settings (user 2026-12-08, \"move Borders to the Panes and Splits area\"); the web page draws this card inside Panes and Splits (phase1Layout.json)."},
             {"title": {"key": "settings.pageGroup.dockedColumns", "text": "Docked Columns"}, "keys": [
               "layout.dockColumnEdge", "layout.dockColumnMode", "layout.frameOrientation"
             ]},
@@ -348,7 +348,6 @@
               "agentPane.display.width", "agentPane.display.fullWidth", "agentPane.zoom", "agentPane.display.minimap",
               "experiments.chat_render_pipeline", "agentPane.display.vscodeMinimap", "agentPane.display.chatListStatusPills", "agentPane.display.trayTucked",
               "agentPane.display.trayHandle", "agentPane.display.headerBreadcrumb", "agentPane.display.subagentOf",
-              "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
               "agentPane.display.changesPill",
