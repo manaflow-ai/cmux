@@ -151,6 +151,26 @@ every resource operation, on any of the person's machines and sessions.
   own device id; a phone cannot name another device, and it writes
   frontend projections only as its own subject
   (`ios-device:<phone deviceId>`).
+- **Agent chats follow the phone's own Full access.** Before any line of the
+  phone's, hostd marks the connection a phone's lane (`set-client-info`
+  with `remote: true`, the link's device id and `phone-lane-v1`; a machine
+  peer's lane gets no `phone-lane-v1`). The daemon keeps the device id it had
+  at that mark for the connection's life. Each link the daemon opens to acpmux
+  for that connection's agent verbs (`agent-session-*`, `mobile-chat-*`)
+  names the phone first (`_acpmux/phone_lane {device}`), and acpmux serves
+  the link by that phone's own pairing record, as it serves the phone's own
+  credential on the `acpmux` service: Full access on, as its unix socket
+  (the Mac app's rules); off, under the Web rules (asking modes, Web folder
+  roots, no folder trust answer), so `agent-session-start` runs under the
+  asking policy; removed, refused, and the daemon's start or trust answers
+  `agent_session.not_trusted` without opening its own link instead. A change
+  of the record (the switch, a removal, a credential issued or replaced) ends
+  the link and refuses requests read before it ended. A phone with no record
+  yet gets the dashboard token's rules, as the `acpmux` service gives it
+  before its credential comes. The Cloud mobile marker (`via: cloud-mobile`)
+  gives such a link nothing. Daemon work that is not the phone's chat stays
+  on the daemon's own link: agent updates and moves, the agent inventory,
+  chat marks, the Feed mailbox and projection notices.
 - The daemon keeps incognito workspaces from a remote device
   (`incognito_remote.rs`): a request that names one, or its sidebar item,
   gets the unknown-object answer; replies leave them out (session snapshot,
@@ -185,7 +205,13 @@ every resource operation, on any of the person's machines and sessions.
 - **Rule 6 (tests):** hostd `policy::tests` cover the identity refusals and
   that commands and fields the old allowlist refused now pass;
   `tests/test_no_phone_only_refusals.py` fails when a phone-only allowlist
-  or refusal comes back.
+  or refusal comes back. The phone's agent chats on this lane: acpmux
+  `tests/phone_lane.rs` (on, off, removed, switched, no record, marker, a
+  link that names no phone), cmux-tui-core `agent_session_phone_lane_tests.rs`
+  (start, trust, attach and prompt on the phone's link; removed refused; an
+  unmarked or machine connection unchanged; the first mark's phone kept),
+  hostd `services.rs` and `tests/remote_mark.rs` (the mark), and
+  `host.rs` (a removal closes the phone's link).
 
 ## `acpmux`: a splice to the app's acpmux WebSocket
 
@@ -1133,9 +1159,11 @@ every folder above it are dropped, and paths are canonicalized (symlinks,
   a folder that exists starts there, the home folder only after the person answers
   the Mac's "Start in your home folder?" in the chat, `/` and the folders above home
   never, and the folder's trust question still comes first, as on the Mac. No acpmux Web root is
-  widened: the start runs on the daemon's own connection, as the Mac's does. This
-  gives the phone nothing new: it can already open a terminal workspace in any folder
-  (Browse Folders…) and run the agent's CLI there.
+  widened: the start runs on the daemon's link that names the phone (the `daemon` section above),
+  so acpmux applies the phone's own Full access to it: on, as the Mac's own start; off, under the
+  asking policy and the Web folder roots; removed, refused. This gives the phone nothing new: it
+  can already open a terminal workspace in any folder (Browse Folders…) and run the agent's CLI
+  there.
 
 ### A workspace with no folder: its own private folder (I17, 2026-12-03)
 
