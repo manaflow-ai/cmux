@@ -29,9 +29,9 @@ import Testing
         // The run that follows the band's second node: its row names the node it sits before.
         let run = Self.block(.block("sec_pinned|after:pg-a"), siblingIndex: 2, nextIndex: 3, row: 7)
         var asked: [Int] = []
-        let items: (Int) -> [String] = { row in
+        let items: (Int) -> (items: [String], titled: Bool) = { row in
             asked.append(row)
-            return ["pin-3", "pin-4", "pin-5"]
+            return (["pin-3", "pin-4", "pin-5"], false)
         }
         let before = try #require(SidebarGroupDrag.side(beside: run, after: false, doc: Self.doc(), blockItems: items))
         #expect(before.key == "pin-3")
@@ -45,14 +45,32 @@ import Testing
 
     @Test func aBlockThatDrawsNoItemTakesNoGroupBesideIt() {
         let block = Self.block(.block("sec_pinned"), siblingIndex: 0, nextIndex: 1, row: 0)
-        #expect(SidebarGroupDrag.side(beside: block, after: false, doc: Self.doc(), blockItems: { _ in [] }) == nil)
-        #expect(SidebarGroupDrag.side(beside: block, after: true, doc: Self.doc(), blockItems: { _ in [] }) == nil)
+        #expect(SidebarGroupDrag.side(beside: block, after: false, doc: Self.doc(), blockItems: { _ in ([], false) }) == nil)
+        #expect(SidebarGroupDrag.side(beside: block, after: true, doc: Self.doc(), blockItems: { _ in ([], false) }) == nil)
+    }
+
+    /// A titled section's block draws the section's header above its items. Before the fix the header counted as
+    /// the block's first item: a group stood above the title of the section it landed in, and over an empty titled
+    /// section its card took the place above the title, so the section's empty zone opened and shut
+    /// (`SidebarDragStartKeepsRowsTests.aGroupDropsIntoAnEmptySectionAboveIt`).
+    @Test func aBlocksOwnTitleIsNoItemOfIt() throws {
+        let titled = Self.block(.block("sec_later"), siblingIndex: 0, nextIndex: 0, row: 4)
+        // The header alone (an empty titled section): no side; the section's empty zone takes the group.
+        let alone: (Int) -> (items: [String], titled: Bool) = { _ in ([], true) }
+        #expect(SidebarGroupDrag.side(beside: titled, after: false, doc: Self.doc(), blockItems: alone) == nil)
+        #expect(SidebarGroupDrag.side(beside: titled, after: true, doc: Self.doc(), blockItems: alone) == nil)
+        // The header and items: nothing above the title; after the last item as for any block.
+        let items: (Int) -> (items: [String], titled: Bool) = { _ in (["item-1", "item-2"], true) }
+        #expect(SidebarGroupDrag.side(beside: titled, after: false, doc: Self.doc(), blockItems: items) == nil)
+        let after = try #require(SidebarGroupDrag.side(beside: titled, after: true, doc: Self.doc(), blockItems: items))
+        #expect(after.key == "item-2")
+        #expect(after.index == 0)
     }
 
     @Test func rowsAndHeadersKeepTheirSides() throws {
         // What `groupDrop` answered before it knew blocks: a group's or a row's own item, a section after its header.
         let group = Self.block(.group(GroupID("pg-a")), siblingIndex: 1, nextIndex: 4, row: 3)
-        let none: (Int) -> [String] = { _ in [] }
+        let none: (Int) -> (items: [String], titled: Bool) = { _ in ([], false) }
         let before = try #require(SidebarGroupDrag.side(beside: group, after: false, doc: Self.doc(), blockItems: none))
         #expect(before.key == "g_pg-a")
         #expect(before.index == 1)
