@@ -512,11 +512,11 @@ final class WindowManager {
     /// incognito workspace must not keep them past the quit step's limit.
     func prepareForTermination() async {
         loadObservation?.cancel()
-        recordSaver.geometryTimer.cancel()
+        recordSaver.geometryTimer.cancel(); await recordSaver.launchRecord.flush()
         await recordSaver.launchImages.captureForQuit() // the last frames, before the record's last write
         await recordSaver.flushSaves()
         await closeIncognitoWindowsForTermination()
-        await recordSaver.flushSaves()
+        await recordSaver.flushSaves(); await recordSaver.launchRecord.flush(); await recordSaver.layoutCache.flush()
         stopSavingForTermination()
         // Chromium stops later, as the last quit step (QuitSteps).
     }
