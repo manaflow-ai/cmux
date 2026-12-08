@@ -816,7 +816,7 @@ test("multi-line composer shrink clamp on Enter never scrolls up or drops follow
   }
 });
 
-test("olderRoomPx clamps upward flings to the first loaded row and editable targets ignore transcript keydown", async () => {
+test("olderRoomPx preserves upward flings while loading history and editable targets ignore transcript keydown", async () => {
   const rows = turnView(turnsOf(20), new Set());
   let olderAsks = 0;
   let following = true;
@@ -850,16 +850,17 @@ test("olderRoomPx clamps upward flings to the first loaded row and editable targ
     expect(following).toBe(true);
     input.remove();
 
-    // Fling into older reserve room clamps back to olderRoom and triggers onLoadOlder.
+    // Flinging into older reserve room keeps the reader's offset and requests history.
     const spacer = scroller().querySelector<HTMLElement>(".acpmux-spacer")!;
     const room = Number(spacer.dataset.olderRoom);
     expect(room).toBeGreaterThan(0);
+    const readingOffset = Math.max(0, room - 500);
     await act(async () => {
       scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -4000, bubbles: true }));
-      scroller().scrollTop = Math.max(0, room - 500);
+      scroller().scrollTop = readingOffset;
       scroller().dispatchEvent(new dom.window.Event("scroll"));
     });
-    expect(scroller().scrollTop).toBe(room);
+    expect(scroller().scrollTop).toBe(readingOffset);
     expect(olderAsks).toBeGreaterThan(0);
   } finally {
     await act(async () => root.unmount());

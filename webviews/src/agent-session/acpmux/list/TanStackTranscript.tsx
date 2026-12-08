@@ -901,22 +901,33 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (idx === undefined) return false;
       const measurements = virtualApi.getMeasurements();
       const item = idx < measurements.length ? measurements[idx] : undefined;
-      if (!item) return false;
       const host = thread.current;
       const row = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(anchor.rowId)}"]`);
+      // A prepend can leave TanStack's internal offset at the old tail while the browser clamps the
+      // native scroller to zero. Use one offset command to rebuild its rendered range, then let the
+      // next retry cancel that command and use the mounted row's screen geometry for exact correction.
+      if (!row) {
+        const range = virtualApi.getOffsetForIndex(idx, "start");
+        const rangeOffset = range?.[0];
+        if (rangeOffset !== undefined) {
+          virtualApi.scrollToOffset(Math.max(0, rangeOffset), { align: "start", behavior: "auto" });
+        }
+        return false;
+      }
+      if (!item) return false;
       const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
       const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
       const floor = olderRoomRef.current;
       const ceiling = Math.max(floor, totalH - newerRoomRef.current - viewH);
       // Measurements locate an unmounted anchor without starting a scroll command that keeps
       // reconciling on later frames. Once mounted, use its drawn position for the exact correction.
-      const target = row
-        ? el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.screenY
-        : item.start - holdOffsetRef.current + subpixelLiftRef.current - anchor.screenY;
-      const desired = Math.max(
-        floor,
-        Math.min(ceiling, target),
-      );
+      const rowRect = row?.getBoundingClientRect();
+      const scrollerRect = el.getBoundingClientRect();
+      const target =
+        rowRect && rowRect.height > 0 && scrollerRect.height > 0
+          ? el.scrollTop + rowRect.top - scrollerRect.top - anchor.screenY
+          : item.start - holdOffsetRef.current + subpixelLiftRef.current - anchor.screenY;
+      const desired = Math.max(floor, Math.min(ceiling, target));
       virtualApi.cancelScroll();
       if (Math.abs(el.scrollTop - desired) <= 0.5) {
         // The DOM can already have landed while the virtual range still describes the old page.
