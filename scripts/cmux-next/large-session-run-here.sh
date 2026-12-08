@@ -4,7 +4,7 @@
 #   large-session-run-here.sh BASE HEAD [--runs N] [--arms small,large] [--lanes LIST] [--only-lanes LIST]
 #                             [--harness REF] [--who NAME] [--wait] [--detach] [--allow-small-host] [--build-only]
 #                             [--loaded-ok] [--tag TAG] [--fixture 1500,15000] [--head-app APP] [--base-app APP]
-#                             [--base-from RUN[:SIDE]]
+#                             [--base-from RUN[:SIDE]] [--base-env NAME=VALUE]... [--head-env NAME=VALUE]...
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] ...
 #   large-session-run-here.sh --slot --who NAME [--limit SECONDS] [--wait] -- CMD [ARG...]
@@ -46,6 +46,17 @@
 # --head-app and --base-app take a built `cmux DEV <tag>.app` for that side instead of building it (a commit this Mac
 # cannot build, such as a side branch with no published cmux-tui); HEAD or BASE still names the commit in the report.
 #
+# --base-env and --head-env (each repeatable) make a switch pair: ONE app, two sides that differ only in the
+# environment the app is started with (`COMMIT COMMIT --head-app APP --base-env SWITCH=0 --head-env SWITCH=1`). It is
+# the cleanest comparison there is, the same binary on both sides, so nothing but the switch can differ, and it costs
+# no build: the app is one bundle that is already there (--head-app, or the commit's own in the cache). The suite puts
+# the pairs into the app's own environment at every launch of that side and reads them back from the running
+# process; a side whose app was not started with what was asked is blind, never compared. Give each side an explicit
+# value (0 and 1): a name left out on one side is whatever that build's default is, and the summary says so. Each
+# side.json and report.json `run_here` gets `env` and `pair` ("switch"), and the summary names the pair by its
+# switches. With two commits or two apps the pairs are still set, and the pair is no switch pair: the sides differ in
+# more than the environment. The harness must have the suite's --app-env; an older one is refused before anything runs.
+#
 # --fixture SIZES builds (or finds) the saved-session fixtures of those sizes for HEAD's app and launches the app on
 # each (scripts/perf-bench/session_fixture.py launch): build time, size, launch and memory, no suite. The suite's huge
 # arm (--arms small,large,huge) then installs the cached fixture. Both need the same --tag: a fixture is its tag's.
@@ -64,7 +75,12 @@
 # A side timed beside somebody else's work is void for timings. While a side is timed the Mac is looked at every
 # LARGE_SESSION_LOOK_SECONDS (10) for two things that are not the benchmark's own: compilers and build tools (5% CPU
 # or more), and any other process at LARGE_SESSION_LOAD_CPU (20) % CPU or more (a simulator, a CI job, a disk
-# sweep). The benchmark's own are the suite and what it started, the app and its daemons (their executable is in the
+# sweep). Three more end the try at once: a simulator that boots while the side is timed (a launchd_sim that was not
+# there at the look before); a file a background builder of the Mac writes only while it builds
+# (LARGE_SESSION_WATCH_FILES) that changed; and, from a minute in, more than LARGE_SESSION_WATCH_CPU_PER_MIN (5)
+# CPU-seconds a minute by the accounts and process trees the Mac is told to watch (LARGE_SESSION_WATCH_UIDS, the
+# seats of other logged-in sessions; LARGE_SESSION_WATCH_TREES, a CI job's worker). A Mac's own settings are lines
+# LARGE_SESSION_NAME=value in ~/large-session/host.env. The benchmark's own are the suite and what it started, the app and its daemons (their executable is in the
 # app bundle), its terminal hosts and holders (their --owner names the tag) and what those started; the system
 # services the app itself keeps busy (the window server, WebKit's processes, Terminal.app as a competitor, ...:
 # SYSTEM_NAMES) are not counted either. A build seen in LARGE_SESSION_VOID_LOOKS (2) looks in a row, or one other
@@ -131,7 +147,7 @@ MEASURE_LOCK="${LARGE_SESSION_MEASURE_LOCK:-$HOME/measure.lock}"
 QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
 LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
 # The installed copy (~/large-session/run-here.sh) is replaced by a harness's only when that one is not older.
-RUNNER_VERSION=3
+RUNNER_VERSION=4
 # A side is void for timings when somebody's build was seen in VOID_LOOKS looks, LOOK_SECONDS apart, while it was
 # timed; such a side is stopped and run again at most VOID_RETRIES times.
 LOOK_SECONDS="${LARGE_SESSION_LOOK_SECONDS:-10}"
@@ -154,6 +170,12 @@ WATCH_UIDS="${LARGE_SESSION_WATCH_UIDS:-}"
 WATCH_TREES="${LARGE_SESSION_WATCH_TREES-Runner.Worker}"  # set and empty: no tree is watched
 WATCH_CPU_PER_MIN="${LARGE_SESSION_WATCH_CPU_PER_MIN:-5}"
 WATCH_AFTER="${LARGE_SESSION_WATCH_AFTER:-60}"  # a side is judged by it from this many seconds in
+# Where this Mac's limit comes from (its measured rest and the spread: one line of words), written into every side's
+# record beside the number, so a side that was stopped by it says what it was held to.
+WATCH_WHY="${LARGE_SESSION_WATCH_WHY:-}"
+# Files a background builder of this Mac writes only while it builds (its log, its stamp; paths without spaces): one
+# that changes while a side is timed voids the side. Set per Mac in $ROOT/host.env.
+WATCH_FILES="${LARGE_SESSION_WATCH_FILES:-}"
 # The line of callers that wait for the Mac (--wait), and how often a waiter looks.
 QUEUE="$ROOT/queue"
 QUEUE_POLL="${LARGE_SESSION_QUEUE_POLL:-15}"
@@ -414,7 +436,7 @@ heavy_builds() {
 # app bundle APP, the terminal hosts and holders whose --owner names TAG, and everything those started.
 look_for_load() {
   { ps -axo pid=,ppid=,pcpu=,comm= || true; echo "--arguments--"; ps -axo pid=,command= || true; } | awk \
-    -v runner="$$" -v suite="${1:-0}" -v app="${2:-}" -v tag="${3:-}" -v least="$LOAD_CPU" -v builds="$BUILD_NAMES" -v spared="$SYSTEM_NAMES" '
+    -v runner="$$" -v suite="${1:-0}" -v app="${2:-}" -v tag="${3:-}" -v least="$LOAD_CPU" -v builds="$BUILD_NAMES" -v spared="$SYSTEM_NAMES" -v home="${HOME%/}" '
     $0 == "--arguments--" { second = 1; next }
     !second { n++; pid[n] = $1; parent[$1] = $2; cpu[$1] = $3 + 0; p = $1; $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); exe[p] = $0; next }
     { p = $1; $1 = ""; line[p] = $0 }
@@ -437,10 +459,52 @@ look_for_load() {
         name = exe[p]
         sub(/.*\//, "", name)
         gsub(/^[(]|[)]$/, "", name)  # ps prints (name) for a process that is starting or ending
-        if (name ~ builds) { if (cpu[p] >= 5) print "build " p " " cpu[p] "% " name }
+        if (name ~ builds) {
+          # Whose build: the folder of this account its command line names first (clang [~/ios-live]), so a side
+          # that was stopped says which build stopped it. Library holds the products of every build: it names nobody.
+          where = ""
+          at = (home != "") ? index(line[p], home "/") : 0
+          if (at > 0) {
+            where = substr(line[p], at + length(home) + 1)
+            sub(/[\/ ].*/, "", where)
+            if (where == "Library" || where ~ /^[.]/) where = ""
+          }
+          if (cpu[p] >= 5) print "build " p " " cpu[p] "% " name (where != "" ? " [~/" where "]" : "")
+        }
         else if (cpu[p] >= least + 0 && name !~ spared) print "load " p " " cpu[p] "% " name
       }
     }'
+}
+
+# sims_now: the simulators that are up on this Mac, each by the PID of its launchd_sim (any account's), one a line.
+# A simulator that boots while a side is timed takes cores for a minute or more and is nobody's busy process for
+# long: it is seen as a launchd_sim that was not there at the look before.
+sims_now() {
+  ps -axo pid=,comm= 2>/dev/null | awk '{ p = $1; $1 = ""; sub(/^ +/, ""); gsub(/^[(]|[)]$/, ""); if ($0 ~ /(^|\/)launchd_sim$/) print p }' | LC_ALL=C sort
+}
+
+# sims_new BEFORE NOW: the PIDs of NOW that are not in BEFORE (each one a line), on one line.
+sims_new() {
+  local new
+  new="$(comm -13 <(printf '%s\n' "$1" | sed '/^$/d' | LC_ALL=C sort) <(printf '%s\n' "$2" | sed '/^$/d' | LC_ALL=C sort) | tr '\n' ' ')"
+  printf '%s\n' "${new% }"
+}
+
+# files_stamp: one line per watched file (WATCH_FILES), `MTIME PATH` (0: not there). A background builder writes its
+# log when it builds and at no other time: a watched file that changed while a side was timed is that builder at work,
+# whatever its processes are called and however little CPU the look caught.
+files_stamp() {
+  local path
+  for path in $WATCH_FILES; do
+    printf '%s %s\n' "$(stat -f %m "$path" 2>/dev/null || echo 0)" "$path"
+  done
+}
+
+# files_changed BEFORE NOW: the paths whose line differs between two files_stamp outputs, on one line.
+files_changed() {
+  local new
+  new="$(comm -13 <(printf '%s\n' "$1" | sed '/^$/d' | LC_ALL=C sort) <(printf '%s\n' "$2" | sed '/^$/d' | LC_ALL=C sort) | cut -d' ' -f2- | tr '\n' ' ')"
+  printf '%s\n' "${new% }"
 }
 
 # watched_step STATE: the CPU time the watched processes (WATCH_UIDS, WATCH_TREES) used since the look before, as
@@ -618,11 +682,13 @@ wait_quiet() {
 # load average before and after, what of somebody else's was seen while it was timed (builds and other busy
 # processes: lines, looks, the longest row of looks), whether that makes it `contaminated`, and the tries stopped
 # before it. STATE is `kept` or `voided` (a stopped try: one line is added to the file TRIES, which the kept try
-# reads back). The looks come in LS_LOOKS, LS_BUILD_LOOKS, LS_LOAD_LOOKS, LS_BUILD_ROW, LS_LOAD_ROW, LS_NOT_QUIET.
+# reads back). The looks come in LS_LOOKS, LS_BUILD_LOOKS, LS_LOAD_LOOKS, LS_BUILD_ROW, LS_LOAD_ROW, LS_NOT_QUIET; the
+# side's app, its switches and the kind of pair from the caller's `app`, `side_env` and `pair`.
 record_host() {
   LS_VOID_LOOKS="$VOID_LOOKS" LS_LOOK_SECONDS="$LOOK_SECONDS" LS_VOID_RETRIES="$VOID_RETRIES" LS_LOADED_OK="${loaded_ok:-0}" \
     LS_VOID_ON="$VOID_ON" LS_LOAD_CPU="$LOAD_CPU" LS_RUNNER_VERSION="$RUNNER_VERSION" \
-    LS_WATCH_UIDS="$WATCH_UIDS" LS_WATCH_NAMES="$WATCH_TREES" LS_WATCH_LIMIT="$WATCH_CPU_PER_MIN" LS_WATCH_AFTER="$WATCH_AFTER" python3 - "$@" <<'PY' || true
+    LS_WATCH_UIDS="$WATCH_UIDS" LS_WATCH_NAMES="$WATCH_TREES" LS_WATCH_LIMIT="$WATCH_CPU_PER_MIN" LS_WATCH_AFTER="$WATCH_AFTER" \
+    LS_SIDE_ENV="$(printf '%s\n' ${side_env[@]+"${side_env[@]}"})" LS_PAIR="${pair:-commits}" LS_APP="${app:-}" LS_WATCH_WHY="$WATCH_WHY" python3 - "$@" <<'PY' || true
 import json, os, re, subprocess, sys
 out, side, sha, state, attempt, seconds, tries = (sys.argv[1:8] + [""] * 7)[:7]
 def lines(name):
@@ -643,19 +709,35 @@ def tool(*command):
     except OSError:
         return ""
 builds, others = lines("builds-during.txt"), lines("load-during.txt")
-# `PID CPU% NAME` and `LOOK PID CPU% NAME`: the name is everything after the share of a core.
+# `LOOK PID CPU% NAME`: the name is everything after the share of a core.
 name_of = lambda row: row.split("% ", 1)[-1].strip()
-seen = {}
-for row in others:
-    part = row.split()
-    entry = seen.setdefault(name_of(row), {"looks": set(), "max_cpu": 0.0})
-    entry["looks"].add(part[0])
-    try:
-        entry["max_cpu"] = max(entry["max_cpu"], float(part[2].rstrip("%").replace(",", ".")))
-    except (IndexError, ValueError):
-        pass
 rule = {"looks_in_a_row": env("LS_VOID_LOOKS", 2), "look_seconds": env("LS_LOOK_SECONDS", 10), "retries": env("LS_VOID_RETRIES", 2),
         "on": os.environ.get("LS_VOID_ON") or "load", "load_cpu_pct": env("LS_LOAD_CPU", 20)}
+def by_name(rows):
+    """What was seen, per name: the looks it was seen in and the seconds that is, the most one of its processes took
+    of a core, and the most cores all its processes took together in one look."""
+    found = {}
+    for row in rows:
+        part = row.split()
+        try:
+            look, cpu = part[0], float(part[2].rstrip("%").replace(",", "."))
+        except (IndexError, ValueError):
+            continue
+        entry = found.setdefault(name_of(row), {"per_look": {}, "max_cpu": 0.0})
+        entry["per_look"][look] = entry["per_look"].get(look, 0.0) + cpu
+        entry["max_cpu"] = max(entry["max_cpu"], cpu)
+    return {name: {"looks": len(entry["per_look"]), "seconds": len(entry["per_look"]) * rule["look_seconds"], "max_cpu_pct": entry["max_cpu"],
+                   "max_cores": round(max(entry["per_look"].values()) / 100, 2)} for name, entry in sorted(found.items())}
+seen, built = by_name(others), by_name(builds)
+# The simulators: up when the side started (one launchd_sim each), and booted while it was timed (`LOOK PID`).
+booted = [{"look": int(row.split()[0]), "pid": int(row.split()[1])} for row in lines("simulators-during.txt")
+          if len(row.split()) >= 2 and all(v.isdigit() for v in row.split()[:2])]
+simulators = {"up_before": len(lines("simulators-before.txt")), "booted_during": len(booted), "booted": booted}
+# The files a background builder writes while it builds (`LOOK PATH` for one that changed), and the disk.
+written = [{"look": int(row.split(" ", 1)[0]), "path": row.split(" ", 1)[1]} for row in lines("files-during.txt")
+           if " " in row and row.split(" ", 1)[0].isdigit()]
+files = {"paths": [row.split(" ", 1)[1] for row in lines("files-before.txt") if " " in row], "written_during": written}
+disk = {"free_gib_before": whole((lines("disk-free-before.txt") or [""])[0], None), "free_gib_after": whole((lines("disk-free-after.txt") or [""])[0], None)}
 looks, build_looks, load_looks = env("LS_LOOKS"), env("LS_BUILD_LOOKS"), env("LS_LOAD_LOOKS")
 build_row, load_row = env("LS_BUILD_ROW"), env("LS_LOAD_ROW")
 why = []
@@ -665,6 +747,12 @@ if build_row >= rule["looks_in_a_row"]:
 if load_row >= rule["looks_in_a_row"] and rule["on"] != "builds":
     why.append(f"a process that is not the benchmark's was busy while it was timed: {load_row} looks in a row, {load_looks} of {looks} in all "
                f"({', '.join(sorted(seen)) or '?'})")
+if booted and rule["on"] != "builds":
+    why.append(f"a simulator was booted on this Mac while it was timed: {len(booted)} (launchd_sim pid {', '.join(str(b['pid']) for b in booted)}, "
+               f"{', '.join(str(b['look'] * rule['look_seconds']) for b in booted)} s in)")
+if written and rule["on"] != "builds":
+    why.append(f"a background builder of this Mac wrote while it was timed: {', '.join(sorted({w['path'] for w in written}))} "
+               f"({min(w['look'] for w in written) * rule['look_seconds']} s in)")
 if os.environ.get("LS_NOT_QUIET") == "1":
     why.append("the Mac was not quiet when it started (the wait for quiet ran out)")
 # The accounts and process trees this Mac is told to watch: the CPU time they used while the side was timed.
@@ -676,7 +764,8 @@ def limit_of(text):
 took = max(whole(seconds), 1)
 watched = {"accounts": (os.environ.get("LS_WATCH_UIDS") or "").replace(",", " ").split(), "trees": (os.environ.get("LS_WATCH_NAMES") or "").replace(",", " ").split(),
            "account_cpu_s": round(env("LS_WATCH_ACCOUNTS") / 100, 2), "tree_cpu_s": round(env("LS_WATCH_TREES") / 100, 2),
-           "limit_cpu_s_per_min": limit_of(os.environ.get("LS_WATCH_LIMIT")), "judged_from_s": env("LS_WATCH_AFTER", 60)}
+           "limit_cpu_s_per_min": limit_of(os.environ.get("LS_WATCH_LIMIT")), "limit_why": os.environ.get("LS_WATCH_WHY") or None,
+           "judged_from_s": env("LS_WATCH_AFTER", 60)}
 watched["account_cpu_s_per_min"] = round(watched["account_cpu_s"] * 60 / took, 2)
 watched["tree_cpu_s_per_min"] = round(watched["tree_cpu_s"] * 60 / took, 2)
 watched["over"] = bool((watched["accounts"] or watched["trees"]) and took >= watched["judged_from_s"]
@@ -686,22 +775,27 @@ if watched["over"] and rule["on"] == "load":
                f"accounts {' '.join(watched['accounts']) or 'none'}, {watched['tree_cpu_s_per_min']} by the trees of {' '.join(watched['trees']) or 'none'} "
                f"(the limit is {watched['limit_cpu_s_per_min']:g})")
 before, after = (lines("uptime-before.txt") or [None])[0], (lines("uptime-after.txt") or [None])[0]
+# The side's switches (--base-env, --head-env): what the suite was told to start the app with. `pair` is "switch" when
+# both sides are one app and differ in these alone.
+side_env = dict(pair.split("=", 1) for pair in (os.environ.get("LS_SIDE_ENV") or "").split("\n") if "=" in pair)
 entry = {
     "side": side, "commit": sha, "host": os.uname().nodename,
+    "app": os.environ.get("LS_APP") or None, "env": side_env, "pair": os.environ.get("LS_PAIR") or "commits",
     "memory_gib": whole(tool("sysctl", "-n", "hw.memsize")) >> 30, "macos": tool("sw_vers", "-productVersion"),
     "uptime_before": before, "uptime_after": after, "load_before": load(before), "load_after": load(after),
     "builds_before": lines("builds-before.txt"), "builds_after": lines("builds-after.txt"),
     "builds_during": sorted({name_of(row) for row in builds}), "build_samples_during": len(builds),
     "build_lines_during": len(builds), "load_lines_during": len(others),
     "looks": looks, "build_looks": build_looks, "load_looks": load_looks, "build_looks_in_a_row": build_row, "load_looks_in_a_row": load_row,
-    "load_during": {name: {"looks": len(value["looks"]), "max_cpu_pct": value["max_cpu"]} for name, value in sorted(seen.items())},
+    "load_during": seen, "build_during": built, "simulators": simulators, "watched_files": files, "disk": disk,
     "watched": watched,
     "contaminated": bool(why), "contaminated_why": "; ".join(why) or None,
     "state": state or "kept", "try": whole(attempt, 1), "seconds": whole(seconds), "loaded_ok": os.environ.get("LS_LOADED_OK") == "1",
     "void_rule": rule, "runner_version": env("LS_RUNNER_VERSION")}
 if state == "voided":
     brief = {key: entry[key] for key in ("try", "seconds", "looks", "build_looks", "load_looks", "build_looks_in_a_row", "load_looks_in_a_row",
-                                         "build_lines_during", "load_lines_during", "builds_during", "load_during", "load_before", "load_after", "watched")}
+                                         "build_lines_during", "load_lines_during", "builds_during", "load_during", "build_during", "simulators",
+                                         "watched_files", "disk", "load_before", "load_after", "watched")}
     if tries:
         with open(tries, "a") as handle:
             handle.write(json.dumps(brief) + "\n")
@@ -840,14 +934,46 @@ build() {
   printf '%s\n' "$app"
 }
 
-# start_bench APP OUT: the suite on APP, in the background, its output in OUT/bench.log; sets bench_pid.
+# start_bench APP OUT: the suite on APP, in the background, its output in OUT/bench.log; sets bench_pid. The side's
+# switches (side_env, NAME=VALUE each) go to the suite as --app-env: it starts the app with them.
 start_bench() {
-  local app="$1" out="$2"
+  local app="$1" out="$2" one env_args=()
+  for one in ${side_env[@]+"${side_env[@]}"}; do env_args+=(--app-env "$one"); done
   ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/cmux-next/split-spring-terminal.py \
       --tag "$(basename "$app" .app | sed 's/^cmux DEV //')" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
       --symbols "$(dirname "$app")/symbols" \
+      ${env_args[@]+"${env_args[@]}"} \
       ${bench_args[@]+"${bench_args[@]}"} ) > "$out/bench.log" 2>&1 &
   bench_pid=$!
+}
+
+# pair_of BASE HEAD BASE_APP HEAD_APP SWITCHES: `switch` when the sides are one app of one commit and SWITCHES (how
+# many NAME=VALUE the two sides were given) is not zero: they differ in the environment alone. Else `commits`.
+pair_of() {
+  if (( ${5:-0} > 0 )) && [[ "$1" == "$2" && "$3" == "$4" ]]; then echo switch; else echo commits; fi
+}
+
+# env_pair TEXT: is TEXT one NAME=VALUE (a name an environment can hold; the value may be empty)?
+env_pair() { [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; }
+
+# env_words PAIR...: the pairs in the order of their names, on one line (`(none)` for no pair): how a side is named.
+env_words() {
+  local words
+  if (( ! $# )); then printf '(none)\n'; return 0; fi
+  words="$(printf '%s\n' "$@" | LC_ALL=C sort | tr '\n' ' ')"
+  printf '%s\n' "${words% }"
+}
+
+# env_one_sided BASE_PAIR... -- HEAD_PAIR...: the names one side sets and the other does not, on one line.
+env_one_sided() {
+  local base_names="" head_names="" seen_dash=0 pair
+  for pair in "$@"; do
+    if [[ "$pair" == -- ]]; then seen_dash=1; continue; fi
+    if (( seen_dash )); then head_names+="${pair%%=*}"$'\n'; else base_names+="${pair%%=*}"$'\n'; fi
+  done
+  local names
+  names="$({ comm -3 <(printf '%s' "$base_names" | LC_ALL=C sort -u) <(printf '%s' "$head_names" | LC_ALL=C sort -u) || true; } | tr -d '\t' | LC_ALL=C sort | tr '\n' ' ')"
+  printf '%s\n' "${names% }"
 }
 
 # end_app APP: the tagged app and its daemons, ended (after the suite, or after a side that was stopped).
@@ -891,7 +1017,7 @@ stop_bench() {
 measure_side() {
   local side="$1" i="$2" app="$3" sha="$4" out="$RUN/$1-$2" tries="$RUN/void/$1-$2.tries" tag
   local attempt=0 need_quiet=0 not_quiet looks build_looks load_looks build_row build_worst load_row load_worst seen builds loads stop began tick follow_pid
-  local watched watch_accounts watch_trees watch_stop
+  local watched watch_accounts watch_trees watch_stop sims sims_up sim_new sim_pid stamps stamps_now file_new file_path
   tag="$(basename "$app" .app | sed 's/^cmux DEV //')"
   mkdir -p "$RUN/void"
   : > "$tries"
@@ -919,6 +1045,13 @@ measure_side() {
     rm -f "$out/.watched"
     : > "$out/watched-during.txt"
     watched_step "$out/.watched" > /dev/null || true
+    sims_up="$(sims_now || true)"
+    printf '%s\n' "$sims_up" | sed '/^$/d' > "$out/simulators-before.txt"
+    : > "$out/simulators-during.txt"
+    stamps="$(files_stamp || true)"
+    printf '%s\n' "$stamps" | sed '/^$/d' > "$out/files-before.txt"
+    : > "$out/files-during.txt"
+    df -g "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }' > "$out/disk-free-before.txt" || true
     start_bench "$app" "$out"
     # The suite's own lines, as they come, in the run's log.
     tail -n +1 -F "$out/bench.log" 2>/dev/null > >(grep --line-buffered -E '^(large-session|LARGE-SESSION)') &
@@ -936,7 +1069,7 @@ measure_side() {
       loads="$(printf '%s\n' "$seen" | sed -n 's/^load //p')"
       if [[ -n "$builds" ]]; then
         build_looks=$((build_looks + 1)) build_row=$((build_row + 1))
-        printf '%s\n' "$builds" >> "$out/builds-during.txt"
+        printf '%s\n' "$builds" | sed "s/^/$looks /" >> "$out/builds-during.txt"
       else
         build_row=0
       fi
@@ -951,6 +1084,16 @@ measure_side() {
       watched="$(watched_step "$out/.watched" || echo "0 0")"
       watch_accounts=$((watch_accounts + ${watched%% *})) watch_trees=$((watch_trees + ${watched##* }))
       echo "$looks $watched" >> "$out/watched-during.txt"
+      # A simulator that came up since the look before (simulators-during.txt: `LOOK PID` of its launchd_sim), and a
+      # watched file that was written since then (files-during.txt: `LOOK PATH`).
+      sims="$(sims_now || true)"
+      sim_new="$(sims_new "$sims_up" "$sims")"
+      sims_up="$sims"
+      for sim_pid in $sim_new; do echo "$looks $sim_pid" >> "$out/simulators-during.txt"; done
+      stamps_now="$(files_stamp || true)"
+      file_new="$(files_changed "$stamps" "$stamps_now")"
+      stamps="$stamps_now"
+      for file_path in $file_new; do echo "$looks $file_path" >> "$out/files-during.txt"; done
       if (( loaded_ok || not_quiet || attempt > VOID_RETRIES )) || [[ "$VOID_ON" == off ]]; then continue; fi
       if (( build_row >= VOID_LOOKS )) || { [[ "$VOID_ON" == load ]] && (( load_row >= VOID_LOOKS )); }; then
         stop=1
@@ -961,10 +1104,21 @@ measure_side() {
         seen="watched - $(per_minute "$watch_accounts" "$((SECONDS - began))") and $(per_minute "$watch_trees" "$((SECONDS - began))") CPU-seconds a minute by the watched accounts and trees (the limit is $WATCH_CPU_PER_MIN)"
         break
       fi
+      if [[ "$VOID_ON" == load && -n "$sim_new" ]]; then
+        stop=1
+        seen="simulator - a simulator was booted on this Mac while it was timed (launchd_sim pid $sim_new)"
+        break
+      fi
+      if [[ "$VOID_ON" == load && -n "$file_new" ]]; then
+        stop=1
+        seen="builder - a background builder of this Mac wrote $file_new while it was timed"
+        break
+      fi
     done
     if (( stop )); then
       say "VOID: $side run $i, try $attempt, $((SECONDS - began)) s in: somebody else's work ran while it was timed ($(printf '%s\n' "$seen" | awk '{ $2 = ""; print }' | tr -s ' ' | tr '\n' ';' | cut -c1-300)): this try is stopped and the side runs again when the Mac is quiet"
       uptime > "$out/uptime-after.txt"
+      df -g "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }' > "$out/disk-free-after.txt" || true
       stop_bench "$app"
       app_running=""
       kill "$follow_pid" 2>/dev/null || true
@@ -986,6 +1140,7 @@ measure_side() {
     end_app "$app"
     app_running=""
     uptime > "$out/uptime-after.txt"
+    df -g "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }' > "$out/disk-free-after.txt" || true
     heavy_builds > "$out/builds-after.txt"
     watched="$(watched_step "$out/.watched" || echo "0 0")"  # what they used since the last look
     watch_accounts=$((watch_accounts + ${watched%% *})) watch_trees=$((watch_trees + ${watched##* }))
@@ -1009,6 +1164,7 @@ job() {
   local base_ref="$1" head_ref="$2"
   shift 2
   local runs=1 harness_ref="" bench_args=() code=0 build_only=0 loaded_ok=0 fixture_sizes="" given_head_app="" given_base_app="" verify_pr="" verify_target="" base_from=""
+  local base_env=() head_env=() side_env=() pair="commits"
   while (( $# )); do
     case "$1" in
       --runs) runs="$2"; shift 2 ;;
@@ -1023,6 +1179,8 @@ job() {
       --base-from) base_from="$2"; shift 2 ;;
       --target) verify_target="$2"; shift 2 ;;
       --base-app) given_base_app="$2"; shift 2 ;;
+      --base-env) env_pair "$2" || die "--base-env $2: wanted NAME=VALUE" 2; base_env+=("$2"); shift 2 ;;
+      --head-env) env_pair "$2" || die "--head-env $2: wanted NAME=VALUE" 2; head_env+=("$2"); shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
       *) bench_args+=("$1"); shift ;;
@@ -1067,6 +1225,12 @@ job() {
   [[ -n "$harness_sha" ]] || die "no harness: none of ${harness_ref:-$HARNESS_REFS} holds $SUITE"
   harness="$(worktree "$harness_sha")"
   say "base ${base:0:12}  head ${head:0:12}  harness ${harness_sha:0:12}  runs $runs  bench arguments: ${bench_args[*]-}"
+  if (( ${#base_env[@]} + ${#head_env[@]} )); then
+    # A suite from before --app-env takes the argument and does nothing with it: both sides would be the same app
+    # with the same switches, compared as if they differed.
+    grep -q -- '"--app-env"' "$harness/$SUITE" || die "refused: the harness ${harness_sha:0:12} cannot set the app's environment (its suite has no --app-env): --base-env and --head-env need a harness that has it" 64
+    [[ -z "$base_from" ]] || die "refused: --base-from takes the base side from another run, and --base-env/--head-env time both sides here on one app" 64
+  fi
   # The installed copy follows the default harness's own; a run on another harness (a task's branch, --harness)
   # leaves it alone (such a run put its older runner over the installed one, mini-cmux15 2026-12-07).
   if [[ -z "$harness_ref" ]] && ! cmp -s "$harness/scripts/cmux-next/large-session-run-here.sh" "$ROOT/run-here.sh" 2>/dev/null; then
@@ -1101,6 +1265,20 @@ job() {
       base_app="$(build "$base" | tail -n 1)" || exit 70
     fi
     sides=(base head)
+  fi
+  if (( ${#base_env[@]} + ${#head_env[@]} )); then
+    sides=(base head)
+    pair="$(pair_of "$base" "$head" "$base_app" "$head_app" "$(( ${#base_env[@]} + ${#head_env[@]} ))")"
+    if [[ "$pair" == switch ]]; then
+      # One bundle, two environments: the same binary on both sides.
+      [[ "$(env_words ${base_env[@]+"${base_env[@]}"})" != "$(env_words ${head_env[@]+"${head_env[@]}"})" ]] || die "refused: a switch pair whose sides have the same environment ($(env_words ${head_env[@]+"${head_env[@]}"})) is one side twice: give the same commit twice without --base-env and --head-env for that" 64
+      say "SWITCH PAIR: one app ($(basename "$head_app"), commit ${head:0:12}), two environments: base $(env_words ${base_env[@]+"${base_env[@]}"}) | head $(env_words ${head_env[@]+"${head_env[@]}"})"
+      local unset_names
+      unset_names="$(env_one_sided ${base_env[@]+"${base_env[@]}"} -- ${head_env[@]+"${head_env[@]}"})"
+      [[ -z "$unset_names" ]] || say "NOTE: set on one side only: $unset_names. The other side runs with this build's default for it, whatever that is; give 0 and 1 to say which"
+    else
+      say "environment per side: base $(env_words ${base_env[@]+"${base_env[@]}"}) | head $(env_words ${head_env[@]+"${head_env[@]}"}). NOT a switch pair: the sides are two commits or two apps, so they differ in more than the environment"
+    fi
   fi
 
   if (( build_only )); then
@@ -1161,7 +1339,11 @@ job() {
     # Interleaved: base, head, then head, base, so a drift of the Mac over the hour is not one side's.
     if (( ${#sides[@]} == 2 && i % 2 == 0 )); then order=(head base); fi
     for side in "${order[@]}"; do
-      if [[ "$side" == base ]]; then app="$base_app" sha="$base"; else app="$head_app" sha="$head"; fi
+      if [[ "$side" == base ]]; then
+        app="$base_app" sha="$base" side_env=(${base_env[@]+"${base_env[@]}"})
+      else
+        app="$head_app" sha="$head" side_env=(${head_env[@]+"${head_env[@]}"})
+      fi
       measure_side "$side" "$i" "$app" "$sha"
     done
   done
@@ -1196,110 +1378,118 @@ if [[ "${LARGE_SESSION_LIB:-}" == 1 ]]; then
   # shellcheck disable=SC2317 # reached when the file is run, not sourced
   return 0 2>/dev/null || exit 0
 fi
-if [[ "${1:-}" == "--job" ]]; then
-  shift
-  job "$@"
-fi
-case "${1:-}" in
-  ""|-h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
-  --status) status; exit $? ;;
-  --attach)
-    job_running || die "nothing is running here" 1
-    follow "$(cat "$ROOT/lock/run")" ;;
-  --stop)
-    job_running || die "nothing is running here" 1
-    say "stopping: $(holder)"
-    launchctl bootout "$DOMAIN/$LABEL" || true  # SIGTERM to the job: its trap ends the bench and the tagged app
-    exit 0 ;;
-esac
-# --slot: one command that is no run, in the line of the runs (slot).
-if [[ "${1:-}" == "--slot" ]]; then
-  shift
-  slot_who="${SSH_CLIENT:-local}" slot_wait=0 slot_limit=600 slot_usage="usage: $(basename "$0") --slot --who NAME [--limit SECONDS] [--wait] -- CMD [ARG...]"
+# The command is one function, so bash has read all of it before any of it runs: a caller that waits in line for an
+# hour goes on with the text it started with, whatever was installed over this file meanwhile (a copy put in place
+# with cp over a waiting caller made that caller go on at its old offset in the new text). Install with mv all the same.
+front() {
+  if [[ "${1:-}" == "--job" ]]; then
+    shift
+    job "$@"
+  fi
+  case "${1:-}" in
+    ""|-h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
+    --status) status; exit $? ;;
+    --attach)
+      job_running || die "nothing is running here" 1
+      follow "$(cat "$ROOT/lock/run")" ;;
+    --stop)
+      job_running || die "nothing is running here" 1
+      say "stopping: $(holder)"
+      launchctl bootout "$DOMAIN/$LABEL" || true  # SIGTERM to the job: its trap ends the bench and the tagged app
+      exit 0 ;;
+  esac
+  # --slot: one command that is no run, in the line of the runs (slot).
+  if [[ "${1:-}" == "--slot" ]]; then
+    shift
+    slot_who="${SSH_CLIENT:-local}" slot_wait=0 slot_limit=600 slot_usage="usage: $(basename "$0") --slot --who NAME [--limit SECONDS] [--wait] -- CMD [ARG...]"
+    while (( $# )); do
+      case "$1" in
+        --who) slot_who="${2:-} (${SSH_CLIENT:-local})"; shift 2 || die "$slot_usage" 2 ;;
+        --limit) slot_limit="${2:-}"; shift 2 || die "$slot_usage" 2 ;;
+        --wait) slot_wait=1; shift ;;
+        --) shift; break ;;
+        *) die "$slot_usage" 2 ;;
+      esac
+    done
+    (( $# )) && [[ "$slot_limit" =~ ^[0-9]+$ ]] || die "$slot_usage" 2
+    slot "$slot_wait" "$slot_limit" "$slot_who" "$@"
+  fi
+  # --verify PR: one pull request against the tip it would merge into. BASE is feat-cmux-next, HEAD is GitHub's merge of the
+  # pull request into it (refs/pull/PR/merge), both arms, one run, every lane; the summary gets the verdict page.
+  if [[ "${1:-}" == "--verify" ]]; then
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || die "usage: $(basename "$0") --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] [...]" 2
+    pr="$2"
+    shift 2
+    set -- feat-cmux-next "refs/pull/$pr/merge" --verify-pr "$pr" "$@"
+  fi
+  (( $# >= 2 )) || die "usage: $(basename "$0") BASE HEAD [--runs N] [--arms A,B] [--lanes L] [--only-lanes L] [--harness REF] [--who NAME] [--wait] [--detach] [-- BENCH ARGUMENTS]" 2
+
+  tag_who="" who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 small_host_ok=0 passed=() arms="small,large" large_size=1500
   while (( $# )); do
     case "$1" in
-      --who) slot_who="${2:-} (${SSH_CLIENT:-local})"; shift 2 || die "$slot_usage" 2 ;;
-      --limit) slot_limit="${2:-}"; shift 2 || die "$slot_usage" 2 ;;
-      --wait) slot_wait=1; shift ;;
-      --) shift; break ;;
-      *) die "$slot_usage" 2 ;;
+      --who) who="$2 (${SSH_CLIENT:-local})"; tag_who="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-8)"; shift 2 ;;
+      --wait) wait_for_lock=1; shift ;;
+      --detach) detach=1; shift ;;
+      --allow-small-host) small_host_ok=1; shift ;;
+      --) passed+=("$@"); break ;;
+      *) passed+=("$1"); shift ;;
     esac
   done
-  (( $# )) && [[ "$slot_limit" =~ ^[0-9]+$ ]] || die "$slot_usage" 2
-  slot "$slot_wait" "$slot_limit" "$slot_who" "$@"
-fi
-# --verify PR: one pull request against the tip it would merge into. BASE is feat-cmux-next, HEAD is GitHub's merge of the
-# pull request into it (refs/pull/PR/merge), both arms, one run, every lane; the summary gets the verdict page.
-if [[ "${1:-}" == "--verify" ]]; then
-  [[ "${2:-}" =~ ^[0-9]+$ ]] || die "usage: $(basename "$0") --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] [...]" 2
-  pr="$2"
-  shift 2
-  set -- feat-cmux-next "refs/pull/$pr/merge" --verify-pr "$pr" "$@"
-fi
-(( $# >= 2 )) || die "usage: $(basename "$0") BASE HEAD [--runs N] [--arms A,B] [--lanes L] [--only-lanes L] [--harness REF] [--who NAME] [--wait] [--detach] [-- BENCH ARGUMENTS]" 2
-
-tag_who="" who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 small_host_ok=0 passed=() arms="small,large" large_size=1500
-while (( $# )); do
-  case "$1" in
-    --who) who="$2 (${SSH_CLIENT:-local})"; tag_who="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-8)"; shift 2 ;;
-    --wait) wait_for_lock=1; shift ;;
-    --detach) detach=1; shift ;;
-    --allow-small-host) small_host_ok=1; shift ;;
-    --) passed+=("$@"); break ;;
-    *) passed+=("$1"); shift ;;
-  esac
-done
-for (( n = 0; n < ${#passed[@]}; n++ )); do
-  case "${passed[n]}" in
-    --arms) arms="${passed[n+1]:-}" ;;
-    --arms=*) arms="${passed[n]#--arms=}" ;;
-    --large-workspaces) large_size="${passed[n+1]:-1500}" ;;
-    --large-workspaces=*) large_size="${passed[n]#--large-workspaces=}" ;;
-  esac
-done
-console="$(console_user)"
-[[ "$console" == "$(id -un)" ]] || die "refused: the console user of $(hostname -s) is $console, not $(id -un): an app started from this account gets no window here. Use a Mac whose screen is logged in as $(id -un)" 69
-memory_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
-if (( memory_gib < 32 && ! small_host_ok )); then
-  if [[ ",$arms," == *,huge,* ]] || { [[ ",$arms," == *,large,* ]] && (( large_size > 500 )); }; then
-    die "refused: $(hostname -s) has $memory_gib GiB of memory; the $large_size-workspace arm and the huge arm need a Mac with 32 GiB or more (here: --arms small, or --large-workspaces 500 or fewer; --allow-small-host to measure it anyway)" 64
+  for (( n = 0; n < ${#passed[@]}; n++ )); do
+    case "${passed[n]}" in
+      --arms) arms="${passed[n+1]:-}" ;;
+      --arms=*) arms="${passed[n]#--arms=}" ;;
+      --large-workspaces) large_size="${passed[n+1]:-1500}" ;;
+      --large-workspaces=*) large_size="${passed[n]#--large-workspaces=}" ;;
+      --base-env|--head-env) env_pair "${passed[n+1]:-}" || die "${passed[n]} ${passed[n+1]:-}: wanted NAME=VALUE (one switch of the app, with its value for this side)" 2 ;;
+      --) break ;;
+    esac
+  done
+  console="$(console_user)"
+  [[ "$console" == "$(id -un)" ]] || die "refused: the console user of $(hostname -s) is $console, not $(id -un): an app started from this account gets no window here. Use a Mac whose screen is logged in as $(id -un)" 69
+  memory_gib=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+  if (( memory_gib < 32 && ! small_host_ok )); then
+    if [[ ",$arms," == *,huge,* ]] || { [[ ",$arms," == *,large,* ]] && (( large_size > 500 )); }; then
+      die "refused: $(hostname -s) has $memory_gib GiB of memory; the $large_size-workspace arm and the huge arm need a Mac with 32 GiB or more (here: --arms small, or --large-workspaces 500 or fewer; --allow-small-host to measure it anyway)" 64
+    fi
   fi
-fi
-launchctl print "$DOMAIN" >/dev/null 2>&1 || die "$(id -un) has no console session on this Mac ($DOMAIN): log it in on the screen (auto-login or Screen Sharing)" 69
-mkdir -p "$ROOT/runs"
-take_lock "$wait_for_lock" "$who" "${passed[@]}"
-launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true  # a dead run's label, if one was left
-id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-run="$ROOT/runs/$id"
-mkdir -p "$run"
-printf '%s, since %s, run %s: %s\n' "$who" "$(date -u +%Y-%m-%dT%H:%MZ)" "$id" "${passed[*]}" | tee "$run/owner" > "$ROOT/lock/owner"
-printf '%s\n' "$run" > "$ROOT/lock/run"
-cp "$0" "$run/runner.sh"
-{
-  printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-  printf '<plist version="1.0"><dict>\n<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>\n' "$LABEL"
-  # A login zsh, for the account's PATH (cargo, the toolchain store, Homebrew), then this script as the job.
-  printf '<string>/bin/zsh</string><string>-lc</string><string>exec /bin/bash "$0" --job "$@"</string>\n'
-  for arg in "$run/runner.sh" "$run" "${passed[@]:0:2}" --tag-who "${tag_who:-run}" "${passed[@]:2}"; do
-    printf '<string>%s</string>\n' "$(xml "$arg")"
-  done
-  printf '</array>\n<key>ProcessType</key><string>Interactive</string>\n<key>RunAtLoad</key><true/>\n'
-  printf '<key>StandardOutPath</key><string>%s/run.log</string>\n<key>StandardErrorPath</key><string>%s/run.log</string>\n' "$run" "$run"
-  # The job gets the caller's LARGE_SESSION_* settings (launchd gives it no environment of the caller's).
-  printf '<key>EnvironmentVariables</key><dict><key>LARGE_SESSION_ROOT</key><string>%s</string>\n' "$(xml "$ROOT")"
-  for name in $(compgen -A variable LARGE_SESSION_ || true); do
-    if [[ "$name" == LARGE_SESSION_ROOT || "$name" == LARGE_SESSION_LIB ]]; then continue; fi
-    printf '<key>%s</key><string>%s</string>\n' "$name" "$(xml "${!name}")"
-  done
-  printf '</dict>\n</dict></plist>\n'
-} > "$run/job.plist"
-if ! launchctl bootstrap "$DOMAIN" "$run/job.plist"; then
-  rm -rf "$ROOT/lock"
-  die "launchd did not take the job (another run started in the same second? --status says)" 75
-fi
-say "started run $id as $LABEL in the console session; log $run/run.log"
-if (( detach )); then
-  say "detached: --attach follows it, --status says when it is done"
-  exit 0
-fi
-follow "$run"
+  launchctl print "$DOMAIN" >/dev/null 2>&1 || die "$(id -un) has no console session on this Mac ($DOMAIN): log it in on the screen (auto-login or Screen Sharing)" 69
+  mkdir -p "$ROOT/runs"
+  take_lock "$wait_for_lock" "$who" "${passed[@]}"
+  launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true  # a dead run's label, if one was left
+  id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  run="$ROOT/runs/$id"
+  mkdir -p "$run"
+  printf '%s, since %s, run %s: %s\n' "$who" "$(date -u +%Y-%m-%dT%H:%MZ)" "$id" "${passed[*]}" | tee "$run/owner" > "$ROOT/lock/owner"
+  printf '%s\n' "$run" > "$ROOT/lock/run"
+  cp "$0" "$run/runner.sh"
+  {
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    printf '<plist version="1.0"><dict>\n<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>\n' "$LABEL"
+    # A login zsh, for the account's PATH (cargo, the toolchain store, Homebrew), then this script as the job.
+    printf '<string>/bin/zsh</string><string>-lc</string><string>exec /bin/bash "$0" --job "$@"</string>\n'
+    for arg in "$run/runner.sh" "$run" "${passed[@]:0:2}" --tag-who "${tag_who:-run}" "${passed[@]:2}"; do
+      printf '<string>%s</string>\n' "$(xml "$arg")"
+    done
+    printf '</array>\n<key>ProcessType</key><string>Interactive</string>\n<key>RunAtLoad</key><true/>\n'
+    printf '<key>StandardOutPath</key><string>%s/run.log</string>\n<key>StandardErrorPath</key><string>%s/run.log</string>\n' "$run" "$run"
+    # The job gets the caller's LARGE_SESSION_* settings (launchd gives it no environment of the caller's).
+    printf '<key>EnvironmentVariables</key><dict><key>LARGE_SESSION_ROOT</key><string>%s</string>\n' "$(xml "$ROOT")"
+    for name in $(compgen -A variable LARGE_SESSION_ || true); do
+      if [[ "$name" == LARGE_SESSION_ROOT || "$name" == LARGE_SESSION_LIB ]]; then continue; fi
+      printf '<key>%s</key><string>%s</string>\n' "$name" "$(xml "${!name}")"
+    done
+    printf '</dict>\n</dict></plist>\n'
+  } > "$run/job.plist"
+  if ! launchctl bootstrap "$DOMAIN" "$run/job.plist"; then
+    rm -rf "$ROOT/lock"
+    die "launchd did not take the job (another run started in the same second? --status says)" 75
+  fi
+  say "started run $id as $LABEL in the console session; log $run/run.log"
+  if (( detach )); then
+    say "detached: --attach follows it, --status says when it is done"
+    exit 0
+  fi
+  follow "$run"
+}
+front "$@"

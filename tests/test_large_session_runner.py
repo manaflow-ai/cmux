@@ -167,6 +167,8 @@ runs=1 loaded_ok="${LOADED_OK:-0}" code=0 harness="$TMP" bench_pid="" app_runnin
 bench_args=()
 start_bench() {
   echo start >> "$RUN/starts"
+  # WRITES: a file somebody's builder writes a second into the first try (and never again).
+  if [[ -n "${WRITES:-}" && "$(wc -l < "$RUN/starts" | tr -d ' ')" == 1 ]]; then ( sleep 1; echo more >> "$WRITES" ) & fi
   ( sleep "$BENCH_SECONDS"; echo '{"verdict": "pass"}' > "$2/report.json" ) > "$2/bench.log" 2>&1 &
   bench_pid=$!
 }
@@ -188,6 +190,14 @@ watched_step() {
   try="$(wc -l < "$RUN/starts" 2>/dev/null | tr -d ' ')"
   cat "$TMP/watched-${try:-0}" 2>/dev/null || echo "0 0"
 }
+# The simulators that are up: the lines of $TMP/sims-<try>-<look> when that file is there, else of $TMP/sims-base.
+sims_now() {
+  local try n
+  try="$(wc -l < "$RUN/starts" 2>/dev/null | tr -d ' ')"
+  n="$(cat "$RUN/looks" 2>/dev/null || echo 0)"
+  cat "$TMP/sims-${try:-0}-$n" 2>/dev/null || cat "$TMP/sims-base" 2>/dev/null || true
+}
+side_env=(${SIDE_ENV:-}) pair="${PAIR:-commits}"
 measure_side head 1 "$TMP/apps/cmux DEV t1.app" abc123abc123
 echo "code=$code"
 '''
@@ -200,7 +210,7 @@ class Side(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="ls-runner-")
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", tmp], check=False))
         for name, lines in looks.items():
-            with open(os.path.join(tmp, name if name.startswith("watched-") else f"look-{name}"), "w") as handle:
+            with open(os.path.join(tmp, name if name.startswith(("watched-", "sims-")) else f"look-{name}"), "w") as handle:
                 handle.write("\n".join(lines) + "\n")
         settings = {"TMP": tmp, "BENCH_SECONDS": seconds, "LARGE_SESSION_ROOT": os.path.join(tmp, "root"), "LARGE_SESSION_LOOK_SECONDS": 1,
                     "LARGE_SESSION_MEASURE_LOCK": os.path.join(tmp, "measure.lock"), "LARGE_SESSION_STOP_WAIT": 10}
@@ -309,11 +319,75 @@ class Side(unittest.TestCase):
         self.assertIn("the watched accounts and process trees were at work", record["contaminated_why"])
         self.assertIn("Runner.Worker", record["contaminated_why"])
 
+    def test_the_record_says_where_the_limit_comes_from(self):
+        why = "rest 4.8 CPU-seconds a minute (two 60 s windows: 5.56, 4.08), sigma 1.05, limit = rest + 3 sigma"
+        out, run, read = self.side({}, LARGE_SESSION_WATCH_UIDS="5101", LARGE_SESSION_WATCH_CPU_PER_MIN="8", LARGE_SESSION_WATCH_WHY=why)
+        watched = read("head-1", "report.json")["run_here"]["watched"]
+        self.assertEqual((watched["limit_cpu_s_per_min"], watched["limit_why"]), (8.0, why))
+        self.assertIsNone(self.side({})[2]("head-1", "side.json")["watched"]["limit_why"])
+
     def test_a_side_is_not_judged_by_them_before_a_minute_is_in(self):
         out, run, read = self.side({"watched-1": ["150 0"]}, seconds=3, LARGE_SESSION_WATCH_UIDS="5101")  # judged from 60 s in: never, here
         record = read("head-1", "report.json")["run_here"]
         self.assertEqual((record["try"], record["watched"]["over"], record["contaminated"]), (1, False, False))
         self.assertGreater(record["watched"]["account_cpu_s"], 1)
+
+    def test_a_simulator_that_boots_beside_a_side_voids_it_at_once(self):
+        # One simulator is up from the start (it stays); in the second look of try 1 another one has booted.
+        out, run, read = self.side({"sims-base": ["100"], "sims-1-2": ["100", "200"]}, seconds=5)
+        self.assertIn("VOID: head run 1, try 1", out)
+        self.assertIn("a simulator was booted on this Mac while it was timed (launchd_sim pid 200)", out)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual((record["try"], record["contaminated"]), (2, False))
+        self.assertEqual(record["voided_tries"][0]["simulators"], {"up_before": 1, "booted_during": 1, "booted": [{"look": 2, "pid": 200}]})
+        stopped = read("void", "head-1.try1", "side.json")
+        self.assertIn("a simulator was booted on this Mac while it was timed: 1 (launchd_sim pid 200, 2 s in)", stopped["contaminated_why"])
+        # The kept try began with both up, and neither is new to it.
+        self.assertEqual(record["simulators"]["booted_during"], 0)
+
+    def test_simulators_that_were_up_all_along_void_nothing(self):
+        out, run, read = self.side({"sims-base": ["100", "101", "102"]})
+        record = read("head-1", "report.json")["run_here"]
+        self.assertNotIn("VOID", out)
+        self.assertEqual((record["contaminated"], record["simulators"]), (False, {"up_before": 3, "booted_during": 0, "booted": []}))
+
+    def test_a_builders_file_written_beside_a_side_voids_it_and_the_record_says_which(self):
+        log = os.path.join(tempfile.mkdtemp(prefix="ls-watch-"), "warm.log")
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", os.path.dirname(log)], check=False))
+        with open(log, "w") as handle:
+            handle.write("built\n")
+        os.utime(log, (1_000_000, 1_000_000))
+        # The stub suite of try 1 is the builder: it writes the file once, a second in.
+        body_env = {"LARGE_SESSION_WATCH_FILES": log + " /nonexistent/warm.stamp", "WRITES": log}
+        out, run, read = self.side({}, seconds=5, **body_env)
+        self.assertIn("VOID: head run 1, try 1", out)
+        self.assertIn(f"a background builder of this Mac wrote {log} while it was timed", out)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual((record["try"], record["contaminated"]), (2, False))
+        self.assertEqual(record["watched_files"], {"paths": [log, "/nonexistent/warm.stamp"], "written_during": []})
+        self.assertEqual([w["path"] for w in record["voided_tries"][0]["watched_files"]["written_during"]], [log])
+        self.assertIsInstance(record["disk"]["free_gib_before"], int)
+
+    def test_what_was_seen_is_named_with_its_seconds_and_cores(self):
+        both = ["build 500 80.0% xcodebuild [~/ios-live]", "build 501 99.0% swift-frontend [~/ios-live]", "build 502 150.0% swift-frontend [~/ios-live]",
+                "load 700 53.0% top"]
+        out, run, read = self.side({"1": both}, seconds=3, LARGE_SESSION_VOID="off")
+        record = read("head-1", "report.json")["run_here"]
+        looks = record["looks"]
+        self.assertEqual(record["build_during"]["swift-frontend [~/ios-live]"], {"looks": looks, "seconds": looks, "max_cpu_pct": 150.0, "max_cores": 2.49})
+        self.assertEqual(record["build_during"]["xcodebuild [~/ios-live]"]["max_cores"], 0.8)
+        self.assertEqual(record["load_during"]["top"], {"looks": looks, "seconds": looks, "max_cpu_pct": 53.0, "max_cores": 0.53})
+        self.assertEqual(record["builds_during"], ["swift-frontend [~/ios-live]", "xcodebuild [~/ios-live]"])
+        self.assertIn("swift-frontend [~/ios-live]", record["contaminated_why"])
+
+    def test_a_sides_switches_and_its_app_are_in_its_record(self):
+        out, run, read = self.side({}, SIDE_ENV="CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=1 CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN=0", PAIR="switch")
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual(record["env"], {"CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO": "1", "CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN": "0"})
+        self.assertEqual(record["pair"], "switch")
+        self.assertTrue(record["app"].endswith("/apps/cmux DEV t1.app"))
+        plain = self.side({})[2]("head-1", "side.json")
+        self.assertEqual((plain["env"], plain["pair"]), ({}, "commits"))
 
     def test_a_stopped_suites_leftover_is_ended_by_its_pid(self):
         out, run, read = self.side({"1": ["build 500 80.0% xcodebuild"]}, seconds=30)
@@ -392,6 +466,72 @@ class Watched(unittest.TestCase):
         self.assertTrue(busy.startswith("busy: watched - "), busy)  # 0.4 CPU-seconds in about a second: far over 5 a minute
         self.assertIn("the limit is 5", busy)
         self.assertEqual(calm, "quiet")
+
+
+class Pair(unittest.TestCase):
+    """A switch pair: one app, two sides that differ only in the environment the app is started with."""
+
+    def run_lines(self, body, **env):
+        done = shell(body, env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.splitlines()
+
+    def test_a_pair_is_a_switch_pair_only_when_the_sides_are_one_app_of_one_commit(self):
+        body = ('pair_of abc abc "/a/cmux DEV t.app" "/a/cmux DEV t.app" 2\n'   # one bundle, switches: a switch pair
+                'pair_of abc abc "/a/cmux DEV t.app" "/a/cmux DEV t.app" 0\n'   # the same commit twice, no switch
+                'pair_of abc def "/a/cmux DEV t.app" "/a/cmux DEV t.app" 2\n'   # two commits
+                'pair_of abc abc "/a/cmux DEV t.app" "/b/cmux DEV u.app" 2\n')  # two apps of one commit
+        self.assertEqual(self.run_lines(body), ["switch", "commits", "commits", "commits"])
+
+    def test_a_switch_is_a_name_and_a_value(self):
+        body = 'for pair in "A=1" "A_B2=" "A=x=y" "=1" "1A=1" "A" "A B=1" ""; do if env_pair "$pair"; then echo "yes"; else echo "no"; fi; done'
+        self.assertEqual(self.run_lines(body), ["yes", "yes", "yes", "no", "no", "no", "no", "no"])
+
+    def test_a_side_is_named_by_its_switches_in_the_order_of_their_names(self):
+        self.assertEqual(self.run_lines('env_words "B=1" "A=0"; env_words; env_words "ONLY=1"'), ["A=0 B=1", "(none)", "ONLY=1"])
+
+    def test_a_name_one_side_leaves_out_is_said(self):
+        self.assertEqual(self.run_lines('env_one_sided "A=0" "B=0" -- "A=1" "C=1"; env_one_sided "A=0" -- "A=1"; echo end'), ["B C", "", "end"])
+
+    def test_the_callers_shell_refuses_what_is_no_switch_before_it_asks_anything_of_the_mac(self):
+        for flag in ("--head-env", "--base-env"):
+            done = subprocess.run(["bash", SCRIPT, "abc", "abc", flag, "NOVALUE"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertIn(f"{flag} NOVALUE: wanted NAME=VALUE", done.stderr)
+
+    def test_the_job_takes_the_switches_of_each_side(self):
+        text = text_of(SCRIPT)
+        for flag in ("--base-env", "--head-env"):
+            self.assertIn(f"      {flag})", text, flag)
+        self.assertIn('--app-env "$one"', text)  # how a side's switches reach the suite
+
+    def test_a_simulator_is_new_when_its_pid_was_not_there_at_the_look_before(self):
+        body = ("sims_new $'100\\n200' $'100\\n200\\n300'\n" "sims_new '' $'7\\n8'\n" "sims_new $'100\\n200' $'200'\n" "sims_new '' ''\n" "echo end")
+        self.assertEqual(self.run_lines(body), ["300", "7 8", "", "", "end"])
+
+    def test_the_simulators_that_are_up_are_read_from_the_process_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "ps"), "w") as handle:
+                handle.write("#!/bin/bash\ncat <<'TABLE'\n"
+                             "  12933 /Library/Developer/CoreSimulator/Volumes/iOS_24A434/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 27.0.simruntime/Contents/Resources/RuntimeRoot/sbin/launchd_sim\n"
+                             "  15410 launchd_sim\n    900 (launchd_sim)\n   8000 /usr/bin/launchd_simulator_helper\n     77 /sbin/launchd\n"
+                             "TABLE\n")
+            os.chmod(os.path.join(tmp, "ps"), 0o755)
+            self.assertEqual(self.run_lines("sims_now", PATH=tmp + os.pathsep + os.environ["PATH"]), ["12933", "15410", "900"])
+
+    def test_a_watched_file_is_changed_when_its_time_moved_or_it_appeared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log, stamp = os.path.join(tmp, "warm.log"), os.path.join(tmp, "warm.stamp")
+            with open(log, "w") as handle:
+                handle.write("x\n")
+            os.utime(log, (1_000_000, 1_000_000))
+            body = ('a="$(files_stamp)"; echo "$a" | wc -l | tr -d " "\n'
+                    'files_changed "$a" "$(files_stamp)"; echo "same"\n'
+                    'touch "$LOG"; b="$(files_stamp)"; files_changed "$a" "$b"\n'
+                    'touch "$STAMP"; files_changed "$b" "$(files_stamp)"\n')
+            lines = self.run_lines(body, LOG=log, STAMP=stamp, LARGE_SESSION_WATCH_FILES=f"{log} {stamp}")
+            self.assertEqual(lines, ["2", "", "same", log, stamp])
+        self.assertEqual(self.run_lines('files_stamp; echo end', LARGE_SESSION_WATCH_FILES=""), ["end"])  # nothing watched: nothing asked
 
 
 class Line(unittest.TestCase):
