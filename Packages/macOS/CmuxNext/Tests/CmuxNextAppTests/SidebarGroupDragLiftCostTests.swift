@@ -45,7 +45,14 @@ import Testing
         return meter.reading
     }
 
-    /// A list of `count` workspaces under a group of `big` members, in a window 600 pt tall: the group fills it.
+    /// A list of `count` workspaces under a group of `big` members, hosted as the app hosts it: the document of a scroll
+    /// view 600 pt tall, so it holds views for the rows that window shows (the group fills it) and for no others.
+    ///
+    /// A list put straight into a plain view is as tall as its rows and makes a view for every one of them
+    /// (`SidebarListView.realizationRect` falls back to the list's bounds). At 1,000 workspaces, with a drag's card in
+    /// the window, that window's first layout pass did not end and took hundreds of GB. So the row views are counted
+    /// here: when the list holds more than the window and its overscan show, the issue is recorded and an empty list
+    /// comes back, on which a test's first `#require` of a row ends it.
     static func list(_ count: Int = 300, big: Int) -> (SidebarListView, NSWindow) {
         _ = NSApplication.shared
         let model = SidebarModel(sections: sections(count, big: big, first: true), activeWorkspaceID: nil)
@@ -54,13 +61,22 @@ import Testing
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 240, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
-        window.contentView = root
-        list.frame = root.bounds
-        root.addSubview(list)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 600))
+        scroll.drawsBackground = false
+        window.contentView = scroll
+        scroll.tile()
+        list.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        scroll.documentView = list
         window.orderFrontRegardless()
         list.reload(animated: false)
-        return (list, window)
+        let clip = scroll.contentView.bounds
+        let (top, bottom) = (clip.minY - SidebarStyle.overscan, clip.maxY + SidebarStyle.overscan)
+        let shown = list.displayed.rows.filter { $0.maxY >= top && $0.y <= bottom }.count
+        let held = list.rowViews.count, listed = list.displayed.rows.count
+        if clip.height > 0, held <= shown { return (list, window) }
+        Issue.record("the list holds \(held) row views: its window, \(clip.height) pt tall, shows \(shown) of its \(listed) rows")
+        scroll.documentView = nil
+        return (SidebarListView(model: SidebarModel(sections: [], activeWorkspaceID: nil)), window)
     }
 
     /// The reducer calls and bytes of the big group's lift and 30 pointer moves in the list (`beginDrag`, `updateDrag`).
