@@ -4,7 +4,7 @@
     hot-verify.py plan --source dir:PATH|pr:N|sha:SHA [--repo CMUX_CLONE] [--app APP | --base COMMIT] [--json]
     hot-verify.py look --source dir:PATH|pr:N|sha:SHA --app APP --out DIR [--repo CMUX_CLONE] [--side NAME]
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
-                       [--head-app APP] [--readback]
+                       [--head-app APP | --prebuilt-fleet-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
@@ -2913,6 +2913,11 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             built_app = real_app(args.head_app)
             if built_app is None:
                 raise LookError(f"--head-app {args.head_app} is not an app")
+        elif built and getattr(args, "prebuilt_fleet_app", None):
+            # A caller (cmuxterm-hq's hot-verify kit) built the head's fleet app already, outside its cache lock.
+            built_app = real_app(args.prebuilt_fleet_app)
+            if built_app is None:
+                raise LookError(f"--prebuilt-fleet-app {args.prebuilt_fleet_app} is not an app")
         elif built:
             # First, so a build that fails or times out costs no copy and no shots.
             with phases("app-build"):
@@ -3538,12 +3543,10 @@ def build_swift_app(repo: Path, planned: dict, source: str, out: Path) -> Path:
 
 
 def reusable_copy(state: dict, the_app: Path, label: str, layers: list[str]) -> str | None:
-    """Why the kept copy must be made again for this try, or None when it can be reused as it is: stopped, the
-    layers put in, relaunched. A remake (APFS clone, ad hoc re-seal, lsregister) costs about 5 s, and a new
-    bundle's first launch pays about 1.7 s of policy check (goal team-dev-build-is-swap's Ceiling: a re-try's
-    side phase read 8.6 s). So a copy is reused when it was cloned from the same golden app at the same version,
-    under the same label, and this try's layers overwrite every layer the last try put in, so none of the last
-    branch's code stays behind."""
+    """Why the kept copy must be made again for this try, or None when it can be reused.
+    Reusing a copy skips the clone, re-seal, registration and cold launch. A copy is reused when it was cloned
+    from the same golden app at the same version under the same label, and this try overwrites every layer the
+    last try put in, so none of the last branch's code stays behind."""
     if state.get("try_from") != str(the_app):
         return "another golden app"
     if not state.get("try_app") or state.get("try_app") != app_info(the_app):
@@ -3614,20 +3617,18 @@ def command_run(args) -> int:
         label = args.label or f"cmux {side.name}"
         layers = sorted(planned["layers"])
         with phases("side"):
-            # The kept copy, when nothing it holds differs from what this try puts in (reusable_copy): stopped,
-            # not made again, so its relaunch is a warm one. Else a fresh clone: the last one, its dev server too,
-            # goes first. Its own Cloud session stays either way (side-instance.sh remove --keep-sign-in): a person
+            # Reuse the kept copy when nothing from the previous try would be left behind (reusable_copy).
+            # Otherwise remove the old copy and its dev server before cloning. Its own Cloud session stays
+            # either way (side-instance.sh remove --keep-sign-in): a person
             # signs a copy in once, not every try. A built app is new each time, so it always makes a fresh clone.
             remake = "no copy yet"
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                # A reused copy that still runs and takes only web: no stop and no relaunch. The overlay install
-                # below rewrites web-dev.json, which the running copy watches and reloads every page on
-                # (web-overlay.sh), so its session, windows and daemon stay up. A stop and warm relaunch cost a
-                # re-try 2.2 s of side phase and 3.5 s more before the copy answered signed in (goal
-                # team-dev-build-is-swap, row 2026-11-30T18:12Z: 7120 ms against its 5000 ms bound).
-                if remake is None and layers == ["web"] and side.running_pid() is not None:
+                # A reused copy that still runs and takes only web, or nothing at all: no stop and no relaunch.
+                # The overlay install below rewrites web-dev.json, which the running copy watches and reloads every
+                # page on (web-overlay.sh); with no layers, the copy already runs the requested code.
+                if remake is None and layers in ([], ["web"]) and side.running_pid() is not None:
                     result["copy_kept_running"] = True
                 else:
                     side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
@@ -3644,11 +3645,19 @@ def command_run(args) -> int:
                     side.run(*make, timeout=600)
                 finally:
                     golden_held.close()
+            now_s = int(time.time())
+            try:
+                idle_ttl_s = int(os.environ.get("CMUX_SIDE_TRY_IDLE_TTL_S", "7200"))
+            except ValueError:
+                idle_ttl_s = 7200
+            owner_pid = os.environ.get("CMUX_SIDE_TRY_OWNER_PID", "").strip()
             side.remember(try_source=args.source, try_repo=str(repo), try_head=planned["head"],
                           try_fork=planned["fork"], try_from=str(the_app),
                           # A copy of a built app never passes for a clone of the golden one (reusable_copy).
                           try_app=app_info(the_app) if built_app is None else {"built": planned["head"]},
-                          try_label=label, try_layers=layers)
+                          try_label=label, try_layers=layers,
+                          started_at=now_s, last_activity_at=now_s, idle_ttl_s=idle_ttl_s,
+                          **({"owner_pid": int(owner_pid)} if owner_pid.isdigit() else {}))
         try:
             handed = None
             # Swap Rust into the stopped copy before launch: the app boots cmux-tui and acpmux
@@ -3756,6 +3765,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--head-app", help="the head's Swift swapped into a copy of --app (scripts/measure/"
                    "ui-proof-look.sh): the look's after copy for a plan whose build only a swap needs, instead of "
                    "a fleet app build")
+    p.add_argument("--prebuilt-fleet-app", help="the head's fleet app a caller built (build_swift_app's result) "
+                   "before this look: used as the after app for a Swift-only plan instead of building one here")
     p.set_defaults(func=command_look_recorded)
     p = sub.add_parser("run")
     p.add_argument("--source", required=True)

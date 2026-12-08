@@ -56,6 +56,17 @@ extension BrowserTab {
                                 world: .isolated, gesture: .cmux)
     }
 
+    /// Gives the dock's Send its targets (`{targets: [{id, name, detail, kind}], default}`, JSON).
+    public func setDesignModeSendTargets(_ json: String) async {
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setSendTargets(\(json)); true", world: .isolated, gesture: .cmux)
+    }
+
+    /// Tells the page its `send_all` was delivered (`ok`): the picks at `selectors` (the ones sent) leave it.
+    public func finishDesignModeSend(_ ok: Bool, selectors: [String]) async {
+        let list = (try? JSONSerialization.data(withJSONObject: selectors)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.sendFinished(\(ok), \(list)); true", world: .isolated, gesture: .cmux)
+    }
+
     /// Offers Command-Return (send the pick to the agent as a comment thread) in the comment bubble,
     /// or takes it away: the workspace's agent chat keeps comment threads (`diff-comments-threads-v1`) or not.
     public func setDesignModeSendAvailable(_ available: Bool) async {

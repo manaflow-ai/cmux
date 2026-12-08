@@ -25,7 +25,7 @@ extension TabContentCache {
         let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(daemon.terminalIdentity(of: tab), carrying: nil)
         let entry = TerminalEntry(validity: daemon.terminalViewValidity(of: tab), session: session, io: io,
-                                  themeKey: TerminalThemeKey(machine: daemon.machineID, tab: tab), store: daemon.store, surface: tab.surface)
+                                  store: daemon.store, surface: tab.surface)
         guestTerminals[ObjectIdentifier(session)] = (tab.id, entry)
         session.delegate = sessionDelegate // after the session resolves to its tab (`tabKey(for:)`)
         session.isRenderingSuspended = !visible

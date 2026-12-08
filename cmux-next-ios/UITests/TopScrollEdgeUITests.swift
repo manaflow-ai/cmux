@@ -162,8 +162,9 @@ final class TopScrollEdgeUITests: XCTestCase {
         shot(app, "\(a)-chief-3-top")
         app.terminate()
 
-        app = launch(a, ["-cmux-mobile-tab", "home"],
-                     env: ["CMUX_MOBILE_LIST_SCREEN": "home", "CMUX_MOBILE_LIST_COUNT": "16", "CMUX_MOBILE_LIST_PASSES": "0"])
+        // The list: Workspaces' (the Chief tab is a conversation now, above).
+        app = launch(a, ["-cmux-mobile-tab", "workspaces"],
+                     env: ["CMUX_MOBILE_LIST_SCREEN": "workspaces", "CMUX_MOBILE_LIST_COUNT": "16", "CMUX_MOBILE_LIST_PASSES": "0"])
         defer { app.terminate() }
         pause(4)
         shot(app, "\(a)-list-1-top")

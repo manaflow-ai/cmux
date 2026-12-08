@@ -125,6 +125,8 @@ extension PageInfoPages {
         case .autoPictureInPicture: "pip"
         case .thirdPartySignIn: "person.badge.key"
         case .insecureContent: blocked ? "exclamationmark.shield" : "shield.slash"
+        case .localNetwork: blocked ? "network.slash" : "network"
+        case .loopbackNetwork: "desktopcomputer"
         }
     }
 }

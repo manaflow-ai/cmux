@@ -80,7 +80,10 @@ export function consentView(tiers: InferenceTiers | undefined): ConsentView {
   return {
     show: true,
     provider: r.providers.join(", "),
-    models: r.models.map((m) => m.name),
+    // The sheet names the provider once: a model the backend names with it ("GLM 5.3 Flash (Particle)") drops it here.
+    models: r.models.map((m) =>
+      r.providers.reduce((name, by) => (name.endsWith(` (${by})`) ? name.slice(0, -by.length - 3) : name), m.name),
+    ),
     multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
     prompts: r.estimated_prompts?.retained ?? null,
     promptsZdr: r.estimated_prompts?.zdr ?? null,

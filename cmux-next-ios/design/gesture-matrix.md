@@ -27,19 +27,20 @@ swipe, edge or content back swipe, long press, pinch, interactive keyboard dismi
 bar and card swipes. Only the pairs where two recognizers can both take a touch are cells; the rest have one owner.
 
 Status: OK (right today), FIXED (wrong before, fixed; the PR or the rule named), OPEN (wrong, its PR or issue named).
-Test: the UI or unit suite that guards it. The `GestureConflictUITests` methods named in rows 1-4 are not on this tree
-(2026-12-05: a rollback removed them with `ComposerTextDragClaim` and `NavigationPopExclusion.startsOnOwnDrag`); those
-rows' statuses are unverified until they come back.
+Test: the UI or unit suite that guards it. #73277 (the 2026-11-22 rollback) removed `GestureConflictUITests` with
+`ComposerTextDragClaim` and `NavigationPopExclusion.startsOnOwnDrag`; the suite is back (2026-12-07, run on an
+iPhone 17 Pro simulator, Xcode 27.2). Rows 1, 2 and 3b fail on this tree, so they are OPEN, and their cells expect
+that failure strictly (`expectRolledBackDragClaim`): bringing the drag claim back turns them red until that call goes.
 
 | # | Surface | Region x gesture | Should | Status | Test or PR |
 |---|---|---|---|---|---|
-| 1 | Agent chat (pushed) | long draft x drag down | draft scrolls, keyboard stays | FIXED | `testChat_ComposerLongDraft_DragDown_ScrollsText` |
-| 2 | Agent chat (tab) | long draft x drag down | draft scrolls, keyboard stays | FIXED | `testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText` |
+| 1 | Agent chat (pushed) | long draft x drag down | draft scrolls, keyboard stays | OPEN (#73277 rolled back `ComposerTextDragClaim`: the drag lowers the keyboard) | `testChat_ComposerLongDraft_DragDown_ScrollsText` |
+| 2 | Agent chat (tab) | long draft x drag down | draft scrolls, keyboard stays | OPEN (#73277, as row 1) | `testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText` |
 | 3 | Agent chat | short draft x swipe down | keyboard goes down | OK | `testChat_ComposerShortDraft_SwipeDown_LowersKeyboard` |
-| 3b | Agent chat | long draft at its top x swipe down | keyboard goes down | OK | `testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard` |
+| 3b | Agent chat | long draft at its top x swipe down | keyboard goes down | OPEN (#73277: the first drag, which should scroll the draft, already lowers the keyboard) | `testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard` |
 | 4 | Terminal | long draft x drag down | draft scrolls | OK | `testTerminal_ComposerLongDraft_DragDown_ScrollsText` |
-| 5 | Terminal | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule: the back swipe never starts mid-screen) | `EdgeBackSwipe` kit tests; no UI drag on the composer text yet |
-| 6 | Agent chat (tab) | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule) | `EdgeBackSwipe` kit tests; no UI drag on the composer text yet |
+| 5 | Terminal | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule: the back swipe never starts mid-screen) | `EdgeBackSwipe` kit tests; `testTerminal_ComposerEditing_SwipeRight_StaysInWorkspace` |
+| 6 | Agent chat (tab) | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule) | `EdgeBackSwipe` kit tests; `testWorkspaceChat_ComposerEditing_SwipeRight_StaysInWorkspace` |
 | 7 | Terminal | wide output x horizontal pan | output pans, no back | FIXED (left-edge rule; in the strip the scroll waits for the back swipe) | `WorkspaceEdgeBackSwipeTests`; UI: row 8's suite |
 | 8 | Terminal | wide TUI x horizontal pan | TUI pans, no back | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests.testWideTUI` |
 | 9 | Browser (native) | page x horizontal swipe | mid-screen: the page's; from the edge: page history, then the workspace | PARTIAL (left-edge rule: mid-screen is the page's and the edge is the page's own swipe; WebKit's swipe does not complete the history step yet, "Left edge") | `WorkspaceEdgeBackSwipeUITests.testWebPageWithHistory`, `testWebPage` |
@@ -75,7 +76,7 @@ rows' statuses are unverified until they come back.
 | 39 | Feed | top x pull to refresh | only from the top | OK | |
 | 40 | Feed | list x interactive dismissal | keyboard follows | OK | |
 | 41 | Home, workspaces | search results x drag with keyboard | keyboard follows the finger (interactive) | OPEN | cluster C |
-| 42 | Home, workspaces | rows x scroll, swipe, long press | native | OK | `HomeRowSwipeUITests` |
+| 42 | Home, workspaces | rows x scroll, swipe, long press | native | OK | `WorkspacesListUITests` (`HomeRowSwipeUITests` until Home's list became the Chief tab, 2026-12-06) |
 | 43 | Home, workspaces | top x pull to search, refresh | only from the top | OK | |
 | 44 | Sidebar | search field x rightward drag | caret moves, drawer stays shut | OPEN | cluster B |
 | 45 | Sidebar | drawer pan x simultaneous scroll views | only the touched scroller | OPEN | cluster B |
