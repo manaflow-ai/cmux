@@ -45,7 +45,7 @@ nonisolated package struct HibernationPlanner {
         package init(key: String, hiddenFor: Double, host: String? = nil, isPinned: Bool = false, hasDevTools: Bool = false,
                      isCapturing: Bool = false, canRestore: Bool = true, showsFormSubmission: Bool = false,
                      recentFocusCount: Int = 0, memoryBytes: UInt64? = nil, isDownloading: Bool = false,
-                     hasAgentLease: Bool = false, recentlyKept: Bool = false, allowsNotifications: Bool = false) {
+                     hasAgentLease: Bool = false, recentlyKept: Bool = false, allowsNotifications: Bool = false, agentOpened: Bool = false) {
             self.key = key
             self.hiddenFor = hiddenFor
             self.host = host
@@ -60,6 +60,7 @@ nonisolated package struct HibernationPlanner {
             self.hasAgentLease = hasAgentLease
             self.recentlyKept = recentlyKept
             self.allowsNotifications = allowsNotifications
+            self.agentOpened = agentOpened
         }
     }
 
@@ -152,6 +153,12 @@ nonisolated package struct HibernationPlanner {
     /// capture and an agent's lease (Rust `tab_discard_freeze_plan`).
     package static func freezePlan(_ setting: BrowserHibernationSetting, candidates: [Candidate]) -> Plan {
         rust("tab_discard_freeze_plan", Request(setting, candidates: candidates), as: Reply.self)?.plan ?? Plan()
+    }
+
+    /// Whether a hidden page may be discarded automatically. An agent-opened page is the exception
+    /// to the person's default freeze-only policy. The caller separately checks whether hibernation is enabled.
+    package static func discardsOnItsOwn(_ setting: BrowserHibernationSetting, agentOpened: Bool) -> Bool {
+        setting.discardsAutomatically || agentOpened
     }
 
     /// Minutes a page an agent opened stays loaded while hidden and idle when `browser.hibernation` is not
