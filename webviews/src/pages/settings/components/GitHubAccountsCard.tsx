@@ -1,7 +1,7 @@
 // Unified GitHub card on Settings > Accounts: combines cmux GitHub App connection,
 // connected GitHub App installations, and personal GitHub CLI (`gh`) accounts in one card
 // so Settings never renders duplicate GitHub sections or redundant cmux sign-in prompts.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { DeviceSignInCard, ProviderMark } from "../../shared/signIn/DeviceSignInCard";
 import { ACCOUNT_ACTIONS, parseAccountRow, type AccountRowWire } from "../../shared/signIn/accountSignIn";
@@ -25,18 +25,28 @@ function GitHubIcon() {
 }
 
 /** The host owns GitHub App authentication; this card never receives a credential. */
-export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
+export function GitHubAccountsCard({
+  signIn,
+  hideCli = false,
+  footer,
+}: {
+  signIn: SettingsSignIn;
+  hideCli?: boolean;
+  footer?: ReactNode;
+}) {
   const accounts = useSettingsSelector((state) => state.accounts);
   const github = accounts?.github;
   const store = useStore();
   const strings = useSignInStrings();
   const [confirming, setConfirming] = useState<string | null>(null);
 
-  const githubCliRows = (accounts?.signInAccounts ?? [])
-    .flatMap((raw) => parseAccountRow(raw) ?? [])
-    .filter((row) => row.family === "github");
+  const githubCliRows = hideCli
+    ? []
+    : (accounts?.signInAccounts ?? [])
+        .flatMap((raw) => parseAccountRow(raw) ?? [])
+        .filter((row) => row.family === "github");
 
-  const hasContent = Boolean(github) || githubCliRows.length > 0;
+  const hasContent = Boolean(github) || githubCliRows.length > 0 || Boolean(footer);
   const fade = useLoadFade(hasContent);
   if (!hasContent) return null;
 
@@ -253,32 +263,35 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
           );
         })}
 
-        <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
-          <div className="row-main">
-            <div className="row-label">
-              <div className="row-title">GitHub CLI</div>
-              <div className="row-help">{cliDetail}</div>
+        {!hideCli && (
+          <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
+            <div className="row-main">
+              <div className="row-label">
+                <div className="row-title">GitHub CLI</div>
+                <div className="row-help">{cliDetail}</div>
+              </div>
+              <div className="row-control accounts-buttons">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="button accounts-connect-btn"
+                  data-github-action="cli-sign-in"
+                  data-sign-in-row-action="add"
+                  disabled={Boolean(signIn.running)}
+                  onClick={() => startCliSignIn(null)}
+                >
+                  {cliLabel}
+                </Button>
+              </div>
             </div>
-            <div className="row-control accounts-buttons">
-              <Button
-                type="button"
-                variant="ghost"
-                className="button accounts-connect-btn"
-                data-github-action="cli-sign-in"
-                data-sign-in-row-action="add"
-                disabled={Boolean(signIn.running)}
-                onClick={() => startCliSignIn(null)}
-              >
-                {cliLabel}
-              </Button>
-            </div>
+            {showNewSignIn && running && (
+              <div className="accounts-body accounts-body-flush">
+                <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
+              </div>
+            )}
           </div>
-          {showNewSignIn && running && (
-            <div className="accounts-body accounts-body-flush">
-              <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
-            </div>
-          )}
-        </div>
+        )}
+        {footer}
       </div>
     </section>
   );
