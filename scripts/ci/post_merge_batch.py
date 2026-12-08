@@ -2011,7 +2011,7 @@ def dispatch_probe(repo: str, branch: str, probe: Probe, api=None, sleep=time.sl
     """Dispatch one probe; False when it is not dispatched because the tip's tooling cannot run at its commit
     (probe_tooling_gap). A 5xx may still have started the run, so before each retry this looks for a probe
     run of the same title (the workflow's run-name) on the branch, and stops if one is there."""
-    # DISPATCH_TOKEN: the revert job's GITHUB_TOKEN (actions: write), whose GH_TOKEN may be the App's, which has none.
+    # The workflow gives probe dispatches an Actions token apart from its read and revert PR tokens.
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
     token = os.environ.get("DISPATCH_TOKEN") or os.environ.get("GH_TOKEN", "")
     title = probe_title(probe)
