@@ -35,7 +35,6 @@ fn main() {
         has_key: true,
     }
     .resolve()
-    .resolve()
     .ok() else {
         return;
     };
