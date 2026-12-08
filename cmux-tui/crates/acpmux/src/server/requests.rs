@@ -1539,6 +1539,11 @@ async fn dispatch_request_with_identity(
         method::MUX_DISPATCH => brief_start::run(hub, conn, params).await,
         method::MUX_STEER => heap(|| briefs::steer(hub, conn, params)).await,
         method::SESSION_FORK => heap(|| fork_session(hub, conn, params, resolved)).await,
+        method::SESSION_SET_MODE
+        | method::SESSION_SET_CONFIG_OPTION
+        | method::SESSION_SET_MODEL => {
+            heap(|| session_control(hub, conn, m, params, resolved)).await
+        }
         m if composer::handles(m) => heap(|| composer::handle(hub, conn, m, &params)).await,
         method::CHAT_FIX_FROM_LINK => {
             heap(|| super::fix_from_link::handle(hub, conn, params, false)).await
@@ -1661,6 +1666,65 @@ async fn fork_session(
     Ok(
         json!({"sessionId": new.id, "modes": crate::hub::permission_modes::of_session(&meta), "configOptions": meta.config_options, "_meta": {"acpmux": summary}}),
     )
+}
+
+/// A chat's mode, config option or model pick, out of ``dispatch_method``'s poll frame (most of a
+/// MiB in a debug build): the pick forwards to the agent and may start it, and that chain ran below
+/// the large match on the worker and overflowed a 2 MiB tokio worker (request_stack.rs,
+/// `session/set_mode` right after `session/fork`).
+async fn session_control(
+    hub: &Arc<Hub>,
+    conn: &Arc<Conn>,
+    m: &str,
+    params: Value,
+    resolved: Option<Arc<crate::hub::Session>>,
+) -> Result<Value, RpcError> {
+    match m {
+        method::SESSION_SET_MODE => {
+            let s = resolved_session(hub, resolved.as_ref(), &params)?;
+            let mode = str_param(&params, "modeId")
+                .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
+            // The person's pick of a mode that does not ask widens a narrower policy first
+            // (`policy_mode.rs`, user 20336); so does the owner's phone's (T45).
+            if conn.picks_as_person(hub) {
+                heap(|| hub.person_widens_policy_for(&s, method::SESSION_SET_MODE, &params)).await;
+            }
+            // A paired machine with Full access on (`remote_guard.rs` `full_access_device`).
+            if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) {
+                let set = crate::hub::SetRequest::Mode(mode.to_owned());
+                return heap(|| hub.set_for_full_access_device(&s, &device, set)).await;
+            }
+            // A mode pick holds for this chat only; new chats start in the default (start_mode.rs).
+            heap(|| hub.set_mode(&s, mode)).await
+        }
+        method::SESSION_SET_CONFIG_OPTION => {
+            let s = resolved_session(hub, resolved.as_ref(), &params)?;
+            let id = str_param(&params, "configId")
+                .ok_or_else(|| RpcError::invalid_params("configId is required"))?;
+            let value = params
+                .get("value")
+                .cloned()
+                .ok_or_else(|| RpcError::invalid_params("value is required"))?;
+            if conn.picks_as_person(hub) {
+                let m = method::SESSION_SET_CONFIG_OPTION;
+                heap(|| hub.person_widens_policy_for(&s, m, &params)).await;
+            }
+            if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) {
+                let set = crate::hub::SetRequest::Config(id.to_owned(), value);
+                return heap(|| hub.set_for_full_access_device(&s, &device, set)).await;
+            }
+            // The app pane's effort pick is saved for the next new chat (start_defaults.rs).
+            heap(|| hub.client_set_config(&s, id, value, conn.origin == Origin::LocalApp)).await
+        }
+        method::SESSION_SET_MODEL => {
+            let s = hub.resolve(session_key(&params)?)?;
+            let model = str_param(&params, "modelId")
+                .ok_or_else(|| RpcError::invalid_params("modelId is required"))?;
+            // The app pane's model pick is saved for the next new chat (start_defaults.rs).
+            heap(|| hub.client_set_model(&s, model, conn.origin == Origin::LocalApp)).await
+        }
+        other => Err(RpcError::method_not_found(other)),
+    }
 }
 
 /// `session/prompt` out of ``dispatch_method``'s poll frame (most of a MiB in a debug build): the
@@ -2379,49 +2443,6 @@ async fn dispatch_method(
                 tracing::debug!(conn = %conn.id, "cancel: {e}");
             }
             Ok(json!({}))
-        }
-        method::SESSION_SET_MODE => {
-            let s = resolved_session(hub, resolved.as_ref(), &params)?;
-            let mode = str_param(&params, "modeId")
-                .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
-            // The person's pick of a mode that does not ask widens a narrower policy first
-            // (`policy_mode.rs`, user 20336); so does the owner's phone's (T45).
-            if conn.picks_as_person(hub) {
-                heap(|| hub.person_widens_policy_for(&s, method::SESSION_SET_MODE, &params)).await;
-            }
-            // A paired machine with Full access on (`remote_guard.rs` `full_access_device`).
-            if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) {
-                let set = crate::hub::SetRequest::Mode(mode.to_owned());
-                return heap(|| hub.set_for_full_access_device(&s, &device, set)).await;
-            }
-            // A mode pick holds for this chat only; new chats start in the default (start_mode.rs).
-            heap(|| hub.set_mode(&s, mode)).await
-        }
-        method::SESSION_SET_CONFIG_OPTION => {
-            let s = resolved_session(hub, resolved.as_ref(), &params)?;
-            let id = str_param(&params, "configId")
-                .ok_or_else(|| RpcError::invalid_params("configId is required"))?;
-            let value = params
-                .get("value")
-                .cloned()
-                .ok_or_else(|| RpcError::invalid_params("value is required"))?;
-            if conn.picks_as_person(hub) {
-                let m = method::SESSION_SET_CONFIG_OPTION;
-                heap(|| hub.person_widens_policy_for(&s, m, &params)).await;
-            }
-            if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) {
-                let set = crate::hub::SetRequest::Config(id.to_owned(), value);
-                return heap(|| hub.set_for_full_access_device(&s, &device, set)).await;
-            }
-            // The app pane's effort pick is saved for the next new chat (start_defaults.rs).
-            heap(|| hub.client_set_config(&s, id, value, conn.origin == Origin::LocalApp)).await
-        }
-        method::SESSION_SET_MODEL => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let model = str_param(&params, "modelId")
-                .ok_or_else(|| RpcError::invalid_params("modelId is required"))?;
-            // The app pane's model pick is saved for the next new chat (start_defaults.rs).
-            heap(|| hub.client_set_model(&s, model, conn.origin == Origin::LocalApp)).await
         }
         method::MUX_SET_TOOLS => hub.set_tools(&hub.resolve(session_key(&params)?)?, &params).await,
         method::MUX_PROJECT_NEW => super::project_new::handle(hub, conn.origin, &params).await,
