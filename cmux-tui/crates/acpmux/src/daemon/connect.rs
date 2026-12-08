@@ -400,6 +400,11 @@ pub(super) fn serves_elsewhere(path: &std::path::Path, other: &std::path::Path) 
 #[cfg(unix)]
 pub(super) async fn holder_elsewhere(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let home = home();
+    // A keeper holds the socket and no daemon holds the lock (a restart mid-swap): a dial would
+    // sit in the keeper backlog until its bound, and no daemon serves elsewhere.
+    if keeper_without_daemon(&home) {
+        return None;
+    }
     let mut candidates = Vec::new();
     for socket in lock::holder_socket(&home.join("daemon.lock"))
         .into_iter()
