@@ -23,6 +23,11 @@ class HomeChiefCardButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// The button's frame is the shape it draws (its layer's fill and corner), so layout sizes the frame itself. An
+    /// image-only NSButton otherwise reports its SF Symbol's alignment insets, and a side constraint then drew a circle
+    /// as an oval up to 8.5 pt taller than wide.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     /// Draws the button's state, in its theme.
     func applyTheme() {}
 
@@ -95,9 +100,10 @@ final class HomeChiefCardCloseButton: HomeChiefCardButton {
     }
 }
 
-/// The Chief profile's tabs: quiet labels, the selected one on a small-radius rect (not a
-/// capsule; Lawrence 2026-11-04). Rest: secondary ink, no fill. Hover: primary ink. Press: the hover
-/// fill. Selected: primary ink on the rect. Keyboard focus: the system ring around the rect.
+/// The Chief profile's tabs as Messages' info pane draws Info · Backgrounds · Photos (cmux issue 74459 follow-up): a row of
+/// text tabs at the groups' leading edge, the chosen one on a filled pill. Rest: secondary ink, no fill. Hover: primary ink
+/// on the hover fill. Press: the pressed fill. Chosen: primary ink, emphasized, on the pressed fill. Keyboard focus: the
+/// system ring around the pill. The pill's corner is every button's (``Metrics/buttonCornerRadius``).
 @MainActor
 final class HomeChiefSettingsTabs: NSStackView {
     typealias Tab = HomeChiefProfileTab
@@ -115,7 +121,7 @@ final class HomeChiefSettingsTabs: NSStackView {
         super.init(frame: .zero)
         orientation = .horizontal
         alignment = .centerY
-        spacing = 2
+        spacing = HomeChiefInfoPane.tabGap
         setAccessibilityRole(.radioGroup)
         for tab in Tab.allCases {
             let pill = Pill(title: tab.title, target: self, action: #selector(picked(_:)))
@@ -142,34 +148,46 @@ final class HomeChiefSettingsTabs: NSStackView {
         onPick(tab)
     }
 
+    /// One text tab: its name, padded, on a pill while chosen.
     private final class Pill: HomeChiefCardButton {
-        static let height: CGFloat = 26
-        static let padding: CGFloat = 10
-        static let corner: CGFloat = 6
-        static var font: NSFont { Typography.system(size: TypeScale.field, weight: TypeScale.regular) }
-        private let text: String
+        private let label = ThemedLabel(labelWithString: "")
         var isChosen = false { didSet { applyTheme() } }
 
         init(title: String, target: AnyObject, action: Selector) {
-            text = title
-            super.init(cornerRadius: Self.corner)
+            super.init(cornerRadius: Metrics.buttonCornerRadius)
             self.target = target
             self.action = action
+            self.title = ""
             setAccessibilityRole(.radioButton)
             setAccessibilityLabel(title)
-            let width = ceil((title as NSString).size(withAttributes: [.font: Self.font]).width) + 2 * Self.padding
-            NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: width), heightAnchor.constraint(equalToConstant: Self.height)])
+            label.stringValue = title
+            label.alignment = .center
+            label.lineBreakMode = .byClipping
+            label.setAccessibilityElement(false)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(label)
+            // The pill is as wide as its name at the chosen (emphasized) weight, so choosing a tab moves nothing.
+            let widest = (title as NSString).size(withAttributes: [.font: Self.font(chosen: true)]).width.rounded(.up)
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(equalToConstant: widest + 2 * HomeChiefInfoPane.tabPadding),
+                heightAnchor.constraint(equalToConstant: HomeChiefInfoPane.tabHeight),
+                label.centerXAnchor.constraint(equalTo: centerXAnchor), label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ])
             applyTheme()
+        }
+
+        static func font(chosen: Bool) -> NSFont {
+            Typography.system(size: TypeScale.body, weight: chosen ? TypeScale.emphasis : TypeScale.regular)
         }
 
         override func applyTheme() {
             setAccessibilityValue(isChosen)
+            label.font = Self.font(chosen: isChosen)
             performWithTheme {
-                layer?.backgroundColor = isChosen || isPressed ? Palette.hoverFill.cgColor : nil
+                let fill: NSColor? = isPressed || isChosen ? Palette.pressedFill : isHovering ? Palette.hoverFill : nil
+                layer?.backgroundColor = fill?.cgColor
                 let ink = isChosen || isHovering ? Palette.textPrimary : Palette.textSecondary
-                let style = NSMutableParagraphStyle()
-                style.alignment = .center
-                attributedTitle = NSAttributedString(string: text, attributes: [.font: Self.font, .foregroundColor: ink, .paragraphStyle: style])
+                label.themeColor = { ink }
             }
         }
     }

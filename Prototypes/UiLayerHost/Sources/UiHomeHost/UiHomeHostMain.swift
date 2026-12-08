@@ -3,7 +3,7 @@ import CmuxNextHomeEngine
 import Foundation
 import UiShellShootKit
 
-// The UI shell's CmuxNextHomeEngine host: `cmux-ui-home --shoot DIR [--scene chief-teleport]`. It links HomeEngine
+// The UI shell's CmuxNextHomeEngine host: `cmux-ui-home --shoot DIR [--scene chief-teleport|chief-profile]`. It links HomeEngine
 // and what HomeEngine needs (CmuxNextUiHomeModules), not the app composition root, so a HomeEngine change rebuilds
 // that module and this host's link; the leaf shell (cmux-ui-layer) never waits on it.
 
@@ -19,7 +19,8 @@ struct UiHomeHostMain {
 
     static func scenes() -> [UiShellScene] {
         #if DEBUG
-        [UiShellScene(name: "chief-teleport", module: "CmuxNextHomeEngine") { ChiefTeleportPlayground.show() }]
+        [UiShellScene(name: "chief-teleport", module: "CmuxNextHomeEngine") { ChiefTeleportPlayground.show() },
+         UiShellScene(name: "chief-profile", module: "CmuxNextHomeEngine") { HomeChiefProfilePlayground.show() }]
         #else
         []
         #endif
