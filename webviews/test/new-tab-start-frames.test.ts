@@ -259,6 +259,8 @@ await requireBrowserLane("new-tab-start-frames.test.ts", async () => {
     expect(report("failed start", frames)).toEqual([]);
     // The failure is said in place, on New Tab, with the prompt kept.
     expect(frames.at(-1)?.newTab).toBe(true);
+    expect(frames.at(-1)?.failed).toBe(true);
+    expect(frames.at(-1)?.text).toContain(PROMPT);
   });
 
   test("a chat the Classic New Tab page starts that fails comes back to the page, never the old hero", async () => {

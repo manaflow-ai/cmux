@@ -175,7 +175,7 @@ import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
 import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
-import { startNewTabTransition } from "./newtab/startTransition";
+import { pickReturnedNewTabDraft, startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
@@ -10678,18 +10678,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const sent = returnedDraft.current;
     returnedDraft.current = undefined;
     const typed = composerHandle.current?.draft();
-    // The Classic page's own prompt, if the switch has not handed it to the chat composer yet.
-    if (sent && !typed?.text && !typed?.attachments.length) {
-      // The failed switch may also have held it for a not-yet-mounted chat composer: the page has it
-      // now, so no later composer takes it twice.
-      const copy = heldBack.current?.findIndex((draft) => draft.text === sent.text) ?? -1;
-      if (copy >= 0) heldBack.current!.splice(copy, 1);
-      if (heldBack.current?.length === 0) heldBack.current = undefined;
-      return sent;
-    }
-    const waiting = typed ?? heldBack.current?.pop();
-    if (heldBack.current?.length === 0) heldBack.current = undefined;
-    return waiting;
+    const { draft, remaining } = pickReturnedNewTabDraft(sent, typed, heldBack.current);
+    heldBack.current = remaining;
+    return draft;
   };
   // A queued start from New Tab makes the page the chat at once (screenActions.ts: the switch's
   // first row says "Starting Claude Code…"). When that start fails before any chat opened, the
@@ -10703,6 +10694,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const leaveNewTabForStart = (sent?: { text: string; attachments: ComposerAttachment[] }) => {
     if (newTab) startLeftNewTab.current = newTab;
     startLeftDraft.current = sent;
+    // The New Tab page has surrendered its draft to the pending start; clear the ref synchronously
+    // so a fast switch failure before React's commit still runs restorePrompt (paneSnapshot.ts).
+    newTabRetainsDraft.current = false;
     setNewTabStartFailure(undefined);
     setNewTab(undefined);
   };
@@ -10728,6 +10722,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // A chat opened: the page is that chat now; a later failure is the chat's own.
     if (snapshot.sessionId) {
       startLeftNewTab.current = undefined;
+      startLeftDraft.current = undefined;
       return;
     }
     if (!failedSwitch || newTab !== undefined) return;
