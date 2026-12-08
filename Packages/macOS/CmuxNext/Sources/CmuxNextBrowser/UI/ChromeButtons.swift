@@ -5,7 +5,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// Borderless icon button with gray hover and press fills (no accent color).
-final class ChromeIconButton: ClickableButton {
+final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private let density = DensityBinding()
     /// The pack icon the button draws (`BrowserToolbarReport.icons`).
     private(set) var iconName = IconName.placeholder
@@ -227,7 +227,7 @@ final class ChromeIconButton: ClickableButton {
     var isMenuOpen = false {
         didSet {
             guard isMenuOpen != oldValue else { return }
-            if !isMenuOpen { hover?.refresh() }
+            if !isMenuOpen { if pressTracker == nil { holdsPress = false }; hover?.refresh() }
             updateFill()
         }
     }

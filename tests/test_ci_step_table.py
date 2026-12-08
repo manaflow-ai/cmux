@@ -3959,31 +3959,39 @@ class FailFastTest(unittest.TestCase):
 
     def test_a_red_stops_a_step_already_running(self) -> None:
         # #67181's linux job (141274038697): red at 07:52:27, then 4.7 min more for a step already running.
-        steps = {
-            "red-soon": ci_steps.Step(name="red-soon", job="linux", run="sleep 1; exit 3", timeout=10, reuse=False),
-            "long": ci_steps.Step(name="long", job="linux", run="sleep 60; touch ran-long", timeout=900, reuse=False),
-        }
-        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
         for alone_on_red in (False, True):
             with self.subTest(alone_on_red=alone_on_red), tempfile.TemporaryDirectory() as d:
+                # The red waits for the other child to start. Only the cancellation case needs a long sleep.
+                red = "while [ ! -f long-ready ]; do sleep 0.1; done; touch red-ready; exit 3"
+                wait = "while [ ! -f red-ready ]; do sleep 0.1; done" if alone_on_red else "sleep 60"
+                steps = {
+                    "red-soon": ci_steps.Step(name="red-soon", job="linux", run=red, timeout=10, reuse=False),
+                    "long": ci_steps.Step(name="long", job="linux", run=f"touch long-ready; {wait}; touch ran-long",
+                                          timeout=900, reuse=False),
+                }
+                tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
                 out = io.StringIO()
                 old = os.getcwd()
                 os.chdir(d)
                 started = time.monotonic()
                 try:
-                    with mock.patch.object(ci_steps, "route", return_value={"linux": ["long", "red-soon"]}):
+                    with mock.patch.object(ci_steps, "route", return_value={"linux": ["long", "red-soon"]}), \
+                            mock.patch.object(ci_steps, "run_step", wraps=ci_steps.run_step) as run_step:
                         code = ci_steps.run_job(tbl, "linux", None, out=out, workers=2, fail_fast=True,
                                                 alone_on_red=alone_on_red)
+                    ran_long = os.path.exists("ran-long")
                 finally:
                     os.chdir(old)
-                took = time.monotonic() - started
                 self.assertEqual(code, 1, out.getvalue())
                 if alone_on_red:
                     # The post-merge batch is that commit's only run: every step runs to its end.
-                    self.assertGreaterEqual(took, 55, out.getvalue())
+                    long_call, = (c for c in run_step.call_args_list if c.args[0].name == "long")
+                    self.assertIsNone(long_call.args[2])
+                    self.assertTrue(ran_long, out.getvalue())
                     self.assertNotIn("stopped", out.getvalue())
                 else:
-                    self.assertLess(took, 20, out.getvalue())
+                    self.assertLess(time.monotonic() - started, 20, out.getvalue())
+                    self.assertFalse(ran_long, out.getvalue())
                     self.assertIn("step long stopped: blocking step red-soon failed (fail-fast)", out.getvalue())
 
     def test_off_runs_every_step(self) -> None:
