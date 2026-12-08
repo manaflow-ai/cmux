@@ -44,7 +44,7 @@ async fn takeover_waits_for_the_watched_tail_gate() {
         let (hub, session) = (hub.clone(), session.clone());
         async move {
             let _ = ready_tx.send(());
-            hub.watch_take_over(&session, IfLive::Open).await
+            hub.watch_take_over(&session, IfLive::Open, None).await
         }
     });
     ready_rx.await.unwrap();
@@ -70,7 +70,7 @@ async fn takeover_waits_for_the_watched_tail_gate() {
     assert_eq!(session.meta().turn_count, 0, "a watched turn was appended after Take Over");
     assert_eq!(session.meta().event_count, before, "the stale reader wrote after Take Over");
     assert!(
-        hub.watch_take_over(&session, IfLive::Open).await.is_err(),
+        hub.watch_take_over(&session, IfLive::Open, None).await.is_err(),
         "Take Over succeeded twice"
     );
     hub.shutdown_all().await;

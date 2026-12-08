@@ -34,7 +34,7 @@ jobs:
     # the warm pool, and close starts only on need=true. vars.CI_POST_MERGE_LINUX_GATE=0 turns it off: close runs for
     # every merge, as before. (tests/test_next_closes_issues.py GateTests)
     if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     permissions:
       contents: read
@@ -65,7 +65,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted issue-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 5
     steps:
       - name: Check out the merged script

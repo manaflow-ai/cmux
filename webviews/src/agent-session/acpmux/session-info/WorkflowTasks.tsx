@@ -8,7 +8,7 @@
 //   the phase's agents still running or waiting, each saying in words what it does
 //   (summary/workflowView.ts `agentLine`), never its last shell command. A phase no agent has
 //   started is a row like the others, in its pending state, with no label saying it comes next
-//   (Leo, 2026-10-29: "I fucking hate it when you guys narrate so much bullshit");
+//   (Leo, 2026-10-29: "I hate it when you guys narrate so much nonsense");
 // - the commands its agents started under the agent that started them (`attributeCommands`);
 // - "N finished": the agents that ended, out of the running list, the latest first, each opening
 //   to its output drawn as Markdown, never raw JSON (`outputMarkdown`).
@@ -37,7 +37,7 @@ import {
   sharedModel,
   type WorkflowCommands,
 } from "../summary/workflowView";
-import { commandLabel, sendLabel, type BackgroundCommand } from "./processes";
+import { commandLabel, sendLabel, stopId, type BackgroundCommand } from "./processes";
 import { StopButton } from "./TasksSection";
 import { COMMAND_STATE } from "./tasksSectionModel";
 import { TASK_ICONS } from "./taskIcons";
@@ -418,8 +418,8 @@ function CommandList({
             <span className="acpmux-session-info-task__command">{label}</span>
             {time !== undefined && <Clock className="acpmux-session-info-task__time" text={time} />}
             {!running && <span className="acpmux-session-info-task__state">{t(COMMAND_STATE[command.state])}</span>}
-            {running && command.processId && onStop && (
-              <StopButton id={command.processId} name={command.command} stop={onStop} solid />
+            {running && stopId(command) && onStop && (
+              <StopButton id={stopId(command)!} name={command.command} stop={onStop} solid />
             )}
           </li>
         );

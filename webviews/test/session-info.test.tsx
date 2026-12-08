@@ -498,7 +498,7 @@ test("Session Info opens with a first chat: its environment, its context on one 
   const rows = [...section(container, "environment")!.querySelectorAll<HTMLElement>(".acpmux-session-info-row")];
   // The machine row says where the chat runs in words, not only by name (Leo, 2026-10-31).
   expect(rows[0]!.querySelector(".acpmux-session-info-row__name")?.textContent).toBe("Studio");
-  expect(rows[0]!.querySelector("[data-machine-kind]")?.textContent).toBe(translate("composer.envLocal"));
+  expect(rows[0]!.querySelector("[data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
   expect(rows[0]!.dataset.machine).toBe("local");
   expect(rows[1]!.textContent).toBe(translate("sessionInfo.environment.shareScreen"));
   const project = rows.find((row) => row.getAttribute("title") === CWD)!;

@@ -25,7 +25,9 @@ public extension WindowOverlayHost {
             container.addSubview(view)
             scrim = view
         }
-        content.removeFromSuperview()
+        let contentID = ObjectIdentifier(content), closing = OverlayFadeHelper.isClosing(content, active: activeFadeID)
+        let resumeOpacity = closing ? content.layer.flatMap { (Motion.presentationValue($0, "opacity") as? NSNumber)?.floatValue } : nil
+        activeFadeID.removeValue(forKey: contentID); content.removeFromSuperview()
         // Presented again while its close was fading out. A content that keeps its own alpha keeps it
         // here, before `syncPanel()` orders the panel in and commits a frame: set back by the caller
         // after this call, it showed one frame at full opacity first.
@@ -57,11 +59,11 @@ public extension WindowOverlayHost {
         // Before the panel attaches: ordering it in displays and commits its layers at once, and the
         // window server showed one frame of the whole dialog and scrim before the fade began
         // (debug.dialog_strip: half the opens, the base build too).
-        if options.kind == .dialog { hideForEntrance([scrim, content].compactMap(\.self)) }
+        if options.kind == .dialog { hideForEntrance([scrim, content].compactMap(\.self), keeping: closing ? content : nil, at: resumeOpacity) }
         syncPanel()
         layout(handle)
         if options.kind == .dialog {
-            if options.holdsEntrance { handle.heldEntrance = (scrim, true) } else { animateIn(content, scrim: scrim) }
+            if options.holdsEntrance { handle.heldEntrance = (scrim, true, closing, resumeOpacity) } else { animateIn(content, scrim: scrim, closing: closing, fromOpacity: resumeOpacity) }
         }
         if options.isModal { beginModal(handle) }
         updateMouseRouting()
@@ -70,18 +72,8 @@ public extension WindowOverlayHost {
         return handle
     }
 
-    /// A dialog's card and scrim at their first entrance frame (transparent), with no implicit
-    /// animation, so nothing of them shows until `animateIn` fades them in. A dialog presented
-    /// again while its close still runs keeps what is on screen.
-    private func hideForEntrance(_ views: [NSView]) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-        for view in views {
-            view.wantsLayer = true
-            guard let layer = view.layer, layer.animation(forKey: "sublayerTransform") == nil else { continue }
-            layer.opacity = 0
-        }
+    private func hideForEntrance(_ views: [NSView], keeping content: NSView? = nil, at opacity: Float? = nil) {
+        OverlayFadeHelper.hideForEntrance(views, keeping: content, at: opacity, active: activeFadeID)
     }
 
     /// A dialog arrives (POLISH: no flash, no cut): its card fades in and grows from
@@ -92,17 +84,11 @@ public extension WindowOverlayHost {
     /// remain; with animation off it shows in one frame. Presented again while its close still runs,
     /// it continues from what is on screen.
     func animateIn(_ content: NSView, scrim: NSView?) {
-        content.wantsLayer = true
-        if let layer = content.layer {
-            let closing = layer.animation(forKey: "sublayerTransform") != nil
-            Motion.overlays.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: closing ? nil : Float(0))
-            let center = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
-            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DIdentity), spring: .appear,
-                                from: closing ? nil : NSValue(caTransform3D: Motion.scale(Motion.panelOpenScale, about: center, in: layer)))
-        }
-        guard let scrim else { return }
-        scrim.wantsLayer = true
-        if let layer = scrim.layer { Motion.overlays.set(layer, "opacity", to: Float(1), fade: .scrim, from: Float(0)) }
+        animateIn(content, scrim: scrim, closing: OverlayFadeHelper.isClosing(content, active: activeFadeID), fromOpacity: nil)
+    }
+
+    internal func animateIn(_ content: NSView, scrim: NSView?, closing: Bool, fromOpacity: Float?) {
+        OverlayFadeHelper.animateIn(content, scrim: scrim, closing: closing, fromOpacity: fromOpacity)
     }
 
     /// 0 for `.pane`, 1 for `.window`, 2 for `.modal` (bottom to top).
@@ -235,8 +221,8 @@ extension WindowOverlayHost {
     /// presented again meanwhile, here or in another window (its tab moved there), stays where it went.
     private func fadeOut(_ views: [NSView], content: NSView) {
         fadingOut += 1
-        let fadeID = nextFadeID
-        nextFadeID += 1
+        let fadeID = nextFadeID; nextFadeID += 1
+        let contentID = ObjectIdentifier(content); activeFadeID[contentID] = fadeID
         let parents = (views + [content]).map { ($0, $0.superview) }
         let scrims = views.filter { $0 is OverlayScrimView }, cards = views.filter { !($0 is OverlayScrimView) }
         if let layer = content.layer {
@@ -247,8 +233,9 @@ extension WindowOverlayHost {
         let finished = OverlayCountdown(scrims.isEmpty ? 1 : 2) { [weak self] in
             guard let self, fades.removeValue(forKey: fadeID) != nil else { return }
             fadingOut -= 1
+            let ownsContent = activeFadeID[contentID] == fadeID; if ownsContent { activeFadeID.removeValue(forKey: contentID) }
             let presented = handles.contains { $0.content === content }
-            for (view, parent) in parents where parent != nil && view.superview === parent && !(presented && view === content) {
+            for (view, parent) in parents where parent != nil && view.superview === parent && !((presented || !ownsContent) && view === content) {
                 view.removeFromSuperview()
                 view.alphaValue = 1
                 if view === content, let layer = view.layer {
@@ -301,10 +288,15 @@ extension WindowOverlayHost {
             origin = NSPoint(x: area.midX - size.width / 2, y: area.minY + 24)
         case (.dragGhost, let anchor?), (.attached, let anchor?):
             origin = anchor.origin
-        case (.tooltip, let anchor?), (.popover, let anchor?), (.menu, let anchor?):
+        case (.tooltip, let anchor?):
             // Below the anchor; above it when there is no room below.
             let below = anchor.minY - 4 - size.height
             origin = NSPoint(x: anchor.minX, y: below >= bounds.minY + inset ? below : anchor.maxY + 4)
+        case (.popover, let anchor?), (.menu, let anchor?):
+            // Below the anchor; above it when there is no room below.
+            let gap = PopupPlacement.defaultGap
+            let below = anchor.minY - gap - size.height
+            origin = NSPoint(x: anchor.minX, y: below >= bounds.minY + inset ? below : anchor.maxY + gap)
         }
         origin.x = min(max(origin.x, bounds.minX + inset), max(bounds.minX + inset, bounds.maxX - size.width - inset))
         origin.y = min(max(origin.y, bounds.minY + inset), max(bounds.minY + inset, bounds.maxY - size.height - inset))
@@ -344,5 +336,38 @@ final class OverlayCountdown {
         guard let body else { return }
         self.body = nil
         body()
+    }
+}
+
+@MainActor
+private enum OverlayFadeHelper {
+    static func isClosing(_ view: NSView, active: [ObjectIdentifier: Int]) -> Bool {
+        if active[ObjectIdentifier(view)] != nil { return true }
+        guard let layer = view.layer else { return false }
+        return layer.animation(forKey: "opacity") != nil || layer.animation(forKey: "sublayerTransform") != nil
+    }
+
+    static func hideForEntrance(_ views: [NSView], keeping content: NSView?, at opacity: Float?, active: [ObjectIdentifier: Int]) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for view in views {
+            view.wantsLayer = true
+            guard let layer = view.layer else { continue }
+            if view === content, let opacity { layer.opacity = opacity } else if !isClosing(view, active: active) { layer.opacity = 0 }
+        }
+    }
+
+    static func animateIn(_ content: NSView, scrim: NSView?, closing: Bool, fromOpacity: Float?) {
+        content.wantsLayer = true
+        if let layer = content.layer {
+            Motion.overlays.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: closing ? fromOpacity : Float(0))
+            let center = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
+            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DIdentity), spring: .appear,
+                                from: closing ? nil : NSValue(caTransform3D: Motion.scale(Motion.panelOpenScale, about: center, in: layer)))
+        }
+        guard let scrim else { return }
+        scrim.wantsLayer = true
+        if let layer = scrim.layer { Motion.overlays.set(layer, "opacity", to: Float(1), fade: .scrim, from: Float(0)) }
     }
 }

@@ -17,6 +17,11 @@ final class BrowserEventsDemoTransport: BrowserStreamOpening, Sendable {
     func openBrowser(tab: String, url: String?, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
         BrowserEventsDemoConnection(sink: sink, scene: scene)
     }
+
+    /// A Mac phone tab's simulator (`ws-edge-simulator`): the same synthetic stream.
+    func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
+        BrowserEventsDemoConnection(sink: sink, scene: scene)
+    }
 }
 
 private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendable {
@@ -66,7 +71,21 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
     }
 
     /// `resize` and `keyboard`: the synthetic Mac renders a page at the phone's size.
-    private var rendersPage: Bool { scene == "resize" || scene == "keyboard" }
+    /// `under-light`, `under-dark` and `under-error` too, but only at the first size: the page
+    /// keeps that picture when the keyboard rises, so a light, a dark or an error page (dark,
+    /// with white capsule buttons, as the localhost error page Aziz saw it under on 12-04) runs
+    /// under the key bar (a Mac slow to answer; the key bar's edges are judged over it,
+    /// BrowserKeyRowFadeUITests).
+    private var rendersPage: Bool { ["resize", "keyboard", "under-light", "under-dark", "under-error"].contains(scene) }
+    private var keepsFirstSize: Bool { scene.hasPrefix("under-") }
+    /// The synthetic page's look.
+    private var look: DemoVideoEncoder.Look {
+        switch scene {
+        case "under-dark": .dark
+        case "under-error": .error
+        default: .light
+        }
+    }
 
     /// `keyboard` (the What's New clip): the page focuses a field, so the keyboard rises, and
     /// blurs it 3 s later, so it goes; a few times, cancelled with the connection.
@@ -97,7 +116,7 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
             """#)
         case "dialog", "confirm":
             emit(#"{"t":"rb.dialog.show","token":3,"dialog":{"kind":"confirm","origin":"https://events.example.test","message":"Save changes to this project?"}}"#)
-        case "resize", "keyboard":
+        case "resize", "keyboard", "under-light", "under-dark", "under-error":
             // The page has history: the toolbar's ‹ › dock shows beside the Keyboard button.
             emit(#"{"t":"rb.page","url":"https://events.example.test/form","title":"Project form","loading":false,"can_go_back":true,"can_go_forward":true}"#)
         case "loopback":
@@ -141,10 +160,13 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
         // Even pixel sizes, as an H.264 encoder takes them.
         func even(_ css: Double) -> Int { min(max(Int(css * scale / 2), 32), 4096) * 2 }
         let pixels = (width: even(cssWidth), height: even(cssHeight))
+        let keepsFirst = keepsFirstSize
         // One bounded wait per size request, cancelled by close.
         let task = Task<Void, Never> { [weak self] in
             do { try await Task.sleep(for: Self.resizeLatency) } catch { return }
-            self?.state.withLock { $0.pixels = pixels }
+            self?.state.withLock { state in
+                if !keepsFirst || state.pixels == nil { state.pixels = pixels }
+            }
         }
         state.withLock { $0.jobs.append(task) }
     }
@@ -157,7 +179,7 @@ private final class BrowserEventsDemoConnection: BrowserStreamConnection, Sendab
             if let pixels = state.withLock({ $0.pixels }) {
                 var keyframe = frame % 60 == 0
                 if encoder.map({ $0.size != pixels }) ?? true {
-                    encoder = DemoVideoEncoder(width: pixels.width, height: pixels.height, page: true)
+                    encoder = DemoVideoEncoder(width: pixels.width, height: pixels.height, page: true, look: look)
                     keyframe = true
                 }
                 let now = DispatchTime.now().uptimeNanoseconds / 1_000
@@ -214,9 +236,12 @@ private final class DemoVideoEncoder {
     private let height: Int
     /// A synthetic web page (`resize`) instead of the moving clip.
     private let page: Bool
+    /// The synthetic page's colors.
+    enum Look { case light, dark, error }
+    private let look: Look
     var size: (width: Int, height: Int) { (width, height) }
 
-    init?(width: Int, height: Int, page: Bool = false) {
+    init?(width: Int, height: Int, page: Bool = false, look: Look = .light) {
         var created: VTCompressionSession?
         let status = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height),
                                                 codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
@@ -229,6 +254,7 @@ private final class DemoVideoEncoder {
         self.width = width
         self.height = height
         self.page = page
+        self.look = look
     }
 
     deinit { VTCompressionSessionInvalidate(session) }
@@ -280,16 +306,28 @@ private final class DemoVideoEncoder {
         let w = CGFloat(width), h = CGFloat(height), px: CGFloat = 2
         // CoreGraphics' origin is the bottom left: `top(y)` is y pixels from the top.
         func top(_ y: CGFloat, _ height: CGFloat) -> CGFloat { h - y - height }
-        context.setFillColor(CGColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1))
+        let dark = look != .light
+        context.setFillColor(look == .error ? CGColor(gray: 0, alpha: 1)
+                             : dark ? CGColor(red: 0.11, green: 0.12, blue: 0.16, alpha: 1)
+                             : CGColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: w, height: h))
         context.setFillColor(CGColor(red: 0.09, green: 0.18, blue: 0.36, alpha: 1))
         context.fill(CGRect(x: 0, y: top(0, 56 * px), width: w, height: 56 * px))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 16 * px + CGFloat(frame % 40) * px, y: top(20 * px, 16 * px), width: 16 * px, height: 16 * px))
-        context.setFillColor(CGColor(gray: 0.62, alpha: 1))
+        context.setFillColor(CGColor(gray: dark ? 0.42 : 0.62, alpha: 1))
         var y: CGFloat = 80 * px
         var row = 0
         while y + 12 * px < h {
+            if look == .error {
+                // The error page's white capsule buttons ("Mirror from Mac"), down the page.
+                context.setFillColor(CGColor(gray: 0.95, alpha: 1))
+                context.addPath(CGPath(roundedRect: CGRect(x: 24 * px, y: top(y, 48 * px), width: w - 48 * px, height: 48 * px),
+                                       cornerWidth: 24 * px, cornerHeight: 24 * px, transform: nil))
+                context.fillPath()
+                y += 96 * px
+                continue
+            }
             let length = [0.86, 0.72, 0.9, 0.55][row % 4]
             context.fill(CGRect(x: 16 * px, y: top(y, 12 * px), width: (w - 32 * px) * length, height: 12 * px))
             y += 28 * px

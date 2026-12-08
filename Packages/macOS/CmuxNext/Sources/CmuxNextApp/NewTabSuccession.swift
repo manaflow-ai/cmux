@@ -31,6 +31,9 @@ struct NewTabSuccession {
     /// The new tab (its stand-in, then the daemon's tab) and its surface, once known.
     var claimed: StripTabID?, surface: SurfaceID?
     var deadline: ContinuousClock.Instant
+    /// How long its tab is kept in its slot once found: `orderLimit`, or longer for a tab that replaces one closing only
+    /// later (a terminal whose agent a chat takes over first: `NewTabSlot.Hold`).
+    var keeps: Duration = orderLimit
     /// Ends the succession at its deadline: the strip then shows the pane as reported.
     let expiry = DemandTimer(owner: "NewTabSuccession.deadline")
     weak var services: AppServices?
@@ -41,9 +44,18 @@ struct NewTabSuccession {
 
     /// Starts showing what replaces New Tab page `key` in the page's slot. Returns the open, for `made`.
     @discardableResult
-    static func begin(replacing key: String, in pane: PaneModel, services: AppServices) -> DemandTimer? {
+    static func begin(replacing key: String, keeps: Duration = orderLimit, in pane: PaneModel, services: AppServices) -> DemandTimer? {
         guard let index = pane.tabs.firstIndex(where: { $0.id == key }) else { return nil }
-        return begin(page: StripTabID(key), after: index > 0 ? pane.tabs[index - 1].id : nil, in: pane, services: services)
+        return begin(page: StripTabID(key), after: index > 0 ? pane.tabs[index - 1].id : nil, keeps: keeps, in: pane, services: services)
+    }
+
+    /// Ends `open` now (the tab it replaces stays after all): the strip shows the pane as reported.
+    static func end(_ open: DemandTimer?, in pane: PaneModel, services: AppServices) {
+        let key = ObjectIdentifier(pane)
+        guard let open, let opens = active[key], opens.contains(where: { $0.expiry === open }) else { return }
+        open.cancel()
+        active[key] = opens.count == 1 ? nil : opens.filter { $0.expiry !== open }
+        services.paneController(for: pane)?.syncStripFromStore()
     }
 
     /// Starts showing the pane's next new tab right after `anchor`, or first after its pinned tabs for nil (`joining`: in its group). Returns the open, for `made`.
@@ -52,11 +64,12 @@ struct NewTabSuccession {
         begin(page: nil, after: anchor, joining: joining, in: pane, services: services)
     }
 
-    private static func begin(page: StripTabID?, after anchor: String?, joining: Bool = false, in pane: PaneModel, services: AppServices) -> DemandTimer? {
+    private static func begin(page: StripTabID?, after anchor: String?, joining: Bool = false, keeps: Duration = orderLimit,
+                              in pane: PaneModel, services: AppServices) -> DemandTimer? {
         // A CLI or script open selects nothing and shows nothing: its tab lands as reported (opens being placed keep their slots).
         guard ActionRunScope.viewChangeAllowed() else { return nil }
         let succession = NewTabSuccession(page: page, before: anchor.map { StripTabID($0) }, joins: joining, known: pane.tabs.map(\.id),
-                                          deadline: ContinuousClock.now.advanced(by: answerLimit), services: services, pane: pane)
+                                          deadline: ContinuousClock.now.advanced(by: answerLimit), keeps: keeps, services: services, pane: pane)
         active[ObjectIdentifier(pane), default: []].append(succession)
         succession.expire(after: answerLimit)
         return succession.expiry
@@ -71,8 +84,8 @@ struct NewTabSuccession {
     private mutating func found(_ surface: SurfaceID, claiming: Bool = false) {
         if claiming, surface != self.surface, !(claimed.map { ProvisionalTab.isProvisional($0.rawValue) } ?? true) { claimed = nil } // its word beats a guess; a stand-in resolves
         self.surface = surface
-        deadline = ContinuousClock.now.advanced(by: Self.orderLimit)
-        expire(after: Self.orderLimit)
+        deadline = ContinuousClock.now.advanced(by: keeps)
+        expire(after: keeps)
     }
 
     /// Where `open`'s new tab goes among `others` (the pane's tabs but it) once its anchor closed: after `order`'s re-anchor; nil once the open ended.
@@ -98,7 +111,9 @@ struct NewTabSuccession {
     static func order(_ snapshot: PaneController.Snapshot, in pane: PaneController) -> PaneController.Snapshot {
         let shown = Set(pane.stripModel.tabs.map(\.id)), listed = Set(snapshot.items.map(\.id))
         let left = shown.filter { ProvisionalTab.isProvisional($0.rawValue) && !listed.contains($0) }
-        let arrived = snapshot.items.filter { !shown.contains($0.id) }, swapped = arrived.filter { pane.daemon.store.creations.tookAStandInsPlace(tab: $0.id.rawValue, in: pane.pane) }
+        // A tab an open replaces is listed with no cell once its cell went to that open's stand-in (an agent chat's): it arrives nowhere.
+        let replaced = Set((active[ObjectIdentifier(pane.pane)] ?? []).compactMap(\.page))
+        let arrived = snapshot.items.filter { !shown.contains($0.id) && !replaced.contains($0.id) }, swapped = arrived.filter { pane.daemon.store.creations.tookAStandInsPlace(tab: $0.id.rawValue, in: pane.pane) }
         var handed: SurfaceID?
         if left.count == 1, arrived.count == 1, let provisional = left.first, pane.daemon.store.creations.handsOver(standIn: provisional.rawValue, to: arrived[0].id.rawValue, in: pane.pane) {
             pane.stripModel.successors[arrived[0].id] = provisional
@@ -141,7 +156,7 @@ struct NewTabSuccession {
                 slot = open.page == nil ? max(index + 1, slot) : index + 1
             }
             others.insert(placed, at: slot)
-            if let page = open.page, listed.contains(page) { pane.stripModel.successors[item.id] = page }
+            if let page = open.page, listed.contains(page), shown.contains(page) { pane.stripModel.successors[item.id] = page } // a page with no cell hands none over (its stand-in's does, above)
             if items == others { open.expiry.cancel() } else { kept.append(open) } // done once the daemon's order agrees (the page closed, the move landed)
             items = others
         }

@@ -476,8 +476,10 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   expect(choice("copilot")?.getAttribute("aria-disabled")).toBeNull();
   expect(catalog().textContent).not.toContain("Soon");
   for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity", "gemini"])
+  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity"])
     expect(Boolean(choice(id))).toBe(true);
+  // Antigravity covers the Google models: the picker has no Gemini plan (listedInConnectPicker).
+  expect(Boolean(choice("gemini"))).toBe(false);
 });
 
 test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reordering", async () => {
@@ -1987,7 +1989,7 @@ test("older local account links retain their exact Models row", async () => {
   expect(rendered.container.querySelector("[data-link-missing]")).toBeNull();
 });
 
-// Leo, 2026-11-30: "it keeps trying to send me to the fucking gemini cli which has long since been deprecated in
+// Leo, 2026-11-30: "it keeps trying to send me to the gemini cli which has long since been deprecated in
 // favour of antigravity" (paraphrased in the PR). Connect with Antigravity on this Mac runs agy's own sign-in.
 test("Antigravity on this Mac signs in with agy, never Gemini CLI or an Accounts reauth", async () => {
   const rendered = await renderPage({

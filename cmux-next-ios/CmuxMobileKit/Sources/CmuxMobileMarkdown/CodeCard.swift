@@ -13,6 +13,7 @@ public struct CodeCard: View {
     var maxHeight: CGFloat
     @State private var expanded = false
     @State private var copied = false
+    @State private var copiedReset: Task<Void, Never>?
     @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13
     /// Settings → Terminal → Wrap code and diff lines.
     @AppStorage(CmuxMobilePreferences.Key.wrapCode) private var wrapCode = CmuxMobilePreferences.defaultWrapCode
@@ -31,7 +32,7 @@ public struct CodeCard: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            ScrollView(.horizontal) {
+            HorizontalScroll(fillsWidth: wrapCode) {
                 Text(CodeHighlightCache.shared.highlighted(code, language: language))
                     .font(.system(size: codeSize, design: .monospaced))
                     .lineSpacing(codeSize * 0.46)
@@ -42,7 +43,7 @@ public struct CodeCard: View {
                     .padding(.top, 4)
                     .padding(.bottom, 16)
                     // Wrapping: as wide as the card, so lines break instead of scrolling.
-                    .containerRelativeFrame(wrapCode ? .horizontal : [], alignment: .leading)
+                    .scrollContentFrame(fills: wrapCode, alignment: .leading)
             }
             .scrollIndicators(.hidden)
             .trailingOverflowFade()
@@ -83,8 +84,10 @@ public struct CodeCard: View {
             Button {
                 copy()
             } label: {
+                // 13 pt, the language glyph's size: at 15 it stood out of the header (Aziz, 2026-12-04:
+                // "the copy button could benefit from being smaller"); the 44 pt target stays.
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 15))
+                    .font(.system(size: 13))
                     .copyMorphTransition()
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
@@ -116,10 +119,15 @@ public struct CodeCard: View {
 
     private func copy() {
         UIPasteboard.general.string = code
-        // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+        // The glyph morphs to a checkmark and back (a crossfade under Reduce Motion), as `CopyMorph`'s
+        // does: VoiceOver hears "Copied", and a second copy restarts the hold instead of the first
+        // one's reset cutting it short.
         withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
-        Task {
+        UIAccessibility.post(notification: .announcement, argument: "Copied")
+        copiedReset?.cancel()
+        copiedReset = Task {
             try? await Task.sleep(for: CopyMorph.hold)
+            guard !Task.isCancelled else { return }
             withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
         }
     }

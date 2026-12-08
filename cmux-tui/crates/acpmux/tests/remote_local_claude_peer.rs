@@ -5,12 +5,15 @@
 //!
 //! Daemon A (the Mac the phone pairs with) mirrors daemon B (another machine of the owner, its
 //! coordinator's host) as peer `b`. A Claude chat B started itself runs with the owner's Claude
-//! rules there. A forwards the phone's request with `via: web`, so B holds it to the Web's rules,
-//! and B has no record of A's phone: before this, B refused it as any remote device. Now A says
-//! on the request that it is the owner's own phone (`_meta.acpmux.ownerPhone`, by A's own pairing
-//! store, as it says `personVerified`), and B takes that word from a link that presented its peer
-//! token only: that link already controls every chat of B as the owner's daemon. A's other Web
-//! clients, a forged claim from one of them, and a paired machine's claim stay refused.
+//! rules there. While the phone's Full access is on, A forwards its request as its app pane's
+//! (`via: app`), which B serves as the owner's daemon, and cancels it there once that setting goes
+//! off or the phone is removed (T45). While it is off, A forwards it with `via: web`, so B holds
+//! it to the Web's rules, and B has no record of A's phone: before this, B refused it as any
+//! remote device. Now A says on the request that it is the owner's own phone
+//! (`_meta.acpmux.ownerPhone`, by A's own pairing store, as it says `personVerified`), and B takes
+//! that word from a link that presented its peer token only: that link already controls every
+//! chat of B as the owner's daemon. A's other Web clients, a forged claim from one of them, and a
+//! paired machine's claim stay refused.
 
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
 #![cfg(unix)]
@@ -23,7 +26,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::pairing::Role;
-use acpmux::rpc::Message;
+use acpmux::rpc::{Message, method};
 use acpmux::server::peer_auth::PeerAuth;
 use acpmux::server::{
     ConnAuth, Origin, WsAuth, bind_ws, serve_connection_authed, serve_connection_device,
@@ -79,9 +82,17 @@ impl Client {
     }
 
     async fn call(&mut self, m: &str, params: Value) -> Value {
+        let id = self.send(m, params).await;
+        self.reply(id).await
+    }
+
+    async fn send(&mut self, m: &str, params: Value) -> i64 {
         self.2 += 1;
-        let id = self.2;
-        self.0.send(Message::request(id, m, params).to_line()).await.unwrap();
+        self.0.send(Message::request(self.2, m, params).to_line()).await.unwrap();
+        self.2
+    }
+
+    async fn reply(&mut self, id: i64) -> Value {
         loop {
             let line = tokio::time::timeout(Duration::from_secs(30), self.1.recv())
                 .await
@@ -237,30 +248,97 @@ async fn a_peer_daemons_claim_counts_only_on_its_own_link() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// Review F1: what B was told about the phone is taken back with the phone's own setting. A's
-/// person turns its Full access off, then removes it: B hears it from A
-/// (`_acpmux/owner_phone_changed`) and holds a turn the phone started there at its next tool,
-/// as A does for its own chats (`Hub::hold_policies_again`, the remote floor).
+/// Review F1, for the phone served as the app's pane (T45): what the phone started on B through
+/// A ends with the phone's own setting, and B is told nothing of the phone. A's person turns the
+/// phone's Full access off, removes it, or the Mac app gives it a new credential (as at each
+/// launch): A cancels the phone's prompt on B (`$/cancel_request`,
+/// `owner_phone_app::wait_on_turn`), and B stops exactly that turn.
 #[tokio::test]
 async fn turning_the_phone_off_or_removing_it_on_its_mac_takes_it_back_on_the_peer() {
-    let (a, b, _id, dirs) = two_daemons("revoke").await;
+    let (a, b, id, dirs) = two_daemons("revoke").await;
+    let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
+    let mut on_b = Client::new(&b, Origin::Local, ConnAuth::LocalSocket);
+    for step in ["turn-off", "remove", "replace"] {
+        // A phone of its own each time: a new credential keeps the setting of the one it replaces.
+        let name = format!("phone-{step}");
+        let (device, token) = a.pairing.issue_phone(&name).unwrap();
+        let mut phone = Client::device(&a, &token);
+        let p = json!({"sessionId": "b/coord", "prompt": [{"type": "text", "text": "long-step"}]});
+        let turn = phone.send("session/prompt", p).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while on_b.call("_acpmux/info", json!({"sessionId": id})).await["result"]["turn"].is_null()
+        {
+            assert!(tokio::time::Instant::now() < deadline, "{step}: the phone's turn never ran");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        match step {
+            "turn-off" => {
+                let p = json!({"id": device.id, "fullAccess": false});
+                let r = mac.call("_acpmux/pair_set", p).await;
+                assert!(r.get("error").is_none(), "{r}");
+            }
+            "remove" => {
+                let r = mac.call("_acpmux/pair_revoke", json!({"id": device.id})).await;
+                assert!(r.get("error").is_none(), "{r}");
+            }
+            _ => drop(a.pairing.issue_phone(&name).unwrap()),
+        }
+        // Well inside the stand-in's 20 s step, which also ends as cancelled when nothing stops it.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !on_b.call("_acpmux/info", json!({"sessionId": id})).await["result"]["turn"].is_null()
+        {
+            assert!(tokio::time::Instant::now() < deadline, "{step}: the phone's turn runs on B");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let ended = b.events(&id, 0, 10_000).unwrap();
+        let last = ended.iter().rev().find(|e| e.kind == "turn_result").expect("a turn result");
+        assert_eq!(last.msg["stopReason"], "cancelled", "{step}: {}", last.msg);
+        let r = phone.reply(turn).await;
+        assert!(r.get("error").is_some(), "{step}: {r}");
+        assert!(b.pairing.vouched_for_tests().is_empty(), "{step}: B holds a record of the phone");
+    }
+    end(a, b, dirs).await;
+}
+
+/// The cancel stops only the phone's own prompt (`Hub::stop_cancelled_prompt`): a turn the owner
+/// started on B runs on when the phone's prompt waits behind it and the phone is removed, and the
+/// phone's prompt leaves B's queue unrun.
+#[tokio::test]
+async fn removing_the_phone_on_its_mac_stops_only_its_own_prompt_on_the_peer() {
+    let (a, b, id, dirs) = two_daemons("only-its-own").await;
+    let mut on_b = Client::new(&b, Origin::Local, ConnAuth::LocalSocket);
+    let p = json!({"sessionId": id, "prompt": [{"type": "text", "text": "long-step"}]});
+    let owners = on_b.send("session/prompt", p).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while on_b.call("_acpmux/info", json!({"sessionId": id})).await["result"]["turn"].is_null() {
+        assert!(tokio::time::Instant::now() < deadline, "the owner's turn never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let (device, token) = a.pairing.issue_phone("phone-iphone").unwrap();
     let mut phone = Client::device(&a, &token);
-    let r = phone.prompt("b/coord", "hello", json!({})).await;
-    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
-    let vouched = b.pairing.vouched_for_tests();
-    assert_eq!(vouched.len(), 1, "{vouched:?}");
-    assert!(vouched[0].0.ends_with(&format!("/{}", device.id)) && vouched[0].1, "{vouched:?}");
+    let p = json!({"sessionId": "b/coord", "prompt": [{"type": "text", "text": "hello"}]});
+    let queued = phone.send("session/prompt", p).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while b.resolve(&id).unwrap().queued() == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "the phone's prompt never queued on B");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let mut mac = Client::new(&a, Origin::Local, ConnAuth::LocalSocket);
-    let r = mac.call("_acpmux/pair_set", json!({"id": device.id, "fullAccess": false})).await;
-    assert!(r.get("error").is_none(), "{r}");
-    let vouched = b.pairing.vouched_for_tests();
-    assert!(vouched.len() == 1 && !vouched[0].1, "Full access off on A is off on B: {vouched:?}");
-    assert!(!b.pairing.full_access(&vouched[0].0) && b.pairing.own_phone(&vouched[0].0));
     let r = mac.call("_acpmux/pair_revoke", json!({"id": device.id})).await;
     assert!(r.get("error").is_none(), "{r}");
-    assert!(b.pairing.vouched_for_tests().is_empty(), "the removed phone is gone on B too");
-    assert!(!b.pairing.own_phone(&vouched[0].0));
+    let r = phone.reply(queued).await;
+    assert!(r.get("error").is_some(), "{r}");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while b.resolve(&id).unwrap().queued() != 0 {
+        assert!(tokio::time::Instant::now() < deadline, "the phone's prompt stayed queued on B");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let info = on_b.call("_acpmux/info", json!({"sessionId": id})).await;
+    assert!(!info["result"]["turn"].is_null(), "the owner's turn was stopped: {info}");
+    let r = on_b.call("session/cancel", json!({"sessionId": id})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = on_b.reply(owners).await;
+    assert_eq!(r["result"]["stopReason"], "cancelled", "{r}");
     end(a, b, dirs).await;
 }
 
@@ -314,5 +392,87 @@ async fn only_the_peer_daemon_takes_a_phone_back_and_its_link_end_takes_back_all
         .await
         .expect("the link's end kept the phone");
     b.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A stand-in peer serving one chat, `lane`, that sends on each request and notification it gets
+/// as `(method, params)`: what A tells a peer, as the peer reads it.
+async fn recording_peer() -> (u16, mpsc::UnboundedReceiver<(String, Value)>) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message as Ws;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (got, received) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let Ok(mut ws) = acpmux::server::accept_ws(tcp).await else { continue };
+            let got = got.clone();
+            tokio::spawn(async move {
+                // Non-text frames (the client's pings) are not requests: skip them.
+                while let Some(Ok(frame)) = ws.next().await {
+                    let Ws::Text(text) = frame else { continue };
+                    let (id, m, params) = match Message::parse(&text) {
+                        Ok(Message::Request { id, method, params }) => (Some(id), method, params),
+                        Ok(Message::Notification { method, params }) => (None, method, params),
+                        _ => continue,
+                    };
+                    let _ = got.send((m.clone(), params.unwrap_or(Value::Null)));
+                    let Some(id) = id else { continue };
+                    let lane = json!({"sessionId": "remote-lane", "name": "lane", "harness": "fake", "status": "idle"});
+                    let result = match m.as_str() {
+                        method::INITIALIZE => json!({"protocolVersion": 1, "_meta": {"acpmux": {
+                            "version": "0", "build": "fake", "origin": "peer", "features": [],
+                            "trustGate": true}}}),
+                        method::MUX_WATCH => json!({"sessions": [lane]}),
+                        method::SESSION_PROMPT => json!({"stopReason": "end_turn"}),
+                        _ => json!({}),
+                    };
+                    let line = Message::ok(id, result).to_line();
+                    if ws.send(Ws::Text(line.trim_end().to_owned().into())).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (port, received)
+}
+
+/// T45: a request of the phone served as the app's pane (`server/pairing.rs` `origin_of`) goes
+/// to a peer `via: app`, as the app's own does, without the phone's identity (`ownerPhone`):
+/// a peer learns no more of the phone than before the phone was served as the app's pane.
+#[tokio::test]
+async fn the_phone_as_the_apps_pane_reaches_a_peer_without_its_identity() {
+    let d = dir("app-forward");
+    let a = hub(&d);
+    let (port, mut got) = recording_peer().await;
+    let url = format!("ws://127.0.0.1:{port}");
+    a.add_peer("rec", &url, Some("tok".into()), None, true).await.unwrap();
+    until_connected(&a, "rec").await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while a.resolve_remote("rec/lane").is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "rec/lane was never mirrored");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (_device, token) = a.pairing.issue_phone("phone-iphone").unwrap();
+    let mut phone = Client::device(&a, &token);
+    let r = phone.prompt("rec/lane", "hello", json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = phone.call("session/cancel", json!({"sessionId": "rec/lane"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    for m in [method::SESSION_PROMPT, method::SESSION_CANCEL] {
+        let p = loop {
+            let (seen, p) = tokio::time::timeout(Duration::from_secs(20), got.recv())
+                .await
+                .unwrap_or_else(|_| panic!("no {m} reached the peer"))
+                .expect("the stand-in peer ended");
+            if seen == m {
+                break p;
+            }
+        };
+        assert_eq!(p.pointer("/_meta/acpmux/via"), Some(&json!("app")), "{m}: {p}");
+        assert!(p.pointer("/_meta/acpmux/ownerPhone").is_none(), "{m} named the phone: {p}");
+    }
+    a.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&d);
 }

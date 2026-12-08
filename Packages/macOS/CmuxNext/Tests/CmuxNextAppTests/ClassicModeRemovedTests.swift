@@ -5,7 +5,7 @@ import CmuxNextActions
 @testable import CmuxNextSidebar
 import Testing
 
-/// One sidebar and no cmux Classic Mode for everyone (Lawrence 2026-10-30: "wtf is cmux classic mode
+/// One sidebar and no cmux Classic Mode for everyone (Lawrence 2026-10-30: "what is cmux classic mode
 /// get rid of it", "i dont want to see tabs expanded inside of sidebar"). A fresh profile and an old
 /// cmux.json that turned either on both get the plain workspace list: one row per workspace, and no
 /// Settings row, palette action or App Store feature for either.

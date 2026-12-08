@@ -36,11 +36,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_input_fingerprint  # noqa: E402
 
 # The architectures the PR compiles the Nightly's way, and the swift-fleet job's matrix (the keys step
-# prints them). arm64 only: feat-cmux-next ships no Intel app (Leo, 2026-11-25: "i thought we were
-# already skipping intel"; .github/workflows/app-ffi-release.yml), so the pinned CCmuxAppFFI release is
-# arm64 alone and an x86_64 compile can only fail its link ("found architecture 'arm64', required
-# architecture 'x86_64'", run 46060630916 job 140714069102, PR 56795). An arch here must be one the
-# default FFI release builds (tests/test_nightly_pr_build.py reads app-ffi-release.yml).
+# prints them). arm64 only: a pull request needs no Intel check (Leo, 2026-12-04: "the typical stuff
+# doesnt need to have intel macs as a check"), though the pinned CCmuxAppFFI release is universal
+# (.github/workflows/app-ffi-release.yml UNIVERSAL), so an x86_64 compile links when one is asked for.
+# Before that release it was arm64 alone and an x86_64 compile failed its link ("found architecture
+# 'arm64', required architecture 'x86_64'", run 46060630916 job 140714069102, PR 56795). An arch here
+# must be one the FFI release builds (tests/test_nightly_pr_build.py reads app-ffi-release.yml).
 ARCHS = ("arm64",)
 WORKFLOW = ".github/workflows/nightly-pr-build.yml"
 

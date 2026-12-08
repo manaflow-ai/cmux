@@ -1,4 +1,4 @@
-- 2026-11-22 (lane/next-menu-decide): Sidebar-Look: no visual change. Leo, 2026-11-22: "pick a f***ing option" and,
+- 2026-11-22 (lane/next-menu-decide): Sidebar-Look: no visual change. Leo, 2026-11-22: "pick a option" and,
   on Remove from Top, "just move it yourself. you can drag it anywhere you want". Every sidebar menu offers one way to
   do each thing. The + button's right-click and press menu is its own context, `sidebarNew` (`SidebarContextTarget.newButton`): New
   Browser Workspace, New Cloud Workspace, New Workspace on Machine… (the one remote entry), Open Folder…, New Group,

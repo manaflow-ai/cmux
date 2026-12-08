@@ -1065,7 +1065,7 @@ export class SubagentFold {
     // silence: acpmux `subagents::expiry`) is history, not news. One for a subagent this fold never
     // met ends a run older than what it read: it draws nothing, neither a new group nor a line in
     // the turn the person is reading (Leo, 2026-11-22, on 20+ "Subagent disconnected" lines after a
-    // restart: "and more bullshit somehow happened here").
+    // restart: "and more nonsense somehow happened here").
     const recovered = recoveredEnd(change);
     if (recovered && !this.agents.has(change.id)) return;
     // An end naming nothing, for a subagent whose spawn this fold never read: a retry's bookkeeping

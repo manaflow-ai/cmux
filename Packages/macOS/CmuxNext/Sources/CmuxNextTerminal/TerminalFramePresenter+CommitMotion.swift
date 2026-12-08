@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyNextKit
 
 extension TerminalFramePresenter {
     /// Whether a split, a close, a zoom or an unzoom moves `view`'s pane now (``TerminalHostView/ridesCommitMotion``).
@@ -7,25 +8,40 @@ extension TerminalFramePresenter {
     /// repaints at the new grid while the pane moves.
     ///
     /// While it rides, a frame of its new size only (`GHOSTTY_HOST_FRAME_READY`) waits and the surface keeps its last
-    /// whole picture, until its program drew a whole picture at the new grid (`GHOSTTY_HOST_FRAME_READY_PROGRAM`) or the
-    /// motion ends; then the newest frame shows. A frame of the size only can be the screen the program erased to
-    /// repaint it at the new grid: a zoomed Claude Code (primary screen, `ESC [2J ESC [3J ESC [H` then its transcript)
-    /// showed its pane empty near the zoom's end (Aziz, 2026-12-01: "should keep terminal alive until the very end of
-    /// the transition"). Nothing tells that frame from a shell's reflow before the program answers, and the program's
-    /// erase can come after the size's frame showed, when nothing holds the frames after it, so every riding terminal
-    /// waits: a shell's reflow shows at the motion's end, as an unzoom's terminal shows its last frame to its end
-    /// (``PaneCommitMotionLastFrameGiving``).
+    /// whole picture, until its program drew a whole picture at the current resize generation
+    /// (`GHOSTTY_HOST_FRAME_READY_PROGRAM`), the motion ends, or ``commitMotionHoldTicks`` expires.
     static func ridesCommitMotion(_ view: TerminalSurfaceView) -> Bool {
         (view.superview as? TerminalHostView)?.ridesCommitMotion == true
     }
 
-    /// Refreshes from its request a riding terminal's frame of its new size only waits at most: well past a zoom's
-    /// motion (about a third of a second), so the motion's end shows it. A motion whose end never came (its frame ticks
-    /// stopped) never keeps the terminal at its old size: a program that does not redraw never stops a resize.
-    static let commitMotionHoldTicks: UInt64 = 90
+    /// Refreshes from its request a riding terminal holds at most (0.30 s at 120 Hz, aligned with commit-motion cap):
+    /// prevents a stalled main-thread `finish()` from freezing a terminal for 0.75 s while still covering a full zoom.
+    static let commitMotionHoldTicks: UInt64 = 36
 
-    /// Whether `view`'s frame of its new size only, requested in refresh `requested`, waits in refresh `epoch`.
-    static func holdsForCommitMotion(_ view: TerminalSurfaceView, requested: UInt64, at epoch: UInt64) -> Bool {
-        ridesCommitMotion(view) && epoch &- requested < commitMotionHoldTicks
+    /// Stamps `generation` onto an already-pending request when it still targets `view`'s current wanted size and
+    /// resize generation and has not already completed as a pre-motion `READY_PROGRAM` frame.
+    func refreshCommitMotion(for view: TerminalSurfaceView, generation: UInt64) {
+        let id = ObjectIdentifier(view)
+        guard var request = requests[id],
+              let inFlight = view.frameOwnership.inFlight,
+              inFlight == view.frameOwnership.wanted?.size,
+              request.generation == view.frameOwnership.resizeGeneration,
+              view.hostFrame(present: false) != GHOSTTY_HOST_FRAME_READY_PROGRAM else { return }
+        request.motionGeneration = generation
+        requests[id] = request
+    }
+
+    /// Whether `view`'s ready frame in `state` waits during an active commit motion in refresh `epoch`.
+    /// Superseded requests (`inFlight != wanted?.size`) are never held so the newer target size can be sent immediately.
+    static func holdsForCommitMotion(
+        _ request: Request, state: ghostty_host_frame_e, of view: TerminalSurfaceView, at epoch: UInt64
+    ) -> Bool {
+        guard state == GHOSTTY_HOST_FRAME_READY || state == GHOSTTY_HOST_FRAME_READY_PROGRAM else { return false }
+        guard let host = view.superview as? TerminalHostView, host.ridesCommitMotion else { return false }
+        guard let inFlight = view.frameOwnership.inFlight, inFlight == view.frameOwnership.wanted?.size else { return false }
+        guard epoch &- request.epoch < commitMotionHoldTicks else { return false }
+        if request.generation != view.frameOwnership.resizeGeneration { return true }
+        if state == GHOSTTY_HOST_FRAME_READY { return true }
+        return request.motionGeneration != host.commitMotionGeneration || view.gridReports.isWaiting
     }
 }

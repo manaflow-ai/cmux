@@ -1,3 +1,4 @@
+import CmuxEgress
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -38,6 +39,23 @@ final class AgentPaneMediaGrants {
     /// The URL a web link already plays by, if it was fetched.
     func fetched(_ link: URL) -> String? {
         links[link]
+    }
+
+    /// Web fetches running now, by link and by whether each is held to click-free hops: the same
+    /// clip named twice in a reply, in several replies or in two panes downloads once.
+    private var running: [String: Task<Result<String, AgentPaneReplyError>, Never>] = [:]
+
+    /// The answer of the fetch of `link` already running with the same hold, else of `fetch`.
+    func once(
+        _ link: URL, held: Bool, _ fetch: @escaping @MainActor @Sendable () async -> Result<String, AgentPaneReplyError>
+    ) async -> Result<String, AgentPaneReplyError> {
+        let key = (held ? "held " : "any ") + link.absoluteString
+        if let task = running[key] { return await task.value }
+        let task = Task { await fetch() }
+        running[key] = task
+        let result = await task.value
+        running[key] = nil
+        return result
     }
 
     /// Grants the copy of web `link` at `file`.
@@ -98,24 +116,7 @@ final class AgentPaneMediaGrants {
 
     /// The media type `data` really is (by its first bytes, not the link), as an extension from
     /// ``types``; nil for anything that is not video or audio.
-    nonisolated static func sniff(_ data: Data) -> String? {
-        let bytes = [UInt8](data.prefix(12))
-        func ascii(_ range: Range<Int>) -> String? {
-            bytes.count >= range.upperBound ? String(bytes: bytes[range], encoding: .ascii) : nil
-        }
-        if ascii(4 ..< 8) == "ftyp", let brand = ascii(8 ..< 12) {
-            switch brand {
-            case "qt  ": return "mov"
-            case "M4A ", "M4B ": return "m4a"
-            default: return "mp4"
-            }
-        }
-        if bytes.starts(with: [0x1A, 0x45, 0xDF, 0xA3]) { return "webm" }
-        if ascii(0 ..< 3) == "ID3" || (bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0) { return "mp3" }
-        if ascii(0 ..< 4) == "RIFF", ascii(8 ..< 12) == "WAVE" { return "wav" }
-        if ascii(0 ..< 4) == "fLaC" { return "flac" }
-        return nil
-    }
+    nonisolated static func sniff(_ data: Data) -> String? { WebMedia.container(data) }
 
     /// Writes a private copy off the main actor, protected from other processes' orphan sweeps.
     func store(_ data: Data, ext: String) async -> URL? {
@@ -153,9 +154,12 @@ final class AgentPaneMediaGrants {
 
 extension AgentPaneModel {
     /// A video or audio file inside the roots (a video also in an attachment's read-only scope), of
-    /// any size, as a URL the pane plays. Web media is refused (the pane fetches nothing itself).
-    func loadReplyMedia(_ src: String) async -> [String: Any] {
-        if let url = URL(string: src), let scheme = url.scheme?.lowercased(), scheme != "file" { return await loadWebMedia(url) }
+    /// any size, as a URL the pane plays; or web media, fetched by the host (``loadWebMedia(_:src:auto:)``).
+    /// `auto` is the page's load without a click (web media only).
+    func loadReplyMedia(_ src: String, auto: Bool = false) async -> [String: Any] {
+        if let url = URL(string: src), let scheme = url.scheme?.lowercased(), scheme != "file" {
+            return await loadWebMedia(url, src: src, auto: auto)
+        }
         // A chat on another machine never reads this Mac's disk (cx-k21v): its agent names paths
         // there, and a path here with the same spelling is not its file. Its video (one its agent
         // named, or a composer chip's upload there) streams from that machine instead.
@@ -210,24 +214,40 @@ extension AgentPaneModel {
         AgentPaneReply.success(["src": AgentPaneMediaGrants.src(src, on: mediaOrigin)])
     }
 
-    /// An https video or audio link, fetched under the reply image setting and network rules
-    /// (after a click unless `agentPane.images.remote` is `always`); a link already fetched plays
-    /// its copy again.
-    private func loadWebMedia(_ url: URL) async -> [String: Any] {
+    /// An https video or audio link, fetched under the reply image setting and network rules; a
+    /// link already fetched plays its copy again. Under `click` (the default) a click's load
+    /// (`auto` false, a pending gesture, which it spends) fetches any public site up to
+    /// ``AgentPaneSafeFetch/maximumMediaBytes``; a click-free source
+    /// (``AgentPaneSafeFetch/clickFreeMediaHops(_:)``) loads with no click, held to its hosts and
+    /// to ``AgentPaneSafeFetch/maximumAutoMediaBytes``, spending no gesture; anything else waits
+    /// for a click. `always` fetches any site; `never` none.
+    private func loadWebMedia(_ url: URL, src: String, auto: Bool) async -> [String: Any] {
         guard url.scheme?.lowercased() == "https", AgentPaneSafeFetch.isFetchable(url) else { return Self.replyFailure(.mediaRefused) }
         let grants = AgentPaneMediaGrants.shared
         let setting = replyLinks.settings().remoteImages
         if setting == .never { return Self.replyFailure(.mediaRefused) }
         if let known = grants.fetched(url) { return mediaReply(known) }
-        if setting == .click, !transport.gestures.consume() { return Self.replyFailure(.gestureRequired) }
-        switch await replyLinks.mediaFetcher.fetch(url) {
-        case .failure(let error):
-            return Self.replyFailure(error)
-        case .success(let data):
-            guard let ext = AgentPaneMediaGrants.sniff(data), let file = await grants.store(data, ext: ext) else {
-                return Self.replyFailure(.mediaRefused)
+        var hops: Set<String>?
+        if setting == .click, auto || !transport.gestures.consume() {
+            guard let free = AgentPaneSafeFetch.clickFreeMediaHops(src) else { return Self.replyFailure(.gestureRequired) }
+            hops = free
+        }
+        let fetcher = replyLinks.mediaFetcher
+        let granted = await grants.once(url, held: hops != nil) {
+            let fetched = if let hops { await fetcher.fetch(url, within: hops) } else { await fetcher.fetch(url) }
+            switch fetched {
+            case .failure(let error):
+                return .failure(error)
+            case .success(let data):
+                guard let ext = AgentPaneMediaGrants.sniff(data), let file = await grants.store(data, ext: ext) else {
+                    return .failure(.mediaRefused)
+                }
+                return .success(grants.grant(file, for: url))
             }
-            return mediaReply(grants.grant(file, for: url))
+        }
+        switch granted {
+        case .failure(let error): return Self.replyFailure(error)
+        case .success(let src): return mediaReply(src)
         }
     }
 }

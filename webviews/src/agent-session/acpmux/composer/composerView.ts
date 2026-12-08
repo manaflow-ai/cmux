@@ -101,7 +101,7 @@ const composerReads = new PrefixFilter<AcpmuxRow>(
 /// a turn runs (the client keeps every row and list it did not change), so the value is read only when
 /// a member is new. A reconnect is one: the client reads the chat again and builds every row, the
 /// summary, the commands and the peers anew with the same contents, and each drew the composer again
-/// (Leo, 2026-11-22: "idk if the waiting for agent service bullshit has anything to do with it").
+/// (Leo, 2026-11-22: "idk if the waiting for agent service nonsense has anything to do with it").
 function sameMember(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]))

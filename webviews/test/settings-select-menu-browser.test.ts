@@ -266,7 +266,7 @@ await requireBrowserLane("settings-select-menu-browser.test.ts", async () => {
   }, 480_000);
 
   // Every menu, not only a select's (leo-workspace design/menus.md). Leo, 2026-10-22, on the
-  // right-click menu: "THERE'S SO MUCH BULLSHIT PADDING AND WHATNOT LIKE ALL OVER THE FUCKIGN PLACE";
+  // right-click menu: "There's so much nonsense padding and whatnot like all over the place";
   // 2026-10-29: "misaligned checkmark :( can we all audit the checkmarks and whatnot". The menus this
   // rule was applied to are held to it in both engines, and their 2x stills are written for the PR;
   // every other *Menu*.gallery variant is opened and measured, and its findings are printed.

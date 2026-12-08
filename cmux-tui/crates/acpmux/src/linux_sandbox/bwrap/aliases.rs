@@ -19,6 +19,8 @@ struct MountEntry {
     root: Option<PathBuf>,
     point: PathBuf,
     fs_type: String,
+    /// The mount source (`fsname` for FUSE), as the kernel lists it.
+    source: String,
     super_options: String,
 }
 
@@ -73,7 +75,7 @@ fn parse_mountinfo(mountinfo: &str) -> Result<Vec<MountEntry>, String> {
             return Err("invalid mountinfo".into());
         };
         let right: Vec<_> = right.split_whitespace().collect();
-        let [fs_type, _, super_options, ..] = right.as_slice() else {
+        let [fs_type, source, super_options, ..] = right.as_slice() else {
             return Err("invalid mountinfo".into());
         };
         let point = decode_mount_field(point).map(PathBuf::from)?;
@@ -92,6 +94,7 @@ fn parse_mountinfo(mountinfo: &str) -> Result<Vec<MountEntry>, String> {
             root,
             point,
             fs_type: (*fs_type).into(),
+            source: decode_mount_field(source)?,
             super_options: (*super_options).into(),
         });
     }
@@ -188,6 +191,27 @@ fn replaced_by_bwrap(path: &Path) -> bool {
 
 fn local_filesystem(fs_type: &str) -> bool {
     matches!(fs_type, "ext2" | "ext3" | "ext4" | "xfs" | "btrfs" | "tmpfs" | "f2fs" | "bcachefs")
+}
+
+/// The mount source every cmux projection carries (`cmux_tui_core::projection::FSNAME`),
+/// alone or followed by `:` and the person's Mac folder, percent-encoded.
+const PROJECTION_FSNAME: &str = "cmux-projection";
+
+/// A cmux projection (RFD 0007): the FUSE folder cmux mounts on a Cloud machine for a chat moved
+/// there from the person's Mac. Its server runs outside the sandbox, as the same user as this
+/// keeper, and serves only the Mac folder the person moved (or a git commit) plus the writes made
+/// through it, kept under its own cache directory; it exports no other host path, so it adds no
+/// alias the non-local refusal exists to catch. Any other FUSE or network filesystem (sshfs, nfs,
+/// 9p, virtiofs, another fsname) stays refused, a second mount of the same projection elsewhere
+/// is still caught by the same-device alias check, and so is any mount nested inside it.
+/// Faking this source needs a mount made by this user outside the sandbox, which can already
+/// write anything the agent could.
+fn cmux_projection(mount: &MountEntry) -> bool {
+    mount.fs_type == "fuse.cmux"
+        && mount
+            .source
+            .strip_prefix(PROJECTION_FSNAME)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
 }
 
 fn join_path(base: &Path, suffix: &Path) -> PathBuf {
@@ -504,7 +528,7 @@ fn check_trees(
             }
         }
         for (mount, view, underlying) in pieces {
-            if writable && !local_filesystem(&mount.fs_type) {
+            if writable && !local_filesystem(&mount.fs_type) && !cmux_projection(mount) {
                 reasons.insert(format!(
                     "{} is on non-local filesystem {}",
                     view.display(),

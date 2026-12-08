@@ -14,10 +14,10 @@ public import Foundation
 public nonisolated struct WorkspaceRowContent: Hashable, Sendable {
     /// Draw the user's icon (nil when the user set none or turned icons off).
     public var icon: WorkspaceIcon?
-    /// The workspace's color as the row's leading rail or full fill (`workspaceColors.indicatorStyle`,
+    /// The workspace's color as the row's glass tint, leading rail or full fill (`workspaceColors.indicatorStyle`,
     /// #25653); nil for the dot style, an uncolored workspace or `sidebar.showColors` off.
     public var rowColor: GroupColor?
-    /// How `rowColor` draws: `.leftRail` or `.fill` (`.dot` draws it as the icon instead).
+    /// How `rowColor` draws: `.glass`, `.leftRail` or `.fill` (`.dot` draws it as the icon instead).
     public var colorStyle: WorkspaceColorIndicatorStyle = .dot
     /// How a `.leftRail` row draws `rowColor`: its bar, wash and title tint (``WorkspaceRailLook/standard`` in the app).
     public var railLook = WorkspaceRailLook.standard

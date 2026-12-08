@@ -43,9 +43,7 @@ public struct DiffChangesScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(state.changeSet.title).font(.headline)
-                    if let source = state.changeSet.sourceLine {
-                        Text(source).font(.footnote).foregroundStyle(.secondary)
-                    }
+                    Text("\(state.changeSet.subtitle) · \(state.changeSet.files.count) \(state.changeSet.files.count == 1 ? "file" : "files")").font(.footnote).foregroundStyle(.secondary)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) { DiffOptionsMenu(state: state, allowsSplit: DiffLayout.allowsSplit(width: listWidth)) }
@@ -54,9 +52,10 @@ public struct DiffChangesScreen: View {
 
     private func summary(viewedCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(state.changeSet.filesChangedTitle).font(.headline)
+            Text("\(state.changeSet.files.count) \(state.changeSet.files.count == 1 ? "file" : "files") changed").font(.headline)
             HStack(spacing: 8) {
                 DiffCounts(additions: state.changeSet.additions, deletions: state.changeSet.deletions)
+                DiffStatBar(additions: state.changeSet.additions, deletions: state.changeSet.deletions)
                 Spacer()
                 Text("\(viewedCount) of \(state.changeSet.files.count) viewed").font(.footnote).foregroundStyle(.secondary)
                     .contentTransition(.numericText())
@@ -86,6 +85,26 @@ public struct DiffCounts: View {
         .fixedSize()
         .accessibilityElement()
         .accessibilityLabel(Text("\(additions) additions, \(deletions) deletions"))
+    }
+}
+
+/// GitHub's five squares.
+struct DiffStatBar: View {
+    let additions: Int
+    let deletions: Int
+
+    var body: some View {
+        let total = max(additions + deletions, 1)
+        let green = Int((Double(additions) / Double(total) * 5).rounded())
+        let red = min(5 - green, Int((Double(deletions) / Double(total) * 5).rounded()))
+        HStack(spacing: 2) {
+            ForEach(0..<5, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(index < green ? Color.cmuxMobileDiffAddText : (index < green + red ? Color.cmuxMobileDiffDelText : Color.cmuxMobileFillSelected))
+                    .frame(width: 8, height: 8)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

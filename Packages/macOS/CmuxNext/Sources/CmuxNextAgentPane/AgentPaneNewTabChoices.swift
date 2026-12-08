@@ -30,6 +30,17 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// Typed in the page's own field (its Terminal or Browser pick), not one of its setup actions (Sign In, Install, Log
     /// In): only these follow a Cloud chat the page was opened from to its machine (cmux#57249).
     public var picked: Bool
+    /// Browser: the machine whose localhost the tab reaches through a proxy on this Mac (a Cloud v2 chat's Cloud
+    /// browser, ``AgentPaneOpenTabMachine``); nil for every other open.
+    public var machine: AgentPaneOpenTabMachine?
+    /// Terminal: the name of the Cloud machine whose shell `text` opens (a Cloud v2 chat's Terminal); the tab wears
+    /// the cloud, as a Cloud machine's own terminal does. Nil for every other open.
+    public var cloudTerminal: String?
+    /// Terminal: the program and arguments that open that machine's shell (`machine.argv`, the Cloud v2 bridge's
+    /// `terminalArgv`). The tab starts on it instead of a shell of this Mac that `text` is typed into, so no launch
+    /// line shows on the screen or as the tab's name, and the tab ends with the machine's shell. Nil when the page
+    /// names none (an older bridge): `text` is typed, as before.
+    public var cloudProgram: [String]?
 
     public init(kind: AgentPaneTabKind, text: String, cwd: String? = nil, search: Bool = false, run: Bool = true, keep: Bool = false,
                 profile: AgentPaneOpenTabProfile? = nil, inPlace: Bool = false, picked: Bool = false, beside: Bool = false) {
@@ -50,4 +61,10 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// (Lawrence 2026-11-11: "we should instead just open it as replacement of current page, so a
     /// navigation"). `newTab.picksFollowLinks` still sends terminals and chats where links go.
     public var navigatesInPlace: Bool { kind == .browser && !beside && !keep }
+
+    /// Whether this pick, on a page beside a lone chat, docks the chat left so the pick's pane is the column on its
+    /// right (main pane layout): a terminal, or a browser asked for in a new tab. A navigation docks nothing: the
+    /// address loads in the page's tab beside the chat's, as a lone chat's New Browser Tab stays a tab in its pane
+    /// (#49625; Lucas 2026-12-05: "it opens as a split to my 1st tab"). Nor do the create buttons or a setup action.
+    public var docksLoneChat: Bool { !keep && !inPlace && !navigatesInPlace }
 }

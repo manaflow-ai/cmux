@@ -12,7 +12,7 @@
 // pasted key, sent once to the host and cleared here. With a team, Connect asks whose it is.
 //
 // Leo, 2026-11-24: "i think we might as well just go ahead and add a bunch of integrations into our
-// app that people would want... we can just set up allllll the backend shit and whatever may be
+// app that people would want... we can just set up allllll the backend stuff and whatever may be
 // useful.... just code up and merge the ones we care about if they dont already exist"
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";

@@ -30,6 +30,19 @@ public final class BrowserEntry {
         state.history = history
     }
 
+    /// The state this entry's omnibar shows now: its held waking address while a woken or recreated page
+    /// still reports none, else the page's current state.
+    @MainActor public var effectiveState: BrowserTabState {
+        let live = tab.state
+        let held = chrome != nil ? chrome?.wakingAddress : state.wakingAddress
+        return BrowserWakingAddress.shownState(for: live, holding: held)
+    }
+
+    /// The address this entry shows now (`BrowserChromeView.omnibarURL(for: effectiveState)`).
+    @MainActor public var effectiveURL: URL? {
+        BrowserChromeView.omnibarURL(for: effectiveState)
+    }
+
     /// A window's focus moved: `focusedTab` is the key of the browser tab that has its keyboard (nil when a
     /// terminal, chat, Home or the sidebar has it) and `key` is this tab's. A tab shown in another window keeps
     /// what that window's focus gave it; a tab shown nowhere does not have the keyboard.

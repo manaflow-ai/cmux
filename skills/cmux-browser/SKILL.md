@@ -25,6 +25,17 @@ storage, downloads, history and incognito tabs. Reach it in this order:
    (also `list`, `close --session NAME`, `guide`). `cmux browser repl` is
    the planned name for the same thing.
 
+Which host a call reaches: the browser host of the daemon your session
+belongs to (`CMUX_TUI_SOCKET`; a Chief's agents name it through the Chief
+home's `state/app-daemon.sock` link). Only that host reaches the app's own
+tabs (`engine: "cef"`, `tabs.list({ all: true })`). When a call answers
+`engine_unavailable: ... not connected` or `tabs.list({ all: true })` is
+empty while the person's tabs are open, the app's tabs are still driven in
+the background with the per-tab commands below (`cmux browser <tab_…>
+snapshot|click|type|upload ...`). Never switch the person's window, workspace
+or tab to reach a cmux tab, and never use Computer Use on the cmux window for
+a web page: report the error with the socket it names instead.
+
 Read [references/repl-guide.md](references/repl-guide.md) (the REPL's own
 guide) before the first call. What it gives you that the per-tab commands
 below do not:
@@ -273,8 +284,8 @@ no data:
 `cmux browser screenshot-page`, `browser screenshot-section`,
 `browser toggle-developer-tools`, `browser show-javascript-console`,
 `browser delete-site-data`,
-`browser toggle-design-mode`, `browser toggle-focus-mode`,
-`browser toggle-react-grab`. List them with `cmux action list --noun browser`.
+`browser toggle-design-mode` (Annotate Page), `browser toggle-focus-mode`.
+List them with `cmux action list --noun browser`.
 Page zoom of an app browser tab is `cmux tab <tab_…> zoom in|out|reset`, which
 runs the app's zoom action on the tab's pane (the tab must be the one its pane
 shows); the CLI never writes the browser tab record.

@@ -33,6 +33,20 @@
 //!   chrome derives from, the picture its windows show, its terminal theme and the rest of its
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
+//! - `{"type":"folder_access","enabled":bool}`: Settings > Mobile > Let iPhones Browse Folders,
+//!   sent at start and on every change. Off refuses `folders` and reads beyond the shared folders,
+//!   and forgets each phone's folder alert record (`folders.rs`; `drop_phone` forgets one).
+//!
+//! - `{"type":"daemon","state":"starting"|"restoring"|"ready","waited_ms":N}`: the app's own
+//!   cmux-tui daemon while the app connects to it (a cold launch starts hostd before the daemon
+//!   answers): a phone's `daemon` channel waits for `ready` and hears each step
+//!   (`daemon_ready.rs`). An app that never sends it is ready from the start.
+//! - `{"type":"going_offline","reason":"quit|sleep|connections_off|signed_out"}`: the app is
+//!   about to let hostd go for that reason (cmux quits, the Mac goes to sleep, the person turned
+//!   iPhone connections off, or signed out). hostd says so on its signaling socket and answers
+//!   `went_offline` once the service kept it (or could not), within [`crate::host::OFFLINE_WAIT`],
+//!   so phones say why this Mac is offline (cmux-next-ios/PROTOCOL.md "Why a Mac is offline"). After
+//!   `sleep` the socket sends no application ping; a wake (`network_changed`) opens a new one.
 //!
 //! End of stdin means the app is gone: the process exits.
 //!
@@ -119,8 +133,52 @@ pub type AcpmuxEndpoint = Option<(String, Option<String>)>;
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
 static DROPS: OnceLock<broadcast::Sender<String>> = OnceLock::new();
+/// `going_offline` lines on their way to the host loop (`host::run`).
+static OFFLINE: OnceLock<broadcast::Sender<OfflineReason>> = OnceLock::new();
+
+/// Why the app lets hostd go (`going_offline`, cmux-next-ios/PROTOCOL.md "Why a Mac is offline").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OfflineReason {
+    /// cmux quits.
+    Quit,
+    /// The Mac goes to sleep: the signaling socket stays half open while it sleeps.
+    Sleep,
+    /// The person turned Settings > Mobile > Allow iPhone Connections off.
+    ConnectionsOff,
+    /// The person signs out of cmux on this Mac.
+    SignedOut,
+}
+
+impl OfflineReason {
+    /// The word on the signaling socket ([`cmux_mobile_link::signaling::OFFLINE_REASONS`]).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quit => "quit",
+            Self::Sleep => "sleep",
+            Self::ConnectionsOff => "connections_off",
+            Self::SignedOut => "signed_out",
+        }
+    }
+}
+
+/// The host loop's `going_offline` requests (`host::run` subscribes once, at its start).
+pub fn going_offline_requests() -> broadcast::Receiver<OfflineReason> {
+    OFFLINE.get_or_init(|| broadcast::channel(8).0).subscribe()
+}
+
+/// The app's `going_offline`: to the host loop, which says it on the signaling socket and answers
+/// `went_offline`; with no host loop running yet (no socket to say it on), `went_offline` at once.
+pub fn going_offline(reason: OfflineReason) {
+    if OFFLINE.get_or_init(|| broadcast::channel(8).0).send(reason).is_err() {
+        emit(&Event::WentOffline { reason, noted: false });
+    }
+}
 static PHONE_CREDENTIALS: std::sync::Mutex<Option<std::collections::HashMap<String, Secret>>> =
     std::sync::Mutex::new(None);
+/// Counts each `phone_credentials` line, so a phone's channel that is waiting for its
+/// credential (or running without one) hears when the app hands it over.
+static PHONE_CREDENTIALS_CHANGED: OnceLock<watch::Sender<u64>> = OnceLock::new();
 
 /// A current authenticated Cloud machine link supplied by the signed-in Mac
 /// app. Socket paths are never accepted from the phone.
@@ -216,6 +274,36 @@ pub fn phone_credential(phone_device_id: &str) -> Option<String> {
 pub fn set_phone_credentials(credentials: std::collections::HashMap<String, Secret>) {
     let lowered = credentials.into_iter().map(|(id, token)| (id.to_lowercase(), token)).collect();
     *PHONE_CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner()) = Some(lowered);
+    phone_credentials_sender().send_modify(|count| *count = count.wrapping_add(1));
+}
+
+fn phone_credentials_sender() -> &'static watch::Sender<u64> {
+    PHONE_CREDENTIALS_CHANGED.get_or_init(|| watch::channel(0).0)
+}
+
+/// Ticks each time the app hands over the phones' credentials (`phone_credentials`).
+pub fn phone_credentials_changed() -> watch::Receiver<u64> {
+    phone_credentials_sender().subscribe()
+}
+
+/// Phone `phone_device_id`'s own acpmux credential, waiting up to `wait` for the app to hand
+/// it over. A phone's channel can open before the app has issued its credential (the Mac app
+/// just started, acpmux restarted, the phone was just paired): on the shared dashboard token it
+/// would be a stranger to acpmux for the channel's whole life (T45, Aziz's bypassPermissions
+/// chat refused on his own phone, 2026-12-05). None when none arrives in time.
+pub async fn wait_for_phone_credential(phone_device_id: &str, wait: Duration) -> Option<String> {
+    // Subscribed before the first read: a hand-over between the two is not missed.
+    let mut changed = phone_credentials_changed();
+    if let Some(credential) = phone_credential(phone_device_id) {
+        return Some(credential);
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    while let Ok(Ok(())) = tokio::time::timeout_at(deadline, changed.changed()).await {
+        if let Some(credential) = phone_credential(phone_device_id) {
+            return Some(credential);
+        }
+    }
+    None
 }
 
 /// Phone device ids the app removed, as they arrive (lowercased).
@@ -320,6 +408,38 @@ pub enum Inbound {
         #[serde(default)]
         desktops: bool,
         links: Vec<CloudLink>,
+    },
+    /// The app's own cmux-tui daemon: starting, restoring or ready (`daemon_ready.rs`). An app
+    /// that never sends it is ready from the start.
+    Daemon(crate::daemon_ready::Readiness),
+    /// The app is about to let hostd go for `reason` (cmux-next-ios/PROTOCOL.md "Why a Mac is
+    /// offline"); answered with `went_offline`.
+    GoingOffline {
+        reason: OfflineReason,
+    },
+    /// The person's "hand sign-ins to iPhone" switch (`site_data.rs`); on until this line.
+    SiteDataHandoff {
+        enabled: bool,
+    },
+    /// The person's Let iPhones Browse Folders switch (`folders.rs`); on until this line,
+    /// and off forgets every phone's record of its folder alert.
+    FolderAccess {
+        enabled: bool,
+    },
+    /// What the app read from a tab's store for `need_site_data` `request`. Never logged.
+    SiteData {
+        request: u64,
+        data: Box<crate::site_data::FromApp>,
+    },
+    /// The app could not read the tab's store for `request`.
+    SiteDataFailed {
+        request: u64,
+        reason: String,
+    },
+    /// The person's "Let Your Phone Start cmux" switch (`mobile.startFromPhone`,
+    /// `standby_setup.rs`); off until this line.
+    Standby {
+        enabled: bool,
     },
 }
 
@@ -431,6 +551,14 @@ pub enum Event {
     NeedCloudLinks {
         request: u64,
     },
+    /// Read the cookies and local storage of browser tab `surface` for `site` only
+    /// (`site_data.rs`); answer `site_data` or `site_data_failed` for `request`.
+    NeedSiteData {
+        request: u64,
+        surface: u64,
+        site: String,
+        url: String,
+    },
     SessionExposureState {
         available: bool,
         configured: bool,
@@ -441,6 +569,20 @@ pub enum Event {
         session_id: String,
         allowed: bool,
         reason: String,
+    },
+    /// Where starting cmux from a phone stands (`standby_setup.rs`): `on`, `off` or `failed`
+    /// with a short reason, and the last wake the standby helper judged.
+    StandbyState {
+        state: String,
+        reason: Option<String>,
+        last_wake: Option<crate::standby::WakeRecord>,
+    },
+    /// The answer to `going_offline`: `noted` when the service kept the reason (phones see it once
+    /// the socket closes, at once for `sleep`); false when hostd had no socket, the service is
+    /// older or did not answer within [`crate::host::OFFLINE_WAIT`]. The app may let hostd go now.
+    WentOffline {
+        reason: OfflineReason,
+        noted: bool,
     },
 }
 
@@ -481,6 +623,8 @@ pub struct Supplied {
     /// Simulator surface sources the app starts for the `surface` service.
     pub surface: std::sync::Arc<crate::browser::BrowserBroker>,
     pub session_exposure: watch::Receiver<SessionExposure>,
+    /// The person's "Let Your Phone Start cmux" switch, once the app sent it.
+    pub standby: watch::Receiver<Option<bool>>,
 }
 
 /// Reads stdin until it ends, then exits the process (the app is gone).
@@ -490,6 +634,7 @@ pub fn spawn_stdin_reader() -> Supplied {
     let (devices_tx, devices) = watch::channel(None);
     let (identity_tx, identity) = watch::channel(None);
     let (exposure_tx, session_exposure) = watch::channel(load_session_exposure());
+    let (standby_tx, standby) = watch::channel(None);
     let initial = exposure_tx.borrow().clone();
     emit_exposure_state(&initial);
     let browser = std::sync::Arc::new(crate::browser::BrowserBroker::new(std::sync::Arc::new(emit)));
@@ -573,6 +718,8 @@ pub fn spawn_stdin_reader() -> Supplied {
                     resolve_cloud_links(request, paid, desktops, links);
                 }
                 Some(Inbound::DropPhone { phone_device_id }) => {
+                    // A removed phone loses its folder grant with its links.
+                    crate::folders::forget_phone(&phone_device_id);
                     let _ =
                         DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
                 }
@@ -586,6 +733,17 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::SurfaceFailed { request, reason }) => surfaces.answer(request, Err(reason)),
                 Some(Inbound::SurfaceGone { tab }) => surfaces.gone(&tab),
+                Some(Inbound::Daemon(readiness)) => crate::daemon_ready::set(readiness),
+                Some(Inbound::GoingOffline { reason }) => going_offline(reason),
+                Some(Inbound::SiteDataHandoff { enabled }) => crate::site_data::set_enabled(enabled),
+                Some(Inbound::FolderAccess { enabled }) => crate::folders::set_enabled(enabled),
+                Some(Inbound::SiteData { request, data }) => crate::site_data::answer(request, Ok(*data)),
+                Some(Inbound::SiteDataFailed { request, reason }) => {
+                    crate::site_data::answer(request, Err(reason));
+                }
+                Some(Inbound::Standby { enabled }) => {
+                    standby_tx.send_replace(Some(enabled));
+                }
                 None => tracing::warn!("ignoring an unknown control line"),
             }
         }
@@ -593,7 +751,7 @@ pub fn spawn_stdin_reader() -> Supplied {
         crate::size_release::stop_and_release(crate::size_release::EXIT_WAIT).await;
         std::process::exit(0);
     });
-    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure }
+    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure, standby }
 }
 
 /// The wire name of a transport.
@@ -736,6 +894,37 @@ mod tests {
             Some(Inbound::BrowserGone { tab: "s4".into() })
         );
         assert_eq!(Inbound::parse(r#"{"type":"network_changed"}"#), Some(Inbound::NetworkChanged));
+        for (word, reason) in [
+            ("quit", OfflineReason::Quit),
+            ("sleep", OfflineReason::Sleep),
+            ("connections_off", OfflineReason::ConnectionsOff),
+            ("signed_out", OfflineReason::SignedOut),
+        ] {
+            assert_eq!(
+                Inbound::parse(&format!(r#"{{"type":"going_offline","reason":"{word}"}}"#)),
+                Some(Inbound::GoingOffline { reason })
+            );
+            // The word hostd says on the socket is the word the service keeps.
+            assert_eq!(reason.as_str(), word);
+            assert!(cmux_mobile_link::signaling::OFFLINE_REASONS.contains(&word));
+        }
+        assert_eq!(Inbound::parse(r#"{"type":"going_offline","reason":"lunch"}"#), None);
+        assert_eq!(Inbound::parse(r#"{"type":"going_offline"}"#), None);
+        assert_eq!(
+            Inbound::parse(r#"{"type":"folder_access","enabled":true}"#),
+            Some(Inbound::FolderAccess { enabled: true })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"daemon","state":"restoring","waited_ms":5000}"#),
+            Some(Inbound::Daemon(crate::daemon_ready::Readiness {
+                state: crate::daemon_ready::State::Restoring,
+                waited_ms: Some(5000),
+            }))
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"daemon","state":"ready"}"#),
+            Some(Inbound::Daemon(crate::daemon_ready::Readiness::default()))
+        );
         assert_eq!(
             Inbound::parse(
                 r#"{"type":"cloud_links","request":7,"links":[{"machine_id":"m","team_id":"t","name":"Cloud","socket":"/tmp/s","owner":true}]}"#
@@ -815,8 +1004,12 @@ mod tests {
         assert_eq!(links[0].socket, None);
     }
 
+    /// The credentials are one process-wide set: the tests that set it take turns.
+    static CREDENTIALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn phone_credentials_replace_the_set_and_never_print() {
+        let _turn = CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(Inbound::PhoneCredentials { credentials }) =
             Inbound::parse(r#"{"type":"phone_credentials","credentials":{"AB-1":"tok"}}"#)
         else {
@@ -828,6 +1021,40 @@ mod tests {
         assert_eq!(phone_credential("AB-1").as_deref(), Some("tok"));
         set_phone_credentials(Default::default());
         assert_eq!(phone_credential("ab-1"), None, "a phone the app no longer lists has none");
+    }
+
+    /// T45: a phone's channel that opens before the app hands over the phone's credential
+    /// waits for it (bounded), so the phone is itself to acpmux from its first request.
+    #[test]
+    fn a_channel_waits_for_a_credential_handed_over_late_and_gives_up_in_time() {
+        let _turn = CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            set_phone_credentials(Default::default());
+            let late = tokio::spawn(async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                set_phone_credentials([("other".to_owned(), Secret("x".into()))].into_iter().collect());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                set_phone_credentials(
+                    [("Late-Phone".to_owned(), Secret("tok".into()))].into_iter().collect(),
+                );
+            });
+            let got = wait_for_phone_credential("late-phone", Duration::from_secs(10)).await;
+            assert_eq!(got.as_deref(), Some("tok"), "another phone's hand-over does not end the wait");
+            late.await.unwrap();
+            // Already here: no wait at all.
+            let started = tokio::time::Instant::now();
+            assert_eq!(
+                wait_for_phone_credential("late-phone", Duration::from_secs(10)).await.as_deref(),
+                Some("tok")
+            );
+            assert!(started.elapsed() < Duration::from_secs(1));
+            // None comes: the wait ends at its bound.
+            set_phone_credentials(Default::default());
+            let started = tokio::time::Instant::now();
+            assert_eq!(wait_for_phone_credential("late-phone", Duration::from_millis(100)).await, None);
+            assert!(started.elapsed() >= Duration::from_millis(100));
+        });
     }
 
     #[test]
@@ -844,6 +1071,11 @@ mod tests {
             r#"{"type":"phone_up","session_id":"s","phone_device_id":"p","transport":"wireguard","path":"turn-tls"}"#
         );
         assert_eq!(serde_json::to_string(&Event::NeedToken).unwrap(), r#"{"type":"need_token"}"#);
+        assert_eq!(
+            serde_json::to_string(&Event::WentOffline { reason: OfflineReason::ConnectionsOff, noted: true })
+                .unwrap(),
+            r#"{"type":"went_offline","reason":"connections_off","noted":true}"#
+        );
         let request = |registered_at_ms| Event::PairRequest {
             phone_device_id: "p".into(),
             name: "n".into(),
@@ -887,6 +1119,52 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Event::Waiting { reason: "x".into(), retry_in_seconds: 2 }).unwrap(),
             r#"{"type":"waiting","reason":"x","retry_in_seconds":2}"#
+        );
+    }
+
+    /// The standby switch and its state line (PROTOCOL.md "Starting cmux from a phone").
+    #[test]
+    fn standby_lines() {
+        assert_eq!(
+            Inbound::parse(r#"{"type":"standby","enabled":true}"#),
+            Some(Inbound::Standby { enabled: true })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"standby","enabled":false}"#),
+            Some(Inbound::Standby { enabled: false })
+        );
+        assert_eq!(Inbound::parse(r#"{"type":"standby"}"#), None);
+        // A devices line from an app that names its phones, and one from an older app that does not.
+        let named = Inbound::parse(
+            r#"{"type":"devices","devices":[{"id":"p","identity_key":"04","approval_key":"04","name":"Aziz's iPhone"}],"denied":[]}"#,
+        );
+        let Some(Inbound::Devices(trust)) = named else { panic!("devices line did not parse") };
+        assert_eq!(trust.devices[0].name, "Aziz's iPhone");
+        let unnamed = Inbound::parse(
+            r#"{"type":"devices","devices":[{"id":"p","identity_key":"04","approval_key":"04"}],"denied":[]}"#,
+        );
+        let Some(Inbound::Devices(trust)) = unnamed else { panic!("devices line did not parse") };
+        assert_eq!(trust.devices[0].name, "");
+        assert_eq!(
+            serde_json::to_string(&Event::StandbyState { state: "on".into(), reason: None, last_wake: None })
+                .unwrap(),
+            r#"{"type":"standby_state","state":"on","reason":null,"last_wake":null}"#
+        );
+        let wake = crate::standby::WakeRecord {
+            at_ms: 5,
+            phone_device_id: "p".into(),
+            name: "Phone".into(),
+            result: crate::standby::WakeResult::Refused,
+            reason: Some(crate::standby::Refusal::Stale),
+        };
+        assert_eq!(
+            serde_json::to_string(&Event::StandbyState {
+                state: "on".into(),
+                reason: None,
+                last_wake: Some(wake)
+            })
+            .unwrap(),
+            r#"{"type":"standby_state","state":"on","reason":null,"last_wake":{"atMs":5,"phoneDeviceId":"p","name":"Phone","result":"refused","reason":"stale"}}"#
         );
     }
 }

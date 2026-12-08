@@ -14,7 +14,7 @@ import os
 extension PageWebView {
     var chromiumZoomScript: String {
         PageChromiumDocumentScripts.pageZoomScript(
-            backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
+            backingScale: Double(window?.backingScaleFactor ?? WindowlessScale.current ?? 1))
     }
 
     /// Re-syncs every Chromium page in a view subtree with its AppKit state.
@@ -247,7 +247,7 @@ extension PageWebView {
         if descriptor.isAgentPage {
             let descriptor = descriptor
             let channel = ChromiumQuestionKeyChannel(page: page, owns: descriptor.owns)
-            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelInvalidated?() }
+            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelChanged?() }
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
@@ -303,7 +303,13 @@ extension PageWebView {
             return
         }
         guard chromiumStart?.isCancelled == false, chromiumSession === session else { return }
-        if let questionKeys { session.questionKeys = questionKeys }
+        if let questionKeys {
+            session.questionKeys = questionKeys
+            // The owner may have tried to bind while the setup ran (a page built again with a question
+            // already waiting) and found no channel; no later question change tells it to try again,
+            // so Return in the typed answer reached the page as a plain key and was refused.
+            onQuestionKeyChannelChanged?()
+        }
         chatLaunchMark("setup_done")
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.setupDone)
@@ -501,7 +507,7 @@ extension PageWebView {
     /// says nothing of its drop, so the relay's native confirmation never comes. Before, such a drop
     /// reported nothing, the chat never learned the files' paths, and the composer streamed every
     /// byte of them through the page (a 188 MB Finder recording took 128 s; Leo, 2026-11-22: "IT
-    /// IS LITERALLY COMING FROM FUCKING DISK ... WHAT THE FUCK ARE WE LOADING IT TO!?"). It is
+    /// is literally coming from disk ... What are we loading it to!?"). It is
     /// taken as that drag's drop when the drag is over natively (``chromiumDragFinished``: the
     /// mouse is up and the drag pasteboard, which page script cannot write, still holds those
     /// files) within ``chromiumDropWindow`` of its entry. It carries no event, so the host records

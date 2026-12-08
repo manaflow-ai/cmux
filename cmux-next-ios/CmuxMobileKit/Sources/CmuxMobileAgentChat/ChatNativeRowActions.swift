@@ -17,6 +17,13 @@ enum ChatNativeRowActions {
         case .prompt(let text, _, _, let isLast):
             let turnID = row.turnID
             actions.selectionMenu = { _ in promptRows(turnID: turnID, text: text, isLast: isLast, context: context) }
+            // Show more / Show less (`PromptFold`): the bubble opens and folds in place.
+            actions.hit = { hit in
+                guard case .toggle(let key) = hit else { return }
+                let open = disclosures.isOpen(key) ?? false
+                toggleDisclosure(context.foldHold, key: key, in: disclosures) { disclosures.set(key, !open) }
+            }
+            return
         case .tool(let call):
             let openFile = context.openFile
             actions.selectionMenu = { _ in
@@ -97,6 +104,12 @@ enum ChatNativeRowActions {
                 case .retry: store.retry(turn)
                 default: break
                 }
+            }
+            return
+        case .worked(let line):
+            // The line opens and closes in place (its state is the row's, a stopped turn's open by default).
+            actions.hit = { hit in
+                if case .toggle(let key) = hit { toggleDisclosure(context.foldHold, key: key, in: disclosures) { disclosures.set(key, !line.open) } }
             }
             return
         default:

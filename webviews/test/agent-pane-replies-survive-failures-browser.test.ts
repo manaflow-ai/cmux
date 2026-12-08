@@ -4,7 +4,7 @@
 // on its reply after tool calls, a subagent and another agent's message mid-turn; a turn a notice opened;
 // a turn the API refused (429) or failed (529, its error streamed as text); a turn whose stream dropped
 // mid-reply; and the turns after all of those (Leo, 2026-11-15, ask-65b54490d2: "i feel like the gui
-// recovery for when api errors or whatever happen is pretty s**t it just stops rendering messages";
+// recovery for when api errors or whatever happen is pretty bad it just stops rendering messages";
 // ask-ef59fa0eb0: "w*f is happening here?", every turn an empty "Worked for Ns"). Runs the real pane in
 // Chromium and WebKit (the app's engine) against a stand-in acpmux that streams the records live.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";

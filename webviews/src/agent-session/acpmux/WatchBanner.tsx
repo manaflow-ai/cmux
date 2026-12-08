@@ -9,25 +9,31 @@ import { watchedApp } from "./watchBannerModel";
 /// from the top of the chat (ui/popupSurface.css `data-enter`).
 /// `bridged`: a Claude or Codex desktop session acpmux delivers replies into (`bridgedWatch`), so the hint
 /// says where a reply goes instead of that it takes the session over.
+/// `held`: a terminal holds the chat's own conversation (`heldByTerminal`). The chat takes it back by itself when
+/// that terminal's agent ends; Switch to Chat, or a reply, takes it back now.
 export function WatchBanner({
   family,
   bridged = false,
+  held = false,
   onTakeOver,
   onContinue,
 }: {
   family: string;
   bridged?: boolean;
+  held?: boolean;
   onTakeOver(): void;
   onContinue?(): void;
 }) {
   const t = useT();
   return (
     <div className="acpmux-link-missing acpmux-watch-banner" data-enter="top">
-      <p>{t("watch.banner", { app: watchedApp(family) })}</p>
-      <p className="acpmux-watch-hint">{t(bridged ? "watch.composerBridged" : "watch.composer")}</p>
+      <p>{held ? t("watch.held") : t("watch.banner", { app: watchedApp(family) })}</p>
+      <p className="acpmux-watch-hint">
+        {t(held ? "watch.heldComposer" : bridged ? "watch.composerBridged" : "watch.composer")}
+      </p>
       <p className="acpmux-live-chat-actions">
         <button type="button" className="acpmux-folder-choice-button" onClick={onTakeOver}>
-          {t("watch.takeOver")}
+          {t(held ? "watch.switchToChat" : "watch.takeOver")}
         </button>
         {onContinue && (
           <button type="button" className="acpmux-folder-choice-button" onClick={onContinue}>

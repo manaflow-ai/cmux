@@ -5,10 +5,10 @@ set -u
 d=$(cd "$(dirname "$0")" && pwd)
 url='@URL@'; ref='@REF@'; dir="$HOME/@DIRECTORY@"; github=@GITHUB@
 host='@HOST@'; key="credential.https://$host"
-cred=none; helper=""; rewrite=""; status=failed; sha=""; why=""; fresh=""; tip=""; warm=""; fill=none
+cred=none; helper=""; rewrite=""; via=""; cached=false; status=failed; sha=""; why=""; fresh=""; tip=""; warm=""; fill=none
 result() {
-  printf '{"status":"%s","url":"%s","ref":"%s","dir":"%s","credential":"%s","sha":"%s","fill":"%s"}\n' \
-    "$status" "$url" "$ref" "$dir" "$cred" "$sha" "$fill" >"$d/repo-status.json.tmp" && mv -f "$d/repo-status.json.tmp" "$d/repo-status.json"
+  printf '{"status":"%s","url":"%s","ref":"%s","dir":"%s","credential":"%s","sha":"%s","fill":"%s","git_cache":%s}\n' \
+    "$status" "$url" "$ref" "$dir" "$cred" "$sha" "$fill" "$cached" >"$d/repo-status.json.tmp" && mv -f "$d/repo-status.json.tmp" "$d/repo-status.json"
 }
 die() { status=failed; result; echo "cmux repo: $1" >&2; exit 1; }
 # Nothing inherited or configured may ask another credential source or log a request (git's
@@ -42,6 +42,21 @@ fi
 # Off GitHub: the person's token for this host, sealed to the machine (`cmux gitlab credential`).
 if [ "$github" = 0 ] && [ -f "$HOME/.config/cmux/git-hosts/$host" ] && [ -n "$cm" ]; then creds="cmux-gitlab"; fi
 creds="$creds anonymous"
+# The machine's git cache (cmux-git-cache, `cmux host git-cache serve`): while it listens it writes
+# this include, which /etc/gitconfig names, so an agent's plain `git clone` of github.com is
+# served from the machine's warm mirror (or a fleet peer's) instead of GitHub. This step reads no
+# system config (below), so it names the proxy itself: each GitHub path but the edge goes through
+# the cache first, and direct as before when that fails. The cache's helper asks the path's own
+# helper for the caller's credentials (git hands its -c values to the helper it runs), so the
+# cache serves only what that path may read. `CMUX_GIT_CACHE=0` keeps this start direct.
+cache_include=/run/cmux/git-cache/gitconfig
+proxy=""; cache_helper=""
+if [ "$github" = 1 ] && [ "${CMUX_GIT_CACHE:-1}" != 0 ] && [ -f "$cache_include" ] &&
+  head -n 1 "$cache_include" | grep -q '^# cmux git cache (managed'; then
+  proxy=$(sed -n 's|^\[url "\(http://127\.0\.0\.1:[0-9][0-9]*\)/github\.com/"\]$|\1|p' "$cache_include" | head -n 1)
+  cache_helper=$(sed -n 's/^[[:space:]]*helper = //p' "$cache_include" | head -n 1)
+  [ -n "$proxy" ] && [ -n "$cache_helper" ] || proxy=""
+fi
 # From here git reads no user or system config (a username that is a secret, an askpass, a
 # helper, a trace target): the chosen helper comes on the command line.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -66,13 +81,25 @@ g() {
     set -- -c "$key.helper=$helper" -c "$key.useHttpPath=true" "$@"
   fi
   if [ -n "$rewrite" ]; then set -- -c "$rewrite" "$@"; fi
+  if [ -n "$via" ]; then
+    set -- -c "url.$proxy/github.com/.insteadOf=https://github.com/" \
+      -c "credential.$proxy.helper=$cache_helper" -c "credential.$proxy.useHttpPath=true" "$@"
+  fi
   git -c credential.helper= -c core.askPass= -c credential.username= -c "$key.username=" "$@"
 }
 # A clone or fetch with each path until one works; the checkout after it keeps that path.
 # A clone that failed half way (its checkout) is removed before the next path tries.
+# Each path through the machine's git cache first (`cache`), then direct.
+cache() { [ -n "$proxy" ] && [ "$cred" != edge ]; }
 net() {
   for c in $creds; do
-    use "$c"; g "$@" && return 0
+    use "$c"
+    if cache; then
+      via=1; g "$@" && { cached=true; return 0; }
+      [ -n "$fresh" ] && rm -rf "$dir"
+      echo "cmux repo: the machine's git cache could not serve $url on the $c path; going direct" >&2
+    fi
+    via=""; g "$@" && return 0
     [ -n "$fresh" ] && rm -rf "$dir"
   done
   cred=none
@@ -160,7 +187,8 @@ if [ "${1:-}" = fill ]; then
   # Appended to, never truncated: a symlink planted there is removed, not followed.
   { [ ! -L "$history_lock" ] || rm -f "$history_lock"; } && exec 9>>"$history_lock" || exit 1
   if command -v flock >/dev/null 2>&1; then flock 9 || exit 1; fi
-  g -C "$dir" sparse-checkout disable || exit 1
+  # The whole tree's blobs (the fill's bulk) through the machine's git cache first, then direct.
+  { cache && via=1 && g -C "$dir" sparse-checkout disable; } || { via=""; g -C "$dir" sparse-checkout disable; } || exit 1
   setsid "$d/repo" unshallow "${2:-anonymous}" </dev/null >>"$d/bootstrap.log" 2>&1 &
   exit 0
 fi
@@ -168,15 +196,18 @@ fi
 if [ "${1:-}" = unshallow ]; then
   use "${2:-anonymous}"
   [ "$(g -C "$dir" rev-parse --is-shallow-repository)" = true ] || exit 0
-  g -C "$dir" fetch --quiet --unshallow --filter=blob:none origin
+  { cache && via=1 && g -C "$dir" fetch --quiet --unshallow --filter=blob:none origin; } ||
+    { via=""; g -C "$dir" fetch --quiet --unshallow --filter=blob:none origin; }
   exit
 fi
 # `fill_now`'s fill, run by itself or under `repo hold-run`.
 if [ "${1:-}" = fill-now ]; then
   use "${2:-anonymous}"
-  g -C "$dir" sparse-checkout disable || exit 1
+  # The whole tree's blobs (the fill's bulk) through the machine's git cache first, then direct.
+  { cache && via=1 && g -C "$dir" sparse-checkout disable; } || { via=""; g -C "$dir" sparse-checkout disable; } || exit 1
   [ "$(g -C "$dir" rev-parse --is-shallow-repository)" = true ] || exit 0
-  g -C "$dir" fetch --quiet --unshallow --filter=blob:none origin
+  { cache && via=1 && g -C "$dir" fetch --quiet --unshallow --filter=blob:none origin; } ||
+    { via=""; g -C "$dir" fetch --quiet --unshallow --filter=blob:none origin; }
   exit
 fi
 # Fast-forward the checked-out branch to its upstream; a branch with local commits is kept.

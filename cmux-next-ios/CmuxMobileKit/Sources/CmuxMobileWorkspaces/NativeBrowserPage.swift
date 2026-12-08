@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
 import SwiftUI
 
 /// A Mac's browser tab opened on this iPhone: the phone's own web view, a small
@@ -14,16 +15,24 @@ struct NativeBrowserPage: View {
     /// Linked to the Mac: the page can go back to its mirror.
     var canMirror: Bool
     var mirror: @MainActor () -> Void
+    /// The tab on screen: only it shows the sign-in alert and says its sign-in line (a page built
+    /// beside it waits to ask until the person turns to it).
+    var isActive = true
+    /// The workspace toast, for the page's one sign-in line (`BrowserTabModel.signInNotice`).
+    var announce: @MainActor (String) -> Void = { _ in }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             BrowserPage(model: model, insets: insets, isZoomGestureActive: isZoomGestureActive, reportScroll: reportScroll)
+                .browserPageSideInsets(insets)
                 .accessibilityIdentifier("browser.native")
             if let problem = model.problem {
                 NativeBrowserProblem(problem: problem, macName: macName, canMirror: canMirror,
                                      retry: { model.reloadOrStop() }, mirror: mirror)
                     .padding(.top, insets.top)
                     .padding(.bottom, insets.bottom)
+                    .padding(.leading, insets.leading)
+                    .padding(.trailing, insets.trailing)
                     .background(Color(uiColor: .systemBackground))
             } else if canMirror {
                 // Where the mirrored page has its keyboard button.
@@ -36,6 +45,7 @@ struct NativeBrowserPage: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .padding(12)
                 .padding(.bottom, insets.bottom)
+                .padding(.trailing, insets.trailing)
                 .accessibilityLabel(Text("Mirror from \(macName)"))
                 .accessibilityHint(Text("This page is open on this iPhone. Shows \(macName)'s page instead."))
                 .accessibilityIdentifier("browser.mirror")
@@ -43,6 +53,39 @@ struct NativeBrowserPage: View {
         }
         // Another tab or the workspace list: the page's sound and video stop.
         .onDisappear { model.webView.pauseAllMediaPlayback() }
+        // "Use your sign-in from <Mac>?": the page waits for the answer (`MacSignIns`).
+        .alert(Self.signInTitle(macName: macName), isPresented: Binding(
+            get: { isActive && model.signInPrompt != nil },
+            set: { _ in }
+        ), presenting: model.signInPrompt) { _ in
+            // In the system's order for a permission (Allow Once, Allow While Using App, Don't Allow):
+            // the most likely first, Don't Allow as the cancel at the bottom. No default button:
+            // the person reads it (HIG Alerts).
+            Button("Allow") { model.answerSignInPrompt(.allow) }
+                .accessibilityIdentifier("browser.signIn.allow")
+            Button("Always Allow") { model.answerSignInPrompt(.alwaysAllow) }
+                .accessibilityIdentifier("browser.signIn.always")
+            Button("Don't Allow", role: .cancel) { model.answerSignInPrompt(.dontAllow) }
+                .accessibilityIdentifier("browser.signIn.dontAllow")
+        } message: { prompt in
+            Text(Self.signInMessage(site: prompt.site))
+        }
+        .task(id: isActive && model.signInNotice != nil) {
+            guard isActive, let notice = model.signInNotice else { return }
+            model.signInNotice = nil
+            announce(notice)
+        }
+    }
+
+    /// The alert's title: a question naming the Mac (sentence case, HIG Alerts).
+    static func signInTitle(macName: String) -> String {
+        String(localized: "Use your sign-in from “\(macName)”?")
+    }
+
+    /// The alert's message: the site, what comes over and for how long, and that the remembered
+    /// answers cover the whole Mac (Aziz, 2026-12-04: per machine).
+    static func signInMessage(site: String) -> String {
+        String(localized: "\(site) opens signed in with that Mac's cookies and site data for it, kept on this iPhone until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac.")
     }
 
     static func title(_ problem: BrowserTabModel.Problem, label: String, macName: String) -> String {

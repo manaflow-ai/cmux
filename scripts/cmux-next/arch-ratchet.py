@@ -1306,6 +1306,13 @@ def update(repo: Path, rev: str = "HEAD", upstream_ref: str = UPSTREAM, anchor: 
             return 1
         if anchor is not None and not counts.SHA.fullmatch(anchor):  # a ref name; a full sha is never looked up
             anchor = git(repo, "rev-parse", "--verify", "--quiet", f"{anchor}^{{commit}}")[1] or anchor
+        if anchor is None:
+            # The refusal's own first candidate is the deterministic next step: take it instead of printing it
+            # (Leo, 2026-12-06: "what if we just had more automated routing"; cmux#74929 stalled on this rerun).
+            anchor = next((candidate for candidate, _ in anchor_candidates(repo, since, upstream_ref)
+                           if valid_anchor(repo, since, candidate, upstream_ref)), None)
+            if anchor:
+                print(f"arch-ratchet: no --anchor given: taking {anchor[:11]}, the first commit to count from")
         if anchor is None or not valid_anchor(repo, since, anchor, upstream_ref):
             print(f"arch-ratchet: --update refused: {path.name} not written. Its measured_sha {since} is not a "
                   f"commit of {shown(upstream_ref)} (a squash or rebase orphaned the commit --update measured), so no rise "

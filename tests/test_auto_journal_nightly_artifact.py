@@ -52,6 +52,15 @@ class FeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no numbered NIGHTLY"):
             artifact.newest_build(b"<rss><channel></channel></rss>")
 
+    def test_no_build_skips_newer_builds_without_signed_notes(self):
+        older = self.feed().split(b"<channel>")[1].split(b"</channel>")[0].replace(BUILD.encode(), b"4592220755100")
+        xml = self.feed().replace(b"</channel>", older + b"</channel>")
+        signed = {"4592220755100": "a" * 40}
+        self.assertEqual(artifact.newest_proven_build(xml, signed.get), ("4592220755100", [BUILD]))
+        self.assertEqual(artifact.newest_proven_build(xml, lambda b: "a" * 40), (BUILD, []))
+        with self.assertRaisesRegex(ValueError, f"no build in the feed has signed release notes .*{BUILD}"):
+            artifact.newest_proven_build(xml, lambda b: None)
+
     def test_published_subdirectory_and_enclosure_version(self):
         url = f"https://files-next.cmux.com/nightly-next/next/cmux-nightly-next-macos-arm64-{BUILD}.dmg"
         xml = self.feed(url).replace(f"<sparkle:version>{BUILD}</sparkle:version>".encode(), b"")

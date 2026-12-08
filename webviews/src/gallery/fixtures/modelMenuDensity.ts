@@ -1,5 +1,5 @@
-// The compact model menu's density versions (Leo 2026-10-28: "AND I THINK IT'S ALL SO STUPIDLY
-// SPACED AND STYLED IT'S FUCKING TONKA TOYS"). `native` ships in modelPicker.css: a macOS menu's
+// The compact model menu's density versions (Leo 2026-10-28: "And I think it's all so stupidly
+// spaced and styled it's tonka toys"). `native` ships in modelPicker.css: a macOS menu's
 // 28px rows, 24px in submenus and 13px chrome type. The others override it for comparison:
 // `tight` is a denser list, `roomy` a step up, and `before` the menu as it was (36px rows in the
 // transcript's content size).

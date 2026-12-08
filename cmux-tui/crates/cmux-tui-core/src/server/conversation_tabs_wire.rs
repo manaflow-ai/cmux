@@ -91,6 +91,10 @@ pub(super) struct NewConversationTabParams {
 }
 
 impl NewConversationTabParams {
+    pub(super) fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
+
     /// A Native owner provisions this machine's agent tabs only. Other
     /// conversation owners and app pages keep their existing admission path.
     #[cfg(unix)]
@@ -130,6 +134,9 @@ pub(super) struct ConversationTabSplitParams {
     /// `pane` must be its last leaf and `direction` `right` or `down`.
     #[serde(default)]
     around: Option<crate::SplitId>,
+    /// `split-sizing-policy-v1`: atomic split sizing policy (`even` | `halve`).
+    #[serde(default)]
+    sizing: Option<crate::SplitSizingPolicy>,
 }
 
 impl ConversationTabSplitParams {
@@ -166,6 +173,8 @@ impl ConversationTabSplitParams {
             split_id: self.split_id,
             ratio: None,
             around: self.around,
+            reopen_chain: None,
+            sizing: self.sizing,
         })
     }
 }

@@ -22,7 +22,8 @@ final class AgentChatGalleryUITests: XCTestCase {
     func testEveryState() {
         let env = ProcessInfo.processInfo.environment
         var ids = scenarioIDs().filter { !$0.hasPrefix("motion-") }
-        if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) }
+        // The Mac display-plan transcripts have their own tests (testMacPlanLight, testMacPlanDark) unless named here.
+        if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) } else { ids = ids.filter { !$0.hasPrefix("mac-") } }
         let sizes = list(env["CMUX_CHAT_GALLERY_SIZES"]) ?? ["default", "ax5"]
         let looks = list(env["CMUX_CHAT_GALLERY_LOOKS"]) ?? ["light", "dark"]
         XCTAssertFalse(ids.isEmpty, "the gallery lists its scenarios")
@@ -30,6 +31,117 @@ final class AgentChatGalleryUITests: XCTestCase {
             for look in looks {
                 XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
                 for id in ids { capture(id, size: size, look: look) }
+            }
+        }
+    }
+
+    /// The Mac's display-plan transcripts (I55, `mac-*`), as the chat opens and with every "Worked
+    /// for" open, light and dark: the bottom of the chat, then a page at a time up to its top, for the
+    /// side-by-side with the Mac pane's captures of the same transcripts. Attachments are named
+    /// `macplan__<scenario>__<appearance>__p<page>` (page 0 is the bottom).
+    /// Light and dark run as two tests, so a launch that times out on a busy host costs one look's
+    /// frames, not both (an XCUIApplication launch failure ends its test).
+    @MainActor
+    func testMacPlanLight() { macPlan(looks: ["light"]) }
+
+    @MainActor
+    func testMacPlanDark() { macPlan(looks: ["dark"]) }
+
+    @MainActor
+    private func macPlan(looks: [String]) {
+        let env = ProcessInfo.processInfo.environment
+        var ids = scenarioIDs().filter { $0.hasPrefix("mac-") }
+        if let only = list(env["CMUX_CHAT_GALLERY_ONLY"]) { ids = ids.filter(only.contains) }
+        XCTAssertFalse(ids.isEmpty, "the gallery lists the Mac display-plan transcripts")
+        for look in looks {
+            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+            for id in ids {
+                let app = launch(id, size: "default", look: look)
+                guard app.state == .runningForeground else { continue }
+                Thread.sleep(forTimeInterval: 0.6)
+                let chat = app.collectionViews.firstMatch
+                var seen: Data?
+                for page in 0..<14 {
+                    // The list's own pixels say whether the last drag moved it (the clock may not).
+                    let view = chat.exists ? chat.screenshot().pngRepresentation : nil
+                    if page > 0, view == seen { break }
+                    seen = view
+                    shot(app, "macplan__\(id)__\(look)__p\(page)")
+                    guard chat.exists else { break }
+                    // A slow drag of most of a page, so pages overlap and nothing flings past.
+                    chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22))
+                        .press(forDuration: 0.05, thenDragTo: chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)))
+                    Thread.sleep(forTimeInterval: 0.8)
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    /// acpmux's notes in the transcript (compaction, failover, policy, host line; `notice-*`) and the
+    /// retry line (`retrying*`), light and dark, default and largest text: the side-by-side with the
+    /// Mac's `agent-pane.compaction-note` and `agent-pane.turn-retry` captures. Screens only.
+    @MainActor
+    func testNotices() {
+        let ids = scenarioIDs().filter { $0.hasPrefix("notice-") || $0.hasPrefix("retrying") }
+        XCTAssertFalse(ids.isEmpty, "the gallery lists the notice scenarios")
+        for size in ["default", "ax5"] {
+            for look in ["light", "dark"] {
+                XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+                for id in ids { capture(id, size: size, look: look) }
+            }
+        }
+    }
+
+    /// A long prompt folded on twenty lines with Show more, opened by a tap, and opened from the
+    /// start (`PromptFold`), light and dark, default and largest text. Screens only.
+    @MainActor
+    func testPromptFold() {
+        for size in ["default", "ax5"] {
+            for look in ["light", "dark"] {
+                XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+                for id in ["user-pasted-log", "user-pasted-log-open", "user-long"] { capture(id, size: size, look: look) }
+            }
+        }
+    }
+
+    /// A disclosure row with nothing under it draws no chevron and opens nothing (Aziz, 2026-12-06:
+    /// a chevron there sends the reader into nothing): a search that returned nothing is no enabled
+    /// button and a tap on it shows no "No output." body and moves no row, while the read under it
+    /// still opens. Native rows (default size) and SwiftUI rows (the largest text size), light and dark.
+    @MainActor
+    func testNothingToOpen() {
+        func row(_ app: XCUIApplication, _ start: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+        }
+        for size in ["default", "ax5"] {
+            for look in ["light", "dark"] {
+                XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+                let app = launch("tool-nothing-to-open", size: size, look: look)
+                let empty = row(app, "Searched")
+                guard empty.waitForExistence(timeout: 10) else {
+                    XCTFail("\(size) \(look): no row for the call with no output\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                let full = row(app, "Read")
+                XCTAssertTrue(full.exists, "\(size) \(look): no row for the call with output")
+                XCTAssertFalse(empty.elementType == .button && empty.isEnabled, "\(size) \(look): a call with no output is a button")
+                XCTAssertTrue(full.elementType == .button && full.isEnabled, "\(size) \(look): the call with output is no button")
+                shot(app, "chatgallery__tool-nothing-to-open__\(size)__\(look)")
+                let before = full.frame
+                empty.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                Thread.sleep(forTimeInterval: 1.2)
+                XCTAssertFalse(app.staticTexts["No output."].exists, "\(size) \(look): a call with no output opened")
+                XCTAssertEqual(full.frame.minY, before.minY, accuracy: 0.5, "\(size) \(look): a tap on the call with no output moved the row under it")
+                shot(app, "chatgallery__tool-nothing-to-open-tapped__\(size)__\(look)")
+                // The call with output still opens (the tap is its own, where it is hittable).
+                if full.isHittable {
+                    full.tap()
+                    Thread.sleep(forTimeInterval: 1.5)
+                    shot(app, "chatgallery__tool-nothing-to-open-other-open__\(size)__\(look)")
+                }
+                app.terminate()
             }
         }
     }
@@ -109,6 +221,24 @@ final class AgentChatGalleryUITests: XCTestCase {
                     harness.tap()
                     Thread.sleep(forTimeInterval: 0.9)
                     shot(app, "chatgallery__composer-model-list__\(size)__\(look)")
+                }
+            }
+        }
+        if id == "user-pasted-log" {
+            // Show more opens the prompt in place; Show less folds it again.
+            scrollUp(app, swipes: 3)
+            shot(app, "chatgallery__user-pasted-log-top__\(size)__\(look)")
+            let more = app.buttons["Show more"].firstMatch
+            if more.waitForExistence(timeout: 3), more.isHittable {
+                more.tap()
+                Thread.sleep(forTimeInterval: 1.0)
+                shot(app, "chatgallery__user-pasted-log-tapped__\(size)__\(look)")
+                let less = app.buttons["Show less"].firstMatch
+                if less.waitForExistence(timeout: 2) {
+                    if !less.isHittable { app.swipeUp() }
+                    if less.isHittable { less.tap() }
+                    Thread.sleep(forTimeInterval: 1.0)
+                    shot(app, "chatgallery__user-pasted-log-refolded__\(size)__\(look)")
                 }
             }
         }

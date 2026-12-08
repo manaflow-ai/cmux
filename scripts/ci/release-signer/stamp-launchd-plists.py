@@ -2,7 +2,8 @@
 """Stamp the launchd plists sealed into a signed cmux app bundle.
 
 The server helper and server agent are development/nightly-only.  The optional
-login-time pre-read is carried by stable bundles too when its binary is present.
+login-time pre-read and the mobile standby helper are carried by stable bundles too when
+their binary is present.
 """
 
 import os
@@ -60,6 +61,13 @@ def main() -> int:
           os.path.isfile(os.path.join(contents, preread[9:])), f"{bundle_id}.launch-preread",
           [preread], {"RunAtLoad": True, "ProcessType": "Background",
                       "LowPriorityIO": True, "Nice": 10}, False)
+    # Starting cmux from a phone (mobile.startFromPhone, opt-in, every channel): bundle-server-helper.sh stamp_standby.
+    hostd = "Contents/Resources/bin/cmux-mobile-host"
+    stamp(contents, bundle_id, "LaunchAgents", "com.cmux.mobile-standby.plist", hostd,
+          os.path.isfile(os.path.join(contents, hostd[9:])), f"{bundle_id}.mobile-standby",
+          [hostd, "standby", "--bundle-id", bundle_id],
+          {"RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
+           "ThrottleInterval": 10, "ProcessType": "Background"}, False)
     return 0
 
 
