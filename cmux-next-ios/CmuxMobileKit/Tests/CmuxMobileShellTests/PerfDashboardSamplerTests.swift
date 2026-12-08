@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG  // The live performance dashboard's sampler exists only in DEBUG and Demo builds of the iPhone app.
+import CmuxEgress
 import CmuxMobileModel
 import Darwin
 import Foundation
@@ -185,8 +186,8 @@ import Testing
     }
 
     /// A tick the timer had already handed to the queue when the sampler stopped (the switch off, or
-    /// the host changed): it made a task on a session that had just been ended, and that raises an
-    /// exception that ends the app. Now it does nothing.
+    /// the host changed) sends nothing. (It passes on the sampler before the guard too, on the iOS 27.2
+    /// simulator: a task made on an ended session fails there, it does not raise.)
     @Test func aTickThatRunsAfterTheSamplerStoppedSendsNothing() async throws {
         let collector = try Collector()
         defer { collector.listener.cancel() }
@@ -201,6 +202,54 @@ import Testing
         core.queue.sync { core.sample() }
         try await Task.sleep(for: .seconds(1))
         #expect(collector.posts == 1, "nothing is posted after the sampler stopped")
+    }
+
+    /// The collector at this Mac's tailnet address (100.64.0.0/10), as both iPhones were set on
+    /// 2026-12-06: URLSession's plain http to it is refused by App Transport Security (-1022), and no
+    /// sample arrived. A post to such an address goes over a plain TCP connection.
+    @Test func aCollectorAtATailnetAddressIsPostedToOverAPlainConnection() async throws {
+        #expect(PerfDashboardPlainPost.isTailnetAddress("100.89.49.105"))
+        #expect(PerfDashboardPlainPost.isTailnetAddress("100.64.0.1"))
+        for host in ["172.20.21.225", "100.128.0.1", "100.63.255.255", "127.0.0.1", "azizs-macbook-pro", "100.89.49", "100.89.49.105.ts.net"] {
+            #expect(!PerfDashboardPlainPost.isTailnetAddress(host), "\(host)")
+        }
+        let collector = try Collector()
+        defer { collector.listener.cancel() }
+        try await until(5) { collector.port != 0 }
+        let url = try #require(URL(string: "http://127.0.0.1:\(collector.port)/ingest"))
+        let core = PerfDashboardCore(endpoint: url, mainThread: mach_thread_self(), device: ["bundle": "test"], plainSocket: true)
+        core.event("perf.test", "plain")
+        core.queue.sync { core.sample() }
+        try await until(30) { collector.posts == 1 }
+        let seen = collector.snapshot
+        #expect(seen.posts == 1 && seen.samples.count == 1, "the sample arrives over the plain connection")
+        #expect(seen.device["bundle"] == "test")
+        #expect(seen.events.contains("perf.test"))
+        // The collector's 200 was read: the sample is not sent again with the next one.
+        try await Task.sleep(for: .milliseconds(300))
+        core.queue.sync { core.sample() }
+        try await until(30) { collector.posts == 2 }
+        #expect(collector.sampleCount == 2, "an answered post is not repeated: \(collector.sampleCount) samples in 2 posts")
+        // No collector there: the post fails and the app does not.
+        let gone = PerfDashboardCore(endpoint: try #require(URL(string: "http://127.0.0.1:9/ingest")), mainThread: mach_thread_self(),
+                                     device: [:], plainSocket: true)
+        gone.queue.sync { gone.sample() }
+        try await Task.sleep(for: .seconds(1))
+        core.shutdown()
+        gone.shutdown()
+    }
+
+    /// The sampler's session and plain connection go through the egress gate (tests/test_egress_gate.py found
+    /// both made by hand, red on feat-cmux-next from #74790 and #76323). A DEBUG build enforces the gate, so
+    /// a collector the person names at a public DNS name (no host docs/privacy.md lists; IP literals, `.local`
+    /// and `.ts.net` pass as local already) must stay reachable.
+    @Test func theCollectorThePersonNamedPassesTheEgressGate() throws {
+        let host = "perf-collector-\(UInt32.random(in: 0...UInt32.max)).cmux-egress-test.dev"
+        #expect(CmuxEgress.verdict(host) == .unlisted, "a host nobody named is refused in an enforcing build")
+        let url = try #require(URL(string: "https://\(host)/ingest"))
+        let core = PerfDashboardCore(endpoint: url, mainThread: mach_thread_self(), device: [:])
+        defer { core.shutdown() }
+        #expect(CmuxEgress.verdict(host) == .named, "the collector's host is let through as one the person named")
     }
 }
 

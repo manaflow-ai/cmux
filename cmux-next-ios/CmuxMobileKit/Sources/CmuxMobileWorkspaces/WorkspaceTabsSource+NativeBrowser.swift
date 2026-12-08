@@ -60,7 +60,7 @@ extension WorkspaceTabsSource {
         guard let decision else { return }
         placementLog.info("browser placement \(tab.id, privacy: .public): \(decision.target.rawValue, privacy: .public) (\(decision.reason.rawValue, privacy: .public))")
         refreshTab(tab.id)
-        if announce, let notice = decision.notice(macName: macName) { show(notice) }
+        if announce, let notice = decision.notice(macName: macName) { show(notice, symbol: ToastSymbol.info) }
     }
 
     /// Whether the tab's mirrored page can load in this iPhone's own web view (linked to its Mac):

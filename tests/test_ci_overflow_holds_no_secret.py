@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A job that can overflow off our runners holds no secret; a secret-free job on the pr-control or gate label can overflow.
 
-Leo, 2026-12-07, with the owned Linux and pr-control pools full and jobs queued for hours: "If things are in the
+Leo, 2026-12-06, with the owned Linux and pr-control pools full and jobs queued for hours: "If things are in the
 queue/waiting, why is it not overflowing?" The overflow switch (repository variable CI_OVERFLOW_LINUX) was on, but jobs
-naming a literal cmux-gcp-* label never read it.
+naming a literal cmux-need-* label never read it.
 
 The CI owner's call: "ephemeral-required: untrusted input" is met by the overflow label (a fresh VM per job), so a job
 that holds no secret may overflow; a job that holds one stays on our runners until its owner decides.
@@ -14,7 +14,7 @@ Two rules, one class each:
    `secrets.X` read other than GITHUB_TOKEN, `secrets: inherit`, an App token mint (actions/create-github-app-token),
    or a write-scoped token (a `write` permission, `write-all`, `id-token: write`) on the job or, when the job sets
    none, on the workflow. The Namespace switch CI_GATE_LINUX counts as overflow too.
-2. SECRET_FREE_JOBS_OVERFLOW: a job on cmux-gcp-pr-control-jit-x64 or cmux-gcp-gate-jit-x64 that holds no secret
+2. SECRET_FREE_JOBS_OVERFLOW: a job on cmux-need-gate-control or cmux-need-gate that holds no secret
    reads CI_OVERFLOW_LINUX, so a full pool never strands it.
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ GATE_VAR = "vars.CI_GATE_LINUX"  # the Namespace switch: hosted too
 
 def _overflows(runs_on: str) -> bool:
     return OVERFLOW_VAR in runs_on or GATE_VAR in runs_on
-OVERFLOW_LABELS = ("cmux-gcp-pr-control-jit-x64", "cmux-gcp-gate-jit-x64")
+OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate")
 SECRET_READ = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_][A-Za-z0-9_]*")
 APP_TOKEN_MINT = "actions/create-github-app-token"
 # Jobs that hold a secret on an overflow runs-on until their owner moves them. Empty: the CI owner decided
