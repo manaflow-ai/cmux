@@ -7,7 +7,8 @@ import Foundation
 /// workspaces, groups, pinned rows, unread/working states, and footer spaces—never a standalone
 /// mock card on a blank background.
 @MainActor
-public enum SidebarCardPreviewFactory {
+public struct SidebarCardPreviewFactory {
+    public init() {}
     /// Sample spaces so the real sidebar footer (space dots and search control) renders authentically.
     public static func sampleProfiles() -> [SidebarProfile] {
         [
