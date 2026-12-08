@@ -15,7 +15,7 @@
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
   "appearance.glassTransparency": 0,
-  "appearance.chromeStyle": "blocks",
+  "appearance.chromeStyle": "shell",
 
   // The sidebar and tab bar a shade darker than the panes, like shade under a canopy.
   "appearance.sidebarSurface": "separate",

@@ -122,7 +122,7 @@ export const PHASE1_CARDS: Readonly<
     trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },
-  cloud: { lead: ["cloudModels"], trail: ["environmentVault", "cloudCompute"], actions: [] },
+  cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },
   projects: { lead: ["cloudEnvironments"], trail: [], actions: [] },
   computerUse: { lead: ["computerUse"], trail: [], actions: [] },
   models: { lead: ["models"], trail: [], actions: [] },

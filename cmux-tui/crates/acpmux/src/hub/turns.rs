@@ -528,8 +528,15 @@ impl Hub {
             drop(guard);
             return Err(e);
         }
-        // The preceding turn can install a fallback while this prompt is in the queue.
-        // Check after claiming the turn, including for a prompt restored after admission defers.
+        // A provider-requested fallback follows retries of the previous prompt. Restore before
+        // checking for a required restart so this prompt's child uses the selected model.
+        if after_turn.is_none()
+            && let Err(e) = Box::pin(self.restore_asked_capacity_fallback(session)).await
+        {
+            self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
+            return Err(e);
+        }
+        // The preceding turn can require a restart while this prompt is in the queue.
         if session.respawn_required.load(Ordering::SeqCst) {
             let restart = async {
                 self.wait_required_prompt_restart(
@@ -1524,14 +1531,12 @@ impl Hub {
         if result.is_ok() && !detached {
             self.capacity_gate_answered(session);
         }
-        // A turn that ended well on a capacity fallback puts the chat's own model back
-        // (`auto_resume/capacity_failover.rs`).
-        if !detached
-            && result
-                .as_ref()
-                .is_ok_and(|v| v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
-        {
-            self.restore_after_capacity(session);
+        // A finished retry puts the chat's own model back once it has no continuation left.
+        let answered = result
+            .as_ref()
+            .is_ok_and(|v| v.get("stopReason").and_then(Value::as_str) != Some("cancelled"));
+        if !detached && (answered || (carried.is_none() && !self.continuation_pending(session))) {
+            self.restore_after_capacity(session, answered);
         }
         // The agent a Stop ended starts again on the same conversation now, while this turn's
         // lock is still held: the next queued turn finds it running (`cancel.rs`).
