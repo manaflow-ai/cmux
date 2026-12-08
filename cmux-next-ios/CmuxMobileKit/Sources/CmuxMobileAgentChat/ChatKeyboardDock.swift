@@ -1427,7 +1427,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
             list.prepareTop()
             view.layoutIfNeeded()
-            scroll(to: CGPoint(x: 0, y: -pinnedTop), animated: animated)
+            // The top of the rows held: with room kept above them for turns not held
+            // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
+            scroll(to: CGPoint(x: 0, y: list.layout.room.before - pinnedTop), animated: animated)
             return
         }
         jumpToBottom(animated: animated)
