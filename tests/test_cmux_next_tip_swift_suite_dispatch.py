@@ -53,8 +53,8 @@ check(text.count("SUITE: ${{ matrix.suite }}") == 3, "the plan, router and dispa
 check("id: cmux-bot-token" in text and "vars.CMUX_BOT_APP_ID" in text
       and "permission-actions: write" in text and "permission-contents: read" in text,
       "the dispatcher must mint the cmux-bot token for its isolated Actions budget")
-check(text.count("github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}") == 2
-      and text.count("SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}") == 2
+check(text.count("github-token: ${{ steps.cmux-bot-token.outputs.token || (steps.job-floor.outputs.held != 'true' && github.token) || '' }}") == 2
+      and text.count("SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && steps.job-floor.outputs.held != 'true' && github.token || '' }}") == 2
       and text.count("spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined") == 2,
       "plan and dispatch must use the App first and the job token as a spare read client")
 check("core.setOutput('since', p.since || '');" in text and "SINCE: ${{ steps.plan.outputs.since }}" in text

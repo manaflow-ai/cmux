@@ -48,7 +48,7 @@ env:
 jobs:
   dispatch:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the cmux-bot App key
     permissions:
       actions: write
       contents: read
@@ -73,6 +73,8 @@ jobs:
           sparse-checkout: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
+            scripts/ci/app_spend_mark.py
+            scripts/ci/job_token_floor.py
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
@@ -93,6 +95,22 @@ jobs:
           permission-actions: write
           permission-contents: read
 
+      - name: Read the cmux-bot budget before this job
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py start cmux-next-tip-swift-suite-dispatch/dispatch --floor pass
+
+      - name: Read the shared job token floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/job_token_floor.py cmux-next-tip-swift-suite-dispatch/dispatch
+
       - name: Checkout the plan
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -103,12 +121,13 @@ jobs:
 
       - name: Plan this tick
         id: plan
+        if: steps.cmux-bot-token.outputs.token != '' || steps.job-floor.outputs.held != 'true'
         env:
           SUITE: ${{ matrix.suite }}
-          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
+          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && steps.job-floor.outputs.held != 'true' && github.token || '' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}
+          github-token: ${{ steps.cmux-bot-token.outputs.token || (steps.job-floor.outputs.held != 'true' && github.token) || '' }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { plan } = require(`${process.env.GITHUB_WORKSPACE}/scripts/ci/tip_swift_suite_plan.js`);
@@ -161,15 +180,15 @@ jobs:
           echo "reached=$reached" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch the tip's suite
-        if: steps.plan.outputs.action == 'dispatch' || steps.route.outputs.reached == 'true'
+        if: (steps.plan.outputs.action == 'dispatch' || steps.route.outputs.reached == 'true') && (steps.cmux-bot-token.outputs.token != '' || steps.job-floor.outputs.held != 'true')
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           TIP: ${{ steps.plan.outputs.tip }}
           SINCE: ${{ steps.plan.outputs.since }}
           SUITE: ${{ matrix.suite }}
-          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && github.token || '' }}
+          SPARE_READ_TOKEN: ${{ steps.cmux-bot-token.outputs.token && steps.job-floor.outputs.held != 'true' && github.token || '' }}
         with:
-          github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}
+          github-token: ${{ steps.cmux-bot-token.outputs.token || (steps.job-floor.outputs.held != 'true' && github.token) || '' }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { dispatch } = require(`${process.env.GITHUB_WORKSPACE}/scripts/ci/tip_swift_suite_plan.js`);
@@ -177,3 +196,11 @@ jobs:
             if (await dispatch({ github, context, suite, core, tip, since })) {
               core.notice(`Requested the ${process.env.SUITE} suite on feat-cmux-next ${process.env.TIP}`);
             }
+
+      - name: Read the cmux-bot budget after this job
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py end cmux-next-tip-suite-dispatch/dispatch
