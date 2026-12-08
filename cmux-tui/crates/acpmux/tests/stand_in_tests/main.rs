@@ -47,7 +47,6 @@ mod daemon_unused_exit;
 mod disallowed_tools;
 mod dispatch_durable;
 mod document_prompt;
-mod durable_watch_lifecycle;
 mod durable_watch_rpc;
 mod elevation_leak;
 mod ephemeral_run;

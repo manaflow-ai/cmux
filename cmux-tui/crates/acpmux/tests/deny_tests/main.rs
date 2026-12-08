@@ -84,5 +84,4 @@ mod web_listener_auth;
 mod web_listener_network;
 mod web_token_exposure;
 mod web_token_rotation;
-mod windows_daemon;
 mod wireguard_ssh_credentials;

@@ -5,10 +5,12 @@
 //! and a peer of another user is refused by the daemon and by the CLI.
 #![cfg(windows)]
 
-use crate::daemon_env;
-#[path = "../windows_daemon/machine_join.rs"]
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
+#[path = "windows_daemon/machine_join.rs"]
 mod machine_join;
 // This process starts no agent.
+const HERMETIC: daemon_env::Process = daemon_env::Process::deny();
 
 use serde_json::Value;
 use std::io::{Read, Write};
