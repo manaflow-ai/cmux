@@ -108,13 +108,45 @@ class SyntheticSource(unittest.TestCase):
     def test_the_presented_leg_is_skipped_without_the_rig(self):
         o = orchestrator(presented_pid=1, presented_window=2, presented_origin="0,0",
                          presented_at="300,16")
+        calls = []
 
-        def no_rig(*_a, **_k):
-            raise AssertionError("a synthetic run never calls the rig")
+        def no_rig(req, timeout=30):
+            calls.append(req["cmd"])
+            raise ConnectionRefusedError("no rig.sock")
 
         o.rig = no_rig
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(o.run_presented())
+        self.assertEqual(calls, ["ping"])  # no app to start it in: no marker, no observe
+        self.assertIn("no rig runs it", o.presented_source["null"])
+        self.assertIn("--rig-launch", o.presented_source["null"])
+
+    def test_the_presented_leg_starts_the_rig_in_the_sharing_app(self):
+        o = orchestrator()
+        # Set after construction: the constructor's --app-viewer check wants --tools' locate binary.
+        o.a.app_viewer = o.a.app_host_app = "/Applications/cmux NIGHTLY.app"
+        pings = []
+
+        def rig(req, timeout=30):
+            pings.append(req["cmd"])
+            if len(pings) == 1:
+                raise ConnectionRefusedError("no rig.sock yet")
+            return {"ok": True, "pid": 7}
+
+        host_cmds = []
+        o.rig = rig
+        o.host = types.SimpleNamespace(run=lambda cmd, timeout=120: host_cmds.append(cmd) or "")
+        o.open_app_pane = lambda rec: (_ for _ in ()).throw(RuntimeError("stop after the rig"))
+        o.close_app_pane = lambda rec: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(o.run_presented())
+        self.assertEqual(len(host_cmds), 1)
+        self.assertTrue(host_cmds[0].startswith(
+            shlex.quote("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux")
+            + " workspace create --name rd-share-rig -- "), host_cmds[0])
+        self.assertEqual(pings[:2], ["ping", "ping"])
+        # Past the rig, the leg went on to open the pane (and its error is the leg's reason).
+        self.assertIn("stop after the rig", o.presented_source["null"])
 
     def test_a_synthetic_run_emits_the_budget_table_and_compares(self):
         row = {"up": 1.0, "inject": 0.5, "draw": None, "sck": None, "gate": None, "encode": 5.0,
