@@ -36,8 +36,10 @@ def fat_runner_expression() -> str:
     raise AssertionError("LINUX_FAT_RUNNER not found in cmux-tui-build-package.yml")
 
 
-def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", ref="refs/heads/nightly-next") -> str:
+def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", ref="refs/heads/nightly-next",
+               **vars_: str) -> str:
     return route(fat_runner_expression(), {
+        **{f"vars.{name}": value for name, value in vars_.items()},
         "github.repository_owner": owner,
         "inputs.nightly_runner": nightly == "true",
         "inputs.lto": lto,
@@ -59,6 +61,25 @@ class FatLegsNeverOneShot(unittest.TestCase):
     def test_off_the_nightly_path_a_leg_keeps_its_pool(self) -> None:
         self.assertEqual(fat_runner(nightly="false"), "")
         self.assertEqual(fat_runner(owner="someone-else"), "")
+
+    def test_our_own_servers_come_before_a_hand_set_overflow_variable(self) -> None:
+        # Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS EVERY TIME". The variable named Blacksmith
+        # while the pool writer said our fleet had room, and the legs queued 42-54 min there.
+        owned_room = {"RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64", "CMUX_TUI_FAT_RUNNER": "blacksmith-32vcpu-ubuntu-2404"}
+        self.assertEqual(fat_runner(**owned_room), BUILD_JIT)
+        self.assertEqual(fat_runner(nightly="false", lto="thin", ref="refs/heads/feat-cmux-next", **owned_room), BUILD_JIT)
+
+    def test_a_full_fleet_hands_the_legs_to_the_pool_writers_overflow(self) -> None:
+        for overflow in ("blacksmith-32vcpu-ubuntu-2404", "cmux-linux-32vcpu"):
+            with self.subTest(overflow=overflow):
+                self.assertEqual(fat_runner(**{"RUNNER_POOLS.linux_32": overflow}), overflow)
+
+    def test_a_callers_label_still_wins(self) -> None:
+        self.assertEqual(route(fat_runner_expression(), {
+            "github.repository_owner": "manaflow-ai", "inputs.nightly_runner": True, "inputs.lto": "fat",
+            "github.event_name": "push", "github.ref": "refs/heads/nightly-next",
+            "inputs.linux_fat_runner": "cmux-need-build-highmem", "vars.RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64",
+        }), "cmux-need-build-highmem")
 
     def test_no_attempt_one_tree_leg_names_the_one_shot_label(self) -> None:
         self.assertNotIn(ONE_SHOT_LABEL, fat_runner_expression())
