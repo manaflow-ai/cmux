@@ -4,7 +4,8 @@ name: Stale agent PRs
 # (stale_agent_prs.py, in the private manaflow-ai/cmux-ci at ops/cmux/scripts/ci/: fleet and CI scripts live there,
 # Leo 2026-12-05: "why are a lot of these infra ones still in the monorepo tho?"; cmux-ci's README, "cmux scripts:
 # the bridge"). The job mints a cmux-ci read token with the cmux-bot App and checks it out beside this repo; holding
-# that key in a dispatchable job needs an environment, ci-bot, as in ci-shed-superseded-runs.yml. Dry run: the schedule only writes the list
+# that key in a dispatchable job needs an environment, ci-bot, as in ci-shed-superseded-runs.yml.
+# The main twin is cmux#77284 (a schedule runs main's copy). Dry run: the schedule only writes the list
 # to the job summary. Closing needs a workflow_dispatch with close=true, or the
 # STALE_AGENT_PRS_CLOSE repository variable set to "1" once Leo turns it on.
 on:
