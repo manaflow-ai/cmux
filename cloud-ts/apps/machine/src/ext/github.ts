@@ -5,6 +5,7 @@ import { newId } from "@cloud-ts/protocol";
 import {
   GITHUB_ENV,
   GITHUB_NS,
+  GITHUB_PROXY_PLACEHOLDER_TOKEN,
   GITHUB_TOKEN_USER,
   type GitIdentity,
   type GithubAccessDetail,
@@ -27,15 +28,21 @@ import type { MachineApi, MachineExt } from "./types.ts";
 // and ZERO static boot-time `$GIT_TOKEN` / `$GH_TOKEN` reliance (zero expiry failures on
 // multi-day/week sessions).
 //
-// Three modes of operation, all per-request and zero-disk-secret:
-//   1. PlatformEdge (`CLOUD_TS_GITHUB_EDGE_URL`): routes git smart-HTTP and gh REST/GraphQL
+// Four modes of operation, all per-request and zero-disk-secret:
+//   1. Transparent Network-Boundary Egress (`CLOUD_TS_GITHUB_TRANSPARENT_EGRESS=1`): Freestyle
+//      Outbound TLS rules steer `https://github.com` and `https://api.github.com` directly through
+//      PlatformEdge — git connects directly with no blanket insteadOf rewrite and gh passes only a
+//      non-secret sentinel token (`cmux-egress-proxy`), while any active Mac proxy sessions get
+//      per-repo insteadOf rewrites for clean coexistence.
+//   2. PlatformEdge loopback (`CLOUD_TS_GITHUB_EDGE_URL`): routes git smart-HTTP and gh REST/GraphQL
 //      through the local loopback proxy straight to PlatformEdge (`GitHubEgress` +
 //      `GitHubApiEgress`) with zero GitHub tokens in the VM.
-//   2. Mac Reverse Proxy (`proxy.session`): starts a local loopback HTTP proxy (`127.0.0.1:<port>`),
+//   3. Mac Reverse Proxy (`proxy.session`): starts a local loopback HTTP proxy (`127.0.0.1:<port>`),
 //      configures `url.http://127.0.0.1:<port>/git/github.com/.insteadOf = https://github.com/`
-//      and routes `gh` through it, relaying `proxy.request` / `proxy.response` over the control
-//      plane to the person's Mac — ZERO tokens in the VM or control plane.
-//   3. Control-plane App tokens: `git-credential-cloud-ts` and the `gh` wrapper ask this process
+//      (or per-repo rewrites when coexisting with transparent egress) and routes `gh` through it,
+//      relaying `proxy.request` / `proxy.response` over the control plane to the person's Mac —
+//      ZERO tokens in the VM or control plane.
+//   4. Control-plane App tokens: `git-credential-cloud-ts` and the `gh` wrapper ask this process
 //      over a unix socket on every operation; short-lived repo-scoped App tokens are refreshed
 //      in memory before expiry (10-minute margin) and never written to disk.
 
@@ -133,7 +140,12 @@ repo=\${repo#https://github.com/}
 repo=\${repo#github.com/}
 ans=$("$self_dir/${HELPER}" token "$repo")
 case "$ans" in
+  transparent=*)
+    # Transparent network-boundary egress: pass only the non-secret placeholder sentinel so real
+    # gh passes its local auth check while talking natively to https://api.github.com through TLS.
+    GH_TOKEN="${GITHUB_PROXY_PLACEHOLDER_TOKEN}" exec "$real" "$@" ;;
   proxy=*)
+    # Keep GH_TOKEN unset for legacy loopback proxy mode (verified by github-security tests).
     proxy_url="\${ans#proxy=}"
     export CLOUD_TS_GITHUB_PROXY_URL="$proxy_url"
     export GITHUB_API_URL="\${proxy_url}/api"
@@ -236,6 +248,12 @@ export function platformEdgeConfig(env: Record<string, string | undefined> = pro
   return { gitBase: gitBase || apiBase, apiBase: apiBase || gitBase, ...(auth ? { authHeader: auth } : {}) };
 }
 
+/** Whether transparent network-boundary GitHub egress (`CLOUD_TS_GITHUB_TRANSPARENT_EGRESS`) is enabled in `env`. */
+export function isTransparentEgressEnv(env: Record<string, string | undefined> = process.env): boolean {
+  const v = env[GITHUB_ENV.transparentEgress]?.trim().toLowerCase();
+  return v === "1" || v === "true" || v === "on";
+}
+
 /**
  * Writes the two scripts under `home` and points `env` (this process's environment) at
  * them. Safe to call again. Returns the paths.
@@ -279,8 +297,19 @@ export type GitProxy = { origin: string; protocol: string; host: string; prefix:
 let proxies: GitProxy[] = [];
 /** Active loopback proxy origin (`http://127.0.0.1:<port>`) when Mac proxy or PlatformEdge is active. */
 let activeLoopbackProxyOrigin: string | null = null;
+/** When non-null (transparent egress + Mac proxy coexistence), rewrite ONLY these repos through loopback. */
+let activeLoopbackProxyRepos: string[] | null = null;
 
 const LOOPBACK = /^(127(\.\d{1,3}){3}|localhost|\[::1\])$/;
+
+function isLoopbackUrl(raw: string | undefined): boolean {
+  if (!raw?.trim()) return false;
+  try {
+    return LOOPBACK.test(new URL(raw.trim()).hostname);
+  } catch {
+    return false;
+  }
+}
 
 function plainGit(home: string, env: Record<string, string | undefined>, args: string[]): string[] {
   const clean: Record<string, string | undefined> = { ...env, HOME: home, GIT_TERMINAL_PROMPT: "0" };
@@ -322,11 +351,19 @@ const gitValue = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"'
 /**
  * Rewrites `p.gitConfig`:
  * - Points git's credential question for external machine git-cache proxies at our helper first.
- * - When Mac proxy or PlatformEdge loopback proxy is active (`activeLoopbackProxyOrigin`),
- *   writes `url.http://127.0.0.1:<port>/git/github.com/.insteadOf = https://github.com/` (and
- *   `githubOrigin().origin/` when custom) so git smart-HTTP flows through the zero-token proxy.
+ * - When Mac proxy or PlatformEdge loopback proxy is active (`activeLoopbackProxyOrigin`):
+ *   - If `scopedRepos` is non-null (transparent egress coexisting with Mac reverse proxy), writes
+ *     per-repo `insteadOf` rewrites ONLY for those Mac-proxy repos (both with and without `.git`),
+ *     leaving all other repos going directly to `https://github.com/` over the TLS boundary.
+ *   - Otherwise writes a blanket `url.http://127.0.0.1:<port>/git/github.com/.insteadOf = https://github.com/`
+ *     (and `githubOrigin().origin/` when custom).
  */
-export function wireGitProxies(home: string, env: Record<string, string | undefined> = process.env, loopbackProxyOrigin: string | null = activeLoopbackProxyOrigin): GitProxy[] {
+export function wireGitProxies(
+  home: string,
+  env: Record<string, string | undefined> = process.env,
+  loopbackProxyOrigin: string | null = activeLoopbackProxyOrigin,
+  scopedRepos: string[] | null = activeLoopbackProxyRepos,
+): GitProxy[] {
   const p = githubPaths(home);
   const found = findGitProxies(home, env);
   let text = "";
@@ -337,10 +374,27 @@ export function wireGitProxies(home: string, env: Record<string, string | undefi
   }
   if (loopbackProxyOrigin) {
     const origin = githubOrigin(env).origin;
-    text += `[url ${gitValue(`${loopbackProxyOrigin}/git/github.com/`)}]\n`;
-    text += `\tinsteadOf = ${gitValue("https://github.com/")}\n`;
-    if (origin !== "https://github.com") {
-      text += `\tinsteadOf = ${gitValue(`${origin}/`)}\n`;
+    if (scopedRepos !== null) {
+      for (const raw of scopedRepos) {
+        const repo = parseRepoPath(raw);
+        if (!repo) continue;
+        text += `[url ${gitValue(`${loopbackProxyOrigin}/git/github.com/${repo}.git`)}]\n`;
+        text += `\tinsteadOf = ${gitValue(`https://github.com/${repo}.git`)}\n`;
+        if (origin !== "https://github.com") {
+          text += `\tinsteadOf = ${gitValue(`${origin}/${repo}.git`)}\n`;
+        }
+        text += `[url ${gitValue(`${loopbackProxyOrigin}/git/github.com/${repo}`)}]\n`;
+        text += `\tinsteadOf = ${gitValue(`https://github.com/${repo}`)}\n`;
+        if (origin !== "https://github.com") {
+          text += `\tinsteadOf = ${gitValue(`${origin}/${repo}`)}\n`;
+        }
+      }
+    } else {
+      text += `[url ${gitValue(`${loopbackProxyOrigin}/git/github.com/`)}]\n`;
+      text += `\tinsteadOf = ${gitValue("https://github.com/")}\n`;
+      if (origin !== "https://github.com") {
+        text += `\tinsteadOf = ${gitValue(`${origin}/`)}\n`;
+      }
     }
   }
   try {
@@ -461,6 +515,15 @@ class GithubExt implements MachineExt {
     return this.edgeDisabled ? null : platformEdgeConfig();
   }
 
+  private transparentEgressEnabled(env: Record<string, string | undefined> = process.env): boolean {
+    return !this.edgeDisabled && isTransparentEgressEnv(env);
+  }
+
+  private scopedProxyRepos(): string[] | null {
+    if (!this.transparentEgressEnabled()) return null;
+    return [...new Set([...this.proxySessions.values()].map((ps) => ps.repo).filter((r): r is string => !!r))];
+  }
+
   /** Re-evaluates PlatformEdge/proxy wiring after late boot.json env population. */
   syncEnv() {
     this.syncProxyWiring();
@@ -468,20 +531,36 @@ class GithubExt implements MachineExt {
   }
 
   private maybeProbePlatformEdge() {
+    if (this.edgeProbeStarted || this.edgeDisabled) return;
     const edge = this.activeEdge();
-    if (!edge || this.edgeProbeStarted) return;
-    let origin: string;
-    try {
-      const u = new URL(edge.gitBase || edge.apiBase);
-      if (u.protocol !== "https:" || LOOPBACK.test(u.hostname)) return;
-      origin = u.origin;
-    } catch {
-      return;
+    const transparent = this.transparentEgressEnabled();
+    if (!edge && !transparent) return;
+    let probeUrl: string;
+    const explicitProbe = process.env.CLOUD_TS_GITHUB_PROBE_URL?.trim();
+    if (explicitProbe) {
+      probeUrl = explicitProbe;
+    } else if (edge) {
+      try {
+        const u = new URL(edge.gitBase || edge.apiBase);
+        if (u.protocol !== "https:" || LOOPBACK.test(u.hostname)) return;
+        probeUrl = `${u.origin}/v1/cloud/machine-identity`;
+      } catch {
+        return;
+      }
+    } else {
+      if (
+        isLoopbackUrl(process.env.CLOUD_TS_GITHUB_WEB_URL) ||
+        isLoopbackUrl(process.env.CLOUD_TS_GITHUB_API_URL) ||
+        isLoopbackUrl(process.env.CLOUD_TS_CONTROL)
+      ) {
+        return;
+      }
+      probeUrl = "https://platform.cmux.internal/v1/cloud/machine-identity";
     }
     this.edgeProbeStarted = true;
     const headers = new Headers();
-    if (edge.authHeader) headers.set("authorization", edge.authHeader);
-    void fetch(`${origin}/v1/cloud/machine-identity`, { method: "GET", headers, redirect: "manual" })
+    if (edge?.authHeader) headers.set("authorization", edge.authHeader);
+    void fetch(probeUrl, { method: "GET", headers, redirect: "manual" })
       .then(async (res) => {
         if (res.status !== 401) return;
         const text = await res.text().catch(() => "");
@@ -555,19 +634,23 @@ class GithubExt implements MachineExt {
       });
     }
     const origin = `http://127.0.0.1:${this.proxyServer.port}`;
+    const scopedRepos = this.scopedProxyRepos();
     activeLoopbackProxyOrigin = origin;
-    if (this.api) wireGitProxies(this.api.home, process.env, origin);
+    activeLoopbackProxyRepos = scopedRepos;
+    if (this.api) wireGitProxies(this.api.home, process.env, origin, scopedRepos);
     return origin;
   }
 
   /** Updates git config to enable or disable loopback proxy rewrite based on active sessions / PlatformEdge. */
   private syncProxyWiring() {
-    const needProxy = !!this.activeEdge() || this.proxySessions.size > 0;
+    const transparent = this.transparentEgressEnabled();
+    const needProxy = this.proxySessions.size > 0 || (!transparent && !!this.activeEdge());
     if (needProxy) {
       this.ensureLoopbackProxy();
     } else {
       activeLoopbackProxyOrigin = null;
-      if (this.api) wireGitProxies(this.api.home, process.env, null);
+      activeLoopbackProxyRepos = null;
+      if (this.api) wireGitProxies(this.api.home, process.env, null, null);
     }
   }
 
@@ -598,8 +681,11 @@ class GithubExt implements MachineExt {
           ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
         });
       }
-      if (edge) {
+      if (edge && !this.transparentEgressEnabled()) {
         return this.forwardToPlatformEdge(`${edge.gitBase}${gitPath}${url.search}`, req, edge.authHeader);
+      }
+      if (this.transparentEgressEnabled()) {
+        return this.forwardToPlatformEdge(`${githubOrigin().origin}${gitPath}${url.search}`, req);
       }
       return new Response(`repository ${repo} is not allowed for this proxy session`, { status: 403 });
     }
@@ -627,8 +713,12 @@ class GithubExt implements MachineExt {
           ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
         });
       }
-      if (edge) {
+      if (edge && !this.transparentEgressEnabled()) {
         return this.forwardToPlatformEdge(`${edge.apiBase}${apiPath}${url.search}`, req, edge.authHeader);
+      }
+      if (this.transparentEgressEnabled()) {
+        const apiBase = (process.env.CLOUD_TS_GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, "");
+        return this.forwardToPlatformEdge(`${apiBase}${apiPath}${url.search}`, req);
       }
       return new Response("no active Mac GitHub proxy session", { status: 403 });
     }
@@ -738,7 +828,12 @@ class GithubExt implements MachineExt {
           return `proxy=${this.ensureLoopbackProxy()}`;
         }
       }
-      // PlatformEdge mode: route gh straight through the zero-token loopback proxy!
+      // Transparent network-boundary egress: gh talks natively to https://api.github.com with
+      // the non-secret sentinel token; Freestyle Outbound TLS injects real auth at the boundary.
+      if (this.transparentEgressEnabled()) {
+        return "transparent=1";
+      }
+      // PlatformEdge loopback mode: route gh straight through the zero-token loopback proxy!
       if (this.activeEdge()) {
         return `proxy=${this.ensureLoopbackProxy()}`;
       }
@@ -770,6 +865,9 @@ class GithubExt implements MachineExt {
       return "";
     }
     if (op !== "get") return "";
+    // Under transparent network-boundary egress, never pull a raw GitHub token into the VM:
+    // Freestyle Outbound TLS injects auth at the network boundary.
+    if (this.transparentEgressEnabled()) return "";
     let c: GithubTokenResult;
     try {
       c = await this.credential(repo, sessionId);
@@ -935,6 +1033,7 @@ class GithubExt implements MachineExt {
     void this.server?.stop(true);
     void this.proxyServer?.stop(true);
     activeLoopbackProxyOrigin = null;
+    activeLoopbackProxyRepos = null;
     if (this.paths) rmSync(this.paths.sock, { force: true });
     for (const w of this.pending.values()) clearTimeout(w.timer);
     for (const w of this.pendingProxy.values()) clearTimeout(w.timer);
