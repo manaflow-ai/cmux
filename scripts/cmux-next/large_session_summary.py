@@ -241,7 +241,7 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
     headline = {}
     for metric in names:
         arm, _, scenario, key = metric.split(".", 3)
-        if key in ("dropped_pct", "long_frames_pct", "worst_ms", "main_p95_ms") and scenario in ("idle_wheel_fling", "stress_wheel_fling", "stress_fling"):
+        if key in ("dropped_pct", "long_frames_pct", "worst_ms", "main_p95_ms") and scenario in ("idle_wheel_fling", "stress_wheel_fling", "stress_wheel_fling_pointer"):
             headline[metric] = {s: (metrics[metric].get(s) or {}).get("median") for s in ("base", "head")}
     return {"ran": ran, "judged": len(judged), "thresholds": len(rules), "worse": sorted(bad, key=lambda r: -(r["delta_pct"] or 0)),
             "not_measured": missing, "headline": headline}

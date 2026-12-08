@@ -12,35 +12,37 @@ periods or more (over 16.7 ms at 60 Hz) and `very_long_frames` those of 3 or mor
 display-link clock, not the window server's presentation log: a frame the app committed on time and the compositor
 showed late is not seen here. The display's rate is the report's `refresh_ms` (mini-cmux15: 16.67 ms, 60 Hz).
 
-How the scroll is sent. One `debug.mouse` `scroll` event per call, 60 calls a second, with a trackpad gesture's
-phases (began, changed..., ended): the app builds an NSEvent and hands it to the view under the point, whose
-responder chain is the sidebar's NSScrollView (`scrollWheel(with:)`), inside the app's input dispatch as a real event's
-`sendEvent` is. Nothing is posted system-wide, the app is not fronted. A main thread that falls behind answers late, so
-the next event is sent late (as a late run loop reads a real queue late): `event_ms` holds each call's time.
+How the scroll is sent. One `debug.mouse` `scroll` event per call, 60 calls a second, with no phase: a wheel event
+(pixel units, no precise deltas). The app builds an NSEvent and hands it to the view under the point, whose responder
+chain is the sidebar's NSScrollView (`scrollWheel(with:)`), inside the app's input dispatch as a real event's
+`sendEvent` is; AppKit scrolls such events on the main thread, one move of the clip view per event
+(`discreteScrollWithEvent`), which is where a person's own sample of 2026-12-07 spent its scroll time. Nothing is
+posted system-wide, the app is not fronted. A main thread that falls behind answers late, so the next event is sent
+late (as a late run loop reads a real queue late): `event_ms` holds each call's time. Trackpad gestures (events with
+began/changed/ended phases) are NOT measured: handed to the view this way they reach the sidebar's swipe tracker and
+move nothing (0 clip moves for 1,184 events in the first smoke run), and AppKit's responsive scrolling of a real
+gesture runs off the main thread, out of this probe's sight. Every scenario fails as an error when its events did
+not move the clip view (`clip_moves`).
 
 Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
-  idle_flick, idle_slow          no agent turn running: 180 pt per event (10,800 pt/s) and 10 pt per event (600 pt/s)
-  stress_flick, stress_slow      the same two gestures while the mock chats take turns (`stress-mock run`), lane chats
-                                 tick (`debug.scale_fixture`), and a terminal tab opens and closes in the bench workspace
-  stress_fling, idle_fling       quick aggressive scrolling as a person's hand does it on a long list: flings back to
-                                 back, each a gesture that speeds up to 400 pt per event (24,000 pt/s) and coasts down
-                                 (each event 0.92 of the one before: the shape of momentum; the verb sends it inside
-                                 the gesture, AppKit's separate momentum-phase events are not sent), four down then
-                                 four up, every third one cut short and reversed at full speed, two rounds
-  stress_wheel_fling (HEADLINE), the same plan as wheel events (no phase, no precise deltas): AppKit scrolls these on
-  idle_wheel_fling               the main thread, one event at a time. The phased scenarios are kept beside it, each
-                                 with `points_sent` against `rows_realized`: a gesture whose events AppKit dropped
-                                 is an error, not a row of frames
+  idle_wheel_fling,              quick aggressive scrolling as a person's hand does it on a long list: 24 flings back
+  stress_wheel_fling (HEADLINE)  to back, each speeding up to 400 pt per event (24,000 pt/s) and coasting down (each
+                                 event 0.92 of the one before), four down then four up, every third one cut short and
+                                 reversed at full speed, two rounds; idle, and under load: the mock chats take turns
+                                 (`stress-mock run`), lane chats tick (`debug.scale_fixture`), and a terminal tab opens
+                                 and closes in the bench workspace
   stress_wheel_fling_pointer     the wheel fling with the pointer resting over the list, where a hand on a mouse has
                                  it: before every wheel event the tracking areas under POINT get the pointer's event
                                  at that same place (`debug.mouse` `hover`), as AppKit sends one when rows pass under
                                  a still pointer. Against stress_wheel_fling it is the cost of hover during a scroll
+  idle_flick, idle_slow,         a steady scroll down and back: 180 pt per event (10,800 pt/s) and 10 pt per event
+  stress_flick, stress_slow      (600 pt/s), idle and under the same load
   stress_burst                   the suite's sidebar burst steps (flings, jumps, short scrolls; `debug.sidebar_wheel`,
                                  many events per call, sent back to back) under the same load, with frames
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
   pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
   after_relaunch.launch_flick    the flick as soon as the relaunched app lists the session (the relaunch phase)
-The stressed scenarios are the headline: a person's session is never idle.
+The stressed wheel fling is the headline: a person's session is never idle.
 """
 
 from __future__ import annotations
@@ -125,11 +127,10 @@ def full_stalls(arm, after: int) -> list:
 
 
 def gesture(arm, events: int, dy: float, times: list, delivered: set) -> None:
-    """One trackpad gesture: `events` scroll events of `dy` points, one per call, EVENT_HZ a second."""
+    """`events` wheel events (no phase) of `dy` points, one per call, EVENT_HZ a second."""
     for index in range(events):
-        phase = "began" if index == 0 else "ended" if index == events - 1 else "changed"
         began = time.perf_counter()
-        reply = arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": dy, "phase": phase}, timeout=60)
+        reply = arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": dy}, timeout=60)
         took = time.perf_counter() - began
         times.append(round(took * 1000, 2))
         delivered.add(str(reply.get("delivered_to") or reply.get("error") or "window"))
@@ -188,17 +189,20 @@ def measured(arm, name: str, body, points: float | None = None) -> dict:
         row[key] = counts.get(key)
     if counts.get("main_ns") is not None:
         row["sidebar_main_ms"] = round(counts["main_ns"] / 1e6, 1)
+    moves = counts.get("scroll_realizes") or 0
+    row["clip_moves"], row["clip_moves_per_event"] = moves, round(moves / len(times), 3) if times else None
     if points:
-        made = counts.get("row_configures") or 0
-        row["points_sent"], row["rows_realized"] = round(points), made
-        row["points_per_row_realized"] = round(points / made, 1) if made else None
-        if not error and made < points / TRAVEL_POINTS_PER_ROW:
-            error = (f"the list realized {made:g} rows for {points:g} points of scroll sent (under one row per "
-                     f"{TRAVEL_POINTS_PER_ROW:g} points): the events did not scroll it, nothing was measured")
+        row["points_sent"], row["rows_realized"] = round(points), counts.get("row_configures") or 0
+    # Did the events scroll the list: the list realizes rows on every move of its clip view. No move at all is no
+    # scroll and the scenario is an error (a phased gesture handed to `scrollWheel(with:)` went to the sidebar's swipe
+    # tracker and moved nothing: smoke run 20261208T015415Z-80285, 0 moves for 1,184 events). Fewer than one move per
+    # four events is told as a warning: a short list stops at its ends, a long one should not.
+    if not error and name != "stress_burst" and moves == 0:
+        error = f"the list's clip view never moved for {len(times)} scroll events: the events did not scroll it, nothing was measured"
+    elif name != "stress_burst" and times and moves < len(times) * MIN_MOVES_PER_EVENT:
+        row["warning"] = f"the list's clip view moved {moves:g} times for {len(times)} scroll events (a list too short to travel stops at its ends)"
     if error:
         row["error"] = error
-    elif not counts.get("scroll_realizes") and not counts.get("row_configures") and name != "stress_burst":
-        row["warning"] = "the sidebar counted no scroll work in this window: the events may not have reached its list"
     arm.say(f"scroll_frames {name}: frames {row.get('frames')}/{row.get('expected_frames')} dropped {row.get('dropped_pct')}% "
             f"long {row.get('long_frames')} (>33 ms {row.get('very_long_frames')}) worst {row.get('worst_ms')} ms "
             f"main p95 {row.get('main_p95_ms')} ms, stalls {row.get('stalls')} ({row.get('stall_ms')} ms), "
@@ -234,18 +238,14 @@ def fling_plan() -> list:
     return plan
 
 
-def fling(times, delivered, arm, phased=True, pointer=False):
-    """The plan's events, one per call. `phased`: a trackpad gesture (precise deltas, began/changed/ended). Not
-    phased: wheel events (no phase, no precise deltas), which AppKit scrolls on the main thread event by event
-    (`discreteScrollWithEvent`, where the person's own sample of 2026-12-07 spent its scroll time). `pointer`: the
-    pointer rests over the list, so each event is preceded by the pointer's own event at POINT (`debug.mouse` `hover`:
-    the list's tracking area gets a mouse moved there), inside the same sixtieth of a second."""
+def fling(times, delivered, arm, pointer=False):
+    """The plan's events, one wheel event (no phase) per call, which AppKit scrolls on the main thread event by
+    event (`discreteScrollWithEvent`, where the person's own sample of 2026-12-07 spent its scroll time). `pointer`:
+    the pointer rests over the list, so each event is preceded by the pointer's own event at POINT (`debug.mouse`
+    `hover`: the list's tracking area gets a mouse moved there), inside the same sixtieth of a second."""
     for deltas in fling_plan():
-        for index, dy in enumerate(deltas):
-            phase = "began" if index == 0 else "ended" if index == len(deltas) - 1 else "changed"
+        for dy in deltas:
             params = {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": dy}
-            if phased:
-                params["phase"] = phase
             began = time.perf_counter()
             if pointer:
                 hovered = arm.call("debug.mouse", {"action": "hover", "x": POINT[0], "y": POINT[1]}, timeout=60)
@@ -261,22 +261,20 @@ def fling(times, delivered, arm, phased=True, pointer=False):
 
 
 def wheel_fling(times, delivered, arm):
-    fling(times, delivered, arm, phased=False)
+    fling(times, delivered, arm)
 
 
 def wheel_fling_pointer(times, delivered, arm):
     try:
-        fling(times, delivered, arm, phased=False, pointer=True)
+        fling(times, delivered, arm, pointer=True)
     finally:
         arm.call("debug.mouse", {"action": "leave"}, timeout=60)  # the pointer off the window again
 
 
 FLING_POINTS = sum(abs(dy) for deltas in fling_plan() for dy in deltas)
-# Points the gestures of a scenario ask the list to travel; a list that realized under one row per TRAVEL_POINTS_PER_ROW
-# of them did not scroll as asked (events dropped on the way: a gesture AppKit tracks itself takes the first event of
-# a hand-delivered gesture and drops the rest), and the scenario is an error, never a measurement.
+# Points the events of a scenario ask the list to travel (reported beside the rows it realized).
 POINTS_SENT = {"fling": FLING_POINTS, "wheel_fling": FLING_POINTS, "wheel_fling_pointer": FLING_POINTS, "flick": 2 * FLICK[0] * FLICK[1] * FLICK_ROUNDS, "slow": 2 * SLOW[0] * SLOW[1]}
-TRAVEL_POINTS_PER_ROW = 300.0
+MIN_MOVES_PER_EVENT = 0.25
 
 
 def slow(times, delivered, arm):
@@ -341,7 +339,7 @@ class Load:
 def run(arm) -> dict:
     out: dict = {"how_counted": "debug.frames display-link ticks on the main thread; dropped = refreshes that passed "
                                 "with no tick; long = an interval of 2+ refresh periods; one debug.mouse scroll event "
-                                "per call at 60 Hz with trackpad phases, delivered to the view under the point",
+                                "per call at 60 Hz with no phase (a wheel event), delivered to the view under the point",
                  "gestures": {"flick": {"events_each_way": FLICK[0], "points_per_event": FLICK[1], "rounds": FLICK_ROUNDS},
                               "slow": {"events_each_way": SLOW[0], "points_per_event": SLOW[1]}, "event_hz": EVENT_HZ,
                               "fling": {"gestures": len(fling_plan()), "events": sum(len(g) for g in fling_plan()),
@@ -367,16 +365,14 @@ def run(arm) -> dict:
                               points if points is not None else POINTS_SENT.get(getattr(body, "__name__", "")))
 
     scenario("idle_wheel_fling", wheel_fling)
-    scenario("idle_fling", fling)
     scenario("idle_flick", flick)
     scenario("idle_slow", slow)
     if arm.report["agents"].get("chats"):
-        load = Load(arm, 240)
+        load = Load(arm, 220)
         try:
             time.sleep(4)  # the first turns have started
             scenario("stress_wheel_fling", wheel_fling)
             scenario("stress_wheel_fling_pointer", wheel_fling_pointer)
-            scenario("stress_fling", fling)
             scenario("stress_flick", flick)
             scenario("stress_slow", slow)
             scenario("stress_burst", burst)
@@ -411,7 +407,7 @@ def run(arm) -> dict:
         json.dump(out, handle)
     # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
     for name, row in rows.items():
-        if name not in ("stress_wheel_fling", "stress_wheel_fling_pointer", "idle_wheel_fling", "stress_fling"):
+        if name not in ("stress_wheel_fling", "stress_wheel_fling_pointer", "idle_wheel_fling"):
             row.pop("per_frame", None)
     out["summary"] = summary(rows)
     return out
