@@ -30915,6 +30915,11 @@ Result<Json> Codec<MoveTabToSplitRequest>::encode(const MoveTabToSplitRequest& v
     auto encoded_pane = encode_value(value.pane);
     if (!encoded_pane) return std::move(encoded_pane).error();
     object.emplace("pane", std::move(encoded_pane).value());
+    if (!value.pane_id.is_absent()) {
+        auto encoded = encode_value(value.pane_id);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("pane_id", std::move(encoded).value());
+    }
     if (!value.ratio.is_absent()) {
         auto encoded = encode_value(value.ratio);
         if (!encoded) return std::move(encoded).error();
@@ -30968,6 +30973,16 @@ Result<MoveTabToSplitRequest> Codec<MoveTabToSplitRequest>::decode(const Json& v
         auto decoded = decode_value<Id>(*field_pane);
         if (!decoded) return std::move(decoded).error();
         result.pane = std::move(decoded).value();
+    }
+    const Json* field_pane_id = value.find("pane_id");
+    if (field_pane_id) {
+        if (field_pane_id->is_null()) {
+            result.pane_id = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_pane_id);
+            if (!decoded) return std::move(decoded).error();
+            result.pane_id = Field<std::string>(std::move(decoded).value());
+        }
     }
     const Json* field_ratio = value.find("ratio");
     if (field_ratio) {
@@ -50949,8 +50964,9 @@ constexpr std::array<CommandFieldRequirement, 4> kCommand170FieldRequirements{{
 constexpr std::array<CommandFieldRequirement, 1> kCommand171FieldRequirements{{
     {"name", 0U, "tab-workspace-name-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 3> kCommand172FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 4> kCommand172FieldRequirements{{
     {"keep_focus", 12U, "tab-split-keep-focus-v1"},
+    {"pane_id", 12U, "tab-split-client-pane-v1"},
     {"respawn", 12U, "tab-split-respawn-v1"},
     {"sizing", 0U, "split-sizing-policy-v1"},
 }};

@@ -40,7 +40,7 @@ public struct ImmersiveBrowserLoadState: Sendable {
 /// Narrow app seam implemented by `OnboardingService` in `CmuxNextApp` so all immersive onboarding
 /// orchestration lives in `CmuxNextOnboarding` without pulling app-target types into the package.
 @MainActor
-public protocol ImmersiveOnboardingAppAdapter: AnyObject {
+public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImportCapable, ImmersiveDemoWorkspaceAdapter {
     var daemon: DaemonService { get }
     var settings: SettingsController? { get }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
