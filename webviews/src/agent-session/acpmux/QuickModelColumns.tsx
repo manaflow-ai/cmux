@@ -18,8 +18,7 @@ import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { isMousePress } from "../../ui/pressRelease";
 import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
-import { AddAccountDialog } from "./AddAccountDialog";
-import { useChatAccounts } from "./chatAccounts";
+import { openModelSettings } from "./links";
 import { SearchIcon } from "./ComposerPickers";
 import { modelIdName } from "./defaultChoice";
 import { HarnessUpdatesSection } from "./HarnessUpdates";
@@ -38,7 +37,7 @@ import {
   type QuickMenu,
   type QuickModel,
 } from "./quickModelMenuModel";
-import { AccountCardCorner, type AccountListHandle, type AddAccountRequest } from "./model-picker/AccountCardPopover";
+import { AccountCardCorner, type AccountListHandle } from "./model-picker/AccountCardPopover";
 import { HarnessRail } from "./model-picker/HarnessRail";
 import { ModelListColumn } from "./model-picker/ModelListColumn";
 import { ModelSettingsColumn } from "./model-picker/ModelSettingsColumn";
@@ -156,11 +155,6 @@ function ColumnsShell({
   // Kept in the always-mounted shell so cached accounts, `picked`, and `switchFailed` survive close/reopen.
   // Does zero work while `open === false` (quickModelMenuModel.ts).
   const accounts = useAccountList(open, account);
-  const appAccounts = useChatAccounts();
-  const addAccount = account?.accounts.add ?? appAccounts?.add;
-  const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
-  const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
-  const [adding, setAdding] = useState<{ request: AddAccountRequest; existing: string[] }>();
 
   return (
     <>
@@ -205,26 +199,9 @@ function ColumnsShell({
           }}
           onFinish={finish}
           onForceClose={() => onOpenChange(false)}
-          onOpenAdd={(request, existing) => {
+          onOpenAdd={() => {
             finish(false, true);
-            setAdding({ request, existing });
-          }}
-        />
-      )}
-
-      {adding && addAccount && (
-        <AddAccountDialog
-          add={addAccount}
-          family={adding.request.family}
-          harnessName={adding.request.name}
-          {...(accountSignIn ? { signIn: accountSignIn } : {})}
-          {...(accountLogIn ? { logIn: () => accountLogIn(adding.request.harness) } : {})}
-          existing={adding.existing}
-          {...(adding.request.apiKey ? { kinds: ["direct-api-key" as const] } : {})}
-          onClose={() => setAdding(undefined)}
-          onAdded={() => {
-            setAdding(undefined);
-            onOpenChange(true);
+            openModelSettings();
           }}
         />
       )}
@@ -254,7 +231,7 @@ function ColumnsPopoverSession({
   onPendingChange(hasPending: boolean): void;
   onFinish(next: boolean, back?: boolean): void;
   onForceClose(): void;
-  onOpenAdd(request: AddAccountRequest, existing: string[]): void;
+  onOpenAdd(): void;
 }) {
   const t = useT();
   const { families, current, effort, fast, auth, search, setup } = menu;
@@ -791,11 +768,7 @@ function ColumnsPopoverSession({
                 accounts.pick(routeId);
               }}
               onShowRoute={showRoute}
-              onOpenAdd={(request) => {
-                const existing =
-                  accounts.list?.ids ?? (accounts.list?.accounts ?? []).map((choice) => choice.id);
-                onOpenAdd(request, existing);
-              }}
+              onOpenAdd={onOpenAdd}
               onCloseMenu={close}
             />
             <SearchIcon size={14} />

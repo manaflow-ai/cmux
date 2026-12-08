@@ -614,8 +614,8 @@ public final class TabStripView: NSView {
         // One gap before the first tab and after the last, the pill's top gap on this screen's pixel grid
         // (`Metrics.tabStripEndGap`, `TabStripMetrics.endGap(scale:)`).
         let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
-        // Align the first tab flush with the content card's leading edge (4 pt right of the sidebar line in Flat).
-        let leading = (isPaneTabRow && CornerFlush.current.isOn) ? 0 : padding
+        // Flush with the card's leading edge in Shell / Connected Tab Sheet unless an inline compact omnibar leads.
+        let leading = (isPaneTabRow && CornerFlush.isShellActive && !PaneTabRowFieldRow.followsField(self)) ? 0 : padding
         windowControlsInset = computeWindowControlsInset()
         let top = computeTabTop(); if top != appliedTabTop { appliedTabTop = top; PaneTabRowFieldRow.relay(from: self) } // a field in the tab row sits on the tabs' top
         let viewport = max(0, bounds.width - leading - padding - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))

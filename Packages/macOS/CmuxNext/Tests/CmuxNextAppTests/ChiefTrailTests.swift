@@ -25,6 +25,10 @@ struct ChiefTrailTests {
             defer { services.keyWindowSource = keyWindow }
             let (window, home) = try await HomeSplitKeysTests.showHome(services, connection)
             services.keyWindowSource = { [weak window] in window?.window }
+            // The test window is never key: its focus machine is told so (as AttentionRingTimingTests does), or no settle
+            // names a pane's content and no workspace is a step.
+            window.focus.send(.windowKey(true))
+            try await PasswordManagerRouteTests.until({ window.focus.state.windowKey }, report: { "the window's focus never took the key" })
             let trail = services.locationTrail
 
             // Click workspace A in the sidebar.
@@ -37,7 +41,7 @@ struct ChiefTrailTests {
             window.focus.send(.focusPane(aPane.paneKey, source: .programmatic))
             try await PasswordManagerRouteTests.until({ trail.trail.current?.location.workspace == a.id }, report: {
                 "A is not the trail's current step: \(Self.steps(services)); shows \(String(describing: window.state.workspaceID)), A \(a.id), "
-                    + "Home \(home.id), focus \(window.focus.state.topology.workspace ?? "-")/\(window.focus.state.pane ?? "-")"
+                    + "Home \(home.id), focus \(window.focus.state.topology.workspace ?? "-")/\(window.focus.state.pane ?? "-") \(window.focus.state.target)"
             })
 
             // Click the Chief: Home's own step after A.

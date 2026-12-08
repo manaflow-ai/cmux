@@ -15,13 +15,6 @@ import { Avatar, CheckIcon, PlusIcon } from "./Avatar";
 import { faceOf, type Face } from "./avatarUtils";
 import type { RailTabEntry } from "./HarnessRail";
 
-export interface AddAccountRequest {
-  family: string;
-  apiKey: boolean;
-  harness: string;
-  name: string;
-}
-
 export interface AccountListHandle {
   list: ChatAccountList | undefined;
   picked: boolean;
@@ -58,7 +51,7 @@ export function AccountCardCorner({
   onCloseProfile(): void;
   onPickAccount(routeId: string | null): void;
   onShowRoute(route: QuickFamily): void;
-  onOpenAdd(request: AddAccountRequest): void;
+  onOpenAdd(): void;
   onCloseMenu(): void;
 }) {
   const t = useT();
@@ -185,13 +178,7 @@ export function AccountCardCorner({
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
 
   const openAdd = () => {
-    if (!addFamily) return;
-    onOpenAdd({
-      family: addFamily,
-      apiKey: signedOut && !accountLogIn,
-      harness: owner?.id ?? addFamily,
-      name: owner?.name ?? ownerName,
-    });
+    onOpenAdd();
   };
 
   return (

@@ -219,7 +219,9 @@ export function usePickerLayout(params: {
     [ownHeight, natural],
   );
 
-  useLayoutEffect(() => heightOf(popupRef.current), [heightOf, popupNode]);
+  useLayoutEffect(() => {
+    heightOf(popupRef.current);
+  }, [heightOf, popupNode]);
 
   const names = useMemo(() => menuSizeNames(list), [list]);
   const [fontLoads, setFontLoads] = useState(0);
