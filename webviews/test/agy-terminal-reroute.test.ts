@@ -8,15 +8,16 @@ afterEach(() => {
 });
 
 describe("buildAgyTerminalReroutePayload", () => {
-  test("serializes prompt text, inline data images, and all attachment kinds", () => {
+  test("serializes prompt text, inline markdown data images, and all attachment kinds", () => {
     const payload = buildAgyTerminalReroutePayload(
-      "please inspect this\uFFFC and data:image/png;base64,iVBORw0KGgo=",
+      "please inspect this\uFFFC and ![inline](data:image/png;base64,iVBORw0KGgo=)",
       [
         {
           id: "img-1",
           kind: "image",
           name: "pasted.png",
           mimeType: "image/png",
+          size: 4,
           data: "AAAA",
           originalPath: "/Users/lawrence/Desktop/shot.png",
         },
@@ -24,6 +25,8 @@ describe("buildAgyTerminalReroutePayload", () => {
           id: "file-1",
           kind: "link",
           name: "README.md",
+          mimeType: "",
+          size: 0,
           path: "/Users/lawrence/repo/README.md",
         },
         {
@@ -31,19 +34,25 @@ describe("buildAgyTerminalReroutePayload", () => {
           kind: "document",
           name: "spec.pdf",
           mimeType: "application/pdf",
+          size: 6,
           data: "JVBERi0=",
         },
         {
           id: "txt-1",
           kind: "pasted",
           name: "snippet.txt",
+          mimeType: "text/plain",
+          size: 12,
           text: "const x = 1;",
         },
         {
-          id: "shot-1",
-          kind: "shot",
-          name: "capture.png",
-          shot: { path: "/tmp/capture.png", label: "Window capture" },
+          id: "sel-1",
+          kind: "text",
+          name: "selection",
+          mimeType: "text/plain",
+          size: 10,
+          text: "<div>hi</div>",
+          shot: { mimeType: "image/png", data: "BBBB" },
         },
       ],
       { cwd: "/Users/lawrence/repo", harness: "antigravity" },
@@ -52,35 +61,45 @@ describe("buildAgyTerminalReroutePayload", () => {
     expect(payload).toBeDefined();
     expect(payload?.cwd).toBe("/Users/lawrence/repo");
     expect(payload?.harness).toBe("antigravity");
-    expect(payload?.text).toContain("please inspect this");
-    expect(payload?.attachments.length).toBeGreaterThanOrEqual(5);
-    expect(payload?.attachments[0]).toEqual({
-      name: "pasted.png",
-      mimeType: "image/png",
-      path: "/Users/lawrence/Desktop/shot.png",
-      data: "AAAA",
-    });
-    expect(payload?.attachments[1]).toEqual({
-      name: "README.md",
-      mimeType: "",
-      path: "/Users/lawrence/repo/README.md",
-    });
-    expect(payload?.attachments[2]).toEqual({
-      name: "spec.pdf",
-      mimeType: "application/pdf",
-      data: "JVBERi0=",
-    });
-    expect(payload?.attachments[3]).toEqual({
-      name: "snippet.txt",
-      mimeType: "text/plain",
-      text: "const x = 1;",
-    });
-    expect(payload?.attachments[4]).toEqual({
-      name: "capture.png",
-      mimeType: "image/png",
-      path: "/tmp/capture.png",
-    });
-    expect(payload?.attachments.some((item) => item.data === "iVBORw0KGgo=")).toBe(true);
+    expect(payload?.text).toBe("please inspect this and");
+    expect(payload?.attachments).toEqual([
+      {
+        name: "pasted.png",
+        mimeType: "image/png",
+        path: "/Users/lawrence/Desktop/shot.png",
+        data: "AAAA",
+      },
+      {
+        name: "README.md",
+        mimeType: "",
+        path: "/Users/lawrence/repo/README.md",
+      },
+      {
+        name: "spec.pdf",
+        mimeType: "application/pdf",
+        data: "JVBERi0=",
+      },
+      {
+        name: "snippet.txt",
+        mimeType: "text/plain",
+        text: "const x = 1;",
+      },
+      {
+        name: "selection",
+        mimeType: "text/plain",
+        text: "<div>hi</div>",
+      },
+      {
+        name: "selection.png",
+        mimeType: "image/png",
+        data: "BBBB",
+      },
+      {
+        name: "inline",
+        mimeType: "image/png",
+        data: "iVBORw0KGgo=",
+      },
+    ]);
   });
 
   test("returns undefined when prompt and attachments are both empty", () => {
@@ -112,6 +131,7 @@ describe("newTabScreenActions rerouting", () => {
         kind: "image",
         name: "clip.png",
         mimeType: "image/png",
+        size: 8,
         data: "iVBORw0KGgo=",
       },
     ]);
