@@ -3,6 +3,7 @@
 //! The fixture mirrors a Claude transcript with 95% ordinary content lines and 5% usage records.
 //! The before case deserializes every line. The after case uses `parse_transcript`, which skips
 //! lines without usage, compaction, or shape markers before deserializing them.
+//! Each result is the median of 31 timed samples after five warm-up iterations.
 //!
 //! ```text
 //! cargo bench -p acpmux --bench usage_insights
