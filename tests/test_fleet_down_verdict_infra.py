@@ -1,7 +1,7 @@
 """A build-fleet 'down' verdict (the controller did not answer) is annotated infra, never a bare compile red.
 
 land-judge and base-red-watch (leo-workspace) read the "infra: build fleet down" text as a flake. Leo, 2026-12-01:
-"focus on cicd unfucking for today". The job still fails: no verdict is never a pass.
+"focus on cicd fixing for today". The job still fails: no verdict is never a pass.
 """
 import unittest
 from pathlib import Path

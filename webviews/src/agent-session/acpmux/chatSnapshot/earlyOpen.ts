@@ -10,7 +10,7 @@
 // (`initialize`, then the chat's attach and its draft read, as direct.ts `askEarly` sends them), and
 // keeps every frame that comes back (`EarlyWire`); the bundle's socket takes them (earlyWire.ts):
 // each request of the bundle that is the same frame as one sent here is answered by that answer
-// instead of going out again (Leo, 2026-11-22: "where the fuck is the cached thing + delta + simply
+// instead of going out again (Leo, 2026-11-22: "where is the cached thing + delta + simply
 // showing the rendered appearance and the bare interactivity or whatever and then gradually loading
 // the rest in but still doing that asap"). Shared by the boot script and the bundle, so it imports
 // only modules that import nothing (attachParams.ts, initializeParams.ts).
@@ -112,6 +112,8 @@ export function askEarlyOpen(now: () => number = () => performance.now()): void 
       setTimeout(() => {
         if (early.openTaken) return;
         early.openTaken = true;
+        // No socket reads its pushes now: none is kept, and the ones kept go.
+        if (early.wire) dropInbox(early.wire);
         void call("transport.close", { connection }, EARLY_CALL_ID + 2).catch(() => undefined);
       }, left);
     });
@@ -162,6 +164,8 @@ export type EarlyWire = {
   /// The chat the early attach is of (its `_acpmux/event` records ride the attach).
   session?: string;
   taken?: boolean;
+  /// The bundle's socket read `inbox` (earlyWire.ts `takeInbox`): later pushes are that socket's.
+  inboxTaken?: boolean;
   now: () => number;
 };
 
@@ -236,6 +240,31 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
   };
   send([{ method: "initialize", params: initializeParams() }]);
   return wire;
+}
+
+/// Most pushes kept for a socket that has not taken the early open yet (`keepEarlyPush`). The host
+/// sends one push at a time and waits for its ack, so a page that acks none is sent far fewer.
+export const EARLY_INBOX_PUSHES = 256;
+
+/// The wire's kept pushes go and no later one is kept: its socket read them, or no socket will.
+export function dropInbox(wire: EarlyWire): EarlyEvent[] {
+  wire.inboxTaken = true;
+  return wire.inbox.splice(0);
+}
+
+/// Keeps a push of the early socket that no socket of the bundle takes yet, for the one that takes
+/// the open (bridgeSocket.ts reads `inbox` then). The Chromium page host sends a push as a host event
+/// (pageHost.ts `transport`), never through `window.cmuxAcpmuxTransport`, so the boot's receiver above
+/// does not see it: one that came after the bundle subscribed to the host's events and before its
+/// socket took the open was dropped, and the bundle's `initialize`, answered by that push, waited for
+/// good (a chat that loads forever). False for any other push, and past the bound of the take.
+export function keepEarlyPush(event: EarlyEvent): boolean {
+  const early = (self as unknown as Record<string, EarlyOpen | undefined>)[EARLY_OPEN_GLOBAL];
+  const wire = early?.wire;
+  if (!early || !wire || wire.inboxTaken || wire.connection !== event.connection) return false;
+  if (!fresh(early, early.now(), early.openAt) || wire.inbox.length >= EARLY_INBOX_PUSHES) return false;
+  wire.inbox.push(event);
+  return true;
 }
 
 /// The early socket's requests and pushes, for the bundle's socket that took its open

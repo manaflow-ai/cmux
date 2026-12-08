@@ -5,6 +5,9 @@ use super::*;
 mod agent_layout_hold;
 mod grid_hold;
 mod handheld_ceiling;
+mod handheld_yield;
+#[cfg(test)]
+mod test_hooks;
 pub(super) use grid_hold::AppliedSeat;
 pub(crate) mod host_policy;
 
@@ -37,7 +40,8 @@ impl Mux {
                 entry.engine.note_activity(&id)
             } else {
                 entry.engine.attach(participant)
-            } | released;
+            } | released
+                | mux.settle_handheld_yields_for_activity(sizing, runtime, surface, client);
             sizing.note_size_state(runtime, changed);
             changed
         }))
@@ -54,6 +58,7 @@ impl Mux {
         // lock (R-DAEMON-STATE stage S1, mux/sizing_fast_path.rs).
         if self.input_lane.on() && surface.skips_sizing_note(client) {
             self.activity.note_user_input();
+            self.note_person_typed(surface);
             self.arm_echo(surface);
             return;
         }
@@ -66,8 +71,15 @@ impl Mux {
             || self.clients.is_attached_to(client, surface.id)
         {
             self.activity.note_user_input();
+            self.note_person_typed(surface);
             self.arm_echo(surface);
         }
+    }
+
+    /// The person's input to `surface` counts toward its next `terminal.input` event (one atomic
+    /// load while no app listens, `server/activity/input_signal.rs`).
+    fn note_person_typed(&self, surface: &Surface) {
+        self.activity.input.note(surface.terminal_public_id().map(|id| id.as_str()));
     }
 
     /// The terminal's next output is the echo of this input (server/activity.rs `ECHO_CAPABILITY`).
@@ -123,7 +135,11 @@ impl Mux {
             if publishing {
                 entry.follow_runtime_of(runtime, surface);
             }
-            let changed = entry.engine.note_activity(&id) | released;
+            let mut changed = entry.engine.note_activity(&id) | released;
+            if view.is_none() {
+                changed |=
+                    mux.settle_handheld_yields_for_activity(sizing, runtime, surface.id, client);
+            }
             sizing.note_size_state(runtime, changed);
             Some(changed)
         })
@@ -414,30 +430,6 @@ impl Mux {
         }))
     }
 
-    /// Runs `hold` while this thread holds the client sizing lock (tests: a person's key must not wait for it).
-    #[cfg(test)]
-    pub(crate) fn hold_client_sizing_for_test(&self, hold: &dyn Fn()) {
-        let _held = self.client_sizing.lock().unwrap_or_else(PoisonError::into_inner);
-        hold();
-    }
-
-    /// Pins the `latest` policy on the workspace that shows `surface`, for
-    /// tests about latest-activity semantics (`latest` is also the default; the pin keeps
-    /// such a test independent of the default).
-    #[cfg(test)]
-    pub(crate) fn pin_latest_size_policy_for_test(&self, surface: SurfaceId) {
-        let workspace = self.surface_workspace(surface).expect("surface has a workspace");
-        self.set_workspace_size_policy(
-            workspace,
-            Some(TerminalSizingPolicy::new(
-                crate::sizing_policy::TerminalSizingMode::Latest,
-                Vec::new(),
-                None,
-            )),
-        )
-        .expect("pin latest size policy");
-    }
-
     /// Set (`Some`) or clear (`None`) a workspace's default policy and apply
     /// it to every live terminal in that workspace without an override.
     pub(crate) fn set_workspace_size_policy(
@@ -611,6 +603,7 @@ impl Mux {
                     applied_participants: std::cell::RefCell::new(std::collections::BTreeMap::new()),
                     hold: std::cell::Cell::new(None),
                     agent_layout_holds: HashMap::new(),
+                    handheld_yields: HashMap::new(),
                     fast_path_slot,
                 },
             );
@@ -661,12 +654,14 @@ impl Mux {
             present.then(|| self.view_participant(sizing, runtime, placement, client));
         if let Some(participant) = participant.as_mut() {
             self.hold_agent_layout_report(sizing, runtime, placement, client, participant);
+            self.hold_handheld_yield(sizing, runtime, participant);
         }
         let entry = self.terminal_sizing_entry(sizing, runtime, placement);
         let changed = match participant {
             None => {
                 entry.members.remove(&id);
                 entry.agent_layout_holds.remove(&id);
+                entry.handheld_yields.remove(&id);
                 entry.engine.detach(&id)
             }
             Some(participant) => {

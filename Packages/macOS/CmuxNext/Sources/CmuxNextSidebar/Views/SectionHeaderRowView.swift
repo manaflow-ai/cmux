@@ -69,7 +69,7 @@ final class SectionHeaderRowView: SidebarRowView {
     static func tone(_ machine: SidebarMachine, hostGroup: Bool) -> StatusTone? {
         switch (machine.kind, machine.status) {
         case (.local, .connected), (.local, .updateAvailable), (.cloud, .connected), (.cloud, .updateAvailable): return nil
-        // An optional update is not the sidebar's to say (Lawrence 2026-10-21: "wtf is chief
+        // An optional update is not the sidebar's to say (Lawrence 2026-10-21: "what is chief
         // update available"): the header reads as connected, its green dot as the composer
         // strip's, and the tooltip says it.
         default: break
@@ -85,7 +85,7 @@ final class SectionHeaderRowView: SidebarRowView {
 
     /// The machine as its header draws it: automatic recovery (`holdsStatusLabel`)
     /// keeps the cached connected look, with no spinner or connection label, since it redials on its own
-    /// (Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up"). Presentation
+    /// (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"). Presentation
     /// words follow the drawn state; diagnostic fields remain on the source machine.
     static func drawn(_ machine: SidebarMachine) -> SidebarMachine {
         guard machine.holdsStatusLabel else { return machine }

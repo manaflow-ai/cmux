@@ -1,5 +1,5 @@
 //! What the daemon pays for each remote session attached to it, at 50, 200 and 2,000 (2026-11-19).
-//! Leo: "a couple thousand fucking sessions across VMs talking to Cosmic Gray ... Whatever's
+//! Leo: "a couple thousand sessions across VMs talking to Cosmic Gray ... Whatever's
 //! missing, whatever tools should be built, you build them." The goal: at 2,000 remote sessions
 //! the daemon's attach p95, fan-out p95, CPU and RSS within 1.2x of their value at 50.
 //!

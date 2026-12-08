@@ -1,9 +1,12 @@
 public import CmuxNextActions
 
 /// Vertical tabs' actions (`VerticalTabsActionCatalog`), in the tab bar's empty-area menu and the palette:
-/// Turn On / Turn Off Vertical Tabs (the pane's workspace's own choice, ``WorkspaceVerticalTabs``), Use
-/// Vertical Tabs for All Workspaces (`tabs.verticalTabs`), Collapse / Expand Tabs, and Auto-Expand Tabs
-/// on Hover (`tabs.verticalTabsExpandOnHover`). Panes follow the store and the settings by observation.
+/// Turn On / Turn Off Vertical Tabs (the `tabs.verticalTabs` setting, for every workspace; Lucas 2026-12-05:
+/// "clicking Turn on vertical tabs should just make it a global setting"), Collapse / Expand Tabs, and
+/// Auto-Expand Tabs on Hover (`tabs.verticalTabsExpandOnHover`). Panes follow the store and the settings by
+/// observation. Turn On does the work of the catalog's Use Vertical Tabs for All Workspaces
+/// (`tabs.verticalTabs.allWorkspaces`), so no menu shows that row. It stays bound, as a checked toggle of the same
+/// setting, for the palette, until the catalog drops it.
 @MainActor
 public final class VerticalTabsActions {
     public static let toggle: ActionID = "tabs.verticalTabs.toggle"
@@ -23,13 +26,19 @@ public final class VerticalTabsActions {
     public func bind(into registry: ActionRegistry) {
         let (host, store) = (host, store)
         let (toggle, allWorkspaces, collapse, expandOnHover) = (Self.toggle, Self.allWorkspaces, Self.collapse, Self.expandOnHover)
-        let isVertical = { (pane: VerticalTabsPane) in
-            pane.workspaceID.map { store.isVertical($0, allWorkspaces: host.design.verticalTabs) } ?? false
+        let isVertical = { (_: VerticalTabsPane) in host.design.verticalTabs }
+        // Turns `tabs.verticalTabs` on or off: every workspace shows the new choice.
+        let setAll = { (on: Bool) -> ActionEffect in
+            let path = VerticalTabsSetting.configPath
+            if let refusal = host.verticalTabsSettingRefusal(path) { return .refused(refusal) }
+            host.design.verticalTabs = on
+            host.writeVerticalTabsSetting("vertical tabs setting", path, on == VerticalTabsSetting.fallback ? nil : .bool(on))
+            return .done
         }
-        registry.bind(toggle, invoke: { invocation in
-            guard let pane = host.verticalTabsPane(invocation), pane.takesVerticalTabs, let id = pane.workspaceID else { return }
-            store.set(!isVertical(pane), for: id, allWorkspaces: host.design.verticalTabs)
-        })
+        registry.bindEffect(toggle) { invocation in
+            guard let pane = host.verticalTabsPane(invocation), pane.takesVerticalTabs else { return .done }
+            return setAll(!isVertical(pane))
+        }
         ActionTargetTitles.set(toggle, in: registry) { invocation in
             host.verticalTabsPane(invocation).flatMap { isVertical($0) ? VerticalTabsStrings.turnOff : nil }
         }
@@ -37,16 +46,7 @@ public final class VerticalTabsActions {
             host.focusedVerticalTabsPane.flatMap { isVertical($0) ? VerticalTabsStrings.turnOff : nil }
         }
 
-        registry.bindEffect(allWorkspaces) { _ in
-            let path = VerticalTabsSetting.configPath
-            if let refusal = host.verticalTabsSettingRefusal(path) { return .refused(refusal) }
-            let on = !host.design.verticalTabs
-            // Every workspace shows the new choice, its own choice included (``WorkspaceVerticalTabs/clearChoices()``).
-            store.clearChoices()
-            host.design.verticalTabs = on
-            host.writeVerticalTabsSetting("vertical tabs setting", path, on == VerticalTabsSetting.fallback ? nil : .bool(on))
-            return .done
-        }
+        registry.bindEffect(allWorkspaces) { _ in setAll(!host.design.verticalTabs) }
         ActionTargetTitles.setState(allWorkspaces, in: registry) { _ in host.design.verticalTabs }
         ActionTargetTitles.setPaletteSettingState(allWorkspaces, in: registry) { host.design.verticalTabs }
 
@@ -67,11 +67,10 @@ public final class VerticalTabsActions {
 
         // After the binds: `bind` registers a fresh action and drops an earlier hide rule.
         // An app pane and the Home Chief pane show no tab bar of either kind (PaneTabBarHandlers).
-        for id in [toggle, allWorkspaces] {
-            ActionTargetVisibility.hide(id, in: registry) { invocation in
-                host.verticalTabsPane(invocation).map { !$0.takesVerticalTabs } ?? false
-            }
+        ActionTargetVisibility.hide(toggle, in: registry) { invocation in
+            host.verticalTabsPane(invocation).map { !$0.takesVerticalTabs } ?? false
         }
+        ActionTargetVisibility.hideFromMenus(allWorkspaces, in: registry) { true }
         // Collapse Tabs and Auto-Expand Tabs on Hover act on a vertical list: shown only while the
         // right-clicked bar is one.
         for id in [collapse, expandOnHover] {

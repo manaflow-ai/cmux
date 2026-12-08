@@ -157,7 +157,7 @@ fn decode_text(value: &[u8]) -> Option<String> {
     if data.contains(&b'=') || padding.len() > 2 {
         return None;
     }
-    if !padding.is_empty() && value.len() % 4 != 0 {
+    if !padding.is_empty() && !value.len().is_multiple_of(4) {
         return None;
     }
     let bytes = base64::engine::general_purpose::STANDARD_NO_PAD.decode(data).ok()?;

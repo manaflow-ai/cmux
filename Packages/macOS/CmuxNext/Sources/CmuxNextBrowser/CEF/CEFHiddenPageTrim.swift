@@ -1,5 +1,4 @@
 import CmuxNextCompat
-import CmuxNextWakeups
 import Foundation
 import os
 
@@ -29,8 +28,8 @@ import os
 /// one, up to ``longestGap``.
 @MainActor
 final class CEFHiddenPageTrim {
-    /// Chromium's pressure level the notice names.
-    nonisolated static let level = "critical"
+    /// Chromium's pressure level the notice names. `"moderate"` avoids wiping cached browser tab tiles/frames across the process.
+    nonisolated static let level = "moderate"
     /// From the newest hide to the notice.
     nonisolated static let delay: Duration = .seconds(10)
     /// The least time between two rounds.
@@ -40,7 +39,6 @@ final class CEFHiddenPageTrim {
     /// The widest gap the doubling reaches.
     nonisolated static let longestGap: Duration = .seconds(30 * 60)
 
-    private let timer = DemandTimer(owner: "CEFHiddenPageTrim")
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cef.hidden-page-trim")
     /// The cmux pages hidden now (the runtime's open tabs).
     private let hiddenPages: @MainActor () -> [CEFTab]
@@ -66,10 +64,10 @@ final class CEFHiddenPageTrim {
         self.notify = notify
     }
 
-    /// A cmux page hid: the round goes out ``nextDelay(since:now:gap:)`` from now (each hide moves it).
-    func pageHidden() {
-        timer.schedule(after: Self.nextDelay(since: lastNotice, now: now(), gap: gap)) { @MainActor [weak self] in await self?.trim() }
-    }
+    /// A cmux page hid: no-op. Routine internal-page hides must not trigger browser-wide simulated memory-pressure purges
+    /// that wipe warm browser tab tiles/frames (real host pressure reaches Chromium directly via the kernel monitor, and
+    /// per-renderer JS heap GC still runs via `CEFPageRendererGC`). `trim()` remains available for explicit callers/tests.
+    func pageHidden() {}
 
     /// The notice itself, through `tab`'s DevTools. False when it did not reach Chromium or got no answer (the page
     /// closed meanwhile).

@@ -182,6 +182,7 @@ final class WindowRecordSaver {
         DebugPaneFocus.noteMainWork("record_saves")
         manager.captureGeometry()
         let records = currentRecords()
+        let instances = manager.spaceInstances.bySpace
         // The front open window's place, kept once its record is pruned (`WindowStateDocument.lastFrame`).
         let front = records.filter { !$0.isClosed && $0.frame != nil }.min { $0.order < $1.order }
         // Keys on every machine, plus those whose machine has not loaded yet
@@ -191,6 +192,7 @@ final class WindowRecordSaver {
         do {
             try await windowState.update { document in
                 document.windows = records
+                document.spaceInstances = instances
                 document.prune(liveWorkspaces: live)
                 if let front {
                     document.lastFrame = front.frame

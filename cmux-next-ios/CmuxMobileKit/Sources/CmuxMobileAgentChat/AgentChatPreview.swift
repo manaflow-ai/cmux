@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileMarkdown
 import SwiftUI
 import UIKit
 
@@ -54,6 +55,18 @@ public struct AgentChatPreview: View {
     /// Draws a still (`draw`, synchronous) with `hold`'s thumbnails readable by its bubbles.
     public static func drawing<T>(_ hold: PictureHold, _ draw: () -> T) -> T {
         SentAttachmentThumbnails.shared.drawing(hold.thumbnails, draw)
+    }
+
+    /// Whether a still of these turns can draw every row the preview shows of them. Math is drawn
+    /// by a web view (`WebMarkdownView`), whose page is drawn out of process: a still cannot draw
+    /// it (`ImageRenderer` drew a yellow box with a prohibited sign, a layer's drawing leaves it
+    /// empty), so a card that shows math stays live.
+    @MainActor
+    public static func drawsAsStill(store: AgentChatStore, turns: [AgentTurn]) -> Bool {
+        !AgentChatPreviewModel().tail(of: store, turns: turns).contains { row in
+            guard case .block(_, let block) = row.kind else { return false }
+            return MarkdownDocument(blocks: [block]).needsWebRenderer
+        }
     }
 
     public var body: some View {
@@ -230,7 +243,8 @@ final class AgentChatPreviewModel {
             let shown = Array(turns.suffix(count))
             let built = builder.build(turns: shown, pendingPermission: store.pendingPermission,
                                       askOpen: store.pendingPermission != nil || store.pendingQuestion != nil, permissionBarHidden: false,
-                                      earlierHistory: count >= turns.count && store.hasEarlierHistory)
+                                      earlierHistory: count >= turns.count && store.hasEarlierHistory,
+                                      startLabels: store.startLabels)
             var out: [ChatRow] = []
             var height: CGFloat = 0
             var filled = false

@@ -82,7 +82,7 @@ ffi_crates() {
     's/^[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*\{[^}]*path[[:space:]]*=[[:space:]]*"([^"]+)".*/\1 cmux-tui\/\2/p' \
     "$root/cmux-tui/Cargo.toml")"
   while [[ -n "${queue// /}" ]]; do
-    dir="$(awk '{print $1}' <<<"$queue")"
+    dir="$(awk '{print $1}' < <(printf '%s\n' "$queue"))"
     queue=" ${queue#*" $dir "} "
     [[ "$seen" == *" $dir "* || ! -f "$root/$dir/Cargo.toml" ]] && continue
     seen+="$dir "
@@ -96,12 +96,12 @@ ffi_crates() {
     # cmux-tui's [workspace.dependencies] gives it a path (cmux-cloud-environment's cmux-egress):
     # cmux_next_route.app_ffi_inputs follows these the same way.
     while IFS= read -r dep; do
-      resolved="$(awk -v name="$dep" '$1 == name { sub(/\/$/, "", $2); print $2; exit }' <<<"$workspace_paths")"
+      resolved="$(awk -v name="$dep" '$1 == name { sub(/\/$/, "", $2); print $2; exit }' < <(printf '%s\n' "$workspace_paths"))"
       [[ -n "$resolved" ]] && queue+="$resolved "
     done < <(grep -oE '^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*(\.workspace[[:space:]]*=[[:space:]]*true|=[[:space:]]*\{[^}]*workspace[[:space:]]*=[[:space:]]*true)' "$root/$dir/Cargo.toml" \
       | sed -E 's/^[[:space:]]*([A-Za-z0-9_-]+).*/\1/')
   done
-  tr ' ' '\n' <<<"$seen" | sed '/^$/d' | sort
+  tr ' ' '\n' < <(printf '%s\n' "$seen") | sed '/^$/d' | sort
 }
 paths=()
 while IFS= read -r crate; do paths+=("$crate"); done < <(ffi_crates)
@@ -149,7 +149,7 @@ if ! loader="$(python3 -I "$pin_reader" check-manifest "$manifest" "$pin_file" 2
   echo "error: $manifest does not read the pin through its one loader block: ${loader#error: }" >&2
   exit 1
 fi
-read -r sha checksum <<<"$pinned"
+read -r sha checksum < <(printf '%s\n' "$pinned")
 url="https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-$sha/$asset"
 
 cd "$root"
@@ -243,7 +243,7 @@ elif ! git diff --quiet "$sha" HEAD -- "${specs[@]}"; then
       *) owners+=$'\n  app FFI packaging (test triage lane: cmux-app-ffi, build-app-ffi.sh, toolchain)' ;;
     esac
   done
-  echo "Owning lane(s), which publish the release and update the pin:$(sort -u <<<"$owners")" >&2
+  echo "Owning lane(s), which publish the release and update the pin:$(sort -u < <(printf '%s\n' "$owners"))" >&2
   echo "Commits since the pin:" >&2
   git log --format='  %h %an: %s' "$sha..HEAD" -- "${specs[@]}" >&2 || true
   echo "Fix: the push to feat-cmux-next runs app-ffi-release.yml; publish its artifact (by hand when the run says so), then pin the new URL and checksum in Packages/macOS/CmuxNext/app-ffi-pin.json in one commit, in the same push as the source change when possible." >&2

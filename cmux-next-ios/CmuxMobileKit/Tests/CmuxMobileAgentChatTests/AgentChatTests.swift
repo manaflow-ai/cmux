@@ -177,7 +177,7 @@ import Testing
         #expect(turn.status == .completed)
         #expect(turn.changeSet?.files.count == 3)
         #expect(turn.rows.contains { if case .toolGroup = $0 { return true }; return false })
-        #expect(turn.answerMarkdown.contains("WireGuard"))
+        #expect(turn.answerMarkdown.contains("**Built-in** is the default on cellular"))
     }
 
     @Test func groupSummaryWording() {

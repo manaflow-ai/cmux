@@ -16,7 +16,7 @@ It also prints each class's narrowest holding range (commits) and, for `late_wid
 names the late page's job (`--fix-words`): the test of whether taking late pages would name the right check.
 
     tools/now show now.json > now.json                                # any now.json with base_red_rate.rows
-    lane-gh fetch manaflow-ai/cmuxterm-hq --dir D --branch reconciler-state/base-red-watch --depth 1 --path pages.jsonl
+    lane-gh fetch manaflow-ai/cmuxterm-hq --dir D --branch reconciler-state/base-red-watch --path pages.jsonl
     git -C D show origin/reconciler-state/base-red-watch:pages.jsonl > pages.jsonl
     python3 scripts/measure/base_red_no_push_red.py --now now.json --pages pages.jsonl [--repo .] [--json]
 

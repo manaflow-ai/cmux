@@ -35,7 +35,7 @@ import Testing
         Self.withHiddenStarted {
             let model = Self.model(active: Self.a)
             #expect(model.visibleWorkspaceIDs.contains(Self.a.rawValue))
-            // SettingsWindowService.revealSettingsTab: the window shows the workspace that holds the Settings tab.
+            // The window shows the workspace that holds the Settings tab.
             model.apply(.select(Self.b))
             #expect(model.activeWorkspaceID == Self.b)
             #expect(model.visibleWorkspaceIDs.contains(Self.a.rawValue), "the workspace Settings was opened from left the sidebar")

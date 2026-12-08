@@ -14,15 +14,12 @@ public nonisolated struct AgentPaneDisplaySetting: Sendable, Hashable {
     public static let followedMarkdownPaths: [[String]] = [
         MarkdownViewerSettingsSchema.fontPresetPath, MarkdownViewerSettingsSchema.codeFamilyPath, MarkdownViewerSettingsSchema.codeScalePath,
     ]
-    /// The app keys the chat follows: Minimal Mode (``SidebarSectionsSetting/minimalPath``) and
+    /// The app keys the chat follows: Minimal Mode (``SidebarSectionsSetting/minimalPath``),
     /// Show Feature Tips (``UpdatesSettings/showFeatureTipsPath``; webviews featureTips.tsx),
-    /// AutoCloud (``CloudNewWorkspaceSetting/autoCloudPath``; webviews autoCloud.ts), a Settings > Machines switch, off by default,
-    /// the key style and keyboard layout the page's lists answer to (``KeyboardStyleSettings``; webviews ui/keyStyle.ts),
-    /// and Settings > Cloud's Default Image (``CloudNewWorkspaceSetting/defaultImagePath``; webviews chatCloudEnvironment.ts),
-    /// the environment a new Cloud chat starts from.
+    /// and the key style and keyboard layout the page's lists answer to (``KeyboardStyleSettings``; webviews ui/keyStyle.ts).
     public static let followedAppPaths: [[String]] = [
-        SidebarSectionsSetting.minimalPath, UpdatesSettings.showFeatureTipsPath, CloudNewWorkspaceSetting.autoCloudPath,
-        KeyboardStyleSettings.keyStylePath, KeyboardStyleSettings.shortcutLayoutPath, CloudNewWorkspaceSetting.defaultImagePath,
+        SidebarSectionsSetting.minimalPath, UpdatesSettings.showFeatureTipsPath,
+        KeyboardStyleSettings.keyStylePath, KeyboardStyleSettings.shortcutLayoutPath,
     ]
     /// The transcript look keys and the reply streaming style, which a theme file may set (cmux-config's
     /// theme_file `LOOK_KEYS`): read from the effective root, not the user's own file

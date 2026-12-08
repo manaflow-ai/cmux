@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample lane messages), not shipped UI.
-// Other sessions' messages as Claude Code draws them (Leo, 2026-10-29: "why the fuck did you guys
-// ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE" / "AND IT'S SO FUCKING
+// Other sessions' messages as Claude Code draws them (Leo, 2026-10-29: "why did you guys
+// ellipsis everything with no way to expand what was said to see" / "And it's so
 // AWKWARD TO SEE THEM THERE AT THE BOTTOM SINCE WHEN I EXPAND THEM IT JUMPS ME DOWN AND WHEN I
 // COLLAPSE IT JUMPS ME UP" / "LOOK AT THESE / LEARN FROM CLAUDE CODE"): each message is one quiet
 // disclosure line where it arrived (IncomingMessageCard.tsx on the shared DisclosureRow), never a

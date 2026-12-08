@@ -6,9 +6,9 @@
 set -euo pipefail
 env_out="$("${CMUX_ZIG:-zig}" env)"
 if [[ "${env_out:0:1}" == "{" ]]; then
-  dir="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["global_cache_dir"])' <<<"$env_out")"
+  dir="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["global_cache_dir"])' < <(printf '%s\n' "$env_out"))"
 else
-  dir="$(sed -n 's/^[[:space:]]*\.global_cache_dir = "\(.*\)",$/\1/p' <<<"$env_out")"
+  dir="$(sed -n 's/^[[:space:]]*\.global_cache_dir = "\(.*\)",$/\1/p' < <(printf '%s\n' "$env_out"))"
 fi
 [[ -n "$dir" ]]
 echo "ZIG_LOCAL_CACHE_DIR=$dir" >> "$GITHUB_ENV"

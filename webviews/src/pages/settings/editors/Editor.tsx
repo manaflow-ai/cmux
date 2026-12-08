@@ -4,7 +4,6 @@ import { ChoiceOrNumberEditor } from "./ChoiceOrNumberEditor";
 import { ChoiceOrUrlEditor } from "./ChoiceOrUrlEditor";
 import { ChoiceSetEditor } from "./ChoiceSetEditor";
 import { ColorEditor } from "./ColorEditor";
-import { DefaultImageEditor, DEFAULT_IMAGE_KEY } from "./DefaultImageEditor";
 import { DefaultMachineSizeEditor, DEFAULT_MACHINE_SIZE_KEY } from "./DefaultMachineSizeEditor";
 import { DomainListEditor } from "./DomainListEditor";
 import { ChatRootsEditor } from "./ChatRootsEditor";
@@ -35,6 +34,18 @@ const ACCENT_KEY = "appearance.accent";
 const MODE_KEY = "appearance.mode";
 const LIQUID_GLASS_KEY = "appearance.liquidGlass";
 const THEME_FILE_KEY = "appearance.themeFile";
+
+/**
+ * The face a row's editor has before it is used (EditorFace.tsx), for the kinds Editor draws as the
+ * plain switch or menu: "switch" for a toggle, "menu" for a choice; null for every other editor,
+ * which draws itself.
+ */
+export function editorFace(row: EditorProps["row"]): "switch" | "menu" | null {
+  if (row.kind === "toggle") return row.key === LIQUID_GLASS_KEY ? null : "switch";
+  if (row.kind === "choice")
+    return row.key === ACCENT_KEY || row.key === MODE_KEY || row.key === DEFAULT_MACHINE_SIZE_KEY ? null : "menu";
+  return null;
+}
 
 /** The editor for a row's kind. Every kind in the schema has one (editors.test.tsx). */
 export function Editor(props: EditorProps): ReactNode {
@@ -72,8 +83,6 @@ export function Editor(props: EditorProps): ReactNode {
     case "sound":
       return <SoundEditor {...props} />;
     case "text":
-      // Settings > Cloud > Default Image picks one of the account's environments, never free text.
-      if (row.key === DEFAULT_IMAGE_KEY) return <DefaultImageEditor {...props} />;
       if (row.key === THEME_FILE_KEY) return <ThemeFileButtonEditor {...props} />;
       return <TextEditor {...props} />;
     case "url":

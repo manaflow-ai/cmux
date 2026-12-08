@@ -21,6 +21,10 @@ public nonisolated struct PageChromiumDocumentScripts: Sendable, Equatable {
         sources = scripts.map(Self.chromiumSource) + [Self.navigationScript, Self.hostDropScript]
     }
 
+    public init(sources: [String]) {
+        self.sources = sources
+    }
+
     /// The user scripts of `controller`, but WebKit's VoiceOver press script (``PageAccessibilityPress``): it
     /// needs its own content world, which a Chromium new-document script has not, and Chromium's presses
     /// count through `ChromiumAccessibilityPress`.

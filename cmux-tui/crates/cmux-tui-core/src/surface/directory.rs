@@ -49,6 +49,12 @@ impl Surface {
             .prompt_since()
     }
 
+    /// What the daemon last saw of the terminal's foreground job, for a
+    /// hookless agent CLI (`Mux::probe_hookless_agent`); none for a browser.
+    pub(crate) fn hookless_probe(&self) -> Option<&Mutex<crate::mux::HooklessProbe>> {
+        Some(&self.as_pty()?.hookless_probe)
+    }
+
     /// The last command the terminal's shell finished (OSC 133 `D`):
     /// `extra.last_command` (`terminal-exit-status-v1`).
     pub(crate) fn terminal_last_command(&self) -> Option<crate::terminal_activity::LastCommand> {

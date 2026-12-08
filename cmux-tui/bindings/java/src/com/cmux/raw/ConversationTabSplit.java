@@ -17,6 +17,8 @@ public final class ConversationTabSplit implements WireValue {
     private final String direction;
     /** Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed. */
     private final Field<String> paneId;
+    /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+    private final Field<SplitSizingPolicy> sizing;
     /** Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed. */
     private final Field<String> splitId;
 
@@ -25,6 +27,7 @@ public final class ConversationTabSplit implements WireValue {
         if (!builder.directionSet) throw new IllegalArgumentException("direction is required");
         this.direction = Wire.nonNull(builder.direction, "direction");
         this.paneId = builder.paneId;
+        this.sizing = builder.sizing;
         this.splitId = builder.splitId;
     }
 
@@ -33,6 +36,7 @@ public final class ConversationTabSplit implements WireValue {
     public Field<UInt64> around() { return around; }
     public String direction() { return direction; }
     public Field<String> paneId() { return paneId; }
+    public Field<SplitSizingPolicy> sizing() { return sizing; }
     public Field<String> splitId() { return splitId; }
 
     public static ConversationTabSplit fromWire(Object value) {
@@ -48,6 +52,10 @@ public final class ConversationTabSplit implements WireValue {
         if (!Wire.isMissing(rawPaneId)) {
             builder.paneId(rawPaneId == null ? null : Wire.string(rawPaneId, "ConversationTabSplit.pane_id"));
         }
+        Object rawSizing = Wire.optional(object, "sizing");
+        if (!Wire.isMissing(rawSizing)) {
+            builder.sizing(rawSizing == null ? null : SplitSizingPolicy.fromWire(rawSizing));
+        }
         Object rawSplitId = Wire.optional(object, "split_id");
         if (!Wire.isMissing(rawSplitId)) {
             builder.splitId(rawSplitId == null ? null : Wire.string(rawSplitId, "ConversationTabSplit.split_id"));
@@ -61,6 +69,7 @@ public final class ConversationTabSplit implements WireValue {
         Wire.put(object, "around", around);
         Wire.put(object, "direction", direction);
         Wire.put(object, "pane_id", paneId);
+        Wire.put(object, "sizing", sizing);
         Wire.put(object, "split_id", splitId);
         return Collections.unmodifiableMap(object);
     }
@@ -68,11 +77,11 @@ public final class ConversationTabSplit implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ConversationTabSplit that)) return false;
-        return Objects.equals(around, that.around) && Objects.equals(direction, that.direction) && Objects.equals(paneId, that.paneId) && Objects.equals(splitId, that.splitId);
+        return Objects.equals(around, that.around) && Objects.equals(direction, that.direction) && Objects.equals(paneId, that.paneId) && Objects.equals(sizing, that.sizing) && Objects.equals(splitId, that.splitId);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(around, direction, paneId, splitId); }
+    public int hashCode() { return Objects.hash(around, direction, paneId, sizing, splitId); }
 
     @Override
     public String toString() { return "ConversationTabSplit" + toWire(); }
@@ -82,6 +91,7 @@ public final class ConversationTabSplit implements WireValue {
         private String direction;
         private boolean directionSet;
         private Field<String> paneId = Field.omitted();
+        private Field<SplitSizingPolicy> sizing = Field.omitted();
         private Field<String> splitId = Field.omitted();
 
         public Builder around(UInt64 value) {
@@ -95,6 +105,10 @@ public final class ConversationTabSplit implements WireValue {
         }
         public Builder paneId(String value) {
             this.paneId = Field.ofNullable(value);
+            return this;
+        }
+        public Builder sizing(SplitSizingPolicy value) {
+            this.sizing = Field.ofNullable(value);
             return this;
         }
         public Builder splitId(String value) {

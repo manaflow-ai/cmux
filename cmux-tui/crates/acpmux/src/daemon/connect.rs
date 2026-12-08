@@ -333,8 +333,9 @@ pub fn mark_explicit_start() {
 /// Refuses a start whose home or socket cannot be this command's daemon's
 /// ([`crate::config::autostart_refusal`]).
 pub(super) fn check_autostart(home: &std::path::Path, path: &std::path::Path) -> Result<()> {
-    let configured =
-        std::env::var_os("ACPMUX_SOCKET").filter(|v| !v.is_empty()).map(|_| path.to_path_buf());
+    let configured = crate::config::env_path("ACPMUX_SOCKET")
+        .filter(|v| !v.is_empty())
+        .map(|_| path.to_path_buf());
     #[cfg(unix)]
     let own = crate::config::socket_path_for(home, None);
     // Windows derives its pipe path its own way; only the missing-home rule applies there.
@@ -342,7 +343,7 @@ pub(super) fn check_autostart(home: &std::path::Path, path: &std::path::Path) ->
     let own = path.to_path_buf();
     match crate::config::autostart_refusal(
         home,
-        std::env::var_os("ACPMUX_HOME").is_some(),
+        crate::config::env_path("ACPMUX_HOME").is_some(),
         configured.as_deref(),
         &own,
     ) {

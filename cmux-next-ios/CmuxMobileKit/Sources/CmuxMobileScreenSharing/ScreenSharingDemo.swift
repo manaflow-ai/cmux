@@ -8,11 +8,18 @@ public import SwiftUI
 /// chrome the real viewer shows, on the built-in demo desktop (a loopback
 /// screen server in this app), so the viewer's controls can be tried and
 /// UI-tested without a Mac. `-CmuxMobileScreenSharingDemoSource locked|asleep`
-/// shows the Mac-is-locked / display-asleep notice.
+/// shows the Mac-is-locked / display-asleep notice, placed by
+/// `-CmuxMobileScreenSharingDemoNotice banner|card|toolbar` (the gallery).
 public struct ScreenSharingDemoRoot: View {
-    @State private var session = ScreenSession(demoPreferences: ScreenPreferences())
+    @State private var session = ScreenSharingDemoRoot.demoSession()
 
     public init() {}
+
+    private static func demoSession() -> ScreenSession {
+        let session = ScreenSession(demoPreferences: ScreenPreferences())
+        session.vncRules = ScreenSharingVNCRules.rules
+        return session
+    }
 
     public static var isRequested: Bool { CommandLine.arguments.contains("-CmuxMobileScreenSharingDemo") }
 
@@ -26,10 +33,13 @@ public struct ScreenSharingDemoRoot: View {
         argument(after: "-CmuxMobileScreenSharingDemoSource").flatMap(ScreenSourceState.init(rawValue:))
     }
 
+    private static var noticePlacement: ScreenSourceNoticePlacement {
+        argument(after: "-CmuxMobileScreenSharingDemoNotice").flatMap(ScreenSourceNoticePlacement.init(rawValue:)) ?? .banner
+    }
+
     public var body: some View {
-        // The shared CmuxScreenKit no longer takes a notice placement: the
-        // notice shows where the kit puts it.
-        ScreenSessionView(session: session, features: ScreenSharingViewerScreen.features) {}
+        ScreenSessionView(session: session, features: ScreenSharingViewerScreen.features,
+                          sourceNotice: Self.noticePlacement) {}
             .onAppear {
                 // Turns with the phone like the real viewer.
                 ScreenSharingOrientation.shared.begin()

@@ -79,5 +79,35 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("python-tests-reading-changes", got["linux"])
 
 
+class BasePushSelectionTests(unittest.TestCase):
+    """A base push whose since-green paths select more tests than fit the step runs its own merge's readers, so the
+    base has a verdict on them (run 47606704451 selected about 800, ran past 900 s and reported 4)."""
+
+    def setUp(self) -> None:
+        import python_tests_reading_changes as step
+        self.step = step
+        self.many = [{"path": f"tests/test_{i}.py"} for i in range(step.CAP + 1)]
+
+    def test_a_push_past_the_cap_takes_its_own_merge(self) -> None:
+        own = [".github/workflows/ci.yml"]
+        self.assertEqual(self.step.base_push_files("push", ["a"] * 900, self.many, own), own)
+
+    def test_a_pull_request_keeps_its_paths(self) -> None:
+        self.assertIsNone(self.step.base_push_files("pull_request", ["a"], self.many, ["b"]))
+
+    def test_a_push_within_the_cap_keeps_its_paths(self) -> None:
+        self.assertIsNone(self.step.base_push_files("push", ["a"], self.many[:self.step.CAP], ["b"]))
+
+    def test_a_push_with_no_merge_diff_keeps_its_paths(self) -> None:
+        self.assertIsNone(self.step.base_push_files("push", ["a"], self.many, []))
+
+    def test_a_workflow_merge_selects_the_workflow_readers_within_the_cap(self) -> None:
+        # The merge that touches one workflow runs its readers on the base, and they fit the step.
+        got = selected(ROOT, ".github/workflows/cloud-selftest.yml")
+        self.assertIn("tests/test_ci_api_call_log_bootstrap.py", got)
+        lane = {t["path"] for t in self.step.select([".github/workflows/cloud-selftest.yml"])}
+        self.assertLessEqual(len(lane), self.step.CAP)
+
+
 if __name__ == "__main__":
     unittest.main()

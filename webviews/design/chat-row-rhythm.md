@@ -14,7 +14,7 @@ margin, so the first layout (`layoutConversation`) and the drawn rows agree and 
 
 ## Why
 
-Leo, 2026-11-21: "the spacing is just insanely shit here. way too close." and, on an opened "Sent 3 messages" group, uneven
+Leo, 2026-11-21: "the spacing is just insanely stuff here. way too close." and, on an opened "Sent 3 messages" group, uneven
 blank bands above its first child and between children. Measured before: any line to a background turn's line was 32;
 "Worked for" under a line was 0.
 

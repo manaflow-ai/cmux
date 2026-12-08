@@ -292,6 +292,73 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         onSignIn: async () => undefined,
       },
     },
+    "limit-model-usage": {
+      note: "The plan's zero data retention model usage is used: the free shared-data switch with the server's multiple leads, then Upgrade, Buy credits, the person's own login and This Mac.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          code: "cloud_inference_limit",
+          message: "This month's included model usage is used.",
+          limit: {
+            kind: "inference_zdr",
+            scope: "person",
+            plan: "next_plus",
+            unit: "usd",
+            used: 8,
+            limit: 8,
+            resetsAt: Date.UTC(2027, 0, 1),
+            upgradeTo: "next_pro",
+            credits: { kind: "inference", balance: 0, canBuy: true },
+            switchTo: "retained",
+            retainedMultiplier: 5,
+          },
+        },
+        limitHandlers: { run: async () => ({}) },
+        onRunHere: () => undefined,
+        onDismiss: () => undefined,
+      },
+    },
+    "consent-needed": {
+      note: "The backend asks for the shared-data agreement before this start can run: the consent sheet opens over it; this card keeps the prompt and offers Review, which opens the sheet again.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          code: "cloud_inference_consent_needed",
+          message: "Particle-1 runs in shared-data mode. Agree to it to use it.",
+        },
+        onReviewConsent: () => undefined,
+        onRunHere: () => undefined,
+        onDismiss: () => undefined,
+      },
+    },
+    "limit-machine-minutes": {
+      note: "The plan's machine minutes are used: Upgrade leads, then Buy credits, Retry and This Mac.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          code: "cloud_hours_exhausted",
+          message: "This month's machine minutes are used.",
+          limit: {
+            kind: "machine_minutes",
+            scope: "team",
+            plan: "next_plus",
+            unit: "minutes",
+            used: 6000,
+            limit: 6000,
+            resetsAt: Date.UTC(2027, 0, 1),
+            upgradeTo: "next_pro",
+            credits: { kind: "machine_minutes", balance: 0, canBuy: true },
+          },
+        },
+        limitHandlers: { run: async () => ({}) },
+        onRetry: () => undefined,
+        onRunHere: () => undefined,
+        onDismiss: () => undefined,
+      },
+    },
     "folder-too-big-repos": {
       note: "A parent of many repositories, too big to copy, refused before any machine: each repository inside it starts the same prompt there, or start with no folder. No Retry.",
       props: {

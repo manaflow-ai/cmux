@@ -118,7 +118,7 @@ for i in "${!arms[@]}"; do # an unshaped smoke dial per arm: a rig that cannot d
     || { echo "braid-dial-loss.sh: ${arms[$i]} arm cannot dial braid-peer unshaped:" >&2; echo "$smoke" >&2; exit 1; }
 done
 
-IFS=, read -ra levels <<<"$loss"
+IFS=, read -ra levels < <(printf '%s\n' "$loss")
 for pct in "${levels[@]}"; do
   shape "$pct"
   for i in "${!arms[@]}"; do : >"$work/${arms[$i]}-$pct.txt"; done

@@ -59,6 +59,10 @@ const A_BUNDLED_BUILD: &str = "com.cmuxterm.app.debug";
 /// `worktrees.stateHomes` setting adds.
 pub fn state_folders(home: &Path) -> Vec<PathBuf> {
     use cmux_agent_pane_policy::build_identity::BuildIdentity;
+    // Tests can pass a scratch account to exercise discovery.
+    #[cfg(test)]
+    let home =
+        if dirs::home_dir().as_deref() == Some(home) { crate::config::test_home() } else { home };
     let shared = BuildIdentity::new(None, None);
     let mut homes =
         vec![crate::config::home(), crate::config::default_home(), shared.acpmux_home(home)];
@@ -82,6 +86,7 @@ pub fn state_folders(home: &Path) -> Vec<PathBuf> {
             homes.extend(children(&chief).into_iter().map(|tag| tag.join("acpmux")));
         }
     }
+    #[cfg(not(test))]
     homes.extend(setting_homes());
     homes.retain(|state| state.join("sessions").is_dir());
     homes.sort();
@@ -89,6 +94,7 @@ pub fn state_folders(home: &Path) -> Vec<PathBuf> {
     homes
 }
 
+#[cfg(not(test))]
 fn setting_homes() -> Vec<PathBuf> {
     let crate::user_settings::Settings::Parsed(doc) = crate::user_settings::read() else {
         return Vec::new();

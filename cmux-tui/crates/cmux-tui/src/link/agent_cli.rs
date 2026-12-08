@@ -86,6 +86,7 @@ use cmux_json::JsonSet as _;
 
 mod daemon;
 mod history_later;
+mod preflight;
 mod record;
 
 use std::path::PathBuf;
@@ -347,6 +348,10 @@ impl Clock {
 }
 
 pub(super) fn run(args: &[String]) -> i32 {
+    // `preflight`: whether the machine would take the chat, asked before anything moves.
+    if args.first().map(String::as_str) == Some("preflight") {
+        return preflight::run(args.get(1..).unwrap_or_default());
+    }
     let help = args.first().map(String::as_str) == Some("help")
         || args.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help"));
     if help {
@@ -857,6 +862,9 @@ fn fresh(
         });
     }
     let manifest = begun.get("manifest").unwrap_or(&Value::Null);
+    // A login for another agent than the chat runs stays here: the chat lands on the machine's own
+    // route instead of the target refusing the whole move (`credentials.family`).
+    let login = login.filter(|(login, _)| login_serves(login, manifest));
     // The begin took the staged prefix: the bundle holds only what follows it.
     let staged = staged.filter(|_| begun["staged"] == json!(true));
     let stage_id = staged.as_ref().map(|staged| staged.stage_id.as_str());
@@ -1206,6 +1214,19 @@ fn login_gate(args: &Args, login: &Login) -> Result<(), Failed> {
     Ok(())
 }
 
+/// Whether `login` serves the agent of the chat `manifest` moves (its `asHarness`, else its
+/// harness). A Codex chat moved with the person's Claude login was refused by the target, "this
+/// credential does not serve this chat's agent", and the chat stayed here. A harness whose family
+/// this cannot name keeps the login: the target decides, as before.
+fn login_serves(login: &Login, manifest: &Value) -> bool {
+    use acpmux::agent_credentials::{AgentCredential, Family};
+    let harness = manifest.get("asHarness").and_then(Value::as_str).or_else(|| {
+        manifest.get("session").and_then(|session| session.get("harness")).and_then(Value::as_str)
+    });
+    let Some(family) = harness.and_then(Family::of_harness) else { return true };
+    AgentCredential::parse(&login.wire()).map_or(true, |credential| credential.family() == family)
+}
+
 fn refused_login(refusal: login::Refusal) -> Failed {
     let mut failed = Failed::new(refusal.code(), refusal.message());
     failed.side = refusal.side();
@@ -1294,28 +1315,22 @@ fn up_to_finish(
     let files = manifest["files"]
         .as_array()
         .ok_or_else(|| Failed::bad_answer("the begin manifest lists no files").with_step("copy"))?;
-    let mut bytes = 0;
+    let mut listed = Vec::with_capacity(files.len());
     for file in files {
         let (Some(path), Some(size)) = (file["path"].as_str(), file["size"].as_u64()) else {
             return Err(Failed::bad_answer("the begin manifest lists a file without path or size")
                 .with_step("copy"));
         };
-        let receive_id = record.receive_id.as_deref().unwrap_or_default();
-        let copied = copy_file(
-            source,
-            &mut target,
-            &record.transfer_id,
-            receive_id,
-            path,
-            size,
-            &mut clock.pages,
-        )
-        .map_err(|f| f.with_step("copy"));
-        if copied.is_err() {
-            clock.lap("copy");
-        }
-        bytes += copied?;
+        listed.push((path.to_owned(), size));
     }
+    let receive_id = record.receive_id.clone().unwrap_or_default();
+    let ids = (record.transfer_id.as_str(), receive_id.as_str());
+    let copied = copy_files(args, source, &mut target, ids, listed, &mut clock.pages)
+        .map_err(|f| f.with_step("copy"));
+    if copied.is_err() {
+        clock.lap("copy");
+    }
+    let bytes = copied?;
     record.finish_sent = true;
     let saved = records.save(record);
     clock.lap("copy");
@@ -1345,6 +1360,87 @@ fn taken_by_target(args: &Args, manifest: &Value, transfer_id: &str) -> Value {
     manifest
 }
 
+/// How many files of a move's bundle are copied at once, each lane on its own pair of
+/// connections. A Cloud link answers a call in about 0.2 to 0.7 s, and a chat's bundle is many
+/// small files (its event log, session, composers, the agent's own session and its
+/// subagents'), so copying them one call after another made the copy most of a move's carry
+/// (5.8 s of a 13.3 s Bring Back Local, measured on a NIGHTLY on 2026-12-03). Pages of one file
+/// still go in order: the receive appends each at the size written so far.
+const COPY_LANES: usize = 6;
+
+/// Copies the bundle `files` (path, size) from the source's move to the machine's receive
+/// (`ids`: transfer id, receive id), up to [`COPY_LANES`] files at once, largest first. The
+/// first lane uses `source` and `target`; each other lane opens its own pair and is skipped
+/// when it cannot (or when the target's pid is not the verified one), so a move never fails for
+/// a lane it did not need. The first failure stops every lane and is the answer.
+fn copy_files(
+    args: &Args,
+    source: &mut Daemon,
+    target: &mut Daemon,
+    (transfer_id, receive_id): (&str, &str),
+    mut files: Vec<(String, u64)>,
+    pages: &mut u64,
+) -> Result<u64, Failed> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+    let lanes = COPY_LANES.min(files.len());
+    if lanes <= 1 {
+        let mut bytes = 0;
+        for (path, size) in &files {
+            bytes += copy_file(source, target, transfer_id, receive_id, path, *size, pages)?;
+        }
+        return Ok(bytes);
+    }
+    let queue = Mutex::new(files.into_iter());
+    let stop = AtomicBool::new(false);
+    let (bytes, counted) = (AtomicU64::new(0), AtomicU64::new(0));
+    let failure: Mutex<Option<Failed>> = Mutex::new(None);
+    let lane = |source: &mut Daemon, target: &mut Daemon| {
+        let mut mine = 0u64;
+        while !stop.load(Ordering::Relaxed) {
+            let Some((path, size)) = queue.lock().ok().and_then(|mut q| q.next()) else { break };
+            match copy_file(source, target, transfer_id, receive_id, &path, size, &mut mine) {
+                Ok(n) => {
+                    bytes.fetch_add(n, Ordering::Relaxed);
+                }
+                Err(failed) => {
+                    stop.store(true, Ordering::Relaxed);
+                    if let Ok(mut first) = failure.lock() {
+                        first.get_or_insert(failed);
+                    }
+                    break;
+                }
+            }
+        }
+        counted.fetch_add(mine, Ordering::Relaxed);
+    };
+    let open_pair = || -> Option<(Daemon, Daemon)> {
+        let source = Daemon::connect(&args.from).ok()?;
+        let target = Daemon::connect(&args.to).ok()?;
+        if args.to_pid.is_some_and(|pid| target.peer_pid() != Some(pid)) {
+            return None;
+        }
+        Some((source, target))
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..lanes {
+            let (lane, open_pair) = (&lane, &open_pair);
+            scope.spawn(move || {
+                if let Some((mut source, mut target)) = open_pair() {
+                    lane(&mut source, &mut target);
+                }
+            });
+        }
+        lane(source, target);
+    });
+    *pages += counted.load(Ordering::Relaxed);
+    match failure.into_inner().ok().flatten() {
+        Some(failed) => Err(failed),
+        None => Ok(bytes.load(Ordering::Relaxed)),
+    }
+}
+
 /// Copies one file page by page, read from the source's move (or prepare)
 /// `transfer_id` and written to the machine's receive (or stage)
 /// `receive_id`; an empty file needs no page.
@@ -1364,7 +1460,7 @@ fn copy_file(
         let page = source
             .call("agent-transfer-read", params, CALL_TIMEOUT)
             .map_err(|e| Failed::call("source", &e))?;
-        let data = page["data"].as_str().unwrap_or_default();
+        let data = page.get("data").and_then(Value::as_str).unwrap_or_default();
         let len = BASE64.decode(data).map_or(0, |bytes| bytes.len() as u64);
         if len == 0 || offset + len > size {
             return Err(Failed::bad_answer(format!("the source served a bad page of {path}")));
@@ -1374,7 +1470,7 @@ fn copy_file(
         let written = target
             .call("agent-transfer-write", params, CALL_TIMEOUT)
             .map_err(|e| Failed::call("target", &e))?;
-        if written["next"].as_u64() != Some(offset + len) {
+        if written.get("next").and_then(Value::as_u64) != Some(offset + len) {
             return Err(Failed::bad_answer(format!("the machine took a page of {path} short")));
         }
         *pages += 1;
@@ -1429,7 +1525,8 @@ fn ask_landed_once(record: &Record) -> Asked {
             }
             Err(_) => return Asked::NoAnswer,
         };
-    match (answer["landed"].as_bool(), answer["forgotten"].as_bool()) {
+    let flag = |key: &str| answer.get(key).and_then(Value::as_bool);
+    match (flag("landed"), flag("forgotten")) {
         (Some(true), _) => Asked::Settled(true),
         // Only a forgotten move stays not landed.
         (Some(false), Some(true)) => Asked::Settled(false),
@@ -1607,7 +1704,7 @@ fn pin_begin(
         None => json!({"surface": args.surface}),
     };
     let answer = call_source(&args.from, "agent-transfer-source", params).ok()?;
-    let session = answer["session"].as_str().filter(|id| !id.is_empty())?;
+    let session = answer.get("session").and_then(Value::as_str).filter(|id| !id.is_empty())?;
     let record = Record {
         source_session_id: Some(session.to_owned()),
         source_tab: answer.get("tab").and_then(Value::as_str).map(str::to_owned),

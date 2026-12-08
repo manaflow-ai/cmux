@@ -350,6 +350,36 @@
       "param:file-preview#path",
       "service:file-preview"
     ],
+    "folders-switch-v1": [
+      "control:file-preview.scope/folders-grant",
+      "control:version.capabilities/folders-switch-v1"
+    ],
+    "folders-v1": [
+      "control:close/not_a_folder",
+      "control:close/not_granted",
+      "control:close/off",
+      "control:close/privacy",
+      "control:close/unreadable",
+      "control:folders.op/grant",
+      "control:folders.op/list",
+      "control:folders.op/revoke",
+      "control:folders.op/status",
+      "control:folders.trigger/allowed_on_iphone",
+      "control:folders.trigger/allowed_up_front",
+      "field:folders#entries",
+      "field:folders#full_disk",
+      "field:folders#granted",
+      "field:folders#home",
+      "field:folders#parent",
+      "field:folders#path",
+      "field:folders#truncated",
+      "param:folders#hidden",
+      "param:folders#name",
+      "param:folders#op",
+      "param:folders#path",
+      "param:folders#trigger",
+      "service:folders"
+    ],
     "liveness": [
       "control:liveness/ping=1",
       "control:liveness/pong=2"
@@ -432,6 +462,10 @@
     ],
     "site-data-handoff-v1": [
       "service:site-data"
+    ],
+    "site-data-switch-v1": [
+      "control:site-data.trigger/allowed_on_iphone",
+      "control:version.capabilities/site-data-switch-v1"
     ],
     "surface-stream-v1": [
       "param:surface#tab",

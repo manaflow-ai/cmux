@@ -72,6 +72,75 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
+class ControllerLandGatesTest(unittest.TestCase):
+    """controller_land_gates is what feat-parity-check.sh land-gates runs at every landing head, label or not.
+    cmux#75070 and #73232 changed cmux-next.yml without its structure test and landed on three controller checks that
+    never ran it; 17 reds sat on the base until #75260."""
+
+    def test_workflow_change_runs_its_structure_test(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.controller_land_gates(t, [".github/workflows/cmux-next.yml"])
+        self.assertIn("next-checks-structure", routed)
+        for name in routed:
+            step = t.steps[name]
+            self.assertTrue(step.land_gate, name)
+            self.assertNotEqual(step.tier, "push", name)
+            self.assertFalse(step.remote, name)
+
+    def test_tool_download_and_remote_steps_stay_with_the_linux_job(self) -> None:
+        t = ci_steps.load()
+        paths = ["web/app/page.tsx", "Sources/App.swift"]
+        all_routed = set(ci_steps.nightly_gate_steps(t, paths, ("linux",)))
+        routed = set(ci_steps.controller_land_gates(t, paths))
+        held = {n for n in all_routed if t.steps[n].land_gate and (t.steps[n].tier == "push" or t.steps[n].remote)}
+        self.assertTrue(held, "fixture must route a push or remote land gate")
+        self.assertFalse(routed & held)
+
+    def test_docs_change_routes_nothing(self) -> None:
+        self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
+
+
+class LandGateStepsInThePrTierTest(unittest.TestCase):
+    """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
+
+    cmux#70405 (73e50e22065c) deleted the composer status code and left 15 string keys no source names. Its landing
+    head (f839fcd516c7, router run 46589799404) found the step table unreadable on the router's sparse checkout, so the
+    router ran "the whole linux route" with no --only list; pr-pipeline.yml ran it as `--tier pr`, which left out every
+    `tier = "push"` step, webviews-checks (land_gate, check:catalog-unused) among them. The pull request merged with
+    that check never run, and feat-cmux-next's webviews checks were red until 8cdd738732d1. #71308, #71350 and #71301
+    landed type errors the same way (web-typecheck is land_gate and push tier too)."""
+
+    CULPRIT = [  # #70405's own change, as the router's changed-paths file lists it
+        "webviews/src/agent-session/acpmux/ComposerStatusDot.tsx",
+        "webviews/src/agent-session/acpmux/composerStatusModel.ts",
+        "webviews/test/check-status-outside-dot.test.ts",
+    ]
+
+    def test_the_culprits_land_gate_steps_run_on_the_pr_tier(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.route(t, self.CULPRIT, pr_scope=True, tier="pr").get("linux", [])
+        self.assertIn("webviews-checks", routed)
+
+    def test_every_routed_land_gate_step_is_in_the_pr_tier_route(self) -> None:
+        t = ci_steps.load()
+        gates = [s for s in t.steps.values() if s.land_gate and s.job == "linux"]
+        self.assertTrue(any(s.tier == "push" for s in gates), "no push-tier land_gate step left to check")
+        full = ci_steps.route(t, None, tier="full")
+        pr = ci_steps.route(t, None, tier="pr")
+        for step in gates:
+            with self.subTest(step=step.name):
+                self.assertEqual(step.name in pr.get(step.job, []), step.name in full.get(step.job, []))
+
+    def test_a_push_tier_step_without_land_gate_stays_out_of_the_pr_tier(self) -> None:
+        t = ci_steps.load()
+        pr = ci_steps.route(t, None, tier="pr")
+        plain = [s for s in t.steps.values() if s.tier == "push" and not s.land_gate]
+        self.assertTrue(plain)
+        for step in plain:
+            with self.subTest(step=step.name):
+                self.assertNotIn(step.name, pr.get(step.job, []))
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
@@ -587,10 +656,12 @@ class NightlyGateTest(unittest.TestCase):
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
                                 "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
-        # A .sh file also routes two land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh) and
-        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script).
+        # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
+        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
+        # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes"]
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes",
+                 "shell-no-here-strings"]
         self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], gates))
 
@@ -758,16 +829,25 @@ def table(steps: str, jobs: str = 'linux = "l"\nadvisory = "a"') -> ci_steps.Tab
 PIPELINE_LAND_TIER_JOBS = ("linux", "web-browser", "ios", "mac")
 PIPELINE_LAND_TIER = "(github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))"
 PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.pull_request.base.ref == \'feat-cmux-next\' && (github.event.action == \'labeled\' || github.event.action == \'unlabeled\') && !contains(fromJSON(\'["full-ci","ready-to-land"]\'), github.event.label.name))'
-# cmux#72470: a pull request never builds the iPhone app. The ios job, its Mac picker ios-runner and its macOS leg
+# cmux#72470: a pull request never builds the iPhone app. The ios job and its macOS leg
 # ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
 PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
-PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios-runner", "ios", "ios-macos")
+# #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches the pipeline's Linux jobs. linux's environment holds
+# secrets on a push, so it overflows on a pull request only; web-browser's holds none, so it overflows on every event
+# (tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
+PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
+                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
+                          "'ubuntu-24.04' || ")
+PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+PIPELINE_WEB_BROWSER_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
     "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
     "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
-# CI_PR_FULL_AT_LAND=1 gives the rest of the heavy set (web-browser, ios-runner, ios, mac) the same one-shot rule.
+# CI_PR_FULL_AT_LAND=1 gives the rest of the heavy set (web-browser, ios, mac) the same one-shot rule.
 # Unset, it reads as PIPELINE_LAND_TIER.
 PIPELINE_HEAVY_LAND_TIER = PIPELINE_LAND_TIER.replace(
     "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
@@ -2285,8 +2365,6 @@ class PipelineTest(unittest.TestCase):
         on = wf.get("on", wf.get(True))
         self.assertEqual(on["workflow_call"]["inputs"]["jobs"]["default"], "")
         table_jobs = set(ci_steps.load().jobs) - {"advisory", "verdict"}
-        # The ios job's picker (IosJobTest): it runs no step, only when the ios job runs, and places it.
-        pickers = {"ios-runner": "ios"}
         # A job that runs some of a table job's steps on a machine of its own (`--only`), beside that job: the kit's
         # macOS swift test beside the ios job's simulator leg (IosJobTest).
         splits = {"ios-macos": ("ios", ["ios-kit-macos"])}
@@ -2297,16 +2375,6 @@ class PipelineTest(unittest.TestCase):
                 continue  # MacFallbackTest: it runs on a linux step's request, not on the router's
             if name in ("ios-fast-runner", "ios-fast"):
                 continue  # tests/test_ci_ios_fast_verdict.py: the additive fast iOS verdict plans from the diff itself
-            if name in pickers:
-                with self.subTest(picker=name):
-                    routed = f"inputs.jobs == '' || contains(fromJSON(inputs.jobs), '{pickers[name]}')"
-                    # The picker runs exactly when its job does: never on a pull request, the land tier otherwise.
-                    self.assertEqual(job["if"], f"${{{{ {PIPELINE_NO_PULL_REQUEST} && ({routed}) && "
-                                                f"{PIPELINE_HEAVY_LAND_TIER} && {PIPELINE_LABEL_GUARD} }}}}")
-                    self.assertEqual(job["if"], wf["jobs"][pickers[name]]["if"])
-                    self.assertFalse([s for s in job["steps"] if "ci/run" in s.get("run", "")])
-                    self.assertIn(name, wf["jobs"][pickers[name]]["needs"])
-                continue
             if name in splits:
                 table_job, only = splits[name]
                 with self.subTest(split=name):
@@ -2339,9 +2407,10 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(job["steps"][0]["with"]["fetch-depth"], 2)
                 self.assertIs(job["steps"][0]["with"]["persist-credentials"], False)
                 # The mac and ios jobs run on a Mac (MacJobTest and IosJobTest hold their labels); every other
-                # job on linux's.
+                # job on linux's, except web-browser's overflow (test_the_pipeline_job_runs_on_the_persistent_pool).
                 if name not in ("mac", "ios"):
-                    self.assertEqual(job["runs-on"], wf["jobs"]["linux"]["runs-on"])
+                    self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
+                                     else PIPELINE_LINUX_RUNS_ON)
                 steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
@@ -2416,9 +2485,11 @@ class PipelineTest(unittest.TestCase):
                     found += 1
                     for table_step in steps:
                         with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
-                            self.assertIn(table_step.inputs_from, sparse,
-                                          f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
-                                          f"but not {table_step.inputs_from}, so ci_steps.load raises there")
+                            # A directory pattern (`ci/steps.d/`, non-cone) holds every file under it.
+                            held = table_step.inputs_from in sparse or any(
+                                entry.endswith("/") and table_step.inputs_from.startswith(entry) for entry in sparse)
+                            self.assertTrue(held, f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
+                                                  f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
 
     def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
@@ -2789,11 +2860,8 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_pipeline_job_runs_on_the_persistent_pool(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
-        self.assertEqual(
-            wf["jobs"]["linux"]["runs-on"],
-            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
-            "'cmux-linux' }}")
+        self.assertEqual(wf["jobs"]["linux"]["runs-on"], PIPELINE_LINUX_RUNS_ON)
+        self.assertEqual(wf["jobs"]["web-browser"]["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON)
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
         run = ci_steps.load().steps["shim-cpp"].run
@@ -2865,8 +2933,15 @@ class MacJobTest(unittest.TestCase):
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
         own_files = {"head-compile-verdicts-macos"}
+        # The CmuxNext CI target graph's --check needs swift package dump-package: routed by the manifest, the graph,
+        # the test sources and its script, and it asks for no Swift tier (no build, only the dump).
+        own_inputs = {"ci-target-graph"}
+        # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
+        # catalogs (globs), and it asks for no Swift tier (no build).
+        own_catalog = {"ios-stable-assets-car"}
         self.assertEqual(sorted(s.name for s in steps),
-                         ["head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car",
+                          "lifecycle-accounts-walk", "mac-fast-tier"])
         for step in [s for s in steps if s.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
@@ -2878,7 +2953,21 @@ class MacJobTest(unittest.TestCase):
                 for path in step.inputs:
                     self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [s for s in steps if s.name not in named_only | own_files]
+        for step in [s for s in steps if s.name in own_inputs]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks and step.land_gate)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        for step in [s for s in steps if s.name in own_catalog]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    if "*" not in path:
+                        self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs | own_catalog]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -2890,7 +2979,7 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(ci_steps.load().steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:
-        # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
+        # Leo, 2026-11-25: "stop waiting on ci to get these things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
         self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
@@ -2903,7 +2992,7 @@ class MacJobTest(unittest.TestCase):
         self.assertNotIn("swift_canary", json.dumps(job))
 
     def test_no_fleet_pass_falls_back_to_a_mac(self) -> None:
-        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we fucked up logic for
+        # Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we messed up logic for
         # linux and whatnot is still fine".
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         linux, fb = wf["jobs"]["linux"], wf["jobs"]["mac-fallback"]
@@ -2948,7 +3037,7 @@ class MacJobTest(unittest.TestCase):
 
     def test_cmux_next_keeps_them_only_off_the_pull_request(self) -> None:
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
-        for name in ("fast-tier", "fast-tier-fleet", "fast-tier-rerun-placement"):
+        for name in ("fast-tier", "fast-tier-fleet"):
             with self.subTest(job=name):
                 self.assertNotIn("github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next'",
                                  jobs[name]["if"])
@@ -3413,27 +3502,25 @@ class IosJobTest(unittest.TestCase):
     def wf(self) -> dict:
         return yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
 
-    def test_it_runs_where_the_picker_places_it_and_a_fork_on_a_github_hosted_runner(self) -> None:
+    def test_it_runs_on_a_controller_grant_and_a_fork_on_a_github_hosted_runner(self) -> None:
         jobs = self.wf()["jobs"]
         self.assertEqual(jobs["ios-macos"]["runs-on"], jobs["mac"]["runs-on"])
-        self.assertEqual(jobs["ios"]["needs"], ["ios-runner"])
+        self.assertNotIn("ios-runner", jobs)
+        self.assertNotIn("needs", jobs["ios"])
         self.assertEqual(
             jobs["ios"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
-            "fromJSON(github.run_attempt > 1 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), "
-            "github.triggering_actor) && needs.ios-runner.outputs.retry_runs_on || "
-            "needs.ios-runner.outputs.runs_on) }}")
-        # Only the rescue bot's re-run takes Blacksmith; a person's re-run keeps the pick (RFD 0165).
-        self.assertEqual(jobs["ios-fast"]["runs-on"], jobs["ios"]["runs-on"].replace("ios-runner", "ios-fast-runner"))
-        for picker in ("ios-runner", "ios-fast-runner"):
-            steps = jobs[picker]["steps"]
-            pick = next(s for s in steps if s.get("id") == "pool")
-            self.assertIn('--lane pipeline', pick["run"])
-            self.assertIn('--order "$POOL_ORDER"', pick["run"])
-            self.assertEqual(pick["env"]["POOL_ORDER"], "${{ vars.CI_PR_POOL_ORDER }}")
-            sparse = steps[0]["with"]["sparse-checkout"].splitlines()
-            self.assertTrue("scripts/ci/xcode-pins.txt" in sparse or "scripts/ci/" in sparse, picker)
+            "fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', github.run_id, github.run_attempt)) }}")
+        # The fast verdict still has its picker (tests/test_ci_ios_fast_verdict.py).
+        self.assertIn("needs.ios-fast-runner.outputs.runs_on", jobs["ios-fast"]["runs-on"])
+        steps = jobs["ios-fast-runner"]["steps"]
+        pick = next(s for s in steps if s.get("id") == "pool")
+        self.assertIn('--lane pipeline', pick["run"])
+        self.assertIn('--order "$POOL_ORDER"', pick["run"])
+        self.assertEqual(pick["env"]["POOL_ORDER"], "${{ vars.CI_PR_POOL_ORDER }}")
+        sparse = steps[0]["with"]["sparse-checkout"].splitlines()
+        self.assertTrue("scripts/ci/xcode-pins.txt" in sparse or "scripts/ci/" in sparse)
         names = [s.get("name") for s in jobs["ios"]["steps"]]
         # owned_pool_rescue.py reads "Select Xcode"; it comes before the steps that need Xcode.
         self.assertLess(names.index("Select Xcode"), names.index("Run the routed ios steps (ci/steps.toml)"))
@@ -3496,9 +3583,10 @@ class IosJobTest(unittest.TestCase):
                 self.assertIn("git diff --exit-code -- cmux-next-ios/", step.run)
                 # The run text names no event variable, so a pass is still reused.
                 self.assertFalse([v for v in ci_steps.EVENT_VARS if v in step.run])
-        # The same inputs (bar the simulator leg's own helper and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
-        # macOS leg's verdict through the helper.
-        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh"})
+        # The same inputs (bar the simulator leg's own helpers and the pool phone's script), so the macOS leg routes exactly when the simulator leg does; ios-kit also reads the
+        # macOS leg's verdict through the helper, and runs its measured tests alone after the rest (T43).
+        self.assertEqual(set(kit.inputs) - set(macos.inputs), {"scripts/ci/ios_macos_leg.py", "scripts/ci/ios-sim-linux-test.sh",
+                                                               "scripts/ci/ios_kit_measured_alone.py"})
         self.assertEqual(set(macos.inputs) - set(kit.inputs), set())
         self.assertEqual(kit.ignore, macos.ignore)
         # The ordering rule both legs had in one step: a red macOS leg skips the simulator and fails ios-kit.
@@ -3998,6 +4086,44 @@ class StepFilesTest(unittest.TestCase):
                     with self.subTest(workflow=workflow.name, line=index + 1):
                         self.assertIn("ci/steps.d/", block, "a checkout of ci/steps.toml checks out ci/steps.d/ too")
 
+
+
+class BaseLinuxShards(unittest.TestCase):
+    """cmux-next-base-linux.yml runs the linux job as shard legs (2026-12-06). One leg ran the 23 `alone` steps one at
+    a time: run 47712777649 spent 40 of its 72.5 min there and 5 runs took 1 to 3.5 h. Leo: "the highest priority is
+    just finishing up ci". Each leg's alone steps' bounds stay under ALONE_LEG_CAP_S, every shard runs once, and each
+    leg records its own tip and marker; base_red_excuse.py joins the legs back into 'base linux' (joined_legs)."""
+
+    ALONE_LEG_CAP_S = 4 * 3600  # one leg held 653 min of alone-step bounds before the split
+
+    def legs(self) -> list[dict]:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        return [leg for leg in wf["jobs"]["linux"]["strategy"]["matrix"]["include"] if leg["job"] == "linux"]
+
+    def test_no_base_linux_leg_runs_more_alone_bounds_than_the_cap(self) -> None:
+        legs = self.legs()
+        shards = [ci_steps.parse_shard(leg.get("shard")) for leg in legs]
+        count = len(legs)
+        self.assertGreater(count, 1)
+        self.assertEqual(sorted(shards), [(i, count) for i in range(1, count + 1)])
+        tab = ci_steps.load()
+        owner = ci_steps.shard_of(tab, "linux", count)
+        alone = [s for s in tab.steps.values() if s.job == "linux" and s.alone and not s.remote]
+        load = [sum(s.timeout for s in alone if owner[s.name] == i) for i in range(1, count + 1)]
+        self.assertLessEqual(max(load), self.ALONE_LEG_CAP_S, load)
+        # every step of the job is on exactly one leg
+        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux"})
+
+    def test_each_leg_records_its_own_tip_and_names_its_shard(self) -> None:
+        legs = self.legs()
+        self.assertEqual(len({leg["key"] for leg in legs}), len(legs))
+        for leg in legs:
+            self.assertEqual(leg["name"], f"base linux ({leg['shard']})")
+        wf = (ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text()
+        self.assertIn("CI_RUN_SHARD: ${{ matrix.shard }}", wf)
+        self.assertIn('green-tip-$TIP_KEY"', wf)
+        self.assertIn("name: base-green-${{ matrix.key }}", wf)
+        self.assertIn('"base-$TIP_KEY-tip" "base-$TABLE_JOB-tip"', wf)
 
 if __name__ == "__main__":
     unittest.main()

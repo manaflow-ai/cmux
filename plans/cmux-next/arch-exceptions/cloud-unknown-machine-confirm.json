@@ -6,5 +6,6 @@
   "author": "cloud-lane-vm-vanishes app fork (claude opus 5.5)",
   "owner": "cloud-lane-vm-vanishes lane",
   "receipt": "Review (claude opus general-purpose subagent, independent read of the full diff): SHIP at 53a899e0739d31696c2d194c351d6a3d3ff5c597",
-  "expiry": "2026-12-29"
+  "expiry": "2026-12-29",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

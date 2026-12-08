@@ -87,7 +87,7 @@ for pair in "$@"; do
     printf '%s\t%s\tselection-failed\n' "$base" "$head" >> "$out/results.tsv"; failed=1
     git -C "$root" worktree remove --force "$wt"; continue
   fi
-  read -r -a sel <<< "$selection"
+  read -r -a sel < <(printf '%s\n' "$selection")
   if [[ ${#sel[@]} -eq 0 ]]; then
     printf '%s\t%s\tnone\n' "$base" "$head" >> "$out/results.tsv"; git -C "$root" worktree remove --force "$wt"; continue
   fi

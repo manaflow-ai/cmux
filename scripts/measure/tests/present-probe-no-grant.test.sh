@@ -28,8 +28,8 @@ out=$(PATH="$root/bin:$PATH" TMPDIR="$root/tmp/x" bash "$script" samples=3 2>&1)
 code=$?
 set -e
 [[ $code -eq 4 ]] || { echo "want exit 4, got $code"; echo "$out"; exit 1; }
-rows=$(grep -c '^PRESENT_PROBE ' <<<"$out" || true)
+rows=$(grep -c '^PRESENT_PROBE ' < <(printf '%s\n' "$out") || true)
 [[ $rows -eq 1 ]] || { echo "want 1 PRESENT_PROBE row, got $rows"; echo "$out"; exit 1; }
-grep -q 'no Screen Recording grant' <<<"$out" || { echo "no grant message"; echo "$out"; exit 1; }
-grep -q 'present-time-probe.sh' <<<"$out" || { echo "no pointer to present-time-probe.sh"; echo "$out"; exit 1; }
+grep -q 'no Screen Recording grant' < <(printf '%s\n' "$out") || { echo "no grant message"; echo "$out"; exit 1; }
+grep -q 'present-time-probe.sh' < <(printf '%s\n' "$out") || { echo "no pointer to present-time-probe.sh"; echo "$out"; exit 1; }
 echo PASS

@@ -141,6 +141,11 @@ pub struct Watching {
     /// (`hub/bridge.rs`) while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalDriver>,
+    /// The terminal process that runs a conversation this chat cannot follow (a family whose
+    /// transcript acpmux does not read: Antigravity). Only one process runs such a conversation,
+    /// so the chat takes it back by itself once this process exits (`hub/terminal_owner.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<TerminalDriver>,
     /// Prompts the terminal took while a turn ran (Claude Code's `queue-operation` enqueue), shown
     /// at once, oldest first, so the line that runs each later does not show it again (`watch.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -274,6 +279,19 @@ pub(crate) enum ClaudeTokenRecovery {
     // A saved setup-token rejection, including metadata written before chat-scoped recovery.
     #[serde(rename = "rejected")]
     LegacyRejected,
+}
+
+/// The mode a chat keeps for its next agent because its last agent did not take it at its start
+/// (`SessionMeta::mode_held`, cmux#74355).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldMode {
+    /// The mode id, as the chat recorded it (cmux's synthetic `full-access` included).
+    pub mode: String,
+    /// cmux had set it (`SessionMeta::mode_set_by_cmux`): the agent that takes it gets the mark
+    /// back with it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_by_cmux: bool,
 }
 
 /// A chat's model switch for a sustained overload (`SessionMeta::capacity_fallback`).

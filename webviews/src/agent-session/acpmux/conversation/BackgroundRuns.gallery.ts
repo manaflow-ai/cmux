@@ -124,7 +124,7 @@ export default agentPaneEntry({
   ],
   variants: {
     closed: {
-      note: "Four background tasks finished in a row; the agent read each one's log and answered with a lone dot. One muted line, 4 background tasks finished, closed; no dot draws. (A turn whose only reply is the dot has nothing to open and draws no line at all.)",
+      note: "Four background tasks finished in a row; the agent read each one's log and answered with a lone dot. Since #53268 the run folds into its turn's Worked for and draws no line of its own (it drew one muted line, 4 background tasks finished); no dot draws.",
       snapshot: chat(fourFinished),
     },
     open: {
