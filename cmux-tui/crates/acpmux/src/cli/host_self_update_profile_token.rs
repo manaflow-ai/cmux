@@ -85,6 +85,6 @@ fn cgnat(ip: IpAddr) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_self_update_profile_token_tests.rs"]
 mod tests;
