@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "cmux ui goto routes (cli/app/ui_goto.rs). An id is SCENE[/VARIANT], the ids the UI gallery uses too. steps: a `cmux` verb (run as the same binary, the caller's socket) or one `rpc`; `each: true` repeats a step for a counted variant ({n} in its key, {i} in the step). screen: what the app must show after the steps (top_page equal, not_top_page different, page a substring of the top or selected page); none means anything but Chief Home. paths: the source folders whose change this route shows (scripts/cmux-next/ui_routes.py picks the route from a PR's paths; hot-verify.py look opens it before its shots; scripts/ci/ui_shot_check.py fails a look left on Chief Home). gallery: the ui-gallery scenes that draw the same piece without the app.",
+  "about": "cmux ui goto routes (cli/app/ui_goto.rs). An id is SCENE[/VARIANT], the ids the UI gallery uses too. steps: a `cmux` verb (a new workspace passes --focus: without it the app stays on Chief Home) (run as the same binary, the caller's socket) or one `rpc`; `each: true` repeats a step for a counted variant ({n} in its key, {i} in the step). screen: what the app must show after the steps (top_page equal, not_top_page different, page a substring of the top or selected page); none means anything but Chief Home. paths: the source folders whose change this route shows (scripts/cmux-next/ui_routes.py picks the route from a PR's paths; hot-verify.py look opens it before its shots; scripts/ci/ui_shot_check.py fails a look left on Chief Home). gallery: the ui-gallery scenes that draw the same piece without the app.",
   "size": [
     1440,
     900
@@ -27,6 +27,14 @@
         "home": {},
         "channels": {
           "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "home.enableChannels"
+              ],
+              "wait": 1
+            },
             {
               "cmux": [
                 "action",
@@ -198,6 +206,7 @@
           "cmux": [
             "workspace",
             "new",
+            "--focus",
             "--name",
             "New tab"
           ],
@@ -257,6 +266,7 @@
           "cmux": [
             "workspace",
             "new",
+            "--focus",
             "--name",
             "Agent chat"
           ],
@@ -407,6 +417,7 @@
           "cmux": [
             "workspace",
             "new",
+            "--focus",
             "--name",
             "Session info"
           ],
@@ -457,6 +468,7 @@
           "cmux": [
             "workspace",
             "new",
+            "--focus",
             "--name",
             "Browser"
           ],
@@ -520,6 +532,7 @@
           "cmux": [
             "workspace",
             "new",
+            "--focus",
             "--name",
             "Palette"
           ],
@@ -565,6 +578,7 @@
               "cmux": [
                 "workspace",
                 "new",
+                "--focus",
                 "--name",
                 "Session {i}"
               ],
@@ -601,6 +615,7 @@
               "cmux": [
                 "workspace",
                 "new",
+                "--focus",
                 "--name",
                 "api"
               ],
@@ -610,6 +625,7 @@
               "cmux": [
                 "workspace",
                 "new",
+                "--focus",
                 "--name",
                 "docs"
               ],
@@ -623,6 +639,7 @@
               "cmux": [
                 "workspace",
                 "new",
+                "--focus",
                 "--name",
                 "api"
               ],
@@ -632,6 +649,7 @@
               "cmux": [
                 "workspace",
                 "new",
+                "--focus",
                 "--name",
                 "docs"
               ],
@@ -653,6 +671,7 @@
               "cmux": [
                 "workspace",
                 "new",
+                "--focus",
                 "--name",
                 "Updates"
               ],
@@ -675,6 +694,7 @@
               "cmux": [
                 "workspace",
                 "new",
+                "--focus",
                 "--name",
                 "Profile"
               ],
@@ -711,6 +731,7 @@
           "cmux": [
             "workspace",
             "new",
+            "--focus",
             "--name",
             "Split"
           ],
@@ -769,6 +790,7 @@
           "cmux": [
             "workspace",
             "new",
+            "--focus",
             "--name",
             "Shell"
           ],
