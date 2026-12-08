@@ -8,6 +8,14 @@ nonisolated struct LandedCloseSizes: Codable, Equatable {
     var widths: [String: Double] = [:]
     var isEmpty: Bool { ratios.isEmpty && widths.isEmpty }
 
+    /// Keeps only the sizes of the splits and columns of `screens` (atomic close sizing: the screens whose layout has
+    /// not arrived; every other screen shows the daemon's sizes).
+    mutating func keep(in screens: [LayoutScreen]) {
+        guard !isEmpty else { return }
+        ratios = ratios.filter { size in screens.contains { $0.layout.ratio(of: SplitID(size.key)) != nil } }
+        widths = widths.filter { size in screens.contains { $0.layout.columns.contains { $0.id.rawValue == size.key } } }
+    }
+
     /// Drops unsent close-equalization sizes superseded by a reopen (a screen gaining a pane)
     /// or a daemon ratio change on the same split.
     mutating func pruneStale(from old: [LayoutScreen], to new: [LayoutScreen]) {

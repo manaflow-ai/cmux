@@ -15,11 +15,16 @@ public struct LayoutMapping {
     public struct Result: Equatable, Sendable {
         public var screens: [LayoutScreen]
         public var handles: LayoutHandleMap
+        /// The screens whose layout record still names a pane the screen no longer holds: a close's `pane-closed` is
+        /// applied and the `layout-changed` of the same close is not (two events). Such a screen maps to its old
+        /// sizes without the pane (``node(_:paneIDs:handles:)`` drops the leaf), which is not what the daemon holds.
+        public var lagging: Set<LayoutScreenID> = []
     }
 
     public func map(_ workspace: WorkspaceModel) -> Result {
         var handles = LayoutHandleMap()
         var screens: [LayoutScreen] = []
+        var lagging: Set<LayoutScreenID> = []
         for screen in workspace.screens {
             var paneIDs: [DaemonPaneID: LayoutPaneID] = [:]
             for pane in screen.panes {
@@ -35,12 +40,19 @@ public struct LayoutMapping {
             var tiled = paneIDs
             for entry in screen.floating where !floating.isEmpty { tiled[entry.pane] = nil }
             guard let layout = layout(of: screen, paneIDs: tiled, handles: &handles) else { continue }
+            if Self.layoutLags(screen, paneIDs: paneIDs) { lagging.insert(screenID) }
             let covered = zoomed ? Set(paneIDs.values).subtracting(layout.panes) : nil
             screens.append(LayoutScreen(id: screenID, name: screen.name ?? "", layout: layout, zoomed: zoomed,
                                         hiddenDividers: hiddenDividers(of: screen, in: layout, handles: handles),
                                         floating: floating, coveredPanes: covered))
         }
-        return Result(screens: screens, handles: handles)
+        return Result(screens: screens, handles: handles, lagging: lagging)
+    }
+
+    /// Whether `screen`'s layout record names a pane that is not among its panes (``Result/lagging``).
+    static func layoutLags(_ screen: ScreenModel, paneIDs: [DaemonPaneID: LayoutPaneID]) -> Bool {
+        let named = screen.columns.isEmpty ? screen.layout.paneIDs : screen.columns.flatMap(\.layout.paneIDs)
+        return named.contains { paneIDs[$0] == nil }
     }
 
     /// The screen's floating panes, back to front. The daemon keeps at least one pane tiled; a list that names every

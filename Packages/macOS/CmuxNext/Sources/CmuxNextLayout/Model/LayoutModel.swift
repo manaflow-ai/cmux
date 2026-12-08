@@ -253,11 +253,15 @@ public final class LayoutModel {
     /// Replaces the tree with a daemon snapshot. Keeps client-local focus and
     /// active screen when they still exist. A closed focused pane falls back to
     /// its nearest surviving neighbor before it (else after it, else the first).
-    public func apply(screens newScreens: [LayoutScreen]) {
+    ///
+    /// - Parameter lagging: The screens whose sizes are not the daemon's yet: a close's pane is out of the tree and
+    ///   the layout of the same close has not arrived (`LayoutMapping.Result.lagging`). A shown close keeps its sizes
+    ///   over such a tree (``LayoutSizingBatch/prepareSync(previous:newScreens:landed:lagging:in:)``).
+    public func apply(screens newScreens: [LayoutScreen], lagging: Set<ScreenID> = []) {
         let previous = daemonScreens
         // Shown closes leaving the daemon's tree now reconcile column widths across pending closes.
         let (landed, sizedByDaemon) = LayoutSizingBatch.landedCloses(paneCloses, in: newScreens)
-        LayoutSizingBatch.prepareSync(previous: previous, newScreens: newScreens, landed: landed, in: self)
+        LayoutSizingBatch.prepareSync(previous: previous, newScreens: newScreens, landed: landed, lagging: lagging, in: self)
         defer { LayoutSizingBatch.finishSync(previous: previous, newScreens: newScreens, landed: landed, sizedByDaemon: sizedByDaemon, in: self) }
         daemonScreens = newScreens
         resolvePaneCloses(in: newScreens); closeFocus.prune(paneCloses)
