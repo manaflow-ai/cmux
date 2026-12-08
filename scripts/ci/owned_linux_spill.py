@@ -39,6 +39,15 @@ SIZED_WORD = re.compile(r"-(?:highmem|build|l|xl|quiet)(?=-|$)")
 # 4 vCPU and 16 GB, Blacksmith's 4 vCPU shape (runner_pools.NAMESPACE_LINUX; CI_CLOUD_LABEL_HEALTH probes it).
 SPILL = "nscloud-ubuntu-24.04-amd64-4x16"
 NAMESPACE_LABEL = re.compile(r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+")
+# A job's spill is the smallest Namespace shape holding its measured size class: runner_vocabulary.shape_for(vocab,
+# "namespace", CLASS) over .github/runner-vocabulary.json (cmux#77053, cmux-ci#532). The one-job class is 4 vCPU, so
+# only s and m occur; an unmeasured job takes m, the label's own size. Namespace is the secret route's first carrier.
+NAMESPACE_SHAPE = {"s": "nscloud-ubuntu-24.04-amd64-2x4", "m": SPILL}
+
+
+def spill_for(size_class: str | None) -> str:
+    """The Namespace shape a job of `size_class` spills to (m when unmeasured or larger than the one-job class)."""
+    return NAMESPACE_SHAPE.get(size_class or "m", SPILL)
 
 
 def one_job(label: object) -> bool:
@@ -86,7 +95,7 @@ def _tail(expression: str, start: int, end: int) -> bool:
         == expression.count(")", 0, start)
 
 
-def rewrite_runs_on(runs_on: str, labels: Iterable[str] | None = None) -> str:
+def rewrite_runs_on(runs_on: str, labels: Iterable[str] | None = None, spill: str = SPILL) -> str:
     """`runs-on` with each unguarded one-job label (or each of `labels`) put behind rung(). A top-level tail operand
     is written bare (what test_ci_secret_jobs_secret_jit.leads_with_jit reads); anywhere else it is parenthesized."""
     wanted = set(labels) if labels is not None else set(unguarded(runs_on))
@@ -99,7 +108,7 @@ def rewrite_runs_on(runs_on: str, labels: Iterable[str] | None = None) -> str:
         if any(start <= match.start() < end for start, end in guarded_spans):
             continue
         out.append(runs_on[index:match.start()])
-        form = rung(match.group(1))
+        form = rung(match.group(1), spill)
         out.append(form if _tail(runs_on, match.start(), match.end()) else f"({form})")
         index = match.end()
     out.append(runs_on[index:])

@@ -61,7 +61,7 @@ class OwnedLinuxSpill(unittest.TestCase):
 
     def test_release_jobs_keep_their_key_label(self) -> None:
         spilled = [f"{name} {job_id}" for name, job_id, job in pull_request_jobs()
-                   if release(job) and spill.SPILL in job["runs-on"]]
+                   if release(job) and spill.NAMESPACE_LABEL.search(job["runs-on"])]
         self.assertEqual(spilled, [])
 
     def test_the_class_and_the_rung(self) -> None:
