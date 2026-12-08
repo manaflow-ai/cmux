@@ -332,10 +332,10 @@ public final class BrowserChromeView: NSView {
 
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands; 0 on New Tab, Flat, and compact mode.
+            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands whenever it sits in its own row below the tabs.
             density.bind(separator.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in
                 guard let self, !hosted.rowField.isNewTabRow, !hosted.rowField.inRow, !isToolbarHidden,
-                      OmnibarPlacement.current == .separate, CornerFlush.isShellActive else { return 0 }
+                      CornerFlush.isShellActive else { return 0 }
                 return Metrics.lineWidth(1 / max(scale(), 1))
             },
 
@@ -440,8 +440,8 @@ public final class BrowserChromeView: NSView {
         promptDialogs.render(suggested ? nil : first, in: contentContainer, shownBar: pageBars.promptBarIfMade) { [pageBars] in pageBars.promptBar }
     }
 
-    private func render() {
-        let state = tab.state
+    func render() {
+        guard !isAwaitingTab else { return }; let state = tab.state
         backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
         reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 

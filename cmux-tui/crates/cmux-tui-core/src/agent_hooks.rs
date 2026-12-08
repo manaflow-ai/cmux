@@ -691,6 +691,7 @@ fn semantic_kind(
             "agent.error.reported"
         }
         ("opencode", "sessiondeleted") => "agent.session.ended",
+        ("kiro", "agentspawn") => "agent.session.started",
         (_, event) if is_child_spawn(event) => "agent.child.spawned",
         (_, event) if is_child_completion(event) => "agent.child.completed",
         (_, "subagentfailed" | "childfailed") => "agent.child.failed",
