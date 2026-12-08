@@ -18,8 +18,9 @@
 // A tailnet address (100.64.0.0/10) is none of those: App Transport Security refuses URLSession's
 // plain http to it (NSURLErrorDomain -1022, both of Aziz's iPhones, 2026-12-06), so the post to one
 // goes over a plain TCP connection (`PerfDashboardPlainPost`), which that policy does not cover.
-// Both go through the egress gate (docs/privacy.md, "Egress gate"): the collector's host is one the person
-// named (`CmuxEgress.allowNamed`), so the gate lets it through and no other host.
+// Both go through the egress gate (docs/privacy.md, "Egress gate"). The gate already passes IP literals,
+// `.local`, `.ts.net` and unqualified names; a collector at a public DNS name passes because the person named it
+// (`CmuxEgress.allowNamed`, which lets that host through for the rest of the process, as for any setting).
 // The collector is `scripts/perf-dashboard.py`. Only numbers, the names above and the build's label
 // leave the phone.
 #if os(iOS) && DEBUG
@@ -343,7 +344,7 @@ final class PerfDashboardCore: Sendable {
 
     init(endpoint: URL, mainThread: thread_act_t, device: [String: String], plainSocket: Bool? = nil) {
         self.endpoint = endpoint
-        // The person named the collector (a switch or the launch environment), so the gate lets it through.
+        // The person named the collector (a switch or the launch environment): a public DNS name passes the gate.
         CmuxEgress.allowNamed(endpoint)
         self.plainSocket = plainSocket ?? PerfDashboardPlainPost.isTailnetAddress(endpoint.host ?? "")
         self.mainThread = mainThread

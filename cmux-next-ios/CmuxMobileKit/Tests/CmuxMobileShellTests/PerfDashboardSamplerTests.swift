@@ -241,9 +241,10 @@ import Testing
 
     /// The sampler's session and plain connection go through the egress gate (tests/test_egress_gate.py found
     /// both made by hand, red on feat-cmux-next from #74790 and #76323). A DEBUG build enforces the gate, so
-    /// the collector the person names (a `.ts.net` name is no host docs/privacy.md lists) must stay reachable.
+    /// a collector the person names at a public DNS name (no host docs/privacy.md lists; IP literals, `.local`
+    /// and `.ts.net` pass as local already) must stay reachable.
     @Test func theCollectorThePersonNamedPassesTheEgressGate() throws {
-        let host = "perf-collector-\(UInt32.random(in: 0...UInt32.max)).example.ts.net"
+        let host = "perf-collector-\(UInt32.random(in: 0...UInt32.max)).cmux-egress-test.dev"
         #expect(CmuxEgress.verdict(host) == .unlisted, "a host nobody named is refused in an enforcing build")
         let url = try #require(URL(string: "https://\(host)/ingest"))
         let core = PerfDashboardCore(endpoint: url, mainThread: mach_thread_self(), device: [:])
