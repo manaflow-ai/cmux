@@ -47,75 +47,12 @@ fileprivate final class SidebarListingFlips {
 /// with its own observation, for a list that draws about 29: "changing spaces in sidebar also feels kinda slow").
 @MainActor
 public final class SidebarRowFeed {
-    /// Maps one row from its store; runs on the main actor (the feed and its callers are main-actor). A row in a
-    /// batch (``SidebarRowBatch``, the sidebar row face) maps in two steps around its batch's one call: `stage` adds
-    /// it and gives its slot, `finish` reads the reply's slot into the row. Every row the feed maps in one turn (a
-    /// pass's new rows, a flush's dirty ones) stages, each batch runs once, then the rows finish.
-    public struct Make {
-        /// The batch the row maps in; nil: `finish` maps it alone.
-        public let batch: (any SidebarRowBatch)?
-        let stage: () -> Int
-        let finish: (Int) -> SidebarWorkspace
-
-        /// A row mapped alone, with no batch.
-        public init(_ map: @escaping () -> SidebarWorkspace) {
-            batch = nil
-            stage = { 0 }
-            finish = { _ in map() }
-        }
-
-        /// A row of `batch`: `stage` adds it and returns its slot, `finish` maps it from the reply's slot.
-        public init(batch: any SidebarRowBatch, stage: @escaping () -> Int, finish: @escaping (Int) -> SidebarWorkspace) {
-            self.batch = batch
-            self.stage = stage
-            self.finish = finish
-        }
-
-        /// This make with `transform` run on its row (in the finish step, so what it reads is the row's to observe).
-        public func then(_ transform: @escaping (SidebarWorkspace) -> SidebarWorkspace) -> Self {
-            let stage = stage, finish = finish
-            guard let batch else { return Self { transform(finish(stage())) } }
-            return Self(batch: batch, stage: stage, finish: { transform(finish($0)) })
-        }
-
-        /// The row now, in a batch of one; nil when its batch could not run.
-        public func callAsFunction() -> SidebarWorkspace? { Self.rows([self]).first ?? nil }
-
-        /// The rows of `makes` in order: each batch begun, its rows staged, run once, then its rows finished, one
-        /// batch at a time (batches may share buffers). Nil for a row whose batch could not run. `observing` runs each
-        /// row's stage and finish (the feed observes each under the row's own observation).
-        public static func rows(_ makes: [Self], observing: (Int, () -> Void) -> Void = { _, body in body() }) -> [SidebarWorkspace?] {
-            SidebarPerfCounters.add(.rowsMade, makes.count)
-            var rows = [SidebarWorkspace?](repeating: nil, count: makes.count)
-            var batches: [(batch: any SidebarRowBatch, members: [Int])] = []
-            for (index, make) in makes.enumerated() {
-                guard let batch = make.batch else {
-                    observing(index) { rows[index] = make.finish(make.stage()) }
-                    continue
-                }
-                if let at = batches.firstIndex(where: { $0.batch === batch }) {
-                    batches[at].members.append(index)
-                } else {
-                    batches.append((batch, [index]))
-                }
-            }
-            for (batch, members) in batches {
-                batch.begin()
-                var slots: [Int] = []
-                slots.reserveCapacity(members.count)
-                for index in members { observing(index) { slots.append(makes[index].stage()) } }
-                SidebarPerfCounters.add(.rowBatchRuns)
-                guard batch.run() else { continue }
-                for (index, slot) in zip(members, slots) { observing(index) { rows[index] = makes[index].finish(slot) } }
-            }
-            return rows
-        }
-    }
-
     private final class Entry {
         var make: Make
-        /// The last mapped row; each write moves `revision`.
-        var row: SidebarWorkspace { didSet { revision &+= 1 } }
+        /// The last mapped row; each write moves `revision` and lands in the kept section that holds the row.
+        var row: SidebarWorkspace { didSet { revision &+= 1; kept?.rows[keptAt] = row } }
+        /// The section a pass kept the row in (``keep(_:asked:)``), and the row's place there.
+        var kept: SidebarKeptRows?, keptAt = 0
         /// Moves with every write of `row`.
         var revision: UInt64 = 0
         /// The `revision` of the row the last pass got from `row(_:machine:make:)` (`fill` writes the row only
@@ -177,6 +114,8 @@ public final class SidebarRowFeed {
     private var dirty: Set<WorkspaceID> = []
     private var flushScheduled = false
     private var pass: UInt64 = 0
+    /// What the current pass kept of the last one (``kept(_:)``), in place of naming it.
+    private var keptPass = SidebarKeptPass()
     /// The by-value inputs of the last pass, and whether a pass since the last `fill` changed them.
     private var inputs: AnyHashable?
     private var inputsChanged = false
@@ -184,6 +123,8 @@ public final class SidebarRowFeed {
     private var named: [WorkspaceID] = []
     /// Changed rows, at most once per flush.
     public var onChange: (([SidebarWorkspace]) -> Void)?
+    /// What the pass's mapping keeps from pass to pass beside these rows (the Bridge's kept sections): the feed only owns it, and drops it in `reset`.
+    public var passState: AnyObject?
     /// Runs one flush later. The app hands the display frame (`FrameBatcher`): the row patches of
     /// a frame then land in that frame's display-link callback, beside the scroll's own update, so
     /// the frame has one commit (a main-actor task ran them between frames, a second commit that
@@ -215,8 +156,10 @@ public final class SidebarRowFeed {
     public func beginPass(inputs: AnyHashable) {
         pass &+= 1
         named.removeAll(keepingCapacity: true)
+        keptPass.begin()
         if inputs != self.inputs {
             inputsChanged = true
+            keptPass.generation &+= 1 // every row maps again: no section stands as it was
             // A rule reads the pass's inputs by value too (whether the Home item shows the Home workspaces).
             for listing in listings.values { disarm(listing) }
             listings.removeAll()
@@ -230,7 +173,8 @@ public final class SidebarRowFeed {
 
     /// Forgets every row and stops reporting (the window closed).
     public func reset() {
-        onChange = nil
+        (onChange, passState) = (nil, nil)
+        keptPass.generation &+= 1
         for entry in entries.values { disarm(entry) }
         entries.removeAll()
         dirty.removeAll()
@@ -257,7 +201,9 @@ public final class SidebarRowFeed {
     /// when the answer flips.
     public func lists(_ id: WorkspaceID, rule: @escaping () -> Bool) -> Bool {
         _ = listingFlips.epoch
+        keptPass.listed += 1
         if let listing = listings[id] ?? unparkedListing(id) {
+            if listing.pass == pass { keptPass.twice = true }
             listing.pass = pass
             listing.rule = rule
             guard listing.stale else { return listing.value }
@@ -283,6 +229,7 @@ public final class SidebarRowFeed {
     public func row(_ id: WorkspaceID, machine: MachineID, make: Make) -> SidebarWorkspace {
         named.append(id)
         if let entry = entries[id] ?? unparkedEntry(id) {
+            if entry.pass == pass || entry.kept?.pass == pass { keptPass.twice = true }
             entry.make = make
             entry.pass = pass
             entry.namedRevision = entry.revision
@@ -291,6 +238,43 @@ public final class SidebarRowFeed {
         let stub = SidebarWorkspace(id: id, machineID: machine, title: "")
         entries[id] = Entry(make: make, row: stub, pass: pass)
         return stub
+    }
+
+    /// Keeps the section the pass just named: `rows` as ``row(_:machine:make:)`` gave them, `asked` every workspace the
+    /// pass asked a listing of for it. A later pass that lists the same members there asks ``kept(_:)`` and names none
+    /// of them. Nil: the rows cannot be kept (one of them lists twice in this pass).
+    public func keep(_ rows: [SidebarWorkspace], asked: [WorkspaceID]) -> SidebarKeptRows? {
+        let keep = SidebarKeptRows(rows: rows, asked: asked, generation: keptPass.generation, pass: pass)
+        for (index, row) in rows.enumerated() {
+            guard let entry = entries[row.id], entry.kept?.pass != pass else { return nil }
+            entry.kept?.valid = false // the row's writes land in the new section from here on
+            (entry.kept, entry.keptAt) = (keep, index)
+        }
+        return keep
+    }
+
+    /// The rows of a section the last pass named or kept, as the feed holds them now, for a pass that lists the same
+    /// members there: it names none of them. Nil when the section cannot stand for this pass: the pass's inputs
+    /// changed, a listing flipped, or a pass since did not keep it (its rows may have left the feed).
+    public func kept(_ keep: SidebarKeptRows) -> [SidebarWorkspace]? {
+        _ = listingFlips.epoch
+        // A kept section asks no listing: the rules whose reads changed run here, in the pass, as `lists` ran them.
+        // A flip names every section again, and `lists` then answers the new value.
+        let stale = staleListings
+        staleListings.removeAll(keepingCapacity: true)
+        for id in stale {
+            guard let listing = listings[id], listing.stale else { continue }
+            listing.stale = false
+            let value = listing.rule()
+            if !listing.armed { unarmedListings.append(id) }
+            if value != listing.value { (listing.value, keptPass.generation) = (value, keptPass.generation &+ 1) }
+        }
+        guard keep.valid, keep.generation == keptPass.generation, keep.pass == pass &- 1 else { return nil }
+        keep.pass = pass
+        keptPass.used.append(keep)
+        keptPass.rows += keep.rows.count
+        keptPass.asked += keep.asked.count
+        return keep.rows
     }
 
     /// `sections` with every row the last pass named filled in: a new row
@@ -310,7 +294,11 @@ public final class SidebarRowFeed {
 
     private func fillNow(_ sections: [SidebarSection]) -> [SidebarSection] {
         var parkedNow = false
-        for (id, entry) in entries where entry.pass != pass {
+        keptPass.filled = true
+        // With kept sections and every row named or kept, no row left the list: no walk. Else the kept rows count as named.
+        let left = keptPass.used.isEmpty || keptPass.twice || keptPass.rows + named.count != entries.count
+        if left { for row in keptPass.used.lazy.flatMap(\.rows) { entries[row.id]?.pass = pass } }
+        for (id, entry) in (left ? entries : [:]) where entry.pass != pass {
             entries[id] = nil
             // A row mapped with the inputs this pass replaced is not kept: no later pass would map it again.
             guard !inputsChanged, keeps(id) else {
@@ -389,7 +377,9 @@ public final class SidebarRowFeed {
     /// it ran.
     private func armListings() -> Bool {
         var parkedNow = false
-        for (id, listing) in listings where listing.pass != pass {
+        let left = keptPass.used.isEmpty || keptPass.twice || keptPass.asked + keptPass.listed != listings.count
+        if left { for id in keptPass.used.lazy.flatMap(\.asked) { listings[id]?.pass = pass } }
+        for (id, listing) in (left ? listings : [:]) where listing.pass != pass {
             listings[id] = nil
             guard keeps(id) else {
                 disarm(listing)
@@ -407,7 +397,7 @@ public final class SidebarRowFeed {
             let value = arm(id, listing)
             if value != listing.value { (listing.value, flipped) = (value, true) }
         }
-        if flipped { listingFlips.epoch &+= 1 }
+        if flipped { listingFlips.epoch &+= 1; keptPass.generation &+= 1 }
         return parkedNow
     }
 
@@ -493,7 +483,7 @@ public final class SidebarRowFeed {
             let value = arm(id, listing)
             if value != listing.value { (listing.value, flipped) = (value, true) }
         }
-        if flipped { listingFlips.epoch &+= 1 }
+        if flipped { listingFlips.epoch &+= 1; keptPass.generation &+= 1 }
     }
 
     private func markDirty(_ id: WorkspaceID, generation: UInt64) {

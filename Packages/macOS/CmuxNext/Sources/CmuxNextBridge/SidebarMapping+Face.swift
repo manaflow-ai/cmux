@@ -46,7 +46,9 @@ extension SidebarMapping {
     /// `SidebarFaceBatch` buffers (the window's, reused), one Rust call answers every face, each row finishes from its own.
     final class FaceRowBatch: SidebarRowBatch {
         private let mapping: SidebarMapping
-        let options: FaceOptions
+        /// Each pass sets these on a batch a window's passes share (`SidebarKeptSections`): a row a pass kept maps with the newest pass's.
+        var options: FaceOptions
+        var request: (WorkspaceModel) -> FaceRowRequest = { FaceRowRequest(workspace: $0) }
         private var requests: [FaceRowRequest] = []
         private var icons: [HarnessIconLookup] = []
         private var replies: [(face: SidebarFace, tabs: [TabModel], listTitles: [String])] = []
@@ -113,9 +115,9 @@ extension SidebarMapping {
                                    harnessIcons: icons[slot], options: options)
         }
 
-        /// The row of `workspace` as a feed's make: staged into this batch, finished from its reply.
-        func make(_ request: @escaping () -> FaceRowRequest) -> SidebarRowFeed.Make {
-            SidebarRowFeed.Make(batch: self, stage: { self.stage(request()) }, finish: { self.finish($0) })
+        /// The row of `workspace` as a feed's make: staged into this batch by `request`, finished from its reply.
+        func make(_ workspace: WorkspaceModel) -> SidebarRowFeed.Make {
+            SidebarRowFeed.Make(batch: self, stage: { self.stage(self.request(workspace)) }, finish: { self.finish($0) })
         }
     }
 
@@ -287,5 +289,12 @@ extension SidebarMapping {
         guard let tab else { return (nil, nil) }
         let art = tab.agentSession.flatMap(turns.iconArt(for:)) ?? harnessIcons.custom(for: tab.agentSession?.harness)
         return art.map(HarnessIconLookup.sidebarMark) ?? (tab.agentBrand, nil)
+    }
+}
+
+extension WorkspaceModel {
+    /// The tabs of this workspace that `isPage` calls New Tab pages.
+    func newTabPages(_ isPage: (WorkspaceModel, TabModel) -> Bool) -> Set<String> {
+        Set(screens.flatMap(\.panes).flatMap(\.tabs).filter { isPage(self, $0) }.map(\.id))
     }
 }
