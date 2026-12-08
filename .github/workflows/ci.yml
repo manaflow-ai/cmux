@@ -1321,8 +1321,14 @@ jobs:
       - name: Run the fast guard tests
         if: steps.line.outputs.next_line != 'true'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CMUX_GUARDS_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || '' }}
-        run: scripts/ci/guards-local.sh --no-stamp --jobs 8
+        run: |
+          args=(--no-stamp --jobs 8)
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$CMUX_GUARDS_BASE_SHA" ]]; then
+            args+=(--affected "$CMUX_GUARDS_BASE_SHA")
+          fi
+          scripts/ci/guards-local.sh "${args[@]}"
   static-preflight:
     name: Fast static checks
     if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}

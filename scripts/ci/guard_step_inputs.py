@@ -52,6 +52,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MAX_CHANGED = 400
 # A change to any of these changes which steps run or how: every step runs.
 SELECTION_INPUTS = frozenset({
+    ".github/workflows/ci.yml",
     ".github/workflows/ci-guards.yml",
     "scripts/ci/guard_step_inputs.py",
     "scripts/ci/run_ci_guards.py",
