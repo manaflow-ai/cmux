@@ -135,50 +135,6 @@ public enum WorkspaceSlot: Hashable, Sendable {
         return (moving, position)
     }
 
-    /// Remove Workspace from Group: the moves that take `ids` out of their groups (the rows of them `sections` list
-    /// in a group, in sidebar order; the others are skipped), as a drag out of a group moves them.
-    ///
-    /// A plain member of a group of the Pinned band goes to the top of its own machine's list, where a new workspace
-    /// goes under `top` (below a leading Home row, `home`): the band's top level is the pinned rows, and only Pin
-    /// pins. One whose machine's list `sections` do not show gets no move. Every other row stays in its section, one
-    /// move per section: after the loose rows when the sidebar lists those first (`ungroupedFirst`: before the
-    /// section's first unpinned group), else just below the first one's group. So a member that carries
-    /// `extra.pinned` keeps its pin, as a row of the band below its pinned group.
-    ///
-    /// The moves to a list's top come last: each is right whether or not the rows already show the ones before it.
-    public static func leavingGroups(_ ids: [SidebarWorkspaceID], in sections: [SidebarRowSection], ungroupedFirst: Bool, home: String?)
-        -> [(moving: [SidebarWorkspaceID], position: DropPosition)] {
-        var staying: [(section: Int, ids: [SidebarWorkspaceID])] = [], unpinned: [(machine: MachineID, ids: [SidebarWorkspaceID])] = []
-        for id in SidebarEdits.treeOrder(ids, in: sections) {
-            guard let at = SidebarEdits.locate(id, in: sections), at.child != nil, let row = SidebarEdits.workspace(id, in: sections) else { continue }
-            if sections[at.section].id == .custom(SidebarDocStore.pinnedSection), !row.isPinnedInGroup {
-                if let index = unpinned.firstIndex(where: { $0.machine == row.machineID }) {
-                    unpinned[index].ids.append(id)
-                } else {
-                    unpinned.append((row.machineID, [id]))
-                }
-            } else if let index = staying.firstIndex(where: { $0.section == at.section }) {
-                staying[index].ids.append(id)
-            } else {
-                staying.append((at.section, [id]))
-            }
-        }
-        let inSection = staying.compactMap { run -> (moving: [SidebarWorkspaceID], position: DropPosition)? in
-            guard let first = run.ids.first, let at = SidebarEdits.locate(first, in: sections) else { return nil }
-            let section = sections[run.section]
-            let firstUnpinnedGroup = section.nodes.firstIndex { if case let .group(group) = $0 { !group.isPinned } else { false } }
-            return (run.ids, DropPosition(section: section.id, index: ungroupedFirst ? firstUnpinnedGroup ?? section.nodes.count : at.node + 1))
-        }
-        let toLists = unpinned.compactMap { run -> (moving: [SidebarWorkspaceID], position: DropPosition)? in
-            let list = SectionID.machine(run.machine)
-            guard let first = run.ids.first,
-                  let position = NewWorkspaceDefaultSlot.top(for: first.rawValue, section: list, in: sections, home: home)
-                      .position(moving: Set(run.ids.map(\.rawValue)), section: list, in: sections) else { return nil }
-            return (run.ids, position)
-        }
-        return inSection + toLists
-    }
-
     /// The group that lists workspace `id` in `sections`, if any.
     public static func group(listing id: String, in sections: [SidebarRowSection]) -> SidebarGroup? {
         sections.lazy.compactMap { group(containing: id, in: $0.nodes) }.first
