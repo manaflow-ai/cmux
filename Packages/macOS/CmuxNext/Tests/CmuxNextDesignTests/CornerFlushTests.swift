@@ -23,20 +23,18 @@ import Testing
         let before = (design.densityTokens, design.chromeStyle)
         defer { (design.densityTokens, design.chromeStyle) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        for style in [ChromeStyle.flat, .default] {
+        for style in ChromeStyle.allCases {
             design.chromeStyle = style
             #expect(CornerFlush.current == .flush, "\(style)")
         }
-        design.chromeStyle = .floating
-        #expect(CornerFlush.current == .off, "floating panes keep their cards")
         design.chromeStyle = .flat
         design.densityTokens = .compact
-        #expect(CornerFlush.current == .off, "compact keeps the pill")
+        #expect(CornerFlush.current == .off, "compact keeps the pill in flat")
     }
 
     @Test func tightHasNoGapOnTheSidebarSide() {
         #expect(CornerFlush.tight.sidebarGap == 0)
-        #expect(CornerFlush.flush.sidebarGap == CornerFlush.flush.gap)
+        #expect(CornerFlush.flush.sidebarGap == max(0, CornerFlush.flush.gap - Metrics.sidebarBorderWidth))
         #expect(CornerFlush.off.sidebarGap == nil)
     }
 
