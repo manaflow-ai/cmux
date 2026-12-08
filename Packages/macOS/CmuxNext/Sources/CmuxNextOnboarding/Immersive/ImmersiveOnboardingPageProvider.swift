@@ -36,11 +36,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             case .failed: "failed"
             case nil: nil
             }
-            let iconURI: String? = if let img = state.agentIcons[agent.id] {
-                dataURI(for: img, cacheKey: "agent:\(agent.id)", side: 48)
-            } else {
-                nil
-            }
+            let key = "agent:\(agent.id)"
+            let iconURI = encodedIcons[key] ?? state.agentIcon(for: agent).flatMap { dataURI(for: $0, cacheKey: key, side: 48) }
             return .init(
                 id: agent.id,
                 name: agent.name,
