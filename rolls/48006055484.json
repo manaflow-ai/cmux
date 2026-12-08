@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48006055484",
+  "recorded_at": "2026-12-08T07:10:24Z",
+  "reason": "cmux-tui 05f8058cb852 changes the image's cmux-tui (pinned 64902b0fe679)",
+  "dry_run": false,
+  "cmux_tui": "05f8058cb85277617a0b0e399ffc9235ddbee0b5",
+  "fixes": [
+    {
+      "sha": "442946ae65281af6c70fc77ec464310a3aa4c596",
+      "mergedAt": "2026-12-07T22:24:17-08:00",
+      "subject": "Decode workspace snapshots in one pass (#76581)"
+    },
+    {
+      "sha": "d15121a0bd728fe2bd77a06b00a1652bac30297a",
+      "mergedAt": "2026-12-07T22:00:31-08:00",
+      "subject": "pr pipeline / linux and fast gates: base reds at the cause (lanes timing flake, billing_usage egress test, package groups) (#76144)"
+    },
+    {
+      "sha": "617a5e74450ea921c0baca7abb0846e5b5a0f576",
+      "mergedAt": "2026-12-08T06:00:20Z",
+      "subject": "acpmux machine_read_grant: test non-object or missing-path params are refused, not a panic (#76863)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-08T07:10:24Z",
+    "snapshot_id": "sh-146a7802435f4ee4be78d6d511ee2633",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48006055484): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "968e9bf4dcffdf8bade6a5bc038be4f0c92f0008",
+    "image": "cloud-native-auto-05f8058c-48006055484-1",
+    "revision": "ci-48006055484-1",
+    "at": "2026-12-08T07:10:24Z"
+  },
+  "rolled_back": false
+}
