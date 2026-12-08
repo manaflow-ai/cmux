@@ -725,15 +725,14 @@ pub fn registry_held(registry: Option<&Value>, name: &str) -> Option<String> {
     held_at(registry, machine, &names, crate::store::now_ms())
 }
 
-/// The tools every agent lane needs on its host (leo-workspace `lane_place.DEFAULT_LANE_TOOLS`).
+/// The tools every agent lane needs on its host.
 pub const LANE_TOOLS: &[&str] = &["gh", "wt"];
 
-/// The [`LANE_TOOLS`] the registry says `name` (by name or alias) does not give a lane, as
-/// leo-workspace `lane_place.host_tools` reads it: its declared `lane_tools`, else `gh` and `wt`
+/// The [`LANE_TOOLS`] the registry says `name` (by name or alias) does not give a lane: its declared `lane_tools`, else `gh` and `wt`
 /// on a fleet origin (`origins.NAME.keys.fleet`) or a lane VM (`agent_vm`), else none. Empty
 /// without a registry, for a machine it does not list, or when no machine declares `lane_tools`
 /// (a registry that does not use them judges nothing). A lane started on such a host strands:
-/// a redirect placed starts on a host without them, and lane-place refused each.
+/// a redirected start on a host without them fails.
 pub fn lane_tools_missing(registry: Option<&Value>, name: &str) -> Vec<&'static str> {
     let Some(machines) = registry.and_then(|r| r.get("machines")).and_then(Value::as_object) else {
         return Vec::new();

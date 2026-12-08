@@ -848,7 +848,7 @@ impl Hub {
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
             // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
-            // lane-place refuses it (a redirected start there failed for lack of gh and wt).
+            // a redirected start there fails for lack of gh and wt.
             .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
