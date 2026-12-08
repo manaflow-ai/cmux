@@ -17,10 +17,10 @@ fn checkout(plan: Plan, team: Option<&str>, open: OpenMode) -> Invocation {
 }
 
 #[test]
-fn checkout_defaults_to_pro_and_opens_where_the_app_decides() {
+fn checkout_defaults_to_next_pro_and_opens_where_the_app_decides() {
     assert_eq!(
         parsed(&["billing", "checkout"]).unwrap(),
-        checkout(Plan::Pro, None, OpenMode::Auto)
+        checkout(Plan::NextPro, None, OpenMode::Auto)
     );
     assert_eq!(
         parsed(&["billing", "checkout", "--plan", "max"]).unwrap(),
@@ -32,11 +32,11 @@ fn checkout_defaults_to_pro_and_opens_where_the_app_decides() {
     );
     assert_eq!(
         parsed(&["billing", "checkout", "--open=cmux"]).unwrap(),
-        checkout(Plan::Pro, None, OpenMode::Cmux)
+        checkout(Plan::NextPro, None, OpenMode::Cmux)
     );
     assert_eq!(
         parsed(&["billing", "checkout", "--no-open"]).unwrap(),
-        checkout(Plan::Pro, None, OpenMode::None)
+        checkout(Plan::NextPro, None, OpenMode::None)
     );
     // `cmux billing` alone and `cmux billing upgrade` are the checkout too.
     assert_eq!(
@@ -49,6 +49,22 @@ fn checkout_defaults_to_pro_and_opens_where_the_app_decides() {
     assert!(split(&args(&["billing", "usage", "--json"])).is_none());
     assert!(split(&args(&["billing"])).is_some());
     assert!(split(&args(&["billing", "status"])).is_some());
+}
+
+#[test]
+fn checkout_sends_explicit_next_plan_ids_to_the_app() {
+    for (id, expected) in
+        [("next_plus", Plan::NextPlus), ("next_pro", Plan::NextPro), ("next_max", Plan::NextMax)]
+    {
+        let invocation = parsed(&["billing", "checkout", "--plan", id, "--no-open"]).unwrap();
+        assert_eq!(invocation, checkout(expected, None, OpenMode::None));
+        let (method, params) =
+            request(&Verb::Checkout { plan: expected, team: None, open: OpenMode::None });
+        assert_eq!(
+            (method, Value::Object(params)),
+            ("billing.checkout", json!({"plan": id, "open": "none"}))
+        );
+    }
 }
 
 #[test]
@@ -143,7 +159,13 @@ fn checkout_text_says_where_the_page_opened_and_never_that_anything_was_bought()
         english,
     );
     assert!(active.contains("already"), "{active}");
-    for text in [cmux, default, active] {
+    let dashboard_url = "https://cmux.com/dashboard/billing";
+    let dashboard = checkout_text(
+        &json!({"url": dashboard_url, "plan": "next_max", "flow": "dashboard", "opened_in": "default"}),
+        english,
+    );
+    assert_eq!(dashboard, format!("{}\n{dashboard_url}", english.opened_portal));
+    for text in [cmux, default, active, dashboard] {
         assert!(
             !text.to_lowercase().contains("purchased")
                 && !text.to_lowercase().contains("charged you"),
