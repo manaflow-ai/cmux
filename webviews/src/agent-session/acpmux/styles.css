@@ -277,8 +277,8 @@
 .acpmux-help-search{flex:none;height:var(--ui-row-height);margin:0 0 var(--ui-popup-padding);padding:0 var(--ui-row-padding-inline);border:0;border-radius:var(--ui-row-radius);background:var(--acpmux-menu-hover);color:var(--agent-text);font:inherit;outline:none}
 .acpmux-help-search::placeholder{color:var(--acpmux-composer-dim)}
 .acpmux-help-list{flex:1 1 auto;min-height:0;overflow:auto}
-.acpmux-help-row:has(.acpmux-help-label){flex-wrap:wrap;height:auto;min-height:var(--ui-row-height)}
-.acpmux-help-label{flex:0 0 100%;padding-top:var(--grid-step);padding-bottom:var(--grid-half-step);font-size:var(--text-caption);color:var(--acpmux-composer-dim);pointer-events:none}
+.acpmux-help-sheet .acpmux-help-label{padding:var(--grid-gap,8px) var(--ui-row-padding-inline) var(--grid-base,4px);color:var(--menu-label-color,var(--acpmux-composer-dim));-webkit-user-select:none;user-select:none}
+.acpmux-help-list>[data-listbox-header]:first-child .acpmux-help-label{padding-top:calc(var(--grid-base,4px) / 2)}
 .acpmux-help-row[data-help-kind="key"] .acpmux-slash-name{flex:1 1 0}
 .acpmux-help-keys{flex:none;display:flex;gap:var(--ds-space-2)}
 .acpmux-import-input{display:none}
@@ -921,6 +921,7 @@
 .acpmux-composer{flex-wrap:wrap}.acpmux-composer-dropping .acpmux-composer-box{border-color:var(--agent-accent)}
 .acpmux-switch-notice{display:block;padding:0 var(--cv-inset,max(18px,calc((100% - 760px)/2))) 6px;padding-right:var(--cv-inset-end,var(--cv-inset));color:var(--agent-muted);font-size:12px;line-height:16px}
 .acpmux-newtab-folder-ask{position:relative;z-index:var(--layer-raised,2);padding-top:var(--ds-space-fixed-2)}
+.acpmux-pane-main>.acpmux-newtab-folder-ask{padding:var(--ds-space-fixed-3) var(--cv-inset,max(18px,calc((100% - 760px)/2))) 0;padding-right:var(--cv-inset-end,var(--cv-inset,max(18px,calc((100% - 760px)/2))))}
 .acpmux-folder-choice-button{padding:0;border:0;background:none;color:var(--agent-accent,inherit);font:inherit;text-decoration:underline;cursor:default}
 /* A New Tab start failure's Details stays on its line until opened (newtab/StartFailure.tsx). Its summary stays an
    inline flex row, so the chevron centers on the label (a plain inline svg sat on the baseline, 1.5 px high), and the

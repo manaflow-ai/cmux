@@ -561,7 +561,7 @@ public final class AgentPaneView: NSView {
         } else { webView.frame = shown }
         placeChromiumMove(at: frame)
         ground.place(in: frame, of: self)
-        if loadingView.superview === self { loadingView.frame = topBar.contentFrame(in: bounds) }
+        if loadingView.superview === self { loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped) }
         layOutDocumentCover(frame)
         layoutSessionInfo()
         layoutHostGlass()
@@ -633,6 +633,7 @@ public final class AgentPaneView: NSView {
         personReload?.cancel()
         personReload = nil
         dismissProjectPalette()
+        model.modalHost.dismissActiveConfirmation()
         popupHostStorage?.hide()
         rateReapply?.cancel()
         motionObservation?.cancel()
@@ -700,6 +701,7 @@ public final class AgentPaneView: NSView {
         dismissProjectPalette()
         toolbarMenuPresenter.dismiss()
         popupHostStorage?.dismiss()
+        model.modalHost.dismissActiveConfirmation()
         // Hidden, itself or an ancestor (a workspace switch): toasts stop avoiding its composer.
         toastAvoidanceMoved()
     }
@@ -737,6 +739,7 @@ public final class AgentPaneView: NSView {
         if window == nil {
             dictation.handle(.stop)
             dismissProjectPalette()
+            model.modalHost.dismissActiveConfirmation()
             popupHostStorage?.dismiss()
             // The rect it last told a window belongs to that window: moved into another one (even
             // at the same frame), it tells the new window afresh.
@@ -793,7 +796,7 @@ public final class AgentPaneView: NSView {
         themeFollower.rebind()
         let tokens = themeTokens
         let surface = surfaceKind
-        webKitViewIfLoaded?.underPageBackgroundColor = AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
+        webKitViewIfLoaded?.underPageBackgroundColor = tabRowCoverHeight > 0 ? .clear : AgentPaneTheme.underPageColor(tokens, surface: surface).nsColor
         ground.paint(AgentPaneTheme.pageBackground(tokens, surface: surface, backgrounds: themeScope.surfaceBackgrounds))
         themeCrashNotice(tokens)
         themeSessionInfo(tokens)

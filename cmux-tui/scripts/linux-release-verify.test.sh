@@ -494,5 +494,115 @@ check "--system --dry-run exits 0 (rc $rc): $(cat "$d/err")" test "$rc" = 0
 check "names the package manager: $(cat "$d/out")" grep -q 'apt-get install -y' "$d/out"
 check "the package manager was not run" no_pm
 
+# 4. Hybrid ML-DSA-87, ratchet, alg and duplicate-field checks (when OpenSSL >= 3.5).
+new_case ed25519-bogus-alg
+payload "$d/p" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
+publish "$d/p" "$c1"
+sed 's/"key_id":/"alg":"bogus","key_id":/' "$d/serve/channels/linux-feat-cmux-next.json" >"$d/serve/channels/linux-feat-cmux-next.json.new"
+mv "$d/serve/channels/linux-feat-cmux-next.json.new" "$d/serve/channels/linux-feat-cmux-next.json"
+run
+refused "not signed by a cmux release key"
+check "nothing installed" nothing_installed
+
+if openssl genpkey -algorithm ML-DSA-87 -out "$root/pq-probe.pem" >/dev/null 2>&1; then
+  rm -f "$root/pq-probe.pem"
+  lrf_key "$root/hreq"
+  lrf_key "$root/hsib"
+  lrf_add_pq "$root/hreq" true "$root/hsib"
+  python3 "$gen" --render "$install_static" --keys "$root/hreq/keys.json" >"$root/install-hreq.sh"
+
+  run_script() { # SCRIPT ARGS...
+    clr_script="$1"
+    shift
+    rc=0
+    env -i HOME="$d/home" PATH="$shims:$PATH" TMPDIR="$d/tmp" SHELL=/bin/sh \
+      LRT_SERVE="$d/serve" LRT_LOG="$d/log" sh "$clr_script" "$@" >"$d/out" 2>"$d/err" || rc=$?
+  }
+
+  new_case hybrid-required-valid-and-downgrade
+  payload "$d/p" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
+  # Classical-only under primary key must be refused when partner is required.
+  lrf_sign "$d/p" "$root/hreq" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_script "$root/install-hreq.sh"
+  refused "ML-DSA-87"
+  check "nothing installed" nothing_installed
+  # Cross-key classical downgrade under sibling key in same keyring must also be refused.
+  lrf_sign "$d/p" "$root/hsib" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_script "$root/install-hreq.sh"
+  refused "ML-DSA-87"
+  check "nothing installed" nothing_installed
+  # Valid hybrid envelope installs cleanly.
+  lrf_sign_hybrid "$d/p" "$root/hreq" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_script "$root/install-hreq.sh"
+  check "hybrid envelope installs (rc $rc): $(cat "$d/err")" test "$rc" = 0
+  check "installed signed binary" installed_is "$root/bin1"
+
+  lrf_key "$root/hrat"
+  lrf_key "$root/hrat-sib"
+  lrf_add_pq "$root/hrat" false "$root/hrat-sib"
+  python3 "$gen" --render "$install_static" --keys "$root/hrat/keys.json" >"$root/install-hrat.sh"
+
+  new_case hybrid-bad-pq-and-ratchet
+  payload "$d/p1" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
+  # Tampered ML-DSA-87 signature must fail closed even when partner is not required and sibling Ed25519 is valid.
+  lrf_sign_hybrid "$d/p1" "$root/hrat" "$d/serve/channels/linux-feat-cmux-next.json"
+  openssl pkeyutl -sign -rawin -inkey "$root/hrat-sib/key.pem" -in "$d/p1" -out "$d/p1.sibsig"
+  bad_pq="$(printf 'A%.0s' $(seq 1 6170))=="
+  printf '{"payload":"%s","schema":1,"signatures":[{"key_id":"%s","sig":"%s"},{"alg":"ml-dsa-87","key_id":"%s","sig":"%s"},{"key_id":"%s","sig":"%s"}]}\n' \
+    "$(openssl base64 -A -in "$d/p1")" "$(cat "$root/hrat/id")" "$(openssl base64 -A -in "$d/p1.sig")" \
+    "$(cat "$root/hrat/pq_id")" "$bad_pq" "$(cat "$root/hrat-sib/id")" "$(openssl base64 -A -in "$d/p1.sibsig")" \
+    >"$d/serve/channels/linux-feat-cmux-next.json"
+  run_script "$root/install-hrat.sh"
+  refused "ML-DSA-87"
+  check "nothing installed on tampered PQ" nothing_installed
+  # Valid hybrid install arms persistent ratchet beside clr_state.
+  lrf_sign_hybrid "$d/p1" "$root/hrat" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_script "$root/install-hrat.sh"
+  check "hybrid install arms ratchet (rc $rc): $(cat "$d/err")" test "$rc" = 0
+  check "ratchet file persisted" test -s "$d/home/.cmux/pq-ratchet"
+  # Subsequent classical-only under primary or sibling key must now be refused!
+  payload "$d/p2" "$c2" 20261102000000 "$later" "$(entries "$d/serve" "$c2" "$root/bin2")"
+  lrf_sign "$d/p2" "$root/hrat-sib" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_script "$root/install-hrat.sh"
+  refused "ML-DSA-87"
+  check "older hybrid build stays after classical downgrade attempt" installed_is "$root/bin1"
+  # Truncating pq-ratchet to 0 bytes must fail closed rather than disarming the ratchet.
+  : >"$d/home/.cmux/pq-ratchet"
+  run_script "$root/install-hrat.sh"
+  refused "ratchet file"
+  check "older hybrid build stays after 0-byte ratchet truncation" installed_is "$root/bin1"
+
+  # A host whose OpenSSL predates ML-DSA (3.0 on Ubuntu 24.04, Debian 12) reads a hybrid file classically
+  # while no partner is required, and never arms its ratchet on a signature it could not check; with a
+  # required partner it refuses and names the upgrade.
+  oldssl="$root/oldssl"
+  mkdir -p "$oldssl"
+  real_openssl="$(command -v openssl)"
+  printf '#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)"; exit 0; fi\nexec "%s" "$@"\n' \
+    "$real_openssl" >"$oldssl/openssl"
+  chmod +x "$oldssl/openssl"
+  run_old() { # SCRIPT ARGS...
+    clr_script="$1"
+    shift
+    rc=0
+    env -i HOME="$d/home" PATH="$oldssl:$shims:$PATH" TMPDIR="$d/tmp" SHELL=/bin/sh \
+      LRT_SERVE="$d/serve" LRT_LOG="$d/log" sh "$clr_script" "$@" >"$d/out" 2>"$d/err" || rc=$?
+  }
+
+  new_case hybrid-old-openssl
+  payload "$d/p" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
+  lrf_sign_hybrid "$d/p" "$root/hrat" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_old "$root/install-hrat.sh"
+  check "OpenSSL 3.0 installs a hybrid file whose partner is not required (rc $rc): $(cat "$d/err")" test "$rc" = 0
+  check "installed signed binary with OpenSSL 3.0" installed_is "$root/bin1"
+  check "OpenSSL 3.0 does not arm the ratchet" test ! -e "$d/home/.cmux/pq-ratchet"
+  new_case hybrid-old-openssl-required
+  payload "$d/p" "$c1" 20261101000000 "$later" "$(entries "$d/serve" "$c1" "$root/bin1")"
+  lrf_sign_hybrid "$d/p" "$root/hreq" "$d/serve/channels/linux-feat-cmux-next.json"
+  run_old "$root/install-hreq.sh"
+  refused "requires OpenSSL 3.5"
+  check "nothing installed with OpenSSL 3.0 and a required partner" nothing_installed
+fi
+
 printf 'linux-release-verify.test.sh: %d passed, %d failed\n' "$passes" "$fails"
 [ "$fails" -eq 0 ]
