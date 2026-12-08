@@ -258,6 +258,26 @@ fn pool_auth_gemini_account_switch_and_logout_change_the_key_but_refresh_does_no
 }
 
 #[test]
+fn pool_auth_agy_google_account_switch_changes_the_key_but_refresh_does_not() {
+    // Every `agy` rewrites the one shared token with its own account at each refresh: a spare
+    // started under one Google account must not serve a chat once the token names another.
+    let files = LoginFiles::new("antigravity");
+    let cache = AuthCache::default();
+    let token = ".gemini/antigravity-cli/antigravity-oauth-token";
+    let signed = |email: &str, access: &str| json!({"token": {"access_token": access}, "id_token_email": email});
+    files.write(token, signed("a@example.com", "fixture-a"));
+    let before = files.fingerprint(&cache, "antigravity");
+    assert!(before.1.is_some(), "the agy token names the pooled session's account");
+    files.write(token, signed("a@example.com", "fixture-refreshed"));
+    assert_eq!(before, files.fingerprint(&cache, "antigravity"), "a token refresh keeps it");
+    files.write(token, signed("b@example.com", "fixture-b"));
+    let switched = files.fingerprint(&cache, "antigravity");
+    assert_ne!(before.1, switched.1, "another Google account is another account");
+    files.write(token, signed("a@example.com", "fixture-c"));
+    assert_eq!(before, files.fingerprint(&cache, "antigravity"), "back on the first account");
+}
+
+#[test]
 fn pool_auth_gemini_and_grok_homes_and_api_keys_change_the_key() {
     let home = LoginFiles::new("gemini-grok-env");
     let cache = AuthCache::default();

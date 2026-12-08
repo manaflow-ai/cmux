@@ -129,6 +129,12 @@ enum Reader {
     OpencodeAuth,
     /// Gemini CLI `google_accounts.json`: the signed-in Google account (`active`).
     GeminiAccounts,
+    /// The `agy` CLI's `antigravity-oauth-token`: the Google account it names (`id_token_email`),
+    /// never the token. Every `agy` (terminal or `agy acp`) shares this one file and rewrites it
+    /// with its own account at each hourly refresh, so a spare started while it named another
+    /// account must not serve a chat after it names this one (Lawrence, 2026-12-08: "my acpmux
+    /// antigravity keeps switching away from aifirehose@gmail.com"). A refresh keeps the email.
+    AntigravityToken,
     /// grok's `auth.json`: the account fields it carries (never its tokens), so a token refresh keeps
     /// the session and another account does not.
     GrokAuth,
@@ -264,7 +270,10 @@ fn login_files(
                 .unwrap_or_else(|| home.join(".gemini"));
             vec![
                 (dir.join("antigravity-acp/acp_token.json"), Reader::Stat),
-                (home.join(".gemini/antigravity-cli/antigravity-oauth-token"), Reader::Stat),
+                (
+                    home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+                    Reader::AntigravityToken,
+                ),
                 (dir.join(".env"), Reader::Stat),
             ]
         }
@@ -422,6 +431,7 @@ fn account_part(reader: Reader, bytes: &[u8]) -> u64 {
             }
         }
         Reader::GeminiAccounts => s(&v, "/active").hash(&mut h),
+        Reader::AntigravityToken => s(&v, "/id_token_email").hash(&mut h),
         Reader::ClaudeSettings => {
             for k in CLAUDE_SETTINGS_ENV {
                 s(&v, &format!("/env/{k}")).hash(&mut h);
