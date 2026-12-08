@@ -2578,8 +2578,8 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
 
 /// A notice its agent answers `unknown session` (the agent lost the chat's conversation) is not
 /// answered: its messages wait again on the refused backoff. Any other error still answers them.
-#[test]
-fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
+#[tokio::test]
+async fn a_notice_the_agent_lost_its_conversation_for_waits_again() {
     for (error, lost) in [
         (RpcError::new(-32602, "unknown session 01a25234-3441"), true),
         (RpcError::internal("the agent died"), false),
