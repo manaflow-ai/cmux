@@ -41,13 +41,7 @@ fn open_child(parent: RawFd, name: &OsStr, expected: &libc::stat) -> Result<Owne
     };
     // SAFETY: parent is live and the name and open_how remain valid for the call.
     let raw = unsafe {
-        libc::syscall(
-            libc::SYS_openat2,
-            parent,
-            name.as_ptr(),
-            &how,
-            std::mem::size_of::<OpenHow>(),
-        )
+        libc::syscall(libc::SYS_openat2, parent, name.as_ptr(), &how, size_of::<OpenHow>())
     } as RawFd;
     if raw < 0 {
         return Err(format!(
@@ -276,8 +270,7 @@ fn rebuild_at(
                 .map(|entry| {
                     let entry = entry?;
                     let name = entry.file_name();
-                    let meta = stat_child(parent_fd, &name)
-                        .map_err(|e| io::Error::other(e.to_string()))?;
+                    let meta = stat_child(parent_fd, &name).map_err(io::Error::other)?;
                     Ok((dir.join(name), meta))
                 })
                 .collect::<io::Result<Vec<_>>>(),
