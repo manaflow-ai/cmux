@@ -514,6 +514,43 @@ def build_packages(root, entries, dry_run, timing):
     return ok
 
 
+def owned_warm_start(environ=os.environ):
+    """This job's owned-Mac slot verdict (owned_spm_scratch.py write_warm_start, cmux-warm-start/v1), or None.
+
+    Without it a receipt from an owned Mac that kept its own build and restored nothing looked like a cold
+    run, so build_seconds could not be split into restored seed, retained slot and cold
+    (cmuxterm-hq docs/findings/2026-12-05-xcode-ci-cache-audit.md: a 3.1-3.5 min restore, then 7.3/9.7 min
+    of build, with no arm to compare it to). A file another run left in RUNNER_TEMP is not this job's."""
+    temp = environ.get("RUNNER_TEMP")
+    if not temp:
+        return None
+    try:
+        value = json.loads((Path(temp) / "glaeda-warm-start.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or value.get("schema") != "cmux-warm-start/v1":
+        return None
+    run = environ.get("GITHUB_RUN_ID")
+    if run and value.get("run_id") and str(value["run_id"]) != run:
+        return None
+    return {key: value[key] for key in ("state", "reason", "bytes", "source") if key in value}
+
+
+def warm_arm(cache):
+    """Which warm start the Swift build had, the field an A/B groups receipts by: `restored` (an R2 seed
+    restored, exact or by prefix), `retained` (an owned Mac's kept build at this path, nothing restored),
+    `cold` (a restore that found nothing, or an owned slot with nothing kept), else `unknown`."""
+    warm = cache.get("warm_start") or {}
+    swift = cache.get("swift") or {}
+    if cache.get("matched_key") or swift.get("exact_hit"):
+        return "restored"
+    if warm.get("state") == "warm":
+        return "retained"
+    if swift.get("key") or warm.get("state") == "cold":
+        return "cold"
+    return "unknown"
+
+
 def write_receipt(path, *, status, started_wall, builds, results, total_seconds, kinds=None):
     if not path:
         return
@@ -528,6 +565,10 @@ def write_receipt(path, *, status, started_wall, builds, results, total_seconds,
     matched = os.environ.get("CMUX_FAST_CACHE_MATCHED_KEY")
     if matched:
         cache["matched_key"] = matched
+    warm = owned_warm_start()
+    if warm:
+        cache["warm_start"] = warm
+    cache["arm"] = warm_arm(cache)
     payload = {
         "schema": "cmux-next-fast-tier-receipt.v1",
         "status": status,

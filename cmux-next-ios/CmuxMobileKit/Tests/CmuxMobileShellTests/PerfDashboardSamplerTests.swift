@@ -1,4 +1,5 @@
 #if os(iOS) && DEBUG  // The live performance dashboard's sampler exists only in DEBUG and Demo builds of the iPhone app.
+import CmuxEgress
 import CmuxMobileModel
 import Darwin
 import Foundation
@@ -236,6 +237,19 @@ import Testing
         try await Task.sleep(for: .seconds(1))
         core.shutdown()
         gone.shutdown()
+    }
+
+    /// The sampler's session and plain connection go through the egress gate (tests/test_egress_gate.py found
+    /// both made by hand, red on feat-cmux-next from #74790 and #76323). A DEBUG build enforces the gate, so
+    /// a collector the person names at a public DNS name (no host docs/privacy.md lists; IP literals, `.local`
+    /// and `.ts.net` pass as local already) must stay reachable.
+    @Test func theCollectorThePersonNamedPassesTheEgressGate() throws {
+        let host = "perf-collector-\(UInt32.random(in: 0...UInt32.max)).cmux-egress-test.dev"
+        #expect(CmuxEgress.verdict(host) == .unlisted, "a host nobody named is refused in an enforcing build")
+        let url = try #require(URL(string: "https://\(host)/ingest"))
+        let core = PerfDashboardCore(endpoint: url, mainThread: mach_thread_self(), device: [:])
+        defer { core.shutdown() }
+        #expect(CmuxEgress.verdict(host) == .named, "the collector's host is let through as one the person named")
     }
 }
 
