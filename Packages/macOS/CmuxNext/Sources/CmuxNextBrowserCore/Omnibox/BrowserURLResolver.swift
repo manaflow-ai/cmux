@@ -10,8 +10,9 @@ public import Foundation
 ///    `https://example.com/very/\nlong/path` loads while `example.\ncom`
 ///    searches.
 /// 2. Explicit `http`, `https`, `file`, and `about:blank` load; with
-///    `allowsChromiumSchemes` (Chromium tabs) also `chrome://` WebUI and
-///    `chrome-extension://` pages and `about:` aliases of WebUI pages, in
+///    `allowsChromiumSchemes` (Chromium tabs) also `chrome://` WebUI,
+///    `chrome-extension://` pages, `view-source:` of web/file/extension pages,
+///    and `about:` aliases of WebUI pages, in
 ///    Chromium's canonical form (ChromiumInternalURL: `chrome://extensions`
 ///    is `chrome://extensions/`); every tab also takes the `chrome://` pages
 ///    cmux shows itself (ChromiumPageRoute), `cmux://stashed`, the Stashed Tabs page
@@ -47,11 +48,47 @@ public nonisolated struct BrowserURLResolver: Sendable {
         URLInputFFI.containsPairingLink(text)
     }
 
+    private static let viewSourcePrefix = "view-source:"
+    private static let viewSourceInnerSchemes: Set<String> = ["http", "https", "file", "chrome-extension"]
+
+    /// Whether typed `text` names a page that opens only in Chromium
+    /// (`chrome://`, `chrome-extension://`, an `about:` WebUI alias, or `view-source:`).
+    public static func isChromiumOnlyTyped(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ChromiumInternalURL(typed: trimmed) != nil
+            || BrowserURLResolver(allowsChromiumSchemes: true).url(for: trimmed)?.scheme?.lowercased() == "view-source"
+    }
+
     /// A URL to load, or nil when the text should be searched.
     public func url(for input: String) -> URL? {
         let home = homeDirectory.path(percentEncoded: false)
+        if let viewSource = viewSourceURL(for: input, home: home) {
+            return viewSource
+        }
         return URLInputFFI.resolveTyped(input, home: home, allowsChromium: allowsChromiumSchemes)
             .flatMap { URL(string: $0) }
+    }
+
+    /// Resolves `view-source:<target>` in Chromium tabs (`allowsChromiumSchemes`).
+    /// Only safe inner destinations (`http`, `https`, `file`, `chrome-extension`,
+    /// or `about:blank`) load; nested `view-source:`, scripts, and cmux
+    /// pairing/internal addresses return nil so they search instead.
+    private func viewSourceURL(for input: String, home: String) -> URL? {
+        guard allowsChromiumSchemes, !Self.containsPairingLink(input) else { return nil }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > Self.viewSourcePrefix.count,
+              trimmed.prefix(Self.viewSourcePrefix.count).lowercased() == Self.viewSourcePrefix
+        else { return nil }
+        let inner = String(trimmed.dropFirst(Self.viewSourcePrefix.count))
+        guard let first = inner.first, !first.isWhitespace,
+              !inner.lowercased().hasPrefix(Self.viewSourcePrefix)
+        else { return nil }
+        guard let resolved = URLInputFFI.resolveTyped(inner, home: home, allowsChromium: true),
+              let innerURL = URL(string: resolved),
+              let scheme = innerURL.scheme?.lowercased(),
+              Self.viewSourceInnerSchemes.contains(scheme) || resolved.lowercased() == "about:blank"
+        else { return nil }
+        return URL(string: Self.viewSourcePrefix + resolved)
     }
 
     /// `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, and `0.0.0.0`
