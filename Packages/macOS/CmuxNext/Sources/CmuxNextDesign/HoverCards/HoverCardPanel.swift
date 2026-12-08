@@ -116,7 +116,7 @@ final class HoverCardPanel: NSPanel, FullScreenFollowingChild {
     init(deferred: Bool = true) {
         // `PopupHostView` resets an overlay card to the popup radius; the host's radius below sets it back.
         // Bare themed glass, no solid card fill (`Glass.makeOverlayPanel`'s `cardFill`).
-        glass = Glass.makeOverlayPanel(cornerRadius: Self.cornerRadius, tone: .neutralGlass(.transient))
+        glass = Glass.makeHoverCardSurface(cornerRadius: Self.cornerRadius)
         // The card is its clear window's whole content: before macOS 26 its blur samples what is
         // behind the window (the sidebar, a terminal), as its Liquid Glass refracts it.
         glass.samplesBehindWindow = true
