@@ -261,6 +261,23 @@ import Testing
         // Find, zoom, Disabled, History, Help, Settings (6 rows) and two separators.
         #expect(size.height == MenuMetrics.highlightInset * 2 + rows + GlassMenuMaterial.rowHeight)
     }
+
+    @Test func theStepperPillAndButtonsAreFullyRoundedCapsules() {
+        let fixture = Fixture()
+        let size = fixture.list.fittingMenuSize()
+        fixture.list.frame = NSRect(origin: .zero, size: size)
+        fixture.list.layoutSubtreeIfNeeded()
+        let row = fixture.zoomRow
+        let line = Metrics.lineWidth(1)
+        let box = row.box
+        #expect(box.bounds.height == GlassMenuStepperButton.side + line * 2)
+        #expect(box.borderCornerRadius == (box.bounds.height - line) / 2, "stepper pill stroke is a full capsule")
+        #expect(row.minus.frame.minX == line, "minus sits concentrically inside the capsule border")
+        #expect(row.plus.frame.maxX == box.bounds.maxX - line, "plus sits concentrically inside the capsule border")
+        for button in [row.minus, row.plus, row.resetButton] {
+            #expect(button.fillCornerRadius == button.bounds.height / 2, "stepper button highlight is a full circle/capsule")
+        }
+    }
 }
 
 /// The type-to-jump rule alone.

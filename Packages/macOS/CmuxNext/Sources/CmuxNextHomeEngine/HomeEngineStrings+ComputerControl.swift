@@ -6,8 +6,17 @@ nonisolated extension HomeEngineStrings {
     static var tabSettings: String {
         String(localized: "home.engine.tab.settings", defaultValue: "Settings", table: "Home", bundle: .localizedModule)
     }
+    static var tabControls: String {
+        String(localized: "home.engine.tab.controls", defaultValue: "Controls", table: "Home", bundle: .localizedModule)
+    }
     static var editChief: String {
         String(localized: "home.engine.editChief", defaultValue: "Edit Chief…", table: "Home", bundle: .localizedModule)
+    }
+    static var moreSettings: String {
+        String(localized: "home.engine.moreSettings", defaultValue: "More settings...", table: "Home", bundle: .localizedModule)
+    }
+    static var renameChief: String {
+        String(localized: "home.engine.renameChief", defaultValue: "Rename Chief", table: "Home", bundle: .localizedModule)
     }
     static var computerExpand: String {
         String(localized: "home.engine.computer.expand", defaultValue: "Expand", table: "Home", bundle: .localizedModule)
