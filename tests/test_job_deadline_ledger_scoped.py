@@ -48,7 +48,7 @@ def shell_ledger_dir(script: str, env: dict[str, str]) -> str:
     lines = [line for line in text.splitlines() if re.match(r"(ledger_job|ledger_dir)=", line)]
     assert len(lines) == 2, (script, lines)
     out = subprocess.run(["bash", "-c", "\n".join(lines) + '\nprintf %s "$ledger_dir"'], env=env,
-                         capture_output=True, text=True, check=True)
+                         capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     return out.stdout
 
 
@@ -73,7 +73,7 @@ class LedgerScopedTest(unittest.TestCase):
                 for script in ("gh_budget_wait.sh", "gh_app_token.sh"):
                     self.assertEqual(shell_ledger_dir(script, env), want, script)
                 out = subprocess.run(["bash", "-c", "source scripts/ci/job_deadline.sh; job_deadline_ledger_dir"],
-                                     cwd=ROOT, env=env, capture_output=True, text=True, check=True)
+                                     cwd=ROOT, env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(out.stdout.strip(), want, "job_deadline.sh")
                 self.assertEqual(str(self.publish_ledger(env).parent), want, "publish-release-assets.py")
 
@@ -107,7 +107,7 @@ class LedgerScopedTest(unittest.TestCase):
         self.assertEqual(job_deadline.end_epoch(env), now + 300 * 60)
         self.assertGreater(job_deadline.room(env=env), 0)
         out = subprocess.run(["bash", "-c", "source scripts/ci/job_deadline.sh; job_deadline_epoch"],
-                             cwd=ROOT, env=env, capture_output=True, text=True, check=True)
+                             cwd=ROOT, env=env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout.strip(), str(now + 300 * 60))
 
     def test_this_jobs_own_deadline_still_counts(self) -> None:
@@ -128,7 +128,7 @@ class LedgerScopedTest(unittest.TestCase):
         (fake / "gh").chmod(0o755)
         env["PATH"] = f"{fake}:{env['PATH']}"
         subprocess.run(["bash", str(CI / "gh_budget_wait.sh"), "--install", "--job-minutes", "10"], env=env,
-                       capture_output=True, text=True, check=True)
+                       capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         own = job_deadline.ledger_dir(env)
         self.assertTrue((own / "deadline").is_file())
         self.assertFalse((Path(self.temp) / "gh-budget-wait" / "deadline").exists())

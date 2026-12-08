@@ -76,13 +76,13 @@ class EdgeFeedTests(unittest.TestCase):
             run = subprocess.run(
                 [sys.executable, "-I", str(SCRIPT), "compose", "--new", str(d / "new.xml"), "--feed", str(d / "edge.xml"),
                  "--pulled", str(d / "pulled.json"), "--out", str(d / "out.xml")],
-                capture_output=True, text=True, check=False)
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(json.loads(run.stdout), {"builds": ["300"], "dropped": ["200"]})
             (d / "bad.xml").write_text(feed(item("400", signed=False)))
             run = subprocess.run(
                 [sys.executable, "-I", str(SCRIPT), "compose", "--new", str(d / "bad.xml"), "--out", str(d / "out2.xml")],
-                capture_output=True, text=True, check=False)
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, 1)
             self.assertIn("edSignature", run.stderr)
             self.assertFalse((d / "out2.xml").exists())

@@ -4811,9 +4811,10 @@ CHECKING_STEP = re.compile(r"\b(?:vet|tests?|build|compile|clippy|check)\b", re.
 RUNNER_OWN_STEP = re.compile(r"^(?:Set up job|Set up runner|Complete job|Complete runner|Post )")
 
 
-def format_red_hid_steps(name: str, job: dict) -> str | None:
+def format_red_hid_steps(name: str, job: dict, log: str | None = None) -> str | None:
     """The refusal for a failed job whose first red step is a format or lint step that skipped a later vet, test,
-    build or compile step (FORMAT_STEP, CHECKING_STEP); None for any other job."""
+    build or compile step (FORMAT_STEP, CHECKING_STEP); None for any other job. LOG, the job's log when read, adds
+    what the red step itself already compared with the merge base (merge_base_own_said)."""
     if job.get("conclusion") != "failure":
         return None
     steps = [step for step in job.get("steps") or [] if not RUNNER_OWN_STEP.match(step.get("name") or "")]  # step-name: classify
@@ -4828,12 +4829,116 @@ def format_red_hid_steps(name: str, job: dict) -> str | None:
     return (f"'{name}'{where}: its red step '{steps[first].get('name')}' skipped {len(hidden)} later step(s) "  # step-name: display
             f"({'; '.join(hidden)[:400]}), so they never checked this head: a red they would show is never compared "
             "with the base. Fix the base's format red first (then update this branch), or make the format step "
-            "continue on error so the rest run")
+            "continue on error so the rest run" + merge_base_own_said(log))
 
 
-def fast_gates_job_red(name: str, job: dict) -> str | None:
+# A lint step that compares with the merge base itself says which red is the PR's own, and a refusal that named only
+# the steps it skipped was read as the judge blaming a skipped step (2026-12-08, two PRs refused with "its red step
+# 'ws-check lint and ratchet sweeps ...' skipped 12 later step(s)"). Their red step was right there: the sweep re-ran
+# each failed lint at the merge base and printed "X.py: this change adds 1 offender(s) the merge base does not have"
+# or "... 1 failing test(s) the merge base passes", beside the lints it judged the base's. Both reds were the PRs'
+# own; the refusal now quotes those lines. Detector: cmux/tests/test_base_red_fast_gates.py LintStepNamesItsOwnRed.
+MERGE_BASE_OWN = re.compile(
+    r"^\s*(?P<file>[\w./-]+): (?:this change adds (?P<n>\d+) (?P<kind>failing test\(s\) the merge base passes|offender\(s\) "
+    r"the merge base does not have)|FAILED: (?P<m>\d+) new failing test\(s\) \(failing at head, not at the merge base\))"
+    r"(?::\s*(?P<what>.*))?$")
+
+
+def merge_base_own_said(log: str | None) -> str:
+    """The sentence naming each red LOG says the PR adds over its merge base (MERGE_BASE_OWN), for a refusal's end;
+    "" when LOG is unread or says none."""
+    said = []
+    for line in test_reds.log_lines(log or ""):
+        if (found := MERGE_BASE_OWN.match(line)) is None:
+            continue
+        what = (found["what"] or "").strip()
+        kind = found["kind"] or "new failing test(s) the merge base passes"
+        said.append(f"{found['file']}: {found['n'] or found['m']} {kind}"
+                    + (f" ({what[:200]})" if what else ""))
+    if not said:
+        return ""
+    return (". Its red step already compared with the merge base and names this change's own: "
+            + "; ".join(dict.fromkeys(said))[:600] + ".")
+
+
+# The fast gates' own log says which gate failed and which errors the base has too, and a refusal that named neither
+# was read the wrong way: cmux#70797 at 554fd098 (2026-12-08, job 147565262164) printed a `base: error: ...` twin for
+# each of its 10 `webviews checks` errors (that gate compares with the base itself and PASSED), and its one failed gate
+# was `test struct literals` on cmux-tui/crates/cmux-tui/src/cli/phone_doctor_tests.rs:10, a file the PR adds. The
+# refusal said only "fast gates is the pull request's own", and the base-shared webviews lines were taken for its
+# reason. The refusal now names each failed gate (its `GATE: failed ...` line and the summary `fast gates: A, B
+# failed`) with its error lines no `base:` line repeats, and each gate whose errors all have a base twin as the base's.
+# It never excuses: a failed gate is the PR's own (cmux#46930). Detector: cmux/tests/test_base_red_fast_gates.py.
+FAST_GATE_GROUP = re.compile(r"^(?:##\[group\]|::group::)(?P<gate>.+?)\s*$")
+FAST_GATE_END = re.compile(r"^(?:##\[endgroup\]|::endgroup::)\s*$")
+FAST_GATE_OUTCOME = re.compile(r"^(?P<gate>[^#:\s][^:]*?): (?P<outcome>passed|skipped|failed\b[^\n]*?)(?: in [\d.]+s)?\s*$")
+FAST_GATES_FAILED = re.compile(r"^fast gates: (?P<gates>.+) failed\s*$")
+FAST_GATE_ERROR = re.compile(r"^(?:##\[error\]|::error[^:]*::|error: |error\[)")
+FAST_GATE_BASE = re.compile(r"^\s*base: (?P<line>.*)$")
+
+
+def _fast_gate_error(line: str) -> str | None:
+    """LINE's error text when it is an error line of a gate's own output (FAST_GATE_ERROR), with the runner's
+    `##[error]` prefix dropped; None for any other line, a `base:` line included."""
+    text = line.strip()
+    if FAST_GATE_BASE.match(text) or not FAST_GATE_ERROR.match(text):
+        return None
+    return re.sub(r"^(?:##\[error\]|::error[^:]*::)", "", text).strip()
+
+
+def fast_gates_reading(log: str) -> tuple[list[str], dict[str, list[str]], dict[str, int]]:
+    """(the failed gates, {gate: its error lines no `base:` line of its section repeats}, {gate: how many of its error
+    lines a `base:` line repeats}) from a `fast gates` job's LOG (cmux_next_fast_gates.py: each gate's output in a
+    group, then `GATE: OUTCOME in Ns`, then `fast gates: A, B failed`)."""
+    gates: dict[str, list[str]] = {}
+    failed: list[str] = []
+    current: str | None = None
+    for line in test_reds.log_lines(log):
+        if (group := FAST_GATE_GROUP.match(line)) is not None:
+            current = group["gate"]
+            gates.setdefault(current, [])
+            continue
+        if FAST_GATE_END.match(line):
+            current = None
+            continue
+        if current is not None:
+            gates[current].append(line)
+            continue
+        if (outcome := FAST_GATE_OUTCOME.match(line)) is not None and outcome["outcome"].startswith("failed"):
+            if outcome["gate"] in gates and outcome["gate"] not in failed:
+                failed.append(outcome["gate"])
+        elif (summary := FAST_GATES_FAILED.match(line)) is not None:
+            failed += [gate.strip() for gate in summary["gates"].split(", ") if gate.strip() not in failed]
+    own: dict[str, list[str]] = {}
+    shared: dict[str, int] = {}
+    for gate, lines in gates.items():
+        twins = {_fast_gate_error(found["line"]) for line in lines if (found := FAST_GATE_BASE.match(line))}
+        errors = [error for line in lines if (error := _fast_gate_error(line)) is not None]
+        own[gate] = [error for error in errors if error not in twins]
+        shared[gate] = len(errors) - len(own[gate])
+    return failed, own, shared
+
+
+def fast_gates_said(log: str | None) -> str:
+    """What a `fast gates` job's LOG says of its red, for its refusal: each failed gate with its own error lines, and
+    the gates whose errors the base prints too (FAST_GATE_BASE); "" when the log names no failed gate."""
+    if not log:
+        return ""
+    failed, own, shared = fast_gates_reading(log)
+    if not failed:
+        return ""
+    named = "; ".join(f"'{gate}' failed" + (f": {' | '.join(own.get(gate) or [])[:300]}" if own.get(gate) else
+                                            " (no error line of its own; read its section)") for gate in failed)
+    based = [f"'{gate}' ({count})" for gate, count in shared.items() if count and gate not in failed]
+    return (f" Its failed gate(s): {named}."
+            + (f" Error lines a `base:` line repeats, the base's own and not this red: {', '.join(based)[:300]}"
+               " (those gates passed: they compare with the base themselves)." if based else ""))
+
+
+def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | None:
     """The refusal for a failed cmux-next-fast-gates.yml `fast gates` or `post` job (FAST_GATES_JOBS), named bare or
-    as a called workflow's `caller / job`; None for any other job."""
+    as a called workflow's `caller / job`; None for any other job. LOG, the job's log when read, names the failed
+    gates (fast_gates_said)."""
     if job.get("conclusion") != "failure" or name.rsplit(" / ", 1)[-1] not in FAST_GATES_JOBS:
         return None
     where = f" (run {job['run_id']})" if job.get("run_id") else ""
@@ -4842,7 +4947,7 @@ def fast_gates_job_red(name: str, job: dict) -> str | None:
                 "failed job to post it; the fast gates' verdict is never a base red")
     return (f"'{name}'{where} is the pull request's own: the fast gates ran on it merged with the base and already "
             "passed every red the base has too, never a base red; fix what its log says this change adds, or "
-            "dispatch them again on the tip if that base is stale")
+            "dispatch them again on the tip if that base is stale." + fast_gates_said(log))
 # The controller's required-checks pool posts its verdicts as commit statuses (manaflow-checks[bot]); a failed one says
 # "failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head=<sha>". cmux#49885 at 8b11f0c2
 # (2026-11-22): 'clippy (changed cmux-tui packages)' failed there while its Actions twin of the same name was skipped by
@@ -9619,6 +9724,26 @@ def checkout_death(repo: str, base: str, sha: str, job: dict, log: str | None, g
     return f"actions/checkout step, which died before any step of this change ran ({error[:300]})"
 
 
+# The test runner's own verdict of a changed test file (release/run_tests.py, cmux-infra): `tools/test_x.py: FAILED: 1 new
+# failing test(s) (failing at head, not at the merge base): Class.test_name; ...`. A log step_owners cannot place still
+# carries these lines, and they name the PR's own red plainly. 2026-12-08, cmux-infra#2226: the refusal said only that
+# the log "does not map one to one onto its steps", with the sweeps' ten notice-only reds around the one real failure.
+OWN_RED = re.compile(r"^\s*(?:##\[error\])?(?P<file>[\w./-]+\.py): FAILED: (?P<said>\d+ new failing test\(s\) "
+                     r"\(failing at head, not at the merge base\):.*)$")
+OWN_RED_HINTS = "own-red-hints"
+
+
+def own_red_hint(log: str) -> str | None:
+    """What a head log's own test runner says it fails that its merge base passes (OWN_RED), or None. Said in a refusal
+    only; it excuses nothing."""
+    found = []
+    for line in lines_of(log):
+        m = OWN_RED.match(line)
+        if m and f"{m['file']}: {m['said']}"[:400] not in found:
+            found.append(f"{m['file']}: {m['said']}"[:400])
+    return "; ".join(found[:5]) or None
+
+
 def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_reads: dict,
               evidence: "Evidence") -> Head:
     """The one reader of red head JOB's raw log for judge(), which reads only its failed_view. Raw, it is read only
@@ -9631,6 +9756,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
     head_log = lost_runner_log(repo, name, job, github)
     # Which steps the workflow names (step_owners), read before any reader places this log's lines.
     names = job_step_names(repo, job, github, run_reads)
+    if isinstance(run_reads, dict) and (hint := own_red_hint(head_log)) is not None:
+        run_reads.setdefault(OWN_RED_HINTS, {})[name] = hint
     if refused_at_setup(job, head_log):
         raise Refused(f"'{name}' was refused at setup by its runner; it gets re-run, never excused")
     if (fault := machine_fault(head_log)) is not None:
@@ -10164,6 +10291,11 @@ def one_judgement(function):
         token = JUDGEMENT_READS.set({})
         try:
             return function(*args, **kwargs)
+        except Refused as refusal:
+            if UNPLACED_WHY in str(refusal) and (hints := (JUDGEMENT_READS.get() or {}).get(OWN_RED_HINTS)):
+                raise Refused(f"{refusal}; the log's own test runner names the red: "
+                              + "; ".join(f"'{name}': {hint}" for name, hint in sorted(hints.items()))) from None
+            raise
         except JobBudgetCut as cut:  # a read that never happened, from any path: the timed retry (job_budget)
             base = args[1] if len(args) > 1 else kwargs.get("base", "the base")
             raise Refused(cut_refusal(cut.name or "the base search", base, cut.reads)) from None
@@ -10245,8 +10377,17 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
         if job.get("steps") and refused_at_setup(job):
             raise Refused(f"'{name}' was refused at setup by its runner; it gets re-run, never excused")
         if (own := fast_gates_job_red(name, job)) is not None:
+            if name.rsplit(" / ", 1)[-1] == "fast gates":
+                try:  # its log names the failed gate; unread (quota, a lost log), the refusal stands without it
+                    own = fast_gates_job_red(name, job, lost_runner_log(repo, name, job, github))
+                except Exception:  # noqa: BLE001  the refusal is the same either way; only its detail is lost
+                    pass
             raise Refused(own)
         if (hidden := format_red_hid_steps(name, job)) is not None:
+            try:  # its log may name the red step's own red; unread (quota, a lost log), the refusal stands without it
+                hidden = format_red_hid_steps(name, job, lost_runner_log(repo, name, job, github))
+            except Exception:  # noqa: BLE001  the refusal is the same either way; only its detail is lost
+                pass
             raise Refused(hidden)
         got = read_head(repo, base, sha, name, job, github, run_reads, evidence)
         if got.audit is not None:
