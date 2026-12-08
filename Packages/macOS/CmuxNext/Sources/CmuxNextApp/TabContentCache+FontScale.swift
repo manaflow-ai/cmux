@@ -21,9 +21,9 @@ extension TabContentCache {
         } else {
             session.closeCancels.append(applyFontScaleWhenKnown(tab: key, session: session, daemon: daemon))
         }
-        TerminalFontScale(session.surfaceView).observe { [weak daemon, weak session] scale in
+        TerminalFontScale(session.surfaceView).observe { [weak self, weak daemon, weak session] scale in
             guard let daemon else { return }
-            Self.saveFontScale(scale, tab: key, daemon: daemon)
+            daemon.saveFontScale(scale, tab: session.flatMap { self?.tabKey(for: $0) } ?? key, same: TerminalFontScale.sameScale) // a stand-in's view moved to its daemon tab (`moveTerminal`)
             // Ghostty handles Cmd+=/-/0 directly, so show the same transient readout
             // as the action/palette path when the changed terminal owns the key window.
             if let surfaceView = session?.surfaceView, surfaceView.window?.isKeyWindow == true, !surfaceView.isHiddenOrHasHiddenAncestor {
@@ -45,18 +45,10 @@ extension TabContentCache {
                   daemon.store.servesStateResources, let tab = daemon.store.tab(id: key) else { return }
             let fontScale = TerminalFontScale(session.surfaceView)
             if fontScale.changed {
-                Self.saveFontScale(fontScale.current, tab: key, daemon: daemon)
+                daemon.saveFontScale(fontScale.current, tab: key, same: TerminalFontScale.sameScale)
             } else if let zoom = tab.zoom {
                 fontScale.apply(zoom)
             }
         }
-    }
-
-    /// Saves `scale` on the record of tab `key` when it differs.
-    static func saveFontScale(_ scale: Double?, tab key: String, daemon: DaemonService) {
-        guard daemon.store.servesStateResources, let tab = daemon.store.tab(id: key),
-              let resource = tab.resourceID, !TerminalFontScale.sameScale(tab.zoom, scale) else { return }
-        let zoom: FieldUpdate<Double> = scale.map(FieldUpdate.set) ?? .clear
-        daemon.send("tab.update") { try await $0.state.updateTabRecord(resource, zoom: zoom) }
     }
 }
