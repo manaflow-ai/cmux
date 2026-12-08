@@ -529,6 +529,9 @@ class ApplyTests(RepoCase):
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
         self.assertEqual(values["blocking"], "false")
 
+        # --apply pushes the removal commit; continue from that remote tip before the next fixture commit.
+        git("fetch", "-q", "origin", cwd=self.work)
+        git("reset", "-q", "--hard", f"origin/{privacy.BRANCH}", cwd=self.work)
         end = self.commit({"ui-lab/leak.png": "x"})
         output.write_text("")
         argv[argv.index("--from") + 1] = values["marker"]
