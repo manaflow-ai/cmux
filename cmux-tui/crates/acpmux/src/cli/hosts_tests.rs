@@ -458,8 +458,11 @@ fn linux_setup_installs_the_unit_and_hands_a_detached_daemon_to_it() {
             !c.starts_with("systemctl --user show")
                 && !c.starts_with("loginctl")
                 && *c != "acpmux --json daemon status"
+                // UNIT_MASKED's read: a masked unit stays masked.
+                && *c != "systemctl --user is-enabled acpmux.service"
         })
         .collect();
+    assert!(run.calls.iter().any(|c| c == "systemctl --user is-enabled acpmux.service"));
     assert_eq!(
         steps,
         [
