@@ -7,7 +7,6 @@
 // itself, read once at its start, so a move renders nothing; only the drop changes React state.
 // Starred is never movable and never moves: it carries no `data-movable`.
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { DragReorderHaptics } from "../../ui/dragReorderHaptics";
 
 /// How far a press moves, in px, before it is a drag rather than a click.
 const DRAG_START = 4;
@@ -52,9 +51,6 @@ export function startRailDrag(
   let lifted = false;
   let to = from;
   let frame = 0;
-  // The trackpad tick each time the tabs slide aside for a new place; the lift's own place is quiet.
-  const haptics = new DragReorderHaptics<number>();
-  haptics.update(from);
 
   const place = () => {
     const moved = pointerAt - origin + (scrollAt() - startScroll);
@@ -65,7 +61,6 @@ export function startRailDrag(
     for (let index = 1; index < centers.length; index++)
       if (Math.abs(centers[index]! - center) < Math.abs(centers[nearest]! - center)) nearest = index;
     to = nearest;
-    haptics.update(to);
     const shift = (px: number) => (y ? `translate3d(0, ${px}px, 0)` : `translate3d(${px}px, 0, 0)`);
     tab.style.transform = shift(offset);
     tabs.forEach((element, index) => {

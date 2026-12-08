@@ -634,8 +634,9 @@ export function cloudStartEnded(
       ...rest,
       state: "failed",
       code: answer.code,
-      // The server's words name the plan and the amount; without them the card's own line says what was hit.
-      message: line(answer.message, 240) ?? cloudLimitWords(limit).headline,
+      // The card's own words, in the person's language: the server's sentence is for a log ("you used your included
+      // model usage for the last 5 hours; it frees up as that time passes"), and the card says the numbers itself.
+      message: cloudLimitWords(limit).headline,
       limit,
     };
   }

@@ -295,6 +295,20 @@ public final class WorkspaceSync {
     /// The daemon serves `workspace-list-sync-v1`: a list is read as rows by id in the Mac's order
     /// and kept current with `since` (``syncList(from:first:prefix:request:)``), never as the whole tree.
     @ObservationIgnored private var listsSync = false
+    /// Where the last paged read of this Mac's list stopped, if it did not finish: the next line goes
+    /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
+    /// Mac does not use it.
+    @ObservationIgnored var listResume: WholeListResume?
+    /// The last line's client, kept after it went: whether the Mac answered on it (`replyBytes`).
+    @ObservationIgnored private(set) var lastLine: DaemonClient?
+    /// How long a stopped read is gone on from: past it the Mac's list has likely moved on, and the
+    /// read starts over (a read that finishes, or a reply that is not paged, clears it at once).
+    nonisolated static let listResumeAge: TimeInterval = 10 * 60
+    /// `listResume`, unless it is too old to go on from.
+    var freshResume: WholeListResume? {
+        guard let listResume, Date().timeIntervalSince(listResume.savedAt) < Self.listResumeAge else { return nil }
+        return listResume
+    }
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -457,6 +471,7 @@ public final class WorkspaceSync {
         self.macID = macID
         let client = prepared.client
         self.client = client
+        lastLine = client
         setupTask = prepared.replies
         // This line holds the rows from here: nothing the line before handed on runs after this.
         connectionSerial += 1
@@ -1157,6 +1172,17 @@ public final class WorkspaceSync {
         }
     }
 
+    /// Where this line's paged read is, kept for the next line of the same Mac to go on from
+    /// (`WholeListResume`): only while `client` is still the line, so a line that went says nothing.
+    private func resumeSaver(for client: DaemonClient) -> @Sendable (WholeListResume?) async -> Void {
+        { [weak self] resume in await self?.saveResume(resume, from: client) }
+    }
+
+    private func saveResume(_ resume: WholeListResume?, from client: DaemonClient) {
+        guard self.client === client else { return }
+        listResume = resume
+    }
+
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
     /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
     private func firstList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
@@ -1167,7 +1193,8 @@ public final class WorkspaceSync {
             return try await client.requestReceiving("list-workspaces").data
         }
         let params = try JSONSerialization.data(withJSONObject: ["known": [String: Any]()])
-        return try await Self.wholeList(params: params, pages: true, first: first, firstRows: firstRowsHandler(for: client)) { json in
+        return try await Self.wholeList(params: params, pages: true, first: first, resume: freshResume, macID: macID,
+                                        saved: resumeSaver(for: client), firstRows: firstRowsHandler(for: client)) { json in
             let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
             return try await client.requestReceiving("list-workspaces", params: fields).data
         }
@@ -1320,7 +1347,12 @@ public final class WorkspaceSync {
                         var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
                         if listsSync { fields["limit"] = 1 }
                         let request = try JSONSerialization.data(withJSONObject: fields)
-                        let answered = try await Self.wholeList(params: request, pages: listsPages && !listsSync, firstRows: firstRows) { json in
+                        // A Mac read as pages goes on from where its last read stopped (#76945's
+                        // `WholeListResume`); one read by id resumes from its held load instead.
+                        let answered = try await Self.wholeList(params: request, pages: listsPages && !listsSync,
+                                                                resume: listsSync ? nil : freshResume, macID: macID,
+                                                                saved: listsSync ? nil : resumeSaver(for: client),
+                                                                firstRows: firstRows) { json in
                             let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
                             return try await client.requestReceiving("list-workspaces", params: fields).data
                         }

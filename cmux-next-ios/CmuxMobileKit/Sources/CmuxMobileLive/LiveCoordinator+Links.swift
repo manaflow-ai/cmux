@@ -362,7 +362,7 @@ extension LiveCoordinator {
         UploadProbe.start(on: link, macName: session.name)  // the pair-e2e rig's upload leg; inert without its launch argument
         #endif
         // The workspaces deadline waited while the Mac asked its person: start it again.
-        if store.macData[macID]?.source != .live { armWorkspacesDeadline(session, link) }
+        if !listWhole(session) { armWorkspacesDeadline(session, link) }
         // Terminal tabs attach lazily (`terminalSession(tabID:)`), each on its
         // own `daemon` channel of this link; open ones reattach now. Input-lane
         // channels may ride another stream, so they wait for pairing here.
@@ -504,10 +504,19 @@ extension LiveCoordinator {
             if rebinding() { return }
             // The link may have moved on (closed, or this Mac was removed).
             if let error = session.workspaces.lastError, session.currentLink === link, !listLive(session) {
+                // A paged read that got part of the way (a page stalled on a slow relay) goes on from
+                // where it stopped on a fresh channel, through the rebind, instead of saying Offline
+                // over rows that never come.
+                if await resumeWorkspaces(session, link) { return }
                 failWorkspaces(session, error)
             }
         } catch {
             log.error("daemon channel: \(String(describing: error), privacy: .public)")
+            // An open the Mac's host refused (any code but the transport's own) is the Mac answering:
+            // the rebind counts that try even when the link says no route (`rebindWorkspaces`).
+            if let error = error as? LinkError, !Self.transportFailureCodes.contains(error.code) {
+                session.workspacesTryHeard = true
+            }
             // As after a bind: a list already live on a channel is not failed by one more open that did not.
             if session.currentLink === link, !rebinding(), !listLive(session) {
                 failWorkspaces(session, LinkController.reason(error))
@@ -521,8 +530,36 @@ extension LiveCoordinator {
     /// standby's line goes. Its loss is the old link's, so nothing rebinds the list. Edits stay off,
     /// and Retry only probes the link. So the bind's failure, its deadline and Retry count the list
     /// live only while a line is bound.
+    ///
+    /// Live means the whole list: a Mac the phone held nothing of reads live from a long list's
+    /// first page (`onFirstRows`), and a list that stopped after 64 of 1,492 rows is not live, so its
+    /// deadline, a failed bind's resume and the rebind still see it as coming (review B1 at 6832b5ac).
     private func listLive(_ session: MacSession) -> Bool {
-        store.macData[session.macID]?.source == .live && session.workspaces.daemon != nil
+        listWhole(session) && session.workspaces.daemon != nil
+    }
+
+    /// The store reads this Mac's list live and it is the whole list, not a long list's first pages.
+    private func listWhole(_ session: MacSession) -> Bool {
+        store.macData[session.macID]?.source == .live && !session.showsFirstRows
+    }
+
+    /// The link is up and has a route: a try of the list on a link with no path (`.noPath`, a network
+    /// switch under way) fails for the path, not for cmux, so it spends none of the rebind's tries.
+    /// Codes of a channel open that failed on the way (the link, its relay, a timeout), not by the
+    /// Mac's answer. Any other code is the Mac's host refusing (`unpaired`, `unavailable`, `refused`).
+    static let transportFailureCodes: Set<String> = [
+        "offline", "no-link", "closed", "eof", "timeout", "write_timeout", "reply_timeout", "transport", "signaling", "attach",
+    ]
+
+    /// The wait before an uncounted try (no route said, the Mac silent): the rebind's own steps, then
+    /// every 30 s, and never under `noPathDrop`.
+    static func uncountedRebindDelay(attempt: Int) -> Duration {
+        max(noPathDrop, RetryBounds.workspacesRebindDelay(attempt: attempt) ?? .seconds(30))
+    }
+
+    static func hasRoute(_ phase: LinkMachine.Phase) -> Bool {
+        if case .connected(_, .noPath, _) = phase { return false }
+        return phase.isConnected
     }
 
     /// Says the Mac's list did not come, with Retry over the last-known rows. A list that reads live
@@ -596,7 +633,7 @@ extension LiveCoordinator {
         if !session.link.phase.isConnected { session.workspacesAwaitLinkDrop = false }
         guard session.workspacesLost, !session.workspacesAwaitLinkDrop, session.workspacesRebind == nil, session.link.phase.isConnected,
               sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
-              session.workspaces.daemon == nil, store.macData[macID]?.source != .live else { return }
+              session.workspaces.daemon == nil, !listWhole(session) else { return }
         log.info("workspaces: their link is back: binding them again")
         resetWorkspacesRebindTries(session)
         store.handleMacData(.connecting, macID: macID)
@@ -605,6 +642,7 @@ extension LiveCoordinator {
 
     private func resetWorkspacesRebindTries(_ session: MacSession) {
         session.workspacesRebindTries = 0
+        session.workspacesUncountedTries = 0
         session.workspacesRebindHeldSince = nil
     }
 
@@ -637,7 +675,7 @@ extension LiveCoordinator {
             /// link, and the list did not come back.
             @MainActor func owns(_ coordinator: LiveCoordinator, _ owner: MacSession) -> Bool {
                 coordinator.sessions[macID] === owner && owner.currentLink === link && owner.servedLink === link
-                    && coordinator.store.macData[macID]?.source != .live
+                    && !coordinator.listWhole(owner)
             }
             var lastTimedOut = false
             while let tries = session?.workspacesRebindTries, let delay = RetryBounds.workspacesRebindDelay(attempt: tries) {
@@ -649,8 +687,27 @@ extension LiveCoordinator {
                 // the link as standby, all six went by in 30 s with nothing opened, then said cmux wasn't
                 // answering, though nothing had asked it). The link's return binds the list again.
                 guard owner.link.phase.isConnected else { return finished() }
-                owner.workspacesRebindTries = tries + 1
-                log.info("workspaces: binding again after their channel was lost (try \(tries + 1, privacy: .public))")
+                // No route said (a network switch under way, or a standby promoted with no path noted,
+                // which can stay `.noPath` while its probes answer): the loop waits `noPathDrop` for a
+                // route, then tries anyway, uncounted. A link that works binds the list; one with no
+                // route spends none of the tries, so a long gap never ends in Offline (review B2 at
+                // 6832b5ac, and its re-review at 7c5d21eb: a loop that ended on `.noPath` left a working
+                // link's list dimmed).
+                var counted = true
+                if !Self.hasRoute(owner.link.phase) {
+                    // Their own backoff, up to every 30 s, so a gap that lasts never spins.
+                    let wait = Self.uncountedRebindDelay(attempt: owner.workspacesUncountedTries)
+                    do { try await clock.sleep(for: wait) } catch { return finished() }
+                    guard !Task.isCancelled, let coordinator = self, let owner = session, owns(coordinator, owner),
+                          owner.link.phase.isConnected else { return finished() }
+                    counted = Self.hasRoute(owner.link.phase)
+                    // In the background an uncounted try waits for the foreground.
+                    if !counted, coordinator.isBackgrounded { continue }
+                }
+                if counted { owner.workspacesRebindTries = tries + 1 }
+                owner.workspacesTryHeard = false
+                let serialBefore = owner.workspaces.connectionSerial
+                log.info("workspaces: binding again after their channel was lost (try \(tries + 1, privacy: .public)\(counted ? "" : ", no route said: uncounted", privacy: .public))")
                 // The try runs beside this loop, so the list's deadline can end it (`armWorkspacesDeadline`):
                 // a setup the Mac never answers is closed at 10 s and counts as failed (review M1: each try
                 // waited out the setup's 210 s pairing grace, with no Retry, while folder taps went into it).
@@ -662,14 +719,28 @@ extension LiveCoordinator {
                 }
                 if owner.workspacesRebind?.id == id { owner.workspacesRebind?.attempt = attempt }
                 coordinator.armWorkspacesDeadline(owner, link)
+                let pagesBefore = owner.workspaces.listResume?.count ?? 0
                 await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
+                if !counted {
+                    // Any answer from the Mac proves a route: a refusal, an error reply, any reply bytes.
+                    // That try counts toward Offline; a silent one or a transport failure backs off.
+                    var heard = owner.workspacesTryHeard
+                    if !heard, owner.workspaces.connectionSerial != serialBefore, let line = owner.workspaces.lastLine {
+                        heard = await line.replyBytes > 0
+                    }
+                    if heard { owner.workspacesRebindTries = tries + 1 } else { owner.workspacesUncountedTries += 1 }
+                }
+                // A try that read more of a long list before it stopped is progress, not a failure:
+                // the tries start over, so a slow relay that keeps cutting a 110-page read finishes it.
+                if (owner.workspaces.listResume?.count ?? 0) > pagesBefore { owner.workspacesRebindTries = 0 }
                 // Ended (a new link, Retry, the Mac's removal): the deadline now is whoever ended it's.
                 guard !Task.isCancelled else { return finished() }
                 owner.workspacesTimeout?.cancel()
                 owner.workspacesTimeout = nil
                 // Back: it is held from the step that marked it live (`onTree`), not from here.
-                if coordinator.store.macData[macID]?.source == .live {
+                if coordinator.listWhole(owner) {
                     owner.workspacesLost = false
+                    owner.workspacesUncountedTries = 0
                     return finished()
                 }
                 // A try the link went down under failed for the link, not for cmux: nothing is said, and
@@ -682,6 +753,10 @@ extension LiveCoordinator {
             log.error("workspaces: didn't bind after \(owner.workspacesRebindTries, privacy: .public) tries: waiting for Retry or the link's return")
             // Still lost: the link's return (after a drop) binds it again (`workspacesLinkBack`).
             owner.workspacesAwaitLinkDrop = true
+            // A route that went while the last try ran is a drop from now: its return binds again.
+            if case .connected(_, .noPath, _) = owner.link.phase, owner.workspacesNoPathSince == nil {
+                owner.workspacesNoPathSince = coordinator.instants.now()
+            }
             owner.daemonError = lastTimedOut ? Self.workspacesLate : (owner.workspaces.lastError ?? "the Mac closed the workspaces channel")
             coordinator.updateDiagnostics(owner)
             // The link reaches the Mac; cmux on it does not answer: its view offers Retry. Said after the
@@ -767,15 +842,33 @@ extension LiveCoordinator {
                 rebind.attempt?.cancel()
                 return
             }
+            if await self.resumeWorkspaces(session, link) { return }
             log.error("workspaces did not arrive in time")
             self.failWorkspaces(session, Self.workspacesLate, atOnce: true)
         }
     }
 
+    /// A paged read of the list that got part of the way and then stopped (a page that stalled on a
+    /// slow relay, its channel silent past the bound) on a link that is still connected: its channel
+    /// closes, which is a loss of the list's channel (`workspacesChannelLost`), and the rebind's next
+    /// try goes on from the page where the read stopped (`WorkspaceSync.listResume`), never from the
+    /// first. Before, the read was failed for good at that point ("Updating…" for about two minutes
+    /// over TURN, then dimmed rows that never came back; the real-link rig, 2026-12-08). False when
+    /// nothing was read yet (a Mac that answers nothing still fails as before).
+    func resumeWorkspaces(_ session: MacSession, _ link: any MacLink) async -> Bool {
+        guard session.currentLink === link, session.link.phase.isConnected,
+              let resume = session.workspaces.freshResume, resume.macID == session.macID,
+              let client = session.workspaces.daemon else { return false }
+        log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on from there on a new channel")
+        await client.close()
+        return true
+    }
+
     /// What the list's channel has delivered so far: which channel, and how many bytes of replies on
     /// it (``DaemonClient/replyBytes``; tree events a busy Mac keeps sending are not progress).
     struct WorkspacesProgress: Equatable {
-        var channel: ObjectIdentifier?
+        /// The line's serial (`WorkspaceSync.connectionSerial`), never reused as an object's address can be.
+        var channel: Int?
         var bytes: UInt64
 
         /// Bytes came since `before` (on the same channel, or any on a channel opened since): an
@@ -787,7 +880,8 @@ extension LiveCoordinator {
 
     static func workspacesProgress(_ session: MacSession?) async -> WorkspacesProgress {
         guard let client = session?.workspaces.daemon else { return WorkspacesProgress(channel: nil, bytes: 0) }
-        return WorkspacesProgress(channel: ObjectIdentifier(client), bytes: await client.replyBytes)
+        let serial = session?.workspaces.connectionSerial
+        return WorkspacesProgress(channel: serial, bytes: await client.replyBytes)
     }
 
     /// Retry the Mac represented by the global connection banner.
