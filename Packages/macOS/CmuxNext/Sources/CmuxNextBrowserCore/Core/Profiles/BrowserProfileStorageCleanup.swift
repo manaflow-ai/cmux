@@ -4,10 +4,15 @@ public import Foundation
 /// directory and every remote-localhost derived store `Profile-<UUID>-m-*`
 /// (plans/cmux-next/data-model.md section 5). Run it only while Chromium has
 /// not loaded that profile in this process (at launch, before CEF starts,
-/// or for a profile no Chromium page used). WebKit data goes through
-/// `WebKitProfileStore.removeData`.
+/// or for a profile no Chromium page used). The same folders go from each
+/// copy in ``backupFolderName`` beside the root (`CEFStoreBackup`). WebKit
+/// data goes through `WebKitProfileStore.removeData`.
 public nonisolated struct BrowserProfileStorageCleanup: Sendable {
     public let chromiumRoot: URL
+
+    /// The folder beside the Chromium root that holds copies of each profile's
+    /// stores, one subfolder per copy, laid out like the root.
+    public static let backupFolderName = "Chromium Backups"
 
     public init(chromiumRoot: URL) {
         self.chromiumRoot = chromiumRoot
@@ -31,6 +36,13 @@ public nonisolated struct BrowserProfileStorageCleanup: Sendable {
             var failed = false
             for name in Self.chromiumDirectories(for: id, in: names) {
                 do { try manager.removeItem(at: chromiumRoot.appending(path: name)) } catch { failed = true }
+            }
+            let backups = chromiumRoot.deletingLastPathComponent().appending(path: Self.backupFolderName)
+            for copy in (try? manager.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)) ?? [] {
+                let names = (try? manager.contentsOfDirectory(atPath: copy.path)) ?? []
+                for name in Self.chromiumDirectories(for: id, in: names) {
+                    do { try manager.removeItem(at: copy.appending(path: name)) } catch { failed = true }
+                }
             }
             if !failed { removed.append(id) }
         }

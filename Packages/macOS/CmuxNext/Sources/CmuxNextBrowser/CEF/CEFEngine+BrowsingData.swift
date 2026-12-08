@@ -10,6 +10,7 @@ extension CEFEngine {
     /// Storage with them (a shorter range keeps it: it holds no times).
     /// A profile in use keeps its Cache Storage: Chromium owns the open
     /// directory. A profile Chromium never stored has nothing to clear.
+    /// Clearing cookies also removes the profile's cookie copies (``CEFStoreBackup``).
     /// Starts Chromium for cookies; throws when it cannot start.
     public func clearBrowsingData(_ profile: BrowserProfileID, cookies: Bool, cache: Bool, since: Date?,
                                   liveTabs: [CEFTab]) async throws {
@@ -27,6 +28,8 @@ extension CEFEngine {
         guard cookies else { return }
         try await CEFRuntime.shared.start(layout: layout, trigger: "clearBrowsingData")
         try await clearCookies(profile, since: since)
+        // The copies taken before updates hold these cookies too (CEFStoreBackup).
+        CEFStoreBackup.forgetCookies(profileDirectory: directory.lastPathComponent, root: CEFRuntime.shared.storage.root)
     }
 
     /// Chromium's caches in a profile directory: what the engine can fetch or build again. They go
