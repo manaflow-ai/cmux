@@ -58,7 +58,7 @@ final class PaletteShortcutRecorderView: NSView {
     /// Height the panel wants for `state`.
     static func height(for state: PaletteShortcutRecorderState) -> CGFloat {
         Metrics.space4 + PaletteLayout.firstHeaderRowHeight + PaletteLayout.rowHeight + PaletteLayout.keycapSize + Metrics.space4
-            + messageHeight + Metrics.space2 + CGFloat(state.options.count) * PaletteLayout.actionsMenuRowHeight + Metrics.space4
+            + messageHeight + Metrics.space2 + CGFloat(state.options.count) * PaletteLayout.actionsMenuRowHeight + PaletteLayout.listInset
     }
 
     func update(_ state: PaletteShortcutRecorderState) {
@@ -73,8 +73,7 @@ final class PaletteShortcutRecorderView: NSView {
         rowViews.forEach { $0.removeFromSuperview() }
         let options = state.options
         rowViews = options.enumerated().map { index, option in
-            let row = PaletteMenuRow(command: Self.command(option), keycaps: Self.keycaps(option), isSelected: index == 0 && state.pending != nil,
-                                     cornerRadius: PaletteLayout.actionsMenuRowCornerRadius)
+            let row = PaletteMenuRow(command: Self.command(option), keycaps: Self.keycaps(option), isSelected: index == 0 && state.pending != nil)
             // Press, drag and release, as in the Actions menu: the release picks the option it ends on.
             row.onPress = { [weak self] event in
                 guard let self else { return }
@@ -115,6 +114,7 @@ final class PaletteShortcutRecorderView: NSView {
     override func layout() {
         super.layout()
         glass.frame = bounds
+        glass.cornerRadius = PaletteLayout.actionsMenuCornerRadius
         content.frame = CGRect(origin: .zero, size: glass.bounds.size)
         let padding = PaletteLayout.horizontalPadding
         let width = bounds.width - 2 * padding

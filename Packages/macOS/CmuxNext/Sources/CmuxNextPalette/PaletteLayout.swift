@@ -159,8 +159,10 @@ enum PaletteLayout {
         nestedCornerRadius(inset: scopeChipInset, fitting: size)
     }
     /// A row highlight's corner (the selected row, a hovered one, a rail row): concentric with the card's
-    /// corner across the list inset, continuous.
-    static var rowCornerRadius: CGFloat { nestedCornerRadius(inset: listInset) }
+    /// corner across the list inset, continuous, clamped to half the row height.
+    static var rowCornerRadius: CGFloat {
+        nestedCornerRadius(inset: listInset, fitting: CGSize(width: max(0, listWidth - listInset * 2), height: rowHeight))
+    }
     /// The card's corner: 26 pt, continuous.
     static var cornerRadius: CGFloat { corner(Spec.cornerRadius) }
     /// Today's panel height (every experiment off).

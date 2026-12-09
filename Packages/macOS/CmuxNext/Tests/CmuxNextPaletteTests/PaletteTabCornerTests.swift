@@ -28,7 +28,8 @@ struct PaletteTabCornerTests {
         let row = PaletteTableRowView(frame: NSRect(x: 0, y: 0, width: PaletteLayout.width, height: PaletteLayout.rowHeight))
         row.layout()
         let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
-        let rowCorner = Metrics.cornerRadius(nestedIn: card, inset: inset)
+        let rowCorner = Metrics.cornerRadius(nestedIn: card, inset: inset,
+                                             size: CGSize(width: PaletteLayout.listWidth - inset * 2, height: PaletteLayout.rowHeight))
         #expect(row.fill.cornerRadius == rowCorner, "\(preset): the selected row is \(row.fill.cornerRadius) pt, concentric \(rowCorner) pt")
         #expect(row.fill.cornerCurve == .continuous, "\(preset): the selected row's corner is continuous")
 

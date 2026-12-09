@@ -148,8 +148,10 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         var x = padding
         let fieldHeight = PaletteText.height(field)
         // Raycast's query sits below the bar's middle: its cap top 23.5 pt from the card's top, its first header's
-        // 46 pt under that (measured on a 2x recording, Lucas 2026-12-08).
-        var fieldY = (bounds.height - fieldHeight) / 2 + PaletteLayout.fieldTextDrop
+        // 46 pt under that (measured on a 2x recording, Lucas 2026-12-08). When a `.token` scope chip leads the bar,
+        // center the query on the chip's midline so the chip and typed text sit on one horizontal axis.
+        let drop = (!chips.isHidden && style == .token) ? 0 : PaletteLayout.fieldTextDrop
+        var fieldY = (bounds.height - fieldHeight) / 2 + drop
         if !breadcrumb.isHidden {
             // Path above, field below, both inside the bar's height.
             let labelHeight = PaletteText.height(breadcrumbLabel)
@@ -327,6 +329,7 @@ final class PaletteScopeBarView: NSView {
         super.layout()
         let track = trackRect
         let inset = Metrics.space1
+        guard track.width > inset * 2, track.height > inset * 2 else { return }
         let trackRadius = PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size)
         let count = CGFloat(max(1, buttons.count))
         let width = (track.width - inset * 2) / count

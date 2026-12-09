@@ -2,8 +2,6 @@
 # This list may only shrink: fix a surface (Metrics.buttonContainer / calc(var(--ds-radius-control) + pad))
 # and remove its line.
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneActAsMeCard.swift: let glass = Glass.makeSurface(.toast, content: row, cornerRadius: Metrics.surfaceCornerRadius)
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/Panel/NotificationsPanelView.swift: glass.cornerRadius = Metrics.panelCornerRadius
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/Panel/NotificationsPanelView.swift: private let glass = Glass.makeOverlayPanel(cornerRadius: Metrics.panelCornerRadius, interactive: false, tone: .neutralGlass(.transient))
 Packages/macOS/CmuxNext/Sources/CmuxNextCookieImport/CookieImportConsentPanel.swift: let glass = Glass.makeOverlayPanel(content: body, cornerRadius: Metrics.surfaceCornerRadius, tone: .neutralGlass(.transient))
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeSheetController.swift: let surface = OverlaySurfaceView(interactive: true)
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeFirstRunRow.swift: surface.layer?.cornerRadius = Self.cornerRadius

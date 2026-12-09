@@ -42,6 +42,7 @@ final class RemoteLatencyBanner: NSView {
     override func layout() {
         super.layout()
         surface.frame = bounds
+        surface.cornerRadius = Metrics.buttonContainer(padding: 10).outerRadius
     }
 
     func update(state: RemotePaneState, colors: RemotePaneColors) {
