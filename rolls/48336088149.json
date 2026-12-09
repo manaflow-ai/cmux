@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48336088149",
+  "recorded_at": "2026-12-09T15:37:16Z",
+  "reason": "cmux-tui fcd30374947e changes the image's cmux-tui (pinned 76824da00601)",
+  "dry_run": false,
+  "cmux_tui": "fcd30374947ea8e64db2bce99c3595982a462473",
+  "fixes": [
+    {
+      "sha": "1091d8bca253f0e0041e55796c16498df37e2857",
+      "mergedAt": "2026-12-09T14:50:37+00:00",
+      "subject": "acpmux: the stall watcher's page-in count is unix-only; Windows reads none (#78302)"
+    },
+    {
+      "sha": "612a1422f58aaf7db8160e527560793f787dedef",
+      "mergedAt": "2026-12-09T14:50:29+00:00",
+      "subject": "cmux CLI: a copy outside its app finds the app through CMUX_BUNDLED_CLI_PATH (#78592)"
+    },
+    {
+      "sha": "7d7c4dd667e2f6a9d2ffa7340ea9bfee6ce099ad",
+      "mergedAt": "2026-12-09T14:28:58+00:00",
+      "subject": "setup: install an extension at the commit its card showed (#78340)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T15:37:16Z",
+    "snapshot_id": "sh-31a08963e02f4de88a3315a70d4abc8d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48336088149): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1ca9a830f02986de375ea4ed70cd92325406f396",
+    "image": "cloud-native-auto-fcd30374-48336088149-1",
+    "revision": "ci-48336088149-1",
+    "at": "2026-12-09T15:37:16Z"
+  },
+  "rolled_back": false
+}
