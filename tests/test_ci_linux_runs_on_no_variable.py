@@ -34,7 +34,7 @@ LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON('[...]') is a literal label list and fromJSON(needs.J.outputs.X) a job's output: neither is a variable.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 # The overflow switch may end in the pool label or a literal list naming it (a Docker job's
-# fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]'), billing.yml, ci-web.yml, cloud-vm-guest-install.yml).
+# fromJSON('["cmux-linux","cmux-has-netem"]'), billing.yml, ci-web.yml, cloud-vm-guest-install.yml).
 # A measured job takes its size class's overflow pool while the switch is on (.github/runner-vocabulary.json; Leo,
 # 2026-12-08: "do we have normalized labels etc that jobs expect or at least have good sizing for each"): the pool's
 # members are derived shapes (tests/test_ci_runner_vocabulary.py); the switch still decides on or off.
