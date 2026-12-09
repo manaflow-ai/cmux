@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{GlobalArgs, Options, UsageError};
+use super::{AppCommand, GlobalArgs, Options, UsageError, perf_doctor};
 
 mod ab;
 mod compare;
@@ -38,10 +38,15 @@ pub(super) const MAX_PROBE_SAMPLES: usize = 500;
 pub(super) const DEFAULT_SIM_BUILD_SECONDS: u64 = 180;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A parsed `cmux app perf compare|ab|sim` command.
+/// A parsed `cmux app perf` command: the doctor, or the loop around it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Command {
-    Compare { before: PathBuf, after: PathBuf },
+pub(in crate::cli) enum Command {
+    /// `cmux app perf [doctor]`: runs over the app's connection (perf_doctor.rs).
+    Doctor(perf_doctor::Command),
+    Compare {
+        before: PathBuf,
+        after: PathBuf,
+    },
     Ab(AbArgs),
     Sim(SimArgs),
 }
@@ -191,9 +196,36 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
     }
 }
 
-/// Runs a parsed `cmux app perf compare|ab|sim`; the exit code.
+/// `cmux app perf ...`: `compare`, `ab` and `sim` here; anything else is the doctor's.
+pub(super) fn parse_app(rest: &[String]) -> Result<AppCommand, UsageError> {
+    match rest.get(1).map(String::as_str) {
+        Some("compare" | "ab" | "sim") => Ok(AppCommand::Perf(parse(&rest[1..])?)),
+        _ => perf_doctor::parse(rest),
+    }
+}
+
+impl Command {
+    /// Runs without the app's connection: everything but the doctor opens its own, or none.
+    pub(super) fn local(&self) -> bool {
+        !matches!(self, Command::Doctor(_))
+    }
+}
+
+/// The doctor over `stream`; the rest never needs it.
+pub(super) fn run_on(global: &GlobalArgs, stream: &mut UnixStream, command: &Command) -> i32 {
+    match command {
+        Command::Doctor(doctor) => perf_doctor::run(global, stream, doctor),
+        _ => run(global, command),
+    }
+}
+
+/// Runs a parsed `cmux app perf` command; the exit code. The doctor connects first.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     match command {
+        Command::Doctor(doctor) => match super::connect_command(global) {
+            Ok(mut stream) => perf_doctor::run(global, &mut stream, doctor),
+            Err(error) => super::super::wire::print_local_error(&error, global.output, 3),
+        },
         Command::Compare { before, after } => compare::run(global, before, after),
         Command::Ab(args) => ab::run(global, args),
         Command::Sim(args) => sim::run(global, args),

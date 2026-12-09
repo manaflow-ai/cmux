@@ -118,7 +118,14 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     };
     let probe = super::perf::probe_option(options.flag("probe"), options.value("probe-samples"))?;
     let gpu = options.flag("gpu");
-    Ok(AppCommand::PerfDoctor(Command { seconds, top, log, record, probe, gpu }))
+    Ok(AppCommand::Perf(super::perf::Command::Doctor(Command {
+        seconds,
+        top,
+        log,
+        record,
+        probe,
+        gpu,
+    })))
 }
 
 /// The opt-in log's default place.
