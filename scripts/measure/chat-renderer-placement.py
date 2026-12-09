@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Read renderer placement in a scratch, stock Nightly, not CPU or memory.
 
-Run through cmux-ci on a Mac with Nightly installed. It opens two synthetic
-chats, then the composer and four peer tabs, with no renderer setting overrides.
-Prints one JSON receipt, exits nonzero unless both phases prove isolation, and
-never writes a performance sensor value.
+Run through cmux-ci on a Mac with Nightly installed. Stage the measured chats
+unfocused, then focus the composer and start four synthetic peer streams, as
+the sampler does. The peers stream through both placement reads.
+Prints one JSON receipt with no renderer overrides. Exits nonzero unless both
+phases prove isolation under streaming load; never writes a performance sample.
 """
 
 import importlib.util
@@ -13,12 +14,15 @@ import os
 from pathlib import Path
 import plistlib
 import socket
+import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-ROLES = {"long": 100_000, "short": 50, "composer": 51, **{f"peer{n}": 51 + n for n in range(1, 5)}}
+PEERS = {f"peer{n}": 51 + n for n in range(1, 5)}
+ROLES = {"long": 100_000, "short": 50, "composer": 51, **PEERS}
 
 
 def rpc(path, method, params, timeout=20):
@@ -78,6 +82,82 @@ def placement(report, tabs):
             "unattributed_browsers": unknown_browsers, "tabs": rows}
 
 
+def peer_snapshot(acp, peers):
+    """Read the exact local session IDs, rejecting missing or ambiguous rows."""
+    rows = acp.call("_acpmux/info", {"sessionIds": list(peers.values()), "row": True})["rows"]
+    states = {}
+    for role, sid in peers.items():
+        matches = [row for row in rows if row.get("sessionId") == sid]
+        states[role] = ({"status": matches[0].get("status"), "seq": matches[0].get("lastSeq")}
+                        if len(matches) == 1 else {"status": "missing" if not matches else "ambiguous", "seq": None})
+    return states
+
+
+def streams_advanced(before, after):
+    if set(before) != set(PEERS) or set(after) != set(PEERS):
+        return False
+    for role in PEERS:
+        previous, current = before[role], after[role]
+        if (previous["status"] != "running" or current["status"] != "running"
+                or type(previous["seq"]) is not int or type(current["seq"]) is not int
+                or current["seq"] <= previous["seq"]):
+            return False
+    return True
+
+
+def start_peers(daemon, acp, peers, seconds, evidence):
+    for role, sid in peers.items():
+        try:
+            subprocess.run([daemon.acpmux, "send", "--no-wait", sid, f"stream: {seconds}"],
+                           cwd=daemon.root, env=daemon.env(), capture_output=True, text=True, check=True, timeout=15)
+        except subprocess.SubprocessError as exc:
+            raise RuntimeError(f"could not start {role}: {getattr(exc, 'stderr', None) or exc}") from exc
+    deadline = time.monotonic() + 20
+    previous = peer_snapshot(acp, peers)
+    while time.monotonic() < deadline:
+        time.sleep(0.25)
+        current = peer_snapshot(acp, peers)
+        evidence["startup"] = {"before": previous, "after": current}
+        if streams_advanced(previous, current):
+            return
+        previous = current
+    raise RuntimeError("four peer streams did not start before opening tabs")
+
+
+def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
+    tabs = {}
+
+    def open_role(role, *, focus=False):
+        open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script", "focus": focus,
+                                             "args": {"session": chats[role]["session"]}}, timeout=120)
+        tab = fleet.find_tab(open_result)
+        if role in tabs:
+            if tab != tabs[role]:
+                raise RuntimeError(f"could not focus the staged {role} tab")
+            return
+        if not tab or tab in tabs.values():
+            raise RuntimeError(f"could not open a distinct tab for {role}")
+        tabs[role] = tab
+
+    def snapshot(key):
+        before = read_peers()
+        rpc(path, "renderers.list", {"interval_ms": 1500})
+        phase = placement(rpc(path, "renderers.list", {"interval_ms": 0}), tabs)
+        after = read_peers()
+        phase.update(peers_before=before, peers_after=after, streams_advanced=streams_advanced(before, after))
+        receipt[key] = phase
+
+    for role in ("long", "short", "composer"):
+        open_role(role)
+    rpc(path, "renderers.list", {"interval_ms": 1500})
+    open_role("composer", focus=True)
+    start_load()
+    snapshot("pair")
+    for role in PEERS:
+        open_role(role)
+    snapshot("all_tabs")
+
+
 def run(fleet, receipt):
     app = next((path for path in (Path("/Applications/cmux NIGHTLY.app"), Path.home() / "Applications/cmux NIGHTLY.app")
                 if (path / "Contents/Info.plist").is_file()), None)
@@ -114,18 +194,14 @@ def run(fleet, receipt):
                 if (copied.get("CMUXCommit"), copied.get("CFBundleVersion")) != stamp:
                     raise RuntimeError("installed Nightly moved before the copy was launched")
                 receipt.update(app_commit=stamp[0], app_version=stamp[1])
-                tabs = {}
-                for role, chat in chats.items():
-                    open_result = rpc(path, "action.run", {"action": "agent.openSessionTab", "origin": "script",
-                                                            "args": {"session": chat["session"]}, "focus": True}, timeout=120)
-                    tab = fleet.find_tab(open_result)
-                    if not tab or tab in tabs.values():
-                        raise RuntimeError(f"could not open a distinct tab for {role}")
-                    tabs[role] = tab
-                    rpc(path, "renderers.list", {"interval_ms": 1500})
-                    if role in ("short", "peer4"):
-                        key = "pair" if role == "short" else "all_tabs"
-                        receipt[key] = placement(rpc(path, "renderers.list", {"interval_ms": 0}), tabs)
+                peers = {role: chats[role]["session"] for role in PEERS}
+                acp = base.Acp(daemon.sock, timeout=5)
+                try:
+                    read_tabs(path, fleet, chats, receipt,
+                              lambda: start_peers(daemon, acp, peers, fleet.MAX_STREAM_SECONDS, receipt),
+                              lambda: peer_snapshot(acp, peers))
+                finally:
+                    acp.close()
                 return []
 
             smoke.PREPARE_HOME = prepare
@@ -141,16 +217,25 @@ def main():
     spec = importlib.util.spec_from_file_location("chats_felt_fleet", HERE / "chats-felt-fleet.py")
     fleet = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fleet)
-    receipt = {"schema": "chat-renderer-placement/v1", "kind": "placement-only"}
+    receipt = {"schema": "chat-renderer-placement/v2", "kind": "placement-only"}
     try:
         refusal = fleet.fleet_refusal() if sys.platform == "darwin" else "requires a macOS fleet worker"
         if refusal:
             raise RuntimeError(refusal)
         run(fleet, receipt)
+        no_load = [phase for phase in ("pair", "all_tabs")
+                   if receipt.get(phase, {}).get("streams_advanced") is not True]
+        if no_load:
+            raise RuntimeError("four live peer streams not proven in: " + ", ".join(no_load))
         failed = [phase for phase in ("pair", "all_tabs")
                   if receipt.get(phase, {}).get("pair_exclusive") is not True]
         if failed:
             raise RuntimeError("renderer isolation not proven in: " + ", ".join(failed))
+        tabs = receipt["all_tabs"]["tabs"]
+        unloaded = [role for role in ("composer", *PEERS)
+                    if tabs.get(role, {}).get("state") not in ("exclusive", "cohosted")]
+        if unloaded:
+            raise RuntimeError("expected chat pages not attributed: " + ", ".join(unloaded))
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
         receipt["error"] = str(exc)
     print(json.dumps(receipt), flush=True)

@@ -3,8 +3,9 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/measure/chat-renderer-placement.py"
 SPEC = importlib.util.spec_from_file_location("chat_renderer_placement", SCRIPT)
@@ -63,15 +64,21 @@ class PlacementTests(unittest.TestCase):
 
 class PlacementExitTests(unittest.TestCase):
     def test_only_two_exclusive_phases_pass_and_all_diagnostics_are_printed(self):
-        exclusive = {"pair_exclusive": True, "tabs": {"long": {"state": "exclusive"}}}
-        cohosted = {"pair_exclusive": False, "tabs": {"long": {"state": "cohosted"}}}
-        unproven = {"pair_exclusive": False, "tabs": {"long": {"state": "unproven"}}}
-        for phases, failed in (
-            ({"pair": exclusive, "all_tabs": exclusive}, []),
-            ({"pair": cohosted, "all_tabs": exclusive}, ["pair"]),
-            ({"pair": exclusive, "all_tabs": unproven}, ["all_tabs"]),
-            ({"pair": cohosted, "all_tabs": unproven}, ["pair", "all_tabs"]),
-            ({"pair": exclusive}, ["all_tabs"]),
+        loaded = {role: {"state": "exclusive"} for role in PROBE.ROLES}
+        exclusive = {"pair_exclusive": True, "streams_advanced": True, "tabs": loaded}
+        cohosted = {**exclusive, "pair_exclusive": False, "tabs": {"long": {"state": "cohosted"}}}
+        unproven = {**exclusive, "pair_exclusive": False, "tabs": {"long": {"state": "unproven"}}}
+        not_streaming = {**exclusive, "streams_advanced": False}
+        missing_peer = {**exclusive, "tabs": {**loaded, "peer3": {"state": "unloaded"}}}
+        for phases, error in (
+            ({"pair": exclusive, "all_tabs": exclusive}, None),
+            ({"pair": cohosted, "all_tabs": exclusive}, "renderer isolation not proven in: pair"),
+            ({"pair": exclusive, "all_tabs": unproven}, "renderer isolation not proven in: all_tabs"),
+            ({"pair": cohosted, "all_tabs": unproven}, "renderer isolation not proven in: pair, all_tabs"),
+            ({"pair": exclusive}, "four live peer streams not proven in: all_tabs"),
+            ({"pair": not_streaming, "all_tabs": exclusive}, "four live peer streams not proven in: pair"),
+            ({"pair": exclusive, "all_tabs": not_streaming}, "four live peer streams not proven in: all_tabs"),
+            ({"pair": exclusive, "all_tabs": missing_peer}, "expected chat pages not attributed: peer3"),
         ):
             with self.subTest(phases=phases), patch.object(PROBE.sys, "platform", "darwin"), \
                     patch.object(PROBE.importlib.util, "module_from_spec") as loader, \
@@ -79,14 +86,104 @@ class PlacementExitTests(unittest.TestCase):
                     patch.object(PROBE, "run", side_effect=lambda _fleet, receipt: receipt.update(phases)), \
                     patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 loader.return_value.fleet_refusal.return_value = None
-                self.assertEqual(PROBE.main(), int(bool(failed)))
+                self.assertEqual(PROBE.main(), int(bool(error)))
                 receipt = json.loads(stdout.getvalue())
                 for phase, diagnostic in phases.items():
                     self.assertEqual(receipt[phase], diagnostic)
-                if failed:
-                    self.assertEqual(receipt["error"], "renderer isolation not proven in: " + ", ".join(failed))
-                else:
-                    self.assertNotIn("error", receipt)
+                self.assertEqual(receipt.get("error"), error)
+
+
+class StreamingTests(unittest.TestCase):
+    def test_only_exact_peer_session_ids_count(self):
+        peers = dict(zip(PROBE.PEERS, ("one", "two", "three", "four")))
+        rows = [{"sessionId": sid, "status": "running", "lastSeq": 10}
+                for sid in ("one", "two", "two", "four", "unrelated")]
+        acp = Mock()
+        acp.call.return_value = {"rows": rows}
+        result = PROBE.peer_snapshot(acp, peers)
+        acp.call.assert_called_once_with("_acpmux/info", {"sessionIds": list(peers.values()), "row": True})
+        self.assertEqual(result, {
+            "peer1": {"status": "running", "seq": 10},
+            "peer2": {"status": "ambiguous", "seq": None},
+            "peer3": {"status": "missing", "seq": None},
+            "peer4": {"status": "running", "seq": 10},
+        })
+
+    def test_all_four_must_keep_running_and_make_progress(self):
+        before = {role: {"status": "running", "seq": 10} for role in PROBE.PEERS}
+        after = {role: {"status": "running", "seq": 11} for role in PROBE.PEERS}
+        self.assertTrue(PROBE.streams_advanced(before, after))
+        for state in ({"status": "idle", "seq": 11}, {"status": "queued", "seq": 11},
+                      {"status": "running", "seq": 10}, {"status": "running", "seq": True}):
+            with self.subTest(state=state):
+                self.assertFalse(PROBE.streams_advanced(before, {**after, "peer2": state}))
+        del after["peer3"]
+        self.assertFalse(PROBE.streams_advanced(before, after))
+
+    def test_starts_four_bounded_prompts_before_considering_load_ready(self):
+        peers = {role: f"session-{role}" for role in PROBE.PEERS}
+        daemon = SimpleNamespace(acpmux="/scratch/acpmux", root="/scratch", env=lambda: {"ACPMUX_SOCKET": "/scratch/socket"})
+        before = {role: {"status": "running", "seq": 10} for role in peers}
+        after = {role: {"status": "running", "seq": 12} for role in peers}
+        evidence = {}
+        with patch.object(PROBE.subprocess, "run") as send, patch.object(PROBE.time, "sleep"), \
+                patch.object(PROBE, "peer_snapshot", side_effect=[before, after]) as snapshot:
+            PROBE.start_peers(daemon, object(), peers, 300, evidence)
+        self.assertEqual([call.args[0] for call in send.call_args_list],
+                         [[daemon.acpmux, "send", "--no-wait", sid, "stream: 300"] for sid in peers.values()])
+        self.assertTrue(all(call.kwargs["env"] == daemon.env() and call.kwargs["timeout"] == 15
+                            for call in send.call_args_list))
+        self.assertEqual(snapshot.call_count, 2)
+        self.assertEqual(evidence["startup"], {"before": before, "after": after})
+
+    def test_stage_without_focus_and_bracket_each_renderer_read(self):
+        chats = {role: {"session": role} for role in PROBE.ROLES}
+        events = []
+
+        def rpc(_path, method, args, **_kwargs):
+            if method == "action.run":
+                role = args["args"]["session"]
+                events.append((role, args.get("focus")))
+                return role
+            if args["interval_ms"] == 0:
+                events.append("renderer")
+            return {"helpers": [], "pages": []}
+
+        def read_peers():
+            events.append("peer snapshot")
+            return {role: {"status": "running", "seq": len(events)} for role in PROBE.PEERS}
+
+        receipt = {}
+        with patch.object(PROBE, "rpc", side_effect=rpc):
+            PROBE.read_tabs("/scratch/socket", SimpleNamespace(find_tab=lambda result: result), chats, receipt,
+                            lambda: events.append("start peers"), read_peers)
+        self.assertEqual(events, [("long", False), ("short", False), ("composer", False), ("composer", True),
+                                  "start peers", "peer snapshot", "renderer", "peer snapshot",
+                                  *((role, False) for role in PROBE.PEERS), "peer snapshot", "renderer", "peer snapshot"])
+        self.assertTrue(receipt["pair"]["streams_advanced"])
+        self.assertTrue(receipt["all_tabs"]["streams_advanced"])
+
+    def test_standin_emits_chunks_and_stops_at_the_time_bound(self):
+        here = SCRIPT.parent / "chats-felt-fleet.py"
+        spec = importlib.util.spec_from_file_location("chats_felt_fleet", here)
+        fleet = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fleet)
+        fake = Mock()
+        fallback = fake.handle_prompt
+        fake.prompt_text.side_effect = lambda params: params["prompt"]
+
+        def run_prompts():
+            fake.handle_prompt(1, {"sessionId": "peer", "prompt": "stream: 1"})
+            fake.handle_prompt(2, {"sessionId": "peer", "prompt": "stream: 301"})
+
+        fake.main.side_effect = run_prompts
+        with patch.object(fleet, "load", return_value=fake), patch.object(fleet.time, "sleep"), \
+                patch.object(fleet.time, "monotonic", side_effect=[0, 0, 0.1, 1]):
+            fleet.run_agent()
+        self.assertEqual([(call.args[0], call.args[1]["sessionUpdate"]) for call in fake.update.call_args_list],
+                         [("peer", "agent_message_chunk"), ("peer", "agent_message_chunk")])
+        fake.send.assert_called_once_with({"jsonrpc": "2.0", "id": 1, "result": {"stopReason": "end_turn"}})
+        fallback.assert_called_once_with(2, {"sessionId": "peer", "prompt": "stream: 301"})
 
 
 if __name__ == "__main__":
