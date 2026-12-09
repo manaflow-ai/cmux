@@ -135,7 +135,7 @@
             "scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh",
             "scripts/ci/cmux-next-steps/daemon-test-reuse-that-pass.sh",
             "scripts/ci/job_input_fingerprint.py",
-            "scripts/ci/job_reuse.py",
+            "scripts/ci/job_reuse.py", "scripts/ci/overmac-shell.py",
             "scripts/ci/github_fetch_auth.py",
             "ghostty-next", "workers/cmux-vm/cli/",
             "scripts/cmux-next/cmux-tui-tree-inputs.txt", "scripts/ci/cmux_tui_tree_key.py",
