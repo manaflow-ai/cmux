@@ -639,12 +639,13 @@ async function verifyNativeRequest(
       const writeSnapshot = () => writeIdentitySnapshot(resolved.user, {
         completeTeamList: resolved.completeTeamList,
       });
-      // The snapshot is a best-effort optimization. A deadline-gated caller
-      // must not spend its Stack budget waiting for a database connection:
-      // production traces showed this upsert idle 6-11 s behind a saturated
-      // pool, which alone pushed /api/coderouter/organizations past 10 s.
-      if (options.subrouterAuthorizationSignal) deferIdentitySnapshotWrite(writeSnapshot);
-      else await writeSnapshot();
+      // Fresh authorization already has its answer. Keep the best-effort
+      // upsert off the response path, where database contention can stall it.
+      if (options.subrouterAuthorizationSignal || options.requireFreshTeamMembership) {
+        deferIdentitySnapshotWrite(writeSnapshot);
+      } else {
+        await writeSnapshot();
+      }
     }
     return resolved?.user ?? null;
   }

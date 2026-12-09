@@ -773,7 +773,7 @@ describe("VM REST auth", () => {
       method: "POST", headers,
       body: JSON.stringify({ deviceId: "device-test", deviceFingerprint: "device-test", tunnelPurpose: "browser", clientPublicKey: Buffer.alloc(32, 1).toString("base64") }),
     }));
-    expect(posted.ok).toBe(false);
+    expect(posted.status).toBe(503);
     expect(enrollVmTunnel).not.toHaveBeenCalled();
   });
 
@@ -1802,7 +1802,7 @@ describe("VM REST auth", () => {
     expect(listTeams).toHaveBeenCalledTimes(1);
   });
 
-  test("validates a JSON body team id only when it differs from the selected team", async () => {
+  test("uses the verified membership for a JSON body billing team", async () => {
     process.env.CMUX_VM_ALLOW_FREE_PROVISIONING = "1";
     const listTeams = mock(async () => [
       {
@@ -1848,8 +1848,8 @@ describe("VM REST auth", () => {
     );
 
     expect(response.status).toBe(200);
-    // initial auth + team-mismatch re-verify + pro-plan reconcile user fetch
-    expect(getUser).toHaveBeenCalledTimes(3);
+    // The initial authorization and the independent plan reconcile each fetch the user.
+    expect(getUser).toHaveBeenCalledTimes(2);
     expect(listTeams).toHaveBeenCalledTimes(1);
     expect(createVm).toHaveBeenCalledWith(expect.objectContaining({
       billingCustomerType: "team",
@@ -1860,11 +1860,7 @@ describe("VM REST auth", () => {
   });
 
   test("honors a JSON body team id on the Base routes too", async () => {
-    // The same body-supplied team the test above exercises on POST /api/vm.
-    // Stack hands back only the selected team unless a team was requested at
-    // verify time, and the header and query reader never sees the JSON body, so
-    // a provisioning route that skips the re-verify refuses a genuine member of
-    // team-2 with vm_billing_team_not_found.
+    // The team chosen in the body can differ from the user's selected team.
     const listTeams = mock(async () => [
       { id: "team-1", clientReadOnlyMetadata: { cmuxVmPlan: "pro" } },
       { id: "team-2", clientReadOnlyMetadata: { cmuxVmPlan: "pro" } },
@@ -1912,11 +1908,7 @@ describe("VM REST auth", () => {
   });
 
   test("rejects a body team id the caller does not belong to on the Base routes", async () => {
-    // The re-verify widens the team list; it does not decide membership. That
-    // decision stays in resolveBillingContext, which searches the refreshed
-    // user's teams. So the body path has to refuse a non-member exactly like
-    // the header path does on POST /api/vm, and has to refuse it before the
-    // workflow runs.
+    // Billing resolves the body team against the same current membership as a header team.
     getUser.mockResolvedValue(authedStackUser());
 
     for (const [operation, route, workflow] of [
