@@ -1,6 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import CmuxHomeCore
-import CmuxNextChiefPetWiring
 import CmuxNextHome
 import CmuxNextHomeModel
 import CmuxNextSettings
@@ -11,8 +10,7 @@ import Foundation
 /// window's Home sidebar (the sidebar only, never the store or the owner),
 /// the first `pinned` of them pinned, so a pin drag can be proven on a test
 /// window that has only its Chief. `count: 0` removes them.
-/// `chiefs` [{id, name, mascot?}] lists one Chief DM each after them (`channels` [title]: one channel each), each Chief wearing the
-/// character `mascot` picks for it (``ChiefMascotPicks``; none: its own or the default).
+/// `chiefs` [{id, name}] lists one Chief DM each after them (`channels` [title]: one channel each).
 /// `team` (at most 12) lists that many fixture team members with no DM after the conversations
 /// (`team: 0` removes them). `width`, `select` (an unpinned row's index), `select_pinned` (a pinned one's), `search`, `unread`, `filter_look` (`HomeFilterLook`) set the list's look (`HomeSidebarView.debugLook`),
 /// after the rows (no `count` keeps them); the answer carries the header's frames. `edge_text: true`: long names, previews, emoji, unread.
@@ -50,10 +48,8 @@ enum DebugHomeSidebarFixture {
             let me = services.home.homeStore.me ?? Participant(id: ParticipantID("user_debug_me"), kind: .human, displayName: "Me")
             let chiefs = (params["chiefs"]?.arrayValue ?? []).compactMap { entry -> (id: String, name: String)? in
                 guard let id = entry["id"]?.stringValue, let name = entry["name"]?.stringValue else { return nil }
-                if let mascot = entry["mascot"]?.stringValue { services.chiefMascotPicks.remember(mascot, for: id) }
                 return (id, name)
             }
-            services.home.debugChiefs = Set(chiefs.map(\.id))
             let fixture = HomeSidebarFixtureRows(me: me, now: Date())
             page.sidebar.debugRows = fixture.rows(count: count, edgeText: params["edge_text"]?.boolValue == true) + fixture.chiefRows(chiefs) + fixture.channelRows((params["channels"]?.arrayValue ?? []).compactMap(\.stringValue))
             for row in page.sidebar.debugRows.prefix(pinned) where !page.sidebar.pins.isPinned(row) { page.sidebar.setPinned(true, row.id) }

@@ -24,8 +24,9 @@
 	     team accounts, the account's user id (UserID, Analytics). They are declared LINKED to the user because team
 	     records carry that id; an App Store person's records carry only the random per-install code. Never used for
 	     tracking, no free text, no terminal, message, file or screen content (Sentry's MobileSentryEventGate also
-	     strips the user). Sent only for cmux team accounts and TestFlight, or when an App Store person turns on
-	     Settings, About, Help, Diagnostics, Share diagnostics (TelemetryPreference.appStoreDefaultOn is false).
+	     strips the user). Sent for cmux team accounts and TestFlight always, and for an App Store person until
+	     they turn off Settings, About, Help, Diagnostics, Share diagnostics (TelemetryPreference.appStoreDefaultOn is
+	     true).
 	     No analytics SDK.
 	     Sentry also derives an approximate location (country, region, city: the event's user.geo) from the connection's
 	     network address and keeps it with each crash report, so CoarseLocation is declared too (linked, no tracking;
