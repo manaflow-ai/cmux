@@ -3548,54 +3548,65 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 應用程式的預覽版本",
-    "metaTitle": "cmux NEXT — 終端機、瀏覽器和代理，盡在一個 Mac App",
-    "metaDescription": "cmux NEXT 將 Ghostty 終端機、支援你的 Chrome 擴充功能的 Chromium 瀏覽器，以及你的程式設計代理，整合在一個原生 Mac App 中，並以縱向分頁、橫向分頁、捲動的欄、畫面和空間來排列。開源，以 Rust 和 Swift 編寫。",
+    "metaTitle": "cmux NEXT — 為代理工作打造的開源多工器",
+    "metaDescription": "cmux NEXT: 為代理工作打造的開源多工器。Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。",
     "description": "cmux NEXT NIGHTLY 是下一版 cmux 的預覽版，從最新提交自動建置。它以 cmux NIGHTLY（Bundle ID com.cmuxterm.app.nightly）的身分安裝，因此會取代 cmux NIGHTLY，並可與 cmux 並行執行。需要搭載 Apple 晶片的 Mac。",
     "download": "下載 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 版本可能包含錯誤或未完成的功能。如果遇到問題，請在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 回報，並切換回穩定版。",
     "landing": {
-      "tagline": "你的終端機、你的瀏覽器、你的代理。一個 App。",
-      "subtitle": "Ghostty 終端機、支援你的 Chrome 擴充功能的 Chromium 瀏覽器，以及代理對話，以縱向分頁、橫向分頁、窗格和畫面來排列。",
-      "proof": "開源 · Rust + Swift · 不用 Electron",
+      "tagline": "為代理工作打造的開源多工器。",
+      "subtitle": "Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。支援垂直分頁、代理需要注意時的通知環、分割窗格，以及用於可程式化的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更新版本 · 可與 cmux 並行執行",
       "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
       "oneApp": {
-        "title": "一個 App",
+        "title": "功能",
         "items": {
-          "ghostty": {
-            "title": "Ghostty 終端機",
-            "body": "每個終端機都是 Ghostty，由 libghostty 以 GPU 繪製。你的 Ghostty 設定、主題、字型和按鍵綁定都會沿用。"
+          "chief": {
+            "title": "Chief",
+            "body": "：說出你想做的事，它會啟動代理並回報結果"
+          },
+          "agents": {
+            "title": "代理聊天",
+            "body": "：Claude Code、Codex、OpenCode 和 Pi 以分頁執行，顯示工具呼叫與差異"
           },
           "chromium": {
             "title": "Chromium 瀏覽器",
-            "body": "瀏覽器分頁執行 Chromium，也就是 Chrome 所用的引擎，並提供 DevTools（⌥⌘I）和設定檔。任何分頁或網站都可以改用 WebKit。"
+            "body": "：支援 Chrome 擴充功能的真正瀏覽器分頁"
           },
-          "extensions": {
-            "title": "Chrome 擴充功能",
-            "body": "從 Chrome Web Store 安裝：密碼管理工具、廣告封鎖工具和開發者工具都能用。從 Chrome 匯入 Cookie，分頁開啟時就已登入。"
+          "browserUse": {
+            "title": "瀏覽器操作",
+            "body": "：代理操作瀏覽器分頁來檢查自己的工作"
           },
-          "sidebar": {
-            "title": "側邊欄與空間",
-            "body": "工作區像瀏覽器分頁一樣沿側邊欄向下排列。空間把工作區分成不同組合，例如工作和個人，各有自己的顏色和主題。"
+          "computerUse": {
+            "title": "電腦操作",
+            "body": "：代理在背景使用 Mac 上的其他 App"
           },
-          "layout": {
-            "title": "照你的方式排列",
-            "body": "縱向分頁、每個窗格都有的橫向分頁、分割和畫面。欄可以橫向捲動，就像平鋪式視窗管理員一樣。"
+          "columns": {
+            "title": "捲動的欄",
+            "body": "：Niri 風格的欄、畫面與空間"
           },
-          "agents": {
-            "title": "有真正 GUI 的代理對話",
-            "body": "Claude Code、Codex、OpenCode 和 Pi 以對話分頁的形式執行，工具呼叫和差異都看得見。其他代理則在終端機中執行。"
+          "machines": {
+            "title": "遠端與 Cloud",
+            "body": "：透過 SSH 在自己的機器上執行工作區，或在 cmux Cloud 上執行"
+          },
+          "sessions": {
+            "title": "持續執行",
+            "body": "：終端機與代理在結束、更新和當機後繼續執行"
           },
           "phone": {
-            "title": "iPhone App（測試版）",
-            "body": "在手機上回應代理的權限請求。"
+            "title": "iPhone App",
+            "body": "：在手機上回應代理的權限請求"
           },
           "open": {
             "title": "開源",
-            "body": "原始碼就在 GitHub 上。以 Rust 和 Swift 編寫的原生 App：不用 Electron，也不用 Tauri。"
+            "body": "：原生 Rust + Swift，沒有 Electron"
           }
         }
+      },
+      "notAnOs": {
+        "title": "是多工器，不是作業系統",
+        "body": "cmux 不會取代你的編輯器、你的代理或你的機器，而是把它們整合在一起：Claude Code、Codex 等照常運作，cmux 為每一個提供位置，讓它持續執行，並告訴你哪一個需要你。"
       },
       "layout": {
         "title": "版面配置",
@@ -3723,10 +3734,6 @@
       },
       "featuresTitle": "cmux NEXT 還有這些",
       "features": {
-        "chief": {
-          "title": "Chief",
-          "body": "告訴它你想做什麼。它會啟動代理，把大型工作交給子代理，並向你回報。"
-        },
         "home": {
           "title": "Home",
           "body": "Chief 和所有代理共用一個對話清單，有代理需要你時會顯示未讀圓點。"
@@ -3738,10 +3745,6 @@
         "search": {
           "title": "搜尋一切",
           "body": "⌘⇧A 可尋找工作區、分頁、代理對話、瀏覽器記錄和過往指令。"
-        },
-        "machines": {
-          "title": "你的機器",
-          "body": "透過 SSH 執行工作區，或在閒置時會暫停的 cmux Cloud 機器上執行（cmux Pro）。"
         },
         "history": {
           "title": "帶著你的歷史記錄",
@@ -3756,7 +3759,11 @@
       "faq": {
         "whatIs": {
           "q": "cmux NEXT 是什麼？",
-          "a": "下一版 cmux，從頭重新打造：以 Rust 核心為基礎的原生 Swift App，終端機使用 Ghostty，瀏覽器分頁使用 Chromium。目前以 NEXT NIGHTLY 預覽，會自動更新，並將成為 cmux 的主要 App。"
+          "a": "為代理工作打造的開源多工器，也是下一版 cmux。一個原生 Mac App，以 Swift 寫在 Rust 核心之上，把你的代理、Ghostty 終端機和 Chromium 瀏覽器分頁整合在一起，在這台 Mac、你自己的機器或 cmux Cloud 上執行，並由 Chief 統一協調。目前以 NEXT NIGHTLY 預覽，會自動更新，並將成為 cmux 的主要 App。"
+        },
+        "os": {
+          "q": "cmux 是作業系統嗎？",
+          "a": "不是。cmux 是一個 App，在你的 Mac 上與編輯器和其他工具並排執行。它把你已經在用的東西，代理、終端機、瀏覽器分頁和機器，整合到一個視窗中，並在視窗關閉後讓它們繼續在背景執行。"
         },
         "ghostty": {
           "q": "cmux 和 Ghostty 有什麼關係？",
@@ -3808,7 +3815,7 @@
         },
         "tmux": {
           "q": "和 tmux 相比如何？",
-          "a": "cmux 也是終端機多工器，上面還有一個原生 Mac App：同一個工作階段會顯示在 App 中、終端機介面中（執行 <code>cmux</code>），以及你的其他機器上。它保留了 <code>splitw</code> 和 <code>send-keys</code> 等 tmux 風格的簡寫（<code>cmux help shorthands</code>）。很多人仍在 cmux 終端機中執行 tmux，一切照常運作。"
+          "a": "tmux 多工處理終端機；cmux 多工處理代理工作：終端機、代理對話、瀏覽器分頁和機器，上面還有一個原生 Mac App。同一個工作階段會顯示在 App 中、終端機介面中（執行 <code>cmux</code>），以及你的其他機器上。它保留了 <code>splitw</code> 和 <code>send-keys</code> 等 tmux 風格的簡寫（<code>cmux help shorthands</code>）。很多人仍在 cmux 終端機中執行 tmux，一切照常運作。"
         },
         "skills": {
           "q": "cmux 有給代理用的技能嗎？",

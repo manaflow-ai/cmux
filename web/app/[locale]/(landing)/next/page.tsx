@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
@@ -12,16 +12,12 @@ import {
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
-import { AppleMark } from "@/app/[locale]/components/apple-mark";
+import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
-import {
-  ctaButtonBase,
-  ctaButtonDefaultSize,
-  ctaButtonStyle,
-} from "@/app/[locale]/components/cta-styles";
 import { NextShot } from "./next-shot";
 import { LiveDemo } from "./live-demo/live-demo";
 import { DemoSlides } from "./demo-slides";
+import { CyclingTagline } from "./cycling-tagline";
 
 export async function generateMetadata({
   params,
@@ -58,17 +54,21 @@ export async function generateMetadata({
   };
 }
 
-// The order follows the cmux 1.0 launch pitch: everything you use in one app
-// (terminals, browser, extensions, sidebar and Spaces, layout, agent chats,
-// the iPhone app, open source), then the layout details, notification rings
-// and programmability; everything else is one line near the bottom.
+// The order follows the pitch, "the open-source multiplexer for agentic
+// work": a short list of what is new in cmux NEXT (Chief, agent chats, the
+// browser and computer use, columns, machines, sessions, the iPhone app, open
+// source), why it is a multiplexer and not an OS, then the layout details,
+// notification rings and programmability; everything else is one line near
+// the bottom.
 const ONE_APP = [
-  "ghostty",
-  "chromium",
-  "extensions",
-  "sidebar",
-  "layout",
+  "chief",
   "agents",
+  "chromium",
+  "browserUse",
+  "computerUse",
+  "columns",
+  "machines",
+  "sessions",
   "phone",
   "open",
 ] as const;
@@ -86,11 +86,9 @@ const LAYOUT = [
 const RINGS = ["jump", "any", "clear"] as const;
 const PROGRAMMABLE = ["cli", "socket", "mcp", "scripts", "config"] as const;
 const MORE = [
-  "chief",
   "home",
   "floating",
   "search",
-  "machines",
   "history",
   "sidebar",
 ] as const;
@@ -114,6 +112,7 @@ const DEMOS = [
 
 const FAQ = [
   "whatIs",
+  "os",
   "ghostty",
   "browser",
   "layout",
@@ -213,22 +212,14 @@ function Bullets({ items }: { items: { key: string; title: string; body: string 
 /**
  * cmux NEXT landing page, the home page of the cmux NEXT copy of the site
  * (app/lib/next-edition.ts). It keeps the cmux.com home page layout (one text
- * column, bullet one-liners, wide product shots) and leads with everything
- * cmux puts in one app, then layout, notification rings and programmability.
+ * column, bullet one-liners, wide product shots) and leads with the pitch,
+ * the open-source multiplexer for agentic work: what it brings together, why
+ * it is not an OS, then layout, notification rings and programmability.
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
+  const locale = useLocale();
 
-  const download = (
-    <a
-      href={CMUX_NEXT_DOWNLOAD_PATH}
-      className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
-      style={ctaButtonStyle}
-    >
-      <AppleMark />
-      {t("download")}
-    </a>
-  );
 
   const stripTags = (s: string) => s.replace(/<\/?[a-zA-Z]+>/g, "");
   const faqJsonLd = {
@@ -257,7 +248,7 @@ export default function NextLandingPage() {
       <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
         <div className="flex items-center gap-4 mb-10">
           <img
-            src="/next/icon-96.webp"
+            src="/logo.png"
             // Decorative: the heading beside it already names the app.
             alt=""
             width={48}
@@ -267,22 +258,34 @@ export default function NextLandingPage() {
           <h1 className="text-2xl font-semibold tracking-tight">{`cmux ${nextEditionShortName()}`}</h1>
         </div>
 
-        <p className="text-lg leading-relaxed mb-3 text-foreground text-balance">
-          {t("landing.tagline")}
-        </p>
+        {/* English cycles the blank in "The open-source ___ multiplexer for
+            agentic work." through the c-words; other locales keep the static
+            tagline until they have their own word list. */}
+        {locale === "en" ? (
+          <CyclingTagline
+            className="text-lg leading-relaxed mb-3 text-foreground"
+            label={t("landing.tagline")}
+            before={t("landing.taglineCycle.before")}
+            after={t("landing.taglineCycle.after")}
+            words={t.raw("landing.taglineCycle.words") as string[]}
+          />
+        ) : (
+          <p className="text-lg leading-relaxed mb-3 text-foreground text-balance">
+            {t("landing.tagline")}
+          </p>
+        )}
         <p
           className="text-base text-muted text-pretty lg:-mr-32 xl:-mr-48"
           style={{ lineHeight: 1.5 }}
         >
           {t("landing.subtitle")}
         </p>
-        <p className="mt-3 text-[15px] font-medium text-foreground">{t("landing.proof")}</p>
 
         <div
           className="flex flex-wrap items-center gap-3"
           style={{ marginTop: 21, marginBottom: 10 }}
         >
-          {download}
+          <DownloadButton location="next-hero" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
           <GitHubButton location="next" />
         </div>
         <p className="text-[13px] text-muted mb-4">
@@ -305,15 +308,28 @@ export default function NextLandingPage() {
           </noscript>
         </div>
 
+        {/* Features: one line each, like the cmux home page's list. Each body
+            carries its locale's separator (": " in English). */}
         <section className="mb-10">
           <SectionTitle>{t("landing.oneApp.title")}</SectionTitle>
-          <Bullets
-            items={ONE_APP.map((key) => ({
-              key,
-              title: t(`landing.oneApp.items.${key}.title`),
-              body: t(`landing.oneApp.items.${key}.body`),
-            }))}
-          />
+          <ul className="space-y-3 text-[15px]" style={{ lineHeight: 1.275 }}>
+            {ONE_APP.map((key) => (
+              <li key={key} className="flex gap-3">
+                <span className="text-muted shrink-0">-</span>
+                <span>
+                  <strong className="font-medium">{t(`landing.oneApp.items.${key}.title`)}</strong>
+                  <span className="text-muted">{t(`landing.oneApp.items.${key}.body`)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="mb-10">
+          <SectionTitle>{t("landing.notAnOs.title")}</SectionTitle>
+          <p className="text-[15px]" style={{ lineHeight: 1.5 }}>
+            {t("landing.notAnOs.body")}
+          </p>
         </section>
 
         <section className="mb-12">
@@ -409,7 +425,7 @@ export default function NextLandingPage() {
         </section>
 
         <div className="flex flex-wrap items-center justify-center gap-3 mt-12">
-          {download}
+          <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
         </div>
       </main>
     </div>

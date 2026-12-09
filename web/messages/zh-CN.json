@@ -3549,54 +3549,65 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 应用的预览构建",
-    "metaTitle": "cmux NEXT — 终端、浏览器和智能体，尽在一款 Mac 应用",
-    "metaDescription": "cmux NEXT 把 Ghostty 终端、支持你的 Chrome 扩展的 Chromium 浏览器和你的编程智能体放进一款原生 Mac 应用，用纵向标签页、横向标签页、可滚动的列、屏幕和空间来布局。开源，用 Rust 和 Swift 编写。",
+    "metaTitle": "cmux NEXT — 面向 agent 工作的开源复用器",
+    "metaDescription": "cmux NEXT: 面向 agent 工作的开源复用器。Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。",
     "description": "cmux NEXT NIGHTLY 是下一版 cmux 的预览版，从最新提交自动构建。它以 cmux NIGHTLY（Bundle ID com.cmuxterm.app.nightly）的身份安装，因此会替换 cmux NIGHTLY，并可与 cmux 并行运行。需要搭载 Apple 芯片的 Mac。",
     "download": "下载 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。",
     "landing": {
-      "tagline": "你的终端、你的浏览器、你的智能体。一款应用。",
-      "subtitle": "Ghostty 终端、支持你的 Chrome 扩展的 Chromium 浏览器，还有智能体对话，用纵向标签页、横向标签页、窗格和屏幕来布局。",
-      "proof": "开源 · Rust + Swift · 不用 Electron",
+      "tagline": "面向 agent 工作的开源复用器。",
+      "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更高版本 · 可与 cmux 并行运行",
       "heroAlt": "cmux NEXT: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
       "docsLink": "阅读文档",
       "oneApp": {
-        "title": "一款应用",
+        "title": "功能特性",
         "items": {
-          "ghostty": {
-            "title": "Ghostty 终端",
-            "body": "每个终端都是 Ghostty，由 libghostty 在 GPU 上渲染。你的 Ghostty 配置、主题、字体和快捷键都会沿用。"
+          "chief": {
+            "title": "Chief",
+            "body": "：说出你想做的事，它会启动 agent 并汇报结果"
+          },
+          "agents": {
+            "title": "agent 聊天",
+            "body": "：Claude Code、Codex、OpenCode 和 Pi 以标签页运行，显示工具调用和差异"
           },
           "chromium": {
             "title": "Chromium 浏览器",
-            "body": "浏览器标签页运行 Chromium，也就是 Chrome 所用的引擎，带 DevTools（⌥⌘I）和配置文件。任意标签页或网站也可改用 WebKit。"
+            "body": "：支持 Chrome 扩展的真正浏览器标签页"
           },
-          "extensions": {
-            "title": "Chrome 扩展",
-            "body": "从 Chrome Web Store 安装：密码管理器、广告拦截器和开发者工具都能用。从 Chrome 导入 Cookie，标签页打开时即已登录。"
+          "browserUse": {
+            "title": "浏览器操作",
+            "body": "：agent 操作浏览器标签页来检查自己的工作"
           },
-          "sidebar": {
-            "title": "侧边栏和空间",
-            "body": "工作区像浏览器标签页一样沿侧边栏纵向排列。空间把不同的工作区集合分开，比如工作和个人，每个都有自己的颜色和主题。"
+          "computerUse": {
+            "title": "电脑操作",
+            "body": "：agent 在后台使用 Mac 上的其他应用"
           },
-          "layout": {
-            "title": "按你的方式布局",
-            "body": "纵向标签页、每个窗格里的横向标签页、分屏和屏幕。列可横向滚动，就像平铺式窗口管理器。"
+          "columns": {
+            "title": "可滚动的列",
+            "body": "：Niri 风格的列、屏幕和空间"
           },
-          "agents": {
-            "title": "有真正图形界面的智能体对话",
-            "body": "Claude Code、Codex、OpenCode 和 Pi 以对话标签页的形式运行，工具调用和差异都看得见。其他智能体都在终端中运行。"
+          "machines": {
+            "title": "远程与 Cloud",
+            "body": "：通过 SSH 在自己的机器上运行工作区，或在 cmux Cloud 上运行"
+          },
+          "sessions": {
+            "title": "始终运行",
+            "body": "：终端和 agent 在退出、更新和崩溃后继续运行"
           },
           "phone": {
-            "title": "iPhone 应用（测试版）",
-            "body": "在手机上回应智能体的权限请求。"
+            "title": "iPhone 应用",
+            "body": "：在手机上回应 agent 的权限请求"
           },
           "open": {
             "title": "开源",
-            "body": "源代码在 GitHub 上。用 Rust 和 Swift 编写的原生应用：不用 Electron，不用 Tauri。"
+            "body": "：原生 Rust + Swift，没有 Electron"
           }
         }
+      },
+      "notAnOs": {
+        "title": "是复用器，不是操作系统",
+        "body": "cmux 不会取代你的编辑器、你的智能体或你的机器，而是把它们汇集在一起：Claude Code、Codex 等照旧工作，cmux 为每一个提供位置，让它持续运行，并告诉你哪一个需要你。"
       },
       "layout": {
         "title": "布局",
@@ -3724,10 +3735,6 @@
       },
       "featuresTitle": "cmux NEXT 还有这些",
       "features": {
-        "chief": {
-          "title": "Chief",
-          "body": "告诉它你想做什么。它会启动智能体，把大任务交给子智能体，并向你汇报。"
-        },
         "home": {
           "title": "Home",
           "body": "Chief 和所有智能体共用一个对话列表，有智能体需要你时会显示未读圆点。"
@@ -3739,10 +3746,6 @@
         "search": {
           "title": "搜索一切",
           "body": "⌘⇧A 可查找工作区、标签页、智能体对话、浏览器历史和过往命令。"
-        },
-        "machines": {
-          "title": "你的机器",
-          "body": "通过 SSH 运行工作区，或在空闲时会暂停的 cmux Cloud 机器上运行（cmux Pro）。"
         },
         "history": {
           "title": "带上你的历史记录",
@@ -3757,7 +3760,11 @@
       "faq": {
         "whatIs": {
           "q": "什么是 cmux NEXT？",
-          "a": "它是下一版 cmux，从零重新构建：基于 Rust 内核的原生 Swift 应用，终端用 Ghostty，浏览器标签页用 Chromium。目前以 NEXT NIGHTLY 的形式预览，会自动更新，并将成为 cmux 的主应用。"
+          "a": "面向 agent 工作的开源复用器，也是下一版 cmux。一款原生 Mac 应用，以 Swift 写在 Rust 内核之上，把你的智能体、Ghostty 终端和 Chromium 浏览器标签页汇集在一起，运行在这台 Mac、你自己的机器或 cmux Cloud 上，并由 Chief 统一协调。目前以 NEXT NIGHTLY 的形式预览，会自动更新，并将成为 cmux 的主应用。"
+        },
+        "os": {
+          "q": "cmux 是操作系统吗？",
+          "a": "不是。cmux 是一款应用，在你的 Mac 上与编辑器和其他工具并排运行。它把你已经在用的东西，智能体、终端、浏览器标签页和机器，复用到一个窗口中，并在窗口关闭后让它们继续在后台运行。"
         },
         "ghostty": {
           "q": "cmux 和 Ghostty 是什么关系？",
@@ -3809,7 +3816,7 @@
         },
         "tmux": {
           "q": "它和 tmux 相比如何？",
-          "a": "cmux 同样是终端复用器，外加一个原生 Mac 应用：同一个会话可以在应用中、在终端界面中（运行 <code>cmux</code>）以及从你的其他机器上查看。它保留了 <code>splitw</code> 和 <code>send-keys</code> 等 tmux 风格的简写（<code>cmux help shorthands</code>）。很多人仍在 cmux 终端里运行 tmux，一切照常。"
+          "a": "tmux 复用终端；cmux 复用 agent 工作：终端、智能体对话、浏览器标签页和机器，外加一个原生 Mac 应用。同一个会话可以在应用中、在终端界面中（运行 <code>cmux</code>）以及从你的其他机器上查看。它保留了 <code>splitw</code> 和 <code>send-keys</code> 等 tmux 风格的简写（<code>cmux help shorthands</code>）。很多人仍在 cmux 终端里运行 tmux，一切照常。"
         },
         "skills": {
           "q": "cmux 有面向智能体的技能吗？",
