@@ -517,6 +517,32 @@ class ApplyTests(RepoCase):
         self.assertEqual(json.loads(report_path.read_text())["files"][0]["action"], "removed")
         self.assertNotIn("nightly-next/leak.png", self.remote_paths())
 
+    def test_cli_marks_only_unremoved_or_unreadable_files_as_blocking(self) -> None:
+        start = self.commit({"README.md": "hi"})
+        end = self.commit({"nightly-next/leak.png": "x"})
+        output = self.root / "github-output"
+        quiet = {**GIT_ENV, "GITHUB_STEP_SUMMARY": "", "GITHUB_OUTPUT": str(output),
+                 "PR_MEDIA_PRIVATE_TERMS": "", "PR_MEDIA_AGENT_AUTHORS": ""}
+        argv = ["--repo", str(self.work), "--from", start, "--to", end, "--ocr", str(self.ocr), "--apply"]
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
+            self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(values["marker"], git("rev-parse", f"origin/{privacy.BRANCH}", cwd=self.work).strip())
+        self.assertNotIn("nightly-next/leak.png", self.remote_paths())
+
+        # --apply pushes the removal commit; continue from that remote tip before the next fixture commit.
+        git("fetch", "-q", "origin", cwd=self.work)
+        git("reset", "-q", "--hard", f"origin/{privacy.BRANCH}", cwd=self.work)
+        end = self.commit({"ui-lab/leak.png": "x"})
+        output.write_text("")
+        argv[argv.index("--from") + 1] = values["marker"]
+        argv[argv.index("--to") + 1] = end
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
+            self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(values["marker"], end)
+        self.assertIn("ui-lab/leak.png", self.remote_paths())
+
     def test_the_marker_skips_the_gates_own_removal_commit(self) -> None:
         start = self.commit({"README.md": "hi"})
         end = self.commit({"nightly-next/leak.png": "x"})
@@ -1350,6 +1376,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("refs/pr-media-privacy/scanned", text)
         self.assertIn("secrets.PR_MEDIA_PRIVATE_TERMS", text)
         self.assertIn("vars.PR_MEDIA_AGENT_AUTHORS", text)
+        self.assertIn("steps.scan.outputs.blocking == 'true'", text)
         for forbidden in ("gh pr comment", "gh issue", "statuses", "check-runs"):
             self.assertNotIn(forbidden, text)
 

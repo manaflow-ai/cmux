@@ -33,6 +33,20 @@ name: nightly-next tick
 # tick also sets NIGHTLY_NEXT_PROMOTE=1, without which newer revisions only
 # report. A schedule and workflow_run run only from the default branch: this
 # file must exist on main.
+#
+# The golden wake (Leo, 2026-12-08: "if it fucking built at 00:26, there's no reason why im getting it 2 fucking
+# hours later"; "1:37 and 3:20 is still long"). The golden Release compile (nightly-golden-compile.yml on
+# feat-cmux-next) is usually the last gate a commit passes, and nothing woke this tick when it went green: the
+# commit waited for the 5-minute cron (which GitHub often runs late), then a full walk from the tip (about a minute
+# per commit asked; 7 minutes in tick 48039676822), then the 10-minute cadence. On 2026-12-08 3fc62c3a went golden
+# at 10:10Z and its promotion was asked at 10:37Z. Now the compile job dispatches this file on main with
+# ready_sha=<that commit> the moment it writes the green status, and that tick: runs in its own group
+# (nightly-next-tick-ready: one runs and the newest waits, a newer wake replaces an older waiting one, so at most one
+# "next" is ever queued and it is the newest golden commit), skips the unstick job, applies the rolling rule's slots
+# with no cadence wait (golden compiles run one at a time, so golden wakes are already spaced by a compile), and
+# walks from the ready commit down instead of from the tip (no newer commit has a golden compile yet). Every slot
+# taken still holds it: the build's finish ticks again and takes the newest then. A wake from the feat-cmux-next
+# copy of this file is not this tick (it has no ready_sha input), so the sender names --ref main.
 on:
   workflow_run:
     workflows: ["cmux-next", "cmux-tui artifacts", "Nightly macOS build"]
@@ -44,6 +58,11 @@ on:
     inputs:
       sha:
         description: feat-cmux-next commit (40 hex) to ask for; empty asks for the newest buildable one
+        required: false
+        default: ''
+        type: string
+      ready_sha:
+        description: feat-cmux-next commit (40 hex) whose golden compile just went green (nightly-golden-compile.yml sends it); the tick asks it first and skips the even cadence
         required: false
         default: ''
         type: string
@@ -74,7 +93,12 @@ jobs:
     # after a first attempt (2026-10-28: every Blacksmith Linux size stopped starting jobs from
     # ~20:00Z); a tick's first attempt has run on the JIT VM since 2026-11-20, and
     # RUNNER_POOLS.linux_2 still moves a re-run between Blacksmith sizes.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
+    # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW". On 2026-12-08 both
+    # JIT labels starved (43 jobs queued, oldest 24 min) and no tick started from 04:02Z while a golden commit
+    # waited. The owned JIT VM stays the first attempt; a re-run now takes Blacksmith 2 vCPU instead of the secret
+    # JIT VM, which starves with it. Namespace is not offered: these jobs hold the App key, and only Blacksmith and
+    # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_fork_runner_routing.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # 15 minutes of work, plus the request step's 25-minute bound (its rate-limit waits
     # included, below). It was 75 for an hour of waits, and ticks then held the one tick group
     # 30+ minutes (2026-11-25 23:41Z to 11-26 02:45Z: the feed stood still for 3 hours).
@@ -91,7 +115,7 @@ jobs:
     # repository's GITHUB_TOKEN quota (nightly-next runs 40234225207 and
     # 40240049419 then failed with "API rate limit exceeded for installation").
     concurrency:
-      group: ${{ inputs.sha != '' && format('nightly-next-tick-{0}', github.run_id) || 'nightly-next-tick' }}
+      group: ${{ inputs.sha != '' && format('nightly-next-tick-{0}', github.run_id) || inputs.ready_sha != '' && 'nightly-next-tick-ready' || 'nightly-next-tick' }}
       cancel-in-progress: false
     permissions:
       # actions: read finds the Release compile; actions: write dispatches
@@ -356,7 +380,8 @@ jobs:
           SPARE_READ_TOKEN: ${{ steps.spare-read-token.outputs.token }}
           WINDOW_MINUTES: ${{ vars.NIGHTLY_NEXT_ROLLING_MINUTES || '10' }}
           NIGHTLY_NEXT_SLOTS: ${{ vars.NIGHTLY_NEXT_SLOTS || '1' }}
-          CADENCE_MINUTES: ${{ vars.NIGHTLY_NEXT_CADENCE_MINUTES || '10' }}
+          # A golden wake waits out no cadence (header: the golden wake); the slot rule still holds it.
+          CADENCE_MINUTES: ${{ inputs.ready_sha != '' && '0' || vars.NIGHTLY_NEXT_CADENCE_MINUTES || '10' }}
           GH_BUDGET_WAIT_ATTEMPTS: "1"
           GH_APP_TOKEN_ATTEMPTS: "1"
         run: python3 .tick-tooling/scripts/ci/nightly_next_rolling.py --repo "$GITHUB_REPOSITORY" --tip "$(git rev-parse HEAD)" --window-minutes "$WINDOW_MINUTES" --slots "$NIGHTLY_NEXT_SLOTS" --cadence-minutes "$CADENCE_MINUTES"
@@ -381,6 +406,7 @@ jobs:
           TICK_WALK_BUDGET_SECONDS: "900"
           TICK_SCAN_SECONDS: "180"
           TICK_WALK_MAX_COMMITS: "400"
+          READY_SHA: ${{ inputs.ready_sha }}
         run: |
           set -euo pipefail
           # The tip's cmux-tui tree is often still publishing, so walk back
@@ -543,6 +569,19 @@ jobs:
             (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
             git rev-list --first-parent -n "$walk_n" HEAD > "$walk"
             echo "walking $walk_n first-parent commits (nightly-next unread)"
+          fi
+          # 6c. A golden wake (header) starts the walk at its ready commit: every newer commit still waits for its
+          #     golden compile (they run one at a time, the newest waiting), so asking them first only spent about a
+          #     minute each. A ready commit not in the walk (already on nightly-next, or on a line without it) walks
+          #     as before.
+          if [[ "$READY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            at="$(grep -nxF "$READY_SHA" "$walk" | head -n 1 | cut -d: -f1 || true)"
+            if [[ -n "$at" ]]; then
+              tail -n "+$at" "$walk" > "$walk.ready" && mv "$walk.ready" "$walk"
+              echo "golden wake: walking from ${READY_SHA:0:12}, passing over the $((at - 1)) newer commits with no golden compile yet"
+            else
+              echo "golden wake: ${READY_SHA:0:12} is not among the commits above nightly-next that fast-forward from it; walking as before"
+            fi
           fi
           # 3b. The stall alarm, before the walk. The walk takes up to TICK_WALK_BUDGET_SECONDS and
           #     about 95% of ticks are replaced (concurrency group) before it ends, so the
@@ -758,10 +797,15 @@ jobs:
   # the job's GITHUB_TOKEN for its writes and the cmux-bot App token for its reads; it never cancels a
   # nightly (nightly_next_stuck_run.py).
   unstick:
-    if: github.repository == 'manaflow-ai/cmux' && inputs.sha == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.name == 'Nightly macOS build'))
+    if: github.repository == 'manaflow-ai/cmux' && inputs.sha == '' && inputs.ready_sha == '' && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.head_branch != 'nightly-next' || github.event.workflow_run.name == 'Nightly macOS build'))
     # The linux_2 pool's members (.github/runners.json), named here, because this job holds an App key:
     # no variable may put it on a machine this line does not name (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
+    # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW". On 2026-12-08 both
+    # JIT labels starved (43 jobs queued, oldest 24 min) and no tick started from 04:02Z while a golden commit
+    # waited. The owned JIT VM stays the first attempt; a re-run now takes Blacksmith 2 vCPU instead of the secret
+    # JIT VM, which starves with it. Namespace is not offered: these jobs hold the App key, and only Blacksmith and
+    # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_fork_runner_routing.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # Two bounded steps of reads and at most one cancel and one re-run.
     timeout-minutes: 25
     concurrency:
@@ -944,6 +988,78 @@ jobs:
           GH_APP_TOKEN_ATTEMPTS: "1"
         working-directory: .tick-tooling
         run: bash scripts/ci/app_ffi_repin_stall.sh "$GITHUB_REPOSITORY"
+
+      # A golden compile whose Mac job never gets a runner holds its workflow's concurrency group (cancel-in-progress is
+      # false so a started compile always finishes), and GitHub cancels every newer pending run behind it. On
+      # 2026-12-08 run 48004775012's compile sat queued 06:50-08:31Z (101 min, no runner) and 48036753795's
+      # 10:10-11:59Z (109 min), 36 newer runs were cancelled, no commit got nightly-golden/compile, and no NIGHTLY
+      # published 07:11-10:17Z. Picked-up compiles that day waited 0.1-6.2 min for a runner. So: when a newer run
+      # waits in the group and the held run's compile is still queued (no runner, no step started) past twice the
+      # longest pickup of the last 10 picked-up golden compiles, cancel the held run; the newer one then starts. A
+      # started compile is never cancelled, and with fewer than 5 measured pickups nothing is cancelled.
+      # Leo's order (via the coordinator, 2026-12-08): a newer commit's run supersedes a queued, not-started older one.
+      - name: Supersede a golden compile that never got a runner
+        if: always() && inputs.sha == '' && vars.GOLDEN_SUPERSEDE_QUEUED != 'off'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_ATTEMPTS: "1"
+          GH_APP_TOKEN_ATTEMPTS: "1"
+        shell: python3 -u {0}
+        run: |
+          import datetime, json, os, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def api(path, *args):
+              return json.loads(subprocess.run(["gh", "api", path, *args], check=True, capture_output=True, text=True, timeout=60).stdout or "{}")
+          # The golden compile workflow lives on feat-cmux-next, not on main (this file's branch), so it is found by
+          # its name on a pending run (one call, and the gate: nothing waits, nothing to supersede).
+          pending = [r for r in api("repos/%s/actions/runs?branch=feat-cmux-next&status=pending&per_page=100" % repo).get("workflow_runs", [])
+                     if r.get("name") == "nightly golden compile"]
+          if not pending:
+              print("no newer golden compile waits in the group; nothing to supersede")
+              raise SystemExit(0)
+          wf = "repos/%s/actions/workflows/%d/runs?branch=feat-cmux-next&per_page=" % (repo, pending[0]["workflow_id"])
+          def ts(s):
+              return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+          def compile_job(run_id):
+              jobs = api("repos/%s/actions/runs/%d/jobs?filter=latest&per_page=20" % (repo, run_id)).get("jobs", [])
+              return next((j for j in jobs if j.get("name") == "golden Release compile"), None)
+          now = datetime.datetime.now(datetime.timezone.utc)
+          held = []
+          # A run whose only started job waits for a runner reads "queued", not "in_progress" (run 48071892791,
+          # 2026-12-08: the first version of this step read only in_progress and never saw the held run).
+          for run in api(wf + "5&status=queued").get("workflow_runs", []) + api(wf + "5&status=in_progress").get("workflow_runs", []):
+              job = compile_job(run["id"])
+              if job and job.get("status") == "queued" and not job.get("runner_name") and not any(s.get("started_at") for s in job.get("steps") or []):
+                  held.append((run, (now - ts(job["created_at"])).total_seconds() / 60))
+          if not held:
+              print("the running golden compile has a runner; it finishes and the newer run follows")
+              raise SystemExit(0)
+          pickups = []
+          # Picked-up compiles end success or failure; the cancelled runs (most of the list) never had a runner.
+          finished = []
+          for page in range(1, 6):
+              runs = api(wf + "100&status=completed&page=%d" % page).get("workflow_runs", [])
+              finished += [r for r in runs if r.get("conclusion") in ("success", "failure")]
+              if len(finished) >= 10 or len(runs) < 100:
+                  break
+          for run in finished[:10]:
+              job = compile_job(run["id"])
+              first = next((s["started_at"] for s in (job or {}).get("steps") or [] if s.get("started_at")), None)
+              if job and job.get("runner_name") and first:
+                  pickups.append((ts(first) - ts(job["created_at"])).total_seconds() / 60)
+          if len(pickups) < 5:
+              print("only %d measured pickups; cancelling nothing" % len(pickups))
+              raise SystemExit(0)
+          bound = 2 * max(pickups)
+          print("pickups of the last %d picked-up compiles (min): %s; bound %.1f min" % (len(pickups), ", ".join("%.1f" % p for p in pickups), bound))
+          for run, age in held:
+              if age <= bound:
+                  print("run %d's compile has waited %.1f min for a runner, within %.1f" % (run["id"], age, bound))
+                  continue
+              subprocess.run(["gh", "api", "-X", "POST", "repos/%s/actions/runs/%d/cancel" % (repo, run["id"])], check=True, timeout=60)
+              print("::notice title=golden compile superseded::run %d (%s) waited %.1f min with no runner (bound %.1f min, twice the longest of %d pickups); cancelled so the newer pending run starts" % (run["id"], run["head_sha"][:12], age, bound, len(pickups)))
 
       # This job's spend: the pool again and the difference from the reading above (an upper
       # bound, since every job holding a cmux-bot token spends the same pool).

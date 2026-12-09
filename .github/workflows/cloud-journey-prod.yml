@@ -249,23 +249,38 @@ jobs:
           # the repository's 10 GB cache store churning (every entry evicted within ~35 min on 2026-11-28).
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
+      # Restore only: "Save the built Zig global cache" saves it after a good build, as for the rust target below.
       - name: Restore the Zig global cache
+        id: zig-cache
         if: env.SELECTED == 'true'
         continue-on-error: true
         uses: ./.github/actions/zig-global-cache
+        with:
+          save: "false"
+      # Restore only. rust-cache saves once per key and never on a full match, so a save from a run whose build failed
+      # (its fallback step deletes cmux-tui/target) kept a registry-only entry that every later run restored and then
+      # rebuilt all crates from (run 48221338832 saved it). The step after the build saves a good build's target.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        id: rust-cache
         if: env.SELECTED == 'true'
         continue-on-error: true
         with:
-          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          save-if: false
           workspaces: cmux-tui
           # rust-cache deletes ~/.cargo/bin otherwise (tests/test_ci_rust_cache_keeps_runner_bin.py).
           cache-bin: false
           # Keyed on the pinned toolchain and the lockfile, not rust-cache's environment hash: that hashes every
           # toolchain the runner keeps, which differs per pool runner, so each run missed and saved a new 667 MB
           # `v0-rust-journey-...` entry that nothing read (feat-cmux-next tests/test_ci_no_run_scoped_cache_keys.py).
-          shared-key: journey-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          # journey-built-: a new name, so no run restores the registry-only `journey-` entry again.
+          shared-key: journey-built-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
+      - name: Free cmux-tui target disk before build
+        if: env.SELECTED == 'true'
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         if: env.SELECTED == 'true'
@@ -278,6 +293,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
@@ -287,6 +303,30 @@ jobs:
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
+      # Saves this run's target only when the build succeeded and the restore missed
+      # (tests/test_ci_cache_saves_only_built_output.py).
+      - name: Save the built cmux-tui target
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: env.SELECTED == 'true' && steps.build-cmux-tui.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with:
+          lookup-only: true
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          workspaces: cmux-tui
+          cache-bin: false
+          shared-key: journey-built-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          add-rust-environment-hash-key: false
+      - name: Save the built Zig global cache
+        if: env.SELECTED == 'true' && steps.build-cmux-tui.outcome == 'success' && steps.zig-cache.outputs.save-key != ''
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        env:
+          # The GitHub store here (no backend), but every cache-save caller declares the R2 URL
+          # (tests/test_ci_r2_cache_public_url.py).
+          CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
+        with:
+          path: ${{ steps.zig-cache.outputs.dir }}
+          key: ${{ steps.zig-cache.outputs.save-key }}
       # The binary the journey runs: this build, else the journey commit's published build, else the Cloud machine
       # channel's (the last green; scripts/cmux-next/cloud-journey-prebuilt-tui.py checks each against its manifest's
       # sha256). The summary names which. With none the journey is not run: never a red or a green.
@@ -303,6 +343,11 @@ jobs:
             exit 0
           fi
           echo "::warning title=cmux-tui build failed::the journey runs a published cmux-tui instead"
+          # The failed build's output goes first: a build that stopped on a full work disk left it full, so the
+          # published build's download, setup-bun and the red-journey report all failed ENOSPC after it (runs
+          # 48087048573, 48091245515, 48096232040). The journey runs the published binary, never this target.
+          df -h cmux-tui 2>/dev/null | tail -1 | sed 's/^/work disk before freeing the failed build: /'
+          rm -rf cmux-tui/target
           if [ -f scripts/cmux-next/cloud-journey-prebuilt-tui.py ] \
             && python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/tui.out"; then
             cat "$RUNNER_TEMP/tui.out" >> "$GITHUB_OUTPUT"
@@ -532,6 +577,10 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache
         uses: ./.github/actions/zig-global-cache
+      - name: Free cmux-tui target disk before build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
+        run: python3 scripts/ci/cargo-disk-room.py
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         working-directory: cmux-tui
@@ -539,6 +588,7 @@ jobs:
           CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |

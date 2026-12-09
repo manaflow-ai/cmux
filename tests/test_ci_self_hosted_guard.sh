@@ -1403,7 +1403,9 @@ check_no_github_hosted_runners() {
   #     the persistent Linux pool registers cmux-linux, cmux-fleet-linux-x64 and every
   #     blacksmith-{2,4,8,16,32}vcpu-ubuntu-2404 label (cmuxterm-hq linux-runner-pool
   #     pool.sh, hq#15393), so a fork's code takes the one ephemeral label outside that
-  #     set (#47956 review; tests/test_ci_fork_runner_routing.py POOL_REGISTERED_LABELS);
+  #     set (#47956 review; tests/test_ci_fork_runner_routing.py POOL_REGISTERED_LABELS).
+  #     The same branch may test `startsWith(github.event_name, 'pull_request')`, which
+  #     also covers pull_request_target's fork heads;
   #   - the same 'ubuntu-24.04' for a dispatch that runs a caller-chosen commit, which may be
   #     a fork's: `needs.resolve-ref.outputs.trusted_ref != 'true' && 'ubuntu-24.04'` (the
   #     ref is not a branch head of this repository) or `github.event_name ==
@@ -1415,7 +1417,7 @@ check_no_github_hosted_runners() {
   # scalar list items, dispatch defaults, and every *RUNNER* key (env mirrors
   # and inputs feed runs-on too).
   local hosted='(^|[^A-Za-z0-9_-])(ubuntu-(latest|slim|[0-9]{2}[.][0-9]{2}(-arm)?)|macos-(latest|[0-9]+(-intel|-large|-xlarge|-arm64)?)|windows-(latest|[0-9]{4}(-arm)?|11-arm))([^A-Za-z0-9_.-]|$)'
-  local fork_branch="(github[.]repository_owner != 'manaflow-ai' [&][&] ('[A-Za-z0-9._-]+'|matrix[.]hosted_runner)|github[.]event_name == 'pull_request' [&][&] github[.]event[.]pull_request[.]head[.]repo[.]full_name != github[.]repository( [&][&] !contains[(]fromJSON[(]inputs[.]owned_head_repos[)], github[.]event[.]pull_request[.]head[.]repo[.]full_name[)])? [&][&] 'ubuntu-24[.]04'|needs[.]resolve-ref[.]outputs[.]trusted_ref != 'true' [&][&] 'ubuntu-24[.]04'|github[.]event_name == 'workflow_dispatch' [&][&] inputs[.]ref != '' [&][&] 'ubuntu-24[.]04')"
+  local fork_branch="(github[.]repository_owner != 'manaflow-ai' [&][&] ('[A-Za-z0-9._-]+'|matrix[.]hosted_runner)|(github[.]event_name == 'pull_request'|startsWith[(]github[.]event_name, 'pull_request'[)]) [&][&] github[.]event[.]pull_request[.]head[.]repo[.]full_name != github[.]repository( [&][&] !contains[(]fromJSON[(]inputs[.]owned_head_repos[)], github[.]event[.]pull_request[.]head[.]repo[.]full_name[)])? [&][&] 'ubuntu-24[.]04'|needs[.]resolve-ref[.]outputs[.]trusted_ref != 'true' [&][&] 'ubuntu-24[.]04'|github[.]event_name == 'workflow_dispatch' [&][&] inputs[.]ref != '' [&][&] 'ubuntu-24[.]04')"
   local trusted_list='fromJSON[(]'"'"'[[]"ubuntu-24[.]04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"(,"blacksmith-8vcpu-ubuntu-2404")?(,"cmux-need-secret")?[]]'"'"'[)], vars[.]CI_TRUSTED_RUNNER'
   # "<workflow>:<line content>" -> why it stays GitHub-hosted. Exact lines only.
   # This is the whole allowlist: every other Linux job takes a Blacksmith label
@@ -1431,7 +1433,10 @@ check_no_github_hosted_runners() {
   # onto another job is still a hosted label. The validator prints the exact
   # exception lines the scan below admits.
   local light_out
-  if ! light_out="$(python3 - "$ROOT_DIR" <<'PY_LIGHT'
+  # The program is read before the command substitution, not as a heredoc inside it:
+  # macOS /bin/bash 3.2 misparses a heredoc inside $(...) and refuses this whole file.
+  local light_py
+  IFS= read -r -d '' light_py <<'PY_LIGHT' || true
 import json, pathlib, re, sys, yaml
 root = pathlib.Path(sys.argv[1])
 declared = json.loads((root / ".github/runners.json").read_text()).get("hosted_light_jobs", {})
@@ -1514,7 +1519,7 @@ for key, entry in declared.items():
         fail(f"{key}: its runs-on line must appear once in {workflow_name}, found {len(exact)}")
     print(f"{workflow_name}:{exact[0]}")
 PY_LIGHT
-)"; then
+  if ! light_out="$(python3 -c "$light_py" "$ROOT_DIR")"; then
     printf '%s\n' "$light_out" | grep '^FAIL:' | cut -c1-260
     exit 1
   fi
@@ -1574,6 +1579,7 @@ PY_LIGHT
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\",\"cmux-need-secret\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}" \
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}" \
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'ubuntu-24.04' || 'cmux-linux' }}" \
+               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-gate-control' }}" \
                '- blacksmith-6vcpu-macos-15' 'runs-on: blacksmith-4vcpu-ubuntu-2404-arm' '- warp-macos-15-arm64-6x'; do
     if printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/$trusted_list//g" | grep -Eq "$hosted"; then
       echo "FAIL: GitHub-hosted runner guard self-test flagged an allowed runner: $probe"
@@ -1855,7 +1861,10 @@ check_no_self_hosted_fleet_runners() {
   # or allowing secrets onto the shared nightly pool. RC and forks keep their
   # existing cloud routes; untrusted workflow triggers cannot use this exception.
   local nightly_bootstrap_line
-  nightly_bootstrap_line="$(python3 - "$ROOT_DIR/.github/workflows/nightly.yml" <<'PYTHON'
+  # The program is read before the command substitution, not as a heredoc inside it:
+  # macOS /bin/bash 3.2 misparses a heredoc inside $(...) and refuses this whole file.
+  local nightly_bootstrap_py
+  IFS= read -r -d '' nightly_bootstrap_py <<'PYTHON' || true
 import json
 import re
 import sys
@@ -1930,7 +1939,7 @@ node = mapping(mapping(root["jobs"])["decide"])["runs-on"]
 if node.start_mark.line == node.end_mark.line:
     print(f"{path}:{node.start_mark.line + 1}:")
 PYTHON
-)" || return 1
+  nightly_bootstrap_line="$(python3 -c "$nightly_bootstrap_py" "$ROOT_DIR/.github/workflows/nightly.yml")" || return 1
   local hits="" line content content_without_allowed
   # Inspect runner-selection lines only: runs-on:, matrix `os:`, and scalar list
   # items (`  - <label>`, which covers dispatch runner dropdowns and multi-line

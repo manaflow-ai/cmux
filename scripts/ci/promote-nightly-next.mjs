@@ -308,6 +308,7 @@ export const NIGHTLY_WORKFLOW_PATH = '.github/workflows/nightly.yml';
 
 // G7: the golden Release compile (nightly-golden-compile.yml on feat-cmux-next, scripts/ci/nightly_golden.py)
 // sets this status on each commit it compiled and moves refs/golden/compile forward on success.
+// Only a red verdict holds a commit back; one still compiling or never compiled is promoted (RFD 0217).
 // The tick (request-nightly-next.sh golden_compiled) already took only a golden commit, but a dispatch
 // to this guard did not check: on 2026-12-06 a manual promote of 51c9810f38 (run 47629864068),
 // a commit with no golden status, shipped the Release compile break of 569eca77 (#74919).
@@ -843,7 +844,14 @@ export async function decide({
       } catch (error) {
         return refuse(`the ${GOLDEN_STATUS} status of ${sha} cannot be read (${error.status || error.message}); nothing promoted`);
       }
-      if (state !== 'success') {
+      // RFD 0217 (one build per commit; Leo, 2026-12-08: "is anything building?"): a commit whose golden compile
+      // has not finished (pending, or never ran because a newer push superseded it) is promoted itself, at once.
+      // Its nightly's own Release compile is its compile check, and a red one publishes nothing. Waiting cost a
+      // Mac queue plus a second 10-18 min compile of the same commit before every NIGHTLY. Only a red golden
+      // verdict (failure, error) still falls back to refs/golden/compile.
+      if (state !== 'success' && state !== 'failure' && state !== 'error') {
+        core?.notice?.(`${sha} has no ${GOLDEN_STATUS} verdict yet (${state || 'none'}); promoting it without waiting: its nightly's own Release compile is the compile check and a red one publishes nothing.`);
+      } else if (state !== 'success') {
         let relation;
         try {
           relation = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${goldenHead}...${sha}` })).data.status;

@@ -359,7 +359,7 @@ jobs:
       - python-preflight
       - registry-preflight
     # This job enters the release environment and uses the same runner pool as cut-tags.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     permissions:
       actions: read
       contents: read

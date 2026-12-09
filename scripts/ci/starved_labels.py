@@ -70,6 +70,11 @@ FLEET_PREFIX = "glaeda-"
 # The owned Linux label: ephemeral runners a reconciler boots per queued job. When that reconciler cannot
 # boot one, a job waits here as silently as on a held glaeda label (run 43807536777: 13 h, 2026-11-16).
 FLEET_LINUX = "cmux-fleet-linux-x64"
+# The one-job owned Linux labels (owned_linux_spill.one_job(): cmux-gcp-*-jit-x64, cmux-need-*, by pattern) are in scope
+# too: a job queued there 10 min with nothing on the label running or started has no carrier, the alert NOW pages
+# (Leo, 2026-12-08: "but we've literally been at gcp 0 for like days now").
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_linux_spill  # noqa: E402
 # The persistent Linux pool: its runners carry both cmux-linux and FLEET_LINUX, and same-repository
 # jobs name cmux-linux, so a pool that stops listening starves that label too.
 PERSISTENT_LINUX = "cmux-linux"
@@ -114,7 +119,8 @@ def parse_time(value: str | None) -> dt.datetime | None:
 def fleet_key(job: Mapping[str, Any]) -> str:
     """The fleet labels a job asked for, joined; "" when it asked for none."""
     return "+".join(sorted({str(label) for label in job.get("labels") or ()
-                            if str(label).startswith(FLEET_PREFIX) or str(label) in FLEET_LINUX_LABELS}))
+                            if str(label).startswith(FLEET_PREFIX) or str(label) in FLEET_LINUX_LABELS
+                            or owned_linux_spill.one_job(label)}))
 
 
 def _served(job: Mapping[str, Any], now: dt.datetime, after: dt.timedelta) -> bool:

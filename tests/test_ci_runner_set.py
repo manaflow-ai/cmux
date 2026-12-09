@@ -43,7 +43,9 @@ INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
 # behind the heavy jobs on the pool they share.
 POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
-POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
+# fromJSON(vars.RUNNER_POOLS).pool, or a cmux-need-* trait label read by name: fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-4c'].
+# `_dead`, `_updated` and the other underscore keys are the writer's records, not pools.
+POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?\)(?:\.([A-Za-z0-9][A-Za-z0-9_]*)|\['(cmux-need-[a-z0-9-]+)'\])")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
@@ -83,6 +85,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'admission-placement', 'late-placement'}),
     'cmux-next-post-merge-dispatch.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
+    'cmux-next-tip-swift-suite-dispatch.yml': ('tip suite dispatcher holds the cmux-bot App key: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'dispatch'}),
     'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'heal'}),
     'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -425,7 +429,7 @@ class WorkflowTests(unittest.TestCase):
     def test_every_pool_read_names_a_declared_pool(self) -> None:
         pools = set(json.loads(RUNNERS.read_text(encoding="utf-8"))["pools"]) - {"$comment"}
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            for pool in POOL_READ.findall(path.read_text(encoding="utf-8")):
+            for pool in (dotted or named for dotted, named in POOL_READ.findall(path.read_text(encoding="utf-8"))):
                 with self.subTest(workflow=path.name, pool=pool):
                     self.assertIn(pool, pools)
 

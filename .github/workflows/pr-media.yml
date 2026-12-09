@@ -62,7 +62,7 @@ jobs:
     # request changes the app and a tour surface (pr_media.py gate); plan runs only then, or when this could not
     # tell (any output but `false`). vars.PR_MEDIA_LINUX_GATE=0 turns it off: plan runs for every CI completion.
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.PR_MEDIA_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read

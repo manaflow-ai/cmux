@@ -1,0 +1,260 @@
+"use client";
+
+import { useState } from "react";
+import {
+  ClaudeMark,
+  CopilotMark,
+  GeminiMark,
+  OpenAIMark,
+  OpenCodeMark,
+} from "./brand-marks";
+import {
+  MODEL_CATALOG,
+  REASONING_LEVELS,
+  type ModelOption,
+  type ProviderId,
+  type ReasoningLevel,
+} from "./interactive-data";
+import { Search } from "./icons";
+
+type Props = {
+  open: boolean;
+  selectedModel: ModelOption;
+  reasoning: ReasoningLevel;
+  fastMode: boolean;
+  placement?: "below" | "above";
+  forcedProvider?: ProviderId | null;
+  onSelectModel: (model: ModelOption) => void;
+  onSelectReasoning: (level: ReasoningLevel) => void;
+  onToggleFast: () => void;
+  onClose: () => void;
+};
+
+function CheckIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 6.2 5 8.6l4.6-5.2"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function StarOutline() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Exact 3-column Model Picker Popover matched pixel-for-pixel to cmux NEXT Screenshot 6:
+ * Left provider icon rail (44px) | Middle searchable model list | Right Reasoning + Fast toggle.
+ */
+export function ModelPickerPopover({
+  open,
+  selectedModel,
+  reasoning,
+  fastMode,
+  placement = "below",
+  forcedProvider = null,
+  onSelectModel,
+  onSelectReasoning,
+  onToggleFast,
+  onClose,
+}: Props) {
+  const [localProvider, setLocalProvider] = useState<ProviderId>("claude");
+  const [query, setQuery] = useState("");
+  const provider = forcedProvider ?? localProvider;
+
+  if (!open) return null;
+
+  const q = query.trim().toLowerCase();
+  const visibleModels = MODEL_CATALOG.filter((m) => {
+    if (q) return m.name.toLowerCase().includes(q) || m.provider.includes(q);
+    if (provider === "favorites") return Boolean(m.favorite);
+    if (provider === "account") return m.provider === "claude";
+    return m.provider === provider;
+  });
+
+  const railItems: { id: ProviderId; label: string; render: () => React.ReactNode }[] = [
+    {
+      id: "account",
+      label: "Claude account",
+      render: () => (
+        <span className="mp-avatar-wrap">
+          <span className="mp-avatar-disc">
+            <svg width="13.44" height="13.44" viewBox="0 0 12 12" fill="none" stroke="#0e0e10" strokeWidth="1.1" aria-hidden="true">
+              <circle cx="6" cy="4.2" r="2.1" />
+              <path d="M2.2 10.6c.6-2 2-3 3.8-3s3.2 1 3.8 3" strokeLinecap="round" />
+            </svg>
+          </span>
+          <span className="mp-avatar-badge">
+            <ClaudeMark size={9} />
+          </span>
+        </span>
+      ),
+    },
+    {
+      id: "favorites",
+      label: "Starred models",
+      render: () => <StarOutline />,
+    },
+    {
+      id: "claude",
+      label: "Claude",
+      render: () => <ClaudeMark size={16} />,
+    },
+    {
+      id: "openai",
+      label: "OpenAI",
+      render: () => <OpenAIMark size={16} />,
+    },
+    {
+      id: "gemini",
+      label: "Gemini",
+      render: () => <GeminiMark size={16} idSuffix="mp" />,
+    },
+    {
+      id: "opencode",
+      label: "OpenCode",
+      render: () => <OpenCodeMark size={16} />,
+    },
+    {
+      id: "copilot",
+      label: "Copilot",
+      render: () => <CopilotMark size={16} />,
+    },
+  ];
+
+  return (
+    <div
+      className={`mp-popover mp-${placement}`}
+      role="dialog"
+      aria-label="Model picker"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {/* Column 1: Left provider icon rail */}
+      <div className="mp-rail" role="tablist" aria-label="Providers">
+        {railItems.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={provider === item.id}
+            aria-label={item.label}
+            title={item.label}
+            className={`mp-rail-btn${provider === item.id ? " on" : ""}${index === 0 ? " mp-rail-corner" : ""}`}
+            data-tour={`mp-provider-${item.id}`}
+            onClick={() => {
+              setLocalProvider(item.id);
+              setQuery("");
+            }}
+          >
+            {item.render()}
+          </button>
+        ))}
+      </div>
+
+      {/* Column 2: Search + Model rows */}
+      <div className="mp-mid">
+        <div className="mp-search">
+          <Search size={14} strokeWidth={1.6} className="mp-search-ic" />
+          <div className="mp-search-input-wrap">
+            {!query && <span className="nt-amber-caret mp-caret" aria-hidden="true" />}
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Type to search models"
+              className="mp-search-input"
+              aria-label="Search models"
+            />
+          </div>
+        </div>
+
+        <div className="mp-list" role="listbox" aria-label="Models">
+          {visibleModels.map((model) => {
+            const active = model.id === selectedModel.id;
+            return (
+              <button
+                key={model.id}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`mp-row${active ? " on" : ""}`}
+                data-tour={`mp-model-${model.id}`}
+                onClick={() => {
+                  onSelectModel(model);
+                }}
+              >
+                <span className="mp-row-name">{model.name}</span>
+                {active && (
+                  <span className="mp-check">
+                    <CheckIcon />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {visibleModels.length === 0 && <div className="mp-empty">No models match “{query}”</div>}
+        </div>
+      </div>
+
+      {/* Column 3: Reasoning effort + Fast toggle */}
+      <div className="mp-right">
+        <div className="mp-right-head">Reasoning</div>
+        <div className="mp-reasoning-list" role="radiogroup" aria-label="Reasoning effort">
+          {REASONING_LEVELS.map((level) => {
+            const active = level === reasoning;
+            return (
+              <button
+                key={level}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`mp-row mp-reason-row${active ? " on-text" : ""}`}
+                data-tour={`mp-reason-${level.toLowerCase().replace(/\s+/g, "-")}`}
+                onClick={() => {
+                  onSelectReasoning(level);
+                  onClose();
+                }}
+              >
+                <span>{level}</span>
+                {active && (
+                  <span className="mp-check-right">
+                    <CheckIcon />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="mp-fast-foot">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={fastMode}
+            className="mp-fast-btn"
+            onClick={onToggleFast}
+          >
+            <span>Fast</span>
+            <span className={`mp-switch${fastMode ? " on" : ""}`}>
+              <span className="mp-switch-thumb" />
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

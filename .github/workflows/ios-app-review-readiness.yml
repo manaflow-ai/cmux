@@ -112,6 +112,26 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Checkout the gh rate-limit wait
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/github_token_pace.py
+            scripts/ci/app_spend_mark.py
+            scripts/ci/job_deadline.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Set the GitHub API wait deadline
+        run: bash .gh-budget-tooling/scripts/ci/job_deadline.sh --set 360
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+
       # The job token shares the repository's per-hour Actions budget with every
       # other workflow: 26 of the 90 failed push runs from 2026-11-19 to 11-26
       # ended in this step on "API rate limit exceeded for installation" after
@@ -293,7 +313,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux'
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.plan.outputs.sha }}

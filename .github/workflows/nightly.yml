@@ -329,7 +329,7 @@ jobs:
     # overflow.
     # There is no preceding picker; bounded overflow needs controller admission.
     # The nightly slot refuses RC/dogfood refs; keep their existing route.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-secret-nightly' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && github.run_attempt == 1 && 'mac-nightly' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-secret-nightly' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && github.run_attempt == 1 && fromJSON('["cmux-mac","cmux-s"]') || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.event.schedule != '17 */6 * * *' && 15 || 70 }}
     outputs:
       should_build: ${{ needs.decide-main.outputs.should_build || steps.decide.outputs.should_build }}
@@ -839,7 +839,9 @@ jobs:
             } else {
               decisionReason = 'The selected revision needs an app build and is not push-throttled.';
             }
-            core.notice(decisionReason);
+            // This workflow on main is the classic channel only. NIGHTLY NEXT builds and promotes from
+            // feat-cmux-next (nightly-next-tick.yml), so a skip here never means NIGHTLY NEXT skipped.
+            core.notice(`Classic main nightly (not NIGHTLY NEXT, which nightly-next-tick.yml on feat-cmux-next builds): ${decisionReason}`);
 
             const shouldPublish = !seedOnly && (isMainRef || isRcRef) && !buildOnly && !fastBuild;
             const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
@@ -908,7 +910,10 @@ jobs:
     # The one-job secret JIT VM on every attempt, a literal no variable can move. It holds the release App key, so
     # it never takes cmux-need-secret-nightly, which hosts that never hold the release key also serve
     # (tests/test_ci_secret_jobs_secret_jit.py test_release_jobs_take_only_the_secret_jit_label).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    # The tick's route (nightly-next-tick.yml): a re-run takes Blacksmith (Leo, 2026-12-08: "why cant we just use
+    # more blacksmith and namepsace to unstuck these NOW"); on 2026-12-08 promote run 47985650619 queued here on the
+    # starved JIT label and held this group while the feed stood 2 hours behind.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # One header-directed quota-reset wait (at most 65m), then the guard/move.
     timeout-minutes: 90
     permissions:
@@ -2425,8 +2430,18 @@ jobs:
 
       - name: Pause before attesting again
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        timeout-minutes: 16
-        run: sleep 900
+        # A fixed 15 min was not enough: run 47972178136 (1c88fdfdf, 12-08) was refused at 02:43Z and again at
+        # 02:58Z, inside the same rate-limit hour, and the built NIGHTLY failed. The repo's budget wait
+        # (gh_budget_wait.sh --reserve, which honors the job's deadline) holds until the job token's core budget is
+        # back; when it returns at once (the budget reads healthy or is unreadable), the old 15 min pause stands.
+        timeout-minutes: 42
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "2400"
+        run: |
+          started=$SECONDS
+          bash scripts/ci/gh_budget_wait.sh --reserve 100 || true
+          if (( SECONDS - started < 60 )); then sleep 900; fi
 
       - name: Attest immutable SSH daemon assets (again)
         if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'

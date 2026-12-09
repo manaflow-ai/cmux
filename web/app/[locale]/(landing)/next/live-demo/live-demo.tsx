@@ -1,384 +1,1320 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AppWindow } from "./app-window";
-import { Cursor } from "./cursor";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChiefPane, INITIAL_CHIEF_ITEMS, type ChiefItem } from "./chief-pane";
 import {
-  AGENT_ASK,
-  AGENT_DONE,
-  CONTENT_W,
-  DEV_OUTPUT,
-  DIVIDER,
-  GIT_HELP,
-  type BrowserTab,
-  type Line,
-  type NewTab,
-  type State,
-  STAGE_H,
-  STAGE_W,
-  type TerminalTab,
-  colors,
-  initialState,
-} from "./model";
+  ART_OVERLAY_LAYERS,
+  InteractiveCommandPalette,
+  type DemoBackgroundId,
+  type PaletteSubpage,
+} from "./command-palette";
+import {
+  INITIAL_WORKSPACES,
+  MACHINES,
+  MODEL_CATALOG,
+  PROJECTS,
+  type DemoWorkspace,
+  type ModelOption,
+  type PermissionMode,
+  type ProviderId,
+  type ReasoningLevel,
+} from "./interactive-data";
+import { InteractiveSidebar, SidebarToggleGlyph } from "./interactive-sidebar";
+import { PaneDragGhost } from "./pane-drag-ghost";
+import { PaneRenderer, type DragHoverTarget, type PaneRenderCallbacks } from "./pane-renderer";
+import {
+  activeBrowserTabInTree,
+  addTabToPane,
+  closeTabInPane,
+  countPanes,
+  createBrowserTabItem,
+  createChatTabItem,
+  createNewTabItem,
+  createTerminalTabItem,
+  createWorkspaceLayout,
+  defaultSampleDiff,
+  findPane,
+  moveTabWithDrop,
+  selectTabInPane,
+  splitPaneWithTab,
+  updateSplitRatio,
+  updateTabInPane,
+  type LayoutNode,
+  type PaneTab,
+} from "./pane-tree";
+import { DEMO_STAGE_W, TourCursor } from "./tour-cursor";
+import {
+  AUDIT_DURATION_SEC,
+  SPAWNED_PRS_WS_ID,
+  TOUR_CHIEF_PROMPT,
+  TOUR_CUSTOM_WS_ID,
+  buildChatExchange,
+  buildInitialLayouts,
+  buildTourSplitLayout,
+  buildWorkspacesWithSpawn,
+  classifyNewTabText,
+  createAuditMessages,
+  createChiefSpawnedItems,
+  createSpawnedPrsMessages,
+  createSpawnedPrsWorkspace,
+  createTourWorkspaceData,
+  findPaneByTabKind,
+  firstPaneId,
+  resolveBrowserTarget,
+} from "./tour-helpers";
+import {
+  TOUR_CHAPTERS,
+  useDemoTour,
+  type TourDriver,
+  type TourStatus,
+} from "./use-demo-tour";
+import { usePaneDrag } from "./use-pane-drag";
 import "./live-demo.css";
 
-class Stop extends Error {}
+function PlayIcon() {
+  return (
+    <svg width="11" height="12" viewBox="0 0 11 12" fill="currentColor" aria-hidden="true">
+      <path d="M1.4 1.15a.8.8 0 0 1 1.2-.68l7.6 4.85a.8.8 0 0 1 0 1.36L2.6 11.53a.8.8 0 0 1-1.2-.68V1.15Z" />
+    </svg>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
+      <rect x="1" y="1" width="2.8" height="10" rx="1" />
+      <rect x="6.2" y="1" width="2.8" height="10" rx="1" />
+    </svg>
+  );
+}
+
+function ReplayIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2.5 5.6" />
+      <path d="M2.5 2.4v3.2h3.2" />
+    </svg>
+  );
+}
+
+function TourControlBar({
+  status,
+  chapterIdx,
+  onStart,
+  onPause,
+  onResume,
+  onStop,
+  onDone,
+  onJumpChapter,
+}: {
+  status: TourStatus;
+  chapterIdx: number;
+  onStart: () => void;
+  onPause: () => void;
+  onResume: () => void;
+  onStop: () => void;
+  onDone: () => void;
+  onJumpChapter: (idx: number) => void;
+}) {
+  if (status === "idle") {
+    return (
+      <div className="cm-tour-bar" role="region" aria-label="Interactive tour controls">
+        <button type="button" className="cm-tour-play-cta" onClick={onStart}>
+          <span className="cm-tour-play-ic">
+            <PlayIcon />
+          </span>
+          <span>Play tour</span>
+        </button>
+        <span className="cm-tour-hint">or click, type, and drag panes directly inside the window</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="cm-tour-deck" role="region" aria-label="Tour playback">
+      <div className="cm-tour-deck-top">
+        <div className="cm-tour-actions">
+          {status === "playing" ? (
+            <>
+              <button type="button" className="cm-tour-ctl primary" onClick={onPause}>
+                <PauseIcon />
+                <span>Pause</span>
+              </button>
+              <button type="button" className="cm-tour-ctl" onClick={onStop}>
+                Stop
+              </button>
+            </>
+          ) : status === "paused" ? (
+            <>
+              <button type="button" className="cm-tour-ctl primary" onClick={onResume}>
+                <PlayIcon />
+                <span>Resume</span>
+              </button>
+              <button type="button" className="cm-tour-ctl" onClick={onStop}>
+                Stop
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="cm-tour-ctl primary" onClick={onDone}>
+                Done
+              </button>
+              <button type="button" className="cm-tour-ctl" onClick={onStart}>
+                <ReplayIcon />
+                <span>Replay tour</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="cm-tour-chapters" role="tablist" aria-label="Tour chapters">
+          {TOUR_CHAPTERS.map((ch, idx) => {
+            const active = idx === chapterIdx && status !== "finished";
+            const done = idx < chapterIdx || status === "finished";
+            return (
+              <button
+                key={ch.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`cm-tour-ch${active ? " on" : ""}${done ? " done" : ""}`}
+                onClick={() => onJumpChapter(idx)}
+              >
+                <span className="cm-tour-ch-num">{idx + 1}</span>
+                <span className="cm-tour-ch-lbl">{ch.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function buildNewTabSubmission(
+  text: string,
+  tabId: string,
+  model: ModelOption,
+  reasoning: ReasoningLevel,
+): PaneTab {
+  const kind = classifyNewTabText(text);
+  if (kind === "url") return createBrowserTabItem(resolveBrowserTarget(text), tabId);
+  if (kind === "cmd") return createTerminalTabItem(text.slice(0, 22), defaultSampleDiff(false), tabId);
+  const { userMsg, assistantMsg } = buildChatExchange(text, model.name, reasoning);
+  return createChatTabItem(text.slice(0, 24), [userMsg, assistantMsg], tabId, model.provider);
+}
+
+function buildQuickOpenTab(
+  kind: "chat" | "browser" | "terminal",
+  tabId: string,
+  model: ModelOption,
+  reasoning: ReasoningLevel,
+): PaneTab {
+  if (kind === "browser") return createBrowserTabItem("x-home", tabId);
+  if (kind === "terminal") return createTerminalTabItem("git diff", defaultSampleDiff(true), tabId);
+  const { userMsg, assistantMsg } = buildChatExchange("/prime", model.name, reasoning);
+  return createChatTabItem("New agent chat", [userMsg, assistantMsg], tabId, model.provider);
+}
+
+type DemoWindowStageProps = {
+  stageRef: React.RefObject<HTMLDivElement | null>;
+  rigRef: React.RefObject<HTMLDivElement | null>;
+  scale: number;
+  resetting: boolean;
+  monet: boolean;
+  mountArtLayers: boolean;
+  effectiveBackground: DemoBackgroundId;
+  sidebarOpen: boolean;
+  isChief: boolean;
+  activeId: string;
+  workspaces: DemoWorkspace[];
+  activeBrowser: "github-pr" | "x-home" | "localhost" | null;
+  activeLayout: LayoutNode | null;
+  paneCallbacks: PaneRenderCallbacks;
+  chiefItems: ChiefItem[];
+  chiefTyping: boolean;
+  chiefDraft: string;
+  effectiveDrag: { tab: PaneTab; x: number; y: number } | null;
+  isRailDragging: boolean;
+  paletteQuery: string | null;
+  paletteSel: number;
+  paletteSubpage: PaletteSubpage;
+  activeBackground: DemoBackgroundId;
+  camera: { tx: number; ty: number; zoom: number };
+  cursor: Parameters<typeof TourCursor>[0]["cursor"];
+  tourLocked: boolean;
+  onStopTour: () => void;
+  onToggleSidebar: () => void;
+  onClearModelPicker: () => void;
+  onSelectChief: () => void;
+  onSelectWorkspace: (id: string) => void;
+  onOpenNewWorkspace: () => void;
+  onTogglePalette: () => void;
+  onChiefDraftChange: (v: string) => void;
+  onChiefSend: (text: string) => void;
+  onChiefStopTyping: () => void;
+  onChangePaletteQuery: (q: string) => void;
+  onChangePaletteSel: (i: number) => void;
+  onPreviewBackground: (id: DemoBackgroundId | null) => void;
+  onBackToPaletteRoot: () => void;
+  onRunCommand: (id: string) => void;
+  onSelectBackground: (id: DemoBackgroundId) => void;
+  onClosePalette: () => void;
+};
+
+function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
+  return (
+    <div
+      ref={stageRef}
+      className={`stage cm-stage${p.effectiveDrag ? " is-dragging" : ""}`}
+      style={{ transform: `scale(${p.scale || 1})` }}
+      onPointerDownCapture={p.tourLocked ? undefined : p.onStopTour}
+      onClick={p.tourLocked ? undefined : p.onClearModelPicker}
+    >
+      <div className="cm-camera-viewport">
+        <div
+          ref={rigRef}
+          className={`cm-camera-rig${p.resetting ? " is-resetting" : ""}${p.tourLocked ? " is-tour-locked" : ""}`}
+          style={{
+            transform: `translate3d(${p.camera.tx}px, ${p.camera.ty}px, 0) scale(${p.camera.zoom})`,
+          }}
+        >
+          <div className={`cm-window${p.monet ? " is-monet" : ""}`}>
+            {p.mountArtLayers &&
+              ART_OVERLAY_LAYERS.map((layer) => (
+                <div
+                  key={layer.id}
+                  className={`cm-art-layer${p.effectiveBackground === layer.id ? " on" : ""}`}
+                  style={{ backgroundImage: `url(${layer.thumb})` }}
+                  aria-hidden="true"
+                />
+              ))}
+            <div className="cm-monet-scrim" aria-hidden="true" />
+
+            <InteractiveSidebar
+              workspaces={p.workspaces}
+              activeId={p.activeId}
+              monet={p.monet}
+              activeBrowserTab={p.activeBrowser}
+              showNewTabRow={p.activeId === "workspace-22"}
+              collapsed={!p.sidebarOpen}
+              onToggleSidebar={p.onToggleSidebar}
+              onSelectChief={p.onSelectChief}
+              onSelectWorkspace={p.onSelectWorkspace}
+              onOpenNewTab={p.onOpenNewWorkspace}
+              onOpenPalette={p.onTogglePalette}
+            />
+
+            {p.sidebarOpen && <div className="cm-vdivider" aria-hidden="true" />}
+
+            <div className={`cm-workspace-area${!p.sidebarOpen ? " is-sb-collapsed" : ""}`}>
+              {!p.sidebarOpen && (
+                <div className="cm-collapsed-chrome">
+                  <div className="cm-lights" aria-hidden="true">
+                    <span className="cm-light-r" />
+                    <span className="cm-light-y" />
+                    <span className="cm-light-g" />
+                  </div>
+                  <button
+                    type="button"
+                    className="cm-sb-ctrl-btn"
+                    data-tour="sb-toggle-reopen"
+                    title="Show sidebar"
+                    aria-label="Show sidebar"
+                    onClick={p.onToggleSidebar}
+                  >
+                    <SidebarToggleGlyph />
+                  </button>
+                </div>
+              )}
+              {p.isChief ? (
+                <ChiefPane
+                  items={p.chiefItems}
+                  typing={p.chiefTyping}
+                  draft={p.chiefDraft}
+                  onDraftChange={p.onChiefDraftChange}
+                  onSendMessage={p.onChiefSend}
+                  onStopTyping={p.onChiefStopTyping}
+                  onJumpToWorkspace={p.onSelectWorkspace}
+                  onUserInteract={p.onStopTour}
+                />
+              ) : (
+                p.activeLayout && <PaneRenderer node={p.activeLayout} cb={p.paneCallbacks} />
+              )}
+            </div>
+
+            {p.effectiveDrag && !p.isRailDragging && (
+              <PaneDragGhost
+                tab={p.effectiveDrag.tab}
+                x={p.effectiveDrag.x}
+                y={p.effectiveDrag.y}
+              />
+            )}
+
+            {p.paletteQuery !== null && (
+              <InteractiveCommandPalette
+                query={p.paletteQuery}
+                sel={p.paletteSel}
+                subpage={p.paletteSubpage}
+                activeBackground={p.activeBackground}
+                locked={p.tourLocked}
+                onChangeQuery={p.onChangePaletteQuery}
+                onChangeSel={p.onChangePaletteSel}
+                onPreviewBackground={p.onPreviewBackground}
+                onBackToRoot={p.onBackToPaletteRoot}
+                onRunCommand={p.onRunCommand}
+                onSelectBackground={p.onSelectBackground}
+                onClose={p.onClosePalette}
+              />
+            )}
+          </div>
+
+          <TourCursor cursor={p.cursor} />
+        </div>
+
+        {p.tourLocked && (
+          <div
+            className="cm-tour-lock"
+            data-tour="tour-lock"
+            aria-hidden="true"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+type TourDragPreview = {
+  tab: PaneTab;
+  x: number;
+  y: number;
+  dropTarget: DragHoverTarget | null;
+};
 
 /**
- * A live, animated cmux NEXT window for the /next hero: a pointer changes the
- * background, opens a terminal tab and a dev server, opens a browser from the
- * New Tab box, then answers an agent in another workspace, and loops.
- *
- * It is drawn in HTML and CSS, matched pixel for pixel to the real NIGHTLY
- * captures in /public/next (the same window as the `hero` shot). The 1100x720
- * stage scales to the column. The story pauses while the demo is off screen,
- * and a visitor who asks for reduced motion gets the first frame, still.
+ * Interactive, pixel-matched cmux NEXT window for /next with a prominent guided "Play tour"
+ * experience (live macOS cursor, typing, Chief spawning agents, model picker, tabs, splits,
+ * pane drag-and-drop, Command Palette, shortcut keycap HUD, and clamped zoom/pan camera).
  */
 export function LiveDemo({ label }: { label: string }) {
-  const [s, setS] = useState<State>(() => initialState());
-  const box = useRef<HTMLDivElement>(null);
-  const stage = useRef<HTMLDivElement>(null);
-  const [k, setK] = useState(0);
-  const kRef = useRef(1);
-  const [ui, setUi] = useState<"system" | "inter">("system");
-  const visible = useRef({ on: true, resume: null as null | (() => void) });
+  const boxRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const rigRef = useRef<HTMLDivElement>(null);
+  const chiefReplyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const auditStartRef = useRef<number | null>(null);
+  const wsCounterRef = useRef<number>(23);
 
-  // Scale the stage to the column, before the first paint after hydration.
+  const [scale, setScale] = useState(0);
+  const [uiFont, setUiFont] = useState<"system" | "inter">("system");
+  const [resetting, setResetting] = useState<boolean>(false);
+
+  const [workspaces, setWorkspaces] = useState<DemoWorkspace[]>(() => INITIAL_WORKSPACES);
+  const [layouts, setLayouts] = useState<Record<string, LayoutNode>>(() =>
+    buildInitialLayouts(INITIAL_WORKSPACES),
+  );
+  const layoutsRef = useRef(layouts);
+  useEffect(() => {
+    layoutsRef.current = layouts;
+  }, [layouts]);
+  const [activeId, setActiveId] = useState<string>("greeting");
+  const [focusedPaneId, setFocusedPaneId] = useState<string | null>("pane-term-greeting");
+  const [backgroundId, setBackgroundId] = useState<DemoBackgroundId>("none");
+  const [previewBackgroundId, setPreviewBackgroundId] = useState<DemoBackgroundId | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [selectedModel, setSelectedModel] = useState<ModelOption>(MODEL_CATALOG[0]);
+  const [reasoning, setReasoning] = useState<ReasoningLevel>("Medium");
+  const [fastMode, setFastMode] = useState<boolean>(false);
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>("bypass");
+  const [projectIdx, setProjectIdx] = useState<number>(0);
+  const [machineIdx, setMachineIdx] = useState<number>(0);
+  const [modelPickerPaneId, setModelPickerPaneId] = useState<string | null>(null);
+  const [paletteQuery, setPaletteQuery] = useState<string | null>(null);
+  const [paletteSel, setPaletteSel] = useState<number>(0);
+  const [paletteSubpage, setPaletteSubpage] = useState<PaletteSubpage>("root");
+
+  const effectiveBackground = previewBackgroundId ?? backgroundId;
+  const monet = effectiveBackground !== "none";
+
+  const [chiefItems, setChiefItems] = useState<ChiefItem[]>(() => INITIAL_CHIEF_ITEMS);
+  const [chiefTyping, setChiefTyping] = useState<boolean>(false);
+  const [chiefDraft, setChiefDraft] = useState<string>("");
+
+  const [tourNewTabInput, setTourNewTabInput] = useState<string | null>(null);
+  const [tourOmnibarOpen, setTourOmnibarOpen] = useState<boolean>(false);
+  const [tourOmnibarInput, setTourOmnibarInput] = useState<string | null>(null);
+  const [tourProvider, setTourProvider] = useState<ProviderId | null>(null);
+  const [tourDrag, setTourDrag] = useState<TourDragPreview | null>(null);
+
+  const isChief = activeId === "chief";
+  const activeWs = workspaces.find((w) => w.id === activeId) ?? workspaces[1];
+  const activeLayout: LayoutNode | null = isChief
+    ? null
+    : (layouts[activeWs.id] ?? createWorkspaceLayout(activeWs));
+
+  const project = PROJECTS[projectIdx];
+  const machine = MACHINES[machineIdx];
+
   useLayoutEffect(() => {
-    const el = box.current;
+    const el = boxRef.current;
     if (!el) return;
-    const fit = () => {
-      kRef.current = el.clientWidth / STAGE_W || 1;
-      setK(el.clientWidth / STAGE_W);
-    };
+    const fit = () => setScale(el.clientWidth / DEMO_STAGE_W || 1);
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    // Macs draw the captures' SF Pro; elsewhere the tuned Inter stands in.
     const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
     const platform = nav.userAgentData?.platform || navigator.platform || navigator.userAgent;
-    setUi(/Mac|iPhone|iPad|macOS/.test(platform) ? "system" : "inter");
+    setUiFont(/Mac|iPhone|iPad|macOS/.test(platform) ? "system" : "inter");
     return () => ro.disconnect();
   }, []);
 
-  // Pause the story while the demo is off screen.
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([e]) => {
-      const v = visible.current;
-      v.on = e.isIntersecting;
-      if (v.on && v.resume) {
-        const r = v.resume;
-        v.resume = null;
-        r();
-      }
-    });
-    io.observe(el);
-    return () => io.disconnect();
+  useEffect(
+    () => () => {
+      clearTimeout(chiefReplyTimerRef.current);
+      clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
+
+  const mutateLayoutFor = useCallback(
+    (wsId: string, updater: (layout: LayoutNode) => LayoutNode) => {
+      setLayouts((prev) => {
+        const ws = workspaces.find((w) => w.id === wsId) ?? workspaces[1];
+        const current = prev[wsId] ?? createWorkspaceLayout(ws);
+        return { ...prev, [wsId]: updater(current) };
+      });
+    },
+    [workspaces],
+  );
+
+  const mutateActiveLayout = useCallback(
+    (updater: (layout: LayoutNode) => LayoutNode) => {
+      if (isChief) return;
+      mutateLayoutFor(activeWs.id, updater);
+    },
+    [activeWs.id, isChief, mutateLayoutFor],
+  );
+
+  const createFreshWorkspace = useCallback(() => {
+    const num = wsCounterRef.current;
+    wsCounterRef.current += 1;
+    const id = `ws-custom-${num}`;
+    const newWs: DemoWorkspace = {
+      id,
+      title: `workspace-${num}`,
+      kind: "newtab",
+      chatTabTitle: "New Tab",
+      messages: [],
+      browserTab: "github-pr",
+      diffTitle: "git diff",
+      diffLines: defaultSampleDiff(false),
+    };
+    setWorkspaces((prev) => [prev[0], newWs, ...prev.slice(1)]);
+    setLayouts((prev) => ({ ...prev, [id]: createWorkspaceLayout(newWs) }));
+    setActiveId(id);
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    const wait = (ms: number) =>
-      new Promise<void>((res, rej) => {
-        if (!alive) return rej(new Stop());
-        setTimeout(() => {
-          if (!alive) return rej(new Stop());
-          const v = visible.current;
-          if (v.on) return res();
-          v.resume = () => (alive ? res() : rej(new Stop()));
-        }, ms);
-      });
-    const set = (fn: (d: State) => void) =>
-      setS((prev) => {
-        const d = structuredClone(prev);
-        fn(d);
-        return d;
-      });
-    // Current state, read through the setter so the script never holds a stale copy.
-    const read = () =>
-      new Promise<State>((res) =>
-        setS((p) => {
-          res(p);
-          return p;
-        }),
-      );
+  const clearTourTransient = useCallback(() => {
+    setTourNewTabInput(null);
+    setTourOmnibarOpen(false);
+    setTourOmnibarInput(null);
+    setTourProvider(null);
+    setTourDrag(null);
+    setPreviewBackgroundId(null);
+  }, []);
 
-    /** Stage coordinates of the center (or an offset point) of a `data-t` element. */
-    const at = (t: string, dx = 0.5, dy = 0.5) => {
-      const el = stage.current?.querySelector(`[data-t="${t}"]`);
-      const b = stage.current?.getBoundingClientRect();
-      if (!el || !b) return { x: STAGE_W / 2, y: STAGE_H / 2 };
-      const r = el.getBoundingClientRect();
-      const kk = kRef.current;
-      return {
-        x: (r.left - b.left + r.width * dx) / kk,
-        y: (r.top - b.top + r.height * dy) / kk,
-      };
-    };
-    /** Glide the pointer; travel time grows with distance (Fitts-like). */
-    const move = async (t: string | { x: number; y: number }, dx?: number, dy?: number) => {
-      const p = typeof t === "string" ? at(t, dx, dy) : t;
-      const cur = (await read()).cursor;
-      const dist = Math.hypot(p.x - cur.x, p.y - cur.y);
-      const dur = Math.round(Math.min(950, 260 + dist * 0.75));
-      set((d) => {
-        d.cursor = { ...d.cursor, x: p.x, y: p.y, dur, shown: true };
-      });
-      await wait(dur + 60);
-    };
-    const click = async () => {
-      set((d) => {
-        d.cursor.down = true;
-      });
-      await wait(110);
-      set((d) => {
-        d.cursor.down = false;
-      });
-      await wait(90);
-    };
-    const term = (d: State, ws: string, id: string) => {
-      for (const p of d.workspaces[ws].panes)
-        for (const t of p.tabs) if (t.id === id) return t as TerminalTab;
-      throw new Error(id);
-    };
-    const web = (d: State, ws: string, id: string) => {
-      for (const p of d.workspaces[ws].panes)
-        for (const t of p.tabs) if (t.id === id) return t as BrowserTab;
-      throw new Error(id);
-    };
-    const newTab = (d: State, id: string) => {
-      for (const p of d.workspaces.web.panes)
-        for (const t of p.tabs) if (t.id === id) return t as NewTab;
-      throw new Error(id);
-    };
-    /** Types `text` at a terminal prompt with a human rhythm, then Enter. */
-    const typeIn = async (ws: string, id: string, text: string) => {
-      for (const ch of text) {
-        set((d) => {
-          term(d, ws, id).input += ch;
-        });
-        await wait(ch === " " ? 95 : 45 + Math.random() * 55);
-      }
-      await wait(220);
-      set((d) => {
-        const t = term(d, ws, id);
-        t.lines.push([{ t: t.prompt, c: colors.M }, { t: t.input }]);
-        t.input = "";
-      });
-    };
-    /** Streams lines into a terminal, `gap` ms apart. */
-    const stream = async (ws: string, id: string, lines: Line[], gap: number) => {
-      for (const l of lines) {
-        set((d) => {
-          term(d, ws, id).lines.push(l);
-        });
-        await wait(gap);
-      }
-    };
+  const seedStateForChapter = useCallback((chapterIdx: number) => {
+    clearTimeout(chiefReplyTimerRef.current);
+    setTourNewTabInput(null);
+    setTourOmnibarOpen(false);
+    setTourOmnibarInput(null);
+    setTourProvider(null);
+    setTourDrag(null);
+    setPaletteQuery(null);
+    setPaletteSubpage("root");
+    setModelPickerPaneId(null);
+    setChiefDraft("");
+    setChiefTyping(false);
+    setBackgroundId("none");
+    setPreviewBackgroundId(null);
+    setSidebarOpen(true);
 
-    async function story() {
-      // 1. The window settles in; the right terminal opens the git man page.
-      await wait(1100);
-      set((d) => {
-        d.focused = true;
-      });
-      await typeIn("web", "t-git", "git help git");
-      set((d) => {
-        term(d, "web", "t-git").busy = true;
-      });
-      await stream("web", "t-git", GIT_HELP, 14);
-      await wait(500);
+    const spawnedStatus = chapterIdx >= 2 ? "dot" : chapterIdx >= 1 ? "spinner" : null;
+    const includeCustom = chapterIdx >= 2;
+    const wsList = buildWorkspacesWithSpawn(spawnedStatus, includeCustom);
+    const nextLayouts = buildInitialLayouts(wsList);
 
-      // 2. Change the background from the account menu.
-      set((d) => {
-        d.cursor = { ...d.cursor, x: 560, y: 760, dur: 0 };
-      });
-      await wait(30);
-      await move("avatar");
-      await click();
-      set((d) => {
-        d.menu = true;
-      });
-      await wait(380);
-      for (const [i, pause] of [
-        [2, 650],
-        [3, 700],
-        [1, 900],
-      ] as const) {
-        await move(`wall-${i}`, 0.5, 0.35);
-        await click();
-        set((d) => {
-          d.wallpaper = i;
-        });
-        await wait(pause);
-      }
-      await move({ x: 640, y: 420 });
-      await click();
-      set((d) => {
-        d.menu = false;
-      });
-      await wait(300);
-
-      // 3. A new terminal tab beside git, and a dev server in it.
-      await move("plus-w2");
-      await click();
-      set((d) => {
-        const p = d.workspaces.web.panes[1];
-        p.tabs.push({
-          kind: "terminal",
-          id: "t-dev",
-          title: "zsh",
-          lines: [],
-          input: "",
-          prompt: "$ ",
-        });
-        p.active = 1;
-      });
-      await wait(300);
-      await move({ x: 700, y: 360 });
-      await typeIn("web", "t-dev", "bun run dev");
-      set((d) => {
-        const t = term(d, "web", "t-dev");
-        t.busy = true;
-        t.title = "bun run dev";
-      });
-      await wait(350);
-      await stream("web", "t-dev", DEV_OUTPUT, 60);
-      await wait(500);
-
-      // 4. A browser opens in a new column to the right; the strip scrolls to it.
-      await move("newweb-w2");
-      await click();
-      set((d) => {
-        const w = d.workspaces.web;
-        w.panes.push({
-          id: "w3",
-          width: 540,
-          active: 0,
-          tabs: [{ kind: "newtab", id: "b1", title: "New Tab", typing: "" }],
-        });
-        w.focusPane = "w3";
-        const total = w.panes.reduce((n, p) => n + p.width, 0) + DIVIDER * (w.panes.length - 1);
-        w.scroll = Math.max(0, total - CONTENT_W);
-      });
-      await wait(700);
-      // cmux's New Tab takes a URL in the same box as a question or a command.
-      await move("nt-box-b1", 0.25, 0.3);
-      await click();
-      for (const ch of "localhost:3000") {
-        set((d) => {
-          newTab(d, "b1").typing += ch;
-        });
-        await wait(50 + Math.random() * 50);
-      }
-      await wait(300);
-      // Enter: the tab becomes Chromium, loading the dev server.
-      set((d) => {
-        const p = d.workspaces.web.panes.find((x) => x.id === "w3");
-        if (!p) return;
-        p.tabs[0] = {
-          kind: "browser",
-          id: "b1",
-          title: "localhost:3000",
-          url: "localhost:3000",
-          typing: null,
-          page: "loading",
-        };
-      });
-      await wait(520);
-      set((d) => {
-        const b = web(d, "web", "b1");
-        b.page = "app";
-        b.title = "Acme";
-        term(d, "web", "t-dev").lines.push([
-          { t: "  12:04:31 ", c: colors.M },
-          { t: "GET / 200", c: colors.G },
-          { t: " 8ms", c: colors.M },
-        ]);
-      });
-      await wait(1500);
-
-      // 5. An agent in another workspace needs you: its row lights up.
-      set((d) => {
-        d.workspaces.api.ring = true;
-        term(d, "api", "t-agent").lines.push(...AGENT_ASK);
-      });
-      await wait(900);
-      await move("ws-api", 0.35, 0.5);
-      await click();
-      set((d) => {
-        d.ws = "api";
-        d.workspaces.api.ring = false;
-      });
-      await wait(900);
-      await move({ x: 600, y: 520 });
-      set((d) => {
-        const t = term(d, "api", "t-agent");
-        t.lines.splice(t.lines.length - AGENT_ASK.length, AGENT_ASK.length);
-        t.lines.push(
-          [
-            { t: "● ", c: colors.G },
-            { t: "Allowed", c: colors.M },
-          ],
-          "",
-        );
-      });
-      await wait(600);
-      await stream("api", "t-agent", AGENT_DONE, 260);
-      await wait(1300);
-
-      // 6. Back to the web app, then loop.
-      await move("ws-web", 0.35, 0.5);
-      await click();
-      set((d) => {
-        d.ws = "web";
-      });
-      await wait(1800);
-      set((d) => {
-        d.leaving = true;
-        d.cursor.shown = false;
-      });
-      await wait(700);
-      const run = (await read()).run + 1;
-      setS(initialState(run));
+    if (chapterIdx === 1) {
+      const spawned = createSpawnedPrsWorkspace("spinner", Date.now());
+      nextLayouts[SPAWNED_PRS_WS_ID] = createWorkspaceLayout(spawned);
     }
 
-    void (async () => {
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        set((d) => {
-          d.focused = true;
-        });
-        return;
-      }
-      for (;;) await story();
-    })().catch((e: unknown) => {
-      if (!(e instanceof Stop)) throw e;
-    });
-    return () => {
-      alive = false;
-    };
+    if (chapterIdx === 2) {
+      const startedAt = Date.now() - 1000;
+      auditStartRef.current = startedAt;
+      const ws = createTourWorkspaceData();
+      const chatTab = createChatTabItem(
+        "Audit webhook retries",
+        createAuditMessages(startedAt),
+        undefined,
+        "openai",
+      );
+      nextLayouts[ws.id] = {
+        id: `pane-nt-${ws.id}`,
+        type: "pane",
+        tabs: [chatTab],
+        activeTabId: chatTab.id,
+      };
+    } else if (chapterIdx === 3) {
+      const startedAt = Date.now() - 7000;
+      auditStartRef.current = startedAt;
+      nextLayouts[TOUR_CUSTOM_WS_ID] = buildTourSplitLayout(false, startedAt);
+    } else if (chapterIdx >= 4) {
+      const startedAt = Date.now() - 9500;
+      auditStartRef.current = startedAt;
+      nextLayouts[TOUR_CUSTOM_WS_ID] = buildTourSplitLayout(true, startedAt);
+    } else {
+      auditStartRef.current = null;
+    }
+
+    const wsWithSpinner =
+      chapterIdx >= 2
+        ? wsList.map((w) => (w.id === TOUR_CUSTOM_WS_ID ? { ...w, status: "spinner" as const } : w))
+        : wsList;
+
+    setWorkspaces(wsWithSpinner);
+    setLayouts(nextLayouts);
+    setChiefItems(
+      chapterIdx >= 1
+        ? createChiefSpawnedItems(TOUR_CHIEF_PROMPT)
+        : INITIAL_CHIEF_ITEMS,
+    );
+    const sol = MODEL_CATALOG.find((m) => m.id === "gpt-6.1-sol") ?? MODEL_CATALOG[0];
+    setSelectedModel(chapterIdx >= 2 ? sol : MODEL_CATALOG[0]);
+    setReasoning(chapterIdx >= 2 ? "High" : "Medium");
+
+    const activeByChapter = [
+      "greeting",
+      SPAWNED_PRS_WS_ID,
+      TOUR_CUSTOM_WS_ID,
+      TOUR_CUSTOM_WS_ID,
+      TOUR_CUSTOM_WS_ID,
+    ];
+    setActiveId(activeByChapter[chapterIdx] ?? "greeting");
+    setFocusedPaneId(chapterIdx === 0 ? "pane-term-greeting" : null);
   }, []);
 
+  const tourDriver = useMemo<TourDriver>(
+    () => ({
+      seedStateForChapter,
+      selectChief: () => {
+        setModelPickerPaneId(null);
+        setPaletteQuery(null);
+        setActiveId("chief");
+      },
+      setChiefDraft,
+      sendChiefTourMessage: (text: string) => {
+        setChiefDraft("");
+        setChiefItems((prev) => [
+          ...prev,
+          { id: `tour-out-${Date.now()}`, kind: "outgoing", text, receipt: "Read 5:49 PM" },
+        ]);
+      },
+      setChiefTyping,
+      deliverChiefSpawn: () => {
+        setChiefTyping(false);
+        setChiefItems(createChiefSpawnedItems(TOUR_CHIEF_PROMPT));
+        const spawned = createSpawnedPrsWorkspace("spinner", Date.now());
+        setWorkspaces((prev) =>
+          prev.some((w) => w.id === spawned.id) ? prev : [prev[0], spawned, ...prev.slice(1)],
+        );
+        setLayouts((prev) => ({ ...prev, [spawned.id]: createWorkspaceLayout(spawned) }));
+      },
+      openSpawnedWorkspace: () => {
+        const startedAt = Date.now();
+        const spawned = createSpawnedPrsWorkspace("spinner", startedAt);
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.id === SPAWNED_PRS_WS_ID ? { ...w, status: "spinner" } : w)),
+        );
+        setLayouts((prev) => ({ ...prev, [SPAWNED_PRS_WS_ID]: createWorkspaceLayout(spawned) }));
+        setActiveId(SPAWNED_PRS_WS_ID);
+      },
+      createTourWorkspace: () => {
+        const ws = createTourWorkspaceData();
+        setWorkspaces((prev) =>
+          prev.some((w) => w.id === ws.id) ? prev : [prev[0], ws, ...prev.slice(1)],
+        );
+        setLayouts((prev) => ({ ...prev, [ws.id]: createWorkspaceLayout(ws) }));
+        setActiveId(ws.id);
+      },
+      openModelPicker: () => {
+        setModelPickerPaneId(`pane-nt-${TOUR_CUSTOM_WS_ID}`);
+      },
+      setTourProvider,
+      pickModel: (modelId: string) => {
+        const found = MODEL_CATALOG.find((m) => m.id === modelId);
+        if (found) setSelectedModel(found);
+      },
+      pickReasoning: (r: ReasoningLevel) => {
+        setReasoning(r);
+        setModelPickerPaneId(null);
+        setTourProvider(null);
+      },
+      setNewTabInput: setTourNewTabInput,
+      setTourOmnibarOpen,
+      setTourOmnibarInput,
+      submitNewTabPrompt: () => {
+        const startedAt = Date.now();
+        auditStartRef.current = startedAt;
+        const chatTab = createChatTabItem(
+          "Audit webhook retries",
+          createAuditMessages(startedAt),
+          undefined,
+          "openai",
+        );
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.id === TOUR_CUSTOM_WS_ID ? { ...w, status: "spinner" } : w)),
+        );
+        setLayouts((prev) => {
+          const cur = prev[TOUR_CUSTOM_WS_ID];
+          if (!cur) return prev;
+          const paneId = firstPaneId(cur);
+          return {
+            ...prev,
+            [TOUR_CUSTOM_WS_ID]: {
+              id: paneId,
+              type: "pane",
+              tabs: [chatTab],
+              activeTabId: chatTab.id,
+            },
+          };
+        });
+      },
+      addNewTabInActivePane: () => {
+        setLayouts((prev) => {
+          const cur = prev[TOUR_CUSTOM_WS_ID];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [TOUR_CUSTOM_WS_ID]: addTabToPane(cur, firstPaneId(cur), createNewTabItem()),
+          };
+        });
+      },
+      quickOpenBrowser: () => {
+        setLayouts((prev) => {
+          const cur = prev[TOUR_CUSTOM_WS_ID];
+          if (!cur || cur.type !== "pane") return prev;
+          const tabId = cur.activeTabId;
+          return {
+            ...prev,
+            [TOUR_CUSTOM_WS_ID]: updateTabInPane(cur, cur.id, tabId, () =>
+              createBrowserTabItem("x-home", tabId),
+            ),
+          };
+        });
+      },
+      splitTerminalRight: () => {
+        setLayouts((prev) => {
+          const cur = prev[TOUR_CUSTOM_WS_ID];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [TOUR_CUSTOM_WS_ID]: splitPaneWithTab(
+              cur,
+              firstPaneId(cur),
+              createTerminalTabItem("zsh", defaultSampleDiff(true), undefined, {
+                promptMode: true,
+                typedCommand: "",
+              }),
+              "right",
+            ),
+          };
+        });
+      },
+      setTourTerminalCommand: (cmd: string) => {
+        setLayouts((prev) => {
+          const cur = prev[TOUR_CUSTOM_WS_ID];
+          if (!cur) return prev;
+          const hit = findPaneByTabKind(cur, "terminal");
+          if (!hit) return prev;
+          return {
+            ...prev,
+            [TOUR_CUSTOM_WS_ID]: updateTabInPane(cur, hit.pane.id, hit.tab.id, (tab) => ({
+              ...tab,
+              promptMode: true,
+              typedCommand: cmd,
+            })),
+          };
+        });
+      },
+      commitTourTerminalDiff: () => {
+        setLayouts((prev) => {
+          const cur = prev[TOUR_CUSTOM_WS_ID];
+          if (!cur) return prev;
+          const hit = findPaneByTabKind(cur, "terminal");
+          if (!hit) return prev;
+          return {
+            ...prev,
+            [TOUR_CUSTOM_WS_ID]: updateTabInPane(cur, hit.pane.id, hit.tab.id, (tab) => ({
+              ...tab,
+              title: "git diff",
+              promptMode: false,
+              typedCommand: undefined,
+              diffLines: defaultSampleDiff(true),
+            })),
+          };
+        });
+      },
+      previewDragAt: (x: number, y: number, showDropTop: boolean) => {
+        const tree = layoutsRef.current[TOUR_CUSTOM_WS_ID];
+        if (!tree) return;
+        const browserHit = findPaneByTabKind(tree, "browser");
+        const termHit = findPaneByTabKind(tree, "terminal");
+        if (!browserHit || !termHit) return;
+        setTourDrag({
+          tab: browserHit.tab,
+          x,
+          y,
+          dropTarget: showDropTop ? { paneId: termHit.pane.id, zone: "top" } : null,
+        });
+      },
+      commitDragTopRight: () => {
+        setTourDrag(null);
+        setLayouts((prev) => ({
+          ...prev,
+          [TOUR_CUSTOM_WS_ID]: buildTourSplitLayout(true, auditStartRef.current),
+        }));
+      },
+      clearTourTransient,
+      openPalette: (q: string) => {
+        setModelPickerPaneId(null);
+        setPaletteSubpage("root");
+        setPaletteQuery(q);
+        setPaletteSel(0);
+      },
+      openBackgroundPicker: () => {
+        setPaletteSubpage("background");
+        setPaletteQuery("");
+        setPaletteSel(0);
+        setPreviewBackgroundId(null);
+      },
+      previewBackground: (id: DemoBackgroundId | null, selIdx?: number) => {
+        setPreviewBackgroundId(id);
+        if (selIdx !== undefined) setPaletteSel(selIdx);
+      },
+      closePalette: () => {
+        setPaletteQuery(null);
+        setPaletteSubpage("root");
+        setPreviewBackgroundId(null);
+      },
+      selectBackground: (id: DemoBackgroundId) => {
+        setBackgroundId(id);
+        setPreviewBackgroundId(null);
+      },
+      completeAuditTurn: () => {
+        const elapsedSec = auditStartRef.current
+          ? Math.max(10, Math.min(14, Math.round((Date.now() - auditStartRef.current) / 1000)))
+          : AUDIT_DURATION_SEC;
+        auditStartRef.current = null;
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.id === TOUR_CUSTOM_WS_ID ? { ...w, status: undefined } : w)),
+        );
+        setLayouts((prev) => {
+          const cur = prev[TOUR_CUSTOM_WS_ID];
+          if (!cur) return prev;
+          const hit = findPaneByTabKind(cur, "chat");
+          if (!hit) return prev;
+          return {
+            ...prev,
+            [TOUR_CUSTOM_WS_ID]: updateTabInPane(cur, hit.pane.id, hit.tab.id, (tab) => ({
+              ...tab,
+              messages: createAuditMessages(null, elapsedSec),
+            })),
+          };
+        });
+      },
+    }),
+    [clearTourTransient, seedStateForChapter],
+  );
+
+  const tour = useDemoTour(rigRef, tourDriver);
+
+  const stopTourOnInteract = useCallback(() => {
+    if (tour.status === "playing" || tour.status === "paused") {
+      tour.stop();
+    }
+  }, [tour]);
+
+  const handleAnimatedReset = useCallback(() => {
+    clearTimeout(resetTimerRef.current);
+    tour.stop();
+    setResetting(true);
+    resetTimerRef.current = setTimeout(() => {
+      seedStateForChapter(0);
+      resetTimerRef.current = setTimeout(() => setResetting(false), 60);
+    }, 220);
+  }, [seedStateForChapter, tour]);
+
+  const { activeDrag, dropTarget, startTabDrag, startDividerDrag } = usePaneDrag({
+    stageRef,
+    scale,
+    activeLayout,
+    onUserInteract: stopTourOnInteract,
+    onActivateTab: (paneId, tabId) => {
+      setModelPickerPaneId(null);
+      setFocusedPaneId(paneId);
+      mutateActiveLayout((l) => selectTabInPane(l, paneId, tabId));
+    },
+    onCommitDrop: (sourcePaneId, tabId, targetPaneId, zone, insertIndex) => {
+      mutateActiveLayout((l) =>
+        moveTabWithDrop(l, sourcePaneId, tabId, targetPaneId, zone, insertIndex),
+      );
+      setFocusedPaneId(targetPaneId);
+    },
+    onResizeSplit: (splitId, ratio) => {
+      mutateActiveLayout((l) => updateSplitRatio(l, splitId, ratio));
+    },
+  });
+
+  const runCommand = useCallback(
+    (cmdId: string) => {
+      stopTourOnInteract();
+      setModelPickerPaneId(null);
+
+      const targetWsId = isChief ? "greeting" : activeWs.id;
+      const targetLayout = layouts[targetWsId] ?? createWorkspaceLayout(INITIAL_WORKSPACES[1]);
+      const paneId = firstPaneId(targetLayout);
+
+      const handlers: Record<string, () => void> = {
+        newTab: () => {
+          setActiveId(targetWsId);
+          mutateLayoutFor(targetWsId, (l) => addTabToPane(l, paneId, createNewTabItem()));
+        },
+        splitRight: () => {
+          setActiveId(targetWsId);
+          mutateLayoutFor(targetWsId, (l) =>
+            splitPaneWithTab(l, paneId, createTerminalTabItem("git diff", defaultSampleDiff(true)), "right"),
+          );
+        },
+        splitDown: () => {
+          setActiveId(targetWsId);
+          mutateLayoutFor(targetWsId, (l) => splitPaneWithTab(l, paneId, createNewTabItem(), "bottom"));
+        },
+        newBrowserTab: () => {
+          setActiveId(targetWsId);
+          mutateLayoutFor(targetWsId, (l) => addTabToPane(l, paneId, createBrowserTabItem("localhost")));
+        },
+        newAgentChat: () => {
+          setActiveId(targetWsId);
+          const { userMsg, assistantMsg } = buildChatExchange("/prime", selectedModel.name, reasoning);
+          mutateLayoutFor(targetWsId, (l) =>
+            addTabToPane(
+              l,
+              paneId,
+              createChatTabItem("Agent chat", [userMsg, assistantMsg], undefined, selectedModel.provider),
+            ),
+          );
+        },
+        newWorkspace: () => createFreshWorkspace(),
+        openChief: () => setActiveId("chief"),
+        setBackground: () => {
+          setPaletteSubpage("background");
+          setPaletteQuery("");
+          setPaletteSel(0);
+        },
+        resetPanes: () => seedStateForChapter(0),
+      };
+      handlers[cmdId]?.();
+    },
+    [
+      activeWs.id,
+      createFreshWorkspace,
+      isChief,
+      layouts,
+      mutateLayoutFor,
+      reasoning,
+      seedStateForChapter,
+      selectedModel.name,
+      selectedModel.provider,
+      stopTourOnInteract,
+    ],
+  );
+
+  const handleManualChiefSend = useCallback(
+    (text: string) => {
+      stopTourOnInteract();
+      setChiefDraft("");
+      const outId = `out-${Date.now()}`;
+      setChiefItems((prev) => [...prev, { id: outId, kind: "outgoing", text, receipt: "Read just now" }]);
+      setChiefTyping(true);
+      clearTimeout(chiefReplyTimerRef.current);
+      chiefReplyTimerRef.current = setTimeout(() => {
+        setChiefTyping(false);
+        const num = wsCounterRef.current++;
+        const wsId = `chief-agent-${num}`;
+        const shortTitle = text.length > 26 ? `${text.slice(0, 26)}…` : text;
+        const { userMsg, assistantMsg } = buildChatExchange(text, "Opus 5.5", "Medium");
+        const spawned: DemoWorkspace = {
+          id: wsId,
+          title: shortTitle,
+          status: "spinner",
+          kind: "split",
+          chatTabTitle: shortTitle,
+          messages: [userMsg, assistantMsg],
+          browserTab: "github-pr",
+          diffTitle: "git diff",
+          diffLines: defaultSampleDiff(true),
+        };
+        setWorkspaces((prev) => [prev[0], spawned, ...prev.slice(1)]);
+        setLayouts((prev) => ({ ...prev, [wsId]: createWorkspaceLayout(spawned) }));
+        setChiefItems((prev) => [
+          ...prev,
+          {
+            id: `in-a-${Date.now()}`,
+            kind: "incoming",
+            avatar: "CH",
+            hideAvatar: true,
+            noTail: true,
+            text: "Sending an Opus agent to handle that now.",
+          },
+          {
+            id: `in-b-${Date.now() + 1}`,
+            kind: "incoming",
+            avatar: "CH",
+            text: "Claude Opus is on it: ",
+            linkText: shortTitle,
+            linkTargetWs: wsId,
+            afterLink: ".",
+          },
+        ]);
+      }, 950);
+    },
+    [stopTourOnInteract],
+  );
+
+  const tourLocked = tour.status === "playing" || tour.status === "paused";
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (tourLocked) return;
+    if (e.key === "Escape") {
+      setModelPickerPaneId(null);
+      setPaletteQuery(null);
+      setPaletteSubpage("root");
+      setPreviewBackgroundId(null);
+      return;
+    }
+    if (!(e.metaKey || e.ctrlKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === "k") {
+      e.preventDefault();
+      stopTourOnInteract();
+      setModelPickerPaneId(null);
+      setPaletteSubpage("root");
+      setPreviewBackgroundId(null);
+      setPaletteQuery((cur) => (cur === null ? "" : null));
+      setPaletteSel(0);
+    } else if (k === "d") {
+      e.preventDefault();
+      runCommand(e.shiftKey ? "splitDown" : "splitRight");
+    }
+  };
+
+  const handleSelectWorkspace = (id: string) => {
+    stopTourOnInteract();
+    setModelPickerPaneId(null);
+    setPaletteQuery(null);
+    setActiveId(id);
+    setFocusedPaneId(`pane-term-${id}`);
+    const targetWs = workspaces.find((w) => w.id === id);
+    if (targetWs?.modelId) {
+      const found = MODEL_CATALOG.find((m) => m.id === targetWs.modelId);
+      if (found) setSelectedModel(found);
+      if (targetWs.reasoning) setReasoning(targetWs.reasoning);
+    }
+    // Blue dots are unread indicators: mark as read when opened, keeping persistent workspace colors.
+    setWorkspaces((prev) =>
+      prev.map((w) => (w.id === id && w.status === "dot" ? { ...w, status: undefined } : w)),
+    );
+  };
+
+  const effectiveDrag = activeDrag ?? tourDrag;
+  const effectiveDropTarget = activeDrag ? dropTarget : (tourDrag?.dropTarget ?? null);
+
+  const paneCallbacks: PaneRenderCallbacks = {
+    project,
+    machine,
+    selectedModel,
+    reasoning,
+    fastMode,
+    permissionMode,
+    modelPickerPaneId,
+    tourNewTabInput,
+    tourOmnibarOpen,
+    tourOmnibarInput,
+    tourProvider,
+    draggingTabId: effectiveDrag?.tab.id ?? null,
+    railDrag: activeDrag?.rail ?? null,
+    focusedPaneId,
+    dropTarget: effectiveDropTarget,
+    totalPanes: activeLayout ? countPanes(activeLayout) : 1,
+    onFocusPane: (paneId) => {
+      setFocusedPaneId(paneId);
+    },
+    onSelectTab: (paneId, tabId) => {
+      stopTourOnInteract();
+      setModelPickerPaneId(null);
+      setFocusedPaneId(paneId);
+      mutateActiveLayout((l) => selectTabInPane(l, paneId, tabId));
+    },
+    onAddNewTab: (paneId) => {
+      stopTourOnInteract();
+      setModelPickerPaneId(null);
+      mutateActiveLayout((l) => addTabToPane(l, paneId, createNewTabItem()));
+    },
+    onCloseTab: (paneId, tabId) => {
+      stopTourOnInteract();
+      setModelPickerPaneId(null);
+      mutateActiveLayout((l) => closeTabInPane(l, paneId, tabId));
+    },
+    onTabPointerDown: startTabDrag,
+    onDividerPointerDown: startDividerDrag,
+    onCycleProject: () => {
+      stopTourOnInteract();
+      setProjectIdx((i) => (i + 1) % PROJECTS.length);
+    },
+    onCycleMachine: () => {
+      stopTourOnInteract();
+      setMachineIdx((i) => (i + 1) % MACHINES.length);
+    },
+    onSelectPermission: (mode) => {
+      stopTourOnInteract();
+      setPermissionMode(mode);
+    },
+    onToggleModelPicker: (paneId) => {
+      stopTourOnInteract();
+      setModelPickerPaneId((cur) => (cur === paneId ? null : paneId));
+    },
+    onCloseModelPicker: () => setModelPickerPaneId(null),
+    onSelectModel: (m) => {
+      stopTourOnInteract();
+      setSelectedModel(m);
+      if (modelPickerPaneId) {
+        mutateActiveLayout((l) => {
+          const targetTabId = findPane(l, modelPickerPaneId)?.activeTabId;
+          if (!targetTabId) return l;
+          return updateTabInPane(l, modelPickerPaneId, targetTabId, (tab) =>
+            tab.kind === "chat" ? { ...tab, agentProvider: m.provider } : tab,
+          );
+        });
+      }
+    },
+    onSelectReasoning: (r) => {
+      stopTourOnInteract();
+      setReasoning(r);
+    },
+    onToggleFast: () => {
+      stopTourOnInteract();
+      setFastMode((f) => !f);
+    },
+    onSendChatMessage: (paneId, tabId, text) => {
+      stopTourOnInteract();
+      const { userMsg, assistantMsg } = buildChatExchange(text, selectedModel.name, reasoning);
+      mutateActiveLayout((l) =>
+        updateTabInPane(l, paneId, tabId, (tab) => ({
+          ...tab,
+          messages: [...(tab.messages ?? []), userMsg, assistantMsg],
+        })),
+      );
+    },
+    onResolvePermission: (paneId, tabId, messageId, decision) => {
+      stopTourOnInteract();
+      mutateActiveLayout((l) =>
+        updateTabInPane(l, paneId, tabId, (tab) => ({
+          ...tab,
+          messages: (tab.messages ?? []).map((m) =>
+            m.id === messageId && m.permissionCard
+              ? { ...m, permissionCard: { ...m.permissionCard, resolved: decision } }
+              : m,
+          ),
+        })),
+      );
+    },
+    onCompleteWorking: (paneId, tabId, messageId, elapsedSec) => {
+      if (activeWs.id === TOUR_CUSTOM_WS_ID) {
+        auditStartRef.current = null;
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.id === TOUR_CUSTOM_WS_ID ? { ...w, status: undefined } : w)),
+        );
+      } else if (activeWs.id === SPAWNED_PRS_WS_ID) {
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.id === SPAWNED_PRS_WS_ID ? { ...w, status: undefined } : w)),
+        );
+        mutateActiveLayout((l) =>
+          updateTabInPane(l, paneId, tabId, (tab) => ({
+            ...tab,
+            messages: createSpawnedPrsMessages(null, elapsedSec),
+          })),
+        );
+        return;
+      }
+      mutateActiveLayout((l) =>
+        updateTabInPane(l, paneId, tabId, (tab) => ({
+          ...tab,
+          messages: (tab.messages ?? []).map((m) =>
+            m.id === messageId
+              ? { ...m, working: undefined, workedLabel: `Worked for ${elapsedSec}s` }
+              : m,
+          ),
+        })),
+      );
+    },
+    onNewTabSubmit: (paneId, tabId, text) => {
+      stopTourOnInteract();
+      const nextTab = buildNewTabSubmission(text, tabId, selectedModel, reasoning);
+      mutateActiveLayout((l) => updateTabInPane(l, paneId, tabId, () => nextTab));
+    },
+    onNewTabQuickOpen: (paneId, tabId, kind) => {
+      stopTourOnInteract();
+      const nextTab = buildQuickOpenTab(kind, tabId, selectedModel, reasoning);
+      mutateActiveLayout((l) => updateTabInPane(l, paneId, tabId, () => nextTab));
+    },
+    onSplitFromChat: (paneId, kind) => {
+      stopTourOnInteract();
+      const newTab =
+        kind === "terminal"
+          ? createTerminalTabItem("git diff", defaultSampleDiff(false))
+          : createBrowserTabItem("localhost");
+      mutateActiveLayout((l) => splitPaneWithTab(l, paneId, newTab, "right"));
+    },
+  };
+
+  const activeBrowser = activeLayout ? activeBrowserTabInTree(activeLayout) : null;
+
   return (
-    <div
-      ref={box}
-      className="cmux-demo"
-      data-ui={ui}
-      data-ready={k ? "" : undefined}
-      role="img"
-      aria-label={label}
-    >
+    <div className="cmux-demo-shell" onKeyDown={handleKeyDown}>
       <div
-        className="stage"
-        ref={stage}
-        aria-hidden="true"
-        style={{ transform: `scale(${k || 1})` }}
+        ref={boxRef}
+        className="cmux-demo"
+        data-ui={uiFont}
+        data-ready={scale ? "" : undefined}
+        role="region"
+        aria-label={label}
       >
-        <AppWindow s={s} />
-        <Cursor c={s.cursor} />
+        <DemoWindowStage
+          stageRef={stageRef}
+          rigRef={rigRef}
+          scale={scale}
+          resetting={resetting}
+          monet={monet}
+          mountArtLayers={
+            paletteQuery !== null || tour.status !== "idle" || backgroundId !== "none"
+          }
+          effectiveBackground={effectiveBackground}
+          sidebarOpen={sidebarOpen}
+          isChief={isChief}
+          activeId={activeId}
+          workspaces={workspaces}
+          activeBrowser={activeBrowser}
+          activeLayout={activeLayout}
+          paneCallbacks={paneCallbacks}
+          chiefItems={chiefItems}
+          chiefTyping={chiefTyping}
+          chiefDraft={chiefDraft}
+          effectiveDrag={effectiveDrag}
+          isRailDragging={Boolean(activeDrag?.rail)}
+          paletteQuery={paletteQuery}
+          paletteSel={paletteSel}
+          paletteSubpage={paletteSubpage}
+          activeBackground={backgroundId}
+          camera={tour.camera}
+          cursor={tour.cursor}
+          tourLocked={tourLocked}
+          onStopTour={stopTourOnInteract}
+          onToggleSidebar={() => {
+            stopTourOnInteract();
+            setSidebarOpen((open) => !open);
+          }}
+          onClearModelPicker={() => {
+            if (modelPickerPaneId) setModelPickerPaneId(null);
+          }}
+          onSelectChief={() => {
+            stopTourOnInteract();
+            setModelPickerPaneId(null);
+            setPaletteQuery(null);
+            setActiveId("chief");
+          }}
+          onSelectWorkspace={handleSelectWorkspace}
+          onOpenNewWorkspace={() => runCommand("newWorkspace")}
+          onTogglePalette={() => {
+            stopTourOnInteract();
+            setModelPickerPaneId(null);
+            setPaletteSubpage("root");
+            setPaletteQuery((cur) => (cur === null ? "" : null));
+            setPaletteSel(0);
+          }}
+          onChiefDraftChange={setChiefDraft}
+          onChiefSend={handleManualChiefSend}
+          onChiefStopTyping={() => {
+            clearTimeout(chiefReplyTimerRef.current);
+            setChiefTyping(false);
+          }}
+          onChangePaletteQuery={setPaletteQuery}
+          onChangePaletteSel={setPaletteSel}
+          onPreviewBackground={setPreviewBackgroundId}
+          onBackToPaletteRoot={() => {
+            setPaletteSubpage("root");
+            setPaletteQuery("");
+            setPaletteSel(0);
+            setPreviewBackgroundId(null);
+          }}
+          onRunCommand={(id) => runCommand(id)}
+          onSelectBackground={(id) => {
+            stopTourOnInteract();
+            setBackgroundId(id);
+            setPreviewBackgroundId(null);
+            setPaletteQuery(null);
+            setPaletteSubpage("root");
+          }}
+          onClosePalette={() => {
+            setPaletteQuery(null);
+            setPaletteSubpage("root");
+            setPreviewBackgroundId(null);
+          }}
+        />
       </div>
+
+      <TourControlBar
+        status={tour.status}
+        chapterIdx={tour.chapterIdx}
+        onStart={() => tour.start(0)}
+        onPause={tour.pause}
+        onResume={tour.resume}
+        onStop={tour.stop}
+        onDone={handleAnimatedReset}
+        onJumpChapter={(idx) => tour.start(idx)}
+      />
     </div>
   );
 }
