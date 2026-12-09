@@ -489,6 +489,34 @@ fn a_create_from_a_member_of_an_archived_group_is_placed_as_an_uncarried_one() {
     }
 }
 
+/// Seen in a build with the archive rule and without this one: a create from a
+/// member of an archived group, after a create in another group, was drawn at
+/// the top level and then written into that other group, where this daemon's
+/// active workspace was, and the list jumped to it. The carried row decides
+/// here too: one write, and nothing joins the last create's group. Where the
+/// row rests is the archive rule's (the test above).
+#[test]
+fn a_create_from_an_archived_groups_member_never_joins_the_last_creates_group() {
+    for placement in ["top", "after_current", "bottom"] {
+        let rows = Rows::new(&format!("create-place-archived-last-create-{placement}"));
+        rows.sidebar("archive", &[rows.group("One")]);
+        let _own = NewWorkspacePlacement::Top.set_for_test();
+        // The last create: in Two, which now holds this daemon's active workspace.
+        rows.focus("n1");
+        rows.carried("y", place(Some(&rows.id("n1")), "top"));
+        let two = rows.list(Some("Two"));
+        let writes = rows.carried("x", place(Some(&rows.id("m1")), placement));
+        let lists = rows.lists();
+        println!("CREATE-PLACE archived-after-other-group {placement} writes={writes} {lists:?}");
+        assert_eq!(
+            rows.list(Some("Two")),
+            two,
+            "{placement}: it went into the last create's group"
+        );
+        assert_eq!(writes, 1, "{placement}: sidebar writes of the create");
+    }
+}
+
 /// A create that carries nothing is placed as before, by this daemon's active
 /// workspace: the terminal app and every other client keep "first in my
 /// current group".
