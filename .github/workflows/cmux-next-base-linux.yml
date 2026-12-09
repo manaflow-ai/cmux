@@ -88,6 +88,8 @@ jobs:
     name: ${{ matrix.name }}
     if: github.repository_owner == 'manaflow-ai'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     # web-browser: pr-pipeline.yml's bound for its job. linux: its 23 `alone` steps run one at a time and, with
     # CI_RUN_ALONE_ON_RED below, every one of them runs on a red base. At 85 min no linux leg finished after
     # cmux#64297 (11-28 10:05Z): run 46192610419 ended its non-alone steps at 36 min, spent 13 min on
@@ -304,6 +306,8 @@ jobs:
     if: ${{ always() && github.repository_owner == 'manaflow-ai' }}
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     # The markers' download takes seconds, its pushes up to 120 s each.
     timeout-minutes: 10
     permissions:
