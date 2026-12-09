@@ -50,6 +50,16 @@ pub const ALLOWED_KEYS: &[&str] = &[
     crate::hosted_mcp_select::SESSION_SERVERS_ENV,
 ];
 
+/// The machine a chat's file and shell tools run on (`hands/mcp.rs`, `acpmux new --hands`), and
+/// its folder there: allowed only in an internal fleet build (`fleet-hands`), never a shipped one.
+/// Where the tools act, not where this session runs or connects: each call goes to that machine's
+/// daemon over the person's own machine link and runs under that machine's grant and policy,
+/// which decide. Validated as a machine name and an absolute path.
+#[cfg(feature = "fleet-hands")]
+const HANDS_KEYS: &[&str] = &[crate::hands::mcp::HANDS_ENV, crate::hands::mcp::HANDS_DIR_ENV];
+#[cfg(not(feature = "fleet-hands"))]
+const HANDS_KEYS: &[&str] = &[];
+
 /// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
 /// `session/new`), never a client: not in [`ALLOWED_KEYS`]. Its one-shot hooks read it, and
 /// the summary's `ephemeral` ([`ephemeral`]) comes from it, so the mark survives a restart.
@@ -136,7 +146,7 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
     }
     let mut env = BTreeMap::new();
     for (key, value) in raw {
-        if !ALLOWED_KEYS.contains(&key.as_str()) {
+        if !ALLOWED_KEYS.contains(&key.as_str()) && !HANDS_KEYS.contains(&key.as_str()) {
             return Err(refusal(
                 "env.key_refused",
                 format!(
@@ -182,6 +192,22 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
             return Err(refusal(
                 "env.value_refused",
                 format!("env.{key} must be 64 hex digits"),
+                Some(key),
+            ));
+        }
+        #[cfg(feature = "fleet-hands")]
+        if key == crate::hands::mcp::HANDS_ENV && !crate::hands::mcp::is_machine_name(value) {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} must be a machine name (`acpmux machine ls`)"),
+                Some(key),
+            ));
+        }
+        #[cfg(feature = "fleet-hands")]
+        if key == crate::hands::mcp::HANDS_DIR_ENV && !value.starts_with('/') {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} must be an absolute path"),
                 Some(key),
             ));
         }

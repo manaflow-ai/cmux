@@ -821,6 +821,8 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         },
         Some(Command::ComputerUseMcp) => crate::computer_use::mcp::run(false).await,
         Some(Command::SecretMcp) => crate::secret_mcp::run().await,
+        #[cfg(feature = "fleet-hands")]
+        Some(Command::HandsMcp) => crate::hands::mcp::run().await,
         Some(Command::OfferMcp) => crate::offer_mcp::run().await,
         Some(Command::SubsessionMcp) => crate::subsession_mcp::run().await,
         Some(Command::ForumMcp) => crate::forum_mcp::run().await,

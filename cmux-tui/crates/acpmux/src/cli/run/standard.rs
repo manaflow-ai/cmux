@@ -477,6 +477,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if let Some((w, _)) = &launch.worktree {
                 meta["worktree"] = w.clone();
             }
+            #[cfg(feature = "fleet-hands")]
+            if let Some(machine) = &args.hands {
+                let mut env = serde_json::Map::new();
+                env.insert(crate::hands::mcp::HANDS_ENV.into(), json!(machine));
+                if let Some(dir) = &args.hands_dir {
+                    env.insert(crate::hands::mcp::HANDS_DIR_ENV.into(), json!(dir));
+                }
+                meta["env"] = Value::Object(env);
+            }
             if let Some(tools) = launch.disallowed_tools() {
                 meta["disallowedTools"] = tools;
             }

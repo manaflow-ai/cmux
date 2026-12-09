@@ -21,6 +21,17 @@ pub struct NewArgs {
     /// Compatibility spelling for `--machine local`.
     #[arg(long, conflicts_with = "host")]
     pub stay: bool,
+    /// Run the chat's file and shell tool calls on MACHINE (an `acpmux machine` name) while the
+    /// chat itself stays where it starts: its own Bash, Read, Write, Edit, Glob and Grep are off,
+    /// and the `cmux-hands` tools act on MACHINE, under MACHINE's own policy.
+    #[cfg(feature = "fleet-hands")]
+    #[arg(long, value_name = "MACHINE")]
+    pub hands: Option<String>,
+    /// The chat's folder on its hands machine (an absolute path there). Default: the same path
+    /// as the chat's folder here.
+    #[cfg(feature = "fleet-hands")]
+    #[arg(long, value_name = "DIR", requires = "hands")]
+    pub hands_dir: Option<String>,
     /// Session name. Generated when omitted. With a launcher flag it is lowercased
     /// and `/` or spaces become `-` (`gui/x` is `gui-x`).
     #[arg(long, short)]
