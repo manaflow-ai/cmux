@@ -67,9 +67,9 @@ export function growthLead(detail: FieldGrowthDetail, room: number): Keyframe[] 
 /// The growth's progress (0 to 1, as its keyframes read it) on `doc`'s clock now, for a growth started
 /// at `start`: what a move on its curve and clock draws in the next frame. Null when that clock or the
 /// curve can't be read here (a pending start, an eased two-point move): the caller reads the field.
-export function curveAt(detail: FieldGrowthDetail, start: number | null, doc: Document): number | null {
+export function curveAt(detail: FieldGrowthDetail, start: CSSNumberish | null, doc: Document): number | null {
   const clock = doc.timeline?.currentTime;
-  if (start === null || typeof clock !== "number" || !(detail.duration > 0)) return null;
+  if (typeof start !== "number" || typeof clock !== "number" || !(detail.duration > 0)) return null;
   const time = Math.min(1, Math.max(0, (clock - start) / detail.duration));
   const progress = detail.progress ?? (detail.easing === "linear" ? [0, 1] : undefined);
   if (!progress || progress.length < 2) return null;
