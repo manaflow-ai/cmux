@@ -24,6 +24,12 @@ use crate::store::EventRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
+/// What the `queued` copy of a logged prompt keeps from its `user_message` (`queue.rs`
+/// `queued_copy`) besides its gate: its control, mobile origin and sender (the phone served as
+/// the app, `phone_sender.rs`), its images and its provenance.
+pub(super) const KEPT: [&str; 7] =
+    ["control", "cloudMobile", "phoneAsApp", "images", "inlineParts", "pasted", "_meta"];
+
 /// The direct prompts whose turn has not started, read in log order.
 #[derive(Default)]
 pub(super) struct Unstarted {
