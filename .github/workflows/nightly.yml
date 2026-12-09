@@ -1926,6 +1926,37 @@ jobs:
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
+      # The Shadow step's gh reads ride a CI pool token or the glaeda route App's, as the resume restore does:
+      # the shared token alone spends the run's hourly budget that every other job draws on (test_gh_budget_wait).
+      - name: Take a CI pool token over the routing App (shadow-read-token)
+        id: shadow-read-token-pool
+        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: *run-pick-pool-token
+      - name: Mint the glaeda read token for the Shadow compare
+        id: shadow-read-token-mint
+        if: ${{ ((inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.shadow-read-token-pool.outputs.token == '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-actions: read
+          permission-contents: read
+      - name: Routing read token (shadow-read-token)
+        id: shadow-read-token
+        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.GLAEDA_ROUTE_APP_ID != ''
+        env:
+          POOL: ${{ steps.shadow-read-token-pool.outputs.token }}
+          MINT: ${{ steps.shadow-read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+
       # Measurement only: is this fresh build byte-identical to the golden compile of the same commit? Changes nothing.
       - name: "Shadow: compare with the golden Release compile"
         id: golden-shadow
@@ -1933,7 +1964,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.shadow-read-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/shadow-compare-golden.sh
 
       - &x34

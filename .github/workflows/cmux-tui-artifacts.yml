@@ -306,24 +306,62 @@ jobs:
     if: ${{ always() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.coalesce.outputs.flight != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 5
+    # Secrets only: no deployment. The dispatch's spare token (below) is the cmux-bot App's.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       # actions: write dispatches this workflow; contents: read reads the branch head.
       actions: write
       contents: read
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      - name: Repair a reused self-hosted checkout
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
+            if git rev-parse --git-dir >/dev/null 2>&1; then
+              git reset -q --hard HEAD
+            fi
+          fi
+
+      # As request-team-signed-tree: a rate-limited shared token moves the dispatch to the cmux-bot App's
+      # token at once (gh_budget_wait.sh, GH_TOKEN_SPARE), then to the CI pool tokens.
+      - name: Mint the dispatch's spare token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
       - name: Start the next build at the current head
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          # Inside the job's 5 minutes, less the minute the rest takes.
+          GH_BUDGET_WAIT_MAX_SECONDS: 180
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" -q .object.sha)"
+          head="$(bash scripts/ci/gh_budget_wait.sh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" -q .object.sha)"
           [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=next feat-cmux-next build::unreadable head: $head"; exit 1; }
           if [[ "$head" == "$SHA" ]]; then
             echo "feat-cmux-next is still at ${SHA:0:12}: no newer push to build"
             exit 0
           fi
-          gh workflow run cmux-tui-artifacts.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f queue=true
+          bash scripts/ci/gh_budget_wait.sh workflow run cmux-tui-artifacts.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f queue=true
           echo "::notice title=next feat-cmux-next build::this build of ${SHA:0:12} ended; the next build runs at the head, ${head:0:12}"
 
   # A superseded lane-branch push stops here, before it takes a preflight-sized runner.

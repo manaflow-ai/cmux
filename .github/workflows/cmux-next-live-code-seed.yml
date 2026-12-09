@@ -42,6 +42,8 @@ jobs:
     needs: coalesce
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the live code build
+    # The R2 cache write credentials are ci-cache-writer's: only a main run gets them (test_ci_cache_restore_receipt).
+    environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}
     concurrency:
       group: cmux-next-live-code-seed-${{ github.ref }}
       cancel-in-progress: false
