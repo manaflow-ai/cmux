@@ -36,9 +36,18 @@ final class ComposerBackdropSweepUITests: XCTestCase {
         ("Photo dark", "photo-dark"), ("Photo bright", "photo-bright"), ("Ice", "color.ice"),
     ]
 
+    static let pilotBackdrops: [(String, String)] = [
+        ("Deep Sea", "color.deepSea"), ("Photo dark", "photo-dark"), ("Library dark", "sample-dark"), ("Aurora Green", "aurora.green"),
+    ]
+
     @MainActor func testChiefPilot() throws {
-        for (name, spec) in [("Deep Sea", "color.deepSea"), ("Photo dark", "photo-dark"), ("Library dark", "sample-dark"), ("Aurora Green", "aurora.green")] {
-            sweep(surface: "chief", name, spec, setting: "normal")
+        for (name, spec) in Self.pilotBackdrops { sweep(surface: "chief", name, spec, setting: "normal") }
+    }
+
+    /// Both design options over the pilot's four backgrounds.
+    @MainActor func testChiefPilotOptions() throws {
+        for option in ["drawn", "blur"] {
+            for (name, spec) in Self.pilotBackdrops { sweep(surface: "chief", name, spec, setting: "normal", option: option) }
         }
     }
 
