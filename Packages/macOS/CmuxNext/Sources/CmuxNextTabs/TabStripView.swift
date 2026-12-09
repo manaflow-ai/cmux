@@ -261,6 +261,8 @@ public final class TabStripView: NSView {
     var audioHoveredID: TabID?
     var middlePressID: TabID?
     var pressedNewTab = false
+    /// The left press that opened the new-tab glass menu is still held: its drag and release go to the menu.
+    var newTabMenuPressHeld = false
     /// Press-and-hold on + opens the new tab menu (`TabNewTabHold`).
     private(set) lazy var newTabHold = TabNewTabHold(strip: self)
     /// Whether the plus shows (pointer, open menu, VoiceOver focus): the

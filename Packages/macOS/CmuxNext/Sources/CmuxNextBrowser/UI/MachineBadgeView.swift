@@ -51,6 +51,15 @@ final class MachineBadgeView: NSView {
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: PopupPlacement.defaultGap), in: self)
     }
 
+    // The press that opened the menu drags to a row and releases on it, as on a native pop-up.
+    override func mouseDragged(with event: NSEvent) {
+        if !GlassMenu.trackPress(event, anchoredTo: self) { super.mouseDragged(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if !GlassMenu.trackPress(event, anchoredTo: self) { super.mouseUp(with: event) }
+    }
+
     func show(text: String, help: String) {
         label.stringValue = text
         setAccessibilityLabel(help) // it shows its words: no tooltip (a1315's cut 2)

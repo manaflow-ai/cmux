@@ -243,6 +243,13 @@ public final class BrowserToolbarButtonsView: NSStackView {
                 pressed?.isMenuOpen = false
                 return
             }
+            // A GlassMenu draws no row with a view of its own (the media cards, the device search field):
+            // such a menu stays native.
+            guard !GlassMenu.hasForeignViews(menu) else {
+                menu.popUp(positioning: nil, at: point, in: anchor)
+                pressed?.isMenuOpen = false
+                return
+            }
             GlassMenu.popUpOrFallback(menu, from: anchor, preferred: .below, onClose: { pressed?.isMenuOpen = false }) {
                 menu.popUp(positioning: nil, at: point, in: anchor)
             }

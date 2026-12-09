@@ -344,7 +344,7 @@ final class ExtensionsMenuController {
     func choose(_ operation: String, extension id: String?) -> Bool {
         if let menu = presentedContextMenu, let id,
            let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "\(ExtensionsMenu.moreIdentifier(id)).\(operation)" }) {
-            menu.cancelTracking()
+            GlassMenu.cancelTracking(menu)
             menu.performActionForItem(at: index)
             return true
         }
@@ -370,7 +370,7 @@ final class ExtensionsMenuController {
 
     /// Closes the open context menu, else the bubble.
     func dismiss() {
-        if let menu = presentedContextMenu { menu.cancelTracking() } else { close() }
+        if let menu = presentedContextMenu { GlassMenu.cancelTracking(menu) } else { close() }
     }
 }
 

@@ -342,13 +342,6 @@ final class ExtensionActionToolbar {
         // Pressed while the menu is open, normal again when it closes (Chrome keeps the ink).
         (view as? ExtensionActionButton)?.isMenuOpen = true
         (view as? ChromeIconButton)?.isMenuOpen = true
-        if GlassMenu.popUp(menu, from: view, preferred: .below, onClose: { [weak self, weak view] in
-            (view as? ExtensionActionButton)?.isMenuOpen = false
-            (view as? ChromeIconButton)?.isMenuOpen = false
-            self?.presentedMenu = previous
-        }) {
-            return
-        }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: view, gap: 0), in: view)
         (view as? ExtensionActionButton)?.isMenuOpen = false
         (view as? ChromeIconButton)?.isMenuOpen = false

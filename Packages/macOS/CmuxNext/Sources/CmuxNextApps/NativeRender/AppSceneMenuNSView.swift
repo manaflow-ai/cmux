@@ -65,6 +65,15 @@ final class AppSceneMenuNSView: AppSceneNodeNSView {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + PopupPlacement.defaultGap), in: self)
     }
 
+    // The press that opened the menu drags to a row and releases on it, as on a native pop-up.
+    override func mouseDragged(with event: NSEvent) {
+        if !GlassMenu.trackPress(event, anchoredTo: self) { super.mouseDragged(with: event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if !GlassMenu.trackPress(event, anchoredTo: self) { super.mouseUp(with: event) }
+    }
+
     override func accessibilityPerformPress() -> Bool { accessibilityPerformShowMenu() }
 
     override func accessibilityPerformShowMenu() -> Bool {

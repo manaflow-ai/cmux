@@ -18,6 +18,33 @@ extension GlassMenu {
         return nil
     }
 
+    /// Whether `menu` (or a submenu already filled) has a visible item with a view of its own other than
+    /// the identity header: a ``GlassMenu`` skips such rows, so a menu that needs them stays native.
+    public static func hasForeignViews(_ menu: NSMenu) -> Bool {
+        menu.delegate?.menuNeedsUpdate?(menu)
+        return menu.items.contains { item in
+            guard !item.isHidden else { return false }
+            if let view = item.view, !(view is MenuIdentityHeaderView) { return true }
+            return item.submenu.map(hasForeignViews) ?? false
+        }
+    }
+
+    /// Ends `menu`'s tracking as `NSMenu.cancelTracking()` does, also while it shows as a
+    /// ``GlassMenu`` (CLI and automation choose and dismiss).
+    public static func cancelTracking(_ menu: NSMenu) {
+        if let glass = activeRoot(), glass.menu === menu { glass.close() } else { menu.cancelTracking() }
+    }
+
+    /// Hands a held press's `leftMouseDragged` or `leftMouseUp` to the menu open from `anchor`
+    /// (``trackPress(_:)``), for a view that opens its menu on mouse-down without being a
+    /// ``GlassMenuAnchorControl``. False when no menu shows from `anchor`.
+    @discardableResult
+    public static func trackPress(_ event: NSEvent, anchoredTo anchor: NSView) -> Bool {
+        guard let active = activeRoot(in: anchor.window), active.anchorView === anchor else { return false }
+        active.trackPress(event)
+        return true
+    }
+
     private static func findMenu(in view: NSView?) -> GlassMenu? {
         guard let view else { return nil }
         if let list = view as? GlassMenuListView { return list.owner }

@@ -305,6 +305,10 @@ public final class GlassMenu {
     private func takeKeys() {
         guard NSApp.isActive else { return }
         if !panel.isKeyWindow { panel.makeKey() }
+        // The pointer never takes the keys from the rename field: typing a name over a row must not
+        // type-select it, nor Return run it. The arrow keys and a click move the focus out.
+        if let field = list.identityHeader?.field,
+           panel.firstResponder === field || (panel.firstResponder as? NSText)?.delegate === field { return }
         if panel.firstResponder !== list { panel.makeFirstResponder(list) }
     }
 
