@@ -48,6 +48,21 @@ class OvermacShell(unittest.TestCase):
         self.assertEqual(calls[1][1], "/leases/om1/exec")
         self.assertEqual(calls[-1][1], "/leases/om1")
 
+    def test_workflow_routes_each_gui_job_before_side_fallback(self):
+        workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text()
+        for job in ("swift-test", "daemon-test", "generated-files"):
+            start = workflow.index(f"  {job}:\n")
+            next_job = workflow.find("\n  ", start + 1)
+            block = workflow[start:next_job if next_job >= 0 else len(workflow)]
+            runs_on = next(line for line in block.splitlines() if "runs-on:" in line)
+            self.assertIn("contains(needs.macos-placement.outputs.overmac_jobs", runs_on)
+            self.assertLess(
+                runs_on.index("overmac_jobs"),
+                runs_on.index("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"),
+            )
+            self.assertIn("shell: python3 scripts/ci/overmac-shell.py {0}", block)
+            self.assertIn(f"contains(needs.macos-placement.outputs.overmac_jobs, ' {job} ')", block)
+
 
 if __name__ == "__main__":
     unittest.main()
