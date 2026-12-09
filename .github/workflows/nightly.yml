@@ -6987,7 +6987,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          CMUX_STAPLE_APP_IN_DMG: "true"
+          CMUX_STAPLE_APP_IN_DMG: "false"
           CMUX_NOTARY_PENDING_ON_TIMEOUT: "false"
           CMUX_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
@@ -7019,7 +7019,7 @@ jobs:
       - name: Verify final DMG artifact
         if: ${{ !env.LEFT_SLOT }}
         env:
-          CMUX_STAPLE_APP_IN_DMG: "true"
+          CMUX_STAPLE_APP_IN_DMG: "false"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg && bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg.sh"
       # macos-matrix-nightly checks it while this job goes on.
       - name: Hand the final DMG to the macOS matrix job
