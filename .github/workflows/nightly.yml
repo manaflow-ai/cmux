@@ -7602,6 +7602,16 @@ jobs:
       - *x40
       - *x44
       - *x45
+      # Ask again before the tree wait: nightly-next-one may have stopped waiting for this prebuild while it
+      # compiled. Run 48351372508 (2026-12-09): its take step gave up at 16:50:44Z, the prebuild still waited
+      # on the cmux-tui tree from 17:05:50Z and was cut by its 45 min limit at 17:32:56Z.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-prebuild-regate.md
+      - name: Stop when nightly-next-one stopped waiting for this prebuild
+        if: ${{ !env.LEFT_SLOT }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+        run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *x46
       - name: Pack the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
