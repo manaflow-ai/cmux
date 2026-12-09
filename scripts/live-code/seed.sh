@@ -34,7 +34,7 @@ case "${1:-}" in
     [[ "$out" == *'"hit": "true"'* ]] || exit 1
     # Xcode's build plan names the DerivedData it was made in by absolute path, so a seed restored into another
     # path fails the build ("There is no XCFramework found at '<seed's DD>/SourcePackages/artifacts/...'", 215
-    # errors on aws-m4pro-7, 2026-12-08). Such a seed is a miss: the tree goes and the build runs cold.
+    # errors on a fleet Mac, 2026-12-08). Such a seed is a miss: the tree goes and the build runs cold.
     built_in="$(cat "$dd/$path_marker" 2>/dev/null || true)"
     if [[ "$built_in" != "$(cd "$dd" && pwd -P)" ]]; then
       echo "live-code seed: miss: built in ${built_in:-an unrecorded DerivedData}, not $dd"
