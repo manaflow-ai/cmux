@@ -16,8 +16,10 @@ public import AppKit
 /// (``PaneCommitSurfaceHosting``), else those of the top view of the root's content area (a browser's chrome, which
 /// names its shown page). It walks no view tree, so a view none of them names takes no part.
 ///
-/// A surface that hides or leaves its pane while it still owes a report calls `ready` then: it will not draw, and its
-/// pane shows its ground until every report it is owed came, or until its next commit finds the surface gone.
+/// A surface that hides or leaves its pane while it still owes a report will not draw for that pane, and need not
+/// report: at each frame tick of the change, and when it shows, the layout takes the report of a surface the pane's
+/// content no longer names as void (`ScreenContentView.owesReport`). So a pane shows its ground only for a surface its
+/// content still names, until that surface reports or the pane's next commit finds it gone.
 @MainActor
 public protocol PaneCommitSurface: NSView {
     /// The next commit of this view's pane changes this view's size by `change` (points; negative: smaller). The pane
@@ -40,10 +42,18 @@ public protocol PaneCommitSurface: NSView {
     /// surface reports now and trails its pane, or its pane shows its ground until a report that never comes. Nothing
     /// by default.
     func commitStillAwaited(showsNow: Bool)
+
+    /// The change shows in this step: every pane of the screen has its new frame, in a commit that is still to come.
+    /// A surface that keeps its last picture until it presents the next one itself (a terminal) presents here what
+    /// it has drawn for its new size, so nothing runs between its pane's new frame and its picture.
+    /// Called on the main actor for each surface of each pane the change resized, once the change's panes are placed.
+    /// Nothing by default.
+    func commitDidShow()
 }
 
 public extension PaneCommitSurface {
     func commitStillAwaited(showsNow: Bool) {}
+    func commitDidShow() {}
 }
 
 public extension NSView {
