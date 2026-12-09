@@ -36,6 +36,14 @@
 #                                            exit 0 when the tree's daemon tests passed (or it
 #                                            predates separate daemon tests), 1 not yet, 3 read
 #                                            failure; not part of tree-ready
+#   tree-commit-marker.sh ready <sha>       the nightly's reader (RFD 0279): exit 0 when the commit's
+#                                            tree is published and verified, prints key=,
+#                                            publishedBy= and via=marker|digest; 1 not, 3 read
+#                                            failure. The marker answers first; on a 404 (or a
+#                                            marker read failure) the commit's v2 key is computed
+#                                            from its git objects and tree-ready asks the tree
+#                                            itself, so a commit whose Rust inputs match a
+#                                            published tree is ready before any run marks it
 #   tree-commit-marker.sh tree-ready <key>   exit 0 published and verified (prints publishedBy=),
 #                                            1 not (a 404), 3 a read failure or an unverifiable
 #                                            tree
@@ -45,7 +53,7 @@
 #                                            same window from origin's B too (later commits that
 #                                            share a tree this run just published); needs
 #                                            R2_ENDPOINT and the R2 AWS_* credentials
-# Env: CMUX_TUI_PIN_BASE (default https://files.cmux.com/cmux-tui).
+# Env: CMUX_TUI_PIN_BASE (default https://files.cmux.com/cmux-tui); CMUX_TREE_READY_BY_DIGEST=0 makes ready read the marker only.
 set -euo pipefail
 # A stalled git transfer (under 1 KB/s for 120 s) ends instead of holding the nightly (run 44232805509).
 export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-120}"
@@ -84,6 +92,7 @@ assert re.fullmatch(r"[0-9a-f]{40}", data.get("key") or "")
 assert re.fullmatch(r"[0-9a-f]{40}", data.get("publishedBy") or "")
 assert isinstance(data.get("markedBy"), str) and data["markedBy"].strip()
 print("key=" + data["key"])
+print("publishedBy=" + data["publishedBy"])
 PY
 }
 
@@ -136,6 +145,48 @@ key_definition() {
   script="$(git -C "$repo_root" rev-parse --verify -q "$1:scripts/ci/cmux_tui_tree_key.py")" || return 1
   inputs="$(git -C "$repo_root" rev-parse --verify -q "$1:scripts/cmux-next/cmux-tui-tree-inputs.txt")" || return 1
   echo "$script $inputs"
+}
+
+# ready <sha>: what the marker says, without needing the marker (RFD 0279: the tree is keyed by the
+# digest of its Rust inputs, not by commit). The marker is only a cache of "key v2 of <sha>, and that
+# tree is ready", written by mark-tree-commits once a push's whole artifacts chain reaches it (coalesce
+# p90 35 min on cmux-need-xl, 2026-12-08). The same answer comes from the commit's git objects and the
+# published tree: the key the writer would compute (same key definition rule as write_markers), then
+# tree_ready. A commit that changes no Rust input has the key of a tree that is already published, so it
+# is ready at once; a commit that does change one is ready when its tree publishes, not when its
+# commits are marked. Without the commit's objects here, or with another key definition, the marker
+# alone decides, as before. Exit 0 ready (key=, publishedBy=, via=), 1 not ready, 3 read failure.
+ready() { # <sha>
+  local sha="$1" out mrc=0 key def rrc=0 published
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: ready takes a 40-hex commit" >&2; exit 2; }
+  out="$(check "$sha" 2>"$tmp/check.err")" || mrc=$?
+  if (( mrc == 0 )); then
+    printf '%s\nvia=marker\n' "$out"
+    return 0
+  fi
+  (( mrc == 1 || mrc == 3 )) || { cat "$tmp/check.err" >&2; return 3; }
+  if [[ "${CMUX_TREE_READY_BY_DIGEST:-1}" == 0 ]] \
+    || ! git -C "$repo_root" cat-file -e "$sha^{commit}" 2>/dev/null \
+    || ! def="$(key_definition "$sha" 2>/dev/null)" \
+    || [[ "$def" != "$(key_definition HEAD 2>/dev/null)" ]] \
+    || ! key="$(python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "$sha" 2>/dev/null)" \
+    || [[ ! "$key" =~ ^[0-9a-f]{40}$ ]]; then
+    cat "$tmp/check.err" >&2
+    return "$mrc"
+  fi
+  published="$(tree_ready "$key" 2>"$tmp/ready.err")" || rrc=$?
+  case "$rrc" in
+    0)
+      printf 'key=%s\n%s\nvia=digest\n' "$key" "$published"
+      return 0 ;;
+    1)
+      echo "tree $key of ${sha:0:12} is not published yet (no marker either)" >&2
+      # A marker read failure stays a read failure: only a clean 404 on both says "not ready".
+      return "$mrc" ;;
+    *)
+      cat "$tmp/check.err" "$tmp/ready.err" >&2
+      return 3 ;;
+  esac
 }
 
 write_markers() {
@@ -272,8 +323,9 @@ shift || true
 case "$cmd" in
   check) check "${1:-}" ;;
   daemon-tested) daemon_tested "${1:-}" ;;
+  ready) ready "${1:-}" ;;
   tree-ready) tree_ready "${1:-}" ;;
   write) write_markers "$@" ;;
-  -h|--help|"") sed -n '2,48p' "$0" ;;
+  -h|--help|"") sed -n '2,56p' "$0" ;;
   *) echo "error: unknown command $cmd" >&2; exit 2 ;;
 esac

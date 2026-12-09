@@ -155,10 +155,14 @@ fn main() {
         let key = build_support::vt_cache_key(&tree, &version_of(&zig)?, &target, &args);
         Some((root.join(build_support::vt_cache_dir_name(&key)), key))
     });
+    println!("cargo:rerun-if-env-changed=CMUX_GHOSTTY_VT_SHARED");
+    let shared = build_support::vt_shared_tool(env::var("CMUX_GHOSTTY_VT_SHARED").ok().as_deref());
     if let Some((entry, key)) = &vt_cache
-        && vt_cache_restore(entry, key, &prefix)
+        && (vt_cache_restore(entry, key, &prefix)
+            || (shared.as_deref().is_some_and(|tool| vt_shared_fetch(tool, entry, key))
+                && vt_cache_restore(entry, key, &prefix)))
     {
-        println!("cargo:warning=libghostty-vt from the host cache {}", entry.display());
+        println!("cargo:warning=libghostty-vt from the cache {}", entry.display());
         finish_link(&prefix, &target);
         generate_bindings(&ghostty_dir, &out_dir);
         return;
@@ -185,6 +189,9 @@ fn main() {
     }
     if let Some((entry, key)) = &vt_cache {
         vt_cache_store(entry, key, &prefix);
+        if let Some(tool) = shared.as_deref() {
+            vt_shared_publish(tool, entry);
+        }
     }
     finish_link(&prefix, &target);
     generate_bindings(&ghostty_dir, &out_dir);
@@ -419,4 +426,56 @@ fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+/// The shared store's name for a host cache entry: the entry's directory name (a hash of the key).
+fn vt_shared_name(entry: &Path) -> Option<String> {
+    Some(format!("ghostty-vt-{}", entry.file_name()?.to_string_lossy()))
+}
+
+/// The shared tool's command with its lane fixed, so every run and host reads the same names.
+fn vt_shared_command(tool: &str) -> Command {
+    let mut command = Command::new(tool);
+    command.env("CMUX_ARTIFACT_LANE", build_support::VT_SHARED_LANE);
+    command
+}
+
+/// Fetches a host cache entry another host published (`cmux-artifact get`). True when the entry is now on this host with this key. A missing tool, a
+/// missing name or any failure is a miss: zig builds as before.
+fn vt_shared_fetch(tool: &str, entry: &Path, key: &str) -> bool {
+    let (Some(root), Some(name)) = (entry.parent(), vt_shared_name(entry)) else {
+        return false;
+    };
+    let staging = root.join(format!(".fetch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    // The tool bounds its own network reads (fleet_client); a failure of any kind is a miss.
+    let ok = vt_shared_command(tool)
+        .args(["get", &name])
+        .arg(&staging)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let fetched = staging.join(entry.file_name().unwrap_or_default());
+    let fits = ok
+        && std::fs::read_to_string(fetched.join(build_support::VT_CACHE_KEY_FILE)).ok().as_deref()
+            == Some(key);
+    let placed = fits && (entry.exists() || std::fs::rename(&fetched, entry).is_ok());
+    let _ = std::fs::remove_dir_all(&staging);
+    placed
+}
+
+/// Publishes a host cache entry (`cmux-artifact put`) for other hosts: once per new ghostty tree,
+/// a few MB; a name another host already bound stays as it is, and a failure only skips it.
+fn vt_shared_publish(tool: &str, entry: &Path) {
+    if let Some(name) = vt_shared_name(entry) {
+        let _ = vt_shared_command(tool)
+            .args(["put", &name])
+            .arg(entry)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }

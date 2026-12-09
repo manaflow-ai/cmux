@@ -1,0 +1,16 @@
+# The acpmux crate split (RFD 0280): acpmux's modules go to acpmux-base, acpmux-hub and acpmux-cli, and a
+# crate may use only crates below it. layers.toml names each module's layer; this step holds the count of
+# references that point up, so the split's lanes only ever lower it.
+[step.acpmux-layers]
+job = "linux"
+timeout = 120
+title = "acpmux references point up no more than layers.toml allows"
+about = "cmux-tui/crates/acpmux/scripts/acpmux_layers.py check: references from an acpmux module to a module in a higher layer (base < hub < cli < top) stay at or under [ratchet].upward_refs"
+inputs = [
+  "cmux-tui/crates/acpmux/src/**",
+  "cmux-tui/crates/acpmux/layers.toml",
+  "cmux-tui/crates/acpmux/scripts/acpmux_layers.py",
+]
+run = '''
+python3 -I cmux-tui/crates/acpmux/scripts/acpmux_layers.py check
+'''
