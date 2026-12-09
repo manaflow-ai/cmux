@@ -3,10 +3,11 @@
 # build profile NAME (cmux-tui-build-package.yml's release_profile input, from
 # scripts/cmux-next/cmux-tui-build-profiles.json):
 #
-#   release  nothing: cmux-tui/Cargo.toml's [profile.release] (16 codegen units, thin LTO).
-#   nightly  explicitly keep the four largest packages at 16 units, too, even if one later acquires a package override.
+#   release  nothing: cmux-tui/Cargo.toml's [profile.release] as written (thin LTO, one codegen unit).
+#   nightly  16 codegen units for the four giant crates (acpmux, cmux-tui-core, cmux-tui-lib, cmux-tui).
+#            Thin LTO, the opt-levels, the features and the code stay; only how rustc splits the giants.
 #
-# Why (Leo, 2026-12-01: "cant we get builds faster too?", "12 min compiles"): under the old release profile a giant crate
+# Why (Leo, 2026-12-01: "cant we get builds faster too?", "12 min compiles"): under `release` a giant crate
 # is one thread, so cores do not help. Cold, 32 jobs on a 128-thread x86_64 Linux host, at f0fd1fc785cb:
 #   cargo build --release -p acpmux --bin acpmux: 867 s. The acpmux lib's rustc is 572 s (front end 127 s,
 #     then codegen of its ONE unit 445 s) and the bin's thin-LTO pass over that one module 252 s: 824 of
@@ -22,9 +23,15 @@
 #   CMUX_TUI_RELEASE_PROFILE_ARGS  exported: the arguments as one shell-quoted string, for a command line that
 #                                  bash evaluates (scripts/ci/cargo-groups.sh group commands); empty for release.
 #   CMUX_TUI_RELEASE_PROFILE_ARGV  a bash array of the same arguments, for a direct `cargo build ... "${ARGV[@]}"`.
-# Cargo reads no environment variable for a [profile.release.package.NAME] entry; --config overrides it.
+# Arguments, not CARGO_PROFILE_RELEASE_CODEGEN_UNITS: cargo reads no environment variable for a
+# [profile.release.package.NAME] entry, so that variable leaves acpmux, cmux-tui-core and cmux-tui at the
+# one unit Cargo.toml gives them by package (`cargo build --unit-graph`).
 #
-# cmux-tui-lib is the `cmux_tui` library, a separate package from the `cmux-tui` binary.
+# CMUX_TUI_GIANT_PACKAGES is every [profile.release.package.NAME] with codegen-units = 1, and cmux-tui-lib:
+# the `cmux_tui` library (crates/cmux-tui/src/main.rs, 576k lines, nearly all of cmux-tui's code) is that
+# package, not cmux-tui, so the cmux-tui entry never reached it. Left at the profile's one unit it was
+# 222 s of codegen on one thread at the end of the leg (565 s against 380 s with LTO off, same host).
+# tests/test_cmux_tui_release_profile.py checks the list against Cargo.toml.
 CMUX_TUI_GIANT_PACKAGES="cmux-tui cmux-tui-lib cmux-tui-core acpmux"
 CMUX_TUI_RELEASE_PROFILE_ARGV=()
 case "${1:-release}" in
@@ -46,4 +53,4 @@ for __arg in ${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARGV
 done
 unset __arg
 export CMUX_TUI_RELEASE_PROFILE_ARGS
-echo "cmux-tui release profile: ${1:-release} (codegen-units=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}, lto=${CARGO_PROFILE_RELEASE_LTO:-thin})${CMUX_TUI_RELEASE_PROFILE_ARGS:+ ($CMUX_TUI_RELEASE_PROFILE_ARGS )}"
+echo "cmux-tui release profile: ${1:-release}${CMUX_TUI_RELEASE_PROFILE_ARGS:+ ($CMUX_TUI_RELEASE_PROFILE_ARGS )}"

@@ -70,7 +70,9 @@ test("Backend omits Default (Chief's usual), populates real catalog models and e
   await act(async () => editor.querySelector<HTMLInputElement>('[aria-label="Use the browser"]')!.click());
   await settle();
   expect(editor.querySelector("[data-chief-profile-actions]")).toBeNull();
-  expect(ops(page.provider, "cmux.chief.profile.update").at(-1)?.tools).toContain("browser");
+  expect((ops(page.provider, "cmux.chief.profile.update").at(-1) as { tools?: string[] } | undefined)?.tools).toContain(
+    "browser",
+  );
 
   // Picking the trailing option opens Settings > Models.
   await changeValue(backend, "__connect-models__");

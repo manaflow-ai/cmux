@@ -55,7 +55,7 @@ HELPERS = (
         "script": "scripts/cmux-next/build-screen-sharing-helper.sh",
         "dir": "cmux-tui/crates/cmux-rd-host",
         "args": ["--no-default-features", "--features", "link computer-use", "--bin", "cmux-rd"],
-        "profile": {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
+        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
                     "CARGO_PROFILE_RELEASE_DEBUG": "0"},
     },
     {
@@ -63,7 +63,7 @@ HELPERS = (
         "script": "scripts/cmux-next/build-mobile-host.sh",
         "dir": "cmux-next-ios/rust",
         "args": ["--package", "cmux-mobile-host", "--bin", "cmux-mobile-host"],
-        "profile": {"CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
+        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
                     "CARGO_PROFILE_RELEASE_PANIC": "abort"},
     },
     {

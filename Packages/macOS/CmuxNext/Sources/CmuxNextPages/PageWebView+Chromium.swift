@@ -41,7 +41,7 @@ extension PageWebView {
         // Health times only a page whose document can beat: it hears each change of what Chromium was told.
         let wasHidden = session.toldHidden
         defer { if session.toldHidden != wasHidden { healthFeed?.pageVisibilityChanged(self) } }
-        guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return session.setVisible(false) }
+        guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return tellChromium(session, visible: false) }
         let ancestors = sequence(first: self as NSView, next: \.superview).dropFirst()
         let clear = ancestors.contains { $0.alphaValue <= 0.001 && !($0 is PageOffscreenParking) }
         let outside = liesOutsideWindowContent
@@ -50,9 +50,19 @@ extension PageWebView {
         // workspace, `addPrewarmedSubview`). A page outside the window with no clear ancestor (a column
         // scrolled out of the viewport) keeps its visibility: nothing lays it out again when it scrolls back.
         let away = shown && (inOffscreenParking || (outside && clear))
-        session.setVisible(away ? drawsAway : shown)
+        tellChromium(session, visible: away ? drawsAway : shown)
         if away, drawsAway { drawAwayIfNeeded(); boundUnpaintedAwayDrawing() }
         if !away, shown { awayDrawing.resetUnpaintedBound() }
+    }
+
+    /// Tells the Chromium page whether it shows. A change for a page that waits in an off-screen parking is counted
+    /// there with its main-thread time (``PageOffscreenParking/Counts/visibilityFlips``): each "shown" unhides the
+    /// page's view and child window for a page nobody sees.
+    private func tellChromium(_ session: PageChromiumSession, visible: Bool) {
+        guard visible != session.shows, let parking = offscreenParking else { return session.setVisible(visible) }
+        let start = ContinuousClock.now
+        session.setVisible(visible)
+        parking.noteVisibilityFlip(visible: visible, since: start)
     }
     public var chromiumShows: Bool { chromiumSession?.shows == true } // what ``setChromiumVisibility(_:)`` told the Chromium page last; false on WebKit
 
