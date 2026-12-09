@@ -228,7 +228,10 @@ import Testing
                 "expected compact profile menu rows, got \(ids)")
         let manage = try #require(runs.last)
         #expect(manage.1.id == "openSettings" && manage.0 === menu.items.last)
-        #expect(manage.1.arguments["section"]?.stringValue == "rooms" && manage.1.arguments["setting"]?.stringValue == "card.browserProfiles")
+        #expect(manage.1.arguments["section"] == nil && manage.1.arguments["setting"]?.stringValue == "card.browserProfiles")
+        #expect(SettingsDeepLink.route(section: .rooms, setting: "card.browserProfiles") == "#/settings/browserProfiles")
+        #expect(SettingsDeepLink.route(section: nil, setting: "card.browserProfiles") == "#/settings/browserProfiles")
+        #expect(SettingsDeepLink.route(section: .browser, setting: "browserProfiles") == "#/settings/browserProfiles")
         // No separator first, last or doubled.
         let separators = menu.items.map(\.isSeparatorItem)
         #expect(separators.first == false && separators.last == false)

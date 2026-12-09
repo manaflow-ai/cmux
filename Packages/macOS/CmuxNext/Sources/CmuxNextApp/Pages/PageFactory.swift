@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextAgentIntegrations
 import CmuxNextAgentPane
 import CmuxNextApps
+import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
@@ -341,7 +342,11 @@ struct PageFactory {
                       // Settings > Server: Restart… (the toast's confirm) and Pair (the Server panel).
                       PageRoute(prefix: ServerSettingsPageRoute.prefix, provider: ServerSettingsPageRoute(
                           confirmRestart: { [weak services] in services?.serverUpdates.confirmRestart(kind: $0, host: $1) },
-                          pair: { [weak services] in services?.registry.perform("server.showPanel") }))]
+                          pair: { [weak services] in services?.registry.perform("server.showPanel") })),
+                      PageRoute(prefix: BrowserProfilesSettingsPageProvider.prefix, provider: BrowserProfilesSettingsPageProvider(
+                          readStats: { [weak services] in guard let s = services else { return [:] }; return await BrowserProfileCookieStats.collect(profiles: s.browserProfiles.ordered.map { ($0.id, $0.engineProfile) }, chromiumStorage: CEFProfileStorage.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier), webKitStore: s.cache.webKit.profileStore).mapValues { BrowserProfileStatsPayload(cookieCount: $0.cookieCount, siteCount: $0.siteCount, sites: $0.sites) } },
+                          setDefaultProfile: { [weak services] id in guard let p = services?.browserProfiles else { throw BrowserProfileBookError.unknownProfile }; try p.setDefault(id); return p.defaultProfileID },
+                          deleteProfile: { [weak services] id in guard let p = services?.browserProfiles else { throw BrowserProfileBookError.unknownProfile }; try p.delete(id) }))]
             + (images.map { [PageRoute(prefix: BackdropImagesPageProvider.prefix, provider: $0)] } ?? [])
         // `appearance.surfaces.settings` colors the page, as it colored the Swift Settings view.
         let catalog = services.settingsWindow.backdropCatalog

@@ -1123,7 +1123,7 @@ Object.assign(variants, {
   "unsupported-rooms": variant("rooms", { host: { ...host, rooms: null } }),
   "empty-machines": variant("machines", { host: { ...host, machines: [] } }),
   "long-rooms": variant("rooms", { host: { ...host, rooms: longRows, browser_profiles: longProfiles } }),
-  "long-profiles": variant("browser", { host: { ...host, rooms: [], browser_profiles: longProfiles } }),
+  "long-profiles": variant("browserProfiles", { host: { ...host, rooms: [], browser_profiles: longProfiles } }),
   "long-machines": variant("machines", { host: { ...host, machines: longRows } }),
   "autocloud-off": variant("machines", {
     host: {
@@ -1231,14 +1231,14 @@ Object.assign(variants, {
       card.scrollIntoView({ block: "center" });
     },
   }),
-  "profile-editor": variant("browser", {
+  "profile-editor": variant("browserProfiles", {
     steps: [
       click('[data-profile="p-work"] .host-toggle'),
       wait(".host-form"),
       { selector: ".host-form input", action: "select" },
     ],
   }),
-  "clear-refused": variant("browser", {
+  "clear-refused": variant("browserProfiles", {
     options: { failing: { "cmux.app.action.run": "cmux.browser.clear_refused" } },
     note: "Clear Browsing Data refusal, scrolled into view for the captured row.",
     steps: [click('[data-profile="p-work"] .host-toggle'), wait(".host-form"), click("[data-clear]")],

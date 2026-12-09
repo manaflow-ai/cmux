@@ -40,19 +40,7 @@ extension SettingsWindowService {
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
             section("devices_join") { ["devices_join": $0.services.joinConsent.pageData().flatMap { try? JSONValue.parse($0) } ?? .null] },
-            section("browser_profiles") { window in
-                ["browser_profiles": .array(window.browserProfiles.map { profile in
-                    [
-                        "id": .string(profile.id), "name": .string(profile.name),
-                        "color": profile.color.map(JSONValue.string) ?? .null, "icon": profile.icon.map(JSONValue.string) ?? .null,
-                        "is_default": .bool(profile.isDefault), "source": profile.source.map(JSONValue.string) ?? .null,
-                    ]
-                }),
-                 "profile_colors": .array(GroupColor.allCases.map { color in
-                     // Opaque colors only (hex drops alpha).
-                     ["name": .string(color.rawValue), "swatch": .string(SettingsListRow.hex(color.markColor)), "fill": .string(SettingsListRow.hex(color.chipFill))]
-                 })]
-            },
+            section("browser_profiles") { _ = $0.services.themeStore.generation; return SettingsBrowserProfileRow.hostSectionJSON(rows: $0.browserProfiles) },
             section("theme") { window in
                 // The app scope and the Ghostty runtime are not observable; reading the store's
                 // generation makes this section re-send the Ghostty config preview, the terminal

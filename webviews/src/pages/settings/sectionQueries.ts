@@ -17,6 +17,7 @@ import { PHASE1_CARDS, PHASE1_PAGES, type Phase1LeadWidget } from "./phase1Overh
 import { resolveSettingsLink } from "./settingsLinks";
 import type {
   AgentsState,
+  BrowserProfileStatsResult,
   ChannelsState,
   DoctorReport,
   KeysState,
@@ -102,6 +103,19 @@ export function sharesQuery(store: SettingsStore) {
 }
 
 export const ARCHIVED_KEY = [...settingsKeys.all, "archived"] as const;
+
+/** Settings > Browser Profiles' cookie/site stats key; refreshes when stale or after Clear Browsing Data. */
+export const BROWSER_PROFILE_STATS_KEY = [...settingsKeys.all, "browser-profile-stats"] as const;
+
+/** Settings > Browser Profiles: per-profile cookie counts and top sites (null when host has none). */
+export function browserProfileStatsQuery(store: SettingsStore) {
+  return queryOptions<BrowserProfileStatsResult | null>({
+    queryKey: BROWSER_PROFILE_STATS_KEY,
+    queryFn: () => store.browserProfileStats(),
+    staleTime: SECTION_READ_FRESH_MS,
+    structuralSharing: true,
+  });
+}
 
 /** Settings > Sidebar > Archived Workspaces: the archived rows (null: the host has none). */
 export function archivedQuery(store: SettingsStore) {
@@ -365,6 +379,9 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
     reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
     reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
     reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+  }
+  if (cards.has("browserProfiles")) {
+    reads.push({ options: browserProfileStatsQuery(store), revalidate: true, paintWhileLoading: true });
   }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });

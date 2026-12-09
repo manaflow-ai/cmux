@@ -67,7 +67,7 @@ enum BrowserProfileHandlers {
         }
         bind("browserProfile.delete") { invocation in
             let record = try context.browserProfile(invocation)
-            guard !record.isDefault else { throw ActionFailure.invalidTarget(BrowserProfileAppStrings.defaultCannotBeDeleted) }
+            guard !record.isDefault && record.id != profiles.defaultProfileID else { throw ActionFailure.invalidTarget(BrowserProfileAppStrings.defaultCannotBeDeleted) }
             try profiles.delete(record.id)
         }
         bindDaemonVerbs(into: registry, context: context)

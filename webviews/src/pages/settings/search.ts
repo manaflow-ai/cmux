@@ -651,6 +651,11 @@ const PAGE_WORDS: Readonly<Record<string, string>> = {
   devices: "settingsPage.search.devicesWords",
 };
 
+/** Extra English search terms for host-backed pages without schema rows. */
+const PAGE_EXTRA_WORDS: Readonly<Record<string, string>> = {
+  browserProfiles: "manage profiles, browser profiles, cookies, signed in sites, default profile, avatar, rename profile, delete profile",
+};
+
 /** Categories whose title or page words hold every term, ranked with exact/prefix titles first;
  * falls back to 1-edit typo matching when no category matches literally. */
 export function filterPages({ query, devBuild = false }: Pick<ListFilter, "query" | "devBuild">): Category[] {
@@ -660,9 +665,10 @@ export function filterPages({ query, devBuild = false }: Pick<ListFilter, "query
   const all = visibleSearchCategories(devBuild);
   const scoreCategory = (category: Category, allowFuzzy: boolean): number => {
     const wordsKey = PAGE_WORDS[category.id];
+    const extraWords = PAGE_EXTRA_WORDS[category.id] ?? "";
     const display = text(category.title).toLowerCase();
     const raw = category.title.text.toLowerCase();
-    const haystack = [display, raw, wordsKey ? t(wordsKey) : "", wordsKey ? english(wordsKey) : ""]
+    const haystack = [display, raw, wordsKey ? t(wordsKey) : "", wordsKey ? english(wordsKey) : "", extraWords]
       .join("\n")
       .toLowerCase();
     const tokens = tokenize(haystack);

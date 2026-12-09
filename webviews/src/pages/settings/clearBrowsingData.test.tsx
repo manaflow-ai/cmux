@@ -10,7 +10,7 @@ afterAll(() => restore());
 const { renderPage, settle } = await import("./testing");
 
 test("a browser profile clears the chosen kinds of browsing data over the chosen range", async () => {
-  const page = await renderPage({ path: "/settings/browser" });
+  const page = await renderPage({ path: "/settings/browserProfiles" });
   const row = page.container.querySelector<HTMLElement>('[data-profile="p-work"]')!;
   await act(async () => row.querySelector<HTMLButtonElement>(".host-toggle")!.click());
   const form = row.querySelector<HTMLElement>("[data-clear-browsing-data]");
@@ -37,7 +37,7 @@ test("a browser profile clears the chosen kinds of browsing data over the chosen
 
 test("a refused clear shows the native error instead of Cleared", async () => {
   const page = await renderPage({
-    path: "/settings/browser",
+    path: "/settings/browserProfiles",
     mock: { failing: { "cmux.app.action.run": "cmux.browser.clear_refused" } },
   });
   const row = page.container.querySelector<HTMLElement>('[data-profile="p-work"]')!;
@@ -54,7 +54,7 @@ test("a refused clear shows the native error instead of Cleared", async () => {
 
 test("an unknown refusal keeps the clear error generic", async () => {
   const page = await renderPage({
-    path: "/settings/browser",
+    path: "/settings/browserProfiles",
     mock: { failing: { "cmux.app.action.run": "cmux.browser.unknown" } },
   });
   const row = page.container.querySelector<HTMLElement>('[data-profile="p-work"]')!;
@@ -67,7 +67,7 @@ test("an unknown refusal keeps the clear error generic", async () => {
 });
 
 test("a native ran:false reply does not claim the data was cleared", async () => {
-  const page = await renderPage({ path: "/settings/browser", mock: { actionRan: false } });
+  const page = await renderPage({ path: "/settings/browserProfiles", mock: { actionRan: false } });
   const row = page.container.querySelector<HTMLElement>('[data-profile="p-work"]')!;
   await act(async () => row.querySelector<HTMLButtonElement>(".host-toggle")!.click());
   const form = row.querySelector<HTMLElement>("[data-clear-browsing-data]")!;
@@ -79,7 +79,7 @@ test("a native ran:false reply does not claim the data was cleared", async () =>
 });
 
 test("a later successful clear removes an earlier refusal", async () => {
-  const page = await renderPage({ path: "/settings/browser", mock: { actionRan: false } });
+  const page = await renderPage({ path: "/settings/browserProfiles", mock: { actionRan: false } });
   const row = page.container.querySelector<HTMLElement>('[data-profile="p-work"]')!;
   await act(async () => row.querySelector<HTMLButtonElement>(".host-toggle")!.click());
   const form = row.querySelector<HTMLElement>("[data-clear-browsing-data]")!;

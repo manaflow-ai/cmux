@@ -28,6 +28,7 @@ import { Session, type EventSourceContext } from "../../protocol/session";
 import {
   settingsPageActions,
   type BrowserProfile,
+  type BrowserProfileStatsResult,
   type HostLists,
   type AccountsCmux,
   type AccountsRow,
@@ -901,6 +902,33 @@ export class MockSettingsProvider {
       "cmux.settings.shares.list": () => this.shares,
       "cmux.settings.archived.list": () => this.archived,
       "cmux.settings.archived.run": (params) => this.runArchived(params as ArchivedRun),
+      "cmux.settings.browser_profiles.stats": () => this.browserProfileStats,
+      "cmux.settings.browser_profiles.set_default": (params) => {
+        const id = String((params as { id?: unknown }).id ?? "").trim();
+        if (!id || !this.host.browser_profiles.some((profile) => profile.id === id)) {
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, `unknown profile ${id}`);
+        }
+        const next = this.host.browser_profiles.map((profile) => {
+          const isBuiltIn = profile.is_built_in ?? (profile.id === "default" || profile.id === "p-default");
+          const isDefault = profile.id === id;
+          return { ...profile, is_default: isDefault, is_built_in: isBuiltIn, can_delete: !isBuiltIn && !isDefault };
+        });
+        this.setHost({ ...this.host, browser_profiles: next });
+        return { default_id: id };
+      },
+      "cmux.settings.browser_profiles.delete": (params) => {
+        const id = String((params as { id?: unknown }).id ?? "").trim();
+        const targetProfile = this.host.browser_profiles.find((profile) => profile.id === id);
+        if (!targetProfile) {
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, `unknown profile ${id}`);
+        }
+        const isBuiltIn = targetProfile.is_built_in ?? (targetProfile.id === "default" || targetProfile.id === "p-default");
+        if (targetProfile.is_default || isBuiltIn) {
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, "the default browser profile cannot be deleted");
+        }
+        this.setHost({ ...this.host, browser_profiles: this.host.browser_profiles.filter((profile) => profile.id !== id) });
+        return { deleted: true };
+      },
       "cmux.settings.customize.library": (params) => this.runLibrary(params as LibraryRun),
       "cmux.settings.looks": (params) => this.runLooks(params as LooksRun),
       "cmux.settings.account.delete": (params) => {
@@ -1427,6 +1455,9 @@ export class MockSettingsProvider {
       "cmux.settings.shares.revoke",
       "cmux.settings.archived.list",
       "cmux.settings.archived.run",
+      "cmux.settings.browser_profiles.stats",
+      "cmux.settings.browser_profiles.set_default",
+      "cmux.settings.browser_profiles.delete",
       "cmux.settings.keys.list",
       "cmux.settings.keys.answer",
       "cmux.settings.keys.decline",
@@ -1711,6 +1742,12 @@ export class MockSettingsProvider {
 
   /** Settings > Sidebar > Archived Workspaces: two archived workspaces (one in a group) and a link. */
   archived: ArchivedState = mockArchived();
+  browserProfileStats: BrowserProfileStatsResult = {
+    profiles: {
+      "p-default": { cookie_count: 18, site_count: 3, sites: ["github.com", "linear.app", "google.com"] },
+      "p-work": { cookie_count: 42, site_count: 5, sites: ["github.com", "figma.com", "notion.so", "slack.com", "vercel.com"] },
+    },
+  };
   /** Every archived-row action the page ran, in order (tests). */
   archivedRuns: ArchivedRun[] = [];
 
@@ -2764,8 +2801,8 @@ export class MockSettingsProvider {
     },
     context_menus: mockContextMenus(),
     browser_profiles: [
-      { id: "p-default", name: "Default", color: null, icon: null, is_default: true, source: null },
-      { id: "p-work", name: "Work", color: "green", icon: null, is_default: false, source: "Google Chrome · Work" },
+      { id: "p-default", name: "Default", color: null, icon: null, is_default: true, is_built_in: true, can_delete: false, is_internal: false, source: null },
+      { id: "p-work", name: "Work", color: "green", icon: null, is_default: false, is_built_in: false, can_delete: true, is_internal: false, source: "Google Chrome · Work" },
     ],
     profile_colors: [
       { name: "grey", swatch: "#8E8E93", fill: "#C7C7CC" },
@@ -3030,20 +3067,28 @@ export class MockSettingsProvider {
         ...profiles,
         {
           id: `p-${profiles.length + 1}`,
-          name: `Profile ${profiles.length + 1}`,
-          color: null,
-          icon: null,
+          name: typeof args.name === "string" && args.name.trim() ? args.name.trim() : `Profile ${profiles.length + 1}`,
+          color: typeof args.color === "string" ? args.color : null,
+          icon: typeof args.icon === "string" ? args.icon : null,
           is_default: false,
+          is_built_in: false,
+          can_delete: true,
+          is_internal: false,
           source: null,
         },
       ];
     } else if (action === "browserProfile.rename") next = edit({ name: String(args.name) });
     else if (action === "browserProfile.setColor") next = edit({ color: String(args.color) });
     else if (action === "browserProfile.clearColor") next = edit({ color: null });
-    else if (action === "browserProfile.setIcon") next = edit({ icon: String(args.icon) });
-    else if (action === "browserProfile.clearIcon") next = edit({ icon: null });
-    else if (action === "browserProfile.delete") next = profiles.filter((profile) => profile.id !== id);
-    else return;
+    else if (action === "browserProfile.setIcon") {
+      if (typeof args.icon === "string" && args.icon.trim()) next = edit({ icon: args.icon.trim() });
+      else return;
+    } else if (action === "browserProfile.clearIcon") next = edit({ icon: null });
+    else if (action === "browserProfile.delete") {
+      const targetProfile = profiles.find((profile) => profile.id === id);
+      if (targetProfile && (targetProfile.is_default || targetProfile.is_built_in)) return;
+      next = profiles.filter((profile) => profile.id !== id);
+    } else return;
     this.setHost({ ...this.host, browser_profiles: next });
   }
 

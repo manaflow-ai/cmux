@@ -66,6 +66,7 @@ import {
   type AllotmentSet,
   type AllotmentView,
   type BillingSummary,
+  type BrowserProfileStatsResult,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -1447,6 +1448,26 @@ export class SettingsStore {
     const reply = await this.request("cmux.settings.archived.run", run);
     if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
     return reply.value?.error ?? null;
+  }
+
+  /** Settings > Browser Profiles: per-profile cookie counts and top signed-in/cookie sites. */
+  async browserProfileStats(): Promise<BrowserProfileStatsResult | null> {
+    const reply = await this.request("cmux.settings.browser_profiles.stats", {});
+    return reply.ok ? reply.value : null;
+  }
+
+  /** Sets the app-wide default browser profile; returns an error message on refusal, else null. */
+  async setDefaultBrowserProfile(id: string): Promise<string | null> {
+    const reply = await this.request("cmux.settings.browser_profiles.set_default", { id });
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return null;
+  }
+
+  /** Deletes a browser profile after the page's inline confirmation; returns an error message on refusal, else null. */
+  async deleteBrowserProfile(id: string): Promise<string | null> {
+    const reply = await this.request("cmux.settings.browser_profiles.delete", { id });
+    if (!reply.ok) return userMessage(reply.error, SETTINGS_SENTENCES);
+    return null;
   }
 
   /** Appearance > Customization Library: one `cmux customize library` verb. Answers the

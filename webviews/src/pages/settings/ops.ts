@@ -149,7 +149,21 @@ export type BrowserProfile = {
   color: string | null;
   icon: string | null;
   is_default: boolean;
+  is_built_in?: boolean;
+  can_delete?: boolean;
+  is_internal?: boolean;
   source: string | null;
+};
+
+/** Cookie count and top signed-in/cookie sites for one browser profile. */
+export type BrowserProfileCookieSummary = {
+  cookie_count: number;
+  site_count: number;
+  sites: string[];
+};
+
+export type BrowserProfileStatsResult = {
+  profiles: Record<string, BrowserProfileCookieSummary>;
 };
 
 /** One row of Settings > Devices. */
@@ -3003,6 +3017,12 @@ export type SettingsOps = {
   "cmux.settings.shares.revoke": [{ share_id: string }, unknown];
   /** Native: archived workspaces and links (Settings > Sidebar > Archived Workspaces). */
   "cmux.settings.archived.list": [Record<string, never>, ArchivedState];
+  /** Native: per-profile cookie counts and top sites (Settings > Browser Profiles). */
+  "cmux.settings.browser_profiles.stats": [Record<string, never>, BrowserProfileStatsResult];
+  /** Native: sets the app-wide default browser profile (Settings > Browser Profiles). */
+  "cmux.settings.browser_profiles.set_default": [{ id: string }, { default_id: string }];
+  /** Native: deletes a browser profile after Settings > Browser Profiles' inline confirmation. */
+  "cmux.settings.browser_profiles.delete": [{ id: string }, { deleted: boolean }];
   /** Native: open, restore (unarchive) or delete (close) a listed row; `error` is a refusal. */
   "cmux.settings.archived.run": [ArchivedRun, { error?: string }];
   /** Native: one `cmux customize library` verb via the bundled CLI (Appearance > Customization

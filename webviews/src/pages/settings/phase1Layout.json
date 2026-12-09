@@ -15,7 +15,7 @@
     {
       "id": "tools",
       "label": "Tools",
-      "categories": ["terminal", "editor", "browser"]
+      "categories": ["terminal", "editor", "browser", "browserProfiles"]
     },
     {
       "id": "ai",

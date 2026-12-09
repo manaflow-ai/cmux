@@ -131,7 +131,8 @@ export const PHASE1_CARDS: Readonly<
   tabs: { lead: [], trail: [], actions: [] },
   terminal: { lead: ["terminalInfo"], trail: ["ghosttyDiagnostics"], actions: [] },
   editor: { lead: [], trail: [], actions: [] },
-  browser: { lead: [], trail: ["browserProfiles"], actions: [] },
+  browser: { lead: [], trail: [], actions: [] },
+  browserProfiles: { lead: ["browserProfiles"], trail: [], actions: [] },
   chat: { lead: [], trail: [], actions: [] },
   agents: {
     lead: [],

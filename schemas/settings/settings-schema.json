@@ -1347,7 +1347,30 @@
           "text" : "Browser"
         },
         "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
+
+        ],
+        "id" : "browserProfiles",
+        "lead" : [
           "browserProfiles"
+        ],
+        "symbol" : "person.crop.circle",
+        "title" : {
+          "key" : "settings.category.browserProfiles",
+          "text" : "Browser Profiles"
+        },
+        "trail" : [
+
         ]
       },
       {
@@ -2940,7 +2963,8 @@
         "categories" : [
           "terminal",
           "editor",
-          "browser"
+          "browser",
+          "browserProfiles"
         ],
         "id" : "tools",
         "title" : {

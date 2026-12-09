@@ -106,7 +106,7 @@ enum BrowserToolbarHandlers {
         let profiles = services.browserProfiles, ordered = profiles.ordered, incognito = services.cache.browserTabs.isIncognitoTab(key)
         let current = incognito ? "" : (services.cache.tabModel(key).map(profiles.profileID(ofTab:)) ?? BrowserProfileRecord.defaultID)
         let workspace = services.workspaceID(ofTab: key), now = services.palette.model.now(), frecency = services.palette.model.frecency
-        var header = profiles.toolbarBadge(forTab: key).menuHeader(BrowserProfileCascade.source(tabProfile: incognito ? BrowserProfileRecord.defaultID : current, workspace: profiles.workspaceDefault(workspace), room: profiles.roomDefault(workspace), known: profiles.isKnown), scope: scope)
+        var header = profiles.toolbarBadge(forTab: key).menuHeader(BrowserProfileCascade.source(tabProfile: incognito ? BrowserProfileRecord.defaultID : current, workspace: profiles.workspaceDefault(workspace), room: profiles.roomDefault(workspace), appDefault: profiles.defaultProfileID, known: profiles.isKnown), scope: scope)
         var images = BrowserProfileBadge.menuImages(ordered, scope: scope)
         for r in ordered { if let img = IconAssetImages.shared.menuImage(r.icon, owner: services.machines.local, side: MenuMetrics.iconSize) { images[r.id] = img } }
         if !incognito, let currentImage = images[current] { header.image = currentImage }

@@ -45,21 +45,19 @@ extension BrowserProfileService {
         return services.machines.local.store.profile(room)?.browserProfileID?.rawValue
     }
 
-    /// Whether a tab may be created in `id`: a record exists here.
+    var defaultProfileID: String { book.defaultProfileID.flatMap { isKnown($0) ? $0 : nil } ?? BrowserProfileRecord.defaultID }
+    func setDefault(_ id: String) throws { guard isKnown(id) else { throw BrowserProfileBookError.unknownProfile }; try edit { $0.setDefaultProfileID(id) } }
     func isKnown(_ id: String) -> Bool { record(id) != nil }
 
     /// The profile a new tab of `workspaceID` gets without an explicit choice; `room` as in `roomDefault`.
     func effectiveProfile(forWorkspace workspaceID: String?, room: ProfileID? = nil) -> String {
-        BrowserProfileCascade.resolve(explicit: nil, workspace: workspaceDefault(workspaceID), room: roomDefault(workspaceID, room: room),
-                                      known: isKnown)
+        BrowserProfileCascade.resolve(explicit: nil, workspace: workspaceDefault(workspaceID), room: roomDefault(workspaceID, room: room), appDefault: defaultProfileID, known: isKnown)
     }
 
-    /// The profile a new tab in `pane` gets: `explicit` when it names a
-    /// known profile, else the workspace's, the room's, or `default`.
+    /// The profile a new tab in `pane` gets: `explicit` when known, else workspace, room, app default, or `default`.
     func profileForNewTab(in pane: PaneID, on daemon: DaemonService, explicit: String?) -> String {
         let workspace = daemon.store.workspace(containing: pane)?.id
-        return BrowserProfileCascade.resolve(explicit: explicit, workspace: workspaceDefault(workspace), room: roomDefault(workspace),
-                                             known: isKnown)
+        return BrowserProfileCascade.resolve(explicit: explicit, workspace: workspaceDefault(workspace), room: roomDefault(workspace), appDefault: defaultProfileID, known: isKnown)
     }
 
     /// Sets (nil clears) a workspace's browser profile: in the home daemon's

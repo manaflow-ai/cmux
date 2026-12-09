@@ -15,10 +15,10 @@ extension BrowserProfileService {
     /// default naming it is cleared, and its engine data is removed now when
     /// no engine opened it in this process, else at the next launch.
     func delete(_ id: String) throws {
-        guard id != BrowserProfileRecord.defaultID else { throw BrowserProfileBookError.defaultProfile }
+        guard id != BrowserProfileRecord.defaultID, id != defaultProfileID else { throw BrowserProfileBookError.defaultProfile }
         guard isKnown(id) else { throw BrowserProfileBookError.unknownProfile }
         for (tab, pane) in browserTabs(in: id) {
-            move(tab, in: pane, to: BrowserProfileRecord.defaultID, notice: nil)
+            move(tab, in: pane, to: defaultProfileID, notice: nil)
         }
         if usesDaemonRecords {
             // The daemon clears the workspace and room defaults naming it.

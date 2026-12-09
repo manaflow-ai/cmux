@@ -314,9 +314,16 @@
             {"group": "settings.group.memory"},
             {"group": "settings.group.remote"}
           ],
-          "trail": ["browserProfiles"],
           "actions": ["browser"],
           "aliases": ["browser"]
+        },
+        {
+          "id": "browserProfiles",
+          "title": {"key": "settings.category.browserProfiles", "text": "Browser Profiles"},
+          "symbol": "person.crop.circle",
+          "note": "Dedicated Settings > Browser Profiles page (Chrome/Firefox pattern): list, rename, avatar/color, default, cookie/site counts, internal/test toggle, delete with confirm, Add Profile.",
+          "groups": [],
+          "lead": ["browserProfiles"]
         }
       ]
     },
