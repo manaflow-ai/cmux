@@ -323,6 +323,16 @@ describe("Freestyle failed create leaves no VM behind", () => {
 });
 
 describe("Freestyle platform contract", () => {
+  test.each([undefined, "", " "])("create and restore reject network id %p before provisioning", async (id) => {
+    const fake = fakeFreestyle({ probeExit: 0 });
+    const provider = providerWith(fake);
+    const network = id === undefined ? undefined : { id };
+
+    await expect(provider.create({ image: "snapshot", network })).rejects.toBeInstanceOf(ProviderError);
+    await expect(provider.restore("snapshot", { network })).rejects.toBeInstanceOf(ProviderError);
+    expect(fake.creates).toHaveLength(0);
+  });
+
   test("firewall on a private-network machine: outbound only, no inbound at all", () => {
     // The VPC's members-reach-each-other rule is what admits the daemon port;
     // an inbound rule here would re-expose 1337 to the Internet.
