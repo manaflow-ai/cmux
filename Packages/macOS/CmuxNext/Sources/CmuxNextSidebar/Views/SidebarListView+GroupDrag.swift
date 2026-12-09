@@ -28,13 +28,15 @@ extension SidebarListViewComponents {
         }
         drag.group = groupDrag(drag, groupTop: first, card: cut, lead: lead, trail: trail, carried: carried)
         if cut < last - first - 0.5 { drag.lift.cap(to: card.height - (last - first - cut), fade: min(SidebarGroupDragPlan.fade, cut / 3)) }
-        // The rows whose own views ride on the card get new ones, a frame at a time (`SidebarListView+LiftRows`).
+        // The rows whose own views the list gave away get new ones, and the card's rows past its cut get theirs, a
+        // frame at a time (`SidebarListView+LiftRows`).
         fillDragRows(drag)
     }
 
     /// A pointer move of a held group drag: the slot under the card's centre; the rows move only when it changes.
     func updateGroupDrag(_ drag: Drag) {
-        if drag.group.map({ $0.revision != model.sectionsRevision }) == true { rebaseGroupDrag(drag) }
+        // Not while a change waits under the drag: its frozen base is what the list draws (`holdsChangeUnderDrag`).
+        if !holdsChangeUnderDrag, drag.group.map({ $0.revision != model.sectionsRevision }) == true { rebaseGroupDrag(drag) }
         guard let group = drag.group else { return }
         let slot = group.slots.slot(cardCentre: groupCardCentre(drag, group))
         guard slot != group.slot else { return }
