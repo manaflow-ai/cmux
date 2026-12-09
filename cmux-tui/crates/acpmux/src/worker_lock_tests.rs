@@ -167,3 +167,42 @@ fn background_work_is_marked_on_its_thread() {
     assert!(crate::qos::background(crate::qos::in_background));
     assert!(!crate::qos::in_background());
 }
+
+/// A read `read_held` took in background work counts as slow while it lives: `write_unless_slow`
+/// stays out of the queue behind it, and the count is back to none once it is let go.
+#[test]
+fn a_background_read_held_keeps_the_writer_out_of_the_queue() {
+    let lock = Arc::new(super::RwLock::new(()));
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let checkpoint = std::thread::spawn({
+        let lock = lock.clone();
+        move || {
+            crate::qos::background(|| {
+                let _held = lock.read_held();
+                held_tx.send(()).unwrap();
+                let _ = done_rx.recv_timeout(Duration::from_secs(30));
+            })
+        }
+    });
+    held_rx.recv_timeout(Duration::from_secs(10)).expect("the checkpoint never took the lock");
+    assert_eq!(lock.1.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let (wrote_tx, wrote_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn({
+        let lock = lock.clone();
+        move || {
+            drop(lock.write_unless_slow().unwrap());
+            wrote_tx.send(()).unwrap();
+        }
+    });
+    for _ in 0..40 {
+        drop(lock.read_held());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(wrote_rx.try_recv().is_err(), "the writer took the lock under the checkpoint's read");
+    drop(done_tx);
+    checkpoint.join().unwrap();
+    wrote_rx.recv_timeout(Duration::from_secs(10)).expect("the writer never took the lock");
+    writer.join().unwrap();
+    assert_eq!(lock.1.load(std::sync::atomic::Ordering::SeqCst), 0);
+}

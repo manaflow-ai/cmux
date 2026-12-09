@@ -107,10 +107,6 @@ pub struct ForkView {
     /// locks (`LocalStore`'s writers', then its cold lock). This view takes no session lock under
     /// it, and nothing under the inner store's locks takes it.
     dropping: crate::worker_lock::RwLock<()>,
-    /// How many background reads (`qos::background`: a checkpoint's or an offload's scan) hold
-    /// or wait for `dropping` now: a writer does not queue in front of every chat's read while
-    /// one does ([`Self::exclusive`]).
-    background_reads: std::sync::atomic::AtomicUsize,
 }
 
 thread_local! {
@@ -129,12 +125,7 @@ thread_local! {
 
 /// A hold of [`ForkView`]'s `dropping`, or none when this thread holds it already.
 enum Held<'a> {
-    Shared(#[allow(dead_code)] std::sync::RwLockReadGuard<'a, ()>),
-    /// A background read's hold, and the count it is in.
-    Background(
-        #[allow(dead_code)] std::sync::RwLockReadGuard<'a, ()>,
-        &'a std::sync::atomic::AtomicUsize,
-    ),
+    Shared(#[allow(dead_code)] crate::worker_lock::ReadHold<'a, ()>),
     Exclusive(#[allow(dead_code)] std::sync::RwLockWriteGuard<'a, ()>),
     Nested,
 }
@@ -143,9 +134,6 @@ impl Drop for Held<'_> {
     fn drop(&mut self) {
         if !matches!(self, Held::Nested) {
             HELD.with(|h| h.set(false));
-        }
-        if let Held::Background(_, count) = self {
-            count.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         }
     }
 }
@@ -172,13 +160,6 @@ struct Refs {
 /// move or delete of its chat to end.
 const FORK_SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// How long a delete, compaction or fork's write of `dropping` stays out of the lock's queue
-/// while a background read holds it (`worker_lock::RwLock::write_unless`): a queued writer
-/// holds every chat's log read behind it, and a background checkpoint's scan of cold segments
-/// held a read for minutes on Leo's NIGHTLY (2026-12-09 04Z, attach p50 15 s).
-// timeout: not a deadline; past it the writer queues as before.
-const DROPPING_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// A fork reserved and not saved yet, past [`FORK_SAVE_WAIT`]: its history has nowhere to go.
 #[derive(Debug)]
 struct ForkUnsaved;
@@ -197,12 +178,7 @@ fn is_history(kind: &str) -> bool {
 
 impl ForkView {
     pub fn new(inner: Box<dyn Store>) -> Self {
-        Self {
-            inner,
-            refs: Default::default(),
-            dropping: Default::default(),
-            background_reads: Default::default(),
-        }
+        Self { inner, refs: Default::default(), dropping: Default::default() }
     }
 
     /// Held by every read of a fork's history for its whole run: a write of that history and the
@@ -212,13 +188,7 @@ impl ForkView {
         if HELD.with(|h| h.replace(true)) {
             return Held::Nested;
         }
-        if crate::qos::in_background() {
-            // Counted before the wait, so a writer that comes meanwhile does not queue in front.
-            self.background_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let guard = self.dropping.read().unwrap_or_else(|e| e.into_inner());
-            return Held::Background(guard, &self.background_reads);
-        }
-        Held::Shared(self.dropping.read().unwrap_or_else(|e| e.into_inner()))
+        Held::Shared(self.dropping.read_held())
     }
 
     /// `f` under `dropping` ([`Self::exclusive`]), run again while a fork it must write is still
@@ -274,10 +244,7 @@ impl ForkView {
         if self.dropping.write_would_wait() {
             super::log_sync::note(&NOTE_DROPPING_WAIT, "waits");
         }
-        let slow = || self.background_reads.load(std::sync::atomic::Ordering::SeqCst) > 0;
-        Held::Exclusive(
-            self.dropping.write_unless(slow, DROPPING_PATIENCE).unwrap_or_else(|e| e.into_inner()),
-        )
+        Held::Exclusive(self.dropping.write_unless_slow().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// [`Self::exclusive`] if `dropping` is free now, else None: never waits. A writer that
