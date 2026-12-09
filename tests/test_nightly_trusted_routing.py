@@ -25,7 +25,10 @@ from workflow_jobs import holds_secret  # noqa: E402
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_ci_fork_runner_routing import parse_expression
+try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
+    from fork_runner_routing import parse_expression  # noqa: E402
+except ModuleNotFoundError:
+    from test_ci_fork_runner_routing import parse_expression  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 

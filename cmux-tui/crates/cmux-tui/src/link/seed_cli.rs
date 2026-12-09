@@ -124,6 +124,7 @@ const USAGE: &str = "usage: cmux link seed push --socket PATH LOCAL_FOLDER REMOT
        cmux link seed move --from-socket PATH --socket PATH [LOCAL_FOLDER] FROM_FOLDER TO_FOLDER
        cmux link seed promote (--socket PATH [--store PLATFORM|default] | --undo) LOCAL_FOLDER \
 REMOTE_FOLDER
+       cmux link seed promote --status [--socket PATH] [--json] LOCAL_FOLDER REMOTE_FOLDER
        (--store on pull, fetch and promote: the store whose root a promoted or candidate
         folder keeps alive, the cmux credential on stdin)";
 
@@ -363,7 +364,17 @@ pub(super) fn run(args: &[String]) -> i32 {
             println!("{line}");
             return code;
         }
-        Command::Promote { socket, local, remote, undo, .. } => {
+        Command::Promote { socket, local, remote, status: Some(json), .. } => {
+            let answer = promote::status(socket.as_deref(), &local, &remote);
+            match &answer {
+                Ok(line) if json => println!("{line}"),
+                Ok(line) => println!("{}", promote::human(line, &local)),
+                Err(error) if json => println!("{}", error.line()),
+                Err(error) => eprintln!("{} ({})", error.message, error.code),
+            }
+            return if answer.is_ok() { 0 } else { 1 };
+        }
+        Command::Promote { socket, local, remote, undo, status: None, .. } => {
             let (line, code) = promote::run(socket.as_deref(), &local, &remote, undo);
             println!("{line}");
             return code;
@@ -440,7 +451,8 @@ enum Command {
         remote: String,
     },
     /// Keep the Cloud copy as the source, or `undo` that (`promote.rs`). `socket` is needed
-    /// to promote, not to undo.
+    /// to promote, not to undo. `status` (`--status`, Some(`--json`)): only say the folder's row
+    /// and its next steps (`promote::status`), changing nothing.
     Promote {
         socket: Option<PathBuf>,
         local: PathBuf,
@@ -448,6 +460,7 @@ enum Command {
         undo: bool,
         /// `--store PLATFORM|default`: the store whose root a promote keeps alive. Not with `undo`.
         store: Option<String>,
+        status: Option<bool>,
     },
     /// Transfer to This Mac of a folder this Mac never had (`fetch.rs`).
     Fetch {
@@ -479,6 +492,7 @@ fn parse(args: &[String]) -> Option<Command> {
     let (mut socket, mut repo, mut git_ref, mut since_last) = (None, None, None, false);
     let (mut or_copy, mut seed_only, mut head_first, mut store) = (false, false, None, None);
     let (mut adopt, mut find_root, mut undo) = (false, false, false);
+    let (mut status, mut json) = (false, false);
     let (mut head, mut index, mut work) = (None, None, None);
     let mut positional = Vec::new();
     let mut rest = rest.iter();
@@ -493,6 +507,8 @@ fn parse(args: &[String]) -> Option<Command> {
             "--adopt" => adopt = true,
             "--find-root" => find_root = true,
             "--undo" => undo = true,
+            "--status" => status = true,
+            "--json" => json = true,
             "--head-first" => head_first = Some(rest.next()?.clone()),
             "--store" => store = Some(rest.next()?.clone()),
             "--base-head" => head = Some(rest.next()?.clone()),
@@ -525,7 +541,11 @@ fn parse(args: &[String]) -> Option<Command> {
     {
         return None;
     }
-    if undo && action != "promote" {
+    if ((undo || status) && action != "promote")
+        || (json && !status)
+        || (undo && status)
+        || (status && store.is_some())
+    {
         return None;
     }
     match (action.as_str(), positional.as_slice()) {
@@ -547,7 +567,7 @@ fn parse(args: &[String]) -> Option<Command> {
         ("promote", [local, remote])
             if plain && !since_last && !seed_only && !adopt && !find_root =>
         {
-            if !undo && socket.is_none() {
+            if !undo && !status && socket.is_none() {
                 return None;
             }
             Some(Command::Promote {
@@ -556,6 +576,7 @@ fn parse(args: &[String]) -> Option<Command> {
                 remote: absolute(remote)?,
                 undo,
                 store,
+                status: status.then_some(json),
             })
         }
         ("fetch", [local, remote]) if plain && !since_last && !seed_only => Some(Command::Fetch {
