@@ -4,7 +4,7 @@
 2026-11-10: someone set CI_NIGHTLY_MINI=cmux-lawrence-2-light, CI_NIGHTLY_MINI_BUILDER=cmux-lawrence-2 and
 CI_NIGHTLY_SIGN_RUNNER=cmux-lawrence-2 at about 21:31Z. That host is not in the fleet registry; its runners went
 offline at 00:45Z, and every nightly job then sat queued on a label no online runner carried, for over 3 h, while
-the dedicated nightly Macs (cmux7s-mac-mini and cmux15, label glaeda-nightly-only-m4pro) stood idle. GitHub keeps a
+the dedicated nightly Macs (two minis, label glaeda-nightly-only-m4pro) stood idle. GitHub keeps a
 queued job for up to 24 h and never says why, and the run holds its concurrency group the whole time.
 
 This runs first, before `decide`, on decide's own runner (so it never waits longer than decide), and reads only
@@ -45,7 +45,7 @@ REPOSITORY = "manaflow-ai/cmux"
 MAX_AGE_S = 10 * 60
 MAX_BYTES = 2 * 1024 * 1024
 DEDICATED = "glaeda-nightly-only-m4pro"  # leo-workspace machines/fleet-registry.json nightly_dedicated
-DEDICATED_HOSTS = "cmux7s-mac-mini and cmux15"
+DEDICATED_HOSTS = "its two dedicated minis"
 CACHE_SEED_CRON = "17 */6 * * *"  # nightly.yml: the scheduled cache seed, which builds no app
 # GitHub's hosted families and Blacksmith only: a custom label that merely ends in -latest is ours to judge. Labels
 # compare case-insensitively, as GitHub matches runs-on.

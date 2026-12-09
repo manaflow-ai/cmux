@@ -3,7 +3,7 @@
 
 Many tools write screenshots, GIFs and videos to the public ``pr-media``
 branch. Captures from the fleet minis show terminal prompts such as
-``cmux@cmux7s-Mac-mini``, the Inspector's ``cmux7's Mac mini`` and the capture
+``cmux@<mini>-Mac-mini``, the Inspector's ``cmux7's Mac mini`` and the capture
 account's ``/Users/cmux``. This module is the one shared check, run twice.
 
 Before the push (``check_upload()``, or ``pr_media_privacy.py check``), by the
