@@ -2,6 +2,11 @@ public import CmuxNextActions
 import CmuxNextDaemon
 public import CmuxNextSettings
 public import Foundation
+import os
+
+/// Names an access-mode value that was set but not recognized, so a typo or a
+/// retired mode never silently resolves to a broader one.
+private let accessModeLog = Logger(subsystem: "com.cmuxterm.app.next", category: "control-socket")
 
 /// The App's one-call entry point for the control socket.
 ///
@@ -149,11 +154,24 @@ public final class ControlService {
         configured: String?,
         classic: String? = nil
     ) -> ControlAccessMode {
-        explicit
-            ?? environment["CMUX_NEXT_SOCKET_MODE"].flatMap(parseAccessMode)
-            ?? configured.flatMap(parseAccessMode)
-            ?? classic.flatMap(parseAccessMode)
+        if let explicit { return explicit }
+        var ignored: [(raw: String, source: String)] = []
+        func recognized(_ raw: String?, source: String) -> ControlAccessMode? {
+            guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            if let mode = parseAccessMode(raw) { return mode }
+            ignored.append((raw, source))
+            return nil
+        }
+        let mode = recognized(environment["CMUX_NEXT_SOCKET_MODE"], source: "CMUX_NEXT_SOCKET_MODE")
+            ?? recognized(configured, source: "cmux.json automation.socketControlMode")
+            ?? recognized(classic, source: "classic cmux socketControlMode")
             ?? defaultAccessMode
+        for entry in ignored {
+            accessModeLog.error(
+                "ignoring unrecognized \(entry.source, privacy: .public) value \(entry.raw, privacy: .public); using \(mode.rawValue, privacy: .public)"
+            )
+        }
+        return mode
     }
 
     /// The socket mode classic cmux stored in `defaults` (same bundle id, same
@@ -166,11 +184,13 @@ public final class ControlService {
     }
 
     /// Maps cmux.json / environment mode strings, including the old app's
-    /// legacy aliases.
+    /// legacy aliases. `disabled` is `off`, `restricted` is cmux-only, and
+    /// `password` stays `off`; an unrecognized value returns nil so
+    /// ``resolveAccessMode`` can report it instead of widening silently.
     public nonisolated static func parseAccessMode(_ raw: String) -> ControlAccessMode? {
         switch raw.lowercased().filter({ $0.isLetter }) {
-        case "off": .off
-        case "cmuxonly": .cmuxOnly
+        case "off", "disabled": .off
+        case "cmuxonly", "restricted": .cmuxOnly
         case "automation", "notifications": .automation
         case "password": .off
         case "allowall", "openaccess", "fullopenaccess", "full": .automation
