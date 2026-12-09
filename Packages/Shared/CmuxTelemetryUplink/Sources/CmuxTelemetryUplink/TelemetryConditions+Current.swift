@@ -16,7 +16,12 @@ extension TelemetryConditions {
         #else
         let constrained = false
         #endif
-        return TelemetryConditions(isConstrained: constrained, isLowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        #if canImport(Darwin)
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        #else
+        let lowPower = false // swift-corelibs-foundation has no Low Power Mode.
+        #endif
+        return TelemetryConditions(isConstrained: constrained, isLowPower: lowPower)
     }
 
     #if canImport(Network)
