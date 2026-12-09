@@ -382,7 +382,7 @@ class ContinuationTests(unittest.TestCase):
         import subprocess
         test = self.ROOT / "scripts/cmux-next/tests/continue-nightly-next.test.sh"
         self.assertTrue(test.is_file(), test)
-        result = subprocess.run(["bash", str(test)], capture_output=True, text=True)
+        result = subprocess.run(["bash", str(test)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

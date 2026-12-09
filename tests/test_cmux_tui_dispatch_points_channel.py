@@ -84,7 +84,8 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                               "needs.tree-preflight.result": "skipped",
                               "needs.coalesce.outputs.run": "false"}
                     self.assertTrue(evaluate(self.keeper["if"], values))
-        self.assertFalse(self.keeper.get("needs"), "keeper must start before the publisher completes")
+        # Only RFD 0284's ci-infra-overlay, a fetch that ends long before any publisher.
+        self.assertIn(self.keeper.get("needs"), (None, "ci-infra-overlay"), "keeper must start before the publisher completes")
 
     def test_untrusted_events_and_other_branches_cannot_point(self):
         values = {"github.repository": "manaflow-ai/cmux", "github.event_name": "push",
@@ -113,7 +114,7 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                 self.assertFalse((fx.ws / "b/y").exists())
                 env = git_fixture_env.fixture_env({**os.environ, "RUNNER_ENVIRONMENT": environment})
                 result = subprocess.run(["bash", "-e", "-c", repair["run"]],
-                                        cwd=fx.ws, env=env, capture_output=True, text=True)
+                                        cwd=fx.ws, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((fx.ws / "b/y").exists(), environment == "self-hosted")
 
