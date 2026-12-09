@@ -16,6 +16,7 @@ mod agent_message;
 mod agent_move;
 #[cfg(unix)]
 mod agent_move_cloud;
+mod agent_move_v2;
 #[cfg(unix)]
 mod agent_names;
 #[cfg(unix)]
