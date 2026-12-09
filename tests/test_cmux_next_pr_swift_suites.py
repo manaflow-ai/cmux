@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """A Swift change's own suites run on its pull request into feat-cmux-next (cmux-next.yml swift-test-fleet with
-SWIFT_SUITES_ONLY, swift-test-fleet-step.sh and swift-test-fleet-wait.sh; 2026-12-06-pr-swift-suites.md).
+SWIFT_SUITES_ONLY; 2026-12-06-pr-swift-suites.md). The step scripts' suites-only behaviour is tested in
+manaflow-ai/cmux-infra (cmux/tests/test_cmux_next_swift_suites_only.py), next to the scripts.
 
 Usage: python3 tests/test_cmux_next_pr_swift_suites.py
 """
 
 from __future__ import annotations
 
-import os
-import re
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -22,52 +19,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 from cmux_next_step_text import inline_steps  # noqa: E402
 
 WORKFLOW = inline_steps((ROOT / ".github/workflows/cmux-next.yml").read_text())
-
-
-def run_fleet_swift_suites(build_exit: int, broad_exit: int = 0, suite_exit: int = 0, extra_env: dict | None = None):
-    """Run the fleet step through its gateway, replacing the commands that require a Mac."""
-    steps = ROOT / "scripts/ci/cmux-next-steps"
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "scripts/ci").mkdir(parents=True)
-        (root / "Packages/macOS/CmuxNext").mkdir(parents=True)
-        (root / "cmux-tui").mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        (root / "scripts/ci/timeout.sh").write_text(
-            'shift 2\n'
-            'case "$*" in\n'
-            '  "swift build --build-tests") exit "$BUILD_EXIT" ;;\n'
-            '  *swift-test-find-the-main-thread-heavy-suites.sh*)\n'
-            '    echo "CMUX_NEXT_MAIN_THREAD_HEAVY=HeavyTests" >> "$GITHUB_ENV" ;;\n'
-            '  *swift-test-package-tests.sh*)\n'
-            '    touch "$RUNNER_TEMP/cmux-next-spilled-shards.json"\n'
-            '    exit "$BROAD_EXIT" ;;\n'
-            '  *swift-test-with-hang-sampler.sh*--filter*)\n'
-            '    echo "$*" >> "$RUNNER_TEMP/calls"\n'
-            '    exit "${SUITE_EXIT:-0}" ;;\n'
-            'esac\n'
-        )
-        client = root / "fleet-client"
-        client.write_text('#!/usr/bin/env bash\nexec bash "$FLEET_STEP"\n')
-        client.chmod(0o755)
-        output, summary = root / "output", root / "summary"
-        done = subprocess.run(
-            ["bash", str(steps / "swift-test-fleet-wait.sh")],
-            cwd=root,
-            env={
-                "PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(output),
-                "GITHUB_STEP_SUMMARY": str(summary), "CMUX_CI_CLIENT": str(client), "REF": "f" * 40,
-                "FLEET_STEP": str(steps / "swift-test-fleet-step.sh"), "SWIFT_TARGETS": "all",
-                "BUILD_EXIT": str(build_exit), "BROAD_EXIT": str(broad_exit), "SUITE_EXIT": str(suite_exit),
-                **(extra_env or {}),
-            },
-            capture_output=True, text=True, timeout=15,
-        )
-        rows = re.findall(r"^- (.*): exit (\d+) \(\d+s\)$", summary.read_text(), re.MULTILINE)
-        if extra_env is None:
-            return done.returncode, output.read_text().strip(), rows
-        calls = (root / "calls").read_text() if (root / "calls").exists() else ""
-        return done.returncode, output.read_text().strip(), rows, calls
 
 
 class PullRequestSwiftSuites(unittest.TestCase):
@@ -113,42 +64,6 @@ class PullRequestSwiftSuites(unittest.TestCase):
         dispatch = self.context(**{"github.event_name": "workflow_dispatch", "needs.push-head-preflight.outputs.current": "true"})
         self.assertFalse(evaluate(job["if"], dispatch))
         self.assertTrue(evaluate(job["if"], {**dispatch, "vars.CI_CMUX_NEXT_SWIFT_TEST_STEP": "1"}))
-
-    def test_a_filter_past_the_fleet_env_limit_keeps_the_suites_that_fit(self):
-        suites = [f"Suite{i:02d}WithALongEnoughNameTests" for i in range(40)]
-        long_filter = ".*(" + "|".join(suites) + ")\\."
-        self.assertGreater(len(long_filter), 1024)
-        with tempfile.TemporaryDirectory() as tmp:
-            client = Path(tmp) / "client"
-            client.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "$ARGS_OUT"\nexit 0\n')
-            client.chmod(0o755)
-            done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh")],
-                                  env={"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "CMUX_CI_CLIENT": str(client),
-                                       "REF": "f" * 40, "SWIFT_SUITES_ONLY": "1", "SWIFT_PRIORITY_FILTER": long_filter,
-                                       "ARGS_OUT": str(Path(tmp) / "args"), "GITHUB_OUTPUT": str(Path(tmp) / "out")},
-                                  capture_output=True, text=True, timeout=15)
-            args = (Path(tmp) / "args").read_text().splitlines()
-        sent = next(a for a in args if a.startswith("SWIFT_PRIORITY_FILTER="))[len("SWIFT_PRIORITY_FILTER="):]
-        self.assertLessEqual(len(sent.encode()), 1024)
-        self.assertTrue(sent.startswith(".*(Suite00WithALongEnoughNameTests|") and sent.endswith(")\\."), sent)
-        self.assertIn("left out to keep the filter within 1024 bytes", done.stdout)
-        self.assertIn("SWIFT_SUITES_ONLY=1", args)
-
-    def test_suites_only_runs_the_changed_suites_and_nothing_else(self):
-        status, verdict, rows, calls = run_fleet_swift_suites(
-            build_exit=0, extra_env={"SWIFT_SUITES_ONLY": "1", "SWIFT_PRIORITY_FILTER": self.PRIORITY})
-        self.assertEqual((status, verdict), (0, "verdict=pass"))
-        self.assertEqual([name for name, _ in rows], ["Select Xcode", "Web bundles", "Build package and tests",
-                                                      "Compile string catalogs into the resource bundles",
-                                                      "Find the main-thread-heavy suites",
-                                                      "Run the changed Swift suites"])
-        # The suites the full pass runs in processes of their own stay out of the shared run.
-        self.assertIn(f"--filter {self.PRIORITY} --skip CloudBringBackTests|CommitBoundaryAppKitTests|HeavyTests", calls)
-        status, verdict, rows, _ = run_fleet_swift_suites(
-            build_exit=0, suite_exit=3, extra_env={"SWIFT_SUITES_ONLY": "1", "SWIFT_PRIORITY_FILTER": self.PRIORITY})
-        self.assertEqual((status, verdict), (1, "verdict=fail"))
-        self.assertEqual(rows[-1], ("Run the changed Swift suites", "3"))
-
 
 if __name__ == "__main__":
     unittest.main()
