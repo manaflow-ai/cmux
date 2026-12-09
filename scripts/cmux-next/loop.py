@@ -357,7 +357,7 @@ def cmd_pick(args) -> int:
 
 def cmd_setup(args) -> int:
     op = ["setup", "--slot", args.slot, "--cores", str(args.cores), "--ram-gb", str(args.ram_gb),
-          "--placement", args.placement, "--build", args.build]
+          "--placement", args.placement, "--build", args.build] + (["--track", args.track] if args.track else [])
     if args.branch:
         op += ["--branch", args.branch]
     remember_host(args.host)
@@ -441,11 +441,15 @@ def cmd_lease(args) -> int:
         side = out.get("side") or f"warm-{slot}"
         seat = f"~/Projects/cmux-warm/slot-{slot}/scripts/cmux-next/side-instance.sh"
         window = out.get("window") or f"cmux warm {slot}"
+        scratch = 'dir=$(mktemp -d "${TMPDIR:-/tmp}/cmux-loop.XXXXXX")'
+        shot_cmd = shlex.join([here, "shot", "--host", host, "--slot", slot])
+        capture = f"{seat} cli {shlex.quote(side)} -- computer-use"
+        screenshot = f'{scratch} && {capture} screenshot --out "$dir/shot.png" --window {shlex.quote(window)}'
+        recording = f'{scratch} && {capture} record --out "$dir/record.mp4" --seconds 10'
         out["view"] = {
-            "shot": f"{here} shot --host {host} --slot {slot} --out /tmp/{side}.png",
-            "screenshot_on_host": f"ssh {host} '{seat} cli {side} -- computer-use screenshot --out /tmp/{side}.png "
-                                  f"--window \"{window}\"'",
-            "record_on_host": f"ssh {host} '{seat} cli {side} -- computer-use record --out /tmp/{side}.mp4 --seconds 10'",
+            "shot": f'({scratch} && {shot_cmd} --out "$dir/shot.png")',
+            "screenshot_on_host": shlex.join(["ssh", host, screenshot]),
+            "record_on_host": shlex.join(["ssh", host, recording]),
             "drive": f"ssh {host} '{seat} cli {side} -- <cmux command>'",
         }
         out["renew"] = f"{here} renew --lease {lease_id}"
@@ -474,16 +478,22 @@ def cmd_refresh(args) -> int:
 
 def cmd_shot(args) -> int:
     host, slot = resolve_slot(args)
-    remote_png = f"/tmp/loop-shot-{slot}-{os.getpid()}.png"
-    res = remote(host, ["shot", "--slot", slot, "--out", remote_png, "--json"], check=False, timeout=120)
+    res = remote(host, ["shot", "--slot", slot, "--json"], check=False, timeout=120)
     try:
         out = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         out = {"ok": False, "error": (res.stderr or "").strip()[-400:]}
     if out.get("ok"):
-        subprocess.run(["scp", "-q", *SSH_OPTS, f"{host}:{remote_png}", args.out], check=False)
-        subprocess.run(["ssh", *SSH_OPTS, host, f"rm -f {shlex.quote(remote_png)}"], check=False)
-        out["path"] = str(Path(args.out).resolve())
+        remote_png = out["path"]
+        try:
+            copied = subprocess.run(["scp", "-q", *SSH_OPTS, f"{host}:{remote_png}", args.out], check=False)
+        finally:
+            cleanup = f"rm -f {shlex.quote(remote_png)} && rmdir {shlex.quote(str(Path(remote_png).parent))}"
+            subprocess.run(["ssh", *SSH_OPTS, host, cleanup], check=False)
+        if copied.returncode == 0:
+            out["path"] = str(Path(args.out).resolve())
+        else:
+            out.update(ok=False, error=f"scp exited {copied.returncode}")
     print(json.dumps(out))
     return 0 if out.get("ok") and Path(args.out).is_file() else 1
 
@@ -593,6 +603,10 @@ def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
 CAS_ROOT = Path(os.environ.get("LOOP_CAS_ROOT", "/Users/Shared/cmux-warm/cas"))
 
 
+def slot_cas(p) -> Path:
+    return CAS_ROOT / p["cache"].name  # slot-a, slot-b
+
+
 def write_shim(p, cores: int) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
     unless LOOP_CAS=0, the compilation cache on with one CAS per Mac that every slot reads and fills
@@ -601,9 +615,14 @@ def write_shim(p, cores: int) -> None:
     other slot's build at once, whatever its seat path."""
     p["bin"].mkdir(parents=True, exist_ok=True)
     real = run(["xcrun", "--find", "xcodebuild"]).stdout.strip() or "/usr/bin/xcodebuild"
-    cas = "" if os.environ.get("LOOP_CAS") == "0" else str(CAS_ROOT)
+    # One CAS per slot, not per Mac: a store another slot's checkout filled crashed Xcode's build service when it
+    # replayed that slot's cached diagnostics (SWBBuildService SIGABRT in swiftscan_cache_replay_compilation ->
+    # FileSpecificDiagnosticConsumer::subconsumerForLocation, bad_optional_access), twice on ultra2 slot a's setup
+    # after slot b filled the shared store (2026-12-09). Its own store still makes the slot's next build replay.
+    cas_dir = slot_cas(p)
+    cas = "" if os.environ.get("LOOP_CAS") == "0" else str(cas_dir)
     if cas:
-        CAS_ROOT.mkdir(parents=True, exist_ok=True)
+        cas_dir.mkdir(parents=True, exist_ok=True)
         try:
             CAS_ROOT.chmod(0o2775)
         except OSError:
@@ -1005,8 +1024,11 @@ class Busy:
             fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit(json.dumps({"ok": False, "error": f"slot busy ({load_state(self.p).get('owner')})"}))
+        # Only a group this process leads (keep-warm's setpgid): a verb started over Tailscale SSH sits in
+        # tailscaled's own process group, and a kill of that pgid would reach every ssh session on the Mac.
+        pgid = os.getpgid(0)
         self.state.update(busy=True, owner=self.owner, busy_since=time.time(), busy_pid=os.getpid(),
-                          busy_pgid=os.getpgid(0))
+                          busy_pgid=pgid if pgid == os.getpid() else None)
         save_state(self.p, self.state)
         return self
 
@@ -1127,7 +1149,8 @@ def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
     state.update(slot=args.slot, cores=args.cores, ram_gb=args.ram_gb, placement=args.placement,
-                 checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build)
+                 checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build,
+                 track=getattr(args, "track", None) or state.get("track") or "latest-ish")
     state["_idle"] = host_idle(state)
     install_keep_warm()
     phases = {}
@@ -1472,7 +1495,10 @@ def drop(path: Path, why: str, report: list) -> None:
     except OSError as e:
         report.append({"path": str(path), "error": str(e)})
         return
-    shutil.rmtree(aside, ignore_errors=True)
+    if aside.is_dir() and not aside.is_symlink():
+        shutil.rmtree(aside, ignore_errors=True)
+    else:
+        aside.unlink(missing_ok=True)
     report.append({"path": str(path), "gb": round(size / GIB, 2), "why": why})
     log(f"trim: {path} ({size / GIB:.1f} GiB): {why}")
 
@@ -1537,19 +1563,25 @@ def trim_snapshots(p, report: list) -> None:
 
 
 def trim_cas(report: list) -> None:
-    """The per-Mac compilation CAS over LOOP_CAS_CAP_GB is dropped whole while no build runs (an llvmcas store is
-    one database; removing single files from it corrupts it). Every slot refills it on its next build."""
-    if not CAS_ROOT.is_dir() or tree_bytes(CAS_ROOT) <= CAS_CAP_GB * GIB:
+    """A slot's compilation CAS over LOOP_CAS_CAP_GB is dropped whole while no build runs (an llvmcas store is
+    one database; removing single files from it corrupts it). The slot refills it on its next build. The older
+    per-Mac store (its database files straight under CAS_ROOT) is treated the same way."""
+    if not CAS_ROOT.is_dir():
         return
-    if builds_running():
-        report.append({"path": str(CAS_ROOT), "skipped": "a build is running"})
-        return
-    drop(CAS_ROOT, f"CAS over {CAS_CAP_GB:g} GiB", report)
-    CAS_ROOT.mkdir(parents=True, exist_ok=True)
-    try:
-        CAS_ROOT.chmod(0o2775)
-    except OSError:
-        pass
+    stores = [d for d in CAS_ROOT.iterdir() if d.is_dir() and d.name.startswith("slot-")]
+    legacy = [f for f in CAS_ROOT.iterdir() if not (f.is_dir() and f.name.startswith("slot-"))]
+    for store in stores + ([CAS_ROOT] if legacy else []):
+        size = sum(tree_bytes(f) for f in legacy) if store == CAS_ROOT else tree_bytes(store)
+        if size <= CAS_CAP_GB * GIB:
+            continue
+        if builds_running():
+            report.append({"path": str(store), "skipped": "a build is running"})
+            return
+        if store == CAS_ROOT:
+            for f in legacy:
+                drop(f, f"shared CAS over {CAS_CAP_GB:g} GiB", report)
+        else:
+            drop(store, f"CAS over {CAS_CAP_GB:g} GiB", report)
 
 
 def trim_tries(slots: list, report: list) -> None:
@@ -1644,7 +1676,10 @@ def remote_keep_warm(args) -> int:
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
             continue
-        report.append(refresh_slot(p, state, exact_tip=False, owner=KEEP_WARM_OWNER))
+        # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
+        # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
+        # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
+        report.append(refresh_slot(p, state, exact_tip=state.get("track") == "tip", owner=KEEP_WARM_OWNER))
     print(json.dumps({"ts": time.time(), "disk": disk, "slots": report}))
     return 0
 
@@ -1712,7 +1747,8 @@ def remote_refresh(args) -> int:
         # The released lane's dev server goes; the base's app serves its own bundled web UI again.
         web_off(p, state)
         save_state(p, state)
-    out = refresh_slot(p, state, exact_tip=args.exact_tip, owner=getattr(args, "owner", None) or "refresh")
+    out = refresh_slot(p, state, exact_tip=args.exact_tip or state.get("track") == "tip",
+                       owner=getattr(args, "owner", None) or "refresh")
     print(json.dumps(out))
     return 0 if out.get("exit", 0) == 0 else 1
 
@@ -1741,10 +1777,18 @@ def app_commit(p, slot: str) -> str | None:
 
 def remote_shot(args) -> int:
     p = slot_paths(args.slot)
-    out = shot(p, args.slot, args.out)
-    out["app_commit"] = app_commit(p, args.slot)
-    print(json.dumps(out))
-    return 0 if out["ok"] else 1
+    # With no explicit output, keep a private staging directory until the client copies the shot.
+    scratch = tempfile.mkdtemp(prefix="cmux-loop-shot.") if args.out is None else None
+    keep = False
+    try:
+        out = shot(p, args.slot, str(Path(scratch) / "shot.png") if scratch else args.out)
+        out["app_commit"] = app_commit(p, args.slot)
+        print(json.dumps(out), flush=True)
+        keep = out["ok"]
+        return 0 if keep else 1
+    finally:
+        if scratch and not keep:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def fetch_target(p, args) -> tuple[str, str]:
@@ -1978,6 +2022,8 @@ def main() -> int:
     s.add_argument("--placement", choices=["parked", "shown"], default="parked")
     s.add_argument("--build", choices=["debug", "live"], default="debug",
                    help="debug: the incremental Debug build (default); live: the live code build Swift patches go into")
+    s.add_argument("--track", choices=["latest-ish", "tip"], default=None,
+                   help="what keep-warm moves an idle slot to: latest-ish (default, published daemons) or the tip itself")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_setup)
 
@@ -2056,6 +2102,7 @@ def main() -> int:
     s.add_argument("--ram-gb", type=int, default=12)
     s.add_argument("--placement", default="parked")
     s.add_argument("--build", default="debug")
+    s.add_argument("--track", default=None)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")
@@ -2115,7 +2162,7 @@ def main() -> int:
     s.set_defaults(fn=remote_web)
     s = rsub.add_parser("shot")
     s.add_argument("--slot", default="a")
-    s.add_argument("--out", required=True)
+    s.add_argument("--out")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_shot)
 
