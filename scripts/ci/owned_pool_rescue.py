@@ -199,12 +199,17 @@ workflow_dispatch on main) is watched exactly like a pull request run:
 pr_runner_pool.py may put it on an owned pool like a pull request, and its
 `changes` job uploads the
 same marker. It has no pull request, so in place of the pull request head it
-checks main's HEAD: once main has moved past the run's commit, a stuck run is
-cancelled but not re-run, because its completion makes
-ci-main-full-suite.yml dispatch the newer HEAD, and a re-run would only queue
-the older commit behind it in main's CI concurrency group. A refused job's
-failed jobs are re-run whether or not main moved, so a fleet refusal never
-leaves main's run red.
+checks main's HEAD, and main moving is not enough to drop the run: main moves
+all day, and a stuck main run cancelled for it left main with no finished full
+suite at all (five runs in a row on 2026-12-09, each cancelled while its macOS
+legs waited for a runner). Main runs are the verdict, and each dispatch has a
+concurrency group of its own (ci.yml's `-dispatch-<run_id>` suffix), so a
+re-run queues behind nothing. A stuck run is therefore cancelled and re-run like
+a pull request run; it is cancelled without a re-run only once a newer main
+dispatch of ci.yml has already finished with a verdict (any conclusion but
+cancelled), the newer verdict standing in for it (newer_main_verdicts()). A
+refused job's failed jobs are re-run whether or not main moved, so a fleet
+refusal never leaves main's run red.
 
 Dispatches of test-ios.yml and ios-screenshots.yml are watched exactly like an
 E2E run (DISPATCH_WORKFLOW_PATHS). Their `runner` job runs ios_runner_pool.py,
@@ -2772,6 +2777,18 @@ class GitHub:
                       if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
                       and run.get("event") == "push" and run.get("conclusion") != "cancelled")
 
+    def newer_main_verdicts(self, path: str, run_id: int) -> list[int]:
+        """Ids of `path`'s workflow_dispatch runs on main newer than `run_id` that finished with a verdict (any
+        conclusion but cancelled), oldest first (one request): the only thing that makes a stuck main full-suite
+        run moot once main moved (pull_moved())."""
+        workflow = path.rsplit("/", 1)[-1]
+        data = self.request("GET", f"/actions/workflows/{workflow}/runs?branch={MAIN_BRANCH}"
+                                   "&event=workflow_dispatch&status=completed&per_page=20")
+        return sorted(int(run.get("id") or 0) for run in (data or {}).get("workflow_runs") or []
+                      if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
+                      and run.get("event") == "workflow_dispatch" and run.get("status") == "completed"
+                      and run.get("conclusion") not in (None, "", "cancelled"))
+
     def newer_head_runs(self, path: str, run_id: int, head_sha: str) -> list[tuple[int, int]]:
         """(id, attempt) of `path`'s pull request and dispatch runs at `head_sha` newer than `run_id`, not cancelled
         and no delivery run (never_fails_over()), finished or not, oldest first (one request): the runs that may
@@ -4024,10 +4041,16 @@ def pull_moved(api: GitHub, target: Target, sleep: Callable[[float], None],
     if (target.e2e or target.side) and not target.pr_number:
         return ""  # a dispatch or schedule has no head to move
     if target.main:
+        # Main moving alone never makes main's run moot: main moves all day, so that rule left main with no
+        # finished full suite (coordinator, 2026-12-09: "Main runs are the verdict"). Each dispatch has its own
+        # concurrency group, so a re-run queues behind nothing; only a newer finished verdict replaces this one.
         head = read(lambda: api.branch_head(MAIN_BRANCH), sleep, log)
-        if head != target.head_sha:
-            return (f"{MAIN_BRANCH} has moved on, and ci-main-full-suite.yml dispatches its new HEAD "
-                    "once this run completes")
+        if head == target.head_sha:
+            return ""
+        verdicts = read(lambda: api.newer_main_verdicts(target.path, target.run_id), sleep, log)
+        if verdicts:
+            return (f"{MAIN_BRANCH} has moved on, and a newer full-suite run on it ({verdicts[-1]}) "
+                    "already finished with a verdict")
         return ""
     pull = read(lambda: api.pull(target.pr_number), sleep, log)
     if pull.get("state") != "open":
