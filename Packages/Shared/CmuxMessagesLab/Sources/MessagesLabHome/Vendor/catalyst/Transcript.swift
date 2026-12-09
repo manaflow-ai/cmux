@@ -1592,14 +1592,15 @@ final class RowCell: UICollectionViewCell {
 
     /// Thread connector from the root (cell coordinates) down to this bubble:
     /// - `.topLeft`: top-left elbow (`┌`) from root center + vertical stem ending 8.5 pt above this incoming bubble.
-    /// - `.topLeftLoop`: top-left elbow + Apple Messages' loop-de-loop on the stem when continuing a thread past an outgoing reply.
+    /// - `.topLeftLoop`: top-left elbow + Apple Messages' loop-de-loop on the stem when continuing an outgoing-root thread past an outgoing reply.
+    /// - `.verticalLoop`: straight vertical stem + loop-de-loop from under an incoming root/quote past an outgoing reply to this incoming bubble.
     /// - `.bottomLeft`: bottom-left elbow (`└`) dropping from under an incoming root/quote and curving right at this outgoing bubble's center.
-    private var connectorState: (CGFloat?, CGFloat, PartRow.ConnectorStyle, CGFloat, CGFloat)?
-    func setConnector(top: CGFloat?, bottom: CGFloat, style: PartRow.ConnectorStyle = .topLeft) {
+    private var connectorState: (CGFloat?, CGFloat, PartRow.ConnectorStyle, CGFloat?, CGFloat, CGFloat)?
+    func setConnector(top: CGFloat?, bottom: CGFloat, style: PartRow.ConnectorStyle = .topLeft, loopY: CGFloat? = nil) {
         // cmux: a group chat's incoming reply sits right of the avatar column; its connector moves with it.
         let indent: CGFloat = { if style != .bottomLeft, case let .part(p)? = spec?.kind { return p.cmuxIndent }; return 0 }()
-        let state = (top, bottom, style, spec?.width ?? 0, indent)
-        if let c = connectorState, c.0 == state.0, c.1 == state.1, c.2 == state.2, c.3 == state.3, c.4 == state.4 { return }
+        let state = (top, bottom, style, loopY, spec?.width ?? 0, indent)
+        if let c = connectorState, c.0 == state.0, c.1 == state.1, c.2 == state.2, c.3 == state.3, c.4 == state.4, c.5 == state.5 { return }
         connectorState = state
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -1614,6 +1615,21 @@ final class RowCell: UICollectionViewCell {
         }
         let r: CGFloat = 19, x: CGFloat = 34.25 + indent, endX: CGFloat = 63 + indent // cmux: + indent
         let p = UIBezierPath()
+        func addLoop(at ly: CGFloat) {
+            p.addLine(to: CGPoint(x: x, y: ly - 12.5))
+            p.addCurve(to: CGPoint(x: x + 8.2, y: ly + 5.2),
+                       controlPoint1: CGPoint(x: x, y: ly - 5.5),
+                       controlPoint2: CGPoint(x: x + 2.0, y: ly + 5.2))
+            p.addCurve(to: CGPoint(x: x + 13.7, y: ly),
+                       controlPoint1: CGPoint(x: x + 11.4, y: ly + 5.2),
+                       controlPoint2: CGPoint(x: x + 13.7, y: ly + 3.0))
+            p.addCurve(to: CGPoint(x: x + 8.2, y: ly - 5.2),
+                       controlPoint1: CGPoint(x: x + 13.7, y: ly - 3.0),
+                       controlPoint2: CGPoint(x: x + 11.4, y: ly - 5.2))
+            p.addCurve(to: CGPoint(x: x, y: ly + 12.5),
+                       controlPoint1: CGPoint(x: x + 2.0, y: ly - 5.2),
+                       controlPoint2: CGPoint(x: x, y: ly + 5.5))
+        }
         switch style {
         case .topLeft:
             let cx = x + r, cy = top + r
@@ -1639,21 +1655,9 @@ final class RowCell: UICollectionViewCell {
             if bottom - cy >= 28 {
                 p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
                 // cmux (2026-12-08, macOS Messages 2x reference): symmetric loop on the right side of the stem,
-                // centered ~16 pt above the connector bottom (alongside the intervening outgoing reply).
-                let ly = max(cy + 14, bottom - 16)
-                p.addLine(to: CGPoint(x: x, y: ly - 12.5))
-                p.addCurve(to: CGPoint(x: x + 8.2, y: ly + 5.2),
-                           controlPoint1: CGPoint(x: x, y: ly - 5.5),
-                           controlPoint2: CGPoint(x: x + 2.0, y: ly + 5.2))
-                p.addCurve(to: CGPoint(x: x + 13.7, y: ly),
-                           controlPoint1: CGPoint(x: x + 11.4, y: ly + 5.2),
-                           controlPoint2: CGPoint(x: x + 13.7, y: ly + 3.0))
-                p.addCurve(to: CGPoint(x: x + 8.2, y: ly - 5.2),
-                           controlPoint1: CGPoint(x: x + 13.7, y: ly - 3.0),
-                           controlPoint2: CGPoint(x: x + 11.4, y: ly - 5.2))
-                p.addCurve(to: CGPoint(x: x, y: ly + 12.5),
-                           controlPoint1: CGPoint(x: x + 2.0, y: ly - 5.2),
-                           controlPoint2: CGPoint(x: x, y: ly + 5.5))
+                // centered beside the intervening outgoing reply.
+                let ly = max(cy + 14, min(bottom - 14, loopY ?? (bottom - 16)))
+                addLoop(at: ly)
                 p.addLine(to: CGPoint(x: x, y: bottom))
                 connector.frame = bounds
                 connector.path = p.cgPath
@@ -1674,6 +1678,19 @@ final class RowCell: UICollectionViewCell {
                 connectorLine.bounds = CGRect(x: 0, y: 0, width: 2.6, height: h + 1.3)
                 connectorLine.position = CGPoint(x: x, y: bottom + 1.3)
             }
+        case .verticalLoop:
+            // cmux (2026-12-08, macOS Messages 2x reference): straight vertical stem from under an incoming
+            // root/quote, looping beside the intervening outgoing reply down to the incoming reply below.
+            p.move(to: CGPoint(x: x, y: top))
+            if bottom - top >= 28 {
+                let ly = max(top + 14, min(bottom - 14, loopY ?? ((top + bottom) / 2)))
+                addLoop(at: ly)
+            }
+            p.addLine(to: CGPoint(x: x, y: bottom))
+            connector.frame = bounds
+            connector.path = p.cgPath
+            connectorHeight = max(0, bottom - top)
+            connectorLine.isHidden = true
         case .bottomLeft:
             let cx = x + r, cy = bottom - r
             if cy >= top {

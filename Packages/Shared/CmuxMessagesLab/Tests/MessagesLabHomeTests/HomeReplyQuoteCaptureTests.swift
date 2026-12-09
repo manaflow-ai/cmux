@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
         let saved = Fixture.lightAppearance
         Fixture.lightAppearance = light
         defer { Fixture.lightAppearance = saved }
-        let rig = try await HomeChatRig(history: 0, width: 628, height: 1050)
+        let rig = try await HomeChatRig(history: 0, width: 628, height: 1250)
         defer { rig.stop() }
         let conversation = HomeChatRig.conversation
         func post(_ id: MessageID, author: ParticipantID, _ text: String, replyTo: MessageID? = nil, threadRoot: MessageID? = nil) throws {
@@ -53,6 +53,14 @@ import UniformTypeIdentifiers
                  replyTo: tallRoot)
         // 4. Outgoing reply to Chief's earlier message (Screenshot 5: outlined gray quote + bottom-left L-connector)
         try post(MessageID("msg_quote_to_chief"), author: rig.me, "bug austin the hell out of this. everything. be super aggressive.", replyTo: chiefRoot)
+        // 5. Adjacent incoming root -> outgoing reply -> Chief incoming reply in same thread (vertical stem + loop + indented 2 Replies)
+        let adjChief = MessageID("msg_quote_adj_chief")
+        let adjMe = MessageID("msg_quote_adj_me")
+        try post(adjChief, author: rig.chief, "Another blocked paying customer: Jose Diaz (Pro) has a Cloud team stuck on the free plan.")
+        try post(adjMe, author: rig.me, "im confused", replyTo: adjChief, threadRoot: adjChief)
+        try post(MessageID("msg_quote_adj_reply"), author: rig.chief,
+                 "Plainly: a customer named Jose Diaz pays for cmux Pro, but his cloud team shows free.",
+                 replyTo: adjMe, threadRoot: adjChief)
         // Row bitmaps draw off main: give them a few frames.
         for _ in 0..<12 {
             rig.frame()

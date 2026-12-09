@@ -258,9 +258,10 @@ import Testing
         #expect(p.connectorStyle == .bottomLeft)
     }
 
-    /// Correctness: continuing an incoming-root thread after my outgoing reply must NOT draw a
-    /// `.topLeftLoop` across the incoming quote; it anchors cleanly to my outgoing bubble above.
-    @Test func continuingIncomingRootThreadDoesNotSlashIncomingQuote() throws {
+    /// macOS Messages (2026-12-08 reference): continuing an incoming-root thread after my outgoing
+    /// reply draws `.verticalLoop` from under the incoming quote (straight stem + loop, never slashing
+    /// across the quote) and suppresses `.bottomLeft` on my intervening outgoing bubble.
+    @Test func continuingIncomingQuoteThreadDrawsVerticalLoopWithoutDuplicateBottomLeft() throws {
         let chiefRoot = MessageID("msg_chief_root_2")
         let myReply = MessageID("msg_my_reply_2")
         let items = [
@@ -281,10 +282,75 @@ import Testing
         let rows = Fixture.withRenderScale(2) {
             RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
         }
+        let quoteRow = try #require(rows.first { if case .threadPreview = $0.kind { true } else { false } })
+        let myReplyRow = try #require(rows.first { $0.key == "part:\(myReply.rawValue):0" })
+        guard case let .part(mp) = myReplyRow.kind else { throw CancellationError() }
+        #expect(mp.connectorRoot == nil, "outgoing reply bridged by .verticalLoop must not also draw .bottomLeft")
         let chiefFollow = try #require(rows.last { if case .part = $0.kind { true } else { false } })
         guard case let .part(p) = chiefFollow.kind else { throw CancellationError() }
-        #expect(p.connectorStyle == .topLeft)
-        #expect(p.connectorRoot?.hasPrefix("part:") == true)
+        #expect(p.connectorStyle == .verticalLoop)
+        #expect(p.connectorRoot == quoteRow.key)
+        #expect(p.connectorLoopKey == myReplyRow.key)
+    }
+
+    /// macOS Messages (2026-12-08 reference): adjacent incoming root -> my outgoing reply -> Chief's
+    /// incoming reply in the same thread indents "2 Replies" right of the stem (19 pt), drops `.bottomLeft`
+    /// on my reply, and draws `.verticalLoop` straight from under the incoming root to Chief's reply.
+    @Test func adjacentIncomingRootThreadUsesVerticalLoopAndIndentsRepliesLabel() throws {
+        let chiefRoot = MessageID("msg_chief_adj_root")
+        let myReply = MessageID("msg_my_adj_reply")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.chief,
+                           parts: [.text("Another blocked paying customer: Jose Diaz (Pro) has a Cloud team stuck on the free plan.")],
+                           createdAt: Self.date(2), delivery: .committed, messageID: chiefRoot),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.me, parts: [.text("im confused")],
+                           createdAt: Self.date(3), delivery: .committed,
+                           replyTo: PartRef(message: chiefRoot), threadRoot: chiefRoot, messageID: myReply),
+            TranscriptItem(key: IdempotencyKey("k3"), seq: 3, author: Self.chief,
+                           parts: [.text("Plainly: a customer named Jose Diaz pays for cmux Pro, but his cloud team shows free.")],
+                           createdAt: Self.date(4), delivery: .committed,
+                           replyTo: PartRef(message: myReply), threadRoot: chiefRoot, messageID: MessageID("msg_chief_adj_reply")),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let repliesLabel = try #require(rows.first { $0.key == "replies:\(chiefRoot.rawValue)" })
+        #expect(repliesLabel.cmuxIndent == 19, "2 Replies must clear the vertical stem at x=34.25 pt")
+        let myRow = try #require(rows.first { $0.key == "part:\(myReply.rawValue):0" })
+        guard case let .part(mp) = myRow.kind else { throw CancellationError() }
+        #expect(mp.connectorRoot == nil)
+        let chiefReply = try #require(rows.last { if case .part = $0.kind { true } else { false } })
+        guard case let .part(cp) = chiefReply.kind else { throw CancellationError() }
+        #expect(cp.connectorStyle == .verticalLoop)
+        #expect(cp.connectorRoot == "part:\(chiefRoot.rawValue):0")
+        #expect(cp.connectorLoopKey == myRow.key)
+    }
+
+    /// When I reply directly under Chief's incoming root (1 reply, no "N Replies" row), my outgoing
+    /// reply gets enough vertical gap (22 pt) so `.bottomLeft` (`└`) draws a full elbow instead of a tiny stub.
+    @Test func outgoingReplyDirectlyUnderIncomingRootGetsCleanBottomLeftGap() throws {
+        let chiefRoot = MessageID("msg_chief_direct_root")
+        let myReply = MessageID("msg_my_direct_reply")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.chief,
+                           parts: [.text("My turns: Gemini 4 Neon at Medium effort.")],
+                           createdAt: Self.date(2), delivery: .committed, messageID: chiefRoot),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.me, parts: [.text("i'm confused")],
+                           createdAt: Self.date(3), delivery: .committed,
+                           replyTo: PartRef(message: chiefRoot), threadRoot: chiefRoot, messageID: myReply),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let myRow = try #require(rows.first { $0.key == "part:\(myReply.rawValue):0" })
+        #expect(myRow.gap == 22)
+        guard case let .part(mp) = myRow.kind else { throw CancellationError() }
+        #expect(mp.connectorStyle == .bottomLeft)
+        #expect(mp.connectorRoot == "part:\(chiefRoot.rawValue):0")
     }
 
     @Test func theReplySits48AndAHalfPointsUnderTheQuoteTop() throws {

@@ -1900,7 +1900,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
                     if p.connectorRoot != nil {
                         let draw = p.outgoing ? Springs.connectorDraw : Springs.connectorDrawOnReceive
                         ledger.add(key, .connector, "strokeEnd", from: 0, to: 1, draw, begin: begin)
-                        if p.connectorStyle != .bottomLeft {
+                        if p.connectorStyle == .topLeft || p.connectorStyle == .topLeftLoop {
                             ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
                         }
                     }
@@ -2348,15 +2348,22 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         cell.windowY = windowY(contentY: layout.frame(for: i).minY)
         // A display scale change or a reused cell of the other side: the snap follows (no-op otherwise).
         cell.refreshSnap()
-        // Connector from the root down to this bubble (top-left elbow, loop-de-loop, or bottom-left elbow).
+        // Connector from the root down to this bubble (top-left elbow, loop-de-loop, vertical loop, or bottom-left elbow).
         if case let .part(p) = r.spec.kind, let rootKey = p.connectorRoot {
             let cellTop = layout.frame(for: i).minY
             let myTop = layout.contentTop(i)
+            let loopY: CGFloat? = p.connectorLoopKey.flatMap { loopKey in
+                model.index.value(for: loopKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) - cellTop }
+            }
             switch p.connectorStyle {
             case .topLeft, .topLeftLoop:
                 let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) } ?? layout.rowsTop
                 cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil,
-                                  bottom: myTop - 8.5 - cellTop, style: p.connectorStyle)
+                                  bottom: myTop - 8.5 - cellTop, style: p.connectorStyle, loopY: loopY)
+            case .verticalLoop:
+                let rootBottom = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorBottomAnchorY ?? 0) } ?? layout.rowsTop
+                cell.setConnector(top: myTop - 8.5 > rootBottom ? rootBottom - cellTop : nil,
+                                  bottom: myTop - 8.5 - cellTop, style: .verticalLoop, loopY: loopY)
             case .bottomLeft:
                 let rootBottom = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorBottomAnchorY ?? 0) } ?? layout.rowsTop
                 let myCenter = myTop + r.spec.connectorAnchorY

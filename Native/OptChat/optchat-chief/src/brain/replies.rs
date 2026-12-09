@@ -6,7 +6,7 @@
 //! its view; the log keeps each user message's `<conversation>#<seq>`.
 
 use cmux_chief::rules::message_text;
-use cmux_conversation::{Message, Op, PartRef, ReactionKind, Tapback};
+use cmux_conversation::{Message, Op, PartRef, ReactionKind, Summary, Tapback};
 
 use super::Brain;
 use super::transcript::{TRANSCRIPT_MAX, who};
@@ -15,6 +15,8 @@ use crate::state::OutboxEntry;
 
 /// The most characters of a replied-to message its note keeps.
 const REPLY_PARENT_CHARS: usize = 2000;
+/// The most characters of a replied-to message prepended inline on a user's reply.
+const REPLY_INLINE_CHARS: usize = 500;
 
 /// The reactions `react` takes: the six tapbacks, and `ack` (a like).
 pub const REACTIONS: [&str; 7] = [
@@ -118,19 +120,97 @@ fn aside(message: &Message) -> bool {
 
 impl Brain {
     /// Records a message of the Chief conversation as it is handled: the
-    /// newest seq, and for a user message its seq and, when it is itself a
-    /// thread reply, its root (saved, so a later report still finds it).
+    /// newest seq, its thread root (when it is itself a thread reply, saved
+    /// so a later report or reply still finds it), and for a user message its
+    /// seq.
     pub(super) fn note_main_message(&mut self, message: &Message) {
         let own = message.author == self.settings.membership.participant;
         if !(own && aside(message)) {
             self.newest_seq = self.newest_seq.max(message.seq);
         }
+        if let Some(root) = message.thread_root.clone().or_else(|| {
+            message
+                .reply_to
+                .as_ref()
+                .map(|r| self.state.root_of(&r.message_id))
+        }) {
+            self.state.note_root(&message.id, &root);
+        }
         if own {
             return;
         }
         self.message_seqs.insert(message.id.clone(), message.seq);
-        if let Some(root) = &message.thread_root {
-            self.state.note_root(&message.id, root);
+    }
+
+    /// Looks up the parent message that `message.reply_to` points at, checking
+    /// `known` first (for side conversations already read in full) and falling
+    /// back to the daemon's recent history.
+    pub(super) fn reply_parent_message(
+        &mut self,
+        conversation: &str,
+        message: &Message,
+        known: Option<&[Message]>,
+    ) -> Option<Message> {
+        let parent = message.reply_to.as_ref()?;
+        if let Some(found) = known.and_then(|ms| ms.iter().find(|m| m.id == parent.message_id)) {
+            return Some(found.clone());
+        }
+        let daemon = self.daemon.as_mut()?;
+        match daemon.history(conversation, message.seq, TRANSCRIPT_MAX) {
+            Ok(older) => older.into_iter().find(|m| m.id == parent.message_id),
+            Err(e) => {
+                (self.log)(&format!(
+                    "reading the message #{} replies to failed: {e}",
+                    message.seq
+                ));
+                None
+            }
+        }
+    }
+
+    /// Prepends an inline reply-context line to `text` when `message` replies
+    /// to an earlier message, so the turn's user message always names what the
+    /// person replied to (whether the parent is logged or unlogged, in main or
+    /// side conversations).
+    pub(super) fn reply_framed(
+        &self,
+        summary: Option<&Summary>,
+        conversation: &str,
+        message: &Message,
+        parent_message: Option<&Message>,
+        text: &str,
+    ) -> String {
+        let Some(parent) = &message.reply_to else {
+            return text.to_owned();
+        };
+        let me = self.settings.membership.participant.as_str();
+        let header = match parent_message {
+            Some(pm) => {
+                let by = who(summary, &pm.author, me);
+                let raw = message_text(pm);
+                let trimmed = raw.trim();
+                let excerpt = if trimmed.is_empty() {
+                    "(no text: an attachment or card)".to_owned()
+                } else {
+                    let single_line = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let mut out: String = single_line.chars().take(REPLY_INLINE_CHARS).collect();
+                    if single_line.chars().count() > REPLY_INLINE_CHARS {
+                        out.push('…');
+                    }
+                    out
+                };
+                if let Some(line) = self.chat.logged_id(&format!("{conversation}#{}", pm.seq)) {
+                    format!("[replying to line {line} (#{}, {by}): {excerpt}]", pm.seq)
+                } else {
+                    format!("[replying to #{} ({by}): {excerpt}]", pm.seq)
+                }
+            }
+            None => format!("[replying to message {}]", parent.message_id),
+        };
+        if text.is_empty() {
+            header
+        } else {
+            format!("{header}\n{text}")
         }
     }
 
@@ -139,7 +219,7 @@ impl Brain {
     /// message): its id, seq, author and text, so the Chief reads what the
     /// person replied to and zoom resolves the note's line. A parent with a
     /// line of its own, and the Chief's own replies, log nothing.
-    pub(super) fn note_reply_parent(&mut self, message: &Message) {
+    pub(super) fn note_reply_parent(&mut self, message: &Message, found: Option<&Message>) {
         let Some(parent) = &message.reply_to else {
             return;
         };
@@ -157,24 +237,14 @@ impl Brain {
         {
             return;
         }
-        let Some(daemon) = self.daemon.as_mut() else {
+        if self.daemon.is_none() && found.is_none() {
             return;
-        };
-        let found = match daemon.history(&main, message.seq, TRANSCRIPT_MAX) {
-            Ok(older) => older.into_iter().find(|m| m.id == parent.message_id),
-            Err(e) => {
-                (self.log)(&format!(
-                    "reading the message #{} replies to failed: {e}",
-                    message.seq
-                ));
-                return;
-            }
-        };
+        }
         let key = format!("{main}#{}:reply-parent", message.seq);
         let body = match found {
             Some(parent_message) if logged(self, parent_message.seq) => return,
             Some(parent_message) => {
-                let text = message_text(&parent_message);
+                let text = message_text(parent_message);
                 let text = if text.trim().is_empty() {
                     "(no text: an attachment or card)".to_owned()
                 } else {
@@ -234,7 +304,10 @@ impl Brain {
             ReplyThreads::Never => None,
             ReplyThreads::Always => thread(),
             ReplyThreads::Auto => {
-                // Right under its message, as in iMessage: no thread.
+                // Right under a top-level message, as in iMessage: no thread.
+                // When the user explicitly replied inside a thread, stay in that
+                // thread even when our answer lands right underneath it.
+                let in_thread = self.state.root_of(last) != *last;
                 let waiting = self.state.outbox.iter().any(|e| {
                     e.conversation == conversation
                         && matches!(e.op, Op::MessageSend { .. })
@@ -245,7 +318,11 @@ impl Brain {
                         .message_seqs
                         .get(last)
                         .is_some_and(|seq| *seq >= self.newest_seq);
-                if adjacent { None } else { thread() }
+                if adjacent && !in_thread {
+                    None
+                } else {
+                    thread()
+                }
             }
         }
     }
@@ -369,6 +446,12 @@ impl Brain {
             let root = message
                 .thread_root
                 .clone()
+                .or_else(|| {
+                    message
+                        .reply_to
+                        .as_ref()
+                        .map(|r| self.state.root_of(&r.message_id))
+                })
                 .unwrap_or_else(|| message.id.clone());
             (
                 Some((message.conversation.clone(), message.id.clone(), root)),
