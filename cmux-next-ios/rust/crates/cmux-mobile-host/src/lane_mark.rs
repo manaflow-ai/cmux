@@ -75,9 +75,11 @@ pub(crate) enum Lane {
     /// lane, with [`PHONE_LANE_CAPABILITY`] and the phone's id, without `remote` (the Chief's
     /// owner keeps no incognito workspace, and its conversations stay as the phone sees them
     /// today). The owner's agent verbs (`agent-session-*`, `mobile-chat-*`, an agent message or a
-    /// review) then reach acpmux as the phone, by its own Full access. Any other acpmux has no
-    /// record of the phone and would hold it as pending for good: the lane is left unmarked
-    /// ([`Marked::Own`]).
+    /// review) then reach acpmux as the phone, by its own Full access. Any other acpmux, or none
+    /// (`null`), has no record of the phone and would hold it as pending for good: the lane is left
+    /// unmarked ([`Marked::Own`]). An owner that says nothing is older than the check, and so than
+    /// the lane (both came at once): it still dials the app's acpmux, as its own build's, and
+    /// would serve the verbs by the Mac app's rights, so they are refused ([`Marked::Outdated`]).
     Chief(PathBuf),
 }
 
@@ -97,9 +99,12 @@ where
     if let Lane::Chief(app) = lane {
         let probe = json!({"cmd": "set-client-info", "id": ACPMUX_PROBE_ID});
         let answer = ask(reader, write, probe, label, wait).await?;
-        let owner = answer.pointer("/data/acpmux_socket").and_then(Value::as_str);
-        if !owner.is_some_and(|owner| same_socket(Path::new(owner), app)) {
-            tracing::info!(owner, app = %app.display(), "chief lane: the owner dials another acpmux; not marked");
+        let Some(owner) = answer.pointer("/data/acpmux_socket") else {
+            tracing::info!("chief lane: the owner is older than the lane; its agent verbs are refused");
+            return Ok(Marked::Outdated);
+        };
+        if !owner.as_str().is_some_and(|owner| same_socket(Path::new(owner), app)) {
+            tracing::info!(%owner, app = %app.display(), "chief lane: the owner dials another acpmux; not marked");
             return Ok(Marked::Own);
         }
     }
@@ -177,11 +182,12 @@ pub(crate) enum Marked {
     /// A daemon older than the phone's lane: it dropped [`PHONE_LANE_CAPABILITY`], so its links for
     /// the lane's agent verbs would be its own, the Mac app's rights whatever the phone's Full
     /// access says. hostd refuses those verbs itself ([`Marked::refusal`]) until the app's update
-    /// hands over to a new daemon.
+    /// hands over to a new daemon. A Chief owner older than the lane says no acpmux to hostd's
+    /// probe ([`Lane::Chief`]): the same.
     Outdated,
     /// A Chief lane left unmarked ([`Lane::Chief`]): its owner dials another acpmux than the
-    /// app's, or says none (older than the check). It serves the lane on its own links, as before
-    /// the lane; hostd refuses nothing.
+    /// app's, or has none. It serves the lane on its own links, as before the lane; hostd refuses
+    /// nothing.
     Own,
 }
 

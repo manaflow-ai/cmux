@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 import CmuxNextMobile
 import Foundation
 @testable import CmuxNextMobileHost

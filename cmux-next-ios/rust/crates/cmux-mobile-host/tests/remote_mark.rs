@@ -37,13 +37,14 @@ type Seen = Arc<Mutex<Vec<Arc<Mutex<Connection>>>>>;
 /// phone, so nothing hostd's reader buffered past the answer is lost.
 const AFTER_MARK_EVENT: &str = "t45-after-mark";
 
-/// The acpmux a fake daemon dials: what it says hostd's probe (`data.acpmux_socket`, none from an
-/// owner older than the check) and, on a lane marked the phone's, the reason that acpmux refuses
-/// the phone's agent start with (`device.pending` where it has no record of the phone, Full
-/// access off or a removed phone where it has), or none: it serves the phone.
+/// The acpmux a fake daemon dials: its answer's `data` to hostd's probe (`acpmux_socket`, `null`
+/// without one, nothing from an owner older than the check) and, on a lane marked the phone's,
+/// the reason that acpmux refuses the phone's agent start with (`device.pending` where it has no
+/// record of the phone, Full access off or a removed phone where it has), or none: it serves the
+/// phone.
 #[derive(Clone, Default)]
 struct Dials {
-    socket: Option<std::path::PathBuf>,
+    probe: Value,
     refuses: Option<&'static str>,
 }
 
@@ -91,10 +92,7 @@ fn fake_daemon(
                             let mut out = String::new();
                             if request["id"] == ACPMUX_PROBE_ID {
                                 tokio::time::sleep(MARK_HELD).await;
-                                answer["data"] = json!({});
-                                if let Some(socket) = &dials.socket {
-                                    answer["data"]["acpmux_socket"] = json!(socket);
-                                }
+                                answer["data"] = dials.probe.clone();
                                 connection.lock().unwrap().probe_answered = Some(Instant::now());
                             }
                             if request["id"] == REMOTE_MARK_ID {
@@ -157,8 +155,10 @@ enum ChiefAcpmux {
     BuildHome,
     /// Another acpmux than the app's (an `ACPMUX_HOME` the app runs with): no phone records.
     Other,
-    /// An owner older than the check, which says no acpmux.
+    /// An owner older than the check, and so than the lane: it says nothing of its acpmux.
     Unreported,
+    /// An owner with no acpmux (`null`).
+    NoAcpmux,
     /// An app that names no acpmux: hostd never marks the Chief lane, as before T45.
     Unnamed,
 }
@@ -186,14 +186,16 @@ async fn host_with(
     std::fs::create_dir_all(home.join(".acpmux/builds/key")).unwrap();
     std::os::unix::fs::symlink(&home, sockets.path().join("linked-home")).unwrap();
     let (shared, own) = (home.join(".acpmux/acpmux.sock"), home.join(".acpmux/builds/key/acpmux.sock"));
-    let (app, owner) = match acpmux {
-        ChiefAcpmux::Shared => (Some(shared), Some(sockets.path().join("linked-home/.acpmux/acpmux.sock"))),
-        ChiefAcpmux::BuildHome => (Some(own.clone()), Some(own)),
-        ChiefAcpmux::Other => (Some(shared), Some(own)),
-        ChiefAcpmux::Unreported => (Some(shared), None),
-        ChiefAcpmux::Unnamed => (None, Some(shared)),
+    let linked = sockets.path().join("linked-home/.acpmux/acpmux.sock");
+    let (app, probe) = match acpmux {
+        ChiefAcpmux::Shared => (Some(shared), json!({"acpmux_socket": linked})),
+        ChiefAcpmux::BuildHome => (Some(own.clone()), json!({"acpmux_socket": own})),
+        ChiefAcpmux::Other => (Some(shared), json!({"acpmux_socket": own})),
+        ChiefAcpmux::Unreported => (Some(shared), json!({})),
+        ChiefAcpmux::NoAcpmux => (Some(shared), json!({"acpmux_socket": null})),
+        ChiefAcpmux::Unnamed => (None, json!({"acpmux_socket": shared})),
     };
-    let dials = Dials { socket: owner, refuses };
+    let dials = Dials { probe, refuses };
     let (chief_seen, chief) = fake_daemon(chief_listener, mark_ok, serves_lane, dials);
     let config = Arc::new(ServiceConfig {
         tui_socket_dir: sockets.path().to_owned(),
@@ -429,7 +431,8 @@ const CHIEF_LINES: &[u8] = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"su
 {\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
 
 /// The Chief owner's answers to [`CHIEF_LINES`] on a host whose owner dials `acpmux`, with
-/// `refuses` that acpmux's answer to the phone, and the owner's lines in order; fails after 5 s.
+/// `refuses` that acpmux's answer to the phone, and the lines the owner got, in order; fails after
+/// 5 s.
 async fn chief_answers(
     serves_lane: bool,
     acpmux: ChiefAcpmux,
@@ -441,7 +444,7 @@ async fn chief_answers(
     let answered = tokio::time::timeout(Duration::from_secs(5), answers(&mut channel, &["a1", "m1", "p1"]))
         .await
         .unwrap_or_else(|_| panic!("{acpmux:?}: the phone's lines waited past 5 s"));
-    let connection = host.chief_connection_with("a1").expect("the start reached the Chief's owner");
+    let connection = host.chief_connection_with("p1").expect("the list reached the Chief's owner");
     let lines = connection.lock().unwrap().lines.iter().map(|(line, _)| line.clone()).collect();
     channel.close("eof", "").await;
     host.stop().await;
@@ -470,13 +473,12 @@ async fn on_the_apps_acpmux_the_chief_lane_is_the_phones_for_every_build() {
 
 /// T45: an owner that dials another acpmux than the app's (an `ACPMUX_HOME` the app runs with)
 /// has no record of the phone there, and a lane named as the phone would be `device.pending` for
-/// good; one older than the check says no acpmux. Either way hostd asks, gets no match, and does
-/// not mark the lane: the phone's lines get, at once, exactly the answers of a Chief lane hostd
-/// never marks (an app that names no acpmux, as before T45), and reach the owner unchanged.
-async fn unmarked_as_before(acpmux: ChiefAcpmux, serves_lane: bool) {
-    let (before, before_lines) =
-        chief_answers(serves_lane, ChiefAcpmux::Unnamed, Some("device.pending")).await;
-    let (answered, lines) = chief_answers(serves_lane, acpmux, Some("device.pending")).await;
+/// good; one with no acpmux says `null`. Either way hostd asks, gets no match, and does not mark
+/// the lane: the phone's lines get, at once, exactly the answers of a Chief lane hostd never
+/// marks (an app that names no acpmux, as before T45), and reach the owner unchanged.
+async fn unmarked_as_before(acpmux: ChiefAcpmux) {
+    let (before, before_lines) = chief_answers(true, ChiefAcpmux::Unnamed, Some("device.pending")).await;
+    let (answered, lines) = chief_answers(true, acpmux, Some("device.pending")).await;
     assert_eq!(answered, before, "{acpmux:?}");
     assert_eq!(answered["a1"]["ok"], json!(true), "{acpmux:?}: {}", answered["a1"]);
     assert_eq!(lines[0], json!({"cmd": "set-client-info", "id": ACPMUX_PROBE_ID}), "{acpmux:?}");
@@ -485,10 +487,28 @@ async fn unmarked_as_before(acpmux: ChiefAcpmux, serves_lane: bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_owner_on_another_acpmux_leaves_the_chief_lane_unmarked_as_before() {
-    unmarked_as_before(ChiefAcpmux::Other, true).await;
+    unmarked_as_before(ChiefAcpmux::Other).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_owner_that_says_no_acpmux_leaves_the_chief_lane_unmarked_as_before() {
-    unmarked_as_before(ChiefAcpmux::Unreported, false).await;
+async fn an_owner_without_an_acpmux_leaves_the_chief_lane_unmarked_as_before() {
+    unmarked_as_before(ChiefAcpmux::NoAcpmux).await;
+}
+
+/// T45: an owner that says nothing of its acpmux is older than the check, and so than the lane
+/// (both came at once). It still dials the app's acpmux, as its own build's, and would run the
+/// phone's agent verbs there by the Mac app's rights: hostd refuses them itself
+/// (`daemon.updating`, retryable) and they never reach it, as on a daemon lane older than the
+/// lane. The rest of the lane goes on, unmarked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owner_older_than_the_check_gets_none_of_the_chief_lanes_agent_verbs() {
+    let (answered, lines) = chief_answers(false, ChiefAcpmux::Unreported, None).await;
+    for id in ["a1", "m1"] {
+        assert_eq!(answered[id]["ok"], json!(false), "{}", answered[id]);
+        assert_eq!(answered[id]["data"]["reason"], json!("daemon.updating"), "{}", answered[id]);
+        assert_eq!(answered[id]["data"]["retryable"], json!(true), "{}", answered[id]);
+    }
+    assert_eq!(answered["p1"]["ok"], json!(true), "{}", answered["p1"]);
+    let ids: Vec<&Value> = lines.iter().map(|line| &line["id"]).collect();
+    assert_eq!(ids, [ACPMUX_PROBE_ID, "p1"], "{lines:?}");
 }

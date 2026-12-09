@@ -285,17 +285,15 @@ pub(super) fn set_client_info(
     if remote || phone {
         mux.control_clients().mark_remote_device(client);
     }
-    // The acpmux this daemon runs the agent verbs on (`AcpmuxSocket::of_client`), for the mobile
-    // host's probe before it marks a phone's Chief lane (only when that is the app's acpmux, which
-    // holds the phone's record). A path in the person's home: said only to a local connection
-    // that is no remote device's and no phone's lane.
+    // The acpmux this daemon runs the agent verbs on (`AcpmuxSocket::of_client`), or `null` without
+    // one, for the mobile host's probe before it marks a phone's Chief lane (only when that is the
+    // app's acpmux, which holds the phone's record; a daemon that says nothing is older than the
+    // lane). A path in the person's home: said only to a local connection that is no remote
+    // device's and no phone's lane.
     let local = !(remote || phone || super::incognito_remote::is_remote_device(mux, client))
         && mux.control_clients().is_unix(client);
-    if local
-        && mux.control_clients().phone_lane_device(client).is_none()
-        && let Some(socket) = mux.control_clients().agent_sessions.socket()
-    {
-        reply["acpmux_socket"] = json!(socket);
+    if local && mux.control_clients().phone_lane_device(client).is_none() {
+        reply["acpmux_socket"] = json!(mux.control_clients().agent_sessions.socket());
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });
