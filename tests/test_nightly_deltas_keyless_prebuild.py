@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The nightly deltas are built without the Sparkle key, off the whole-Mac hold.
+"""The nightly deltas are built without the Sparkle key on the nightly-only Mac pool.
 
-generate-nightly-deltas holds the Sparkle key, so glaeda gives it the whole nightly mini. On run
-42149108998 it held cmux15 15 min (04:06:31-04:21:42Z), 494 s of them in BinaryDelta, which needs no
-key, and 18 s in the keyed generate_appcast. build-nightly-deltas now builds the delta files on a
-light nightly-only runner with no secret; generate-nightly-deltas puts them where generate_appcast
-reuses them (SPARKLE_PREBUILT_DELTAS_DIR) and signs. A delta it lacks it still builds itself.
+On run 42149108998, BinaryDelta spent 494 s of generate-nightly-deltas' 15-min whole-Mac hold
+(04:06:31-04:21:42Z), though it needs no key, while keyed generate_appcast took 18 s. The
+keyless build now runs independently of signer availability with no secret. generate-nightly-deltas
+runs on the nightly-only pool, reuses the artifacts through SPARKLE_PREBUILT_DELTAS_DIR, and signs.
+A delta it lacks it still builds itself.
 """
 from __future__ import annotations
 
