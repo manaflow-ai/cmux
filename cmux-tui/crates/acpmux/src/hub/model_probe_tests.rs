@@ -1203,21 +1203,10 @@ async fn probe_timeout_for_outdated_agy_records_update_hint() {
             program: "agy".into(),
             path: Some("/usr/local/bin/agy".into()),
             channel: crate::harness_health::channel::Channel::Native,
-            package: None,
             version: Some("1.4.12".into()),
-            latest: None,
-            latest_checked_at: None,
-            outdated: false,
-            new_codex_models: None,
             auth: crate::harness_health::Auth::SignedIn,
-            auth_detail: None,
-            login: None,
-            update: None,
-            problem: None,
             checked_at: 1,
-            auto_update: false,
-            last_auto_update: None,
-            codex_bundle: None,
+            ..Default::default()
         }]),
         ..Default::default()
     });

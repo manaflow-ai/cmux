@@ -164,6 +164,13 @@ const = "SECTIONS_VERSION"
 name = "sessionInfoState#SECTIONS_VERSION"
 policy = "unreviewed"
 
+[[format]]
+file = "webviews/src/agent-session/acpmux/modelCacheEpoch.ts"
+const = "MODEL_CACHE_SCHEMA_VERSION"
+name = "modelCacheEpoch#MODEL_CACHE_SCHEMA_VERSION"
+policy = "rebuild"
+why = "a localStorage cache envelope for model catalogs, harness profiles, and resolved defaults/aliases keyed to the bundled catalog build epoch; an older or unversioned entry is dropped on upgrade and rebuilt from the bundled catalog and live acpmux daemon, losing no work"
+
 [[storage_key]]
 key = "cmux.acpmux.addedGitHubRepos.v1"
 
