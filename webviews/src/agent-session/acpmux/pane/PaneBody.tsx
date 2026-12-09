@@ -89,7 +89,6 @@ import { configureQuickActions, quickActions, type QuickActionMode } from "../he
 import { ChatDisplaySettings } from "../ChatDisplaySettings";
 import { afterDeleteDismiss } from "../header/deleteDismiss";
 import { DeleteChatDialog } from "../header/DeleteChatDialog";
-import { readChatMini } from "../header/miniRow";
 import { ToastLayer } from "../ToastLayer";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
@@ -1589,7 +1588,7 @@ export function drawPaneBody({
                       }
                       summary={sessionInfo.on ? null : (native) => <SummaryButton card={summaryCard} native={native} />}
                       menu={chatMenu}
-                      onMenuOpen={() => Promise.all([readTabState(true), readChatMini()])}
+                      onMenuOpen={() => readTabState(true)}
                       expand={continuing && canContinue ? "continue" : undefined}
                       onExpanded={stopContinuing}
                     />
