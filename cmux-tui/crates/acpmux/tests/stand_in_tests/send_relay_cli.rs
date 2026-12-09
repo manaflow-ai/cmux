@@ -558,7 +558,8 @@ fn stall_leg(dir: &Path, label: &str, runs: usize, hogs: usize, mode: Mode) -> L
             }
         } else {
             let want = match mode {
-                Mode::Cold => Some("not read within 1.5s; not listed"),
+                Mode::Cold if n == 0 => Some("not read within 0.6s; not listed"),
+                Mode::Cold => Some("no answer yet, refreshing; not listed"),
                 Mode::Local => None,
                 Mode::Warm => Some("from the last listing, refreshing"),
             };
