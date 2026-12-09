@@ -13,6 +13,14 @@ public enum RemoteInstallError: Error, Hashable, Sendable {
     /// The bundled commit has no manifest and its cmux-tui tree (this key)
     /// is not published either, so no matching build exists to install.
     case treeNotPublished(key: String)
+    /// The bundled commit has no manifest and the bundle names no cmux-tui tree
+    /// (a pinned or override build), so no build of that commit exists to install.
+    case commitNotPublished(commit: String)
+    /// The machine already runs `published`, the build this app resolves to, and this app's own
+    /// cmux-tui (`own`) serves capabilities that build lacks (`remote update-need`: older by
+    /// capabilities). So `published` is not this app's build: `own` is not published, or the
+    /// bundle's stamp names another source. Installing would change nothing.
+    case publishedBuildBehind(own: String, published: String)
     /// The downloaded binary does not run there (`remote-probe` failed).
     case unrunnable(String)
     case notWritable(String)
