@@ -200,6 +200,8 @@ impl SettledCache {
     }
 }
 
+// test-hook-allow: holds no hook; a bounded cache of settled views read from disk, keyed by path
+// and file stamp, so a parallel test only ever reads its own files' entries
 static SETTLED_CACHE: std::sync::LazyLock<std::sync::Mutex<SettledCache>> =
     std::sync::LazyLock::new(|| {
         std::sync::Mutex::new(SettledCache { tick: 0, entries: HashMap::new() })

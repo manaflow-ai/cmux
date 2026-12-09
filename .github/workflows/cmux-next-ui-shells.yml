@@ -54,7 +54,7 @@ env:
 jobs:
   scenes:
     name: ui shells scenes match the tables
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -81,6 +81,7 @@ jobs:
             scripts/cmux-next/ui-preview-worker.py
             scripts/ci/ui-shell-shoot.sh
             tests/test_check_ui_shell_scenes.py
+            tests/test_ui_gallery_scenes.py
           sparse-checkout-cone-mode: false
 
       - name: Check every scene has a host and every host is built
@@ -88,10 +89,11 @@ jobs:
         run: |
           python3 scripts/cmux-next/check-ui-shell-scenes.py
           python3 tests/test_check_ui_shell_scenes.py
+          python3 tests/test_ui_gallery_scenes.py
 
   build-fleet:
     name: ui shells build (build fleet)
-    if: ${{ github.repository == 'manaflow-ai/cmux' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route
     # to the controller"), so a job that fetches the fleet client runs on the gateway runner.
     # tests/test_ci_gateway_jobs_on_linux.py fails a fleet-client job that names only cmux-linux.

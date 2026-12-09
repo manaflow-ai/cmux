@@ -1763,6 +1763,7 @@ dependencies = [
 name = "cmux-chat-index"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1876,6 +1877,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-cloud-environment",
+ "cmux-deadline",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4069,6 +4071,7 @@ dependencies = [
  "cmux-customize-recipes",
  "cmux-daemon-conn-core",
  "cmux-daemon-launch-core",
+ "cmux-deadline",
  "cmux-device-kind",
  "cmux-egress",
  "cmux-fault",

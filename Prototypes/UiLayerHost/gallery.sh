@@ -8,7 +8,7 @@
 #                                     [--appearance system|light|dark]
 #   Prototypes/UiLayerHost/gallery.sh --list          # every state's ID (JSON)
 #   Prototypes/UiLayerHost/gallery.sh --shoot DIR     # every state, light and dark, into DIR (what CI runs)
-#   Prototypes/UiLayerHost/gallery.sh --tour DIR      # the gallery cycling through every state: DIR/tour.mp4
+#   Prototypes/UiLayerHost/gallery.sh --tour DIR [--seconds S]  # the gallery cycling through every state: DIR/tour.mp4
 #
 # The gallery keeps the selected state, size and look, so a rebuild and relaunch comes back where you were.
 # Hot reload of a saved view in place: the ui-hot-reload lane's live code (docs/cmux-next/live-code.md).
@@ -24,7 +24,7 @@ while (($#)); do
     --select|--size|--appearance|--shoot|--scene|--themes|--tour|--seconds)
       [[ $# -ge 2 ]] || { echo "gallery.sh: $1 needs a value" >&2; exit 2; }
       args+=("$1" "$2"); shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "gallery.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done

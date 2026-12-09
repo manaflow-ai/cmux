@@ -48,6 +48,12 @@ use std::sync::OnceLock;
 pub const REASON: &str = "admission_refused";
 /// `_meta.acpmux` field that admits past the checks.
 pub const FORCE_FIELD: &str = "forceAdmit";
+/// The `_meta.acpmux.tags` key a Chief's own session declares at create (optchat-chief
+/// `acpmux.rs` `CHIEF_TAG`, valued with its home id): its turns and its compactor nodes, never
+/// its children. Such a create is never held by the saturated hold ([`holds_saturated`]): the
+/// Chief is the person's own chat and its reply must not wait for room (Leo, 2026-12-09: "i dont
+/// think the chief should be limited like this. it should be granted an exception").
+pub const CHIEF_TAG: &str = "cmux.chief";
 /// `_meta.acpmux.autoPlace` marks a start whose place choice was Auto.
 pub const AUTO_PLACE_FIELD: &str = "autoPlace";
 
@@ -113,18 +119,27 @@ impl OverCap {
 pub const SATURATED_HOLD_ENV: &str = "ACPMUX_SATURATED_HOLD";
 
 /// Whether this host refuses a saturated over-cap create ([`holds_saturated`]): off unless
-/// `SATURATED_HOLD_ENV` is `1` or the registry sets `lane_place.hold_saturated` to `true`.
-/// `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
+/// `SATURATED_HOLD_ENV` is `1`, this machine's own record sets `lanes.hold_saturated` to
+/// `true`, or (with no per-host setting) the registry sets `lane_place.hold_saturated` to
+/// `true`. The per-host setting is read from the same fleet registry the router places by
+/// (RFD 0220), so a person's own Mac can hold daemon-side creates (fork, offer_session,
+/// sessions_new) past its cap while the rest of the fleet stays warn-only
+/// (2026-12-09). `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
 pub(crate) fn saturated_hold_on(
     registry: Option<&Value>,
+    machine: Option<&str>,
     env: impl Fn(&str) -> Option<String>,
 ) -> bool {
     match env(SATURATED_HOLD_ENV).as_deref().map(str::trim) {
         Some("1") => true,
         Some("0") => false,
         _ => {
-            registry.and_then(|r| r.pointer("/lane_place/hold_saturated")).and_then(Value::as_bool)
-                == Some(true)
+            let host = machine.and_then(|m| {
+                registry?.get("machines")?.get(m)?.pointer("/lanes/hold_saturated")?.as_bool()
+            });
+            host.or_else(|| {
+                registry?.pointer("/lane_place/hold_saturated").and_then(Value::as_bool)
+            }) == Some(true)
         }
     }
 }
@@ -133,8 +148,31 @@ pub(crate) fn saturated_hold_on(
 /// starting another session on a host already too loaded to answer slows every session it has.
 /// `on`: [`saturated_hold_on`]. `busy`: the host-budget verdict reads the host saturated, so a
 /// count alone on a calm host still only warns. Never held: a person's own start, a forced one
-/// (`--force-admit`), or one that went to a peer or took a filler's room (`moved`).
+/// (`--force-admit`), the Chief's own session ([`Ask::chief`]), or one that went to a peer or
+/// took a filler's room (`moved`).
 pub(crate) fn holds_saturated(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    would_hold(on, busy, ask, moved) && !ask.chief
+}
+
+/// Whether [`holds_saturated`] let `ask` through only because it is the Chief's own session:
+/// the admission the daemon logs as exempt.
+pub(crate) fn chief_exempt(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
+    would_hold(on, busy, ask, moved) && ask.chief
+}
+
+/// Whether a create declares itself the Chief's own session: `_meta.acpmux.tags` carries
+/// [`CHIEF_TAG`] with a non-empty value, as optchat-chief's `session_meta` sends for its turns
+/// and compactor nodes. [`Ask::chief`] also needs a connection from this machine.
+pub(crate) fn chief_asked(params: &Value) -> bool {
+    params
+        .pointer("/_meta/acpmux/tags")
+        .and_then(|t| t.get(CHIEF_TAG))
+        .and_then(Value::as_str)
+        .is_some_and(|home| !home.trim().is_empty())
+}
+
+/// [`holds_saturated`] before the Chief's exemption.
+fn would_hold(on: bool, busy: bool, ask: &Ask<'_>, moved: bool) -> bool {
     on && busy && !moved && !ask.person && !(ask.force && ask.can_force)
 }
 
@@ -744,13 +782,24 @@ impl Hub {
         // Opted in, past its cap and saturated (the host-budget verdict, not a count alone), a
         // create nobody here asked for in person starts nowhere here: it went to a peer above,
         // or it is refused with where to start it (`holds_saturated`).
+        let hold_on =
+            saturated_hold_on(registry.as_deref(), machine.as_deref(), |k| std::env::var(k).ok());
+        let moved = admitted.placed.is_some() || admitted.freed.is_some();
         if let Some(over) = verdict.over.as_ref()
-            && holds_saturated(
-                saturated_hold_on(registry.as_deref(), |k| std::env::var(k).ok()),
-                busy,
-                &ask,
-                admitted.placed.is_some() || admitted.freed.is_some(),
-            )
+            && chief_exempt(hold_on, busy, &ask, moved)
+        {
+            let why = shadow.get("reason").and_then(Value::as_str).unwrap_or("saturated");
+            tracing::info!(
+                caller = ask.who,
+                name = ask.name.as_deref(),
+                live = over.live,
+                max = over.max,
+                why,
+                "session/new admitted past its cap on a saturated host: the Chief's own session is exempt from the saturated hold"
+            );
+        }
+        if let Some(over) = verdict.over.as_ref()
+            && holds_saturated(hold_on, busy, &ask, moved)
         {
             let suggested = peers
                 .as_ref()
@@ -847,6 +896,9 @@ impl Hub {
             // only the hub reaches, where the suggested start would fail with `no peer`.
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
+            // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
+            // a redirected start there fails for lack of gh and wt.
+            .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
         super::admission_scale_up::solo_pick(&mut verdict, registry);
@@ -1001,6 +1053,10 @@ pub(crate) struct Ask<'a> {
     pub force: bool,
     pub can_force: bool,
     pub person: bool,
+    /// The create is the Chief's own session: its `_meta.acpmux.tags` declares [`CHIEF_TAG`],
+    /// from a connection on this machine (one whose `forceAdmit` would be honoured too). Never
+    /// held by the saturated hold ([`holds_saturated`]); every other cap and warning applies.
+    pub chief: bool,
     pub name: Option<String>,
     /// The caller session or the connection, for the log.
     pub who: &'a str,
