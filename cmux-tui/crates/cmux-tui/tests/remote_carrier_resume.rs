@@ -1301,6 +1301,11 @@ fn run_scenario(lanes: &str, link: Link, download: usize, mode: Mode) -> Report 
     // The same with a key typed as the carrier goes silent: the send's own answer deadline
     // (in-band ack), not the heartbeat, finds it. The key reaches the shell once.
     if report.silent_detect_ms.is_finite() {
+        // An echo first: the redial above committed with every lane's link up, so a link
+        // started after the key is the typed phase's own, not a late sibling of that redial.
+        let settled = term.output_count();
+        send_keys(&term, surface, b"k5j");
+        let _ = term.output_with(settled, b"k5j", WAIT);
         let from = term.output_count();
         let typed_wall = wall_ms();
         let stopped = remote.signal_links(libc::SIGSTOP);
