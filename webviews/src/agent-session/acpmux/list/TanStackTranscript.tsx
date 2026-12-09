@@ -8,9 +8,9 @@
 //   - User-intent-first following: wheel up (accumulated across slow trackpad pauses/horizontal drift),
 //     scrollbar drag, scroll-up keys, text selection, or an explicit message jump release following
 //     immediately; scrolling back down to the live edge or pressing Jump to latest re-engages it
-//   - Turn anchoring on send: anchors the newly sent prompt near the top with a peek of the previous
-//     turn above it (`SCROLL_PREVIOUS_ITEM_PEEK`) and lets the answer stream downward into open space
-//     until it fills the viewport and hands off to live-edge follow
+//   - The view follows on send: a prompt sent from the live edge stays pinned to the bottom and the
+//     reply streams in under it (cmuxterm-hq docs/design/chatgpt-send-pattern.md, option A). No room is
+//     reserved under the prompt, so nothing holds the view still while the reply grows.
 //   - First-commit target projection + `data-pending-scroll` prevent top->bottom flashes and avoid
 //     mounting stale top rows on open or chat switch
 
@@ -105,8 +105,6 @@ const FOLLOW_END_THRESHOLD = 64;
 const REENGAGE_END_THRESHOLD = 20;
 /// Distance from the bottom before showing the Jump to latest pill.
 const BEHIND_THRESHOLD = 80;
-/// Context slice of the previous turn kept visible above a newly anchored prompt on send (shadcn MessageScroller).
-const SCROLL_PREVIOUS_ITEM_PEEK = 56;
 /// Pre-fetch newer history when scrolling down within this many viewports of the bottom edge.
 const NEWER_PREFETCH_VIEWPORTS = 2.5;
 const NEWER_PREFETCH_MIN_PX = 1600;
@@ -130,19 +128,6 @@ const UNPOSITIONED = Symbol("unpositioned");
 type RowGlide = Pick<ListGlide, "ms" | "curve"> & { viewports?: number };
 type RailDrawn = { rowId: string; run: (row: HTMLElement) => void };
 
-/// Remembers each session's most recently sent prompt so switching chats and returning preserves
-/// the pure geometric last-turn viewport floor without unexpected layout shifts (capped to 64).
-const SESSION_TURN_ANCHOR_LIMIT = 64;
-const sessionTurnAnchors = new Map<string, string>();
-function rememberSessionTurnAnchor(sessionId: string | undefined, rowId: string) {
-  if (!sessionId) return;
-  sessionTurnAnchors.delete(sessionId);
-  sessionTurnAnchors.set(sessionId, rowId);
-  if (sessionTurnAnchors.size > SESSION_TURN_ANCHOR_LIMIT) {
-    const oldest = sessionTurnAnchors.keys().next().value;
-    if (oldest !== undefined) sessionTurnAnchors.delete(oldest);
-  }
-}
 /// Window within which a browser `scroll` event matching a recent programmatic write counts as our own echo.
 /// Uses `MOTION_MS.large` (240 ms) so heavy cold-open frames do not falsely disengage follow.
 const OWN_WRITE_MS = MOTION_MS.large;
@@ -460,20 +445,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const behindRef = useRef(false);
   const [reservePlanner] = useState(() => new ReservePlanner());
   const [reserveTick, setReserveTick] = useState(0);
-  const [sendTopState, setSendTopState] = useState<{
-    session: string | undefined;
-    promptId: string | undefined;
-    room: number;
-    released?: boolean;
-  }>({
-    session: sessionId,
-    promptId: undefined,
-    room: 0,
-  });
-  const sendTopRoom = !canLoadNewer && sendTopState.session === sessionId ? sendTopState.room : 0;
-  if (sendTopState.session !== sessionId) {
-    setSendTopState({ session: sessionId, promptId: undefined, room: 0 });
-  }
   const [subpixelLift, setSubpixelLift] = useState(0);
   const subpixelLiftRef = useRef(0);
   const applySubpixelLift = useCallback(
@@ -732,7 +703,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   });
   const olderRoomPx = reservePlan.older;
   const newerRoomPx = reservePlan.newer;
-  const paddingEnd = baseBottomPadding + sendTopRoom + newerRoomPx;
+  const paddingEnd = baseBottomPadding + newerRoomPx;
   const origin = Math.max(olderRoomPx, footRoom);
   const paddingStart = contentStart + origin + firstGap;
 
@@ -813,11 +784,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     getItemKey: getRowKey,
     itemKeyVersion,
     measureElement: measureRowElement,
-    followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "auto" : false,
+    followOnAppend: following && !pendingScroll && !canLoadNewer ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
     // streaming growth near the bottom never pulls the reader back down after follow is released,
     // while keeping `anchorTo: "end"` active for prepend anchoring.
-    scrollEndThreshold: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? FOLLOW_END_THRESHOLD : -1,
+    scrollEndThreshold: following && !pendingScroll && !canLoadNewer ? FOLLOW_END_THRESHOLD : -1,
     overscan: OVERSCAN,
     paddingStart,
     paddingEnd,
@@ -1134,7 +1105,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     stopListGlide();
     clearClampRetry();
     activeGlideRef.current = false;
-    setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
     virtualApi.cancelScroll();
     updateFollowing(false, true);
     const el = scroller.current;
@@ -1965,7 +1935,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         upwardWheelPxRef.current = 0;
         updateFollowing(true, true);
       } else if (readerMoved && followingRef.current && delta < -0.5 && pulledUpByReader) {
-        setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
         updateFollowing(false, true);
       }
       // Genuine non-clamp reader scroll cancels any pending resize anchor restore and captures the new anchor.
@@ -2580,70 +2549,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const finalFooter = useMemo(() => finalFooterId(rows), [rows]);
   const [rowFrameCache] = useState(() => new RowFrameCache());
   const sentPromptIds = useSentPrompts(rows, sends, arrivals.switched);
-
-  // Pure geometric last-turn viewport floor: once a prompt is sent in a session (with prior history
-  // above it), that turn owns at least one viewport of height (`promptStart` -> viewport bottom) for
-  // the rest of its life until the next send. Scrolling up/down, streaming, tool folds, and short
-  // final replies all keep totalHeight constant with zero layout shifts.
-  useLayoutEffect(() => {
-    const clearRoom = () => {
-      setSendTopState((prev) =>
-        prev.session === sessionId && prev.room === 0 && prev.promptId === undefined
-          ? prev
-          : { session: sessionId, promptId: undefined, room: 0 },
-      );
-    };
-    if (canLoadNewer || box.height <= 0 || rows.length === 0) {
-      clearRoom();
-      return;
-    }
-    let promptIdx = -1;
-    for (let i = rows.length - 1; i >= 0; i -= 1) {
-      const row = rows[i]!;
-      if (row.kind === "user" && !isLineRow(row)) {
-        promptIdx = i;
-        break;
-      }
-    }
-    const promptId = promptIdx > 0 ? rows[promptIdx]!.id : undefined;
-    if (!promptId) {
-      clearRoom();
-      return;
-    }
-    const sentHere = sentPromptIds.has(promptId);
-    if (sentHere) rememberSessionTurnAnchor(sessionId, promptId);
-    const anchored = sentHere || (sessionId !== undefined && sessionTurnAnchors.get(sessionId) === promptId);
-    if (!anchored) {
-      clearRoom();
-      return;
-    }
-    const promptItem = virtualizer.measurementsCache[promptIdx];
-    const lastItem = virtualizer.measurementsCache[rows.length - 1];
-    if (!promptItem || !lastItem) return;
-    if (promptItem.start <= contentStart + SCROLL_PREVIOUS_ITEM_PEEK * 2) {
-      clearRoom();
-      return;
-    }
-    const visibleHeight = Math.max(0, box.height - topInset - baseBottomPadding);
-    const turnHeight = Math.max(0, lastItem.end - promptItem.start);
-    const rawTail = Math.max(0, Math.round(visibleHeight - turnHeight - SCROLL_PREVIOUS_ITEM_PEEK));
-    const needed = rawTail <= 2 ? 0 : rawTail;
-    setSendTopState((prev) =>
-      prev.session === sessionId && prev.promptId === promptId && prev.room === needed
-        ? prev
-        : { session: sessionId, promptId, room: needed },
-    );
-  }, [
-    canLoadNewer,
-    box.height,
-    rows,
-    sessionId,
-    sentPromptIds,
-    virtualizer.measurementsCache,
-    topInset,
-    contentStart,
-    baseBottomPadding,
-  ]);
 
   // Anchor a disclosure toggle (e.g., expanding "Worked for" or "Show more"): expanding a fold
   // above the live edge keeps the reader at their current scroll offset instead of jumping to the bottom.
