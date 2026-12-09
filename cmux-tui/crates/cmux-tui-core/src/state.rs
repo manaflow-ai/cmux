@@ -180,6 +180,8 @@ pub(crate) mod tabs;
 mod tests;
 pub(crate) mod values;
 #[cfg(test)]
+mod window_record_damaged_tests;
+#[cfg(test)]
 mod window_record_limit_tests;
 #[cfg(test)]
 mod window_record_paged_parts_tests;
