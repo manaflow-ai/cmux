@@ -26,6 +26,9 @@ final class WorkspaceComposeCaptureUITests: UIStateCaptureCase {
             // Closed: the glass + above the tab bar, no New Workspace in the top bar.
             Scene(group: g, id: "closed", args: Self.list),
             Scene(group: g, id: "open", args: Self.list) { app in Self.open(app) },
+            Scene(group: g, id: "zz-glass-clear", args: Self.list + ["-composeGlass", "clear"]) { app in Self.open(app) },
+            Scene(group: g, id: "zz-glass-clearTint", args: Self.list + ["-composeGlass", "clearTint"]) { app in Self.open(app) },
+            Scene(group: g, id: "zz-glass-clearTintLight", args: Self.list + ["-composeGlass", "clearTintLight"]) { app in Self.open(app) },
             Scene(group: g, id: "open-by-hold", args: Self.list) { app in
                 C.steps([
                     { C.longPress(C.any(app, "workspaces.new"), "New Workspace button") },
@@ -48,10 +51,6 @@ final class WorkspaceComposeCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "submenu-mac", args: Self.list + ["-cmux-mobile-mock-second-mac"]) { app in
                 C.steps([{ Self.open(app) }, { C.tap(C.any(app, "workspaces.compose.mac"), "Mac row") }, { C.pause(0.6); return nil }])
-            },
-            Scene(group: g, id: "open-folder-alert", args: Self.list) { app in
-                C.steps([{ Self.open(app) }, { C.tap(C.any(app, "workspaces.openFolder"), "Open Folder…") },
-                         { app.alerts.firstMatch.waitForExistence(timeout: 5) ? nil : "no Open Folder alert" }])
             },
             Scene(group: g, id: "new-group-alert", args: Self.list) { app in
                 C.steps([{ Self.open(app) }, { C.tap(C.any(app, "workspaces.newGroup"), "New Workspace Group…") },

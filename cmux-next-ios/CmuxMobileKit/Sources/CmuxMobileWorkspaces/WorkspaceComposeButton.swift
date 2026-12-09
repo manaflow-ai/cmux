@@ -72,12 +72,10 @@ public extension View {
     /// - Parameters:
     ///   - filter: the Workspaces Mac filter: a filtered Mac is where a new workspace goes.
     ///   - atRoot: the tab shows its root page (nothing pushed); a pushed page hides the button.
-    ///   - browsesFolders: the tab presents the Mac folder browser (Workspaces does; Feed does not).
     ///   - started: the workspace the menu made, to open.
     func workspaceComposeButton(creator: WorkspaceCreator, store: AppStore, filter: MacFilter, atRoot: Bool,
-                                browsesFolders: Bool = true, started: @escaping ([Workspace]) -> Void) -> some View {
-        modifier(WorkspaceComposeHost(creator: creator, store: store, filter: filter, atRoot: atRoot,
-                                      browsesFolders: browsesFolders, started: started))
+                                started: @escaping ([Workspace]) -> Void) -> some View {
+        modifier(WorkspaceComposeHost(creator: creator, store: store, filter: filter, atRoot: atRoot, started: started))
     }
 }
 
@@ -104,8 +102,7 @@ struct WorkspaceComposeOptions: Equatable {
     var browsesFolders: Bool
 
     @MainActor
-    static func make(creator: WorkspaceCreator, store: AppStore, filter: MacFilter, macText: MacFilterMemo,
-                     tabBrowsesFolders: Bool) -> WorkspaceComposeOptions {
+    static func make(creator: WorkspaceCreator, store: AppStore, filter: MacFilter, macText: MacFilterMemo) -> WorkspaceComposeOptions {
         let macs = macText.roster(store.activeTeam).visible
         let scope = MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs)
         let target = scope.newWorkspaceMac(available: creator.availableMacs, fallback: creator.targetMac)
@@ -119,8 +116,7 @@ struct WorkspaceComposeOptions: Equatable {
             macs: creator.availableMacs,
             canNewGroup: target.map { creator.canCreateGroup(on: $0.id) } ?? false,
             agentDestinations: NewAgentChatDestination.all(creator),
-            browsesFolders: tabBrowsesFolders
-                && (target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false)
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
         )
     }
 }
@@ -130,16 +126,11 @@ private struct WorkspaceComposeHost: ViewModifier {
     let store: AppStore
     let filter: MacFilter
     let atRoot: Bool
-    let browsesFolders: Bool
     let started: ([Workspace]) -> Void
     @State private var open = false
     @State private var macText = MacFilterMemo()
     @Namespace private var namespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Open Folder…: the typed path, and why the last one was refused.
-    @State private var openingFolder: MacDevice?
-    @State private var folderText = ""
-    @State private var folderRefusal: String?
     /// New Workspace Group…: the Mac it goes on.
     @State private var newGroupOnMac: MacDevice?
     @State private var groupNameText = ""
@@ -157,6 +148,11 @@ private struct WorkspaceComposeHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Browse Folders: the first-use note and the folder browser, from any tab the button is on.
+            .modifier(MacFolderPrompts(folders: creator.folders,
+                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
+                begin(agent ? .agent("") : .terminal, directory: path, macID: macID)
+            })
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceCompose.room)
             .overlay {
                 // Off the open panel: clear (Slack leaves the screen undimmed), but a tap folds it.
@@ -203,24 +199,6 @@ private struct WorkspaceComposeHost: ViewModifier {
                 }
             }
             #endif
-            .alert("Open Folder", isPresented: Binding(get: { openingFolder != nil }, set: { if !$0 { openingFolder = nil } }),
-                   presenting: openingFolder) { mac in
-                TextField("~/code/project", text: $folderText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("workspaces.openFolder.path")
-                Button("Cancel", role: .cancel) {}
-                Button("Open") { openFolder(on: mac) }
-                    .disabled(WorkspaceFolderPath(folderText) == nil)
-                    .keyboardShortcut(.defaultAction)
-            } message: { mac in
-                Text("The new workspace's terminal opens in this folder on \(sameNames.displayName(mac)).")
-            }
-            .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(folderRefusal ?? "")
-            }
             .alert("New Workspace Group", isPresented: Binding(get: { newGroupOnMac != nil }, set: { if !$0 { newGroupOnMac = nil } }),
                    presenting: newGroupOnMac) { mac in
                 TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
@@ -243,14 +221,13 @@ private struct WorkspaceComposeHost: ViewModifier {
         GlassEffectContainer {
             if open {
                 WorkspaceComposePanel(
-                    model: WorkspaceComposeOptions.make(creator: creator, store: store, filter: filter, macText: macText,
-                                                        tabBrowsesFolders: browsesFolders),
+                    model: WorkspaceComposeOptions.make(creator: creator, store: store, filter: filter, macText: macText),
                     creator: creator,
                     maxHeight: max(WorkspaceCompose.size * 3, screen.height * 0.8 - WorkspaceCompose.gap),
                     choose: choose
                 )
                 .frame(width: width)
-                .glassEffect(.regular, in: .rect(cornerRadius: WorkspaceCompose.radius))
+                .glassEffect(panelGlass, in: .rect(cornerRadius: WorkspaceCompose.radius))
                 .glassEffectID("compose", in: namespace)
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.12, anchor: .bottomTrailing).combined(with: .opacity))
                 .accessibilityAddTraits(.isModal)
@@ -264,6 +241,18 @@ private struct WorkspaceComposeHost: ViewModifier {
         }
     }
 
+    private var panelGlass: Glass {
+        #if DEBUG
+        switch UserDefaults.standard.string(forKey: "composeGlass") {
+        case "clear": return .clear
+        case "clearTint": return .clear.tint(Color(uiColor: .systemBackground).opacity(0.3))
+        case "clearTintLight": return .clear.tint(Color(uiColor: .systemBackground).opacity(0.15))
+        default: break
+        }
+        #endif
+        return .regular
+    }
+
     private func setOpen(_ value: Bool) {
         guard value != open else { return }
         if value { theme.haptics.selection() }
@@ -275,15 +264,7 @@ private struct WorkspaceComposeHost: ViewModifier {
         setOpen(false)
         switch choice {
         case let .create(start, directory, macID):
-            guard let workspace = creator.create(start: start, directory: directory, macID: macID, placement: nil) else {
-                theme.haptics.warning()
-                return
-            }
-            theme.haptics.impactLight()
-            started([workspace])
-        case let .openFolder(mac):
-            folderText = ""
-            openingFolder = mac
+            begin(start, directory: directory, macID: macID)
         case let .newGroup(mac):
             groupNameText = ""
             newGroupOnMac = mac
@@ -292,20 +273,38 @@ private struct WorkspaceComposeHost: ViewModifier {
         }
     }
 
-    private func openFolder(on mac: MacDevice) {
-        guard let folder = WorkspaceFolderPath(folderText) else { return }
-        if let refusal = folder.refusal(macName: sameNames.displayName(mac)) {
-            folderRefusal = refusal
+    /// Creates a workspace and hands it to the tab to open; the row is optimistic until the Mac confirms.
+    private func begin(_ start: NewWorkspaceStart, directory: String?, macID: String?) {
+        guard let workspace = creator.create(start: start, directory: directory, macID: macID, placement: nil) else {
+            theme.haptics.warning()
             return
         }
-        choose(.create(.terminal, folder.path, mac.id))
+        theme.haptics.impactLight()
+        started([workspace])
     }
+}
+
+/// One group of compose rows, named so the list keeps its rows' identity as groups come and go.
+struct ComposeGroup: Identifiable {
+    let id: String
+    let view: AnyView
+}
+
+/// A folder path in a compose submenu, its path its identity.
+struct ComposeFolder: Identifiable {
+    let path: String
+    var id: String { path }
+}
+
+/// An agent harness in the Agent submenu, its name its identity.
+struct ComposeHarness: Identifiable {
+    let name: String
+    var id: String { name }
 }
 
 /// What a row of the compose menu asks for.
 enum WorkspaceComposeChoice {
     case create(NewWorkspaceStart, String?, String?)
-    case openFolder(MacDevice)
     case newGroup(MacDevice)
     case browse(MacDevice, String)
 }
@@ -325,15 +324,18 @@ struct WorkspaceComposePanel: View {
     func displayName(_ mac: MacDevice) -> String { model.sameNames.displayName(mac) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ViewThatFits(in: .vertical) {
+        // Room for every row: the rows over New Workspace. Taller than the screen allows: the rows
+        // scroll under New Workspace, whose bar lets the system's soft scroll edge fade them out
+        // where they meet it (`safeAreaBar`), as under a navigation bar or the tab bar.
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 0) {
                 rows
-                ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+                primaryBar
             }
-            primary
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .padding(.bottom, 12)
+            ScrollView { rows }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollEdgeEffectStyle(.soft, for: .all)
+                .safeAreaBar(edge: .bottom, spacing: 0) { primaryBar }
         }
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
@@ -341,42 +343,49 @@ struct WorkspaceComposePanel: View {
         .accessibilityIdentifier("workspaces.compose.menu")
     }
 
+    private var primaryBar: some View {
+        primary
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
+    }
+
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
             let groups = self.groups
-            ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
-                if index > 0 {
+            ForEach(groups) { group in
+                if group.id != groups.first?.id {
                     Rectangle()
                         .fill(theme.colors.separator.color)
                         .frame(height: 1 / 3)
                         .padding(.vertical, 6)
                         .accessibilityHidden(true)
                 }
-                group
+                group.view
             }
         }
         .padding(.top, groups.isEmpty ? 0 : 10)
     }
 
     /// The groups over New Workspace, top to bottom (the farthest from the thumb first).
-    private var groups: [AnyView] {
+    private var groups: [ComposeGroup] {
         guard let mac = model.target, let options = model.options else { return [] }
         let name = displayName(mac)
-        var groups: [AnyView] = []
+        var groups: [ComposeGroup] = []
         // Where a new workspace goes, and organizing.
         let showsMac = model.showsMacPicker && model.macs.count > 1
         if showsMac || model.canNewGroup {
-            groups.append(AnyView(VStack(spacing: 0) {
+            groups.append(ComposeGroup(id: "mac", view: AnyView(VStack(spacing: 0) {
                 if showsMac { macRow(mac) }
                 if model.canNewGroup {
                     row("New Workspace Group", "An empty group to fill", symbol: "rectangle.stack.badge.plus",
                         id: "workspaces.newGroup") { choose(.newGroup(mac)) }
                 }
-            }))
+            })))
         }
-        // Open a place: a recent folder, the Mac's folders, or a typed path.
-        if !model.recents.isEmpty || options.directories {
-            groups.append(AnyView(VStack(spacing: 0) {
+        // Open a place: a recent folder, or any folder on the Mac (the browser also takes a typed path).
+        if !model.recents.isEmpty || model.browsesFolders {
+            groups.append(ComposeGroup(id: "places", view: AnyView(VStack(spacing: 0) {
                 if !model.recents.isEmpty { openRecent }
                 if model.browsesFolders {
                     // Any folder cmux can open on the Mac, after the person's Allow (MacFolderBrowsing).
@@ -384,16 +393,10 @@ struct WorkspaceComposePanel: View {
                         choose(.browse(mac, name))
                     }
                 }
-                if options.directories {
-                    // The Mac's Open Folder… (⌘O): a typed path.
-                    row("Open Folder", "Type a path on \(name)", symbol: "folder.badge.plus", id: "workspaces.openFolder") {
-                        choose(.openFolder(mac))
-                    }
-                }
-            }))
+            })))
         }
         // Start something new: an agent chat, an agent, a browser, a terminal.
-        groups.append(AnyView(VStack(spacing: 0) {
+        groups.append(ComposeGroup(id: "start", view: AnyView(VStack(spacing: 0) {
             newAgentChat
             agentWorkspace(options)
             if options.browser {
@@ -404,7 +407,7 @@ struct WorkspaceComposePanel: View {
             row("Terminal", "A shell on \(name)", symbol: "apple.terminal", id: "workspaces.newTerminal") {
                 choose(.create(.terminal, nil, mac.id))
             }
-        }))
+        })))
         return groups
     }
 
@@ -413,9 +416,19 @@ struct WorkspaceComposePanel: View {
     @ViewBuilder private var primary: some View {
         if let mac = model.target {
             let tap = model.tap ?? creator.tapStart(on: mac.id)
-            PrimaryCapsule("New Workspace", systemImage: "square.and.pencil") {
+            // The system's default-action look, as an alert's Create: the filled system tint with
+            // white ink, not the shell's black-and-white tint (Aziz, 2026-12-08).
+            Button {
                 choose(.create(tap.start, tap.directory, mac.id))
+            } label: {
+                Label("New Workspace", systemImage: "square.and.pencil")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 36)
             }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(Color(uiColor: .systemBlue))
             .accessibilityIdentifier("workspaces.compose.newWorkspace")
             .accessibilityHint(tap.opensAgentChat
                                ? "Creates a workspace with an agent chat in \(Self.folderName(tap.directory ?? "")) on \(displayName(mac))"
@@ -521,7 +534,8 @@ struct WorkspaceComposePanel: View {
             .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
             Menu {
-                ForEach(harnesses, id: \.self) { harness in
+                ForEach(harnesses.map(ComposeHarness.init)) { item in
+                    let harness = item.name
                     Button {
                         choose(.create(.agent(harness), nil, model.target?.id))
                     } label: {
@@ -575,7 +589,8 @@ struct WorkspaceComposePanel: View {
     }
 
     @ViewBuilder private func agentFolders(_ destination: NewAgentChatDestination, idPrefix: String) -> some View {
-        ForEach(destination.folders, id: \.self) { directory in
+        ForEach(destination.folders.map(ComposeFolder.init)) { folder in
+            let directory = folder.path
             Button {
                 choose(.create(.agent(""), directory, destination.mac.id))
             } label: {
@@ -594,7 +609,8 @@ struct WorkspaceComposePanel: View {
     /// there (`cd`), as the Mac's File ▸ Open Recent.
     private var openRecent: some View {
         Menu {
-            ForEach(model.recents, id: \.self) { directory in
+            ForEach(model.recents.map(ComposeFolder.init)) { folder in
+                let directory = folder.path
                 Button {
                     choose(.create(.terminal, directory, model.target?.id))
                 } label: {
@@ -649,12 +665,16 @@ struct ComposeAgentTile: View {
             if shown.count == 1, let only = shown.first {
                 AgentAvatar(harness: only, side: 30)
             } else {
-                ForEach(Array(shown.enumerated()), id: \.offset) { index, harness in
-                    AgentAvatar(harness: harness, side: 24)
+                if let first = shown.first {
+                    AgentAvatar(harness: first, side: 24)
+                        .offset(x: -6, y: -6)
+                }
+                if shown.count > 1 {
+                    AgentAvatar(harness: shown[1], side: 24)
                         // The ring: the second mark reads as in front of the first.
-                        .padding(index == 0 ? 0 : 1.5)
-                        .background(index == 0 ? Color.clear : theme.colors.surface.color, in: .circle)
-                        .offset(x: index == 0 ? -6 : 6, y: index == 0 ? -6 : 6)
+                        .padding(1.5)
+                        .background(theme.colors.surface.color, in: .circle)
+                        .offset(x: 6, y: 6)
                 }
             }
         }

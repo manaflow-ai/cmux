@@ -90,12 +90,6 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "workspace-new-demo", args: ["-cmux-mobile-demo", "workspace-new"], settle: 0,
                   frames: [("new-workspace-pushed", 4.5), ("new-menu-held", 8.5), ("refused-toast", 22.5)]),
-            Scene(group: g, id: "open-folder-alert", args: Self.list) { app in
-                C.steps([
-                    { C.tap(C.any(app, "workspaces.new"), "New Workspace button") },
-                    { C.tap(C.any(app, "workspaces.openFolder"), "Open Folder…") },
-                ])
-            },
             Scene(group: g, id: "new-group-alert", args: Self.list) { app in
                 C.steps([
                     { C.tap(C.any(app, "workspaces.new"), "New Workspace button") },

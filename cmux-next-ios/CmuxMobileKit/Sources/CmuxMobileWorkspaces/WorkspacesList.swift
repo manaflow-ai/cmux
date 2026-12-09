@@ -231,12 +231,6 @@ public struct WorkspacesList: View {
         // are their own views (`WorkspacesListRows`, `WorkspacesToolbarHost`), so a Mac update re-runs
         // those, not this body with its dialogs, sheets and toolbar host.
         content
-            // Browse Folders…: the first-use alert and the folder browser (their own modifier, which
-            // reads only `creator.folders`).
-            .modifier(MacFolderPrompts(folders: creator.folders,
-                                       startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
-                create(agent ? .agent("") : .terminal, directory: path, on: macID)
-            })
             .navigationTitle("Workspaces")
             .background { WorkspacesToolbarHost(host: self) }
             // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox

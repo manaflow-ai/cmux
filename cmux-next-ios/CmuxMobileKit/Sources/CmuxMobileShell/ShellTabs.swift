@@ -58,9 +58,9 @@ struct ShellTabs: View {
             if shell.feedEnabled {
                 Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
                     FeedTabContent(shell: shell)
-                        // Feed has no folder browser of its own: Browse Folders… stays on Workspaces.
+                        // Browse Folders opens from the button itself, so Feed has it too.
                         .workspaceComposeButton(creator: shell.creator, store: shell.store, filter: shell.macFilter,
-                                                atRoot: shell.feedPath.isEmpty, browsesFolders: false,
+                                                atRoot: shell.feedPath.isEmpty,
                                                 started: { shell.startedTask($0) })
                         .modifier(TabBarVisibility(shell: shell, tab: .feed))
                         .modifier(TabBarProbeHost())
