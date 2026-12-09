@@ -170,11 +170,29 @@ jobs:
           workspaces: cmux-tui -> target
           key: rust-1.91.0-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
+      # The host's seed target, cloned for this job (scripts/ci/host-warm-seed-target.sh): the rust-cache entry above is
+      # saved only by a base-branch run, and 51 of 51 Linux restores in three days found none and compiled cold.
+      - name: Clone this host's warm cargo target
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh restore cmux-tui-msrv
+
       - name: cargo check with MSRV
         working-directory: cmux-tui
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo +1.91.0 check --workspace --locked
+
+      - name: Record the warm cargo target
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          HOST_WARM_SEED_BASE: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh record cmux-tui-msrv
 
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
@@ -475,6 +493,15 @@ jobs:
           # One Linux key lets lint and test reuse each other's compiled crates.
           shared-key: cmux-tui-${{ matrix.os }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
+      # The host's seed target, cloned for this job (scripts/ci/host-warm-seed-target.sh): the rust-cache entry above is
+      # saved only by a base-branch run, and 51 of 51 Linux restores in three days found none and compiled cold.
+      - name: Clone this host's warm cargo target
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh restore cmux-tui-lint
+
       - name: Report cargo cache hit rate
         if: always()
         env:
@@ -616,6 +643,15 @@ jobs:
           cargo metadata --format-version 1 > /dev/null
           git diff --exit-code -- Cargo.lock
 
+      - name: Record the warm cargo target
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          HOST_WARM_SEED_BASE: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh record cmux-tui-lint
+
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
@@ -699,6 +735,15 @@ jobs:
           add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui -> target
+
+      # The host's seed target, cloned for this job (scripts/ci/host-warm-seed-target.sh): the rust-cache entry above is
+      # saved only by a base-branch run, and 51 of 51 Linux restores in three days found none and compiled cold.
+      - name: Clone this host's warm cargo target
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh restore cmux-tui-valgrind
 
       - name: Build test binaries
         working-directory: cmux-tui
@@ -862,6 +907,15 @@ jobs:
               --exact \
               --test-threads=1
           done
+
+      - name: Record the warm cargo target
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          HOST_WARM_SEED_BASE: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh record cmux-tui-valgrind
 
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
@@ -1298,6 +1352,15 @@ jobs:
         with:
           save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
 
+      # The host's seed target, cloned for this job (scripts/ci/host-warm-seed-target.sh): the rust-cache entry above is
+      # saved only by a base-branch run, and 51 of 51 Linux restores in three days found none and compiled cold.
+      - name: Clone this host's warm cargo target
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh restore optchat-chief-tui
+
       - name: Build the cmux-tui daemon and CLI
         working-directory: cmux-tui
         run: |
@@ -1334,6 +1397,15 @@ jobs:
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked --test dm_daemon -- --ignored
+
+      - name: Record the warm cargo target
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          HOST_WARM_SEED_BASE: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh record optchat-chief-tui
 
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
@@ -1454,6 +1526,15 @@ jobs:
           cache-bin: false
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-${{ matrix.os }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+
+      # The host's seed target, cloned for this job (scripts/ci/host-warm-seed-target.sh): the rust-cache entry above is
+      # saved only by a base-branch run, and 51 of 51 Linux restores in three days found none and compiled cold.
+      - name: Clone this host's warm cargo target
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh restore cmux-tui-test
 
       - name: Report cargo cache hit rate
         if: always()
@@ -1637,6 +1718,15 @@ jobs:
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
         working-directory: cmux-tui
         run: python3 scripts/smoke-attach.py
+
+      - name: Record the warm cargo target
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          HOST_WARM_SEED_BASE: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+        run: |
+          bash scripts/ci/host-warm-seed-target.sh record cmux-tui-test
 
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already

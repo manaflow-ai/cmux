@@ -949,6 +949,19 @@ jobs:
           key: ${{ matrix.root }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', format('{0}/Cargo.lock', matrix.root), format('{0}/rust-toolchain.toml', matrix.root), '.cargo/config.toml') }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
 
+      # The host's seed target, cloned for this job (scripts/ci/host-warm-seed-target.sh): a pull request found the
+      # rust-cache entry above only when a feat-cmux-next run had saved this workspace's key into a store that evicts it.
+      - name: Clone this host's warm cargo target
+        id: warm
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          ROOT: ${{ matrix.root }}
+        run: |
+          name="ws-$(printf '%s' "$ROOT" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9' '-' | sed 's/-*$//')"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          PATH="$HOME/.cargo/bin:$PATH" bash scripts/ci/host-warm-seed-target.sh restore "$name" "$ROOT"
+
       # cargo test runs a workspace's test binaries one at a time; nextest runs them side by side
       # (rust-workspaces.py test_commands). A failed install warns and the tests run through cargo test.
       - name: Install the pinned cargo-nextest
@@ -967,6 +980,16 @@ jobs:
           PACKAGES: ${{ matrix.packages || '' }}
           RUST_WORKSPACES_PARALLEL_TESTS: ${{ vars.CI_RUST_WORKSPACES_PARALLEL_TESTS }}
         run: PATH="$HOME/.cargo/bin:$PATH" python3 .github/scripts/rust-workspaces.py run "$ROOT" --packages "$PACKAGES"
+
+      - name: Record the warm cargo target
+        if: ${{ !cancelled() && steps.warm.outputs.linked == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          ROOT: ${{ matrix.root }}
+          NAME: ${{ steps.warm.outputs.name }}
+          HOST_WARM_SEED_BASE: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
+        run: PATH="$HOME/.cargo/bin:$PATH" bash scripts/ci/host-warm-seed-target.sh record "$NAME" "$ROOT"
 
   # One stable check name for the whole matrix (a skipped matrix is green). A plan or matrix that judged nothing
   # (cancelled, abandoned) is no verdict, never a pass and never this change's red (scripts/ci/needs_verdict.py).

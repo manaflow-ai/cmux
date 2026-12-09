@@ -3347,7 +3347,7 @@ jobs:
       # Why: 2026-11-24-fast-tier-cargo-3.md
       - name: Test the warm cargo target
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
-        run: bash scripts/ci/tests/pool-warm-target.test.sh
+        run: bash scripts/ci/tests/pool-warm-target.test.sh && bash scripts/ci/tests/host-warm-seed-target.test.sh
 
       # Why: 2026-11-26-cargo-target-delta.md
       - name: Test the R2 workspace delta
