@@ -383,8 +383,38 @@ jobs:
           fetch-depth: 1
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-check-out-the-next-decision-helper.md
+      # Why: docs/ci/nightly-workflow-notes/2026-12-03-tui-client-mirror-action.md
+      - &bring-mirror-checkout-action
+        name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: &run-seed-from-git-mirror |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the NEXT decision helper from the host's git mirror
+        id: mirror
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: scripts/ci
+          keep-git: true
       - name: Check out the NEXT decision helper
-        if: github.ref == 'refs/heads/nightly-next'
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -485,6 +515,14 @@ jobs:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
+      - &drop-mirror-borrowing-git-store
+        name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-25-promote-nightly-next.md
   promote-nightly-next:
@@ -2386,26 +2424,7 @@ jobs:
         run: echo "build=${GITHUB_RUN_ID}$(printf '%02d' "${GITHUB_RUN_ATTEMPT:-1}")" >> "$GITHUB_OUTPUT"
 
       - *github-token-for-git
-      # Why: docs/ci/nightly-workflow-notes/2026-12-03-tui-client-mirror-action.md
-      - &bring-mirror-checkout-action
-        name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: &run-seed-from-git-mirror |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *bring-mirror-checkout-action
       - name: Check out the build ref from the host's git mirror
         id: mirror
         if: steps.mirror-action.outputs.ready == 'true'
@@ -2574,14 +2593,7 @@ jobs:
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
         run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
       # A workspace that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
-      - &drop-mirror-borrowing-git-store
-        name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+      - *drop-mirror-borrowing-git-store
 
   # Why: docs/ci/nightly-workflow-notes.md#note-39
   check-nightly-webviews:
@@ -5676,7 +5688,16 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: bash .publish-tooling/scripts/ci/nightly-steps/github-publish-download-dmg.sh
+        run: |
+          # The signer has already published this immutable object. The following
+          # digest step still requires it to match the tested DMG before any writes.
+          set -euo pipefail
+          [[ "$NIGHTLY_BUILD" =~ ^[0-9]+$ && "$CHANNEL_DMG_PREFIX" =~ ^[A-Za-z0-9._-]+$ ]] \
+            || { echo "invalid build or DMG prefix" >&2; exit 1; }
+          dmg="${CHANNEL_DMG_PREFIX}-arm64-${NIGHTLY_BUILD}.dmg"
+          mkdir -p nightly-out
+          python3 "$PUBLISH_TOOLING/ci/upload-r2-object.py" --endpoint-url "$R2_ENDPOINT" \
+            --bucket "$NIGHTLY_NEXT_R2_BUCKET" --key "${NIGHTLY_NEXT_R2_PREFIX}${dmg}" --download-to "nightly-out/$dmg"
 
       - name: Download verified DMG digests
         uses: *a-download
@@ -6399,7 +6420,14 @@ jobs:
       published: ${{ steps.acquire.outputs.published }}
     steps:
       - *github-token-for-git
+      - name: Read the admission scripts from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: *nightly-scripts-mirror-run
       - &checkout-nightly-source-admission
+        if: steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -7292,6 +7320,12 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
+      - name: Read the admission scripts from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: *nightly-scripts-mirror-run
       - *checkout-nightly-source-admission
       - name: Release the reservation if the signer did not adopt it
         env:
@@ -8527,7 +8561,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
           PR_MEDIA_PRIVATE_TERMS: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
-        run: bash scripts/ci/nightly-steps/reel-discover.sh
+        run: |
+          # Use the same signed notes and privacy terms as publication. An unreadable
+          # listing fails this step, so a GitHub error never turns into a zero-clip report.
+          set -euo pipefail
+          python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
+            --out "$RUNNER_TEMP/reel" --dry-run > "$RUNNER_TEMP/reel-discovery.log"
+          python3 - "$RUNNER_TEMP/reel/reel.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import os
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as report:
+              prs = json.load(report)["prs"]
+          count = sum(pr["clip"] != "no clip" for pr in prs)
+          print(f"found={str(bool(count)).lower()}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"{len(prs)} pull requests, {count} with clips", file=summary)
+          PY
       - name: Install ffmpeg
         if: steps.clips.outputs.found == 'true'
         timeout-minutes: 10
@@ -8547,6 +8598,7 @@ jobs:
             python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
       - name: Summarize the reel
+        if: steps.clips.outputs.found == 'true'
         run: |
             # The page the reel lists its clips on: raw.githubusercontent.com shows
             # index.html as text, so the summary carries the list itself.
@@ -8568,8 +8620,8 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes.md#note-24
   retry-nightly-next:
-    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, early-nightly-webviews]
-    if: "always() && !cancelled() && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one.outputs.webview_red != 'true' && needs.nightly-next-one.outputs.compile_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
+    needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, publish-nightly, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-one, early-nightly-webviews]
+    if: "always() && !cancelled() && needs.runner-preflight.result == 'success' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.admit-nightly-next-source.outputs.published != 'true' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.publish-nightly.result != 'success' && needs.nightly-next-one.result != 'success' && needs.nightly-next-one.outputs.webview_red != 'true' && needs.nightly-next-one.outputs.compile_red != 'true' && (needs.early-nightly-webviews.outputs.red_sha == '' || needs.early-nightly-webviews.outputs.red_sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha)"
     runs-on: *nightly-control-runner
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-retry-nightly-next-comments.md
     timeout-minutes: ${{ 70 }}
@@ -8639,9 +8691,9 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-fixit-handoff-1.md
   report-nightly-failure:
-    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, admit-nightly-next-source, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, verify-recovered-nightly-next, republish-nightly-next, publish-nightly, dispatch-published-in, published-build, generate-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes, nightly-next-one, early-nightly-webviews, nightly-next-variant-from-r2]
+    needs: [runner-preflight, decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, admit-nightly-next-source, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, verify-recovered-nightly-next, republish-nightly-next, publish-nightly, dispatch-published-in, published-build, generate-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes, nightly-next-one, early-nightly-webviews, nightly-next-variant-from-r2]
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-report-nightly-failure-2.md
-    if: always() && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one.outputs.feed_check == 'failure' || needs.nightly-next-one.outputs.tag_status == 'stale' || needs.nightly-next-one.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))
+    if: always() && needs.runner-preflight.result != 'failure' && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one.outputs.feed_check == 'failure' || needs.nightly-next-one.outputs.tag_status == 'stale' || needs.nightly-next-one.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-report-nightly-failure-3.md
     runs-on: *shared-runs-on-1
     timeout-minutes: 55

@@ -55,6 +55,16 @@ class DeltasSparseCheckoutTests(unittest.TestCase):
 
 
 class ReelFfmpegInstallTests(unittest.TestCase):
+    def test_zero_clips_skip_ffmpeg_and_media_publication(self) -> None:
+        steps = {step.get("name"): step for step in jobs()["publish-nightly-reel"]["steps"]}
+        discovery = steps["Find the PRs with clips"]
+        self.assertEqual(discovery["timeout-minutes"], 1)
+        self.assertEqual(discovery["env"]["GH_BUDGET_WAIT_MAX_SECONDS"], "0")
+        self.assertIn("--dry-run", discovery["run"])
+        for name in ("Install ffmpeg", "Build and publish the reel", "Summarize the reel"):
+            self.assertEqual(steps[name]["if"], "steps.clips.outputs.found == 'true'")
+        self.assertIn("pull requests, {count} with clips", discovery["run"])
+
     def test_apt_retries_inside_a_longer_step_limit(self) -> None:
         step = next(s for s in jobs()["publish-nightly-reel"]["steps"] if s.get("name") == "Install ffmpeg")
         self.assertGreaterEqual(step["timeout-minutes"], 10)

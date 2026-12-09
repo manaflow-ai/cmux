@@ -123,11 +123,8 @@ HOSTED_LOOP_JOBS = {
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
 }
-# The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
-# queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
-# decide's own route: the nightly-only pool, or in one-mini mode vars.CI_NIGHTLY_MINI with the rest of the run
-# (tests/test_nightly_runner_preflight.py). No nightly job waits on GitHub-hosted Ubuntu before publish.
-HOSTED_PREFLIGHT_JOBS: dict[str, str] = {}
+# The preflight has only its incident token and runs on the owned Linux route.
+HOSTED_PREFLIGHT_JOBS = {"runner-preflight": "checks runner availability in parallel with decide"}
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
 HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{JIT_LABEL}' }}}}"
 # A fork takes GitHub-hosted Ubuntu.
@@ -378,7 +375,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertEqual(resolved.environments_unresolved, set())
                 self.assertNotIn("pick-nightly-sign-runner", json.dumps(job))
                 # It stays in the loop run, which the next decide reads (tests/test_nightly_next_tail_off_push_group).
-                # nightly-next-variant-from-r2 runs before published-build, only after this run's own feed write.
+                # nightly-next-variant-from-r2 runs only after this run's own feed write.
                 if name in {"publish-nightly-next-github", "keep-published-dsyms"}:
                     self.assertIn("needs.published-build.outputs.cross_run != 'true'", str(job.get("if")))
                 elif name == "nightly-next-variant-from-r2":

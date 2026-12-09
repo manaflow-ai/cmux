@@ -348,15 +348,11 @@ class Notice(unittest.TestCase):
 class Wiring(unittest.TestCase):
     JOBS = yaml.safe_load(expand((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")))["jobs"]
 
-    def test_decide_waits_for_the_preflight_which_never_runs_on_what_it_judges(self) -> None:
+    def test_decide_runs_alongside_preflight_on_the_reserved_linux_route(self) -> None:
         job = self.JOBS["runner-preflight"]
-        self.assertEqual(self.JOBS["decide"]["needs"], "runner-preflight")
-        self.assertEqual(job["if"], self.JOBS["decide"]["if"], "the preflight runs exactly when decide would")
-        runs_on = workflow_jobs.single_runs_on(job)
-        # decide's own route, never GitHub-hosted: the org-wide hosted queue held it 1h25m+ on 2026-11-18 (run
-        # 44207617943). In one-mini mode it stays on vars.CI_NIGHTLY_MINI with the rest of the run
-        # (tests/test_nightly_one_mini.py), so it never waits longer than decide would.
-        self.assertEqual(runs_on, workflow_jobs.single_runs_on(self.JOBS["decide"]))
+        self.assertNotIn("needs", self.JOBS["decide"])
+        self.assertEqual(job["if"], self.JOBS["decide"]["if"])
+        self.assertIn("'cmux-need-xl'", workflow_jobs.single_runs_on(job))
         self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
         # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
@@ -369,6 +365,15 @@ class Wiring(unittest.TestCase):
         for name in ("CI_RUNNER_STATE", "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER", "CI_NIGHTLY_ONLY_RUNNER"):
             self.assertEqual(step_env[name], "${{ vars.%s }}" % name)
         self.assertEqual(step_env["NIGHTLY_SCHEDULE"], "${{ github.event.schedule }}")
+
+    def test_build_entry_points_and_retries_wait_for_preflight(self) -> None:
+        for name in ("refresh-compilation-caches", "resolve-nightly-cmux-tui-client",
+                     "early-nightly-webviews", "find-nightly-next-recovery", "republish-nightly-next",
+                     "pick-nightly-build-runner", "retry-nightly-next"):
+            with self.subTest(job=name):
+                self.assertIn("runner-preflight", self.JOBS[name]["needs"])
+        for name in ("pick-nightly-build-runner", "retry-nightly-next"):
+            self.assertIn("needs.runner-preflight.result == 'success'", self.JOBS[name]["if"])
 
     def test_the_judged_labels_match_decides_route(self) -> None:
         # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
