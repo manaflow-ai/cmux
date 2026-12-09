@@ -276,10 +276,14 @@ pub(super) fn run(args: &[String]) -> i32 {
         return if args.is_empty() { 64 } else { 0 };
     }
     // The held copy's own child ([`held::copy_rest`]), never typed by a person.
-    if let ["copy-rest", "--socket", socket, "--job", job, local, remote] =
-        args.iter().map(String::as_str).collect::<Vec<_>>().as_slice()
-    {
-        return held::copy_rest(Path::new(socket), job, Path::new(local), remote);
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["copy-rest", "--socket", socket, "--job", job, local, remote] => {
+            return held::copy_rest(Path::new(socket), job, Path::new(local), remote, false);
+        }
+        ["copy-rest", "--socket", socket, "--job", job, "--spare", local, remote] => {
+            return held::copy_rest(Path::new(socket), job, Path::new(local), remote, true);
+        }
+        _ => {}
     }
     // A folder from one machine to another as git, this Mac's folder untouched ([`hop`]): both
     // passes at once, as `cmux link agent move --sync relay [--sync-seed-local]` runs them.
@@ -685,7 +689,7 @@ fn push_full(
     if let Some(subpath) = head_first
         && let Some(hold) = held::take(&machine, &local, remote, subpath)?
     {
-        return held::copy(&machine, &local, remote, subpath, hold, Some(fallback));
+        return held::copy(&machine, &local, remote, subpath, hold, Some(fallback), false);
     }
     copy(&machine, &local, remote, Some(fallback))
 }
@@ -914,11 +918,11 @@ const PARTIAL: &str = "seed.partial";
 /// resumes on stderr first, so a move's card shows a step instead of silence.
 fn resume_partial(machine: &Machine<'_>, local: &Path, remote: &str) -> anyhow::Result<Pushed> {
     eprintln!("{}", json!({"progress": {"phase": "resume", "reason": "partial"}}));
-    if let Some(hold) = held::take(machine, local, remote, "")? {
-        return held::copy(machine, local, remote, "", hold, None);
-    }
     // The resume deletes nothing on the machine (RFD 0206 goal 5): what landed and what the chat
-    // wrote there both stay.
+    // wrote there both stay, through the hold's head, its rest and the plain copy alike.
+    if let Some(hold) = held::take(machine, local, remote, "")? {
+        return held::copy(machine, local, remote, "", hold, None, true);
+    }
     let summary = sync_cli::push_sparing(machine.socket, local, remote)?;
     Ok(copied(machine, local, remote, &summary, None, None))
 }
