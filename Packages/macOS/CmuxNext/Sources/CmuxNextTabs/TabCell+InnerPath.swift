@@ -54,11 +54,11 @@ extension TabCell {
         // sample's form: its icon alone, then its icon and the x where the title belongs (a narrow selected
         // tab's x) for a frame, then its title (Leo 2026-11-23, ask-3fda3b3a7e: "the animations are weird").
         let restForm = resolved(modelWidth)
-        let opens = closingVisibility == nil && !restForm.isHidden
+        let opens = closingForm == nil && !restForm.isHidden
             && (innerPath?.opens == true || resolved(CGFloat(keys[0]) / scale).isHidden)
         // The form of every sample, chosen for the whole path before any is laid out: each part
         // changes at most once between what shows now and the rest form at the end.
-        let forms: [TabChromeVisibility?] = closingVisibility != nil ? keys.map { _ in nil }
+        let forms: [TabChromeVisibility?] = closingForm != nil ? keys.map { _ in nil }
             : opens ? keys.map { _ in restForm } : TabChromeVisibility.path(
             widths: keys.map { CGFloat($0) / scale },
             from: shownForm(shownNow),
@@ -237,15 +237,24 @@ extension TabCell {
             guard let first = values.first.map(read) else { return false }
             return values.contains { differ(read($0), first) }
         }
-        if varies({ $0.position }, { abs($0.x - $1.x) > 0.01 || abs($0.y - $1.y) > 0.01 }),
+        let movesPosition: Bool = varies({ (part: Part) -> CGPoint in part.position }, { (a: CGPoint, b: CGPoint) -> Bool in
+            let dx: CGFloat = abs(a.x - b.x), dy: CGFloat = abs(a.y - b.y)
+            return dx > 0.01 || dy > 0.01
+        })
+        let changesSize: Bool = varies({ (part: Part) -> CGSize in part.size }, { (a: CGSize, b: CGSize) -> Bool in
+            let dw: CGFloat = abs(a.width - b.width), dh: CGFloat = abs(a.height - b.height)
+            return dw > 0.01 || dh > 0.01
+        })
+        let fades: Bool = varies({ (part: Part) -> Float in part.opacity }, { (a: Float, b: Float) -> Bool in abs(a - b) > 0.001 })
+        if movesPosition,
            let animation = MotionPath.keyframes("position", values: values.map { NSValue(point: $0.position) }, times: times, on: part, steps: steps) {
             part.add(animation, forKey: Self.innerKeyPrefix + "position")
         }
-        if varies({ $0.size }, { abs($0.width - $1.width) > 0.01 || abs($0.height - $1.height) > 0.01 }),
+        if changesSize,
            let animation = MotionPath.keyframes("bounds.size", values: values.map { NSValue(size: $0.size) }, times: times, on: part, steps: steps) {
             part.add(animation, forKey: Self.innerKeyPrefix + "size")
         }
-        if varies({ $0.opacity }, { abs($0 - $1) > 0.001 }),
+        if fades,
            let animation = MotionPath.keyframes("opacity", values: values.map { NSNumber(value: $0.opacity) }, times: times, on: part, discrete: true) {
             part.add(animation, forKey: Self.innerKeyPrefix + "opacity")
         }

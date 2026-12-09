@@ -3,7 +3,7 @@
 //   bun scripts/pages/pack-pages.mjs OUTDIR METAFILE --keep home-channels,... PAGE...
 //
 // Runs on the pages builder's output (build-pages-web.sh, after each page's index.html is
-// written; cwd is webviews/, as for bundle.mjs, so the metafile's paths resolve). Two steps:
+// written; cwd is webviews/, as for bundle.mjs, so the metafile's paths resolve):
 //
 // 1. Every page outside --keep gets its entry moved from `<page>/app.js` to
 //    `__shared/page-<page>.js`, and its index.html imports it from there. Its imports already name
@@ -14,6 +14,9 @@
 //    in) when that is smaller. A kept page's dynamic imports (KaTeX, emoji data, the palette, the
 //    syntax highlighter, the string-table fallbacks behind the per-locale scripts) are packed too:
 //    they load after first paint, when the page first needs them, and are inflated then.
+// 3. A cold page's inline stylesheet can use the same packed route. Keep its link after the
+//    common stylesheet, in the original cascade order. Leave rules with document-relative URLs
+//    inline so they continue to resolve against the document.
 //
 // Why `__shared`: both engines ask the app for every file there (Chromium through the `__shared`
 // dynamic prefix, FirstPartyPageSchemes; WebKit through PageSchemeHandler), so the app inflates a
@@ -28,8 +31,12 @@ import path from "node:path";
 /** The suffix of a packed file; PagePackedFile.swift and cmux-tui's page_files.rs read it. */
 export const PACKED_SUFFIX = ".deflate";
 const ENTRY_IMPORT = 'import "./app.js";';
+const INLINE_STYLE = /<style>\n([\s\S]*?)\n<\/style>/;
 // A string an entry would resolve beside itself: an import of `./x` or `import.meta.url`.
 const SIBLING_REFERENCE = /(?:from|import)\s*\(?\s*["']\.\/|import\.meta\.url/;
+// The bundled sheets can contain inlined data URLs. Leave other resource references in place,
+// including string URLs in image functions and imports, whose base may change in __shared.
+const STYLE_RESOURCE_REFERENCE = /@(?:charset|import)\b|\b(?:image(?:-set)?|src)\(|\burl\((?!\s*["']?data:)/i;
 
 /** Output path (absolute) to the absolute paths it imports; `staticOnly` leaves out dynamic imports. */
 export function importGraph(metafile, cwd = process.cwd(), { staticOnly = false } = {}) {
@@ -93,6 +100,24 @@ export function packFile(file) {
   return [raw.length, packed.length];
 }
 
+/** Saves a cold page's inline stylesheet as a packed sibling of the shared stylesheet. */
+function packInlineStyle(outdir, page) {
+  const document = path.join(outdir, page, "index.html");
+  const html = readFileSync(document, "utf8");
+  const match = INLINE_STYLE.exec(html);
+  if (!match || STYLE_RESOURCE_REFERENCE.test(match[1])) return 0;
+
+  const name = `page-${page}.css`;
+  const link = `<link rel="stylesheet" href="../__shared/${name}" />`;
+  const packed = deflateRawSync(match[1], { level: 9 });
+  const saved = Buffer.byteLength(match[0]) - Buffer.byteLength(link) - packed.length;
+  if (saved <= 0) return 0;
+
+  writeFileSync(path.join(outdir, "__shared", name + PACKED_SUFFIX), packed, { flag: "wx" });
+  writeFileSync(document, html.replace(INLINE_STYLE, link));
+  return saved;
+}
+
 export function packPages({ outdir, metafile, keep, pages, cwd = process.cwd() }) {
   // What first paint can read: the kept pages' entries and their static imports.
   const graph = importGraph(metafile, cwd, { staticOnly: true });
@@ -107,9 +132,11 @@ export function packPages({ outdir, metafile, keep, pages, cwd = process.cwd() }
     }
   }
   let moved = 0;
+  let styleBytesSaved = 0;
   for (const page of pages) {
     if (keep.includes(page)) continue;
     moveEntry(outdir, page);
+    styleBytesSaved += packInlineStyle(outdir, page);
     moved += 1;
   }
   let raw = 0;
@@ -123,7 +150,7 @@ export function packPages({ outdir, metafile, keep, pages, cwd = process.cwd() }
     stored += after;
     if (after < before) files += 1;
   }
-  return { moved, files, raw, stored };
+  return { moved, files, raw, stored, styleBytesSaved };
 }
 
 if (import.meta.main) {
@@ -141,6 +168,6 @@ if (import.meta.main) {
   });
   console.error(
     `pages packed: ${result.moved} entries moved to __shared, ${result.files} scripts deflated, ` +
-      `${result.raw} -> ${result.stored} bytes`,
+      `${result.raw} -> ${result.stored} script bytes, ${result.styleBytesSaved} stylesheet bytes saved`,
   );
 }

@@ -152,13 +152,15 @@ app_of() {
 half_made() { grep -qx 'state=making' "$marker" 2>/dev/null; }
 # What a make creates before its marker is whole. A folder holding only these, and no marker, is a make from before the
 # state=making marker that died part way: hv-fleet on a fleet Mac refused every look in 1 s for hours that way
-# (cmux#46348's look, 2026-11-29: "hv-fleet exists and is not a side instance").
+# (cmux#46348's look, 2026-11-29: "hv-fleet exists and is not a side instance"). `capture` is a look's capture home
+# (hot-verify's, under the instance folder), which a look can make before make writes the marker: a fleet Mac's hv-fleet
+# held only capture/home from 2026-12-02 and refused every look there (cmux#77492's, 2026-12-08).
 only_make_layout() {
   local entry
   for entry in "$dir"/* "$dir"/.[!.]*; do
     [[ -e "$entry" ]] || continue
     case "$(basename "$entry")" in
-      config|web-overlay|web-slot|live-code|customize|shell-home|home|*.app) ;;
+      config|web-overlay|web-slot|live-code|customize|shell-home|home|capture|*.app) ;;
       *) return 1 ;;
     esac
   done
@@ -529,6 +531,19 @@ case "$cmd" in
         *) usage 1 ;;
       esac
     done
+    # --from HOST:/path/App.app: a build on another Mac (a warm slot's, a fleet Mac's), copied here first. Only the
+    # files this Mac lacks cross when cmux-infra's app_delta.py is here (content-addressed against the NIGHTLY and
+    # other copies, zstd, the office LAN: a 1.6 GB debug app went from 207 s with tar over ssh to 9-30 s); else rsync.
+    if [[ "$from" =~ ^[A-Za-z0-9._-]+:/ ]]; then
+      fetched="$root/builds/remote-$(printf '%s' "$from" | shasum | cut -c1-12)"
+      delta="${CMUX_APP_DELTA:-$HOME/.local/share/ws-sync/deploy/tools/app_delta.py}"
+      mkdir -p "$fetched"
+      if [[ -f "$delta" ]] && python3 "$delta" pull "$from" "$fetched/${from##*/}" >&2; then :
+      else rsync -a --delete -e "ssh -o BatchMode=yes" "$from" "$fetched/" || die "could not copy $from here"
+      fi
+      from="$fetched/${from##*/}"
+      chosen=1
+    fi
     [[ -f "$from/Contents/Info.plist" ]] || die "no app at $from"
     # The default app is whatever someone once installed: a fleet Mac's /Applications/cmux NEXT.app was a Safari
     # download of a 2026-10-28 build that nothing updates, and each copy of it read inside ~/Downloads at launch
@@ -551,7 +566,11 @@ case "$cmd" in
       for old in "$dir"/*.app; do [[ -d "$old" ]] && rm -rf "$old"; done
       echo "$name: remaking a make that did not finish (no marker, only make's own folders)"
     elif [[ -e "$dir" ]]; then
-      die "$dir exists and is not a side instance"
+      # Not make's: moved aside whole, never deleted and never a refusal, so a leftover of another tool costs a look
+      # nothing and loses nothing (side-instance.sh list does not read it; delete it once it is not wanted).
+      aside="$dir.stale-$(date +%Y%m%dT%H%M%S)-$$"
+      mv "$dir" "$aside" || die "$dir exists and is not a side instance, and moving it aside to $aside failed"
+      echo "$name: $dir was not a side instance; moved aside to $aside"
     fi
     mkdir -p "$dir/config" "$dir/web-overlay" "$dir/web-slot"
     app="$dir/$label.app"
@@ -856,7 +875,7 @@ PY
       # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
       left="$(copy_pids)"
       if [[ -n "$left" ]]; then
-        echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2
+        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2 ) || true
         # shellcheck disable=SC2086 # one pid per word
         kill -KILL $left 2>/dev/null || true
         for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
@@ -948,6 +967,22 @@ print("; ".join(bad))
   logs)
     app_of >/dev/null
     printf '%s\n%s\n' "$dir/app.stdout.log" "$dir/app.stderr.log"
+    # The copy's agent daemon log too. The app keeps its acpmux home under the account's home (Swift reads the
+    # account's home, never HOME), so a caller's own "$HOME"/.acpmux glob finds nothing under a --fresh HOME
+    # (cloud-move-matrix runs 48264688618 and 48289103416 kept no daemon log). The account's first, then HOME's.
+    key="$(sed -n 's/^key=//p' "$marker")"
+    if [[ -n "$key" ]]; then
+      account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+      homes=("${account:-$HOME}")
+      if [[ -n "$account" && "$account" != "$HOME" ]]; then homes+=("$HOME"); fi
+      for h in "${homes[@]}"; do
+        for b in ${key:+"$key"} ${bundle:+"$bundle"}; do
+          for f in "$h/.acpmux/builds/$b/daemon.log.1" "$h/.acpmux/builds/$b/daemon.log"; do
+            if [[ -f "$f" ]]; then echo "$f"; fi
+          done
+        done
+      done
+    fi
     ;;
   list)
     [[ -d "$root" ]] || exit 0

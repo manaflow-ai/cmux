@@ -57,6 +57,7 @@ extension OmnibarToolbarView: PaneTabRowFieldHosting {
         if let places { tabRow.edge?.constant = places.edge }
         (places == nil ? tabRow.atEnd : tabRow.edge)?.isActive = true
         density.reapply() // the bar's top, the buttons' start and the row's height read the places
+        addressBar.pill.refresh(animated: false)
         invalidateIntrinsicContentSize()
         addressBar.needsLayout = true
         needsLayout = true

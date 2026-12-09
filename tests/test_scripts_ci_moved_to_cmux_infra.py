@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder: edit them there.
+"""scripts/ci/** is a copy of manaflow-ai/cmux-infra's cmux/scripts/ci: edit it there.
 
 Leo, 2026-12-07: "i merged all those things. those 99% feel like infra/ci. so idk why it's still going in the
-monorepo." CI code is edited and landed in manaflow-ai/cmux-infra (cmux/scripts/ci, cmux/tests); its
-cmux/sync_to_cmux.py (the pin bump) writes this repository's copy with .github/ci-infra.manifest (sha256 and path per
-file) and .github/ci-infra.pin (the cmux-infra sha). This test refuses any other change to that copy: a new file under
+monorepo." CI code is edited and landed in manaflow-ai/cmux-infra (cmux/scripts/ci); its cmux/sync_to_cmux.py (the
+pin bump) writes this repository's copy with .github/ci-infra.manifest (sha256 and path per file) and
+.github/ci-infra.pin (the cmux-infra sha). This test refuses any other change to that copy: a new file under
 scripts/ci/, an edited or deleted file the manifest lists. GitHub reads workflows only from this repository, so
 .github/workflows/ stays here and is edited here.
+
+The tests that guard those workflows (tests/test_*) live here, beside what they read, and are edited here. Leo,
+2026-12-09: "please stop having these jobs have so much duplication". One copy of each guard test: cmux-infra's
+cmux-guards runs this repository's tests at the checked-out ref with its scripts/ci laid over them, the same tree
+cmux's own CI runs (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md), so the manifest lists scripts/ci only.
 """
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ import os
 import re
 import subprocess
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,13 +35,17 @@ WHERE = ("edit it in manaflow-ai/cmux-infra (cmux/{path}) and land it there; its
          "(cmux/sync_to_cmux.py) brings it here")
 
 
-def manifest() -> dict[str, str]:
+def parse(text: str) -> dict[str, str]:
     out = {}
-    for line in MANIFEST.read_text().splitlines():
+    for line in text.splitlines():
         if line and not line.startswith("#"):
             digest, _, path = line.partition("  ")
             out[path] = digest
     return out
+
+
+def manifest() -> dict[str, str]:
+    return parse(MANIFEST.read_text())
 
 
 def digest(p: Path) -> str:
@@ -46,6 +56,27 @@ def digest(p: Path) -> str:
 
 def git_paths(*args: str) -> set[str]:
     out = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, check=True)
+    return {path for path in os.fsdecode(out.stdout).split("\0") if path}
+
+
+def changed_since(base: str) -> set[str] | None:
+    """The paths changed from BASE to HEAD, or None (check the whole copy) when this tree cannot diff against BASE.
+    A cmux-ci fleet job's src is HEAD's tree with no base history: `git diff BASE HEAD` exited 128 in setUpClass and
+    every test of the class errored (2026-12-09, cmux#75659 at its merge with feat-cmux-next, job f0371cdb). One
+    shallow fetch of BASE first; a tree that still lacks it falls back to the whole-list check, never an error."""
+    have = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{base}^{{commit}}"], capture_output=True)
+    if have.returncode != 0:
+        # Depth only where the tree is already shallow: a full job checkout stays full for the tests beside this one
+        # (tests/test_ci_no_shallow_dev_fetch.py, cmux#40871).
+        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True).stdout.strip() == "true"
+        depth = ["--depth=1"] if shallow else ["--filter=blob:none"]
+        subprocess.run(["git", "-C", str(ROOT), "fetch", "--quiet", *depth, "origin", base],
+                       capture_output=True, timeout=120)
+    out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"],
+                         capture_output=True)
+    if out.returncode != 0:
+        return None
     return {path for path in os.fsdecode(out.stdout).split("\0") if path}
 
 
@@ -62,10 +93,17 @@ class CopyOfCmuxInfra(unittest.TestCase):
             if len(merge) != 3:
                 raise RuntimeError("CI copy check needs the pull request merge commit and both parents")
             base = merge[1]
-        cls.changed = git_paths("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--") if base else None
-        # The exporter can change which paths the manifest owns. Check its entire copy and pin together.
-        if cls.changed and cls.changed & {".github/ci-infra.manifest", ".github/ci-infra.pin"}:
+        cls.changed = changed_since(base) if base else None
+        # A pin bump rewrites the whole copy: check its entire copy and pin together.
+        if cls.changed and ".github/ci-infra.pin" in cls.changed:
             cls.changed = None
+        # A manifest change without a pin move (one that only drops paths, as when the tests left it) is checked
+        # for what it changes: each path it adds or gives a new digest, beside the files the change touches.
+        elif cls.changed and ".github/ci-infra.manifest" in cls.changed:
+            old = subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:.github/ci-infra.manifest"],
+                                 capture_output=True, text=True)
+            before = parse(old.stdout) if old.returncode == 0 else {}
+            cls.changed |= {p for p, d in cls.listed.items() if before.get(p) != d}
 
     def test_pin_is_a_sha(self) -> None:
         self.assertRegex(PIN.read_text().strip(), r"^[0-9a-f]{40}$",
@@ -93,8 +131,30 @@ class CopyOfCmuxInfra(unittest.TestCase):
         self.assertEqual(bad, [], "\n".join(bad))
 
     def test_manifest_lists_only_ci_paths(self) -> None:
-        other = [p for p in self.listed if not re.match(r"^(scripts/ci/|tests/[^/]+$)", p)]
-        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/** and tests/ guard files only")
+        other = [p for p in self.listed if not re.match(r"^scripts/ci/", p)]
+        self.assertEqual(other, [], f"{GUARD} the manifest owns scripts/ci/** only; tests/ are edited here")
+
+    def test_a_listed_test_is_refused(self) -> None:
+        self.listed = {"scripts/ci/example.py": "0" * 64, "tests/test_ci_example.py": "0" * 64}
+        with self.assertRaises(AssertionError):
+            self.test_manifest_lists_only_ci_paths()
+
+
+class ChangedSince(unittest.TestCase):
+    def test_a_base_this_tree_cannot_reach_checks_the_whole_copy(self) -> None:
+        with unittest.mock.patch.object(subprocess, "run", side_effect=self.fake):
+            self.assertIsNone(changed_since("0" * 40))
+
+    def test_a_base_it_reaches_gives_the_changed_paths(self) -> None:
+        self.diff_rc = 0
+        with unittest.mock.patch.object(subprocess, "run", side_effect=self.fake):
+            self.assertEqual(changed_since("0" * 40), {"scripts/ci/a.sh"})
+
+    diff_rc = 128
+
+    def fake(self, argv, **kw):
+        rc = self.diff_rc if "diff" in argv else 1
+        return subprocess.CompletedProcess(argv, rc, b"scripts/ci/a.sh\0" if rc == 0 else b"", b"")
 
 
 if __name__ == "__main__":

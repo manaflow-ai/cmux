@@ -7,6 +7,14 @@
   ],
   "turns": [
     {
+      "match": "Reply with the single word OK\\.",
+      "steps": [
+        {
+          "text": "OK"
+        }
+      ]
+    },
+    {
       "match": "Run `sleep 45` in the shell",
       "steps": [
         {

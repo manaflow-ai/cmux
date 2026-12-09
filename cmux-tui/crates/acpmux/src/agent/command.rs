@@ -483,7 +483,7 @@ fn build_harness_command(
         // RFD 0060 Weft move 3 (`laneGhCarrier`, off by default): lane-gh over the carrier forward
         // this daemon holds, while one of its owners is healthy; a profile's own value wins.
         #[cfg(unix)]
-        if let Some(socket) = crate::cli::host_broker_forward::healthy_held_socket()
+        if let Some(socket) = crate::host_broker_forward::healthy_held_socket()
             && !cmd.as_std().get_envs().any(|(k, _)| k == LANE_GH_SOCKET_ENV)
             && !env.contains_key(LANE_GH_SOCKET_ENV)
         {
