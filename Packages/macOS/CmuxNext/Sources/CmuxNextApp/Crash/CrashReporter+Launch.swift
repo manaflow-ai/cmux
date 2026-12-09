@@ -36,8 +36,8 @@ extension CrashReporter {
 /// (`marksRun`), after the run marker installed its signal handlers.
 struct AppCrashReporting: Sendable {
     let reporter: CrashReporter
-    /// Nil outside the app process. With reports off it only marks reports done.
-    let forwarder: SystemCrashForwarder?
+    /// Nil outside the app process. With reports off it only marks reports done. The second reads jetsam records.
+    let forwarder: SystemCrashForwarder?, jetsam: SystemCrashForwarder?
     /// The app's cmux-tui owner's panic log (cx-urd.59); nil outside the app process.
     let ownerPanics: OwnerPanicForwarder?
     /// The app's acpmux daemon's panic log (`$ACPMUX_HOME/panics.jsonl`); nil outside the app
@@ -49,7 +49,7 @@ struct AppCrashReporting: Sendable {
     init(environment: AppEnvironment) {
         reporter = CrashReporter.forThisLaunch(bundleID: environment.launch.bundleID)
         guard environment.marksRun else {
-            forwarder = nil
+            forwarder = nil; jetsam = nil
             ownerPanics = nil
             acpmuxPanics = nil
             chiefPanics = nil
@@ -63,6 +63,8 @@ struct AppCrashReporting: Sendable {
         forwarder.start()
         self.forwarder = forwarder
         let state = AppRunMarker.standardDirectory(bundleID: environment.launch.bundleID)
+        jetsam = .jetsam(stateFile: state.appending(path: "jetsam-forwarder.json", directoryHint: .notDirectory),
+                         bundle: Bundle.main.bundleURL, mainExecutable: Bundle.main.executableURL, sends: sends).started()
         ownerPanics = .started(log: OwnerPanicForwarder.log(stateRoot: Self.ownerStateRoot(stateDirectory: environment.daemonStateDirectory),
                                                             session: environment.daemonSession),
                                stateDirectory: state, stateName: "owner-panic-forwarder.json", sends: sends)

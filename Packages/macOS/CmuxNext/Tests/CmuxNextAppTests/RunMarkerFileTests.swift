@@ -64,10 +64,11 @@ import Testing
         var run = PreviousRun(pid: 4242, launched: Date(timeIntervalSince1970: 1_000), recovery: false, survived: false, signal: nil)
         run.context = CrashContext(updated: Date(timeIntervalSince1970: 1_000), windows: 1, workspaces: 1, tabKinds: ["pty"],
                                    focusedPane: "pty", browserEngine: nil, browserFailures: 0, footprintMegabytes: 0, actions: [])
-        let data = try #require(AppRunMarker.encoding(run, footprint: { 977 })())
+        let data = try #require(AppRunMarker.encoding(run, footprint: { (977, 1_200) })())
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         #expect(try decoder.decode(PreviousRun.self, from: data).context?.footprintMegabytes == 977)
+        #expect(try decoder.decode(PreviousRun.self, from: data).context?.footprintPeakMegabytes == 1_200)
     }
 
     @Test func aSignalLessHighFootprintRunIsClassifiedAsLikelyOOM() {
