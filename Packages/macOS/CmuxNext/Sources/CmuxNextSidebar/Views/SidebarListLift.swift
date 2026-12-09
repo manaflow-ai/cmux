@@ -63,9 +63,10 @@ import AppKit
         }
         for (view, over) in lineViews where !over { container.addSubview(view) }
         for (view, over) in lineViews where over { container.addSubview(view) }
-        // A row is drawn when it can first be seen (`SidebarLiftBlockView`): the cut card's rows, and the rows the
-        // list's window shows of the whole group now, while the card shrinks to its cut. Those shown now, at the
-        // lift, ride on the list's own views of them (`ownView`): the lift makes no row view.
+        // A row is drawn when it can first be seen (`SidebarLiftBlockView`): the cut card's rows now, the others when
+        // the card grows back to the whole group at its landing. The rows the list's window shows of the group now
+        // go on the card too, for that landing: they ride on the list's own views of them (`ownView`), so the lift
+        // makes no row view and the landing finds them.
         container.setRows(rows.map { row in
             SidebarLiftBlockView.Row(frame: list.frame(for: row).offsetBy(dx: -block.minX, dy: -block.minY)) { [weak list, weak container] lifting in
                 guard let list else { return nil }

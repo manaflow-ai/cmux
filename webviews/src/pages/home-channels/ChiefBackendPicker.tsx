@@ -544,6 +544,7 @@ function BringYourOwn({
     label: string,
     value: string,
     set: (value: string) => void,
+    // Input sizes itself on the control scale; an HTML `size` (a character count) is not one of its props.
     extra: Omit<InputHTMLAttributes<HTMLInputElement>, "size"> = {},
   ) => (
     <label className="ce-field">
