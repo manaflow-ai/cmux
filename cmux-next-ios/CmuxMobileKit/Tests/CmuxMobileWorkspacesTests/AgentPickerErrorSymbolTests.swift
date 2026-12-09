@@ -18,10 +18,10 @@ import Testing
     }
 
     @Test func everyPickerErrorShowsTheOneSymbol() throws {
-        #expect(TaskComposerPhase.pickerErrorSymbol == "exclamationmark.triangle")
+        #expect(AgentChooser.errorSymbol == "exclamationmark.triangle")
         let chooser = try Self.source("AgentChooser.swift")
         // New Agent Chat: "Couldn't load the agents".
-        #expect(chooser.contains("Label(\"Couldn't load the agents\", systemImage: TaskComposerPhase.pickerErrorSymbol)"))
+        #expect(chooser.contains("Label(\"Couldn't load the agents\", systemImage: AgentChooser.errorSymbol)"))
         for retired in ["person.crop.circle.badge.exclamationmark", "\"exclamationmark.circle\""] {
             #expect(!chooser.contains(retired), "\(retired)")
         }
