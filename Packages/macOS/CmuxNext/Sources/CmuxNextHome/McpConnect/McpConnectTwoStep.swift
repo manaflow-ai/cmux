@@ -1,5 +1,6 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// Style 4: first "X wants to connect" with Review; Review shows the facts and Connect.
 struct McpConnectTwoStep: View {
@@ -9,6 +10,7 @@ struct McpConnectTwoStep: View {
     @State private var reviewing = false
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         if reviewing || flow.phase != .ask {
             McpConnectFactsTableCard(flow: flow, colors: colors, actions: actions, riskFirst: flow.card.risky)
         } else {

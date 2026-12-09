@@ -42,7 +42,7 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
         ])
         density.update { [weak self] in
             guard let self else { return }
-            layer?.cornerRadius = OmnibarStyle.buttonCornerRadius
+            layer?.cornerRadius = OmnibarStyle.toolbarButtonCornerRadius(for: self, isToolbar: true, side: OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: self)))
             // The icon is sized for the density.
             if let shown { applyIcon(shown) }
             needsLayout = true

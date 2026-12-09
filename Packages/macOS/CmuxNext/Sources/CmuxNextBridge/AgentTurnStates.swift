@@ -622,7 +622,7 @@ public final class AgentTurnStateStore {
     /// A push of acpmux peer `peerName`'s row (`peer`: that row, nil when the peer purged it) writes that row,
     /// never this Mac's state or timeline of the session id: session ids are each daemon's own, and another
     /// machine's turn is not this Mac's (design audit 2026-11-18 finding 7). Its chat facts (title, last message)
-    /// stay as before: the Chief pet reads a peer's chat's last message by session id.
+    /// stay as before, by session id.
     public func apply(session: String, sessionName: String? = nil, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?,
                       generatedTitle: String? = nil, identity: AgentSessionIdentity? = nil, detail: AgentChatDetail?, recordsTimeline: Bool = true,
                       source: String = AgentTurnStateStore.localSource, peer: AgentPeerRow? = nil, peerName: String? = nil) {
