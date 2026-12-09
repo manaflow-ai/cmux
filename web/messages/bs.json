@@ -3560,228 +3560,109 @@
       "requirements": "Apple silicon · macOS 14 ili noviji",
       "heroAlt": "cmux NEXT: Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci",
       "docsLink": "Pročitajte dokumentaciju",
-      "oneApp": {
-        "title": "Funkcionalnosti",
-        "items": {
-          "chief": {
-            "title": "Chief",
-            "body": ": recite šta želite da se uradi; pokreće agente i javlja se"
-          },
-          "agents": {
-            "title": "Chatovi s agentima",
-            "body": ": Claude Code, Codex, OpenCode i Pi kao tabovi s pozivima alata i diffovima"
-          },
-          "chromium": {
-            "title": "Chromium preglednik",
-            "body": ": pravi tabovi preglednika s vašim Chrome ekstenzijama"
-          },
-          "browserUse": {
-            "title": "Korištenje preglednika",
-            "body": ": agenti upravljaju tabovima preglednika i provjeravaju svoj rad"
-          },
-          "computerUse": {
-            "title": "Korištenje računara",
-            "body": ": agenti koriste druge aplikacije na vašem Macu u pozadini"
-          },
-          "columns": {
-            "title": "Kolone koje se skrolaju",
-            "body": ": kolone u Niri stilu, ekrani i prostori (Spaces)"
-          },
-          "machines": {
-            "title": "Udaljeno i Cloud",
-            "body": ": radni prostori na vlastitim mašinama preko SSH-a ili na cmux Cloudu"
-          },
-          "sessions": {
-            "title": "Uvijek radi",
-            "body": ": terminali i agenti preživljavaju zatvaranje, ažuriranja i rušenja"
-          },
-          "phone": {
-            "title": "iPhone aplikacija",
-            "body": ": odgovorite s telefona na agentov zahtjev za dozvolu"
-          },
-          "open": {
-            "title": "Otvoreni kod",
-            "body": ": nativni Rust + Swift, bez Electrona"
-          }
-        }
-      },
-      "notAnOs": {
-        "title": "Multiplekser, a ne operativni sistem",
-        "body": "cmux ne zamjenjuje vaš editor, vaše agente niti vaše mašine. Objedinjuje ih: Claude Code, Codex i ostali rade kao i dosad, a cmux svakom daje mjesto, održava ga pokrenutim i pokazuje vam koji vas treba."
-      },
       "showcases": {
-        "banner": "Sve na jednom mjestu.",
         "split": {
-          "title": "Podijelite bilo šta.",
-          "body": "Agentski chatovi, terminali i kartice preglednika jedni pored drugih, u podjelama ili kolonama koje se pomjeraju.",
-          "label": "cmux NEXT: agentski chat, zatim terminal i preglednik u podjelama"
+          "title": "Agenti, terminali i preglednici u jednom prozoru",
+          "body": "Pokrenite bilo šta iz composera nove kartice, pa ga podijelite pored onoga na čemu radite.",
+          "label": "cmux NEXT: pitanje u chatu s agentom, zatim terminal i preglednik u podjelama",
+          "points": {
+            "chats": {
+              "title": "Chatovi s agentima",
+              "body": ": Claude Code, Codex, OpenCode i Pi, svaki sa svojim modelom i nivoom truda"
+            },
+            "terminals": {
+              "title": "Ghostty terminali",
+              "body": ": pokrenite bilo kojeg CLI agenta kakav jeste, npr. codex --yolo"
+            },
+            "browser": {
+              "title": "Chromium kartice",
+              "body": ": s vašim Chrome ekstenzijama, historijom i prijavama"
+            },
+            "splits": {
+              "title": "Podjele",
+              "body": ": ⌘D dijeli udesno, ⇧⌘D dijeli nadolje"
+            },
+            "columns": {
+              "title": "Kolone koje se skrolaju",
+              "body": ": kolone u Niri stilu, ekrani i prostori (Spaces)"
+            },
+            "rings": {
+              "title": "Prstenovi obavještenja",
+              "body": ": plava tačka u bočnoj traci kad agentu trebate"
+            }
+          }
         },
         "chief": {
-          "title": "Prepustite Chiefu.",
-          "body": "Recite šta želite da se uradi. Pokreće agente na bilo kojem modelu i javlja vam se.",
-          "label": "cmux NEXT: Chief pokreće agente i izvještava o radnim prostorima"
+          "title": "Prepustite Chiefu",
+          "body": "Recite Chiefu šta želite da se uradi. Pokreće agente u njihovim radnim prostorima i javlja se s linkovima.",
+          "label": "cmux NEXT: Chief šalje agente i izvještava o radnim prostorima",
+          "points": {
+            "status": {
+              "title": "Status na zahtjev",
+              "body": ": pitajte šta vas čeka i dobijte PR-ove, provjere i sljedeće korake"
+            },
+            "images": {
+              "title": "Snimci ekrana",
+              "body": ": zalijepite jedan i Chief ga predaje agentu kojeg pokreće"
+            },
+            "harness": {
+              "title": "Vaš harness",
+              "body": ": pokrenite Chiefa na Claude Code ili Codex, s vašim modelom i nivoom truda"
+            },
+            "home": {
+              "title": "Početna",
+              "body": ": jedna lista chatova za Chiefa i svakog agenta"
+            }
+          }
         },
-        "browser": {
-          "title": "Upravljanje preglednikom.",
-          "body": "Agenti upravljaju pravim Chromium karticama s vašim Chrome ekstenzijama da provjere svoj rad.",
-          "label": "cmux NEXT: agent otvara cmux.com u ugrađenom pregledniku"
-        },
-        "computer": {
-          "title": "Upravljanje računarom.",
-          "body": "Spomenite @Computer Use i agent koristi druge aplikacije na vašem Macu u pozadini.",
-          "label": "cmux NEXT: Computer Use koristi Kalkulator u pozadini"
+        "use": {
+          "title": "Agenti koji koriste vaš preglednik i vaš Mac",
+          "body": "Spomenite @Browser Use ili @Computer Use u bilo kojem chatu. Agent radi u podjeli preglednika pored svog chata ili u pozadini u vašim drugim aplikacijama.",
+          "browserCaption": "Browser Use",
+          "browserLabel": "cmux NEXT: agent otvara cmux.com u podjeli preglednika i pronalazi dokumentaciju",
+          "computerCaption": "Computer Use",
+          "computerLabel": "cmux NEXT: Computer Use otvara Kalkulator i sabira 9 + 10 u pozadini",
+          "points": {
+            "chromium": {
+              "title": "Pravi Chromium",
+              "body": ": iste kartice, prijave i ekstenzije koje vi koristite"
+            },
+            "badge": {
+              "title": "Uvijek vidljivo",
+              "body": ": oznaka na stranici pokazuje koji agent upravlja"
+            },
+            "background": {
+              "title": "U pozadini",
+              "body": ": nikad ne uzima vaš miš, tastaturu ni fokus"
+            },
+            "apps": {
+              "title": "Bilo koja aplikacija",
+              "body": ": ovdje Kalkulator, ili Xcode, Figma i Postavke sistema"
+            },
+            "sidebar": {
+              "title": "Napredak u bočnoj traci",
+              "body": ": indikator dok radi, prsten kad završi"
+            }
+          }
         },
         "sessions": {
-          "title": "Chatovi koji razgovaraju.",
-          "body": "Agenti čitaju sesije jedni drugih i šalju poruke, pa posao ide dalje bez kopiranja i lijepljenja.",
-          "label": "cmux NEXT: dva agentska chata, jedan čita drugi i odgovara"
-        }
-      },
-      "layout": {
-        "title": "Raspored",
-        "items": {
-          "workspaces": {
-            "title": "Vertikalni radni prostori",
-            "body": "Radni prostori se slažu niz bočnu traku. ⌘N pravi novi, ⌘P skače na bilo koji."
-          },
-          "tabs": {
-            "title": "Horizontalne kartice",
-            "body": "Svaki panel ima svoju traku kartica za terminale, preglednike, chatove agenata, fajlove i diffove. ⌘T otvara karticu, ⇧⌘L karticu preglednika."
-          },
-          "scroll": {
-            "title": "Kolone i redovi koji se skrolaju",
-            "body": "U stilu Niri: ⌃⌘X otvara novu kolonu i traka se skrola u stranu do nje; ⌃⇧⌘X dodaje red i kolona se skrola nadolje. Paneli zadržavaju veličinu umjesto da se stisnu."
-          },
-          "splits": {
-            "title": "Podjele",
-            "body": "⌘D dijeli udesno, ⇧⌘D nadolje, ⌃⌘N po dužoj strani. ⇧⌘↩ uvećava jedan panel."
-          },
-          "screens": {
-            "title": "Ekrani",
-            "body": "Jedan radni prostor, više rasporeda. Svaki ekran je svoja traka kolona; prebacujte se preko trake ekrana."
-          },
-          "spaces": {
-            "title": "Prostori (Spaces)",
-            "body": "Odvojeni skupovi prozora i radnih prostora, npr. Posao i Privatno, svaki sa svojom bojom, ikonom i temom. Prebacujte se sa ⌃⌥⌘← i →."
-          },
-          "groups": {
-            "title": "Grupe i boje",
-            "body": "Grupišite radne prostore (⇧⌘G), kartice i ekrane. Dajte grupi ime, boju i ikonu, skupite je ili zakačite."
-          },
-          "docks": {
-            "title": "Usidrene kolone",
-            "body": "⌃⌘P usidri kolonu uz rub prozora, lijevo, desno, gore ili dolje, gdje ostaje dok mijenjate radne prostore. Ili neka lebdi iznad prozora."
-          },
-          "templates": {
-            "title": "Šabloni rasporeda",
-            "body": "⌃⌘S sprema raspored radnog prostora; iz njega pokrećite nove radne prostore."
+          "title": "Chatovi koji razgovaraju",
+          "body": "Spomenite jedan chat u drugom i agent ga čita, pa posao prelazi između agenata bez kopiranja i lijepljenja.",
+          "label": "cmux NEXT: dva chata s agentima jedan pored drugog, jedan čita drugi i odgovara",
+          "points": {
+            "models": {
+              "title": "Bilo koji model po chatu",
+              "body": ": Claude u jednom, Gemini u drugom, jedan pored drugog"
+            },
+            "linked": {
+              "title": "Povezani chatovi",
+              "body": ": spomenite chat po imenu da uvučete njegov kontekst"
+            },
+            "running": {
+              "title": "Uvijek radi",
+              "body": ": chatovi i terminali preživljavaju zatvaranje, ažuriranja i padove"
+            }
           }
-        }
-      },
-      "demosTitle": "Pogledajte",
-      "demosPrevious": "Prethodno",
-      "demosNext": "Sljedeće",
-      "demos": {
-        "columns": {
-          "caption": "Kolone se skrolaju u stranu; svaka zadržava svoju širinu.",
-          "alt": "Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci"
-        },
-        "browser": {
-          "caption": "Chromium kartica pored terminala, s dugmetom za ekstenzije u alatnoj traci.",
-          "alt": "Kolona s Ghostty terminalom pored kolone s Chromium preglednikom koji prikazuje Ghostty dokumentaciju, s dugmetom za ekstenzije i značkom profila u alatnoj traci preglednika"
-        },
-        "agentsSide": {
-          "caption": "Čet pored Claude Code i Codex, svaki u vlastitom Ghostty terminalu.",
-          "alt": "cmux prozor s četom agenta lijevo te Claude Codeom i Codexom pokrenutim u dva terminalska okna desno"
-        },
-        "diff": {
-          "caption": "Čet agenta pored razlike koju pravi.",
-          "alt": "cmux prozor s četom agenta lijevo i Swift razlikom s dodanim i uklonjenim redovima desno"
-        },
-        "newTab": {
-          "caption": "Nova kartica: jedno polje za pitanje, naredbu ili URL.",
-          "alt": "cmux prozor koji prikazuje Novu karticu preko pozadine Starry Night, s jednim poljem za unos pitanja, naredbe ili URL-a te biračima projekta i mašine iznad"
-        },
-        "screens": {
-          "caption": "Više ekrana u jednom radnom prostoru, u traci ekrana.",
-          "alt": "Radni prostor s tri ekrana prikazana kao kartice u traci ekrana"
-        },
-        "groups": {
-          "caption": "Obojene grupe za radne prostore i kartice.",
-          "alt": "Bočna traka s obojenim grupama radnih prostora i panel s obojenim grupama kartica"
-        },
-        "rings": {
-          "caption": "Prsten pokazuje koji panel vas treba.",
-          "alt": "Okno terminala s prstenom obavijesti i tačkama za nepročitano na njegovoj kartici i na njegovim radnim prostorima u bočnoj traci"
-        },
-        "spaces": {
-          "caption": "Prostori drže odvojeni posao odvojeno.",
-          "alt": "Bočna traka s prebacivačem prostora na dnu: dva obojena prostora, Posao i Lično"
-        },
-        "palette": {
-          "caption": "⌘⇧P pokreće bilo koju radnju po imenu.",
-          "alt": "Paleta komandi otvorena iznad razgovora"
-        },
-        "docked": {
-          "caption": "Chief usidren pored radnog prostora.",
-          "alt": "Chief usidren desno od radnog prostora s terminalom"
-        }
-      },
-      "rings": {
-        "title": "Prstenovi obavijesti",
-        "body": "Kad vas agent treba, njegov panel zasvijetli prstenom. Pokazuju to i njegova kartica, red radnog prostora, traka ekrana i značka u Docku, pa to vidite odasvud.",
-        "items": {
-          "jump": "⇧⌘U skače na najnovije nepročitano. ⌃⌘U ide kroz njih od najstarijeg.",
-          "any": "Radi s bilo kojim agentom: terminalske obavijesti (OSC 9, 99 i 777), hookovi agenata ili cmux notify.",
-          "clear": "Kliknite na panel ili tipkajte u njemu i prsten nestaje. ⌥⌘U ponovo označava karticu kao nepročitanu."
-        }
-      },
-      "programmable": {
-        "title": "Programabilno",
-        "items": {
-          "cli": {
-            "title": "Jedan CLI za sve",
-            "body": "Svaka radnja u aplikaciji je cmux komanda, od cmux pane new-column do cmux browser screenshot-page."
-          },
-          "socket": {
-            "title": "Socket API",
-            "body": "Aplikacija, CLI, terminalski UI i udaljene mašine govore isti socket protokol, pa skripta može sve što i vi."
-          },
-          "mcp": {
-            "title": "MCP server",
-            "body": "cmux mcp serve daje Claude Codeu, Codexu ili bilo kojem MCP klijentu istu kontrolu. Agenti koje pokrenete u cmuxu je dobijaju automatski."
-          },
-          "scripts": {
-            "title": "Skripte i događaji",
-            "body": "cmux script pokreće JavaScript nad cmuxom, a cmux events šalje šta se dešava kao JSON redove."
-          },
-          "config": {
-            "title": "Konfiguracija kao fajl",
-            "body": "Svaka postavka i prečica je ključ u ~/.config/cmux/cmux-next.json i primjenjuje se čim sačuvate. Radnje projekta su u .cmux/actions.json."
-          }
-        }
-      },
-      "featuresTitle": "Još u cmux NEXT",
-      "features": {
-        "home": {
-          "title": "Home",
-          "body": "Jedna lista chatova za Chiefa i sve agente, s tačkama nepročitanog kad vas neki treba."
-        },
-        "floating": {
-          "title": "Lebdeći Chief",
-          "body": "⌘I dovodi Chiefa iznad radnog prostora u kojem ste. ⌥⇧Space ga prizove iz bilo koje aplikacije."
-        },
-        "search": {
-          "title": "Pretražite sve",
-          "body": "⌘⇧A nalazi radne prostore, kartice, chatove agenata, historiju preglednika i ranije komande."
-        },
-        "history": {
-          "title": "Ponesite svoju historiju",
-          "body": "Uvezite historiju Claude Codea i Codexa kao chatove koje možete pretraživati i nastavite gdje ste stali."
-        },
-        "sidebar": {
-          "title": "Vaša vlastita bočna traka",
-          "body": "Dodajte sekcije bočne trake kao liste ili mreže, napravljene kao male JavaScript aplikacije."
         }
       },
       "faqTitle": "Česta pitanja",
@@ -3870,10 +3751,7 @@
           "q": "Našao/la sam grešku ili imam ideju",
           "a": "Javite nam. Otvorite <issuesLink>issue</issuesLink> ili <prLink>pull request</prLink> na GitHubu, pišite u <discordLink>#nightly-bugs na Discordu</discordLink> ili nam <mailLink>pošaljite email</mailLink>."
         }
-      },
-      "nightlyTitle": "O NEXT NIGHTLY",
-      "nightlyBody": "Nova verzija izlazi svake noći iz najnovijeg commita, a aplikacija se sama ažurira.",
-      "iconAlt": "Ikona cmux NEXT NIGHTLY"
+      }
     }
   },
   "languageSwitcher": {

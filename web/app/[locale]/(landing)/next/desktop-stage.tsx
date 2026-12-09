@@ -1,8 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { NextVideo } from "./next-video";
-import "./feature-showcases.css";
+import "./desktop-stage.css";
 
 const STAGE_W = 920;
 const STAGE_H = 540;
@@ -134,77 +133,5 @@ export function DesktopStage({
         </div>
       </div>
     </div>
-  );
-}
-
-type ShowcaseKey = "split" | "chief" | "browser" | "computer" | "sessions";
-
-export type ShowcaseCopy = { title: string; body: string; label: string };
-
-export type FeatureShowcasesCopy = { banner: string } & Record<ShowcaseKey, ShowcaseCopy>;
-
-type VideoShowcase = {
-  id: ShowcaseKey;
-  /** Clip stem under /public/next (see NextVideo). */
-  video: string;
-  wallpaper: string;
-  wallpaperPos: string;
-};
-
-// Real cmux NEXT recordings (1720x1080 or 2200x1382 of a 3440x2160, 60 fps
-// capture) shown as the window on each painted desktop.
-const VIDEO_SHOWCASES: VideoShowcase[] = [
-  { id: "split", video: "demo", wallpaper: "/next/live/bierstadt-storm-rockies.avif", wallpaperPos: "center 52%" },
-  { id: "chief", video: "chief", wallpaper: "/next/live/monet-cliff-pourville.avif", wallpaperPos: "center 40%" },
-  { id: "browser", video: "browser-use", wallpaper: "/next/live/dahl-cloud-study.avif", wallpaperPos: "center 45%" },
-  { id: "computer", video: "computer-use", wallpaper: "/next/live/monet-impression-sunrise.avif", wallpaperPos: "center 50%" },
-  { id: "sessions", video: "sessions", wallpaper: "/next/live/bierstadt-storm-rockies.avif", wallpaperPos: "center 30%" },
-];
-
-function VideoShowcaseBand({
-  video,
-  wallpaper,
-  wallpaperPos,
-  copy: { title, body, label },
-}: VideoShowcase & { copy: ShowcaseCopy }) {
-  return (
-    <section className="next-band next-sc-row">
-      <div className="next-sc-copy">
-        <h3 className="next-sc-h">{title}</h3>
-        <p className="next-sc-p">{body}</p>
-      </div>
-
-      <DesktopStage
-        wallpaper={wallpaper}
-        wallpaperPos={wallpaperPos}
-        label={label}
-        winClassName="sc-win-video"
-      >
-        <NextVideo
-          name={video}
-          width={video === "demo" ? 2200 : 1720}
-          height={video === "demo" ? 1382 : 1080}
-          label={label}
-          className="block h-full w-full object-cover"
-        />
-      </DesktopStage>
-    </section>
-  );
-}
-
-/**
- * Framed macOS Desktop Showcase rows for /next: a centered banner, then one
- * painted desktop per feature with a real recording of it as the window.
- */
-export function FeatureShowcases({ copy }: { copy: FeatureShowcasesCopy }) {
-  return (
-    <>
-      <div className="next-band next-sc-banner">
-        <h2 className="next-sc-banner-h">{copy.banner}</h2>
-      </div>
-      {VIDEO_SHOWCASES.map((showcase) => (
-        <VideoShowcaseBand key={showcase.id} {...showcase} copy={copy[showcase.id]} />
-      ))}
-    </>
   );
 }

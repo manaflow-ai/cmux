@@ -3559,228 +3559,109 @@
       "requirements": "Apple silicon · macOS 14 或更新版本",
       "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
-      "oneApp": {
-        "title": "功能",
-        "items": {
-          "chief": {
-            "title": "Chief",
-            "body": "：說出你想做的事，它會啟動代理並回報結果"
-          },
-          "agents": {
-            "title": "代理聊天",
-            "body": "：Claude Code、Codex、OpenCode 和 Pi 以分頁執行，顯示工具呼叫與差異"
-          },
-          "chromium": {
-            "title": "Chromium 瀏覽器",
-            "body": "：支援 Chrome 擴充功能的真正瀏覽器分頁"
-          },
-          "browserUse": {
-            "title": "瀏覽器操作",
-            "body": "：代理操作瀏覽器分頁來檢查自己的工作"
-          },
-          "computerUse": {
-            "title": "電腦操作",
-            "body": "：代理在背景使用 Mac 上的其他 App"
-          },
-          "columns": {
-            "title": "捲動的欄",
-            "body": "：Niri 風格的欄、畫面與空間"
-          },
-          "machines": {
-            "title": "遠端與 Cloud",
-            "body": "：透過 SSH 在自己的機器上執行工作區，或在 cmux Cloud 上執行"
-          },
-          "sessions": {
-            "title": "持續執行",
-            "body": "：終端機與代理在結束、更新和當機後繼續執行"
-          },
-          "phone": {
-            "title": "iPhone App",
-            "body": "：在手機上回應代理的權限請求"
-          },
-          "open": {
-            "title": "開源",
-            "body": "：原生 Rust + Swift，沒有 Electron"
-          }
-        }
-      },
-      "notAnOs": {
-        "title": "是多工器，不是作業系統",
-        "body": "cmux 不會取代你的編輯器、你的代理或你的機器，而是把它們整合在一起：Claude Code、Codex 等照常運作，cmux 為每一個提供位置，讓它持續執行，並告訴你哪一個需要你。"
-      },
       "showcases": {
-        "banner": "一切盡在一處。",
         "split": {
-          "title": "隨意分割。",
-          "body": "代理聊天、終端機與瀏覽器分頁並排顯示，可分割，也可用捲動欄。",
-          "label": "cmux NEXT：開啟代理聊天，再分割開啟終端機與瀏覽器"
+          "title": "代理、終端機與瀏覽器，盡在一個視窗",
+          "body": "從新分頁的輸入框開始任何事，再把它分割放在你正在處理的東西旁邊。",
+          "label": "cmux NEXT：向代理聊天提問，接著以分割開啟終端機與瀏覽器",
+          "points": {
+            "chats": {
+              "title": "代理聊天",
+              "body": "：Claude Code、Codex、OpenCode 和 Pi，各自使用自己的模型與推理強度"
+            },
+            "terminals": {
+              "title": "Ghostty 終端機",
+              "body": "：原樣執行任何 CLI 代理，例如 codex --yolo"
+            },
+            "browser": {
+              "title": "Chromium 分頁",
+              "body": "：帶著你的 Chrome 擴充功能、瀏覽紀錄與登入狀態"
+            },
+            "splits": {
+              "title": "分割",
+              "body": "：⌘D 向右分割，⇧⌘D 向下分割"
+            },
+            "columns": {
+              "title": "捲動的欄",
+              "body": "：Niri 風格的欄、畫面與空間"
+            },
+            "rings": {
+              "title": "通知環",
+              "body": "：代理需要你時，側邊欄出現藍點"
+            }
+          }
         },
         "chief": {
-          "title": "交給 Chief。",
-          "body": "告訴它你想完成什麼。它會用任何模型啟動代理，並向你回報。",
-          "label": "cmux NEXT：Chief 啟動代理並回報工作區狀態"
+          "title": "交給 Chief",
+          "body": "告訴 Chief 你想完成什麼。它會在各自的工作區啟動代理，並附上連結向你回報。",
+          "label": "cmux NEXT：Chief 派出代理並回報工作區狀態",
+          "points": {
+            "status": {
+              "title": "隨時掌握進度",
+              "body": "：問問有什麼需要你處理，就能拿到 PR、檢查結果與下一步"
+            },
+            "images": {
+              "title": "截圖",
+              "body": "：貼上一張，Chief 會交給它啟動的代理"
+            },
+            "harness": {
+              "title": "你的 harness",
+              "body": "：讓 Chief 在 Claude Code 或 Codex 上執行，用你選的模型與推理強度"
+            },
+            "home": {
+              "title": "首頁",
+              "body": "：Chief 與所有代理的聊天集中在一個清單"
+            }
+          }
         },
-        "browser": {
-          "title": "瀏覽器操作。",
-          "body": "代理操作載入你 Chrome 擴充功能的真實 Chromium 分頁，檢查自己的工作。",
-          "label": "cmux NEXT：代理在內建瀏覽器中開啟 cmux.com"
-        },
-        "computer": {
-          "title": "電腦操作。",
-          "body": "提及 @Computer Use，代理就會在背景使用你 Mac 上的其他 App。",
-          "label": "cmux NEXT：Computer Use 在背景操作計算機"
+        "use": {
+          "title": "會用瀏覽器和 Mac 的代理",
+          "body": "在任何聊天中提及 @Browser Use 或 @Computer Use。代理會在聊天旁的瀏覽器分割中工作，或在背景使用你的其他 App。",
+          "browserCaption": "Browser Use",
+          "browserLabel": "cmux NEXT：代理在瀏覽器分割中開啟 cmux.com 並找到文件",
+          "computerCaption": "Computer Use",
+          "computerLabel": "cmux NEXT：Computer Use 在背景開啟計算機並計算 9 + 10",
+          "points": {
+            "chromium": {
+              "title": "真正的 Chromium",
+              "body": "：和你平常一樣的分頁、登入狀態與擴充功能"
+            },
+            "badge": {
+              "title": "隨時可見",
+              "body": "：頁面上的標章顯示是哪個代理在操作"
+            },
+            "background": {
+              "title": "在背景",
+              "body": "：絕不搶走你的滑鼠、鍵盤或焦點"
+            },
+            "apps": {
+              "title": "任何 App",
+              "body": "：這裡是計算機，也可以是 Xcode、Figma 和系統設定"
+            },
+            "sidebar": {
+              "title": "側邊欄顯示進度",
+              "body": "：工作時顯示載入動畫，完成時亮起通知環"
+            }
+          }
         },
         "sessions": {
-          "title": "彼此對話的聊天。",
-          "body": "代理可以讀取彼此的工作階段並互傳訊息，工作不必複製貼上就能流轉。",
-          "label": "cmux NEXT：兩個代理聊天，一個讀取並回覆另一個"
-        }
-      },
-      "layout": {
-        "title": "版面配置",
-        "items": {
-          "workspaces": {
-            "title": "縱向工作區",
-            "body": "工作區沿側邊欄向下排列。⌘N 建立新工作區，⌘P 跳到任一工作區。"
-          },
-          "tabs": {
-            "title": "橫向分頁",
-            "body": "每個窗格都有自己的分頁列，可放終端機、瀏覽器、代理對話、檔案和差異。⌘T 開啟分頁，⇧⌘L 開啟瀏覽器分頁。"
-          },
-          "scroll": {
-            "title": "捲動的欄與列",
-            "body": "Niri 風格：⌃⌘X 開啟新欄，整排會橫向捲動過去；⌃⇧⌘X 新增一列，欄會向下捲動。窗格保持原本大小，不會被擠壓。"
-          },
-          "splits": {
-            "title": "分割",
-            "body": "⌘D 向右分割，⇧⌘D 向下分割，⌃⌘N 沿較長的一側分割。⇧⌘↩ 放大單一窗格。"
-          },
-          "screens": {
-            "title": "畫面",
-            "body": "一個工作區，多種版面。每個畫面都是獨立的一排欄；從畫面列切換。"
-          },
-          "spaces": {
-            "title": "空間",
-            "body": "分開的視窗與工作區組合，例如工作和個人，各有自己的顏色、圖示和主題。用 ⌃⌥⌘← 和 → 切換。"
-          },
-          "groups": {
-            "title": "群組與顏色",
-            "body": "將工作區（⇧⌘G）、分頁和畫面分組。為群組設定名稱、顏色和圖示，也可以收合或釘選。"
-          },
-          "docks": {
-            "title": "停靠欄",
-            "body": "⌃⌘P 將一欄停靠到視窗的左、右、上或下邊緣，切換工作區時它會留在原處。也可以讓它懸浮在視窗上方。"
-          },
-          "templates": {
-            "title": "版面範本",
-            "body": "⌃⌘S 儲存工作區的版面，之後可用它建立新工作區。"
+          "title": "彼此對話的聊天",
+          "body": "在一個聊天中提及另一個聊天，代理就會讀取它，工作在代理之間流轉，不必複製貼上。",
+          "label": "cmux NEXT：兩個代理聊天並排，一個讀取並回覆另一個",
+          "points": {
+            "models": {
+              "title": "每個聊天任選模型",
+              "body": "：一個用 Claude，另一個用 Gemini，並排執行"
+            },
+            "linked": {
+              "title": "連結的聊天",
+              "body": "：以名稱提及一個聊天，就能帶入它的脈絡"
+            },
+            "running": {
+              "title": "持續執行",
+              "body": "：聊天與終端機在結束、更新與當機後依然保留"
+            }
           }
-        }
-      },
-      "demosTitle": "看看效果",
-      "demosPrevious": "上一張",
-      "demosNext": "下一張",
-      "demos": {
-        "columns": {
-          "caption": "欄可橫向捲動，每欄保持自己的寬度。",
-          "alt": "可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組"
-        },
-        "browser": {
-          "caption": "Chromium 分頁與終端機並排，工具列上有擴充功能按鈕。",
-          "alt": "Ghostty 終端機欄與 Chromium 瀏覽器欄並排，瀏覽器欄顯示 Ghostty 文件，瀏覽器工具列上有擴充功能按鈕和設定檔徽章"
-        },
-        "agentsSide": {
-          "caption": "Claude Code 與 Codex 旁的聊天，兩者各自在自己的 Ghostty 終端機中執行。",
-          "alt": "cmux 視窗左側是代理程式聊天，右側兩個終端機窗格中執行著 Claude Code 與 Codex"
-        },
-        "diff": {
-          "caption": "代理程式聊天旁邊是它正在建立的差異。",
-          "alt": "cmux 視窗左側是代理程式聊天，右側是包含新增與刪除行的 Swift 差異"
-        },
-        "newTab": {
-          "caption": "新分頁：一個輸入框，用來輸入問題、指令或 URL。",
-          "alt": "cmux 視窗在 Starry Night 桌布上顯示新分頁：一個用來輸入問題、指令或 URL 的輸入框，上方有專案與機器選擇器"
-        },
-        "screens": {
-          "caption": "一個工作區中的多個畫面，顯示在畫面列。",
-          "alt": "一個工作區的三個畫面以分頁形式顯示在畫面列"
-        },
-        "groups": {
-          "caption": "為工作區和分頁加上顏色群組。",
-          "alt": "側邊欄中有顏色的工作區群組，以及窗格中有顏色的分頁群組"
-        },
-        "rings": {
-          "caption": "光圈標示哪個窗格需要你。",
-          "alt": "帶有通知光環的終端機窗格，其分頁與側邊欄中的工作區顯示未讀圓點"
-        },
-        "spaces": {
-          "caption": "用空間區隔不同的工作。",
-          "alt": "側邊欄底部的空間切換器，顯示兩個不同顏色的空間：工作與個人"
-        },
-        "palette": {
-          "caption": "⌘⇧P 依名稱執行任何動作。",
-          "alt": "在對話上方開啟的命令面板"
-        },
-        "docked": {
-          "caption": "停靠在工作區旁邊的 Chief。",
-          "alt": "停靠在終端機工作區右側的 Chief"
-        }
-      },
-      "rings": {
-        "title": "通知光圈",
-        "body": "有代理需要你時，它的窗格會亮起光圈。它的分頁、工作區列、畫面列和 Dock 標記也會顯示，所以在哪裡都看得到。",
-        "items": {
-          "jump": "⇧⌘U 跳到最新的未讀項目。⌃⌘U 從最舊的開始逐一處理。",
-          "any": "適用任何代理：終端機通知（OSC 9、99 和 777）、代理 Hook 或 cmux notify。",
-          "clear": "點擊窗格或在其中輸入，光圈就會消失。⌥⌘U 可將分頁重新標為未讀。"
-        }
-      },
-      "programmable": {
-        "title": "可程式化",
-        "items": {
-          "cli": {
-            "title": "一個 CLI 操作一切",
-            "body": "App 中的每個動作都是一個 cmux 指令，從 cmux pane new-column 到 cmux browser screenshot-page。"
-          },
-          "socket": {
-            "title": "Socket API",
-            "body": "App、CLI、終端機介面和遠端機器都使用同一個 Socket 協定，所以腳本能做到你能做的事。"
-          },
-          "mcp": {
-            "title": "MCP 伺服器",
-            "body": "cmux mcp serve 讓 Claude Code、Codex 或任何 MCP 用戶端擁有相同的控制能力。在 cmux 中啟動的代理預設就有。"
-          },
-          "scripts": {
-            "title": "腳本與事件",
-            "body": "cmux script 對 cmux 執行 JavaScript，cmux events 以 JSON 行串流輸出發生的事件。"
-          },
-          "config": {
-            "title": "設定即檔案",
-            "body": "每個設定和快速鍵都是 ~/.config/cmux/cmux-next.json 中的一個鍵，儲存後立即套用。專案動作放在 .cmux/actions.json。"
-          }
-        }
-      },
-      "featuresTitle": "cmux NEXT 還有這些",
-      "features": {
-        "home": {
-          "title": "Home",
-          "body": "Chief 和所有代理共用一個對話清單，有代理需要你時會顯示未讀圓點。"
-        },
-        "floating": {
-          "title": "懸浮的 Chief",
-          "body": "⌘I 讓 Chief 出現在你目前的工作區上方。⌥⇧Space 可在任何 App 中叫出它。"
-        },
-        "search": {
-          "title": "搜尋一切",
-          "body": "⌘⇧A 可尋找工作區、分頁、代理對話、瀏覽器記錄和過往指令。"
-        },
-        "history": {
-          "title": "帶著你的歷史記錄",
-          "body": "將 Claude Code 和 Codex 歷史記錄匯入為可搜尋的對話，從上次中斷的地方繼續。"
-        },
-        "sidebar": {
-          "title": "你自己的側邊欄",
-          "body": "以清單或格狀的形式新增側邊欄區段，用小型 JavaScript App 建構。"
         }
       },
       "faqTitle": "常見問題",
@@ -3869,10 +3750,7 @@
           "q": "我發現了錯誤，或有個想法",
           "a": "告訴我們。在 GitHub 開一個 <issuesLink>Issue</issuesLink> 或 <prLink>Pull Request</prLink>，在 <discordLink>Discord 的 #nightly-bugs</discordLink> 發文，或<mailLink>寄信給我們</mailLink>。"
         }
-      },
-      "nightlyTitle": "關於 NEXT NIGHTLY",
-      "nightlyBody": "每晚都會根據最新提交發布新的建置，App 會自動更新。",
-      "iconAlt": "cmux NEXT NIGHTLY 圖示"
+      }
     }
   },
   "languageSwitcher": {

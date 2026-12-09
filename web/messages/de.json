@@ -3560,228 +3560,109 @@
       "requirements": "Apple silicon · macOS 14 oder neuer",
       "heroAlt": "cmux NEXT: Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste",
       "docsLink": "Dokumentation lesen",
-      "oneApp": {
-        "title": "Funktionen",
-        "items": {
-          "chief": {
-            "title": "Chief",
-            "body": ": sagen Sie, was erledigt werden soll; Chief startet Agenten und meldet sich zurück"
-          },
-          "agents": {
-            "title": "Agent-Chats",
-            "body": ": Claude Code, Codex, OpenCode und Pi als Tabs mit Tool-Aufrufen und Diffs"
-          },
-          "chromium": {
-            "title": "Chromium-Browser",
-            "body": ": echte Browser-Tabs mit Ihren Chrome-Erweiterungen"
-          },
-          "browserUse": {
-            "title": "Browser-Nutzung",
-            "body": ": Agenten steuern Browser-Tabs und prüfen ihre eigene Arbeit"
-          },
-          "computerUse": {
-            "title": "Computer-Nutzung",
-            "body": ": Agenten bedienen die anderen Apps Ihres Mac im Hintergrund"
-          },
-          "columns": {
-            "title": "Scrollende Spalten",
-            "body": ": Spalten im Niri-Stil, Screens und Bereiche (Spaces)"
-          },
-          "machines": {
-            "title": "Remote und Cloud",
-            "body": ": Workspaces auf Ihren eigenen Rechnern über SSH oder in cmux Cloud"
-          },
-          "sessions": {
-            "title": "Läuft immer",
-            "body": ": Terminals und Agenten überstehen Beenden, Updates und Abstürze"
-          },
-          "phone": {
-            "title": "iPhone-App",
-            "body": ": beantworten Sie die Berechtigungsanfrage eines Agenten vom Handy aus"
-          },
-          "open": {
-            "title": "Open Source",
-            "body": ": natives Rust + Swift, kein Electron"
-          }
-        }
-      },
-      "notAnOs": {
-        "title": "Ein Multiplexer, kein Betriebssystem",
-        "body": "cmux ersetzt weder Ihren Editor noch Ihre Agenten noch Ihre Maschinen. Es führt sie zusammen: Claude Code, Codex und die anderen arbeiten weiter wie bisher, und cmux gibt jedem einen Platz, hält ihn am Laufen und zeigt Ihnen, welcher Sie braucht."
-      },
       "showcases": {
-        "banner": "Alles an einem Ort.",
         "split": {
-          "title": "Alles teilen.",
-          "body": "Agent-Chats, Terminals und Browser-Tabs nebeneinander, in Splits oder scrollenden Spalten.",
-          "label": "cmux NEXT: ein Agent-Chat, dann ein Terminal und ein Browser in Splits"
+          "title": "Agenten, Terminals und Browser in einem Fenster",
+          "body": "Starten Sie alles über den Composer im neuen Tab und teilen Sie es neben dem auf, woran Sie gerade arbeiten.",
+          "label": "cmux NEXT: Frage an einen Agent-Chat, dann ein Terminal und ein Browser in Splits",
+          "points": {
+            "chats": {
+              "title": "Agent-Chats",
+              "body": ": Claude Code, Codex, OpenCode und Pi, jeweils mit eigenem Modell und eigener Stufe"
+            },
+            "terminals": {
+              "title": "Ghostty-Terminals",
+              "body": ": jeden CLI-Agenten unverändert ausführen, etwa codex --yolo"
+            },
+            "browser": {
+              "title": "Chromium-Tabs",
+              "body": ": mit Ihren Chrome-Erweiterungen, Ihrem Verlauf und Ihren Logins"
+            },
+            "splits": {
+              "title": "Splits",
+              "body": ": ⌘D teilt nach rechts, ⇧⌘D nach unten"
+            },
+            "columns": {
+              "title": "Scrollende Spalten",
+              "body": ": Spalten im Niri-Stil, Screens und Bereiche (Spaces)"
+            },
+            "rings": {
+              "title": "Benachrichtigungsringe",
+              "body": ": ein blauer Punkt in der Seitenleiste, wenn ein Agent Sie braucht"
+            }
+          }
         },
         "chief": {
-          "title": "An Chief delegieren.",
-          "body": "Sag, was erledigt werden soll. Chief startet Agenten mit jedem Modell und meldet sich zurück.",
-          "label": "cmux NEXT: Chief startet Agenten und berichtet über Workspaces"
+          "title": "An Chief delegieren",
+          "body": "Sagen Sie Chief, was erledigt werden soll. Chief startet Agenten in eigenen Workspaces und meldet sich mit Links zurück.",
+          "label": "cmux NEXT: Chief schickt Agenten los und berichtet über Workspaces",
+          "points": {
+            "status": {
+              "title": "Status auf Abruf",
+              "body": ": fragen Sie, was Sie braucht, und erhalten Sie PRs, Checks und nächste Schritte"
+            },
+            "images": {
+              "title": "Screenshots",
+              "body": ": einfügen, und Chief gibt ihn an den gestarteten Agenten weiter"
+            },
+            "harness": {
+              "title": "Ihr Harness",
+              "body": ": Chief läuft auf Claude Code oder Codex, mit Ihrem Modell und Ihrer Stufe"
+            },
+            "home": {
+              "title": "Home",
+              "body": ": eine Chatliste für Chief und jeden Agenten"
+            }
+          }
         },
-        "browser": {
-          "title": "Browser-Steuerung.",
-          "body": "Agenten steuern echte Chromium-Tabs mit deinen Chrome-Erweiterungen und prüfen ihre eigene Arbeit.",
-          "label": "cmux NEXT: ein Agent öffnet cmux.com im eingebauten Browser"
-        },
-        "computer": {
-          "title": "Computer-Steuerung.",
-          "body": "Erwähne @Computer Use, und ein Agent nutzt die anderen Apps deines Macs im Hintergrund.",
-          "label": "cmux NEXT: Computer Use bedient den Rechner im Hintergrund"
+        "use": {
+          "title": "Agenten, die Ihren Browser und Ihren Mac bedienen",
+          "body": "Erwähnen Sie @Browser Use oder @Computer Use in einem beliebigen Chat. Der Agent arbeitet in einem Browser-Split neben seinem Chat oder im Hintergrund in Ihren anderen Apps.",
+          "browserCaption": "Browser Use",
+          "browserLabel": "cmux NEXT: ein Agent öffnet cmux.com in einem Browser-Split und findet die Dokumentation",
+          "computerCaption": "Computer Use",
+          "computerLabel": "cmux NEXT: Computer Use öffnet den Rechner und rechnet 9 + 10 im Hintergrund",
+          "points": {
+            "chromium": {
+              "title": "Echtes Chromium",
+              "body": ": dieselben Tabs, Logins und Erweiterungen, die Sie nutzen"
+            },
+            "badge": {
+              "title": "Immer sichtbar",
+              "body": ": ein Badge auf der Seite zeigt, welcher Agent steuert"
+            },
+            "background": {
+              "title": "Im Hintergrund",
+              "body": ": er nimmt Ihnen nie Maus, Tastatur oder Fokus weg"
+            },
+            "apps": {
+              "title": "Jede App",
+              "body": ": hier der Rechner, oder Xcode, Figma und Systemeinstellungen"
+            },
+            "sidebar": {
+              "title": "Fortschritt in der Seitenleiste",
+              "body": ": ein Spinner während der Arbeit, ein Ring, wenn er fertig ist"
+            }
+          }
         },
         "sessions": {
-          "title": "Chats, die miteinander reden.",
-          "body": "Agenten lesen die Sessions der anderen und schicken sich Nachrichten, so wandert Arbeit ohne Copy-and-paste.",
-          "label": "cmux NEXT: zwei Agent-Chats, einer liest den anderen und antwortet"
-        }
-      },
-      "layout": {
-        "title": "Layout",
-        "items": {
-          "workspaces": {
-            "title": "Vertikale Workspaces",
-            "body": "Workspaces stehen untereinander in der Seitenleiste. ⌘N erstellt einen, ⌘P springt zu jedem beliebigen."
-          },
-          "tabs": {
-            "title": "Horizontale Tabs",
-            "body": "Jedes Pane hat eine eigene Tableiste für Terminals, Browser, Agenten-Chats, Dateien und Diffs. ⌘T öffnet einen Tab, ⇧⌘L einen Browser-Tab."
-          },
-          "scroll": {
-            "title": "Scrollende Spalten und Zeilen",
-            "body": "Wie in Niri: ⌃⌘X öffnet eine neue Spalte, und die Leiste scrollt seitwärts dorthin; ⌃⇧⌘X fügt eine Zeile hinzu, und die Spalte scrollt nach unten. Panes behalten ihre Größe, statt gequetscht zu werden."
-          },
-          "splits": {
-            "title": "Teilungen",
-            "body": "⌘D teilt nach rechts, ⇧⌘D nach unten, ⌃⌘N entlang der längeren Seite. ⇧⌘↩ vergrößert ein Pane."
-          },
-          "screens": {
-            "title": "Screens",
-            "body": "Ein Workspace, mehrere Layouts. Jeder Screen ist eine eigene Spaltenleiste; wechseln Sie über die Screen-Leiste."
-          },
-          "spaces": {
-            "title": "Bereiche (Spaces)",
-            "body": "Getrennte Gruppen von Fenstern und Workspaces, etwa Arbeit und Privat, jeweils mit eigener Farbe, eigenem Symbol und Theme. Wechseln mit ⌃⌥⌘← und →."
-          },
-          "groups": {
-            "title": "Gruppen und Farben",
-            "body": "Gruppieren Sie Workspaces (⇧⌘G), Tabs und Screens. Geben Sie einer Gruppe Namen, Farbe und Symbol, klappen Sie sie ein oder heften Sie sie an."
-          },
-          "docks": {
-            "title": "Angedockte Spalten",
-            "body": "⌃⌘P dockt eine Spalte an einen Fensterrand an, links, rechts, oben oder unten, wo sie bleibt, während Sie Workspaces wechseln. Oder lassen Sie sie über dem Fenster schweben."
-          },
-          "templates": {
-            "title": "Layout-Vorlagen",
-            "body": "⌃⌘S speichert das Layout eines Workspace; starten Sie neue Workspaces daraus."
+          "title": "Chats, die miteinander reden",
+          "body": "Erwähnen Sie einen Chat in einem anderen, und der Agent liest ihn mit. So wandert Arbeit ohne Kopieren und Einfügen zwischen Agenten.",
+          "label": "cmux NEXT: zwei Agent-Chats nebeneinander, einer liest den anderen und antwortet",
+          "points": {
+            "models": {
+              "title": "Jedes Modell pro Chat",
+              "body": ": Claude im einen, Gemini im anderen, nebeneinander"
+            },
+            "linked": {
+              "title": "Verknüpfte Chats",
+              "body": ": erwähnen Sie einen Chat beim Namen, um seinen Kontext einzubeziehen"
+            },
+            "running": {
+              "title": "Läuft immer",
+              "body": ": Chats und Terminals überstehen Beenden, Updates und Abstürze"
+            }
           }
-        }
-      },
-      "demosTitle": "So sieht es aus",
-      "demosPrevious": "Zurück",
-      "demosNext": "Weiter",
-      "demos": {
-        "columns": {
-          "caption": "Spalten scrollen seitwärts; jede behält ihre Breite.",
-          "alt": "Ghostty-Terminalspalten in einem seitlich scrollenden Streifen, mit farbigen Workspace-Gruppen in der Seitenleiste"
-        },
-        "browser": {
-          "caption": "Ein Chromium-Tab neben einem Terminal, mit der Erweiterungen-Schaltfläche in der Symbolleiste.",
-          "alt": "Eine Spalte mit einem Ghostty-Terminal neben einer Spalte mit einem Chromium-Browser, der die Ghostty-Dokumentation zeigt, mit der Erweiterungen-Schaltfläche und dem Profil-Badge in der Symbolleiste des Browsers"
-        },
-        "agentsSide": {
-          "caption": "Ein Chat neben Claude Code und Codex, jeweils in einem eigenen Ghostty-Terminal.",
-          "alt": "Ein cmux-Fenster mit einem Agenten-Chat links sowie Claude Code und Codex in zwei Terminal-Panes rechts"
-        },
-        "diff": {
-          "caption": "Der Chat eines Agenten neben dem von ihm erstellten Diff.",
-          "alt": "Ein cmux-Fenster mit einem Agenten-Chat links und einem Swift-Diff mit hinzugefügten und entfernten Zeilen rechts"
-        },
-        "newTab": {
-          "caption": "Neuer Tab: ein Feld für eine Frage, einen Befehl oder eine URL.",
-          "alt": "Ein cmux-Fenster mit „Neuer Tab“ vor einem Starry-Night-Hintergrund, mit einem Feld zum Eingeben einer Frage, eines Befehls oder einer URL sowie Projekt- und Rechnerauswahl darüber"
-        },
-        "screens": {
-          "caption": "Mehrere Screens in einem Workspace, in der Screen-Leiste.",
-          "alt": "Ein Workspace mit drei Screens, die als Tabs in der Screen-Leiste erscheinen"
-        },
-        "groups": {
-          "caption": "Farbige Gruppen für Workspaces und Tabs.",
-          "alt": "Die Seitenleiste mit farbigen Workspace-Gruppen und ein Pane mit farbigen Tab-Gruppen"
-        },
-        "rings": {
-          "caption": "Ein Ring zeigt, welches Pane Sie braucht.",
-          "alt": "Ein Terminalbereich mit Benachrichtigungsring sowie Punkten für Ungelesenes auf seinem Tab und auf seinen Workspaces in der Seitenleiste"
-        },
-        "spaces": {
-          "caption": "Bereiche halten getrennte Arbeit auseinander.",
-          "alt": "Die Seitenleiste mit dem Space-Umschalter unten: zwei farbige Spaces, Arbeit und Privat"
-        },
-        "palette": {
-          "caption": "⌘⇧P führt jede Aktion per Name aus.",
-          "alt": "Die Befehlspalette über einem Gespräch"
-        },
-        "docked": {
-          "caption": "Chief neben einem Workspace angedockt.",
-          "alt": "Chief rechts neben einem Terminal-Workspace angedockt"
-        }
-      },
-      "rings": {
-        "title": "Benachrichtigungsringe",
-        "body": "Wenn ein Agent Sie braucht, leuchtet sein Pane mit einem Ring auf. Auch sein Tab, seine Workspace-Zeile, die Screen-Leiste und das Dock-Badge zeigen es an, sodass Sie es von überall sehen.",
-        "items": {
-          "jump": "⇧⌘U springt zur neuesten ungelesenen Meldung. ⌃⌘U arbeitet sie von der ältesten an ab.",
-          "any": "Funktioniert mit jedem Agenten: Terminal-Benachrichtigungen (OSC 9, 99 und 777), Agenten-Hooks oder cmux notify.",
-          "clear": "Klicken oder tippen Sie in das Pane, und der Ring verschwindet. ⌥⌘U markiert einen Tab wieder als ungelesen."
-        }
-      },
-      "programmable": {
-        "title": "Programmierbar",
-        "items": {
-          "cli": {
-            "title": "Eine CLI für alles",
-            "body": "Jede Aktion in der App ist ein cmux-Befehl, von cmux pane new-column bis cmux browser screenshot-page."
-          },
-          "socket": {
-            "title": "Socket-API",
-            "body": "Die App, die CLI, die Terminal-Oberfläche und entfernte Maschinen sprechen alle ein Socket-Protokoll, sodass ein Skript alles kann, was Sie können."
-          },
-          "mcp": {
-            "title": "MCP-Server",
-            "body": "cmux mcp serve gibt Claude Code, Codex oder jedem MCP-Client dieselbe Kontrolle. Agenten, die Sie in cmux starten, erhalten sie standardmäßig."
-          },
-          "scripts": {
-            "title": "Skripte und Events",
-            "body": "cmux script führt JavaScript gegen cmux aus, und cmux events streamt das Geschehen als JSON-Zeilen."
-          },
-          "config": {
-            "title": "Konfiguration als Datei",
-            "body": "Jede Einstellung und jedes Tastenkürzel ist ein Schlüssel in ~/.config/cmux/cmux-next.json und gilt, sobald Sie speichern. Projektaktionen liegen in .cmux/actions.json."
-          }
-        }
-      },
-      "featuresTitle": "Außerdem in cmux NEXT",
-      "features": {
-        "home": {
-          "title": "Home",
-          "body": "Eine Chatliste für Chief und jeden Agenten, mit Punkten für Ungelesenes, wenn einer Sie braucht."
-        },
-        "floating": {
-          "title": "Schwebendes Chief",
-          "body": "⌘I holt Chief über den aktuellen Workspace. ⌥⇧Space ruft es aus jeder App auf."
-        },
-        "search": {
-          "title": "Alles durchsuchen",
-          "body": "⌘⇧A findet Workspaces, Tabs, Agenten-Chats, Browserverlauf und frühere Befehle."
-        },
-        "history": {
-          "title": "Bringen Sie Ihren Verlauf mit",
-          "body": "Importieren Sie Claude Code- und Codex-Verlauf als durchsuchbare Chats und machen Sie dort weiter, wo Sie aufgehört haben."
-        },
-        "sidebar": {
-          "title": "Ihre eigene Seitenleiste",
-          "body": "Fügen Sie Seitenleisten-Bereiche als Listen oder Raster hinzu, gebaut als kleine JavaScript-Apps."
         }
       },
       "faqTitle": "FAQ",
@@ -3870,10 +3751,7 @@
           "q": "Ich habe einen Fehler gefunden oder eine Idee",
           "a": "Sagen Sie es uns. Eröffnen Sie ein <issuesLink>Issue</issuesLink> oder einen <prLink>Pull Request</prLink> auf GitHub, schreiben Sie in <discordLink>#nightly-bugs auf Discord</discordLink> oder <mailLink>schicken Sie uns eine E-Mail</mailLink>."
         }
-      },
-      "nightlyTitle": "Über NEXT NIGHTLY",
-      "nightlyBody": "Jede Nacht erscheint ein neuer Build aus dem neuesten Commit, und die App aktualisiert sich selbst.",
-      "iconAlt": "cmux NEXT NIGHTLY Symbol"
+      }
     }
   },
   "languageSwitcher": {

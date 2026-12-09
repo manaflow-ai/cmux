@@ -66,25 +66,13 @@ describe("nightly download pages", () => {
     // The hero shows the normal cmux icon, not the NIGHTLY one.
     expect(html).toContain('src="/logo.png"');
     expect(html).not.toContain('src="/next/icon-96.webp"');
-    expect(html).toContain("cmux NEXT NIGHTLY");
+    expect(html).toContain(">cmux NEXT</h1>");
+    // The bottom of the page is just the download buttons, no NIGHTLY blurb.
+    expect(html).not.toContain(enMessages.next.description);
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
 
-  test("/next shows the cmux NEXT feature list and real light/dark captures", () => {
-    const html = render(NextNightlyPage, "en");
-    for (const key of Object.keys(enMessages.next.landing.features)) {
-      const feature = enMessages.next.landing.features[key as keyof typeof enMessages.next.landing.features];
-      expect(html).toContain(feature.title.replace(/'/g, "&#x27;"));
-    }
-    expect(html).toContain('src="/next/hero-light.webp"');
-    expect(html).toContain('src="/next/hero-dark.webp"');
-    // Phones get the 720px file; only the default (dark) hero loads eagerly.
-    expect(html).toContain('media="(max-width: 640px)" srcSet="/next/hero-dark-720.webp"');
-    expect(html.match(/fetchPriority="high"/g)?.length).toBe(1);
-    expect(html.match(/loading="eager"/g)?.length).toBe(1);
-  });
-
-  test("/next showcases are real cmux NEXT recordings, each with a phone encode and poster", () => {
+  test("/next demos are real cmux NEXT recordings, each with a phone encode and poster", () => {
     const html = render(NextNightlyPage, "en");
     const names = [...new Set([...html.matchAll(/src="\/next\/([\w-]+?)(?:-1032)?\.mp4"/g)].map((m) => m[1]))];
     expect(names).toEqual(["demo", "chief", "browser-use", "computer-use", "sessions"]);
@@ -98,10 +86,13 @@ describe("nightly download pages", () => {
     // Muted and inline; the server never autoplays or downloads a clip.
     expect(html.match(/<video[^>]*\bmuted\b[^>]*\bplaysInline\b[^>]*preload="none"/g)?.length).toBe(5);
     expect(html).not.toMatch(/<video[^>]*autoPlay/);
-    const { banner, ...showcases } = enMessages.next.landing.showcases;
-    expect(html).toContain(`>${banner}</h2>`);
-    for (const { title } of Object.values(showcases)) {
-      expect(html).toContain(`>${title}</h3>`);
+    // Each demo sits beside the features it shows; Browser Use and Computer
+    // Use share one section.
+    for (const demo of Object.values(enMessages.next.landing.showcases)) {
+      expect(html).toContain(`>${demo.title}</h3>`);
+      for (const point of Object.values(demo.points)) {
+        expect(html).toContain(`>${point.title}</strong>`);
+      }
     }
   });
 
@@ -130,15 +121,12 @@ describe("nightly download pages", () => {
     }
   });
 
-  test("/next leads with everything in one app, then layout, rings and programmability, and ends with the FAQ", () => {
+  test("/next leads with the pitch, then the demos, and ends with the FAQ", () => {
     const html = render(NextNightlyPage, "en");
     const landing = enMessages.next.landing;
     const order = [
-      landing.oneApp.title,
-      landing.layout.title,
-      landing.rings.title,
-      landing.programmable.title,
-      landing.featuresTitle,
+      landing.showcases.split.title,
+      landing.showcases.sessions.title,
       landing.faqTitle,
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);
@@ -178,22 +166,6 @@ describe("nightly download pages", () => {
     }
     // Without JavaScript the real capture shows instead.
     expect(html).toMatch(/<noscript>[\s\S]*hero-dark\.webp[\s\S]*<\/noscript>/);
-  });
-
-  test("/next only shows captures that ship with the site", () => {
-    const html = render(NextNightlyPage, "en");
-    const files = [...new Set(html.match(/\/next\/[\w-]+\.webp/g) ?? [])];
-    expect(files.length).toBeGreaterThan(10);
-    // The browser capture: a real Chromium tab beside a terminal.
-    expect(files).toContain("/next/browser-dark.webp");
-    expect(files).toContain("/next/browser-light.webp");
-    // Real-use captures from the team's screenshots.
-    for (const shot of ["agents-side", "diff", "newtab"]) {
-      expect(files).toContain(`/next/${shot}-dark.webp`);
-    }
-    for (const file of files) {
-      expect(existsSync(new URL(`../public${file}`, import.meta.url))).toBe(true);
-    }
   });
 
   test("/next never calls cmux lightweight", () => {

@@ -3560,228 +3560,109 @@
       "requirements": "Apple silicon · macOS 14 lub nowszy",
       "heroAlt": "cmux NEXT: Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym",
       "docsLink": "Przeczytaj dokumentację",
-      "oneApp": {
-        "title": "Funkcje",
-        "items": {
-          "chief": {
-            "title": "Chief",
-            "body": ": powiedz, co ma być zrobione; uruchamia agentów i zdaje relację"
-          },
-          "agents": {
-            "title": "Czaty z agentami",
-            "body": ": Claude Code, Codex, OpenCode i Pi jako karty z wywołaniami narzędzi i diffami"
-          },
-          "chromium": {
-            "title": "Przeglądarka Chromium",
-            "body": ": prawdziwe karty przeglądarki z rozszerzeniami Chrome"
-          },
-          "browserUse": {
-            "title": "Obsługa przeglądarki",
-            "body": ": agenci sterują kartami przeglądarki, by sprawdzić własną pracę"
-          },
-          "computerUse": {
-            "title": "Obsługa komputera",
-            "body": ": agenci używają innych aplikacji na Macu w tle"
-          },
-          "columns": {
-            "title": "Przewijane kolumny",
-            "body": ": kolumny w stylu Niri, ekrany i przestrzenie (Spaces)"
-          },
-          "machines": {
-            "title": "Zdalnie i w Cloud",
-            "body": ": obszary robocze na własnych maszynach przez SSH lub w cmux Cloud"
-          },
-          "sessions": {
-            "title": "Zawsze działa",
-            "body": ": terminale i agenci przetrwają zamknięcie, aktualizacje i awarie"
-          },
-          "phone": {
-            "title": "Aplikacja na iPhone",
-            "body": ": odpowiadaj z telefonu na prośbę agenta o zgodę"
-          },
-          "open": {
-            "title": "Open source",
-            "body": ": natywnie w Rust + Swift, bez Electron"
-          }
-        }
-      },
-      "notAnOs": {
-        "title": "Multiplekser, nie system operacyjny",
-        "body": "cmux nie zastępuje twojego edytora, twoich agentów ani twoich maszyn. Łączy je: Claude Code, Codex i reszta działają tak jak dotąd, a cmux daje każdemu miejsce, utrzymuje go w działaniu i pokazuje, który cię potrzebuje."
-      },
       "showcases": {
-        "banner": "Wszystko w jednym miejscu.",
         "split": {
-          "title": "Dziel, co chcesz.",
-          "body": "Czaty agentów, terminale i karty przeglądarki obok siebie, w podziałach lub przewijanych kolumnach.",
-          "label": "cmux NEXT: czat agenta, potem terminal i przeglądarka w podziałach"
+          "title": "Agenci, terminale i przeglądarki w jednym oknie",
+          "body": "Zacznij cokolwiek z composera nowej karty, a potem otwórz to w podziale obok tego, nad czym pracujesz.",
+          "label": "cmux NEXT: pytanie w czacie z agentem, potem terminal i przeglądarka w podziałach",
+          "points": {
+            "chats": {
+              "title": "Czaty z agentami",
+              "body": ": Claude Code, Codex, OpenCode i Pi, każdy z własnym modelem i poziomem wysiłku"
+            },
+            "terminals": {
+              "title": "Terminale Ghostty",
+              "body": ": uruchamiaj dowolnego agenta CLI bez zmian, np. codex --yolo"
+            },
+            "browser": {
+              "title": "Karty Chromium",
+              "body": ": z Twoimi rozszerzeniami Chrome, historią i zalogowanymi kontami"
+            },
+            "splits": {
+              "title": "Podziały",
+              "body": ": ⌘D dzieli w prawo, ⇧⌘D dzieli w dół"
+            },
+            "columns": {
+              "title": "Przewijane kolumny",
+              "body": ": kolumny w stylu Niri, ekrany i przestrzenie (Spaces)"
+            },
+            "rings": {
+              "title": "Pierścienie powiadomień",
+              "body": ": niebieska kropka na pasku bocznym, gdy agent Cię potrzebuje"
+            }
+          }
         },
         "chief": {
-          "title": "Zleć to Chiefowi.",
-          "body": "Powiedz, co ma być zrobione. Uruchamia agentów na dowolnym modelu i raportuje.",
-          "label": "cmux NEXT: Chief uruchamia agentów i raportuje o obszarach roboczych"
+          "title": "Zleć to Chiefowi",
+          "body": "Powiedz Chiefowi, co ma być zrobione. Uruchamia agentów w ich własnych obszarach roboczych i wraca z linkami.",
+          "label": "cmux NEXT: Chief wysyła agentów i raportuje o obszarach roboczych",
+          "points": {
+            "status": {
+              "title": "Status na żądanie",
+              "body": ": zapytaj, co czeka na Ciebie, i dostań PR-y, checki i kolejne kroki"
+            },
+            "images": {
+              "title": "Zrzuty ekranu",
+              "body": ": wklej jeden, a Chief przekaże go agentowi, którego uruchamia"
+            },
+            "harness": {
+              "title": "Twój harness",
+              "body": ": uruchamiaj Chiefa na Claude Code lub Codex, z Twoim modelem i poziomem wysiłku"
+            },
+            "home": {
+              "title": "Strona główna",
+              "body": ": jedna lista czatów dla Chiefa i każdego agenta"
+            }
+          }
         },
-        "browser": {
-          "title": "Sterowanie przeglądarką.",
-          "body": "Agenci sterują prawdziwymi kartami Chromium z Twoimi rozszerzeniami Chrome, by sprawdzić własną pracę.",
-          "label": "cmux NEXT: agent otwiera cmux.com we wbudowanej przeglądarce"
-        },
-        "computer": {
-          "title": "Sterowanie komputerem.",
-          "body": "Wspomnij @Computer Use, a agent użyje innych aplikacji Twojego Maca w tle.",
-          "label": "cmux NEXT: Computer Use obsługuje Kalkulator w tle"
+        "use": {
+          "title": "Agenci, którzy korzystają z Twojej przeglądarki i Maca",
+          "body": "Wspomnij @Browser Use lub @Computer Use w dowolnym czacie. Agent pracuje w podziale przeglądarki obok swojego czatu albo w tle w Twoich innych aplikacjach.",
+          "browserCaption": "Browser Use",
+          "browserLabel": "cmux NEXT: agent otwiera cmux.com w podziale przeglądarki i znajduje dokumentację",
+          "computerCaption": "Computer Use",
+          "computerLabel": "cmux NEXT: Computer Use otwiera Kalkulator i dodaje 9 + 10 w tle",
+          "points": {
+            "chromium": {
+              "title": "Prawdziwy Chromium",
+              "body": ": te same karty, logowania i rozszerzenia, których używasz"
+            },
+            "badge": {
+              "title": "Zawsze widoczne",
+              "body": ": plakietka na stronie pokazuje, który agent nią steruje"
+            },
+            "background": {
+              "title": "W tle",
+              "body": ": nigdy nie zabiera Ci myszy, klawiatury ani fokusu"
+            },
+            "apps": {
+              "title": "Dowolna aplikacja",
+              "body": ": tu Kalkulator, ale też Xcode, Figma i Ustawienia systemowe"
+            },
+            "sidebar": {
+              "title": "Postęp na pasku bocznym",
+              "body": ": wskaźnik podczas pracy, pierścień po zakończeniu"
+            }
+          }
         },
         "sessions": {
-          "title": "Czaty, które ze sobą rozmawiają.",
-          "body": "Agenci czytają nawzajem swoje sesje i wysyłają sobie wiadomości, więc praca płynie bez kopiowania.",
-          "label": "cmux NEXT: dwa czaty agentów, jeden czyta drugi i odpowiada"
-        }
-      },
-      "layout": {
-        "title": "Układ",
-        "items": {
-          "workspaces": {
-            "title": "Pionowe przestrzenie robocze",
-            "body": "Przestrzenie robocze układają się w pasku bocznym. ⌘N tworzy nową, ⌘P przenosi do dowolnej z nich."
-          },
-          "tabs": {
-            "title": "Poziome karty",
-            "body": "Każdy panel ma własny pasek kart na terminale, przeglądarki, czaty agentów, pliki i diffy. ⌘T otwiera kartę, ⇧⌘L kartę przeglądarki."
-          },
-          "scroll": {
-            "title": "Przewijane kolumny i wiersze",
-            "body": "W stylu Niri: ⌃⌘X otwiera nową kolumnę, a pasek przewija się do niej w bok; ⌃⇧⌘X dodaje wiersz, a kolumna przewija się w dół. Panele zachowują swój rozmiar i nie są ściskane."
-          },
-          "splits": {
-            "title": "Podziały",
-            "body": "⌘D dzieli w prawo, ⇧⌘D dzieli w dół, ⌃⌘N dzieli wzdłuż dłuższego boku. ⇧⌘↩ powiększa jeden panel."
-          },
-          "screens": {
-            "title": "Ekrany",
-            "body": "Jedna przestrzeń robocza, kilka układów. Każdy ekran to osobny pasek kolumn; przełączasz je na pasku ekranów."
-          },
-          "spaces": {
-            "title": "Przestrzenie (Spaces)",
-            "body": "Osobne zestawy okien i przestrzeni roboczych, na przykład Praca i Prywatne, każdy z własnym kolorem, ikoną i motywem. Przełączaj je skrótem ⌃⌥⌘← i →."
-          },
-          "groups": {
-            "title": "Grupy i kolory",
-            "body": "Grupuj przestrzenie robocze (⇧⌘G), karty i ekrany. Nadaj grupie nazwę, kolor i ikonę, zwiń ją lub przypnij."
-          },
-          "docks": {
-            "title": "Zadokowane kolumny",
-            "body": "⌃⌘P dokuje kolumnę do krawędzi okna, z lewej, prawej, u góry lub u dołu, gdzie zostaje, gdy przełączasz przestrzenie robocze. Możesz też zawiesić ją nad oknem."
-          },
-          "templates": {
-            "title": "Szablony układów",
-            "body": "⌃⌘S zapisuje układ przestrzeni roboczej; twórz z niego nowe przestrzenie robocze."
+          "title": "Czaty, które ze sobą rozmawiają",
+          "body": "Wspomnij jeden czat w drugim, a agent go przeczyta, więc praca przechodzi między agentami bez kopiowania i wklejania.",
+          "label": "cmux NEXT: dwa czaty z agentami obok siebie, jeden czyta drugi i odpowiada",
+          "points": {
+            "models": {
+              "title": "Dowolny model w każdym czacie",
+              "body": ": Claude w jednym, Gemini w drugim, obok siebie"
+            },
+            "linked": {
+              "title": "Połączone czaty",
+              "body": ": wspomnij czat z nazwy, aby wciągnąć jego kontekst"
+            },
+            "running": {
+              "title": "Zawsze działa",
+              "body": ": czaty i terminale przetrwają zamknięcie, aktualizacje i awarie"
+            }
           }
-        }
-      },
-      "demosTitle": "Zobacz, jak to wygląda",
-      "demosPrevious": "Poprzedni",
-      "demosNext": "Następny",
-      "demos": {
-        "columns": {
-          "caption": "Kolumny przewijają się w bok; każda zachowuje swoją szerokość.",
-          "alt": "Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym"
-        },
-        "browser": {
-          "caption": "Karta Chromium obok terminala, z przyciskiem rozszerzeń na pasku narzędzi.",
-          "alt": "Kolumna z terminalem Ghostty obok kolumny z przeglądarką Chromium, w której otwarta jest dokumentacja Ghostty, z przyciskiem rozszerzeń i plakietką profilu na pasku narzędzi przeglądarki"
-        },
-        "agentsSide": {
-          "caption": "Czat obok Claude Code i Codex, każdy we własnym terminalu Ghostty.",
-          "alt": "Okno cmux z czatem agenta po lewej oraz Claude Code i Codex uruchomionymi w dwóch panelach terminala po prawej"
-        },
-        "diff": {
-          "caption": "Czat agenta obok tworzonego przez niego diffa.",
-          "alt": "Okno cmux z czatem agenta po lewej i diffem Swift z dodanymi i usuniętymi wierszami po prawej"
-        },
-        "newTab": {
-          "caption": "Nowa karta: jedno pole na pytanie, polecenie lub URL.",
-          "alt": "Okno cmux pokazujące Nową kartę na tle Starry Night, z jednym polem do wpisania pytania, polecenia lub URL-a oraz selektorami projektu i maszyny powyżej"
-        },
-        "screens": {
-          "caption": "Kilka ekranów w jednej przestrzeni roboczej, na pasku ekranów.",
-          "alt": "Przestrzeń robocza z trzema ekranami widocznymi jako karty na pasku ekranów"
-        },
-        "groups": {
-          "caption": "Kolorowe grupy przestrzeni roboczych i kart.",
-          "alt": "Pasek boczny z kolorowymi grupami przestrzeni roboczych i panel z kolorowymi grupami kart"
-        },
-        "rings": {
-          "caption": "Pierścień pokazuje, który panel Cię potrzebuje.",
-          "alt": "Panel terminala z pierścieniem powiadomienia oraz kropki nieprzeczytanych na jego karcie i jego obszarach roboczych na pasku bocznym"
-        },
-        "spaces": {
-          "caption": "Przestrzenie oddzielają od siebie różne prace.",
-          "alt": "Pasek boczny z przełącznikiem przestrzeni na dole: dwie kolorowe przestrzenie, Praca i Prywatne"
-        },
-        "palette": {
-          "caption": "⌘⇧P uruchamia dowolną akcję po nazwie.",
-          "alt": "Paleta poleceń otwarta nad rozmową"
-        },
-        "docked": {
-          "caption": "Chief zadokowany obok przestrzeni roboczej.",
-          "alt": "Chief zadokowany po prawej stronie przestrzeni roboczej z terminalem"
-        }
-      },
-      "rings": {
-        "title": "Pierścienie powiadomień",
-        "body": "Gdy agent Cię potrzebuje, jego panel podświetla się pierścieniem. Pokazują to też jego karta, wiersz przestrzeni roboczej, pasek ekranów i plakietka w Docku, więc widzisz to z każdego miejsca.",
-        "items": {
-          "jump": "⇧⌘U przenosi do najnowszego nieprzeczytanego. ⌃⌘U przechodzi przez nie od najstarszego.",
-          "any": "Działa z każdym agentem: powiadomienia terminala (OSC 9, 99 i 777), hooki agentów lub cmux notify.",
-          "clear": "Kliknij panel lub zacznij w nim pisać, a pierścień zniknie. ⌥⌘U znów oznacza kartę jako nieprzeczytaną."
-        }
-      },
-      "programmable": {
-        "title": "Programowalny",
-        "items": {
-          "cli": {
-            "title": "Jedno CLI do wszystkiego",
-            "body": "Każda akcja w aplikacji to polecenie cmux, od cmux pane new-column po cmux browser screenshot-page."
-          },
-          "socket": {
-            "title": "API gniazda",
-            "body": "Aplikacja, CLI, interfejs terminalowy i zdalne maszyny używają jednego protokołu gniazda, więc skrypt może zrobić to samo co Ty."
-          },
-          "mcp": {
-            "title": "Serwer MCP",
-            "body": "cmux mcp serve daje Claude Code, Codex lub dowolnemu klientowi MCP tę samą kontrolę. Agenci uruchomieni w cmux mają ją domyślnie."
-          },
-          "scripts": {
-            "title": "Skrypty i zdarzenia",
-            "body": "cmux script uruchamia JavaScript na cmux, a cmux events przesyła strumień zdarzeń jako linie JSON."
-          },
-          "config": {
-            "title": "Konfiguracja w pliku",
-            "body": "Każde ustawienie i skrót to klucz w ~/.config/cmux/cmux-next.json, stosowany od razu po zapisie. Akcje projektu są w .cmux/actions.json."
-          }
-        }
-      },
-      "featuresTitle": "Także w cmux NEXT",
-      "features": {
-        "home": {
-          "title": "Home",
-          "body": "Jedna lista czatów dla Chiefa i wszystkich agentów, z kropkami nieprzeczytanych, gdy któryś Cię potrzebuje."
-        },
-        "floating": {
-          "title": "Pływający Chief",
-          "body": "⌘I wyświetla Chiefa nad bieżącą przestrzenią roboczą. ⌥⇧Space przywołuje go z dowolnej aplikacji."
-        },
-        "search": {
-          "title": "Szukaj we wszystkim",
-          "body": "⌘⇧A znajduje przestrzenie robocze, karty, czaty agentów, historię przeglądarki i dawne polecenia."
-        },
-        "history": {
-          "title": "Zabierz swoją historię",
-          "body": "Zaimportuj historię Claude Code i Codex jako czaty z wyszukiwaniem i wróć do pracy tam, gdzie skończyłeś."
-        },
-        "sidebar": {
-          "title": "Własny pasek boczny",
-          "body": "Dodawaj sekcje paska bocznego jako listy lub siatki, zbudowane jako małe aplikacje JavaScript."
         }
       },
       "faqTitle": "FAQ",
@@ -3870,10 +3751,7 @@
           "q": "Znalazłem błąd lub mam pomysł",
           "a": "Daj nam znać. Otwórz <issuesLink>zgłoszenie</issuesLink> lub <prLink>pull request</prLink> na GitHub, napisz na <discordLink>#nightly-bugs na Discordzie</discordLink> albo <mailLink>wyślij nam e-mail</mailLink>."
         }
-      },
-      "nightlyTitle": "O NEXT NIGHTLY",
-      "nightlyBody": "Nowa wersja powstaje co noc z najnowszego commita, a aplikacja aktualizuje się sama.",
-      "iconAlt": "Ikona cmux NEXT NIGHTLY"
+      }
     }
   },
   "languageSwitcher": {

@@ -120,7 +120,11 @@ describe("the product name follows the launch flag", () => {
         next.metaTitle,
         next.metaDescription,
         next.landing.heroAlt,
-        next.landing.featuresTitle,
+        next.landing.showcases.split.label,
+        next.landing.showcases.chief.label,
+        next.landing.showcases.use.browserLabel,
+        next.landing.showcases.use.computerLabel,
+        next.landing.showcases.sessions.label,
         ...Object.values(next.landing.faq as Record<string, { q: string }>).map((item) => item.q),
       ].map((text: string) => withNextEditionName(text, true));
       for (const text of shown) {
@@ -129,7 +133,6 @@ describe("the product name follows the launch flag", () => {
       expect(withNextEditionName(next.metaTitle, true)).toContain("cmux 1.0");
       expect(withNextEditionName(next.landing.faq.whatIs.q, true)).toContain("cmux 1.0");
       expect(withNextEditionName(next.title, true)).toBe(next.title);
-      expect(withNextEditionName(next.landing.iconAlt, true)).toBe(next.landing.iconAlt);
     }
   });
 });
