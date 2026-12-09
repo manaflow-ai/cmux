@@ -56,11 +56,6 @@ unfollow_log() {
 # as split-spring.sh does. 2026-11-04: two relaunch-shift steps on a light mini were stopped as "hung" right after the
 # MACHINE line while reload.sh was still compiling (one build log ended 43 s before the stop). The EXIT trap ends the
 # follower when a signal ends the script while reload.sh runs.
-# The bench relaunches the app and reads its windows; it never runs Ghostty's CLI helper (bin/ghostty), so the build
-# bundles reload.sh's stub for it instead of a zig build. In a measurement's own hidden user that zig build stopped every
-# relaunch-shift base at `compile exe ghostty` with "error: AccessDenied" (2026-12-09, cmux9s and cmux-austin-mini-0),
-# while the app it measures built. A caller's own CMUX_SKIP_ZIG_BUILD wins.
-export CMUX_SKIP_ZIG_BUILD="${CMUX_SKIP_ZIG_BUILD:-1}"
 follow_log "$(./scripts/lib/reload-log-path.sh "$tag")"
 trap 'unfollow_log' EXIT
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log" || { unfollow_log; tail -n 80 "$out/reload.log"; exit 1; }
