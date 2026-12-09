@@ -102,7 +102,7 @@ struct NewTabSuccession {
     /// Whether its stand-in still waits for the daemon's tab. Such an open keeps its tab's slot past its deadline, and its limit
     /// counts from the swap (`found`): a create answered later than the limit (the daemon's p95 on a busy Mac is over
     /// `answerLimit`) sent its stand-in to the pane's end, and `NewTabSlot.place` moved its tab back: one cell across the strip twice.
-    private var createIsUnderway: Bool { pane.flatMap { pane in claimed.flatMap { services?.daemon(for: pane).store.creations.awaitsItsTab(standIn: $0.rawValue) } } ?? false }
+    private var createIsUnderway: Bool { pane.flatMap { pane in claimed.flatMap { id in services?.daemon(for: pane).store.creations.awaitsItsTab(standIn: id.rawValue) == true || (ProvisionalTab.isProvisional(id.rawValue) && pane.tabs.contains { $0.id == id.rawValue }) } } ?? false } // answered but listed still (a reply before the records, past its limit): it left its slot for the end until they came (Leo 2026-12-09's new-tab clip)
 
     private func expire(after limit: Duration) {
         guard let pane else { return }
@@ -144,7 +144,7 @@ struct NewTabSuccession {
             let newest = index == opens.count - 1, known = Set(open.known), tabs = pane.pane.tabs.filter { !known.contains($0.id) }
             let mine = open.claimed.flatMap { id in tabs.first { $0.id == id.rawValue } ?? open.surface.flatMap { surface in tabs.first { $0.surface == surface } } ?? (left.contains(id) ? unpaired.first.flatMap { next in tabs.first { $0.id == next.rawValue } } : nil) }
             if let mine, unpaired.first?.rawValue == mine.id { unpaired.removeFirst() }
-            let guessed = [newest ? handed : nil, open.surface, newest ? pane.pendingSelect.surface : nil].lazy.compactMap { $0 }.compactMap { surface in let standIn = pane.daemon.store.creations.standIn(replacedBy: surface); return tabs.first { ($0.surface == surface || $0.id == standIn) && ($0.id != own || surface == open.surface) && !claimed.contains(StripTabID($0.id)) } }.first // a reply before the records: the selection waits for the daemon's surface, and its stand-in, which that surface replaced, is this open's tab still (else it shows at the end for an apply)
+            let guessed = [newest ? handed : nil, open.surface, newest ? pane.pendingSelect.surface : nil].lazy.compactMap { $0 }.compactMap { surface in tabs.first { $0.surface == surface && ($0.id != own || surface == open.surface) && !claimed.contains(StripTabID($0.id)) } }.first
             // Not answered yet (nothing found, or only its stand-in, still waiting): a new daemon tab of this pane waits for the answer naming this one (a reopened tab being selected never does), so the answer hands it the stand-in's cell; shown beside the stand-in it opened right of its slot and slid back as the stand-in closed (Leo 2026-12-09's new-tab clip). One the strip already shows stays (hidden, the selection would move to a neighbor: census #7), as does another open's, and the tab the selected stand-in became (the store names its creation).
             let fresh = Set(tabs.map(\.id).filter { !ProvisionalTab.isProvisional($0) }).subtracting(shown.map(\.rawValue)).subtracting(pane.pendingSelect.tab.map { [$0] } ?? []).subtracting(claimed.map(\.rawValue)).subtracting(own.map { [$0] } ?? []) // never a stand-in (2026-11-16): it is a creation of this window with an open of its own
             guard let tab = mine ?? guessed, let item = items.first(where: { $0.id.rawValue == tab.id }) else {

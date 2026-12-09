@@ -29,8 +29,11 @@ import Testing
         case recordsFirstLate
         /// The reply after the open's answer limit, then the records.
         case replyFirstLate
+        /// The reply after the open's keep limit (`NewTabSuccession.orderLimit`, a slow daemon), then the records.
+        case replyFirstAfterTheKeepLimit
         var testDescription: String { rawValue }
         var late: Bool { self == .recordsFirstLate || self == .replyFirstLate }
+        var slow: Bool { self == .replyFirstAfterTheKeepLimit }
     }
 
     private static func tree(_ surfaces: [UInt64]) -> DaemonTree {
@@ -92,8 +95,9 @@ import Testing
         func reply() { ProvisionalTab.created(transaction, surface: SurfaceID(rawValue: 7), in: store) }
         func records() { store.apply(snapshot: Self.tree([1, 2, 4, 7, 5, 6])) }
         if order.late { try await Task.sleep(for: .milliseconds(650)); try await apply() }
+        if order.slow { try await Task.sleep(for: .milliseconds(2300)); try await apply() }
         switch order {
-        case .replyFirst, .replyFirstLate: reply(); try await apply(); records(); try await apply()
+        case .replyFirst, .replyFirstLate, .replyFirstAfterTheKeepLimit: reply(); try await apply(); records(); try await apply()
         case .recordsFirst, .recordsFirstLate: records(); try await apply(); reply(); try await apply()
         case .together: reply(); records(); try await apply()
         }
