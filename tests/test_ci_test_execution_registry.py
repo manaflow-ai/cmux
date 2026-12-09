@@ -552,6 +552,16 @@ NEXT_GUARDS_PATH = ROOT / ".github" / "workflows" / "cmux-next-guards.yml"
 class RegistryAttributionBoundTests(unittest.TestCase):
     """Optional history must not hold validation after its findings are ready."""
 
+    # The fake git is a Python child: its start alone can pass 0.1 s on a runner running 16 suites at once, so a 0.1 s
+    # deadline read nothing and three of these went red on cmux#78728's queue run 48411915110 (green alone on the same
+    # head, fleet job dcda60dc40234e84c7aba7f4). The deadline leaves room for that start; the producer sleeps well past
+    # BOUND, so a result under BOUND still proves validation did not wait for it.
+    DEADLINE = 0.5
+    BOUND = 2.5
+    PRODUCER_SLEEP = 5
+    HELPER_SLEEP = 1.5
+    AFTER_HELPER = 1.8
+
     def fake_git(self, body: str):
         root = Path(tempfile.mkdtemp(prefix="cmux-registry-history-"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
@@ -562,11 +572,11 @@ class RegistryAttributionBoundTests(unittest.TestCase):
 
     def timed_history(self, body: str, paths: set[str], boundary: set[str] = frozenset()):
         root, environment = self.fake_git(body)
-        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", self.DEADLINE, create=True):
             start = time.monotonic()
             result = validator.added_by_each(paths, root, boundary)
             elapsed = time.monotonic() - start
-        self.assertLess(elapsed, 0.7, "optional history waited for the producer to finish")
+        self.assertLess(elapsed, self.BOUND, "optional history waited for the producer to finish")
         if (root / "pid").exists():
             with self.assertRaises(ProcessLookupError, msg="history child was not reaped"):
                 os.kill(int((root / "pid").read_text()), 0)
@@ -576,24 +586,24 @@ class RegistryAttributionBoundTests(unittest.TestCase):
         found = self.timed_history(
             "open('pid', 'w').write(str(os.getpid()))\n"
             "os.write(1, b'\\x01' + b'a' * 40 + b'\\tnewest addition\\0\\ntests/test_one.py\\0')\n"
-            "time.sleep(1)\n", {"tests/test_one.py"})
+            f"time.sleep({self.PRODUCER_SLEEP})\n", {"tests/test_one.py"})
         self.assertEqual(found, {"tests/test_one.py": "aaaaaaaaaaaa (newest addition)"})
 
     def test_no_output_stops_at_the_optional_history_deadline(self):
         self.assertEqual(self.timed_history(
-            "open('pid', 'w').write(str(os.getpid()))\ntime.sleep(1)\n",
+            f"open('pid', 'w').write(str(os.getpid()))\ntime.sleep({self.PRODUCER_SLEEP})\n",
             {"tests/test_missing.py"}), {})
 
     def test_deadline_preserves_complete_partial_attribution(self):
         found = self.timed_history(
             "os.write(1, b'\\x01' + b'a' * 40 + b'\\taddition\\0\\ntests/test_one.py\\0')\n"
-            "time.sleep(1)\n", {"tests/test_one.py", "tests/test_missing.py"})
+            f"time.sleep({self.PRODUCER_SLEEP})\n", {"tests/test_one.py", "tests/test_missing.py"})
         self.assertEqual(found, {"tests/test_one.py": "aaaaaaaaaaaa (addition)"})
 
     def test_shallow_boundary_is_not_attributed_and_still_resolves_the_path(self):
         self.assertEqual(self.timed_history(
             "os.write(1, b'\\x01' + b'a' * 40 + b'\\tcut history\\0\\ntests/test_one.py\\0')\n"
-            "time.sleep(1)\n", {"tests/test_one.py"}, {"a" * 40}), {})
+            f"time.sleep({self.PRODUCER_SLEEP})\n", {"tests/test_one.py"}, {"a" * 40}), {})
 
     def test_noisy_history_and_oversized_header_do_not_attribute_the_wrong_commit(self):
         found = self.timed_history(
@@ -604,44 +614,46 @@ class RegistryAttributionBoundTests(unittest.TestCase):
         self.assertEqual(found, {"tests/test_two.py": "cccccccccccc (available)"})
 
     def test_unavailable_history_leaves_warning_text_and_details_intact(self):
-        root, environment = self.fake_git("time.sleep(1)\n")
+        root, environment = self.fake_git(f"time.sleep({self.PRODUCER_SLEEP})\n")
         warnings = ["tests/test_one.py: missing execution path\n  registration details", "other warning"]
-        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", self.DEADLINE, create=True):
             start = time.monotonic()
             self.assertEqual(validator.attribute(warnings, root), warnings)
-            self.assertLess(time.monotonic() - start, 0.7)
+            self.assertLess(time.monotonic() - start, self.BOUND)
 
     def test_git_helper_retaining_stdout_cannot_extend_the_shared_deadline(self):
-        helper = "import time; from pathlib import Path; time.sleep(0.3); Path('survived').write_text('alive')"
+        helper = (f"import time; from pathlib import Path; time.sleep({self.HELPER_SLEEP}); "
+                  "Path('survived').write_text('alive')")
         root, environment = self.fake_git(
             f"import subprocess\nsubprocess.Popen([sys.executable, '-c', {helper!r}])\n")
         warnings = ["tests/test_one.py: missing execution path\n  registration details"]
-        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", self.DEADLINE, create=True):
             start = time.monotonic()
             self.assertEqual(validator.attribute(warnings, root), warnings)
-            self.assertLess(time.monotonic() - start, 0.7)
-            time.sleep(0.4)  # The helper would write this even after only its parent was killed.
+            self.assertLess(time.monotonic() - start, self.BOUND)
+            time.sleep(self.AFTER_HELPER)  # The helper would write this even after only its parent was killed.
             self.assertFalse((root / "survived").exists(), "optional Git left a running helper")
 
     def test_early_completion_stops_the_history_helper_group(self):
-        helper = "import time; from pathlib import Path; time.sleep(0.3); Path('survived').write_text('alive')"
+        helper = (f"import time; from pathlib import Path; time.sleep({self.HELPER_SLEEP}); "
+                  "Path('survived').write_text('alive')")
         root, environment = self.fake_git(
             f"import subprocess\nsubprocess.Popen([sys.executable, '-c', {helper!r}])\n"
             "os.write(1, b'\\x01' + b'a' * 40 + b'\\taddition\\0\\ntests/test_one.py\\0')\n")
-        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", self.DEADLINE, create=True):
             self.assertEqual(validator.added_by_each({"tests/test_one.py"}, root, set()),
                              {"tests/test_one.py": "aaaaaaaaaaaa (addition)"})
-            time.sleep(0.4)
+            time.sleep(self.AFTER_HELPER)
             self.assertFalse((root / "survived").exists(), "early completion left a running helper")
 
     def test_optional_history_failure_preserves_findings_and_validation_exit_code(self):
         warnings = ["tests/test_one.py: missing execution path\n  registration details"]
-        for producer in ("time.sleep(1)\n", "sys.exit(128)\n"):
+        for producer in (f"time.sleep({self.PRODUCER_SLEEP})\n", "sys.exit(128)\n"):
             root, environment = self.fake_git(producer)
             for expected_code in (0, 1):
                 errors = ["invalid registration"] if expected_code else []
                 with self.subTest(producer=producer, expected_code=expected_code), environment, \
-                        mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True), \
+                        mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", self.DEADLINE, create=True), \
                         mock.patch.object(validator, "registry_findings", return_value=(errors, warnings, {})), \
                         mock.patch.object(validator, "report_warnings") as report, \
                         mock.patch("sys.stdout", new_callable=io.StringIO), \
