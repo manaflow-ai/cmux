@@ -311,7 +311,7 @@ extension SidebarListViewComponents {
             framesComputed += 1
             if reopened.contains(row.key) { rowViews.removeValue(forKey: row.key)?.removeFromSuperview() }
             let existing = rowViews[row.key]
-            guard existing != nil || target.intersects(realize) else { continue }
+            guard existing != nil || (target.intersects(realize) && !ridesUnderCard(row.key)) else { continue }
             keep.insert(row.key)
             // Without motion (a space switch, a page) any parked view of the kind serves, as a scroll's does. On a
             // space switch a workspace row with no view of its own takes a spare first: a space shown for the first
@@ -648,7 +648,7 @@ extension SidebarListViewComponents {
         var leavers: [WorkspaceRowView]? // the views this move frees, found once a row needs one (+ScrollTick)
         for index in displayed.rowIndices(from: realize.minY, to: realize.maxY) {
             let row = displayed.rows[index]
-            guard rowViews[row.key] == nil else { continue }
+            guard rowViews[row.key] == nil, !ridesUnderCard(row.key) else { continue }
             let target = frame(for: row)
             listWork.laidOut()
             guard target.intersects(realize) else { continue }

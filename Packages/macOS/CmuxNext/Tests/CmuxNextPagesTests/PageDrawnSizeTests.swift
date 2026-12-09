@@ -286,6 +286,44 @@ import Testing
         #expect(shown.page.drawn.lastArrival == nil)
     }
 
+    /// Settings reopened for the first time after a launch showed its pane EMPTY for 1 or 2 refreshes wherever no
+    /// hold covered the kept page's return (10 of 10 launches of a Release build; none of the 9 later reopens): a
+    /// page shown again at the size it drew at kept its paint, so its pane showed it at once, and WebKit showed
+    /// nothing in that view until the web process drew again. The first return owes its frame; later ones do not.
+    @Test func aKeptPagesFirstReturnOwesItsFrameAndALaterReturnKeepsItsPaint() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        let page = shown.page
+        let frames = shown.frames
+        let host = try #require(shown.window.contentView)
+        // Its first open: painted, and a frame at the size it has there presented.
+        page.notePainted()
+        frames.answer()
+        try #require(page.hasPainted && page.drawn.has(wide), "the page holds no frame at the size it has in its window")
+
+        // Its tab closed (the page is kept, out of any window) and its keeper shows it again in the same place.
+        page.removeFromSuperview()
+        page.drawn.returns(at: nil)
+        host.addSubview(page)
+        page.drawn.cameOnScreen(in: host)
+        #expect(!page.hasPainted, "the kept page's first return counted as painted before it presented a frame there")
+        #expect(frames.sizes == [wide])
+        frames.answer()
+        #expect(page.hasPainted)
+        let arrival = try #require(page.drawn.lastArrival, "the first return's wait was not kept")
+        #expect(arrival.cause.rawValue == "returned")
+        #expect(arrival.held == wide)
+        #expect(arrival.size == wide)
+
+        page.removeFromSuperview()
+        page.drawn.returns(at: nil)
+        host.addSubview(page)
+        page.drawn.cameOnScreen(in: host)
+        #expect(page.hasPainted, "a later return at the size the page drew at was made to wait")
+        #expect(frames.asked.isEmpty)
+    }
+
     /// A page tab's view came on screen: its page is tracked from then on, also one that has not painted (a claimed
     /// spare, whose paint then waits for its frame), and a painted one holding another size's frame is unpainted again.
     @Test func aHostComingOnScreenTracksItsPageAndTakesBackAStaleFrame() async throws {
