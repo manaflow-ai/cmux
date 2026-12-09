@@ -96,6 +96,17 @@ grep -q '^cache-hit=true$' <<<"$out" || fail "an exact key must report a hit, go
 diff -r "$WORK/src" "$WORK/dst" >/dev/null || fail "restored contents differ"
 echo "PASS: an exact key restores the same files and reports a hit"
 
+# A directory that is a mountpoint (a shared cache mounted over a read-only base) already holds its contents:
+# the restore must be a miss and leave no staging copy beside it.
+mkdir -p "$WORK/fakebin" "$WORK/mounted"
+printf '#!/bin/sh\n[ "$1" = -q ] && shift\n[ "$1" = "%s" ]\n' "$WORK/mounted" > "$WORK/fakebin/mountpoint"
+chmod +x "$WORK/fakebin/mountpoint"
+out="$(PATH="$WORK/fakebin:$PATH" output_of restore "$WORK/mounted" family-tool-one family-tool-)"
+[[ "$out" == "cache-hit=false" ]] || fail "a mounted cache directory must not be restored over, got: $out"
+[[ -z "$(ls -A "$WORK/mounted")" ]] || fail "a mounted cache directory was written to"
+! compgen -G "$WORK/mounted.r2-restoring.*" >/dev/null || fail "a mounted cache directory left a staging copy"
+echo "PASS: R2 restore leaves a mounted cache directory alone"
+
 rm -rf "$WORK/dst"
 out="$(output_of restore "$WORK/dst" family-tool-two family-tool-)"
 grep -q '^cache-hit=false$' <<<"$out" || fail "a prefix match is not an exact hit, got: $out"

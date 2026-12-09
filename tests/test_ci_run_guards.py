@@ -151,6 +151,21 @@ class PlanRefusesWhatItCannotRun(unittest.TestCase):
 
 
 class StepsFinish(unittest.TestCase):
+    def test_every_guard_step_that_runs_apt_get_bounds_its_fetches(self) -> None:
+        # apt-get has no network timeout of its own: the OCR step's unbounded update held
+        # CI fast guards to its 10-minute job timeout (run 48247644543).
+        workflow = run_ci_guards.load_yaml(run_ci_guards.WORKFLOW)
+        apt_steps = [raw for job in workflow["jobs"].values() for raw in job.get("steps", [])
+                     if "apt-get" in str(raw.get("run", ""))]
+        self.assertTrue(apt_steps)
+        for raw in apt_steps:
+            with self.subTest(step=raw.get("name")):
+                run = raw["run"]
+                for option in ("Acquire::http::Timeout=", "Acquire::https::Timeout=", "Acquire::Retries="):
+                    self.assertIn(option, run)
+                self.assertRegex(run, r"timeout \d+ ")
+                self.assertIn("timeout-minutes", raw)
+
     def test_a_leaked_background_child_does_not_hang_the_runner(self) -> None:
         step = run_ci_guards.Step(
             name="leaks a child",
