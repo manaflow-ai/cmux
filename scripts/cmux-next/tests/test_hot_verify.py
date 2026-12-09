@@ -2911,5 +2911,30 @@ class FinishLogsErrors(unittest.TestCase):
         self.assertEqual(code, hv.EXIT_FAILED)
         self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
 
+
+class HotApplyWhyTest(unittest.TestCase):
+    """A failed hot-apply.py says why in its receipt (stdout's last line); stderr has only its timings."""
+
+    TIMINGS = "hot-apply: apply 39.8 s: fetch 32.2, plan 3.6, handoff 2.5, verify 0.6, rollback 0.1\n"
+
+    def done(self, stdout: str, stderr: str = TIMINGS) -> subprocess.CompletedProcess:
+        return subprocess.CompletedProcess(["hot-apply.py"], 1, stdout, stderr)
+
+    def test_the_receipts_error_wins_over_the_timings(self):
+        receipt = {"action": "apply", "error": "the daemon did not answer after the swap", "rolled_back": True,
+                   "rollback": {"rust": {"ok": True}}}
+        said = hv.hot_apply_why(self.done("plan line\n" + json.dumps(receipt) + "\n"))
+        self.assertEqual(said, "the daemon did not answer after the swap")
+        self.assertNotIn("hot-apply: apply", said)
+
+    def test_a_part_the_rollback_left_is_named(self):
+        receipt = {"error": "boom", "rollback": {"rust": {"ok": False}, "web": {"ok": True}}}
+        self.assertEqual(hv.hot_apply_why(self.done(json.dumps(receipt))), "boom (rollback left rust not put back)")
+
+    def test_no_receipt_falls_back_to_the_output(self):
+        self.assertIn("fatal: bad object", hv.hot_apply_why(self.done("", "fatal: bad object deadbeef\n")))
+        self.assertEqual(hv.hot_apply_why(self.done("", "")), "exited 1 and printed nothing")
+
+
 if __name__ == "__main__":
     unittest.main()
