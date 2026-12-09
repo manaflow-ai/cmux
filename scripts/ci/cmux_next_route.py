@@ -445,6 +445,11 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/cmux-next/cef-license/LICENSE.txt",
     "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
+    # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
+    "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
+    # reload.sh builds through run-xcodebuild-with-diagnostics.sh, which sources github-egress-direct.sh for the
+    # package fetches xcodebuild resolves before it builds.
+    "scripts/ci/run-xcodebuild-with-diagnostics.sh", "scripts/ci/github-egress-direct.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
     "scripts/ci/job_deadline.sh",

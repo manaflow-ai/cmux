@@ -63,7 +63,10 @@ touch "$1/compiled.o"
             "package": ("release-compile", "Release compile", "release-compile-fleet-cas.sh"),
             "dev": ("cmux-scheme-compile", "Compile the cmux NEXT DEV Release app", "compile-dev-release.sh"),
         }[lane]
-        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == step)
+        # A compile step may end its name with its cache receipt: "... Release app (${{ ... }} compile cache)",
+        # as tests/test_cmux_scheme_compile_fleet.py's step() reads it.
+        step = next(s for s in WORKFLOW["jobs"][job]["steps"]
+                    if s.get("name") == step or str(s.get("name") or "").startswith(step + " ("))
         # Run through the compiler invocation; packaging has its own tests.
         lines = []
         for line in step["run"].splitlines():

@@ -77,8 +77,18 @@ done
 source "$ci/lib/signing-runtime-guard.sh"
 cmux_signing_runtime_guard || cannot_run "a signing keychain is still present in this job"
 
-# Two attempts: one flaky launch never holds a build. Exit 0 passes, 1 is a crash, and so is a cut
-# attempt whose report says that the app ended; anything else could not run and ends the check.
+# The job's one mount of this DMG (final-dmg-mount.sh), when it has one: the harness and the soak copy the app out of
+# it (as they do out of their own mount), so neither attaches the image again.
+source_args=(--dmg "$dmg")
+soak_args=(--dmg "$dmg")
+if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$ci/nightly-steps/final-dmg-mount.sh" ] \
+    && mounted_app="$(bash "$ci/nightly-steps/final-dmg-mount.sh" app "$dmg" 2>/dev/null)"; then
+  echo "launch smoke: the app from the job's one mount of $dmg ($mounted_app)"
+  source_args=(--app "$mounted_app")
+  soak_args=(--mounted-app "$mounted_app")
+fi
+
+# The verdict stops at the first attempt that did not crash. Only a confirmed crash needs a retry.
 for attempt in 1 2; do
   out="$dir/attempt-$attempt"
   mkdir -p "$out" && chmod 0777 "$out"
@@ -107,14 +117,18 @@ for attempt in 1 2; do
   fi
   echo "$status" > "$dir/status-$attempt"
   echo "launch smoke attempt $attempt: exit $status"
-  [ "$status" = 1 ] && continue
-  # A cut attempt gets its second attempt only when it is a crash; any other cut ends the check.
-  [ "$status" = 124 ] && [ "$(python3 -I "$ci/nightly_next_launch_smoke.py" attempt --dir "$dir" --number "$attempt" --daemon 2>/dev/null)" = crash ] || break
+  case "$status" in
+    1|124)
+      if [ "$(python3 -I "$ci/nightly_next_launch_smoke.py" attempt --dir "$dir" --number "$attempt" --daemon 2>/dev/null)" = crash ]; then
+        continue
+      fi
+      ;;
+  esac
+  break
 done
 
 verdict="$(python3 -I "$ci/nightly_next_launch_smoke.py" verdict --dir "$dir" --daemon)" || cannot_run "the verdict could not be read"
-last=""
-for d in "$dir"/attempt-1 "$dir"/attempt-2; do [ -d "$d" ] && last="$d"; done
+last="$out"
 crashes=()
 for f in "$last"/*.ips "$last"/*.crash; do [ -f "$f" ] && crashes+=(--crash "$f"); done
 python3 -I "$ci/nightly_next_launch_smoke.py" evidence --report "$last/report.json" \
