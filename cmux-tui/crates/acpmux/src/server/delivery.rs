@@ -61,7 +61,6 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
     // notice goes out for it.
     if ev.record.dir == crate::hub::COLD_CHANGED {
         held_rows::flush(hub, conn);
-        frame_rows::flush_session(conn, &ev.session_id);
         let attached = conn.sub_opts(&ev.session_id).is_some();
         if (attached || conn.watch_all.load(Ordering::SeqCst))
             && let Ok(s) = hub.resolve(&ev.session_id)
@@ -328,8 +327,6 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         }
         if rec.dir == "mux" && rec.kind == "purged" {
             held_rows::flush(hub, conn);
-            // A row never sent of a chat that is gone: never drawn (`frame_rows.rs`).
-            conn.frame_rows.drop_row(&ev.session_id);
             session_patch::forget(conn, &ev.session_id);
             if !attached && conn.leaves_out_row() {
                 return;
@@ -359,8 +356,6 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         // that recorded it.
         let ask_pending = || {
             if is_permission_ask(&rec.kind) && !attached {
-                // After the row that recorded it, held or not (`frame_rows.rs`).
-                frame_rows::flush_session(conn, &ev.session_id);
                 conn.send_row(
                     &Message::notification(
                         method::MUX_PERMISSION_PENDING,
@@ -371,7 +366,6 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             }
         };
         if row_left_out {
-            conn.frame_rows.drop_row(&ev.session_id);
             session_patch::forget(conn, &ev.session_id);
             ask_pending();
             return;
@@ -379,15 +373,10 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         // The row of a record that opens a turn waits behind the turn's first output
         // (`held_rows.rs`); any other row goes after the ones held, in row order.
         if attached && held_rows::opens_a_turn(&rec.kind) {
-            frame_rows::flush_session(conn, &ev.session_id);
             conn.held_rows.hold(&ev.session_id, &rec.kind, rec.seq, ev.list_seq);
             return;
         }
         let _held_row = held_rows::flush_sharing(hub, conn, Some(&ev));
-        // A row of this chat held from before it was attached goes ahead of the attached one.
-        if attached {
-            frame_rows::flush_session(conn, &ev.session_id);
-        }
         // Built once per record, by the first watcher that sends it, and shared by the others
         // (`HubEvent::row`): with many watchers, each built the whole row again.
         let full = attached || conn.watch_tools.load(Ordering::SeqCst);
@@ -418,20 +407,6 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             })
         });
         if let Some(summary) = summary {
-            // An unattached local row waits for its frame (`frame_rows.rs`).
-            if !attached && ev.remote.is_none() && frame_rows::batches(conn) {
-                conn.frame_rows.hold(
-                    &ev.session_id,
-                    summary,
-                    full,
-                    kind,
-                    &rec.kind,
-                    rec.seq,
-                    ev.list_seq,
-                );
-                ask_pending();
-                return;
-            }
             let notice = json!({"sessionId": ev.session_id, "kind": kind, "recordKind": rec.kind, "seq": rec.seq, "listSeq": ev.list_seq});
             if !session_patch::send_row(conn, &ev.session_id, full, &summary, notice) {
                 let row =
