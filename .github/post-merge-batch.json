@@ -211,6 +211,7 @@
         "scripts/cmux-next/lib/**",
         "scripts/cmux-next/fast-tier*",
         "scripts/ci/fleet-test-products.py",
+        "scripts/measure/chat-renderer-placement.py",
         "scripts/cmux-next/quarantine.json",
         "scripts/cmux-next/bundle-ghostty-resources.sh",
         "scripts/cmux-next/cef-manifest.json",
