@@ -124,6 +124,14 @@ class PickTests(unittest.TestCase):
         self.assert_pin(pin, "ultra1-glaeda")
         self.assertIn("drains ultra1-glaeda-trusted-main", why)
 
+    def test_a_free_signer_that_must_drain_loses_to_a_host_whose_build_is_finishing(self):
+        """Run 48190382536 (2026-12-08): the pick drained cmux14 for 43 min; a finishing build ends in minutes."""
+        runners = fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True),
+                        ultra1_glaeda_trusted_main=runner("ultra1-glaeda-trusted-main", busy=True, signer=False))
+        host, _, why = pick_mod.pick(runners, [one("in_progress", "cmux15-glaeda", steps=FINISHING)])
+        self.assertEqual(host, "cmux15", why)
+        self.assertIn("notarizing or publishing", why)
+
     def test_both_macs_busy_beside_their_free_signers_keeps_cmux15_first(self):
         runners = fleet(cmux15_glaeda_trusted_main=runner("cmux15-glaeda-trusted-main", busy=True, signer=False),
                         ultra1_glaeda_trusted_main=runner("ultra1-glaeda-trusted-main", busy=True, signer=False))

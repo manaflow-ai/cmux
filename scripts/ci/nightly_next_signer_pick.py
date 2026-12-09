@@ -343,7 +343,16 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     idle = {host: [r for r in found if not r.get("busy")] for host, found in online.items()}
     busy = {host: any(r.get("busy") for r in found) for host, found in by_host.items()}
     others = drain_holders(runners, by_host)
+    # DRAIN_VS_FINISHING (goal nightly-30min, 2026-12-09): a free signer that must drain waits for every other job on
+    # its Mac, for as long as they run; run 48190382536's job on cmux14 sat 43 min in "Set up runner" (23:54:40Z to
+    # 00:37:24Z) and the last publish was 23:45Z. A holder that is notarizing or publishing ends in minutes, so a
+    # host that would drain loses to a host whose single nightly-next-one is finishing (step 2 takes it, as a waiter).
+    finishing_host = any(len(claims[host]) == 1 and finishing(claims[host][0]) and online[host]
+                         and claims[host][0].get("status") not in WAITING
+                         for host in by_host)
     for host in sorted(order, key=lambda host: (host in sick, bool(others[host]))):
+        if others[host] and finishing_host:
+            continue
         if idle[host] and not busy[host] and not claims[host]:
             runner = str(idle[host][0].get("name"))
             note = "; its last nightly-next-one failed and no healthy signer is free" if host in sick else ""
