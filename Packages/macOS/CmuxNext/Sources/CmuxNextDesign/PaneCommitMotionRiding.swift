@@ -67,7 +67,7 @@ public extension NSView {
     }
 
     /// This pane content's area: the view itself, or its first direct subview that is one.
-    private var paneCommitMotionArea: PaneContentAreaView? {
+    internal var paneCommitMotionArea: PaneContentAreaView? {
         if let area = self as? PaneContentAreaView { return area }
         return subviews.lazy.compactMap { $0 as? PaneContentAreaView }.first
     }
