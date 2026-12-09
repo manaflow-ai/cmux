@@ -747,8 +747,6 @@ impl Mux {
         // session from creating terminals.
         let first_adoption = orphan_hosts::placed_on_adoption(&terminal)
             && registry.terminal_resource_id(terminal_id)?.is_none();
-        // Whether this adoption added a screen: the one change of an adoption
-        // that no tab's own delta carries.
         let placed_in_new_screen = if first_adoption && !has_restored_placements {
             // Cloud snapshot template, first adoption: its builder's placement
             // was wiped with the builder's registry, so it gets a new one here.
@@ -796,16 +794,7 @@ impl Mux {
             }
         };
         if let Some(public_id) = &restored_public_id {
-            let mut names = self.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner);
-            for placement in
-                state.placements_of_content(&ContentPublicId::Terminal(public_id.clone()))
-            {
-                if let (Some(name), Some(surface)) =
-                    (names.remove(placement), state.surfaces.get(placement))
-                {
-                    surface.set_name(Some(name));
-                }
-            }
+            self.name_restored_tabs(&state, public_id);
         }
         #[cfg(test)]
         test_hooks::run_committed_before_route_publish_hook();
@@ -819,22 +808,8 @@ impl Mux {
         adopted.publish_pending_progress();
         self.publish_adopted_detached_terminal(terminal_id);
         // Clients read tab liveness from the tree: an adopting tab is live now.
-        // Each tab that shows the terminal says so in its own `tab-changed`.
-        // A start adopts every host the last daemon left, one after another,
-        // and a `tree-changed` for each made a delta client read the whole
-        // tree again each time (1 to 7 more reads of 6.9 MB after each
-        // update of a session of 1,488 workspaces). A terminal no tab shows
-        // changes no tree field and sends no tree event; its
-        // `terminal-registry-changed` went out above. An adoption that added
-        // a screen changed what no keyed delta carries.
         if self.clear_pending_terminal(terminal_id) {
-            match &restored_public_id {
-                Some(public_id) if !placed_in_new_screen => {
-                    self.emit_terminal_tabs_changed(public_id);
-                    self.emit_recovered_workspaces_changed(terminal_id, public_id);
-                }
-                _ => self.emit(MuxEvent::TreeChanged),
-            }
+            self.emit_adoption_live(terminal_id, restored_public_id.as_ref(), placed_in_new_screen);
         }
         // Adoption makes the terminal's resource surface available. Retry
         // only hooks scoped to this terminal, not the entire pending table.
