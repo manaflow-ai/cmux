@@ -408,7 +408,7 @@ extension SidebarListViewComponents {
         drag.landingThen = nil
         drag.flightStart = nil
         Motion.withoutAnimation {
-            drag.lift.removeFromSuperview()
+            removeCard(drag) // its row views park (`SidebarListView+LiftRows`)
             // The dropped item, held invisible under the flying card (landSettled), shows in the same transaction.
             for view in drag.heldViews where view.isDescendant(of: self) { // a recycled view draws another row now
                 view.layer?.removeAnimation(forKey: "opacity")

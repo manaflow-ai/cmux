@@ -93,7 +93,9 @@ import AppKit
         // while the drag is held (`SidebarListView.fillDragRows`), and a landing shows the ones still missing. The
         // list's views of them go to the rows the lift brings into the window (`SidebarListView.showLookRows`): the
         // card took those too at first, a window of row views moved onto the card in the lift's turn and none left
-        // for the rows under it. A row's frame is read when the row is shown.
+        // for the rows under it. A view of the card's own is a parked one when the list has one of the row's kind
+        // (it is placed, never moved, and a landed card's row views park: `SidebarListView.removeCard`), so a drag
+        // after the first makes none. A row's frame is read when the row is shown.
         container.setRows(.init(count: rows.count, frame: { [weak list] place in
             list?.frame(for: rows[place]).offsetBy(dx: -block.minX, dy: -block.minY) ?? .zero
         }, view: { [weak list, weak container] place, lifting in
@@ -103,7 +105,7 @@ import AppKit
                 container?.owed.append(row.key)
                 return own
             }
-            return rowView(list, row)
+            return rowView(list, row, rebinding: true)
         }), under: lineViews.first { $0.1 }?.0)
         container.show(first: cardRows)
         container.lifting = false
@@ -162,8 +164,9 @@ import AppKit
         return (frame, container, rows.count)
     }
 
-    private static func rowView(_ list: SidebarListView, _ row: SidebarRow) -> SidebarRowView {
-        let content = list.dequeue(row.key)
+    /// `rebinding`: with no view of the row's own waiting, another parked row's of its kind (`SidebarListView.dequeue`).
+    private static func rowView(_ list: SidebarListView, _ row: SidebarRow, rebinding: Bool = false) -> SidebarRowView {
+        let content = list.dequeue(row.key, rebinding: rebinding)
         content.targetSize = list.frame(for: row).size
         list.configure(content, row: row, animated: false)
         return lifted(content)

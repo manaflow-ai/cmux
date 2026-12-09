@@ -36,6 +36,8 @@ final class SidebarLiftBlockView: NSView {
     private var rows = Rows()
     /// The places of the rows without a view yet.
     private var waiting = IndexSet()
+    /// The views the block's rows got, in the order they got them.
+    private var shown: [NSView] = []
     /// The views that draw over the rows (a group's rail): a row's view goes under the first of them.
     private var above: NSView?
 
@@ -94,6 +96,13 @@ final class SidebarLiftBlockView: NSView {
         return true
     }
 
+    /// The row views the block's rows got, handed over: the card left the list, and they wait in its pool again
+    /// (`SidebarListView.removeCard`). The block keeps none.
+    func takeRowViews() -> [SidebarRowView] {
+        defer { shown = [] }
+        return shown.compactMap { $0 as? SidebarRowView }
+    }
+
     /// Gives every row its view (a list with no window to cut the card).
     func showAll() {
         let shown = Array(waiting)
@@ -113,6 +122,7 @@ final class SidebarLiftBlockView: NSView {
 
     private func add(_ place: Int, at frame: NSRect) {
         guard let view = rows.view(place, lifting) else { return }
+        shown.append(view)
         view.frame = frame
         view.autoresizingMask = [.width]
         if let above, above.superview === self {
