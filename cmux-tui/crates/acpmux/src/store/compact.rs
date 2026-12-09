@@ -547,6 +547,8 @@ struct Timing {
     /// The chat's own tool calls whose live records logged no end yet: a replayed end of one is
     /// kept, as the tap keeps it (`hub/tap.rs` `note_live_tool`, `restart_resume.rs`).
     unclosed_tools: std::collections::HashSet<String>,
+    /// The sections of the last `system/init` the pass kept (`claude_stdio::logged_init`).
+    init: crate::claude_stdio::LoggedInit,
 }
 
 impl Timing {
@@ -660,6 +662,29 @@ fn leave_out_unread<'a>(
     if unread {
         stats.dropped += 1;
         return Some(None);
+    }
+    // Claude's `system/init`, logged whole at every turn before the tap left out the sections
+    // the last one had the same (`claude_stdio::logged_init`): each repeat goes as the tap leaves
+    // it out now. A line the tap or an earlier pass trimmed keeps its note and finds no repeat
+    // again, so the pass does not grow or shrink a log twice.
+    if kind == b"claude.system.init"
+        && let Ok(mut record) = serde_json::from_slice::<EventRecord>(line)
+    {
+        let noted = record.msg.pointer("/_acpmux/sameAsLastInit").cloned();
+        let sections = timing.init.leave_out_repeats("claude.system.init", &mut record.msg);
+        timing.init.note_logged(sections);
+        if let Some(Value::Array(repeats)) = record.msg.pointer_mut("/_acpmux/sameAsLastInit")
+            && Some(&Value::Array(repeats.clone())) != noted.as_ref()
+        {
+            if let Some(Value::Array(earlier)) = noted {
+                repeats.splice(0..0, earlier);
+            }
+            if let Ok(mut out) = serde_json::to_vec(&record) {
+                out.push(b'\n');
+                stats.trimmed += 1;
+                return Some(Some(Cow::Owned(out)));
+            }
+        }
     }
     // Codex's answer to `thread/resume`: kept without the thread it holds, as the tap now logs
     // it (`codex_app_server::logged`).

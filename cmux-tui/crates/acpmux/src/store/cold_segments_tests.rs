@@ -910,3 +910,26 @@ fn a_page_back_while_segments_warm_reads_every_record() {
     seen.reverse();
     assert_eq!(seen, expected(1500), "one read across the warm");
 }
+
+/// A segment whose archive fails on its own (here one no longer owner-only, which every state
+/// file open refuses) is left hot and as it was, and the pass moves the newer ones past it; it is
+/// not tried again on each pass. A full disk still stops the pass
+/// (`a_full_disk_while_archiving_keeps_the_segment_and_the_next_pass_moves_it`).
+#[cfg(unix)]
+#[test]
+fn a_segment_that_fails_is_skipped_and_the_newer_ones_still_move() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_home, sessions, store) = chat(1200);
+    let session = sessions.join(ID);
+    let bad = session.join("events").join("000002.ndjson");
+    let bytes = std::fs::read(&bad).unwrap();
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o666)).unwrap();
+    let moved = move_all(&store);
+    assert!(moved >= 2, "{moved}");
+    assert_eq!(std::fs::read(&bad).unwrap(), bytes, "the segment is as it was");
+    assert!(!zst_path(&session, 2).exists());
+    assert!(zst_path(&session, 1).exists() && zst_path(&session, 3).exists());
+    assert!(store.stage_cold_segments(ID, 2, DEFAULT_LEVEL).unwrap().is_none());
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(all(&store), expected(1200));
+}
