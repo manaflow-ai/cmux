@@ -411,6 +411,36 @@ jobs:
           fi
           # No git call waits on a username prompt: a refused token fails in seconds and is named below.
           export GIT_TERMINAL_PROMPT=0
+          # Every network call is cut at its cap and none starts past the deadline, which ends before the step's 3 min; the
+          # cmux-infra route keeps the last 40 s for the public one. Its blobs come in one batch before checkout and checkout never
+          # fetches lazily: run 48429980608's checkout stalled on a promisor blob fetch ("curl 28 Operation too slow ... could not
+          # fetch 2f1b8e15 from promisor remote") and nothing retried it.
+          deadline=$((SECONDS + ${CI_INFRA_OVERLAY_BUDGET_S:-150})) reserve=0 cap=${CI_INFRA_FETCH_CAP_S:-40}
+          capped() {  # capped CAP WHAT CMD...: CMD (no shell function) for at most CAP s, never into the reserve
+            local c=$1 what=$2 left rc=0; shift 2
+            left=$((deadline - reserve - SECONDS)); [ "$left" -lt "$c" ] && c=$left
+            if [ "$c" -le 0 ]; then echo "cmux-infra overlay: no time left for $what" >&2; return 124; fi
+            perl -e '$t = shift; alarm $t; exec @ARGV or exit 127' "$c" "$@" || rc=$?
+            [ "$rc" = 0 ] || echo "cmux-infra overlay: $what failed (exit $rc$([ "$rc" = 142 ] && echo ", stalled past $c s"))" >&2
+            return "$rc"
+          }
+          tries() {  # tries WHAT CMD...: up to 3 capped tries, 3 s apart
+            local what=$1 i; shift
+            for i in 1 2 3; do
+              capped "$cap" "$what try $i" "$@" && return 0
+              [ "$i" = 3 ] || sleep 3
+            done
+            return 1
+          }
+          eager() {  # eager WHAT REF PATH...: over "${gx[@]}" (git -C DIR, its -c), REF's trees, PATH's blobs in one batch, a checkout
+            local what=$1 r=$2 h oids; shift 2
+            tries "$what" "${gx[@]}" fetch -q --no-tags --depth=1 --filter=blob:none origin "$r" || return 1
+            h=$("${gx[@]}" rev-parse FETCH_HEAD) && oids=$("${gx[@]}" ls-tree -r "$h" -- "$@" | awk '$2 == "blob" {print $3}') \
+              && [ -n "$oids" ] || return 1
+            # shellcheck disable=SC2086 # one want per blob
+            tries "$what blobs" "${gx[@]}" fetch -q --no-tags --no-write-fetch-head --filter=blob:none origin $oids || return 1
+            "${gx[@]}" config remote.origin.promisor false && "${gx[@]}" checkout -q --detach "$h"
+          }
           job_git_count=${GIT_CONFIG_COUNT:-0}
           # CI_INFRA_READ_TOKEN is a 1 h App token the key home pushes, and a job that starts late in its run (retry-nightly-next,
           # report-nightly-failure: 50 min after decide) can read one already expired: "could not read Username for
@@ -421,12 +451,10 @@ jobs:
           public_route() {  # public_route WHY: take cmux's public ci-infra/stable, or fail naming WHY and the public route
             [ "$ref" = refs/heads/ci-stable ] || fail "$1 (vars.CI_INFRA_PIN freezes a sha only cmux-infra serves)"
             local p="$work/public"
-            pg() { GIT_CONFIG_COUNT=$job_git_count git -C "$p" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "$@"; }
-            if git init -q "$p" && pg remote add origin https://github.com/manaflow-ai/cmux.git \
-              && pg sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha \
-              && { pg fetch -q --no-tags --depth=1 origin refs/heads/ci-infra/stable \
-                   || { sleep 5; pg fetch -q --no-tags --depth=1 origin refs/heads/ci-infra/stable; }; } \
-              && pg checkout -q --detach FETCH_HEAD && [ -d "$p/scripts/ci" ]; then
+            reserve=0 gx=(env "GIT_CONFIG_COUNT=$job_git_count" git -C "$p" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20)
+            if git init -q "$p" && "${gx[@]}" remote add origin https://github.com/manaflow-ai/cmux.git \
+              && "${gx[@]}" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha \
+              && eager "public fetch" refs/heads/ci-infra/stable scripts/ci/ .cmux-infra-sha && [ -d "$p/scripts/ci" ]; then
               sha=$(tr -d '[:space:]' < "$p/.cmux-infra-sha" 2>/dev/null) || sha=
               [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "$1, and cmux's public ci-infra/stable names no cmux-infra commit"
             else
@@ -453,7 +481,7 @@ jobs:
             if [ "$ref" = refs/heads/ci-stable ]; then
               # Three tries, 5 s apart: one proxy reset killed nightly-next preflight (run 48300974528). A refused token is not retried.
               for try in 1 2 3; do
-                sha=$(git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote "$url" "$ref" 2> "$work/lsr.err" | cut -f1) || sha=
+                sha=$(reserve=40 capped 25 "ls-remote try $try" git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 ls-remote "$url" "$ref" 2> "$work/lsr.err" | cut -f1) || sha=
                 [ ! -s "$work/lsr.err" ] || cat "$work/lsr.err" >&2
                 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
                 [ "$(refused "$work/lsr.err")" = "could not resolve cmux-infra $ref" ] || break
@@ -466,14 +494,13 @@ jobs:
             # Never trust preexisting bytes on a shared runner, including a previous step's runner temp.
             t="$work/tree"
             mkdir "$t" || fail "no room for the cmux-infra tree"
-            g() { git -C "$t" -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 "$@"; }
-            if git init -q "$t" && g remote add origin "$url" && g sparse-checkout set --no-cone /cmux/scripts/ci/ \
-              && { g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha" \
-                   || { sleep 5; g fetch -q --no-tags --depth=1 --filter=blob:none origin "$sha"; }; } \
-              && g checkout -q --detach FETCH_HEAD && [ "$(g rev-parse HEAD)" = "$sha" ] && [ -d "$t/cmux/scripts/ci" ]; then
+            gx=(git -C "$t" -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20) reserve=40
+            if git init -q "$t" && "${gx[@]}" remote add origin "$url" && "${gx[@]}" sparse-checkout set --no-cone /cmux/scripts/ci/ \
+              && eager "fetch cmux-infra ${sha:0:12}" "$sha" cmux/scripts/ci/ \
+              && [ "$("${gx[@]}" rev-parse HEAD)" = "$sha" ] && [ -d "$t/cmux/scripts/ci" ]; then
               src="$t/cmux/scripts/ci"
             else
-              public_route "fetching cmux-infra $sha failed"
+              public_route "fetching cmux-infra $sha failed after its retries"
             fi
           fi
           echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
