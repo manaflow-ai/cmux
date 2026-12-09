@@ -103,6 +103,57 @@ def host_set(raw: str | None) -> frozenset[str]:
 
 
 EXCLUDED = host_set(os.environ.get("NIGHTLY_NEXT_SIGNER_EXCLUDE"))
+# NIGHTLY_NEXT_SIGNER_LOAD (Leo, 2026-12-07, asking that the pick avoid a host whose load is over its core
+# count): JSON {"generated_at": ISO-8601, "hosts": {"<host>": {"load1": float, "cores": int}}}. A signer whose
+# 1-minute load is over its cores comes after every other one, at each step of the pick, the same way a host whose last
+# build failed does (an overloaded signer took 2-3x as long to build on 2026-12-07, at load ~105 on 30 cores). A
+# reading older than LOAD_MAX_AGE_SECONDS, or a malformed one, demotes nothing.
+LOAD_MAX_AGE_SECONDS = 30 * 60
+
+
+# Each host's reading may also carry "free_gb" (decimal GB free on the build volume, from NOW's host_disk), and may
+# carry only some of the fields: a field a host's reading lacks, or cannot parse, demotes that host for nothing.
+# DISK_FLOOR_GB: a signer with less free disk than this comes after every other one, like an overloaded one.
+# Evidence (2026-12-07): run 47935585158's nightly-next-one started on a signer with 18.2 GB free and died 14 min
+# later with "No space left on device" while "Build nightly app (Release)" was still compiling, before link, archive
+# and DMG. So a Release nightly build's peak scratch is over 18 GB, more with the signer's other jobs beside it; the
+# retry (run 47938657836) built on a signer with ~145 GB free and passed. 40 GB is about twice that lower bound, and
+# above the 30 GiB free-space floor the fleet's disk report holds the signer Macs to, so a host about to be cleaned
+# is not handed a build.
+DISK_FLOOR_GB = 40.0
+
+
+def _readings(raw: str | None, now: dt.datetime | None) -> dict[str, Mapping[str, Any]]:
+    """The fresh NIGHTLY_NEXT_SIGNER_LOAD document's host readings; {} when stale, missing or malformed."""
+    try:
+        document = json.loads(raw or "")
+        generated = dt.datetime.fromisoformat(str(document["generated_at"]).replace("Z", "+00:00"))
+        now = now or dt.datetime.now(dt.timezone.utc)
+        if not 0 <= (now - generated).total_seconds() <= LOAD_MAX_AGE_SECONDS:
+            return {}
+        return {str(host): reading for host, reading in dict(document["hosts"]).items()
+                if HOST_NAME.fullmatch(str(host)) and isinstance(reading, Mapping)}
+    except Exception:  # noqa: BLE001 - no reading demotes nothing
+        return {}
+
+
+def _flagged(raw: str | None, now: dt.datetime | None, test: Callable[[Mapping[str, Any]], bool]) -> frozenset[str]:
+    out = set()
+    for host, reading in _readings(raw, now).items():
+        try:
+            if test(reading):
+                out.add(host)
+        except Exception:  # noqa: BLE001 - a field this host's reading lacks demotes it for nothing
+            continue
+    return frozenset(out)
+
+
+def overloaded_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
+    return _flagged(raw, now, lambda r: float(r["load1"]) > float(r["cores"]) > 0)
+
+
+def low_disk_hosts(raw: str | None, now: dt.datetime | None = None) -> frozenset[str]:
+    return _flagged(raw, now, lambda r: 0 <= float(r["free_gb"]) < DISK_FLOOR_GB)
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
@@ -417,7 +468,14 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                 done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
-        chosen = pick(runners, holders, failed_last(done, [str(r.get("name") or "") for r in runners]), pending)
+        sick = failed_last(done, [str(r.get("name") or "") for r in runners])
+        overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
+        if overloaded:
+            print(f"nightly-next signer pick: load over cores, picked last: {', '.join(sorted(overloaded))}")
+        low_disk = low_disk_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
+        if low_disk:
+            print(f"nightly-next signer pick: under {DISK_FLOOR_GB:g} GB free, picked last: {', '.join(sorted(low_disk))}")
+        chosen = pick(runners, holders, set(sick) | set(overloaded) | set(low_disk), pending)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
         return chosen, hedge(runners, holders, chosen[0])

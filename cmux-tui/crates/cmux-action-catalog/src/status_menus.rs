@@ -37,30 +37,18 @@ const TABLE: &str = "ProfileActions";
 pub const COMPUTER_USE_SESSION_LIMIT: usize = 5;
 
 /// The most chats one list shows; the rest are behind More….
-pub const CHAT_LIMIT: usize = 8;
+pub const CHAT_LIMIT: usize = 5;
 
 /// Every action a menu bar row can run, so the app asks its registry about these alone.
 pub const MENU_BAR_ACTION_IDS: &[&str] = &[
-    "openTeamPicker",
     "palette.auth.signIn",
-    "palette.auth.signOut",
     "agent.jumpToNextNeedingInput",
     "showMainWindow",
     "newTab",
     "home.show",
-    "sendFeedback",
-    "help.documentation",
-    "help.troubleshooting",
-    "help.discord",
-    "help.followOnX",
-    "help.github",
-    "updates.whatsNew",
-    "about",
     "palette.applyUpdateIfAvailable",
     "palette.checkForUpdates",
     "openSettings",
-    "help.revealLogs",
-    "help.copyLogs",
     "quit",
     "search.chats",
     "palette.newAgentChat",
@@ -226,16 +214,7 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
     );
     let signed_in = present(state.get("account"));
     let mut account = Vec::new();
-    if let Some(signed_in) = signed_in {
-        let lines = signed_in.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
-        for (index, line) in lines.iter().enumerate() {
-            account.push(info(line.as_str().unwrap_or_default().to_owned(), None, index == 0));
-        }
-        if let Some(team) = str_field(signed_in, "team") {
-            let symbol = str_field(signed_in, "teamSymbol").unwrap_or("person.2");
-            account.push(action("openTeamPicker", Some(team.to_owned()), symbol));
-        }
-    } else {
+    if signed_in.is_none() {
         account.push(action(
             "palette.auth.signIn",
             Some(strings.format("menu.menuBar.signIn", "Sign In to cmux…")),
@@ -293,17 +272,6 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
         // No Message the Chief or Start Agent… here (Lawrence, 2026-12-03); the palette runs both,
         // and their keys stay (menu_bar_trim.rs).
     ];
-    let help = vec![
-        action("sendFeedback", None, "envelope"),
-        action("help.documentation", None, "book"),
-        action("help.troubleshooting", None, "lifepreserver"),
-    ];
-    let community = vec![
-        action("help.discord", None, "bubble.left.and.bubble.right"),
-        action("help.followOnX", None, "at"),
-        action("help.github", None, "chevron.left.forwardslash.chevron.right"),
-        action("updates.whatsNew", None, "sparkles"),
-    ];
     // Restart to Update only on a click (the nightly restart policy): the row runs the same
     // install path as the Update Ready card's button.
     let update = if bool_field(state, "updateReady") {
@@ -315,18 +283,9 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
     } else {
         action("palette.checkForUpdates", None, "arrow.down.circle")
     };
-    let app =
-        vec![action("about", None, "info.circle"), update, action("openSettings", None, "gear")];
-    let logs = vec![
-        action("help.revealLogs", None, "folder"),
-        action("help.copyLogs", None, "doc.on.clipboard"),
-    ];
-    let mut end = Vec::new();
-    if signed_in.is_some() {
-        end.push(action("palette.auth.signOut", None, "rectangle.portrait.and.arrow.right"));
-    }
-    end.push(action("quit", None, "power"));
-    vec![computer_use, unread, running, account, agents, open, help, community, app, logs, end]
+    let app = vec![update, action("openSettings", None, "gear")];
+    let end = vec![action("quit", None, "power")];
+    vec![computer_use, unread, running, account, agents, open, app, end]
 }
 
 /// The Computer Use row and its submenu (user 2026-11-09: "make a menu bar that lets you: stop on
@@ -471,9 +430,6 @@ pub fn menu_bar_reply(request: &Value) -> Value {
 
 // MARK: - Profile menu
 
-/// The setting the Show Chief Pet / Hide Chief Pet row flips (CmuxNextSettings `HomeChiefPetSetting`).
-pub const CHIEF_PET_SETTING: &str = "home.chiefPetEnabled";
-
 fn row(id: &str, title: Option<String>, symbol: &str) -> Value {
     let mut row = Map::new();
     row.insert("action".into(), json!(id));
@@ -489,7 +445,7 @@ fn row(id: &str, title: Option<String>, symbol: &str) -> Value {
 /// Updates, the account rows (Accounts…, Cloud), then New Tab and Incognito Window. "New profile"
 /// is hidden until the profiles lane exists. As JSON: `profileActions`, `submenus` (`key`,
 /// `title`, `symbol`, `actions`), `chief`, `settings`, `updates`, `account`, `creation` (rows:
-/// `action`, `title`?, `symbol`), `chiefPetSetting`, and the Show/Hide Chief Pet titles.
+/// `action`, `title`?, `symbol`).
 pub fn profile_menu(strings: &Strings) -> Value {
     let submenu = |key: &str, title_key: &str, en: &str, symbol: &str, actions: &[&str]| json!({ "key": key, "title": strings.format(title_key, en), "symbol": symbol, "actions": actions });
     json!({
@@ -510,7 +466,7 @@ pub fn profile_menu(strings: &Strings) -> Value {
         // Show Chief (David Beyer, Nov 20): opens the Chief, its conversation or the side panel,
         // as the sidebar's Chief row does.
         "chief": row("home.openChief", Some(strings.format("menu.profile.showChief", "Show Chief")), "sparkles"),
-        // Settings…, under Show Chief Pet: the one settings area (David Beyer 2026-11-20).
+        // Settings…, under Show Chief: the one settings area (David Beyer 2026-11-20).
         "settings": row("openSettings", None, "gear"),
         // Check for Updates…, under Settings: the profile menu is the sidebar's app menu.
         "updates": row("palette.checkForUpdates", None, "arrow.down.circle"),
@@ -523,8 +479,5 @@ pub fn profile_menu(strings: &Strings) -> Value {
             row("newTab.default", None, "plus"),
             row("newIncognitoWindow", Some(strings.format("menu.profile.incognito", "Incognito Window")), "eyeglasses"),
         ],
-        "chiefPetSetting": CHIEF_PET_SETTING,
-        "showChiefPet": strings.format("menu.profile.showChiefPet", "Show Chief Pet"),
-        "hideChiefPet": strings.format("menu.profile.hideChiefPet", "Hide Chief Pet"),
     })
 }

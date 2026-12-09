@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 WRAPPER="$ROOT_DIR/scripts/ci/run-xcodebuild-with-diagnostics.sh"
+RELOAD="$ROOT_DIR/scripts/reload.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 # The wrapper keeps a failed build's output under TMPDIR when RUNNER_TEMP is unset.
@@ -73,6 +74,49 @@ fi
 exit "${FAKE_XCODEBUILD_STATUS:-0}"
 EOF
 chmod +x "$TMP_DIR/fake-xcodebuild.sh"
+
+# reload.sh must route CI builds through the diagnostics wrapper (the media tour
+# calls reload.sh directly), while a local reload keeps invoking xcodebuild.
+set_xcodebuild_command_body="$(sed -n '/^set_xcodebuild_command() {/,/^}/p' "$RELOAD")"
+reload_is_measurement_step() { return 1; }
+SCRIPT_DIR="$ROOT_DIR/scripts"
+DERIVED_DATA="$TMP_DIR/derived"
+RELOAD_LOG="$TMP_DIR/reload.log"
+CI=1
+GITHUB_ACTIONS=""
+eval "$set_xcodebuild_command_body"
+set_xcodebuild_command
+if [[ "${XCODEBUILD_COMMAND[*]}" != "$ROOT_DIR/scripts/ci/run-xcodebuild-with-diagnostics.sh -- xcodebuild" ]]; then
+  echo "FAIL: CI reload must use the xcodebuild diagnostics wrapper" >&2
+  printf 'command: %q\n' "${XCODEBUILD_COMMAND[@]}" >&2
+  exit 1
+fi
+CI=""
+eval "$set_xcodebuild_command_body"
+set_xcodebuild_command
+if [[ "${XCODEBUILD_COMMAND[*]}" != "xcodebuild" ]]; then
+  echo "FAIL: local reload must keep using raw xcodebuild" >&2
+  printf 'command: %q\n' "${XCODEBUILD_COMMAND[@]}" >&2
+  exit 1
+fi
+reload_is_measurement_step() { return 0; }
+measurement_derived_data_path() { printf '%s\n' "$DERIVED_DATA"; }
+CI=1
+eval "$set_xcodebuild_command_body"
+set_xcodebuild_command
+expected_measurement=(
+  "$ROOT_DIR/scripts/cmux-next/stale-module-second-build.sh"
+  "$DERIVED_DATA"
+  "$RELOAD_LOG"
+  "$ROOT_DIR/scripts/ci/run-xcodebuild-with-diagnostics.sh"
+  --
+  xcodebuild
+)
+if [[ "${XCODEBUILD_COMMAND[*]}" != "${expected_measurement[*]}" ]]; then
+  echo "FAIL: measurement reload must retain stale-module retry around diagnostics wrapper" >&2
+  printf 'command: %q\n' "${XCODEBUILD_COMMAND[@]}" >&2
+  exit 1
+fi
 
 if ! "$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux >"$TMP_DIR/success.log" 2>&1; then
   echo "FAIL: wrapper must preserve a successful xcodebuild exit" >&2
@@ -328,6 +372,18 @@ fi
 echo "** BUILD SUCCEEDED **"
 EOF
 chmod +x "$TMP_DIR/fake-service-crash.sh"
+# Baseline: the media path used to invoke xcodebuild directly, so one service
+# crash failed the build after its first attempt.
+set +e
+FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-raw.count" FAKE_CRASH_TIMES=1 \
+  "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-raw.log" 2>&1
+raw_status=$?
+set -e
+if [[ "$raw_status" -ne 65 || "$(cat "$TMP_DIR/crash-raw.count")" != 1 ]]; then
+  echo "FAIL: the raw xcodebuild baseline must fail after one service-crash attempt" >&2
+  cat "$TMP_DIR/crash-raw.log" >&2
+  exit 1
+fi
 set +e
 FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-once.count" FAKE_CRASH_TIMES=1 \
   "$WRAPPER" -- "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-once.log" 2>&1
@@ -339,6 +395,7 @@ if [[ "$status" -ne 0 || "$(cat "$TMP_DIR/crash-once.count")" != 2 ]] \
   cat "$TMP_DIR/crash-once.log" >&2
   exit 1
 fi
+echo "metric: raw xcodebuild crash fixture = 1 attempt, exit 65; diagnostics wrapper = 2 attempts, exit 0"
 set +e
 FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-twice.count" FAKE_CRASH_TIMES=9 \
   "$WRAPPER" -- "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-twice.log" 2>&1

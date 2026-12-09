@@ -30,7 +30,7 @@ extension BrowserChromeView {
         (hosted.fieldAfterNavigation, hosted.fieldAtInset) = (afterNavigation, atInset)
         let shows = showsNavigation
         NSLayoutConstraint.activate([
-            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.navigationLeading ?? OmnibarStyle.toolbarInset },
+            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { [weak self] in self?.hosted.rowField.navigationLeading ?? OmnibarStyle.navigationLeadingInset(scale: scale()) },
             navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
             shows ? afterNavigation : atInset,
         ])
@@ -116,5 +116,19 @@ extension AddressBarView {
         for view in [chip, field as NSView] {
             view.layer?.add(move.additive("position.x", from: offset, to: 0), forKey: key)
         }
+    }
+}
+
+extension NSView {
+    /// True when this view sits inside a New Tab page's toolbar row (excluding a pane's compact tab-row field).
+    @MainActor var isInNewTabRow: Bool {
+        var current: NSView? = self
+        while let view = current {
+            if let chrome = view as? BrowserChromeView {
+                return chrome.hosted.rowField.isNewTabRow && !chrome.hosted.rowField.fieldOnly
+            }
+            current = view.superview
+        }
+        return false
     }
 }

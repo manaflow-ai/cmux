@@ -284,9 +284,9 @@ check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/e
 
 # Preflight gates every build: the incident had only this job, queued without a runner.
 reset_cdn; set_runs "$no_runs"; own_run "$own" 10
-jobs_file 10 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-gcp-lane-build-x64"],"created_at":"'"$(ago 1000)"'"}]}'
+jobs_file 10 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-need-l"],"created_at":"'"$(ago 1000)"'"}]}'
 client "$own" "$app"
-check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "stalled cmux-tui tree preflight queued" "$TMP/err" && grep -q "cmux-gcp-lane-build-x64" "$TMP/err" && grep -q "/actions/runs/10" "$TMP/err"' "a preflight with no runner past the stall bound fails fast with its state and run (took $took s)"
+check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "stalled cmux-tui tree preflight queued" "$TMP/err" && grep -q "cmux-need-l" "$TMP/err" && grep -q "/actions/runs/10" "$TMP/err"' "a preflight with no runner past the stall bound fails fast with its state and run (took $took s)"
 
 preflight_failed='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"failure","runner_name":"linux-1","created_at":"2023-11-14T22:00:00Z"}]}'
 reset_cdn; set_runs "$no_runs"; own_run "$own" 11 3; jobs_file 11 "$preflight_failed"
@@ -325,7 +325,7 @@ for attempt in 1 2; do
 done
 
 reset_cdn; set_runs "$no_runs"; own_run "$own" 13
-jobs_file 13 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-gcp-lane-build-x64"],"created_at":"'"$(ago 0)"'"}]}'
+jobs_file 13 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-need-l"],"created_at":"'"$(ago 0)"'"}]}'
 client "$own" "$app"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err"' "a preflight queued under the stall bound keeps the wait (took $took s)"
 
@@ -425,6 +425,25 @@ check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]]' "the gate waits for 
 reset_cdn; gate "$own"
 check '[[ $status == 1 && $took -ge 300 ]] && grep -q "not written in time" "$TMP/out"' "no marker fails at the limit"
 
+# tree-commit-marker.sh ready: the marker when present, else the build commit's own Rust-input digest
+# (its v2 key, from git objects) and tree/<key> itself, verified against its publisher's manifest.
+ready_of() { # <commit> [env...] -> status, out
+  local c="$1"; shift; status=0
+  out=$(cd "$TMP/src" && env "${env_common[@]}" "$@" bash scripts/cmux-next/tree-commit-marker.sh ready "$c" 2>"$TMP/err") || status=$?
+}
+reset_cdn; ready_of "$app"
+check '[[ $status == 1 ]]' "ready: no marker and no published tree is not ready"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app"
+check '[[ $status == 0 ]] && grep -qx "key=$key" < <(printf "%s\n" "$out") && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=digest" < <(printf "%s\n" "$out")' "ready: with no marker, the commit's tree is found by its input digest"
+reset_cdn; publish_tree "$own"; ready_of "$app"
+check '[[ $status != 0 ]] && ! grep -q "via=" < <(printf "%s\n" "$out")' "ready: a tree whose publisher's manifest does not verify is not ready"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app" CMUX_TREE_READY_BY_DIGEST=0
+check '[[ $status == 1 ]]' "ready: CMUX_TREE_READY_BY_DIGEST=0 reads the marker only"
+reset_cdn; marker "$app" "$key" "$own"; ready_of "$app"
+check '[[ $status == 0 ]] && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=marker" < <(printf "%s\n" "$out")' "ready: a marker answers first"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$base"
+check '[[ $status == 1 ]]' "ready: another commit's published tree does not make a commit with other Rust inputs ready"
+
 # A build that bundled the newest published tree (base's) instead of its own.
 base_key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")
 # publish_tree_as <key> <publisher>: tree <key> published by <publisher>, with its manifest.
@@ -519,7 +538,7 @@ own_run "$own" 14 1; own_list 14; jobs_file 14 "$failed_jobs"; pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output"' "a failed build a retry will re-run keeps the tip pending"
 # Preflight is a required publisher stage on both resolver and wait surfaces.
 own_run "$own" 16; own_list 16
-jobs_file 16 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-gcp-lane-build-x64"],"created_at":"'"$(ago 1000)"'"}]}'
+jobs_file 16 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-need-l"],"created_at":"'"$(ago 1000)"'"}]}'
 pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=false" "$TMP/gh-output" && grep -q "cmux-tui tree preflight queued" "$TMP/summary"' "a stalled preflight leaves the tip to the resolver with its state"
 completed_run "$own" 17; set_runs "$no_runs"; jobs_file 17 "$preflight_failed"; pending

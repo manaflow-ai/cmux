@@ -94,6 +94,8 @@ mod receipt;
 use folder::prepare;
 #[path = "session_move_lane.rs"]
 mod lane;
+#[path = "session_move_prestage.rs"]
+mod prestage;
 #[cfg(test)]
 use lane::prefixed_branch;
 pub(crate) use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};

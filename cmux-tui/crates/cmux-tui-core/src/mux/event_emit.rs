@@ -208,6 +208,27 @@ impl Mux {
         }
     }
 
+    /// Tells subscribers that the selection moved in the workspace that holds `pane`: its active
+    /// screen, a screen's active pane, a pane's active tab, or the focused workspace. One
+    /// `selection-changed` carries all of them for that workspace, so a client that reads
+    /// selection deltas applies it with no snapshot; every other subscriber hears
+    /// `tree-changed`, as before. A pane no workspace holds any more sends `tree-changed`.
+    pub(super) fn emit_selection_changed_for_pane(&self, pane: PaneId) {
+        let workspace = self.with_state(|state| {
+            state.screen_of(pane).and_then(|(wi, _)| state.workspaces.get(wi)).map(|ws| ws.id)
+        });
+        self.emit_selection_changed_in(workspace);
+    }
+
+    /// [`Self::emit_selection_changed_for_pane`] for a workspace already known; `None` (it is
+    /// gone) sends `tree-changed`.
+    pub(super) fn emit_selection_changed_in(&self, workspace: Option<WorkspaceId>) {
+        match workspace {
+            Some(workspace) => self.emit(MuxEvent::TreeSelectionChanged(Some(workspace))),
+            None => self.emit(MuxEvent::TreeChanged),
+        }
+    }
+
     pub(super) fn emit_tree_delta(&self, delta: TreeDelta, selection_resync: bool) {
         #[cfg(test)]
         if let Some(revision) = delta.workspace_revision
