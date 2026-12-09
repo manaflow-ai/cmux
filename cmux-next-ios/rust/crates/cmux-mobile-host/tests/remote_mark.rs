@@ -149,6 +149,8 @@ enum Phone {
     Unpaired,
     /// No acpmux answers on the app's socket.
     Unanswered,
+    /// The app's acpmux takes the connection and the request, and never answers.
+    Hung,
 }
 
 /// This Mac's pairing store as the app's acpmux serves it on its unix socket: every
@@ -172,6 +174,7 @@ impl Store {
             Phone::Off => json!([other, record(Value::Null, false)]),
             Phone::Removed => json!([other, record(json!("2026-12-08T00:00:00Z"), true)]),
             Phone::Unpaired | Phone::Unanswered => json!([other]),
+            Phone::Hung => Value::Null,
         };
     }
 
@@ -179,7 +182,8 @@ impl Store {
         self.reads.load(Ordering::SeqCst)
     }
 
-    /// Serves the store on `path` (nothing there for [`Phone::Unanswered`]).
+    /// Serves the store on `path` (nothing there for [`Phone::Unanswered`]; for [`Phone::Hung`] it
+    /// reads and counts each request and answers none).
     fn serve(&self, path: &std::path::Path, phone: Phone) -> Option<tokio::task::JoinHandle<()>> {
         self.set(phone);
         if phone == Phone::Unanswered {
@@ -204,6 +208,9 @@ impl Store {
                                 }
                                 store.reads.fetch_add(1, Ordering::SeqCst);
                                 let devices = store.devices.lock().unwrap().clone();
+                                if devices.is_null() {
+                                    continue;
+                                }
                                 let result = json!({"tickets": [], "devices": devices});
                                 let answer = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
                                 if write.write_all(format!("{answer}\n").as_bytes()).await.is_err() {
@@ -584,7 +591,7 @@ fn judged(phone: Phone, unmarked: &'static str) -> Option<(&'static str, bool)> 
         Phone::On => None,
         Phone::Removed => Some(("device.revoked", false)),
         Phone::Unpaired => Some(("device.pending", true)),
-        Phone::Off | Phone::Unanswered => Some((unmarked, false)),
+        Phone::Off | Phone::Unanswered | Phone::Hung => Some((unmarked, false)),
     }
 }
 
@@ -660,6 +667,29 @@ async fn without_the_apps_acpmux_the_chief_lanes_agent_verbs_are_refused() {
     assert_eq!(answered["p1"]["ok"], json!(true), "{}", answered["p1"]);
     let ids: Vec<&Value> = lines.iter().map(|line| &line["id"]).collect();
     assert_eq!(ids, [ACPMUX_PROBE_ID, "p1"], "{lines:?}");
+}
+
+/// T45: an app's acpmux that takes hostd's connection and its `_acpmux/pair_list` and never
+/// answers fails closed: once hostd's wait for the store ends (3 s), the phone's agent verbs on a
+/// Chief lane it judges are refused (`chief.separate_agent_service`, not retryable) and never reach
+/// the owner, and the phone's conversation list on the same lane goes on. Without that wait the
+/// lane would hang behind the first agent verb.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_that_never_answers_refuses_the_chief_lanes_agent_verbs() {
+    let started = Instant::now();
+    let (answered, lines, reads) = chief_answers(true, ChiefAcpmux::Other, None, Phone::Hung).await;
+    let waited = started.elapsed();
+    for id in ["a1", "m1"] {
+        let answer = &answered[id];
+        assert_eq!(answer["ok"], json!(false), "{answer}");
+        assert_eq!(answer["data"]["reason"], json!("chief.separate_agent_service"), "{answer}");
+        assert_eq!(answer["data"]["retryable"], Value::Null, "{answer}");
+    }
+    assert_eq!(answered["p1"]["ok"], json!(true), "{}", answered["p1"]);
+    let ids: Vec<&Value> = lines.iter().map(|line| &line["id"]).collect();
+    assert_eq!(ids, [ACPMUX_PROBE_ID, "p1"], "{lines:?}");
+    assert!(reads > 0, "the store never got hostd's list request");
+    assert!(waited >= Duration::from_secs(3), "the lane did not wait for the store: {waited:?}");
 }
 
 /// The phone's mobile chat send `id` on `channel`, and its answer.
