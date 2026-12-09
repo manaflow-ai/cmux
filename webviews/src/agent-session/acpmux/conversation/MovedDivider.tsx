@@ -26,7 +26,13 @@ export function MovedDivider({ moved, localMachineName }: { moved: AcpmuxMoved; 
           : done;
 
   const divider = (
-    <div className="cv-moved" data-kind={kind} data-state={moved.landedMs === undefined && moved.moving ? "moving" : "landed"} role="separator" aria-label={label}>
+    <div
+      className="cv-moved"
+      data-kind={kind}
+      data-state={moved.landedMs === undefined && moved.moving ? "moving" : "landed"}
+      role="separator"
+      aria-label={label}
+    >
       <span className="cv-moved__rule" aria-hidden="true" />
       <span className="cv-moved__label">
         <Icon name={kind === "toCloud" ? "cloud" : "machine.remote"} size={14} className="cv-moved__icon" />

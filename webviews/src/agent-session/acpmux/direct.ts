@@ -10729,7 +10729,9 @@ export class AcpmuxDirectClient {
         }
       } else if (event.kind === "transferred_in") {
         // The move landed here: the newest divider still moving shows how long it took.
-        const row = [...this.rows.values()].reverse().find((r) => r.kind === "moved" && r.moved?.landedMs === undefined);
+        const row = [...this.rows.values()]
+          .reverse()
+          .find((r) => r.kind === "moved" && r.moved?.landedMs === undefined);
         if (row?.moved) {
           const landedMs = Math.max(0, event.at - row.at);
           this.rows.set(row.id, { ...row, version: row.version + 1, moved: { ...row.moved, landedMs, moving: false } });
@@ -10737,7 +10739,8 @@ export class AcpmuxDirectClient {
       } else if (event.kind === "moved" && isFailedMove(msg)) {
         // The move failed and the chat stayed: its divider goes (same `moveId`).
         const failed = typeof msg.moveId === "string" ? msg.moveId : undefined;
-        for (const [id, row] of this.rows) if (row.kind === "moved" && failed && row.moved?.moveId === failed) this.rows.delete(id);
+        for (const [id, row] of this.rows)
+          if (row.kind === "moved" && failed && row.moved?.moveId === failed) this.rows.delete(id);
       } else if (event.kind === "moved") {
         // acpmux moved the chat to another machine or cmux Cloud (`server/place_set.rs`): one
         // centered hairline divider where the handoff happened (`conversation/MovedDivider.tsx`).
@@ -10749,7 +10752,13 @@ export class AcpmuxDirectClient {
           // A move that just started shows "Moving to {machine}…" until the target's `transferred_in` lands; an
           // old one replayed from the transcript draws its plain line.
           const live = Date.now() - event.at < MOVE_LIVE_MS;
-          this.rows.set(id, { id, version: 1, at: event.at, kind: "moved", moved: live ? { ...moved, moving: true } : moved });
+          this.rows.set(id, {
+            id,
+            version: 1,
+            at: event.at,
+            kind: "moved",
+            moved: live ? { ...moved, moving: true } : moved,
+          });
         }
       } else if (event.kind === "policy_unenforced") {
         // The chat's policy is narrower than approve-all and its harness has no asking mode
