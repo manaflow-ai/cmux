@@ -1553,19 +1553,34 @@ if args.model_stub:
     # Run 48245890635 (staging codex) asked 80 times in 900 s and was answered machine.not_found every time: the
     # machine the chat named had left the list. Six not-founds in a row (about a minute) end the wait, and the red
     # names the machine's listed state and the chat's own error instead of a quarter hour of the same refusal.
+    # A chat placed on a pool spare names the spare at once; when the spare's making then fails, the backend deletes
+    # it and the chat makes a machine of its own (control.ts startThread, NotMade), so a not-found asks the chat which
+    # machine it holds now and follows it.
     gone_after = 6
+    stub_thread = thread_for_machine or (holder.get("thread_id") if isinstance(holder.get("thread_id"), str) else None)
+    machines_followed = [machine]
 
     def home_answer():
-        answer = v2_exec(machine, 'printf %s "$HOME"', timeout=120)
+        current = machines_followed[-1]
+        answer = v2_exec(current, 'printf %s "$HOME"', timeout=120)
         exec_tries.append(answer)
         if answer[0] == 0 and answer[1].startswith("/"):
             return answer
+        if answer[0] == 5 and stub_thread:
+            s_code, s_out, _s_err = bridge("status", stub_thread, "--json", timeout=60)
+            now_on = parsed(s_out).get("machine_id") if s_code == 0 else None
+            if isinstance(now_on, str) and now_on and now_on != current:
+                machines_followed.append(now_on)
+                return None
         if len(exec_tries) >= gone_after and all(t[0] == 5 for t in exec_tries[-gone_after:]):
             return "gone"
         return None
 
     exec_started = time.monotonic()
     found_home = poll(900, 10, home_answer)
+    if machines_followed[-1] != machine:
+        record("model stub machine moved", 0, "", "", machines=[clean(m) for m in machines_followed])
+        machine = machines_followed[-1]
     if found_home and found_home != "gone":
         home_code, home_out, home_err = found_home
     else:
@@ -1574,7 +1589,7 @@ if args.model_stub:
         waited = round(time.monotonic() - exec_started)
         home_err = (f"the machine ran no command in {waited} s ({len(exec_tries)} tries; the last: exit {last_code}: "
                     f"{clean(last_err or last_out, 400) or 'no output'}); machine: {v2_machine_state(machine)}; "
-                    f"chat: {v2_chat_failure(thread_for_machine or holder.get('thread_id'))}")
+                    f"chat: {v2_chat_failure(stub_thread)}")
     record("machine answers exec (model stub)", home_code, home_out, home_err)
     if home_code != 0:
         v2_delete_titled(machine, args.tag)
