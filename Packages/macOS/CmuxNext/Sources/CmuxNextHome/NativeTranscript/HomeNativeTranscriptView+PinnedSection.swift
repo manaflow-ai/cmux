@@ -47,7 +47,7 @@ extension HomeNativeTranscriptView {
     /// The room the pinned section and the setup card take under the header (the first-run panel starts below them).
     var pinnedSectionClearance: CGFloat {
         let bottoms = [pinned.flatMap { ($0.height ?? 0) > 0 ? $0.view.frame.maxY : nil },
-                       setupCard.flatMap { $0.height > 0 ? $0.view.frame.maxY : nil }].compactMap { $0 }
+                       setupCard.flatMap { $0.height > 0 && showsSetupCard ? $0.view.frame.maxY : nil }].compactMap { $0 }
         guard let bottom = bottoms.max() else { return 0 }
         return bottom - transcript.headerHeight + 8
     }
@@ -62,7 +62,7 @@ extension HomeNativeTranscriptView {
         var bottom: CGFloat?
         // A sized setup card keeps a usable height under a tall pinned section (many Needs you rows), which
         // gives up that room and clips; the card's page scrolls in what it gets.
-        let cardFloor = setupCard.map { min($0.height, Self.setupCardMinHeight) } ?? 0
+        let cardFloor = showsSetupCard ? setupCard.map { min($0.height, Self.setupCardMinHeight) } ?? 0 : 0
         if let pinned {
             let view = pinned.view
             let height = pinned.height ?? ceil(view.fittingSize.height)
@@ -76,7 +76,10 @@ extension HomeNativeTranscriptView {
             // Before its first size the page stays in the window at 1 pt (never hidden): a hidden web view
             // stops measuring, and the card would never report the height that shows it.
             // Taller than the room above the message box, the slot stops there and the page scrolls.
-            let shown = min(card.height, max(0, transcript.fieldTop - top - 8))
+            // Not over Meet Chief's rows (`showsSetupCard`): the page keeps its 1 pt and its measure.
+            let shown = showsSetupCard ? min(card.height, max(0, transcript.fieldTop - top - 8)) : 0
+            let alpha: CGFloat = showsSetupCard ? 1 : 0
+            if card.view.alphaValue != alpha { card.view.alphaValue = alpha }
             let frame = CGRect(x: x, y: top, width: width, height: max(shown, 1))
             if card.view.frame != frame { card.view.frame = frame }
             if shown > 0 { bottom = frame.maxY }
@@ -86,6 +89,11 @@ extension HomeNativeTranscriptView {
         if let dev = layoutChiefDevBar(top: bottom.map { $0 + 8 } ?? transcript.headerHeight + 6) { bottom = dev + 6 }
         transcript.rowsTopClearance = bottom.map { max(0, $0 - transcript.headerHeight + 4) } ?? 0
     }
+
+    /// The setup card has room: Meet Chief's rows (live, or kept over the chat's first messages) rest under the header
+    /// and already say what Chief needs (their connect row and failure cards), so a card over them would cover the
+    /// greeting or push every row down when the first message goes. It shows again when the rows are gone.
+    var showsSetupCard: Bool { chiefIntroRows == nil }
 
     /// The pinned section's widest.
     static let pinnedSectionMaxWidth: CGFloat = 640

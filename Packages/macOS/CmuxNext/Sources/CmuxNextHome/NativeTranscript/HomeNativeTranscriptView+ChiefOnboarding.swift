@@ -92,6 +92,7 @@ extension HomeNativeTranscriptView {
         let rows = chiefIntroRows
         let dark = chiefIntro.ink?.isDark ?? true
         if rows != nil { registerChiefIntroIcons() }
+        if transcript.topAlignsShortRows != (rows != nil) { needsLayout = true }  // the setup card gives way to the rows
         transcript.topAlignsShortRows = rows != nil
         let chief = transcript.conversationSummary?.participants.first { $0.agentClass == .chief }?.id
         homeStore.setIntroRows(rows?.rows(dark: dark) ?? [], author: chief ?? HomeIntroRow.cardAuthor, in: conversationID)
