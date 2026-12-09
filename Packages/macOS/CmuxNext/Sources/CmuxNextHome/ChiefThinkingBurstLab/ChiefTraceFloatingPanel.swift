@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The panel never becomes key (the composer keeps the keyboard), so its controls take the
 /// first click.
-final class LabFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+final class LabFirstMouseHostingView: NSHostingView<LabTraceInspectorView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -15,7 +15,7 @@ final class LabFirstMouseHostingView<Content: View>: NSHostingView<Content> {
 final class ChiefTraceFloatingPanel: NSObject {
     private let panel: NSPanel
     private let surface: OverlaySurfaceView
-    private let hosting: LabFirstMouseHostingView<LabTraceInspectorView>
+    private let hosting: LabFirstMouseHostingView
     private var clickMonitor: Any?
     private var isDrawer = false
     private var shownTraceID: UUID?
