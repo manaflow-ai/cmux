@@ -1,5 +1,7 @@
 public import Foundation
 @preconcurrency import Sparkle
+import CmuxUpdaterCore
+import Security
 
 /// Coordinates cmux's custom Sparkle update flow: owns the `SPUUpdater` and its
 /// ``UpdateDriver``, exposes the observable ``UpdateStateModel``, and sequences the
@@ -406,6 +408,9 @@ public final class UpdateController {
 
         var isDirectory: ObjCBool = false
         if fileManager.fileExists(atPath: installURL.path, isDirectory: &isDirectory) {
+            if isDirectory.boolValue {
+                removeStaleSparkleStaging(installURL: installURL)
+            }
             if !isDirectory.boolValue {
                 do {
                     try fileManager.removeItem(at: installURL)
@@ -427,6 +432,19 @@ public final class UpdateController {
             log.append("Ensured Sparkle installation cache at \(installURL.path)")
         } catch {
             log.append("Failed creating Sparkle installation cache: \(error)")
+        }
+    }
+
+    /// Sparkle never revisits `Installation` after an interrupted install, so drop old unsigned copies.
+    private func removeStaleSparkleStaging(installURL: URL) {
+        let removed = SparkleInstallationStaging(fileManager: fileManager) { appURL in
+            guard SparkleInstallationStaging.hasInfoPlist(appURL) else { return false }
+            var code: SecStaticCode?
+            guard SecStaticCodeCreateWithPath(appURL as CFURL, [], &code) == errSecSuccess, let code else { return false }
+            return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckNestedCode), nil) == errSecSuccess
+        }.removeStale(installationURL: installURL, currentInstallURL: hostBundle.bundleURL)
+        if !removed.isEmpty {
+            log.append("Removed \(removed.count) stale Sparkle staging item(s) from \(installURL.path)")
         }
     }
 }
