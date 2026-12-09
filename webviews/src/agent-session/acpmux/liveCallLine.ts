@@ -199,7 +199,7 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
             ? "noshape"
             : !drewShaped(shape.shaped, open)
               ? `drewShaped/${shapedMiss(shape.shaped, open)}`
-              : "turnOf"
+              : `turnOf/${turnMiss(shape.turn, basis.rows)}`
       }`;
     return;
   }
@@ -567,4 +567,21 @@ export function useLiveLineRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
     if (listens) drewLineRow(row);
   }, [listens, row]);
   return version === 0 ? row : lineCalledNow(row);
+}
+
+/// Debug: why `turnOf` failed.
+function turnMiss(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): string {
+  let start = rows.length;
+  while (start > 0 && rows[start - 1]!.kind !== "user") start -= 1;
+  const tail = rows.slice(start);
+  const set = new Set(rows);
+  const missing = turn.filter((row) => !set.has(row));
+  const extra = tail.filter((row) => !turn.includes(row));
+  const d = (row: AcpmuxRow) => {
+    const same = rows.filter((r) => r.id === row.id);
+    const other = same[0];
+    return `${row.kind}:${row.id.slice(-8)}:v${row.version}:n${same.length}${other ? `:bv${other.version}:${sameShape(other, row, COMPARE_DEPTH) ? "eqshape" : diffPath(other, row, COMPARE_DEPTH)}` : ":absent"}`;
+  };
+  const order = missing.length === 0 ? "order" : "";
+  return `tl=${turn.length}:bl=${tail.length}:miss=${missing.length}:extra=${extra.length}:${order}:first=${missing[0] ? d(missing[0]) : "-"}:x=${extra.slice(0, 2).map((r) => `${r.kind}:${r.id.slice(-8)}`).join(",")}:tk=${turn.slice(0, 4).map((r) => r.kind.slice(0, 3)).join(".")}`;
 }
