@@ -301,8 +301,52 @@ def cloud_main(dry: bool) -> int:
     return 0
 
 
+def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> list[str]:
+    """The ::error lines for channels whose oldest missing change is older than their bound, and a ::warning for a
+    channel whose lag could not be read. lags and bounds are keyed by channel name."""
+    out = []
+    for name, lag in lags.items():
+        bound = bounds[name]
+        if bound <= 0:
+            continue
+        if lag is None:
+            out.append(f"::warning title={name} channel lag unknown::the channel's commit is not in the fetched history")
+        elif lag >= bound:
+            out.append(f"::error title={name} channel behind::the {name} channel lacks a change {lag / 60:.1f} h old "
+                       f"(alarm at {bound / 60:.1f} h); newer builds exist. The heal tick may have held on the GITHUB_TOKEN floor: "
+                       f"read the point job of the newest run, rerun it or dispatch")
+    return out
+
+
+def lag_alarm_main() -> int:
+    """--lag-alarm: the detector that needs no GitHub call. It reads the channel files (files.cmux.com) and the checkout's
+    git history only, so it still speaks when the heal step is held by the GITHUB_TOKEN floor (2026-12-09: the shared
+    hour was spent, ticks 17:27 to 18:02Z held with 0 of 5000 left, success-green, while the Cloud machine channel sat
+    behind newer cmux-tui builds for about 2 h and the cloud image roll planned 'stays' on every tick). Exits 1 with an
+    ::error past CLOUD_ALARM_MIN (default 90, cmux-tui/ changes only) or HEAL_ALARM_MIN (default 180) of lag."""
+    branch = os.environ.get("BRANCH", "feat-cmux-next")
+    now = time.time()
+    lags: dict[str, float | None] = {}
+    for name, url, paths in (("Cloud machine", os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL), CLOUD_LAG_PATHS),
+                             ("acpmux", os.environ.get("CHANNEL_URL", f"https://files.cmux.com/cmux-tui/channels/{branch}.json"), ())):
+        try:
+            lags[name] = lag_minutes(channel_commit(url), branch, now, paths)
+        except Exception as err:  # noqa: BLE001 - one unread file must not hide the other
+            print(f"::warning title={name} channel unread::{err}")
+    bounds = {"Cloud machine": float(os.environ.get("CLOUD_ALARM_MIN", "90")),
+              "acpmux": float(os.environ.get("HEAL_ALARM_MIN", "180"))}
+    for name, lag in lags.items():
+        print(f"channel-lag-alarm: {name} lag {'unknown' if lag is None else f'{lag:.0f} min'} (alarm {bounds[name]:.0f})")
+    lines = lag_alarm_lines(lags, bounds)
+    for line in lines:
+        print(line)
+    return 1 if any(line.startswith("::error") for line in lines) else 0
+
+
 def main() -> int:
     dry = "--dry-run" in sys.argv[1:]
+    if "--lag-alarm" in sys.argv[1:]:
+        return lag_alarm_main()
     if "--cloud-machine" in sys.argv[1:]:
         return cloud_main(dry)
     repo = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
