@@ -1392,6 +1392,10 @@ fn a_promoted_partial_copy_comes_back_to_a_new_folder_and_resumes_only_after_und
         "the chat wrote this\n"
     );
     assert_eq!(std::fs::read_to_string(remote.join("app/src/c.rs")).unwrap(), "fn c() {}\n");
-    assert_eq!(after.len(), 8, "{:?}", after.keys());
+    // The source's files, the chat's own file and the sync's manifest: nothing more, nothing less.
+    let mut expected: Vec<&str> = source.keys().map(String::as_str).collect();
+    expected.extend(["app/chat.md", ".cmux-sync.json"]);
+    expected.sort_unstable();
+    assert_eq!(after.keys().map(String::as_str).collect::<Vec<_>>(), expected);
     assert_eq!(files(&plain), source, "the resume changed the source");
 }
