@@ -48,11 +48,13 @@ OVERFLOW_SWITCH = re.compile(
     # fallback off container/lane-host runners without Docker.
     # A gate job's fleet fallback may be the gate label on attempt 1 and Namespace on a re-run (owned_linux_spill.rung):
     # Leo, 2026-12-08, "I think it's fine to go to blacksmith or namespace at the least".
-    # The owned control-job label (cmux-lane-host-linux) overflows the same way when its job holds no secret.
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?|cmux-lane-host-linux)'|"
+    # The owned control-job label (cmux-lane-host-linux) leaves the owned pool on a re-run: rescue's ATTEMPT_ROUTED
+    # re-runs an attempt-1 job held past 120 s onto CI_GATE_LINUX (cmux#78052).
+    r"(?:github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)\s*\|\|\s*'cmux-lane-host-linux'|"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
-    r"\s*}}\s*(?:\s#.*)?$")
+    r")\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
@@ -78,8 +80,6 @@ REMAINING: dict[str, int] = {
     "language-boundaries.yml": 1,
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 3,
-    # handoff: SIGNER_HANDOFF_RUNNER names the signer that receives the NIGHTLY signing keys (RFD 0265).
-    "signer-key-handoff.yml": 1,
     # Already on feat-cmux-next when cmux#77433 ran this test (red on the base); recorded so a new line still fails.
     "cmux-next-media.yml": 2,
     "cmux-next-web-bundle-publish.yml": 2,
@@ -218,7 +218,7 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}")))
-        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-lane-host-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(

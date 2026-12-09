@@ -15,7 +15,7 @@ Two rules, one class each:
    or a write-scoped token (a `write` permission, `write-all`, `id-token: write`) on the job or, when the job sets
    none, on the workflow. The Namespace switch CI_GATE_LINUX counts as overflow too.
 2. SECRET_FREE_JOBS_OVERFLOW: a job on cmux-need-gate-control, cmux-need-gate or cmux-lane-host-linux that holds no secret
-   reads CI_OVERFLOW_LINUX, so a full pool never strands it.
+   reads CI_OVERFLOW_LINUX or CI_GATE_LINUX (the lane-host attempt-routed re-run), so a full pool never strands it.
 """
 from __future__ import annotations
 
@@ -37,8 +37,8 @@ GATE_VAR = "vars.CI_GATE_LINUX"  # the Namespace switch: hosted too
 
 def _overflows(runs_on: str) -> bool:
     return OVERFLOW_VAR in runs_on or GATE_VAR in runs_on
-# cmux-lane-host-linux too: the owned control-job label, which had no fallback, so its jobs waited with the
-# switch on while every owned host was full (2026-12-09).
+# cmux-lane-host-linux too: the owned control-job label, which had no fallback, so its jobs waited while every owned
+# host was full (2026-12-09); it leaves on a re-run through CI_GATE_LINUX (attempt-routed, cmux#78052).
 OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate", "cmux-lane-host-linux")
 SECRET_READ = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_][A-Za-z0-9_]*")
 APP_TOKEN_MINT = "actions/create-github-app-token"
@@ -139,15 +139,16 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
 
     def test_secret_free_pr_control_and_gate_jobs_overflow(self) -> None:
         bad = [f"{wf}: {job}" for wf, job, runs_on, held in jobs()
-               if held is None and any(label in runs_on for label in OVERFLOW_LABELS) and OVERFLOW_VAR not in runs_on]
+               if held is None and any(label in runs_on for label in OVERFLOW_LABELS) and not _overflows(runs_on)]
         self.assertEqual(bad, [], "a secret-free job on a pr-control or gate label cannot overflow while the pool is "
-                                  "full; put `vars.CI_OVERFLOW_LINUX ||` before its owned label")
+                                  "full; put `vars.CI_OVERFLOW_LINUX ||` (or the lane-host attempt-routed re-run) before its owned label")
 
     def test_the_lane_host_rule_sees_a_bare_lane_host_job(self) -> None:
         bare = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}"
         self.assertTrue(any(label in bare for label in OVERFLOW_LABELS) and OVERFLOW_VAR not in bare)
-        switched = bare.replace("|| 'cmux-lane-host-linux'", "|| vars.CI_OVERFLOW_LINUX || 'cmux-lane-host-linux'")
-        self.assertIn(OVERFLOW_VAR, switched)
+        routed = bare.replace("|| 'cmux-lane-host-linux'", "|| github.run_attempt > 1 && (vars.CI_GATE_LINUX || "
+                              "fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux'")
+        self.assertTrue(_overflows(routed))
 
     def test_the_runner_allowlist_sees_each_kind(self) -> None:
         self.assertEqual(foreign_runners("${{ vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 "
