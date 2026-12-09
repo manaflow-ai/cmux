@@ -1,0 +1,25 @@
+# These public-only tests read workflow policy but had no live invocation. Keep their assertions on the affected PR
+# and land path, including a workflow deletion that leaves a slow-check policy row pointing at a missing file.
+[step.ci-workflow-policy-regressions]
+job = "linux"
+land_gate = true
+timeout = 90
+title = "Workflow policy regressions"
+about = "nightly shelf cargo reuse, PR slow-check budgets, and cold Darwin build rerouting stay wired"
+inputs = [
+  ".github/workflows/**",
+  ".github/pr-slow-checks.json",
+  ".github/post-merge-checks.json",
+  "scripts/ci/app-store-shelf-check.sh",
+  "scripts/ci/app-store-shelf-cargo-key.sh",
+  "tests/test_ci_nightly_shelf_warm_target.py",
+  "tests/test_ci_pr_slow_checks.py",
+  "tests/test_ci_tui_cold_darwin_reroute.py",
+  "tests/test_ci_tui_routes_avoid_nightly_label.py",
+]
+run = '''
+set -e
+python3 tests/test_ci_nightly_shelf_warm_target.py
+python3 tests/test_ci_pr_slow_checks.py
+python3 tests/test_ci_tui_cold_darwin_reroute.py
+'''
