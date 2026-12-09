@@ -15,7 +15,6 @@ on:
         type: choice
         required: true
         options:
-          - cmux-fleet-linux-x64
           - cmux-freestyle-linux-x64
           - cmux-need-l
           - cmux-linux

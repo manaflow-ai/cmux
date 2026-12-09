@@ -52,7 +52,7 @@ jobs:
     # Off the label it watches: the fleet label, while the sweep is on its one-job repair VM. No repository
     # variable picks it (tests/test_ci_linux_runs_on_no_variable.py). GitHub-hosted Ubuntu starts nothing in
     # manaflow-ai (Leo, 2026-11-21: "the ci must flow").
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-m' }}
     timeout-minutes: 20
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
@@ -131,7 +131,7 @@ jobs:
           fi
           title="Runner label starved: $LABEL"
           lead="No queue janitor sweep has published a macos-pool-load snapshot for"
-          if [ "$LABEL" = "cmux-fleet-linux-x64" ]; then
+          if [ "$LABEL" = "cmux-need-m" ]; then
             roster="$(python3 scripts/ci/janitor_watchdog_roster.py || echo "unknown runner roster unknown: the roster read failed")"
           else
             # A one-job JIT label has no standing roster: the runner scaler mints a VM per queued job, so an
@@ -166,12 +166,12 @@ jobs:
           else
             why="The live roster could not be read, so whether the label is starved or saturated is unknown ($detail)."
           fi
-          if [ "$LABEL" = "cmux-fleet-linux-x64" ]; then
+          if [ "$LABEL" = "cmux-need-m" ]; then
             move="The sweep runs on \`$LABEL\` (a dispatch with \`on_fleet\`), so that label is likely booting no runners. Dispatch ci-queue-janitor.yml without \`on_fleet\` to run the sweep on its one-job repair VM \`cmux-need-secret-repair\`"
           else
             # Recover first, then tell: one real sweep on the fleet label, in its own concurrency group.
             if gh workflow run ci-queue-janitor.yml --ref main -f on_fleet=true -f dry_run=false; then
-              dispatched="This watchdog dispatched one real sweep with \`on_fleet=true\`, which runs on \`cmux-fleet-linux-x64\`"
+              dispatched="This watchdog dispatched one real sweep with \`on_fleet=true\`, which runs on \`cmux-need-m\`"
             else
               dispatched="This watchdog's dispatch of a sweep with \`on_fleet=true\` failed, so dispatch ci-queue-janitor.yml with \`on_fleet=true\` and \`dry_run=false\` by hand"
             fi

@@ -108,7 +108,7 @@ on:
         default: true
         type: boolean
       on_fleet:
-        description: "Run the sweep on cmux-fleet-linux-x64 instead of its one-job repair VM (the watchdog's recovery dispatch)"
+        description: "Run the sweep on cmux-need-m instead of its one-job repair VM (the watchdog's recovery dispatch)"
         required: false
         default: false
         type: boolean
@@ -164,7 +164,7 @@ jobs:
     # on 2026-11-20 the hosted pool served none of our jobs for 15 hours (Leo, 2026-11-21:
     # "the ci must flow"). No Blacksmith label (tests/test_ci_self_hosted_guard.sh
     # check_queue_janitor_runs_off_the_pools_it_judges).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-need-secret-repair' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-need-m' || 'cmux-need-secret-repair' }}
     # A sweep that lists the whole queue took up to 13 minutes on 2026-10-30; a timed-out
     # job skips the upload below, so this leaves room for the longest one seen.
     timeout-minutes: 30
