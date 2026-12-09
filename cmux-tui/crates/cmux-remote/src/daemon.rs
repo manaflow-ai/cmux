@@ -92,6 +92,7 @@ impl InboundLink {
         &self.evidence
     }
 
+    #[cfg(unix)]
     pub(crate) fn same_owner_kernel_peer(
         link: Box<dyn FrameLink>,
         peer_uid: u32,
@@ -99,6 +100,17 @@ impl InboundLink {
     ) -> Option<Self> {
         let evidence =
             InboundAuthEvidence::verified_same_owner_kernel_peer(peer_uid, effective_uid)?;
+        Some(Self::new(link, evidence))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn same_user_local_socket_peer(
+        link: Box<dyn FrameLink>,
+        peer: &cmux::local_socket::PeerIdentity,
+        our_user_sid: &str,
+    ) -> Option<Self> {
+        let evidence =
+            InboundAuthEvidence::verified_same_user_local_socket_peer(peer, our_user_sid)?;
         Some(Self::new(link, evidence))
     }
 

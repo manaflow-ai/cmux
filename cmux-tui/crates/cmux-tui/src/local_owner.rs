@@ -145,6 +145,8 @@ pub(crate) use carried_launch::CarriedLaunch;
 mod exit_with;
 mod install_key;
 #[cfg(windows)]
+pub(crate) use install_key::keep_std_handles_from_children;
+#[cfg(windows)]
 mod job_breakaway;
 mod owner_launcher;
 mod replace;
@@ -1107,7 +1109,7 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
         }
     }
     #[cfg(windows)]
-    install_key::keep_std_handles_from_children();
+    keep_std_handles_from_children();
     let spawn = |command: &mut Command| command.spawn();
     #[cfg(unix)]
     let child = spawn(&mut command)?;

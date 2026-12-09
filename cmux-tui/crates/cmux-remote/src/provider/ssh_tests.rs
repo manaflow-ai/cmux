@@ -267,3 +267,38 @@ async fn a_said_ssh_failure_carries_its_exit_before_its_stderr() {
         other => panic!("{other:?}"),
     }
 }
+
+/// ssh joins the remote command's words with spaces and the host's login
+/// shell splits them again. A comma word is double-quoted for PowerShell
+/// (which reads a bare `a,b` as an array); a POSIX shell must still hand
+/// `remote-link` the one argument `claude,codex`, and still expand `~`.
+#[cfg(unix)]
+#[test]
+fn the_remote_link_command_survives_a_posix_login_shell_with_quoted_hooks() {
+    let config = SshProviderConfig {
+        agent_hooks: vec!["claude".into(), "codex".into()],
+        ..SshProviderConfig::default()
+    };
+    let words = remote_link_command(&config);
+    assert_eq!(words.last().map(String::as_str), Some("\"claude,codex\""));
+    let joined = words.join(" ");
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", &format!("printf '%s\\n' {joined}")])
+        .env("HOME", "/home/test")
+        .output()
+        .unwrap();
+    let parsed: Vec<String> =
+        String::from_utf8(output.stdout).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(
+        parsed,
+        [
+            "/home/test/.local/bin/cmux-tui",
+            "remote-link",
+            "--stdio",
+            "--session",
+            "main",
+            "--agent-hooks",
+            "claude,codex",
+        ]
+    );
+}

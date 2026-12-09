@@ -232,7 +232,12 @@ impl SshBootstrapper {
         if installed.as_ref().is_some_and(|probe| self.same_build(probe).is_ok()) {
             return Ok(BootstrapOutcome::AlreadyInstalled);
         }
-        if !self.config.auto_install {
+        // A Windows host is never installed automatically (the installer is a
+        // POSIX `sh` script): its operator places cmux-tui.exe, so attach to
+        // any build there that speaks this link protocol, as without install
+        // rights.
+        let windows_host = installed.as_ref().is_some_and(|probe| probe.os == "windows");
+        if !self.config.auto_install || windows_host {
             // Without install rights the remote binary belongs to someone
             // else (a paired server's own installer, an operator). Attach to
             // any build that speaks this link protocol; the daemon's
@@ -1206,7 +1211,7 @@ impl fmt::Display for BootstrapError {
                 "this unpublished cmux-tui build cannot be uploaded from {local} to {remote}; use a published build or preinstall a matching remote binary"
             ),
             Self::WindowsRequiresWsl => formatter.write_str(
-                "native Windows cannot host the cmux-tui remote daemon yet; install a WSL 2 Linux distro with `wsl --install -d Ubuntu`, then connect through that Linux environment"
+                "this Windows host has no cmux-tui at the remote binary path, and a Windows host is not installed automatically; copy cmux-tui.exe (x86_64-pc-windows-gnu) to the host, put its folder on the user's PATH, and connect with `--remote-binary cmux-tui --no-install`, or connect through a WSL 2 Linux distro (`wsl --install -d Ubuntu`)"
             ),
             Self::ChecksumMismatch { package } => write!(
                 formatter,

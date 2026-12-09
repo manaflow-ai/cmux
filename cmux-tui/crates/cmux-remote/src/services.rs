@@ -1013,7 +1013,7 @@ impl DaemonServices {
     /// (`ServiceAuthority::mux_role`). `line_zlib`:
     /// the client listed zlib in its open metadata, so large lines to it go
     /// compressed and `opened` says so.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     async fn serve_mux_control_with_budget(
         mux_socket: Option<PathBuf>,
         mux_role: Option<Option<cmux_link::token::VmKind>>,
@@ -1024,7 +1024,7 @@ impl DaemonServices {
         let path = mux_socket.as_ref().ok_or_else(|| {
             ServicesError::Unavailable("mux control socket is not configured".into())
         })?;
-        let mut socket = connect_owned_unix_socket(path).await?;
+        let mut socket = connect_owned_mux_socket(path).await?;
         if let Some(role) = mux_role
             && let Err(refused) = crate::mux_carrier_role::stamp(&mut socket, role).await
         {
@@ -1043,11 +1043,11 @@ impl DaemonServices {
         }
         let stream = Arc::new(stream);
         send_opened_with(&stream, Lane::Interactive, line_zlib).await?;
-        let (reader, writer) = socket.into_split();
+        let (reader, writer) = split_mux_socket(socket);
         pump_mux_server_with_budget(stream, reader, writer, upload_budget, line_zlib).await
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     async fn serve_mux_control_with_budget(
         _mux_socket: Option<PathBuf>,
         _mux_role: Option<Option<cmux_link::token::VmKind>>,
@@ -1807,6 +1807,39 @@ async fn connect_owned_unix_socket(
     crate::admin::verify_unix_peer_owner(&stream)
         .map_err(|error| ServicesError::Unavailable(error.to_string()))?;
     Ok(stream)
+}
+
+/// The mux owner's socket, refused unless this daemon's user owns it.
+#[cfg(unix)]
+async fn connect_owned_mux_socket(path: &Path) -> Result<tokio::net::UnixStream, ServicesError> {
+    connect_owned_unix_socket(path).await
+}
+
+/// Windows: the mux owner's AF_UNIX socket (`cmux::local_socket`), refused
+/// unless our token user owns the socket file, spliced to a duplex.
+#[cfg(windows)]
+async fn connect_owned_mux_socket(path: &Path) -> Result<tokio::io::DuplexStream, ServicesError> {
+    crate::local_socket_windows::connect_owned(path).await.map_err(|error| {
+        if error.kind() == ErrorKind::PermissionDenied {
+            ServicesError::Unavailable(error.to_string())
+        } else {
+            ServicesError::Io(error)
+        }
+    })
+}
+
+#[cfg(unix)]
+fn split_mux_socket(
+    socket: tokio::net::UnixStream,
+) -> (tokio::net::unix::OwnedReadHalf, tokio::net::unix::OwnedWriteHalf) {
+    socket.into_split()
+}
+
+#[cfg(windows)]
+fn split_mux_socket(
+    socket: tokio::io::DuplexStream,
+) -> (tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>) {
+    tokio::io::split(socket)
 }
 
 #[derive(Debug)]

@@ -161,13 +161,16 @@ pub enum NetworkPeer {
     Iroh,
 }
 
-/// Kernel credentials verified to belong to the daemon's effective user.
+/// Kernel credentials verified to belong to the daemon's effective user (on
+/// Windows: the peer token passed `cmux::local_socket::peer_allowed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifiedKernelPeer {
+    #[cfg(unix)]
     uid: u32,
 }
 
 impl VerifiedKernelPeer {
+    #[cfg(unix)]
     pub fn uid(&self) -> u32 {
         self.uid
     }
@@ -203,11 +206,22 @@ pub enum InboundAuthEvidence {
 }
 
 impl InboundAuthEvidence {
+    #[cfg(unix)]
     pub(crate) fn verified_same_owner_kernel_peer(
         peer_uid: u32,
         effective_uid: u32,
     ) -> Option<Self> {
         (peer_uid == effective_uid).then_some(Self::Kernel(VerifiedKernelPeer { uid: peer_uid }))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn verified_same_user_local_socket_peer(
+        peer: &cmux::local_socket::PeerIdentity,
+        our_user_sid: &str,
+    ) -> Option<Self> {
+        cmux::local_socket::peer_allowed(peer, our_user_sid)
+            .is_ok()
+            .then_some(Self::Kernel(VerifiedKernelPeer {}))
     }
 }
 
