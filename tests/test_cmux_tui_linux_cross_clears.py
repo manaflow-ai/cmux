@@ -95,7 +95,10 @@ class LinuxCrossClears(unittest.TestCase):
                 "RUN_ATTEMPT": "2",
                 "HEAD_SHA": SHA,
                 "RUN_URL": f"https://github.com/{REPO}/actions/runs/100/attempts/2",
+                "CONTEXT": CONTEXT,
             }
+            # The step posts on its literal CONTEXT env (base_red_excuse reads it there): it must be this context.
+            self.assertEqual(step["env"]["CONTEXT"], CONTEXT)
             for name in step["env"]:
                 self.assertIn(name, env, f"the test sets the step's env {name}")
             result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, timeout=60)
@@ -173,7 +176,8 @@ class LinuxCrossClears(unittest.TestCase):
         self.assertEqual(len(red), 1)
         self.assertIn(f"context={CONTEXT}", red[0])
         (step,) = job()["steps"]
-        self.assertIn(f"context={CONTEXT}", step["run"])
+        self.assertEqual(step["env"]["CONTEXT"], CONTEXT)
+        self.assertIn('context="$CONTEXT"', step["run"])
         self.assertIn("state=success", step["run"])
 
     def test_it_clears_the_commit_the_plan_reddens(self) -> None:
