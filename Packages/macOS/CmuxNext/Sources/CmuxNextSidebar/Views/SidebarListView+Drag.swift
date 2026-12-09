@@ -474,7 +474,7 @@ extension SidebarListViewComponents {
         Motion.withoutAnimation {
             for view in drag.heldViews where view.isDescendant(of: self) && !views.contains(where: { $0 === view }) {
                 guard let row = view as? SidebarRowView else { kept.append(view); continue }
-                guard rowViews[row.key] === row, displayed.row(for: row.key) != nil, !suppressed.contains(row.key),
+                guard rowViews[row.key] === row, displayed.position(of: row.key) != nil, !suppressed.contains(row.key),
                       view.layer?.animation(forKey: "opacity") == nil else { continue }
                 view.alphaValue = 1
             }
@@ -578,7 +578,7 @@ extension SidebarListViewComponents {
             }
         }
         // A row the look leaves out (a placeholder a gap replaces) fades where it is; the next apply recycles it.
-        for (key, view) in rowViews where layout.row(for: key) == nil && !suppressed.contains(key) {
+        for (key, view) in rowViews where layout.position(of: key) == nil && !suppressed.contains(key) {
             SidebarDragSpring.fade(view, to: 0)
         }
         // A tile dropped among rows opens the list's slot underlay with the rows. The gap is the drop's one mark

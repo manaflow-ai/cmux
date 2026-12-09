@@ -15,7 +15,7 @@ extension SidebarListViewComponents {
     /// (to the middle when `centre`, else the least scroll) and flashes it. False when the list draws no row for it.
     func revealRow(_ id: WorkspaceID, centre: Bool) -> Bool {
         let key = SidebarRowKey.workspace(id)
-        if displayed.row(for: key) == nil, let workspace = model.workspace(id) {
+        if displayed.position(of: key) == nil, let workspace = model.workspace(id) {
             var lists = model.revealLists(of: id)
             var folds: Set<SidebarDoneFoldID> = []
             for list in lists {
@@ -29,7 +29,7 @@ extension SidebarListViewComponents {
             }
             // Projects and Recents folds groups past five behind one Show more: opening it can draw the row.
             if model.grouping.groupsByRecents { lists.append(.projects) }
-            if displayed.row(for: key) == nil, !Set(lists).isSubset(of: openShowMore) {
+            if displayed.position(of: key) == nil, !Set(lists).isSubset(of: openShowMore) {
                 openShowMore.formUnion(lists)
                 reload(animated: true)
             }

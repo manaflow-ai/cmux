@@ -4,7 +4,7 @@
 
     func toggle(_ key: SidebarRowKey) -> Bool {
         // A stale accessibility element must not toggle a fold that is no longer drawn.
-        guard list.displayed.row(for: key) != nil else { return false }
+        guard list.displayed.position(of: key) != nil else { return false }
         switch key {
         case let .doneFold(id):
             if list.openDoneFolds.remove(id) == nil { list.openDoneFolds.insert(id) }
