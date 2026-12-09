@@ -872,6 +872,103 @@ class WiringTests(unittest.TestCase):
         self.assertIn("actions: read", text[text.index("  guard:"):text.index("  nightly:")])
 
 
+class RateLimitedReads(unittest.TestCase):
+    """2026-12-09 00:06Z (runs 48193020068, 48193020161): the App token's hour was spent and both callers refused.
+    A spent token moves the read to the next one at once; with all spent the run waits, bounded, then says so."""
+
+    def setUp(self) -> None:
+        self.now = [1000.0]
+        self.slept: list[float] = []
+        self.calls: list[str | None] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now[0] += seconds
+
+    def github(self, limited: dict, wait_s: float = 600.0, fallback: str | None = "job") -> "guard.GitHub":
+        """LIMITED: token -> the clock time its budget is back."""
+
+        def request(url: str, token: str | None, sleep=None, **_kw) -> object:  # noqa: ANN001
+            self.calls.append(token)
+            back = limited.get(token, 0.0)
+            if self.now[0] < back:
+                sleep(back - self.now[0])  # _request hands a rate limit to its sleep
+            return {"token": token}
+
+        return guard.GitHub("o/r", "app", request, fallback=fallback, wait_s=wait_s, clock=lambda: self.now[0],
+                            sleep=self.sleep)
+
+    def test_a_spent_app_token_moves_to_the_job_token_without_waiting(self) -> None:
+        gh = self.github({"app": 1000.0 + 3000})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(gh.get("x"), {"token": "job"})
+            self.assertEqual(gh.get("y"), {"token": "job"})  # the spent token is not asked again
+        self.assertEqual((self.calls, self.slept), (["app", "job", "job"], []))
+        self.assertIn("moving to the next token", out.getvalue())
+
+    def test_every_token_spent_waits_for_the_earliest_reset(self) -> None:
+        gh = self.github({"app": 1000.0 + 300, "job": 1000.0 + 120})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gh.get("x"), {"token": "job"})
+        self.assertEqual(self.slept, [120.0])
+
+    def test_past_the_bound_it_refuses_as_rate_limited(self) -> None:
+        gh = self.github({"app": 1000.0 + 3000, "job": 1000.0 + 3000})
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(guard.RateLimited) as caught:
+            gh.get("actions/workflows/docs-channels.yml/runs?branch=main")
+        self.assertEqual(self.slept, [])
+        self.assertIn("rate limited on all 2 token(s)", str(caught.exception))
+        self.assertIn("600 s wait bound", str(caught.exception))
+
+    def test_the_bound_is_summed_over_the_run(self) -> None:
+        gh = self.github({"app": 1000.0 + 400}, wait_s=600, fallback=None)
+        with contextlib.redirect_stdout(io.StringIO()):
+            gh.get("x")
+            gh.spent_until["app"] = self.now[0] + 400  # spent again: 400 more would pass 600 in all
+            with self.assertRaises(guard.RateLimited):
+                gh.get("y")
+        self.assertEqual(self.slept, [400.0])
+
+    def test_a_no_wait_read_never_waits(self) -> None:
+        gh = self.github({"app": 1000.0 + 30, "job": 1000.0 + 30})
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(guard.RateLimited, "does not wait"):
+            gh.get("x", sleep=guard._no_wait)
+        self.assertEqual(self.slept, [])
+
+    def test_check_says_rate_limited_and_passes_both_tokens(self) -> None:
+        seen: list[tuple] = []
+
+        class Spent(guard.GitHub):
+            def __init__(self, repo, token, request=None, fallback=None, wait_s=0.0, **kw):  # noqa: ANN001
+                seen.append((token, fallback, wait_s))
+                super().__init__(repo, token, request, fallback=fallback, wait_s=wait_s, **kw)
+
+            def get(self, path, sleep=None):  # noqa: ANN001
+                raise guard.RateLimited("GET x: rate limited on all 2 token(s)", 900)
+
+        env = {"GH_TOKEN": "app", "GH_FALLBACK_TOKEN": "job"}
+        with unittest.mock.patch.object(guard, "GitHub", Spent), unittest.mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = guard.main(["check", "--repo", "o/r", "--before", "a" * 40, "--after", "b" * 40,
+                               "--rate-limit-wait", "240"])
+        self.assertEqual(code, 1)
+        self.assertEqual(seen, [("app", "job", 240.0)])
+        self.assertIn("GitHub rate limited the reads", out.getvalue())
+
+    def test_the_workflow_spreads_the_read_token_and_falls_back_to_the_job_token(self) -> None:
+        text = WORKFLOW.read_text()
+        self.assertIn("uses: ./.github/actions/app-token-spread", text)
+        self.assertIn("            .github/actions/app-token-spread\n", text)  # in the sparse checkout
+        check = text[text.index("Judge the commits"):text.index("Make sure Vercel deploys")]
+        self.assertIn("GH_FALLBACK_TOKEN: ${{ github" + ".token }}", check)
+        self.assertIn('--rate-limit-wait "$RATE_LIMIT_WAIT"', check)
+        docs = DOCS.read_text()
+        guard_job = docs[docs.index("  guard:"):docs.index("  nightly:")]
+        for name in ("CMUX_BOT_APP_KEY", "GLAEDA_ROUTE_APP_KEY", "CI_POOL_TOKEN_1", "CI_POOL_TOKEN_2"):
+            self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", guard_job)
+            self.assertIn(f"      {name}:\n", text)
+
+
 class RequestErrors(unittest.TestCase):
     """_request says what GitHub answered with an HTTP error, and waits out a short rate-limit reset."""
 

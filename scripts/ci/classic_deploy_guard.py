@@ -92,6 +92,14 @@ class NotForward(RuntimeError):
     """The push is not a fast-forward from the baseline; the deploy is refused."""
 
 
+class RateLimited(Unreadable):
+    """GitHub's rate limit refused a read; WAIT is how long its headers ask to wait, in seconds."""
+
+    def __init__(self, message: str, wait: float) -> None:
+        super().__init__(message)
+        self.wait = wait
+
+
 def load_config(path: Path) -> dict:
     config = json.loads(path.read_text())
     guard = config.get("deploy_guard")
@@ -176,10 +184,16 @@ def judge(config: dict, commits: list[str], files_of: Callable[[str], list[str]]
 
 # --- GitHub and Vercel readers -------------------------------------------------------------------------------------
 
-# How long one request may wait for a rate limit to reset, and how many times it retries, before it refuses as
-# unreadable. The refused deploy is cancelled only while Vercel still builds it, so the wait stays short. Every wait
-# is at least RATE_LIMIT_MIN_WAIT_S, so a "retry-after: 0" answer cannot spin.
+# How long one request may wait for a rate limit to reset, and how many times it retries, before it hands the limit
+# back as RateLimited. GitHub reads go through GitHub.get, which lets no request wait itself: a spent token moves the
+# read at once to the next token it holds (the minted read token, then the job token: each its own hourly budget),
+# and only with every token spent does it wait for the earliest reset, at most --rate-limit-wait seconds in one run
+# (RATE_LIMIT_TOTAL_WAIT_S unless the workflow says less), then refuses as "rate limited". 2026-12-09 00:06Z (runs
+# 48193020068, 48193020161): the cmux-bot App's hour (installation 175618676, minted by 124 workflow steps) was spent
+# with its reset past the 120 s one request waited, so the push guard and the docs deploy refused a range they never
+# judged and main stayed red. Every wait is at least RATE_LIMIT_MIN_WAIT_S, so "retry-after: 0" cannot spin.
 RATE_LIMIT_WAIT_S = 120.0
+RATE_LIMIT_TOTAL_WAIT_S = 600.0
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_MIN_WAIT_S = 1.0
 
@@ -235,18 +249,55 @@ def _request(url: str, token: str | None, method: str = "GET", accept: str = "ap
                 sleep(wait)
                 waited, retries = waited + wait, retries + 1
                 continue
+            if wait is not None:
+                raise RateLimited(f"{method} {url.split('?')[0]}: rate limited ({detail})", wait) from exc
             raise Unreadable(f"{method} {url.split('?')[0]}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             raise Unreadable(f"{method} {url.split('?')[0]}: {exc}") from exc
 
 
 class GitHub:
-    def __init__(self, repo: str, token: str | None, request: Callable[..., object] | None = None):
+    """GitHub REST reads on TOKEN, moving to FALLBACK while TOKEN's rate limit is spent (each its own hourly
+    budget: the minted read token's installation, and the repository's job token). With every token spent a read
+    waits for the earliest reset, at most WAIT_S summed over the run; past that, or for a read passed
+    sleep=_no_wait, it raises RateLimited."""
+
+    def __init__(self, repo: str, token: str | None, request: Callable[..., object] | None = None,
+                 fallback: str | None = None, wait_s: float = RATE_LIMIT_TOTAL_WAIT_S,
+                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):
         self.repo, self.token, self.request = repo, token, request
+        self.tokens: list[str | None] = list(dict.fromkeys(t for t in (token, fallback) if t)) or [token]
+        self.spent_until: dict[str | None, float] = {}
+        self.wait_s, self.waited, self.clock, self.sleep = wait_s, 0.0, clock, sleep
 
     def get(self, path: str, sleep: Callable[[float], None] | None = None) -> object:
-        return (self.request or _request)(f"{GITHUB_API}/repos/{self.repo}/{path}", self.token,
-                                          **({"sleep": sleep} if sleep else {}))
+        url, where = f"{GITHUB_API}/repos/{self.repo}/{path}", path.split("?")[0]
+        while True:
+            now = self.clock()
+            ready = [t for t in self.tokens if self.spent_until.get(t, 0.0) <= now]
+            if ready:
+                token = ready[0]
+                try:
+                    # _hand_back: a rate limit comes back here at once, so the next token or the run's one bounded
+                    # wait answers it, never a second wait inside _request.
+                    return (self.request or _request)(url, token, sleep=_hand_back)
+                except RateLimited as exc:
+                    self.spent_until[token] = self.clock() + max(exc.wait, RATE_LIMIT_MIN_WAIT_S)
+                    index = self.tokens.index(token) + 1
+                    print(f"::notice::GET {where}: token {index} of {len(self.tokens)} is rate limited "
+                          f"({str(exc)[:300]}); " + ("moving to the next token" if len(ready) > 1
+                                                     else "no other token has budget"))
+                    continue
+            wait = max(RATE_LIMIT_MIN_WAIT_S, min(self.spent_until[t] for t in self.tokens) - now)
+            if sleep is _no_wait or self.waited + wait > self.wait_s:
+                why = ("this read does not wait" if sleep is _no_wait else
+                       f"past this run's {self.wait_s:.0f} s wait bound ({self.waited:.0f} s already waited)")
+                raise RateLimited(f"GET {where}: rate limited on all {len(self.tokens)} token(s); the earliest "
+                                  f"resets in {wait:.0f} s, {why}", wait)
+            print(f"::notice::GET {where}: every token is rate limited; waiting {wait:.0f} s for the earliest reset "
+                  f"({self.waited + wait:.0f} of at most {self.wait_s:.0f} s this run)")
+            (sleep or self.sleep)(wait)
+            self.waited += wait
 
     def baseline(self, workflow: str, branch: str) -> str | None:
         """The commit of WORKFLOW's last green push run on BRANCH: the last deploy the guard let through. Every
@@ -409,7 +460,12 @@ def live_production_sha(config: dict, token: str, team: str, request: Callable[.
 
 
 def _no_wait(seconds: float) -> None:
-    raise Unreadable(f"rate limited for {seconds:.0f} s")
+    raise RateLimited(f"rate limited for {seconds:.0f} s", seconds)
+
+
+def _hand_back(seconds: float) -> None:
+    """_request's sleep inside GitHub.get: return the rate limit to GitHub.get, which owns the run's waiting."""
+    raise RateLimited(f"rate limited for {seconds:.0f} s", seconds)
 
 
 def live_baseline(config: dict, github: "GitHub", base: str, after: str) -> tuple[str, str | None]:
@@ -583,6 +639,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="whose last green push run is the baseline: this workflow for the push run, "
                             "docs-channels.yml for the docs role (a green push run has not deployed the docs "
                             "projects); both then skip what cmux.com serves when VERCEL_TOKEN is set")
+    check.add_argument("--rate-limit-wait", type=float, default=RATE_LIMIT_TOTAL_WAIT_S,
+                       help="seconds the run may wait in all for GitHub rate limits once every token is spent")
     check.add_argument("--baseline", choices=("auto", "before"), default="auto",
                        help="auto: judge every commit since this workflow's last green push run (else the seed "
                             "baseline); before: a dry run of --after alone")
@@ -599,7 +657,8 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config(args.config)
 
     if args.command == "check":
-        github = GitHub(args.repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+        github = GitHub(args.repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"),
+                        fallback=os.environ.get("GH_FALLBACK_TOKEN"), wait_s=args.rate_limit_wait)
         base = args.before
         try:
             if args.baseline == "auto":
@@ -620,6 +679,9 @@ def main(argv: list[str] | None = None) -> int:
                 commits = [args.after]  # a dry run of one commit
         except NotForward as exc:
             print(f"::error::Refused classic deploy: {exc}")
+            return 1
+        except RateLimited as exc:
+            print(f"::error::Refused: GitHub rate limited the reads of {base[:12]}..{args.after[:12]} ({exc})")
             return 1
         except Exception as exc:  # noqa: BLE001
             print(f"::error::Refused: the commits of {base[:12]}..{args.after[:12]} could not be read ({exc})")
@@ -645,7 +707,8 @@ def main(argv: list[str] | None = None) -> int:
         if not token or not team:
             print(f"::error::VERCEL_TOKEN and VERCEL_ORG_ID are needed to make sure {args.sha[:12]} deploys")
             return 1
-        github = GitHub(args.repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+        github = GitHub(args.repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"),
+                        fallback=os.environ.get("GH_FALLBACK_TOKEN"))
         try:
             def covering_head() -> str | None:
                 head = str(((github.get(f"git/ref/heads/{args.branch}", sleep=_no_wait) or {}).get("object")

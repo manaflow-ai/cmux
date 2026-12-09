@@ -171,7 +171,6 @@ class Workflows(unittest.TestCase):
         ("ci-main-full-suite.yml", "report"),
         ("ci.yml", "changes"),
         ("classic-api-guard.yml", "classic-api"),
-        ("classic-deploy-guard.yml", "guard"),
         ("cloud-chat-proof-nightly-dispatch.yml", "proof"),
         ("cloud-composer-journey.yml", "dispatch"),
         ("cloud-vm-image-full-bake.yml", "dispatch"),
