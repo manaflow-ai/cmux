@@ -181,11 +181,13 @@ import { useHarnessesListed } from "../catalog";
 import { agentName } from "../agents";
 import { type NewTabStartFailure, StartFailure } from "./StartFailure";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
+import { openAppLink, settingsLink } from "../links";
 import type { SuggestionOrder } from "./suggestionOrder";
 import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
 import { newTabIconColumnArm } from "./iconColumn.experiment";
 import { elementBox, reportToastAvoidance } from "../toastAvoidance";
 import { reportInputReadyWhenFocused } from "./inputReady";
+import { useSteadyRows } from "./useSteadyRows";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
@@ -822,7 +824,7 @@ export function NewTabScreen(props: Props) {
   const openSetup = useCallback((empty = false) => {
     if (onSetup.current)
       onSetup.current((agent) => resumeSend(() => continueAfterSetup.current(agent, undefined, empty === true)));
-    else openHarnessesPage();
+    else if (!openHarnessesPage()) openAppLink(settingsLink("models"));
   }, []);
   const wholeSelection = useRef(false);
   const composing = useRef(false);
@@ -1558,7 +1560,7 @@ export function NewTabScreen(props: Props) {
   // An address (a path, a URL) is never a prompt: its rows stay whatever the text names.
   // Staged or still-reading files go to an agent: only Ask rows stay (screenModel attachedRows).
   // So does a blue skill or command (`/emil-color`, `use /emil-color now`): screenModel commandRows.
-  const offered = profilePick
+  const offeredNow = profilePick
     ? suggested
     : attachments.length > 0 || reading.length > 0
       ? attachedRows(suggested)
@@ -1567,6 +1569,26 @@ export function NewTabScreen(props: Props) {
         : toolMentionsIn(text).length > 0 && !isAddress(typed.trim(), home, commandNames.leading)
           ? suggested.filter((row) => row.type === "ask" || row === exactRow)
           : suggested;
+  // The rows hold still while the text is the same (steadyRows.ts; Leo 2026-12-08: "the composer
+  // search area seems to sometimes have these errant suggestions flicker in and out of suggestion"):
+  // a row whose source drops it stays a second, and a new one comes in under the highlighted row.
+  const steadyQuery = [
+    typed,
+    profilePick?.url ?? "",
+    touched,
+    shell,
+    commandTyping,
+    usingCommand,
+    attachments.length,
+    reading.length,
+  ].join("\u0000");
+  // The row the person highlighted, else the row Return takes among the rows shown.
+  const offered = useSteadyRows(
+    offeredNow,
+    steadyQuery,
+    rowKey,
+    selected !== undefined && selected !== NO_ROW ? selected : steadyHighlight,
+  );
   const rows = text !== dismissed ? offered : NO_ROWS;
   // New host tabs or pages can shorten the rows under a highlight.
   // A highlighted row that went away (tab closed) hands Return back to the top row.
@@ -3497,6 +3519,13 @@ function ownsKeys(element: Element): boolean {
 
 /// The rows of closed suggestions: one list, so what reads `rows` sees no change.
 const NO_ROWS: ScreenRow[] = [];
+
+/// The row Return takes among the rows shown (`defaultSelection`), as a key: what the steady rows
+/// keep still when no row is highlighted by hand.
+function steadyHighlight(shown: readonly ScreenRow[]): string | undefined {
+  const row = shown[defaultSelection(shown as ScreenRow[])];
+  return row ? rowKey(row) : undefined;
+}
 
 /// A selection that matches no row's key.
 const NO_ROW = "";

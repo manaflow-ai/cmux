@@ -10,10 +10,22 @@ extension AgentPaneView {
     /// `ready` calls this again (``AgentPaneBridge/reply(to:)``). With a page host no reply does: by a read of the page's
     /// source, a page there gets no context with its document, and it asks `newTab.context` only after it listens.
     public func adoptNewTab(_ page: AgentPaneNewTab) {
+        adoptNewTab(page, replay: false)
+    }
+
+    func adoptNewTab(_ page: AgentPaneNewTab, replay: Bool) {
+        if !replay {
+            model.handshakeCwd = nil
+            model.startFolders.answer = nil
+        }
+        // Read before the model takes the context: a painted page that drew another screen until now keeps that
+        // screen's frame until it draws again.
+        let drewAnotherScreen = !replay && model.hasPainted && model.newTab.map { !$0.drawsSameScreen(as: page) } == true
         model.adoptNewTab(page)
         model.newTabPrepared = false
         model.newTabAdoptUnheard = !model.hasHandshake
         show(page, sending: model.newTabForPage)
+        if drewAnotherScreen { oweNewTabFrame() }
         // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
         shownPushes.flush(self)
     }
@@ -21,15 +33,16 @@ extension AgentPaneView {
     /// A parked spare takes `page`, the context a Cmd-T would give it, before the key (NewTabSparePool), unless it
     /// already draws that screen: its adoption then changes no screen. Only an untouched New Tab page that finished
     /// its handshake and first paint (an adopt event before React listens is lost); its handshake folder stays the
-    /// load's (``AgentPaneModel/newTabPrepared``), and its old remembered frame goes. Returns whether it took it.
+    /// load's (``AgentPaneModel/newTabPrepared``), its old remembered frame goes, and it is asked for the frame of
+    /// its new screen where it waits (``oweNewTabFrame()``). Returns whether it took it.
     @discardableResult
     public func prepareNewTab(_ page: AgentPaneNewTab) -> Bool {
         guard model.hasHandshake, model.hasPainted, model.newTab != nil, !model.userTouched,
               model.newTab?.drawsSameScreen(as: page) != true else { return false }
         model.adoptNewTab(page)
         model.newTabPrepared = true
-        redraw.forgetRememberedFrame()
         show(page)
+        oweNewTabFrame()
         return true
     }
 

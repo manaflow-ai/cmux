@@ -11,6 +11,7 @@ extension SidebarContainerView {
     /// card is the scaled `SidebarStyle.rowToPaneGap`. Flat styles have no pane gutter and retain
     /// their existing width and edge.
     public static var paneReach: CGFloat {
+        guard Metrics.cardEdgeIsSidebarSeam else { return 0 }
         let gutter = CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter
         return max(0, gutter + SidebarStyle.rowEdgeGap - SidebarStyle.rowToPaneGap)
     }

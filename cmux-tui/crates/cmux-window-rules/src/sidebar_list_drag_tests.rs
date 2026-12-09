@@ -1,7 +1,7 @@
 use super::*;
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
-    Rect { x, y, width, height, ..Default::default() }
+    Rect { x, y, width, height }
 }
 
 #[test]
@@ -95,7 +95,6 @@ fn morph_step_scales_the_grab_point_and_steps_into_a_group() {
             frame: rect(30.0, 80.0, 100.0, 60.0),
             grab_offset_x: 20.0,
             grab_offset_y: 20.0,
-            ..Default::default()
         }
     );
     // Back to its row, into a group one step in: x locks to the inset plus the step.

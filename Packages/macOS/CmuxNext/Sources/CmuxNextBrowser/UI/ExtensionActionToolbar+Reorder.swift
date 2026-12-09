@@ -16,8 +16,6 @@ extension ExtensionActionToolbar {
 
     func dragMoved(_ id: String, dx: CGFloat) {
         guard let target = dragTarget(id, dx: dx), let from = visibleIDs.firstIndex(of: id) else { return }
-        if dragHaptics.isIdle { dragHaptics.update(from) }
-        dragHaptics.update(target)
         let step = OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: slot)) + OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: slot))
         for (index, other) in visibleIDs.enumerated() {
             var shift: CGFloat = 0
@@ -34,7 +32,6 @@ extension ExtensionActionToolbar {
 
     func dragEnded(_ id: String, dx: CGFloat) {
         let target = dragTarget(id, dx: dx)
-        dragHaptics.reset()
         for button in buttons.values { button.layer?.setAffineTransform(.identity) }
         guard let target, target != visibleIDs.firstIndex(of: id) else { return }
         movePinned(id, to: target)

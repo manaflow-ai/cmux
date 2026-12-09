@@ -150,7 +150,7 @@ public struct DaemonLauncher: Sendable {
         let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
         DaemonLaunchTimings.shared.mark("daemon.binary_resolved")
         let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
-        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory)
+        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory, session: session, nextSupport: nextSupport(applicationSupport))
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
                                           rememberedSocket: socketMemory.socket(session: session).flatMap {
                                               DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil

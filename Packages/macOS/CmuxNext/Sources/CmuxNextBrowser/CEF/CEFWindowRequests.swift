@@ -103,7 +103,7 @@ final class CEFWindowRequests {
             guard let window = view.window, !view.isHiddenOrHasHiddenAncestor, let browser = host.visibleTab?.browserID else { return nil }
             let screen: (CGRect) -> CGRect = { window.convertToScreen(view.convert($0, to: nil)) }
             return CEFClickTarget(browser: browser, hostWindow: ObjectIdentifier(window), frame: screen(view.bounds),
-                                  occlusions: view.occlusionRects.map(screen))
+                                  occlusions: view.occlusionRects.map(screen), inTree: view.inTree.isInTree)
         }
     }
 }

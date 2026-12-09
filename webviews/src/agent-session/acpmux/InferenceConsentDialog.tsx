@@ -58,14 +58,16 @@ export function InferenceConsentDialog({
       <DialogTitle>
         {warn
           ? t("inferenceConsent.warnTitle")
-          : view.multiplier !== null
-            ? t("inferenceConsent.titleMore", { times: view.multiplier })
-            : t("inferenceConsent.title", { provider: view.provider })}
+          : view.free
+            ? t("inferenceConsent.titleFree", { provider: view.provider })
+            : view.multiplier !== null
+              ? t("inferenceConsent.titleMore", { times: view.multiplier })
+              : t("inferenceConsent.title", { provider: view.provider })}
       </DialogTitle>
       {/* The ask is one short paragraph: who may keep the data, and where it is turned off. The warning from
           Settings' switch keeps the full list, with the two modes' usage side by side. */}
       <DialogDescription>
-        {t("inferenceConsent.lead", { provider: view.provider })}
+        {t(view.free ? "inferenceConsent.leadFree" : "inferenceConsent.lead", { provider: view.provider })}
         {!warn && ` ${t("inferenceConsent.revoke")}`}
       </DialogDescription>
       {!warn && view.models.length > 0 && (

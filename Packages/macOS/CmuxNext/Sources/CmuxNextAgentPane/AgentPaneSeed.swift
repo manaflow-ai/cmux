@@ -189,7 +189,7 @@ public final class AgentPaneSeedSource {
     /// alone carries or starts (an outside chat to resume, past turns, another machine, a surface, a Cloud pick or
     /// hand-off, a missing folder, the workspace context, a first-prompt hold) keeps the chat on a page of its own.
     public var handsAfterHandshake: Bool {
-        guard read == nil, lateDraft == nil, sandboxResult == nil, cloudChatEnded == nil, firstPromptHold == nil,
+        guard read == nil, lateDraft == nil, sandboxResult == nil, firstPromptHold == nil,
               !workspaceContext, folderNeeded == nil, surface == nil, let value else { return false }
         return value.adopt == nil && value.surface == nil && value.host == nil && value.mode == nil && value.hostedMcpServers == nil
             && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses && !value.picksCloud

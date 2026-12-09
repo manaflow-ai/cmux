@@ -140,7 +140,11 @@ final class DropHighlightView: NSView {
     var labelText: String { label }
 
     func hide(animated: Bool) -> Bool {
-        guard isShowing else { return false }
+        guard isShowing else {
+            // A drop or cancel while a refused target's ring still fades out: it goes at once (classic).
+            if !animated, renderer.drivesOwnMotion { renderer.hide(animated: false) }
+            return false
+        }
         if renderer.drivesOwnMotion {
             isShowing = false
             refused = false

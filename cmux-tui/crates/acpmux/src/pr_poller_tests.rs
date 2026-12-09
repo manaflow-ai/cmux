@@ -602,3 +602,24 @@ async fn a_hanging_pull_read_is_refused_at_the_bound_naming_what_hung() {
     assert_eq!(a.pr["headRefOid"], HEAD);
     assert_eq!(poller.counters().failed, 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn revalidations_of_kept_bodies_are_bounded_per_minute() {
+    let poller = Poller::new(Reads::default(), Config { capacity: 1000.0, ..Config::default() });
+    let paths: Vec<String> = (0..40).map(|i| format!("repos/o/r/actions/runs/{i}")).collect();
+    for p in &paths {
+        poller.get(p, Duration::from_secs(30)).await.expect("first");
+    }
+    let first = poller.fetch.gets.load(Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(31)).await;
+    let mut stale = 0;
+    for p in &paths {
+        let a = poller.get(p, Duration::from_secs(30)).await.expect("kept");
+        if a.source == Source::Stale {
+            stale += 1;
+        }
+    }
+    let spawned = poller.fetch.gets.load(Ordering::SeqCst) - first;
+    assert!(spawned <= REVALIDATE_BURST as u64 + 1, "{spawned} revalidations");
+    assert!(stale >= 40 - REVALIDATE_BURST as usize - 1, "{stale} stale");
+}

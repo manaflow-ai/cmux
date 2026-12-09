@@ -984,6 +984,19 @@ class Swapper:
         staged.chmod(0o755)
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
+        if self.owner_takes_over():
+            # RFD 0082 path 8: an owner that advertises daemon-takeover-v1 is replaced by `server restart`, which
+            # starts the new owner beside it and hands over the listener and the session: no SIGTERM, no poll.
+            restart = self.cli(target, "server", "restart", timeout=APP_OWNER_SECS)
+            self.marks["takeover"] = time.monotonic()
+            if restart.returncode == 0 and (self.owner_pid(target, timeout=APP_OWNER_SECS) or pid) != pid:
+                self.marks["new_answered"] = time.monotonic()
+                before.unlink(missing_ok=True)
+                return
+            os.replace(before, target)  # the old owner kept the session: only the file goes back
+            raise RuntimeError(f"server restart did not take over from {pid}: "
+                               f"{(restart.stderr or restart.stdout).strip()[:200]}; {target} is back as it was")
+        # An owner without take-over (an older build) keeps the cold path.
         self.terminate_owner(new, pid)
         self.marks["sigterm"] = time.monotonic()
         if self.wait_for_new_owner(new, pid) is None:
@@ -997,6 +1010,17 @@ class Swapper:
                 self.hand_back(target, late)
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
+
+    def owner_takes_over(self) -> bool:
+        """The running owner's `identify` lists daemon-takeover-v1 (cmux-tui server restart then hands over warm)."""
+        sock = self.owner_sock or self.sock
+        if not sock:
+            return False
+        try:
+            caps = request(Path(sock), {"cmd": "identify"}, timeout=1.0).get("capabilities") or []
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return False
+        return "daemon-takeover-v1" in caps
 
     def handoff_to_file(self, pid: int, target: Path) -> int | None:
         """SIGTERM to the owner `pid`; the app's reconnect starts the next one from `target`. Returns

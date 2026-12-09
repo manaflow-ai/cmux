@@ -113,4 +113,71 @@ inline std::string JoinFilters(const std::vector<std::string>& filters) {
   return joined;
 }
 
+// True when a semicolon-delimited accept filter or extension entry contains
+// ".mhtml" or ".mht" (ASCII case-insensitive).
+inline bool ContainsMhtmlExtension(std::string_view entry) {
+  size_t start = 0;
+  while (start <= entry.size()) {
+    size_t end = entry.find(';', start);
+    if (end == std::string_view::npos) end = entry.size();
+    std::string_view token = entry.substr(start, end - start);
+    while (!token.empty() && (token.front() == ' ' || token.front() == '\t')) token.remove_prefix(1);
+    while (!token.empty() && (token.back() == ' ' || token.back() == '\t')) token.remove_suffix(1);
+    if (token.size() == 6 || token.size() == 4) {
+      std::string lower;
+      lower.reserve(token.size());
+      for (unsigned char c : token) {
+        lower.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+      }
+      if (lower == ".mhtml" || lower == ".mht") return true;
+    }
+    if (end == entry.size()) break;
+    start = end + 1;
+  }
+  return false;
+}
+
+// CEF's CefFileDialogCallback::Continue takes only file paths (no filter
+// index), so CefFileDialogManager::SelectFileDoneByDelegateCallback always
+// calls listener->FileSelected(file, /*index=*/0). Chromium's
+// SavePackageFilePicker (IDC_SAVE_PAGE on a savable HTML document) treats
+// `index` as 1-based with save_types_[0] == SAVE_PAGE_TYPE_UNKNOWN (-1),
+// which hits NOTREACHED() (SIGTRAP) in SavePackage::Init whenever index == 0.
+//
+// SavePackageFilePicker passes mode FILE_DIALOG_SAVE (3), an empty title, and
+// the single-extension MHTML filter {"mhtml"} (its multi-extension HTML
+// entries {"html", "htm"} are skipped by CEF's SelectFileToFileChooserParams),
+// so accept_filters/accept_extensions contain ".mhtml". Never intercept such a
+// dialog in CefDialogHandler::OnFileDialog: returning false lets Chromium's
+// native save panel supply the real 1-based index on child-window pages, and
+// cancels cleanly on in-tree pages (where the host runs its own Save Page As
+// flow without SavePackageFilePicker).
+inline bool IsUnsafeSavePackageDialog(int mode,
+                                      std::string_view title,
+                                      const std::vector<std::string>& accept_filters,
+                                      const std::vector<std::string>& accept_extensions) {
+  if (mode != 3) return false;  // FILE_DIALOG_SAVE only
+  if (!title.empty()) return false;
+  for (const auto& entry : accept_filters) {
+    if (ContainsMhtmlExtension(entry)) return true;
+  }
+  for (const auto& entry : accept_extensions) {
+    if (ContainsMhtmlExtension(entry)) return true;
+  }
+  return false;
+}
+
+// Whether OnFileDialog should route this dialog to the host app instead of
+// letting Chromium handle (or cancel) it.
+inline bool ShouldRouteFileDialogToHost(const FileDialogRoutes& routes,
+                                        int browser_id,
+                                        int mode,
+                                        std::string_view title,
+                                        const std::vector<std::string>& accept_filters,
+                                        const std::vector<std::string>& accept_extensions) {
+  if (!routes.ToHost(browser_id)) return false;
+  if (IsUnsafeSavePackageDialog(mode, title, accept_filters, accept_extensions)) return false;
+  return true;
+}
+
 }  // namespace cmux_shim
