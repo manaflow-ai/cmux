@@ -4521,6 +4521,10 @@ jobs:
           RATE_LIMIT_BUDGET_SECONDS = 300
           rate_limit_waits = 0
           rate_limit_spent = 0.0
+          # The job's own end (timeout-minutes: 20, this is its first step): a wait
+          # that would run past it, less 90 s, fails here with the reason instead
+          # of sleeping into the runner's kill (JOB_END_EPOCH, scripts/ci/job_deadline.py).
+          job_end = int(os.environ.get("JOB_END_EPOCH") or time.time() + 20 * 60)
 
           def rate_limit_delay(headers):
               retry_after = headers.get("Retry-After")
@@ -4545,6 +4549,7 @@ jobs:
                       if (
                           rate_limit_waits >= RATE_LIMIT_TRIES
                           or rate_limit_spent + delay > RATE_LIMIT_BUDGET_SECONDS
+                          or time.time() + delay + 90 > job_end
                       ):
                           print(
                               f"Rate limited reading {target_job}: HTTP {exc.code}, {why}; "
