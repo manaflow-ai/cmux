@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The hooks between a native tab-row button and the page popup it opens (RFD 0207: the page draws what a native
 /// button opens). Leo 2026-12-09: "can you have the swift buttons then the display is in react? the popover/react?"

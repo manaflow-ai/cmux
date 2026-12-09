@@ -39,7 +39,6 @@ extension PaneToolbarView {
         FocusRoute(.person, "Escape closed the page popup: back to its button").moveKeyboard(in: window, to: button)
     }
 
-
     /// A press of a tool with a click menu: the page's popup when the page draws it (RFD 0207), else its rows as a menu.
     func pressMenu(_ item: PaneTabRowTool, _ button: TitlebarBandButton?) -> NSMenu? {
         if item.popup, let button, togglePagePopup(item, from: button) { return nil }

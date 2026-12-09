@@ -105,9 +105,7 @@ final class PaneToolbar: PaneControlsRefreshing {
             guard let model, owner?.model === model, model.tabRow.nativeToolsEnabled else { return }
             model.onTabRowToolInvoked?(id, menuItemID)
         }
-        view.onNativeToolPopup = { [weak model, weak owner] id, rect in model.flatMap { owner?.model === $0 && $0.tabRow.nativeToolsEnabled ? $0.tabRowPopups.open?(id, rect) : nil } ?? false }
-        view.onNativeToolPopupClose = { [weak model, weak owner] id in if let model, owner?.model === model { model.tabRowPopups.close?(id) } }
-        model?.tabRowPopups.closed = { [weak view] id, reason in view?.pagePopupClosed(toolID: id, reason: reason) }
+        (view.onNativeToolPopup, view.onNativeToolPopupClose) = owner.popupHooks(closed: { [weak view] in view?.pagePopupClosed(toolID: $0, reason: $1) })
         view.onNativeToolURL = { [weak model, weak owner, weak view] id, menuItemID, url in
             guard let model, let view, owner?.model === model, model.tabRow.nativeToolsEnabled else { return }
             view.openURL(url)
@@ -119,9 +117,7 @@ final class PaneToolbar: PaneControlsRefreshing {
 
     private static func state(_ pane: PaneController) -> State {
         let displayedModel = pane.view.nativeToolOwner.model, isFocused = pane.isFocusedInWorkspace
-        // One rule in every window style: the chat's own (AgentPaneTabRow.nativeToolsEnabled, the tunable included).
-        let modelNative = displayedModel?.tabRow.nativeToolsEnabled == true
-        let nativeEnabled = modelNative && pane.view.barPosition == .top && !pane.view.isBandActive && !pane.view.hidesStrip && pane.view.shownStripHeight > 0 && pane.view.verticalTabs == nil
+        let nativeEnabled = displayedModel?.tabRow.nativeToolsEnabled == true && pane.view.barPosition == .top && !pane.view.isBandActive && !pane.view.hidesStrip && pane.view.shownStripHeight > 0 && pane.view.verticalTabs == nil
         let pinned = pane.services.settings.map { PaneToolbarButtonsSetting.current($0).pinned } ?? []
         let resolver = TabTitleResolver(services: pane.services), paneKinds = Set(pane.pane.tabs.compactMap { kind($0, isNewTabPage: resolver.isNewTabPage($0)) })
         guard let key = pane.stripModel.selectedID?.rawValue else { return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused) }
