@@ -22,14 +22,14 @@ final class BrowserEnginePreference {
     func follow(_ settings: SettingsController) {
         observation?.cancel()
         observation = Task { [weak self] in
-            for await engine in ObservationStream({ settings.snapshot.browserDefaultEngine }) {
+            for await engine in ObservationStream({ settings.loaded(\.browserDefaultEngine) }) {
                 guard let self else { return }
                 if self.defaultEngine != engine { self.defaultEngine = engine }
             }
         }
         siteObservation?.cancel()
         siteObservation = Task { [weak self] in
-            for await rules in ObservationStream({ BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current).rules(settings.snapshot.browserSiteEngines) }) {
+            for await rules in ObservationStream({ BrowserDRMFallback(variant: VariantSwitch.browserDRMFallback.current).rules(settings.loaded(\.browserSiteEngines)) }) {
                 guard let self else { return }
                 if self.siteEngines != rules { self.siteEngines = rules }
             }

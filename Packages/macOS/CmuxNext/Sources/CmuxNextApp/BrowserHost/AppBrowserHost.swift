@@ -113,7 +113,7 @@ final class AppBrowserHost {
         agentCursorSettingObservation?.cancel()
         // task-owner: lives as long as the host; event-driven (Observation)
         agentCursorSettingObservation = Task { [weak self] in
-            for await shown in ObservationStream({ settings.snapshot.browserShowAgentCursor }) {
+            for await shown in ObservationStream({ settings.loaded(\.browserShowAgentCursor) }) {
                 guard let self else { return }
                 self.inputBridge.isEnabled = shown
                 if !shown, let services = self.services {

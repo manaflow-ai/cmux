@@ -97,7 +97,7 @@ final class LocationTrailService {
         scopeObservation?.cancel()
         scopeObservation = Task { [weak self] in
             var last: String?
-            for await scope in ObservationStream({ settings.snapshot.navigationHistoryScope }) {
+            for await scope in ObservationStream({ settings.loaded(\.navigationHistoryScope) }) {
                 defer { last = scope }
                 guard let last, last != scope else { continue }
                 self?.notify()

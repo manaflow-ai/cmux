@@ -113,7 +113,7 @@ final class HangReportsController {
                 await self?.apply(false, settingOn: false)
                 return
             }
-            for await on in ObservationStream({ settings.snapshot.hangReports }) {
+            for await on in ObservationStream({ settings.loaded(\.hangReports) }) {
                 guard let self else { return }
                 await follow(settingOn: on, settings: settings, asks: asks, firstWindow: firstWindow)
             }

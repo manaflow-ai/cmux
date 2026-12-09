@@ -323,9 +323,9 @@ final class CEFSpareWindow {
         guard host == nil else {
             // Another spare was made since the take: this window has no use left. Closed in a later
             // run-loop callout, never inside the removal that called here.
-            MainRunLoopBlock.perform { [weak taken] in
+            MainRunLoopBlock.perform { [weak self, weak taken] in
                 guard let taken, let blank = taken.placeholder, taken.tabs.count == 1 else { return }
-                taken.placeholder = nil
+                self?.closePage(in: taken); taken.placeholder = nil
                 taken.removed(blank)
                 blank.close()
                 runtime.hosts[taken.key] = nil
@@ -482,16 +482,15 @@ extension CEFPaneHost {
     func closeSparePlaceholder(joined tab: CEFTab) {
         guard !holdsOwnTab, !isSpare, placeholder != nil, placeholder !== tab, tab.browserID != nil else { return }
         Task { @MainActor [weak self, weak tab] in
-            guard let self, let tab, let blank = self.placeholder, self.tabs.contains(where: { $0 === tab }) else { return }
+            guard let self, let blank = self.placeholder else { return }
+            guard let tab, self.tabs.contains(where: { $0 === tab }) else {
+                if !self.isSpare, self.tabs.count == 1, self.tabs.first === blank { self.runtime.spareWindowServing(self.key)?.giveBack(self, runtime: self.runtime) }
+                return
+            }
             // A spare page no tab took goes first: never the active tab, so Chromium's activation stays.
-            self.runtime.spareWindow.closePage(in: self)
-            self.placeholder = nil
-            // The joined tab is what this host shows: Chromium's activation
-            // after the close is this host's own, never a foreign one.
+            self.runtime.spareWindow.closePage(in: self); self.placeholder = nil
             if let browser = tab.browserID { self.lastActivated = browser }
-            self.removed(blank)
-            blank.close()
-            self.adoptParkedTabs()
+            self.removed(blank); blank.close(); self.adoptParkedTabs()
         }
     }
 

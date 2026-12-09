@@ -22,18 +22,16 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     let paneScope = ThemeScope(level: .workspace)
     let backdropState = PaneBackdropState()
     var wallpaperBadge: AccountWallpaperBadge?
-    private var paneBackgroundsObservation: OwnedTask?
+    let chromeGate = ChromeTokenPauseGate(); private var pausedHidesLoneTab: Bool?
     let contentHost = PaneContentAreaView()
     private(set) weak var content: NSView?
     let nativeToolOwner = PaneNativeToolOwner()
     var windowEntry = WindowEntryHandoff()
     var explicitBackingScale: CGFloat?
-    private var tokenObservation: OwnedTask?
     var onResize: (() -> Void)?
     var onPaneHeaderHeightChange: (() -> Void)?
     private var contentCornerRadius: CGFloat = 0
     var barPosition: TabBarPosition = .top { didSet { if barPosition != oldValue { updateBand() } } }
-    private var placementObservation: OwnedTask?
     var toolbar: PaneToolbar? { didSet { installToolbar(replacing: oldValue) } }
     var swapDrag: PaneSwapDrag?
     let agentTag = AgentPresenceTagView()
@@ -79,25 +77,27 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         reveal.hold(stripView, until: .tabs)
         reveal.hold(contentHost, until: .pane)
         agentTagObservation = observeAgentTag(stripModel).owned()
-        themeDidChange()
-        tokenObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, stripModel.hidesLoneTab, OmnibarPlacement.current) }) {
-                self?.needsLayout = true
-                self?.refreshBandHeight()
-            }
-        }.owned()
-        paneBackgroundsObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (DesignSettings.shared.paneBackgrounds, DesignSettings.shared.flourishes.paneArt) }) { self?.paintPaneBackdrop() }
-        }.owned()
-        placementObservation = Task { [weak self] in
-            for await (position, order, toolbar) in ObservationStream({
-                (DesignSettings.shared.tabBarPosition, DesignSettings.shared.tabBarOrder, DesignSettings.shared.browserToolbarPosition)
-            }) {
-                self?.barPosition = position
-                self?.barOrder = order
-                self?.toolbarPosition = toolbar
-            }
-        }.owned()
+        themeDidChange(); chromeGate.start { makeChromeTokenObservations() }
+    }
+
+    private func makeChromeTokenObservations() -> [OwnedTask] {
+        let stripModel = stripView.model
+        let (_, tokenLater) = ObservationStream.current({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, stripModel.hidesLoneTab, OmnibarPlacement.current) })
+        let (_, bgLater) = ObservationStream.current({ (DesignSettings.shared.paneBackgrounds, DesignSettings.shared.flourishes.paneArt) })
+        let (_, placeLater) = ObservationStream.current({ (DesignSettings.shared.tabBarPosition, DesignSettings.shared.tabBarOrder, DesignSettings.shared.browserToolbarPosition) })
+        return [
+            Task { [weak self] in for await _ in tokenLater { self?.needsLayout = true; self?.refreshBandHeight() } }.owned(),
+            Task { [weak self] in for await _ in bgLater { self?.paintPaneBackdrop() } }.owned(),
+            Task { [weak self] in for await (p, o, t) in placeLater { self?.barPosition = p; self?.barOrder = o; self?.toolbarPosition = t } }.owned(),
+        ]
+    }
+
+    func setChromeTokensPaused(_ paused: Bool) {
+        stripView.setTokenObservationPaused(paused); toolbar?.view.setRestObservationPaused(paused)
+        let prev = pausedHidesLoneTab; pausedHidesLoneTab = paused ? stripView.model.hidesLoneTab : nil
+        var refreshed = false
+        chromeGate.setPaused(paused, onResumeChanged: { let d = DesignSettings.shared; barPosition = d.tabBarPosition; barOrder = d.tabBarOrder; toolbarPosition = d.browserToolbarPosition; paintPaneBackdrop(); refreshBandHeight(); needsLayout = true; refreshed = true }, start: { makeChromeTokenObservations() })
+        if !paused, let prev, prev != stripView.model.hidesLoneTab, !refreshed { refreshBandHeight(); needsLayout = true }
     }
 
     @available(*, unavailable)

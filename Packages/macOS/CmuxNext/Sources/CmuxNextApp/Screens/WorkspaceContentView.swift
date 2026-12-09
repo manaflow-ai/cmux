@@ -24,7 +24,7 @@ final class WorkspaceContentView: LiveResizeHoldingView {
     }
     /// Cancelled on release by ``OwnedTask``'s own nonisolated deinit (cx-t7hu), so this view needs no deinit and does not
     /// depend on ``LiveResizeHoldingView``'s deinit isolation (nightly run 47262057604).
-    private var tokenObservation: OwnedTask?
+    private let chromeGate = ChromeTokenPauseGate()
     /// Target size and backing scale supplied by `WindowRootView.show(_:)` right before reveal
     /// so `awaitsFirstPaint` sees size/scale mismatches even when newly mounted or unhidden.
     var pendingRevealTarget: (size: CGSize, scale: CGFloat)?
@@ -57,9 +57,17 @@ final class WorkspaceContentView: LiveResizeHoldingView {
         addSubview(layoutView)
         bar.isHidden = true
         addSubview(bar)
-        tokenObservation = Task { [weak self] in
-            for await _ in ObservationStream({ Metrics.tabStripHeight }) { self?.needsLayout = true }
-        }.owned()
+        chromeGate.start { [makeTokenObservation()] }
+    }
+
+    private func makeTokenObservation() -> OwnedTask {
+        let (_, later) = ObservationStream.current({ Metrics.tabStripHeight })
+        return Task { [weak self] in for await _ in later { self?.needsLayout = true } }.owned()
+    }
+
+    func setChromeTokensPaused(_ paused: Bool) {
+        bar.setTokenObservationPaused(paused)
+        chromeGate.setPaused(paused, onResumeChanged: { needsLayout = true }, start: { [makeTokenObservation()] })
     }
 
     @available(*, unavailable)

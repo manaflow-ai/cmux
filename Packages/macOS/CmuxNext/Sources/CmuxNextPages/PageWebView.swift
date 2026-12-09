@@ -610,14 +610,11 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         }
     }
 
-    /// The theme carries the static status look (`data-status-indicators`, cx-sya4n) and the sidebar
-    /// cards' sizes (`--cmux-sidebar-card-*`): a change of the setting, of Reduce Motion or of the
-    /// sidebar's density or text size pushes the theme again.
+    private var hiddenDefer = HiddenChromeDeferral()
     func observeStatusLook() {
         statusLookObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.statusIndicator.animation, SidebarRowTokens.current.card) }) {
-                guard let self else { return }
-                self.applyTheme()
+                if let self { self.hiddenDefer.runOrDefer(in: self, bit: 1) { self.applyTheme() } }
             }
         }.owned()
         // Reduce Motion is not observable through Observation.
@@ -640,8 +637,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         let chatZoom = followsChatZoom
         uiScaleObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale, chatZoom ? DesignSettings.shared.agentPaneZoom : 1, DesignSettings.shared.pageMetrics) }) {
-                guard let self else { return }
-                self.applyUIScale()
+                if let self { self.hiddenDefer.runOrDefer(in: self, bit: 2) { self.applyUIScale() } }
             }
         }.owned()
     }
@@ -824,7 +820,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
-        applyTheme()
+        applyTheme(); hiddenDefer.clear(bit: 1); if window != nil, !isHiddenOrHasHiddenAncestor { hiddenDefer.flush(bit: 2) { applyUIScale() } }
         windowDidChangeChrome()
         if shouldFocusOnAttach, window != nil {
             shouldFocusOnAttach = false
@@ -854,7 +850,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         setChromiumVisibility(true); drawn.reconcile()
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
-        applyTheme()
+        applyTheme(); hiddenDefer.clear(bit: 1); if !isHiddenOrHasHiddenAncestor { hiddenDefer.flush(bit: 2) { applyUIScale() } }
         retryHeldCrashIfShown()
     }
 
@@ -865,7 +861,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); if superview != nil { applyTheme() }
+        themeFollower.rebind(); if superview != nil { applyTheme(); hiddenDefer.clear(bit: 1); if !isHiddenOrHasHiddenAncestor { hiddenDefer.flush(bit: 2) { applyUIScale() } } }
         let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)

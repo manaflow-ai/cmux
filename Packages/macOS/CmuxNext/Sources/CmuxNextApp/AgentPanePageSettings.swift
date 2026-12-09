@@ -39,15 +39,15 @@ final class AgentPanePageSettings {
         for task in [previewObservation, liveTreeObservation, editedFilesObservation, zoomObservation, composerObservation, reasoningSliderObservation, sidebarPreviewVariantObservation, diffColorsObservation, displayObservation, experimentsObservation] { task?.cancel() }  // a new controller replaces, never adds
         self.settings = settings
         // `sessions.promptSuggestions`: the pages, and the next acpmux daemon this app starts.
-        AgentPaneSuggestedTasks.shared.setting = { [weak settings] in settings?.snapshot.sessions.promptSuggestions ?? SessionSettings.promptSuggestionsDefault }
+        AgentPaneSuggestedTasks.shared.setting = { [weak settings] in settings?.loaded(\.sessions.promptSuggestions) ?? SessionSettings.promptSuggestionsDefault }
         // `agentPane.needsYou.enabled` (App Store): read as each new agent page is made.
-        AgentPaneTunables.needsYouInstalled = { [weak settings] in settings?.snapshot.agentPaneNeedsYouEnabled ?? false }
-        previewObservation = observe({ settings.snapshot.previewFeatures }, push: push) { $0.previewFeatures = $1 }; liveTreeObservation = observe({ settings.snapshot.liveTree }, push: push) { $0.liveTree = $1 }
-        experimentsObservation = observe({ settings.snapshot.experimentSwitches }, push: push) { $0.experiments = $1 }
-        editedFilesObservation = observe({ settings.snapshot.agentPaneEditedFiles }, push: push) { $0.editedFiles = $1 }
-        zoomObservation = observe({ settings.snapshot.agentPaneZoom }, push: push) { $0.zoom = $1 }
+        AgentPaneTunables.needsYouInstalled = { [weak settings] in settings?.loaded(\.agentPaneNeedsYouEnabled) ?? false }
+        previewObservation = observe({ settings.loaded(\.previewFeatures) }, push: push) { $0.previewFeatures = $1 }; liveTreeObservation = observe({ settings.loaded(\.liveTree) }, push: push) { $0.liveTree = $1 }
+        experimentsObservation = observe({ settings.loaded(\.experimentSwitches) }, push: push) { $0.experiments = $1 }
+        editedFilesObservation = observe({ settings.loaded(\.agentPaneEditedFiles) }, push: push) { $0.editedFiles = $1 }
+        zoomObservation = observe({ settings.loaded(\.agentPaneZoom) }, push: push) { $0.zoom = $1 }
         composerObservation = Task { [weak self] in
-            for await value in ObservationStream({ settings.snapshot.agentPaneComposer }) {
+            for await value in ObservationStream({ settings.loaded(\.agentPaneComposer) }) {
                 guard let self else { return }
                 // The reasoning slider is the Debug Settings toggle's, not cmux.json's.
                 composer = value.keepingDebugToggles(of: composer)
@@ -135,7 +135,7 @@ final class AgentPanePageSettings {
         composer.push(to: view)
         view.pushDiffColors(diffColors)
         // `sessions.allowFullAccess`, read per frame by the transport: a change applies at the next mode switch.
-        view.model.transport.allowsFullAccess = { [weak self] in self?.settings?.snapshot.sessions.allowsFullAccess ?? true }
+        view.model.transport.allowsFullAccess = { [weak self] in self?.settings?.loaded(\.sessions.allowsFullAccess) ?? true }
         view.pushDisplay(display)
         view.pushExperiments(experiments)
     }

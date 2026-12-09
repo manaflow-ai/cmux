@@ -209,7 +209,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         syncGuestTerminal()
         NewTabPage.suspendOmnibars(in: self); stoppedDrawing(currentTabKey)
         observation?.cancel(); observation = nil
-        tabItems.cancelAll() // a title or busy-dot change in a parked workspace maps no tab item
+        tabItems.cancelAll(); view.setChromeTokensPaused(true) // a title or busy-dot change in a parked workspace maps no tab item
         services.presentation.cancel(self)
     }
 
@@ -217,7 +217,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     /// shows the selection as it is now, with no page or surface made for a selection it passed.
     func resume() {
         guard isSuspended else { return }
-        isSuspended = false
+        isSuspended = false; view.setChromeTokensPaused(false)
         syncGuestTerminal()
         observe()
     }

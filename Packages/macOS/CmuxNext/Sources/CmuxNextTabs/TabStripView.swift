@@ -247,7 +247,7 @@ public final class TabStripView: NSView {
     /// Drag autoscroll steps on the window's one `MotionClock`; nothing else in the strip does.
     weak var motionClock: MotionClock?
     var observationTask: Task<Void, Never>?
-    var tokenObservationTask: Task<Void, Never>?
+    let tokenGate = ChromeTokenPauseGate()
     private(set) lazy var frameFixture = TabFrameFixture(strip: self) // the film's tab outline (motion.frameOwner.tabOutline)
 
     // MARK: Pointer state
@@ -452,8 +452,7 @@ public final class TabStripView: NSView {
         } else {
             observationTask?.cancel()
             observationTask = nil
-            tokenObservationTask?.cancel()
-            tokenObservationTask = nil
+            tokenGate.stop()
             frameFixture.stop()
             motionClock?.stop(self)
             motionClock = nil
