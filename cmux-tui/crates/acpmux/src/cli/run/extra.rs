@@ -1331,7 +1331,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         // Its own socket, a fresh daemon connection per client: none held here.
         #[cfg(unix)]
         Command::Host(PeerCmd::BrokerForward { owners, socket }) => {
-            crate::cli::host_broker_forward::run(owners, socket).await
+            crate::host_broker_forward::run(owners, socket).await
         }
         // Its own socket to the daemon, one per pipe (`host_pipe.rs`).
         #[cfg(all(unix, feature = "hub-carrier"))]
