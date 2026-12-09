@@ -134,7 +134,6 @@ jobs:
       # pending-notarization resume, so a timeout restarts the whole job. Wait up
       # to 4h, inside a job limit just under Blacksmith's 6h; the thin-variant
       # step keeps a shorter wait because its helpers process alongside this one.
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_HELPER_WAIT_TIMEOUT: 240m
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -978,6 +977,7 @@ jobs:
         id: latest_release
         if: (steps.guard_release_assets.outputs.skip_upload != 'true' || steps.guard_release_assets.outputs.resume_release_id != '') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1039,6 +1039,7 @@ jobs:
       - name: Upload release appcast to R2
         if: (steps.guard_release_assets.outputs.skip_upload != 'true' || steps.guard_release_assets.outputs.resume_release_id != '') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}

@@ -72,7 +72,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 90
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       TARGET_TAG: v0.64.25
       REPAIR_ROOT: ${{ github.workspace }}/.cmux-v0.64.25-repair
       APP_PATH: ${{ github.workspace }}/.cmux-v0.64.25-repair/cmux.app
@@ -112,6 +111,7 @@ jobs:
 
       - name: Download v0.64.25 DMG
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
           VERIFIED_DMG_SHA256: ${{ needs.verify-shipped.outputs.dmg_sha256 }}
         run: |
@@ -301,6 +301,7 @@ jobs:
       - name: Replace v0.64.25 GitHub release assets
         if: inputs.confirmation == 'v0.64.25'
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -310,6 +311,7 @@ jobs:
       - name: Replace stable R2 appcast when v0.64.25 is current
         if: inputs.confirmation == 'v0.64.25'
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}

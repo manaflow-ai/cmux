@@ -73,7 +73,6 @@ jobs:
       # Candidate mode only: the open pull request whose head this run signs.
       pr: ${{ steps.resolve.outputs.pr }}
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
       RELEASE_TAG: cmux-next-dev
@@ -175,6 +174,7 @@ jobs:
       - name: Resolve the source run
         id: resolve
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -223,6 +223,7 @@ jobs:
       - name: Require a successful app-producing job
         id: source-gate
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -248,6 +249,7 @@ jobs:
         id: source-artifact
         if: steps.source-gate.outputs.eligible == 'true'
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -296,6 +298,7 @@ jobs:
         id: stamp
         if: steps.source-artifact.outputs.archive != ''
         env:
+          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           APP_PATH: ${{ steps.unpack.outputs.app }}
           NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
