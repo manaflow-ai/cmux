@@ -79,7 +79,8 @@ impl Hub {
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
-        Ok(json!({"harnesses": rows}))
+        // Each row with its one verdict, which the picker, Settings and onboarding read.
+        Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&rows)}))
     }
 
     /// `_acpmux/harness/update {ids?}` (Update Everything, cx-1mbnu): checks

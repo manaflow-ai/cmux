@@ -329,6 +329,7 @@ mod person_prompt_at;
 mod personal_stats;
 #[cfg(test)]
 mod phone_floor_tests;
+mod pick_view;
 mod place_migrate;
 pub mod plan_build;
 mod policy_gate;
@@ -1434,6 +1435,8 @@ pub struct Hub {
     /// Harnesses whose last model probe failed, with the reason; reported in
     /// `_acpmux/models` and `_acpmux/harnesses` (`probeError`).
     pub probe_errors: StdMutex<HashMap<String, String>>,
+    /// What the model picker's rule remembers (`pick_rule.rs`, `pick_view.rs`).
+    pub(crate) pick_memory: StdMutex<crate::pick_rule::Memory>,
     /// Lifecycle timers (the idle harness exit) run on this clock.
     pub(super) clock: StdMutex<Arc<dyn crate::clock::Clock>>,
     /// A session harness unused for this long exits (`idle.rs`); None: never.
@@ -1991,6 +1994,7 @@ impl Hub {
             ends_moved: Notify::new(),
             launchers: StdMutex::new(HashMap::new()),
             probe_errors: StdMutex::new(HashMap::new()),
+            pick_memory: StdMutex::new(Default::default()),
             clock: StdMutex::new(crate::clock::TokioClock::new()),
             idle_child: StdMutex::new(Some(IDLE_CHILD)),
             idle_policy: std::sync::atomic::AtomicU8::new(IdlePolicyKind::Static as u8),
