@@ -97,7 +97,7 @@ const FF_OMNIBAR = {
     },
   ],
   workspaces: [
-    { id: "workspace-chief", name: "chief-pet-default-off", detail: "~" },
+    { id: "workspace-chief", name: "chief-default-off", detail: "~" },
     { id: "workspace-toolbar", name: "toolbar-diffviewer", detail: "~" },
     { id: "workspace-efficiency", name: "app-efficiency", detail: "~" },
   ],

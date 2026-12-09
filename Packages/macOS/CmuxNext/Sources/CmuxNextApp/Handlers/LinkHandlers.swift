@@ -78,8 +78,8 @@ enum LinkHandlers {
     /// target, else the focused pane's selected tab when it is one. Nil
     /// for anything else, which the daemon tab path resolves or refuses.
     static func agentTab(_ invocation: ActionInvocation, services: AppServices) -> String? {
-        let explicit = [invocation.target, invocation["tab"]?.targetValue, invocation["pane"]?.targetValue]
-            .compactMap { $0 }.first { $0.kind == .tab || $0.kind == .pane }
+        let candidates: [ActionTargetRef?] = [invocation.target, invocation["tab"]?.targetValue, invocation["pane"]?.targetValue]
+        let explicit: ActionTargetRef? = candidates.compactMap { $0 }.first { (target: ActionTargetRef) -> Bool in target.kind == .tab || target.kind == .pane }
         if let explicit {
             return explicit.kind == .tab && services.agentTabs.isAgentTab(explicit.id) ? explicit.id : nil
         }
