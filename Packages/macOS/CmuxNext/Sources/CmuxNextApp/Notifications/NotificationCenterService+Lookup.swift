@@ -36,6 +36,14 @@ extension NotificationCenterService {
         guard let services, services.appActiveSource() else { return false }
         return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID }
     }
+    /// The exact `tab` (on its own machine, so a forked machine's same-id tab does not match)
+    /// is the focused content of the key window while cmux is active.
+    func isViewed(_ tab: TabModel) -> Bool {
+        guard let services, services.appActiveSource(), let machine = owner(of: tab)?.machineID else { return false }
+        return services.windows.controllers.contains { controller in
+            ownsKey(controller) && viewedTab(controller) == tab.id && controller.content?.daemon.machineID == machine
+        }
+    }
     /// `c`'s window is key, or a window it owns is: a Chromium page (an agent chat) takes the key from it (cmux#42210).
     func ownsKey(_ c: WindowController) -> Bool { _ = viewedRevision; return c.focus.state.windowKey || c.window?.holdsKeyboard(key: services?.keyWindowSource()) == true }
 
@@ -231,14 +239,14 @@ extension NotificationCenterService {
     static let attentionRingBase: UInt64 = 1 << 62
 
     /// A viewed tab reads its notifications and needs-you requests at once (cmux#42210), so it draws no ring (a mark stays). A tab a strip press holds is no look yet: it rings until the click's mouse-up blinks it out (cmux#46908).
-    func readsOnSight(_ t: TabModel) -> Bool { reads(.focus, t) && isViewed(t.id) && !viewHolds.contains(t.id) }
+    func readsOnSight(_ t: TabModel) -> Bool { reads(.focus, t) && isViewed(t) && !viewHolds.contains(t.id) }
     /// Going into `t`'s pane by `trigger` reads its ring: it clears every reason the ring draws for, an unread notification, a needs-you request, a mark (a click) and a finished turn (`turn`), by the policy.
     func reads(_ trigger: NotificationTrigger, _ t: TabModel, turn: Bool = false) -> Bool { let p = NotificationPolicy(prefs: preferences), finished = turn && agentFinished[t.id] != nil && t.agentSession != nil && DesignSettings.shared.attention.rings(agentChat: true); return (t.hasUnread || t.attention != nil || t.markedUnread || finished) && (!t.hasUnread || p.clears(trigger, for: source(of: t))) && (!t.markedUnread || trigger == .click) && (t.attention == nil || p.clears(trigger, for: .agent)) && (!finished || p.clears(trigger, for: .agent)) }
     /// The person went into ringing `pane` (a focus, a click) in the window they look at, its keys or a loading chat's page not attached yet: read it now (cmux#46908). A press on this pane reads it by its click, after a strip press holds it; one elsewhere (a sidebar row) is no look at it.
     func readOnEntry(_ pane: LayoutPaneID, click: Bool, in content: WorkspaceContentController) -> Bool {
         guard let services, services.appActiveSource(), click || NSApp?.currentEvent.map({ [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) && clickedTab(in: $0.window, at: $0.locationInWindow)?.pane == pane }) != true,
               let window = services.windows.controllers.first(where: { $0.content === content }), window.shownTopPage == nil, ownsKey(window) || services.windows.active === window && services.keyWindowSource().map({ services.windows.owner(of: $0) == nil }) == true,
-              let model = content.paneModel(key: pane.rawValue), let id = shownTab(of: model), !viewHolds.contains(id), let tab = model.tabs.first(where: { $0.id == id }), reads(click ? .click : .focus, tab, turn: true) else { return false }
+              let model = content.paneModel(key: pane.rawValue), let id = content.panes[pane]?.stripModel.selectedID?.rawValue ?? shownTab(of: model), !viewHolds.contains(id), let tab = model.tabs.first(where: { $0.id == id }), reads(click ? .click : .focus, tab, turn: true) else { return false }
         interacted(click ? .click : .focus, tab: tab); return true
     }
     /// Of the panes in `removed` (their mark just went away), those the person went into, focus included (cmux#42210: its
@@ -273,7 +281,22 @@ extension NotificationCenterService {
 
     func hideAttentionRing(of tab: TabModel) { ringHides.hide(tab, owner: highlightKey(for: tab)) }
 
-    private func highlightKey(for tab: TabModel) -> HighlightKey {
+    /// Whether `tab` currently draws the opt-in local agent turn-end ring (suppressed while running a turn).
+    func hasAgentFinishedRing(_ tab: TabModel, on daemon: DaemonService) -> Bool {
+        guard daemon.isLocal, let chat = tab.agentSession,
+              DesignSettings.shared.attention.rings(agentChat: true),
+              agentFinished[tab.id] != nil else { return false }
+        return !AgentTurnStateStore.shared.runsTurn(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == MachineRegistry.localID })
+    }
+
+    /// Clears a local agent turn-end ring on `tab` (for example when toggled off with Option-Command-U).
+    func clearAgentFinished(_ tab: TabModel) {
+        guard agentFinished[tab.id] != nil else { return }
+        agentFinished[tab.id] = nil
+        quietAgentFinishes.remove(tab.id)
+    }
+
+    func highlightKey(for tab: TabModel) -> HighlightKey {
         let daemon = services?.machines.daemon(forTab: tab)
         return HighlightKey(machine: daemon?.machineID ?? MachineRegistry.localID,
                             session: daemon?.identity?.session, id: tab.id)

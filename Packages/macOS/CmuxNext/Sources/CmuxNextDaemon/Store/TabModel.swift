@@ -77,25 +77,53 @@ public final class TabModel: Identifiable {
     @ObservationIgnored private var recordMarkedUnread = false
     /// A mark or clear this client sent that the record has not echoed yet.
     @ObservationIgnored private var pendingMarkedUnread: Bool?
+    /// Monotonic sequence of local `markedUnread` writes so rapid toggles never let an older
+    /// response or unrelated `applyState` clobber a newer toggle.
+    @ObservationIgnored private var markedUnreadWriteSeq: UInt64 = 0
+    @ObservationIgnored private var pendingMarkedUnreadSeq: UInt64 = 0
+    /// True while ``TabReads`` is driving `pendingMarkedUnread` to the daemon.
+    @ObservationIgnored private var markedUnreadWriteInFlight = false
 
     /// Shows `marked` now, before the daemon's `tab.update` answers: the
     /// round trip (hundreds of ms on a busy daemon) is never on the visible
     /// path of Mark Tab Read/Unread. The record's echo of `marked` settles it.
-    public func expectMarkedUnread(_ marked: Bool) {
+    @discardableResult
+    public func expectMarkedUnread(_ marked: Bool) -> UInt64 {
+        markedUnreadWriteSeq &+= 1
         pendingMarkedUnread = marked
+        pendingMarkedUnreadSeq = markedUnreadWriteSeq
         publishMarkedUnread()
+        return markedUnreadWriteSeq
     }
 
     /// Whether this client's write of `marked` still waits for the record's echo (``TabReads``).
     public func expectsMarkedUnread(_ marked: Bool) -> Bool { pendingMarkedUnread == marked }
 
+    /// Current pending `(marked, seq)` for ``TabReads``'s serialized per-tab writer.
+    public var currentPendingMarkedUnread: (marked: Bool, seq: UInt64)? {
+        pendingMarkedUnread.map { ($0, pendingMarkedUnreadSeq) }
+    }
+
+    /// Marks `seq` in flight so an unrelated `applyState` carrying the pre-toggle value cannot settle it early.
+    public func beginMarkedUnreadWrite(seq: UInt64) {
+        if pendingMarkedUnreadSeq == seq { markedUnreadWriteInFlight = true }
+    }
+
+    /// Marks `seq` answered by the daemon; settles `pendingMarkedUnread` when the record already echoes it.
+    public func finishMarkedUnreadWrite(seq: UInt64) {
+        guard pendingMarkedUnreadSeq == seq else { return }
+        markedUnreadWriteInFlight = false
+        if pendingMarkedUnread == recordMarkedUnread { pendingMarkedUnread = nil }
+    }
+
     /// Rolls back ``expectMarkedUnread(_:)`` when the write of `marked`
     /// failed. A newer pending value (a second toggle) stays.
-    public func dropExpectedMarkedUnread(_ marked: Bool) {
-        guard pendingMarkedUnread == marked else { return }
+    public func dropExpectedMarkedUnread(_ marked: Bool, seq: UInt64? = nil) {
+        guard pendingMarkedUnread == marked, seq == nil || pendingMarkedUnreadSeq == seq else { return }
         rollbacks.rolledBack("marked-unread", tab: id)
         holdKeyReads()
         pendingMarkedUnread = nil
+        markedUnreadWriteInFlight = false
         publishMarkedUnread()
     }
 
@@ -418,7 +446,7 @@ public final class TabModel: Identifiable {
         if attention != shownAttention { attention = shownAttention }
         if recordMarkedUnread != record.markedUnread { resumeKeyReads() }
         recordMarkedUnread = record.markedUnread
-        if pendingMarkedUnread == record.markedUnread { pendingMarkedUnread = nil }
+        if !markedUnreadWriteInFlight, pendingMarkedUnread == record.markedUnread { pendingMarkedUnread = nil }
         publishMarkedUnread()
         if backURLs != record.back { backURLs = record.back }
         if forwardURLs != record.forward { forwardURLs = record.forward }
