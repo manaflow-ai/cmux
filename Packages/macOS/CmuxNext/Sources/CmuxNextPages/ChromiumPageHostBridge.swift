@@ -83,6 +83,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// The sender asks out now, one per context: the messages of a context that arrive while its
     /// ask is out wait for that ask instead of each sending its own.
     private var senderAsks: [Int: Task<ChromiumPageHostWire.Sender?, Never>] = [:]
+    /// Test hook after a second caller has joined an in-flight sender ask.
+    var onSenderAskJoined: (() -> Void)?
     /// Which documents the kept senders are of: a commit or a renderer's end starts a new one, and an
     /// ask that answers after that keeps nothing (a new renderer may number its contexts again).
     private var senderEpoch = 0
@@ -406,14 +408,18 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// first-paint report waited behind them until the loading state gave up). Nil when no try answered.
     func sender(of context: Int) async -> ChromiumPageHostWire.Sender? {
         if let known = senders[context] { return known }
-        if let out = senderAsks[context] { return await out.value }
         let epoch = senderEpoch
+        if let out = senderAsks[context] {
+            onSenderAskJoined?()
+            let sender = await out.value
+            return epoch == senderEpoch ? sender : nil
+        }
         // task-owner: one context's sender ask; bounded by senderTries DevTools calls, each bounded
         // by the DevTools call deadline, and dropped with the context's document (forgetSenders)
         let ask = Task { [weak self] in await self?.askSender(of: context) }
         senderAsks[context] = ask
         let sender = await ask.value
-        guard epoch == senderEpoch else { return sender }
+        guard epoch == senderEpoch else { return nil }
         senderAsks[context] = nil
         if let sender { senders[context] = sender }
         return sender

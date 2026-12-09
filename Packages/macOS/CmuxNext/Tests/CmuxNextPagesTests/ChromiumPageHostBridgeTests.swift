@@ -128,6 +128,46 @@ struct ChromiumPageHostBridgeTests {
         #expect(tops == [true, false])
     }
 
+    @Test func aSenderAnswerAfterNavigationIsDiscardedForEveryWaiter() async throws {
+        let page = FakeChromiumPage()
+        let bridge = ChromiumPageHostBridge(page: page)
+        let oldURL = page.senderURL
+        var releaseReply: CheckedContinuation<Void, Never>?
+        var first: Task<ChromiumPageHostWire.Sender?, Never>?
+        let started: Bool? = await PageTestWait.value("sender reply held") { done in
+            page.beforeSenderReply = {
+                await withCheckedContinuation {
+                    releaseReply = $0
+                    done(true)
+                }
+            }
+            first = Task { await bridge.sender(of: 9) }
+        }
+        #expect(started == true)
+
+        var second: Task<ChromiumPageHostWire.Sender?, Never>?
+        let joined: Bool? = await PageTestWait.value("second sender waiter") { done in
+            bridge.onSenderAskJoined = { done(true) }
+            second = Task { await bridge.sender(of: 9) }
+        }
+        #expect(joined == true)
+        bridge.onSenderAskJoined = nil
+        bridge.documentReplaced()
+        page.senderURL = "https://other.example/"
+        let heldReply = try #require(releaseReply)
+        heldReply.resume()
+
+        let firstTask = try #require(first)
+        let secondTask = try #require(second)
+        #expect(await firstTask.value == nil)
+        #expect(await secondTask.value == nil)
+        page.beforeSenderReply = nil
+        let current = await bridge.sender(of: 9)
+        #expect(current?.url?.absoluteString == page.senderURL)
+        #expect(current?.url?.absoluteString != oldURL)
+        #expect(Self.senderAsks(page) == 2)
+    }
+
     @Test func fireAndForgetMessagesComeOnlyFromTheMainFrame() async {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: ["cmuxPagePainted"])
