@@ -2687,9 +2687,11 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          # Literal, so tests/test_base_red_excuse.py reads the context this step posts (base_red_excuse LINUX_CROSS_STATUS).
+          CONTEXT: cmux-tui/linux-cross
         run: |
           set -euo pipefail
-          context=cmux-tui/linux-cross
+          context="$CONTEXT"
           # The commit's statuses, newest first: the first of the context is its current state, with the url of the
           # run that posted it (the red names its failed job's page or its run, both under /actions/runs/<id>/).
           latest="$(gh api "repos/$REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" \

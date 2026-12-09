@@ -41,7 +41,7 @@ now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 stamp() { perl -MTime::HiRes=time -ne 'BEGIN { $| = 1; $t0 = shift @ARGV } printf "%7.2f %s", time - $t0, $_' "$1"; }
 
 n=0
-for run in "${RUNS[@]}"; do
+for run in ${RUNS[@]+"${RUNS[@]}"}; do
   n=$((n + 1))
   name="$run-$n"
   if [[ "$run" == edit ]]; then
