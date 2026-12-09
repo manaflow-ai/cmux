@@ -583,16 +583,17 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let nextBottomPad = effectiveBottomPad
+        var rebase: CGFloat = 0
         if abs(layout.bottomPad - nextBottomPad) > 0.01 {
             layout.bottomPad = nextBottomPad
-            _ = layout.rebaseIfNeeded()
+            rebase = layout.rebaseIfNeeded()
             layout.invalidateLayout()
         }
         collection.contentInset.top = -minOffset
         if keepTopAnchored && wasAtTop {
             setOffset(minOffset)
         } else {
-            setOffset(min(max(collection.contentOffset.y, minOffset), pinnedOffset))
+            setOffset(min(max(collection.contentOffset.y + rebase, minOffset), pinnedOffset))
         }
         collection.setNeedsLayout()
         collection.layoutIfNeeded()
@@ -3315,6 +3316,7 @@ extension MessagesWindowView {
             r.overscanBottom = 0
         }
         model.set(rows, at: clock(), ghosts: false)
+        layout.bottomPad = effectiveBottomPad
         let rebase = layout.rebaseIfNeeded()
         layout.invalidateLayout()
         guard let i = model.index[key] else { CATransaction.commit(); return }
@@ -3441,6 +3443,7 @@ extension MessagesWindowView {
         }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         model.set(rows, at: clock(), ghosts: false)
+        layout.bottomPad = effectiveBottomPad
         let rebase = layout.rebaseIfNeeded()
         layout.invalidateLayout()
         var newOffset = oldOffset + rebase

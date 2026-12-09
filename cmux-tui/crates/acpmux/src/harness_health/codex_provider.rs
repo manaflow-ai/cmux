@@ -159,7 +159,7 @@ pub(crate) fn transparency(
     auth: super::Auth,
     login_in_file: bool,
 ) -> (String, String) {
-    let env_base = env
+    let mut env_base = env
         .get("OPENAI_BASE_URL")
         .or_else(|| env.get("CODEX_BASE_URL"))
         .filter(|v| !v.trim().is_empty())
@@ -200,6 +200,7 @@ pub(crate) fn transparency(
                     };
                     return (source, provider_endpoint);
                 }
+                env_base = Some(provider_endpoint);
             }
         }
     }

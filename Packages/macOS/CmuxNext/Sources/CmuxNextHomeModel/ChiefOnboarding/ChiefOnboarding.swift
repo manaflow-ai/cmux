@@ -47,6 +47,9 @@ public final class ChiefOnboarding {
     /// Whether Meet Chief showed or started during this app launch (prevents `OnboardingService.openFirstChat`
     /// from opening a surprise new workspace after first-run Meet Chief).
     public private(set) var startedThisLaunch = false
+    /// Set once startup auto-pick / first-run setup has settled so `untilEnded()` unblocks post-launch steps
+    /// (such as CLI install prompt) even while Meet Chief remains visible in the active session.
+    public private(set) var setupSettled = false
     /// The state the properties above read: the rules' last answer (`welcome.onboarding`).
     private var now = View()
     /// The person's permission pick while its write runs (optimistic), else nil.
@@ -84,10 +87,10 @@ public final class ChiefOnboarding {
         return started
     }
 
-    /// Returns once Meet Chief is not on screen: at once when it is not. The first run's own chat workspace waits on this, so Home
-    /// and Meet Chief stay in front until it ended (Continue, Skip, Start chatting): onboarding-golden-path-production red 2.
+    /// Returns once Meet Chief has settled or is not on screen: at once when it is not. The first run's own chat workspace waits on this, so Home
+    /// and Meet Chief stay in front until it ended (Continue, Skip, Start chatting) or settled via auto-pick.
     public func untilEnded() async {
-        for await shows in ObservationStream({ self.shows }) where !shows { return }
+        for await done in ObservationStream({ !self.shows || self.setupSettled }) where done { return }
     }
 
     /// The steps, in order.
@@ -106,6 +109,7 @@ public final class ChiefOnboarding {
     /// (zero-friction auto-pick: never vanish on send).
     public func markSetupComplete() {
         defaults.set("done", forKey: Self.stateKey)
+        setupSettled = true
     }
 
     /// What a Chief chat shows: the first run only on the person's only Chief chat while it is empty, ended by its

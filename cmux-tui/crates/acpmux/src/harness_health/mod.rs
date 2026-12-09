@@ -757,7 +757,8 @@ fn rebind_cached_logins(rows: &mut [HarnessHealth], subjects: &[Subject]) {
             crate::route_account::home_var(&subject.family)
                 .and_then(|var| subject.env.get(var).map(|home| (var, Path::new(home.as_str())))),
         );
-        if row.auth_source.is_none() || row.endpoint.is_none() {
+        let needs_backfill = row.endpoint.is_none() || (row.path.is_some() && row.auth_source.is_none());
+        if needs_backfill {
             let (source, endpoint) = transparency_for(subject, row.path.is_some(), row.auth);
             if row.auth_source.is_none() {
                 row.auth_source = source;

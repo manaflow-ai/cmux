@@ -264,15 +264,16 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                     return nil
                 }
             },
-            health: { [weak services] () async -> [CmuxNextDaemon.JSONValue] in
-                guard let services else { return [] }
+            health: { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
+                guard let services else { return nil }
                 do {
                     return try JSONDecoder().decode([CmuxNextDaemon.JSONValue].self, from: JSONEncoder().encode(try await services.agentHarnesses.health()))
                 } catch {
-                    return []
+                    return nil
                 }
             },
-            cmuxSignedIn: { [weak services] in services?.cloud.isSignedIn ?? false }
+            cmuxSignedIn: { [weak services] in services?.cloud.isSignedIn ?? false },
+            shouldAutoPick: { [weak onboarding] in (onboarding?.shows ?? false) && !(onboarding?.reopened ?? false) }
         )
         onboardingChief.onEngineChanged = { [weak service] in service?.refreshChiefHarnesses() }
         self.chiefModelPicker = onboardingChief
@@ -594,7 +595,15 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         return await chiefSettings().content.debugEditPicture(source, zoom: zoom, save: save)
     }
     /// `debug.home.drive` chief_name: the settings open with the keyboard in the name field (`close`: they close, as a click outside).
-    func debugEditChiefName(close: Bool) -> Bool { if close { card.close(); return true }; return toggleChiefSettings(openOnly: true) && card.view?.beginEditingName() == true }
+    func debugEditChiefName(close: Bool) -> Bool {
+        if close { card.close(); return true }
+        guard isChief, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+        transcript.closeChiefModelPicker()
+        card.view?.refresh()
+        let popover = chiefSettings()
+        followComputerControl()
+        return popover.show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles) && card.view?.beginEditingName() == true
+    }
     /// `debug.home.drive` chief_control: the named Chief this view's controls name (nil: the default).
     var debugNamedChief: String? { control.named }
     #endif

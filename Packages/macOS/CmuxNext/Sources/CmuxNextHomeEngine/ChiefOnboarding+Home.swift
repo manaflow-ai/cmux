@@ -28,7 +28,7 @@ extension ChiefOnboarding {
             transcript?.setChiefOnboardingQueuedPrompt(text)
         }
 
-        let flushQueuedPrompt: @MainActor () -> Void = { [weak transcript] in
+        let flushQueuedPrompt: @MainActor () -> Void = { [weak transcript, weak chief] in
             guard let prompt = queuedPrompt else { return }
             pushQueue(nil)
             // Never dispatch real messages while previewing a simulated DEV scenario.

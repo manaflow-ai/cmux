@@ -1010,8 +1010,8 @@ struct HomeChiefModelPickerView: View {
                 model.handleKey(.right)
                 return .handled
             }
-            .onKeyPress(.tab) {
-                model.handleKey(.tab)
+            .onKeyPress(.tab) { press in
+                model.handleKey(press.modifiers.contains(.shift) ? .backtab : .tab)
                 return .handled
             }
             .onKeyPress(.return) {
@@ -1599,9 +1599,10 @@ private struct BorderlessSearchTextField: NSViewRepresentable {
         }
         if context.coordinator.lastFocusTrigger != focusTrigger {
             context.coordinator.lastFocusTrigger = focusTrigger
-            // task-owner: one next-runloop focus pass once the floating NSPanel has ordered front
+            // task-owner: one next-runloop focus pass once the visible picker's window is key
             DispatchQueue.main.async { [weak field] in
-                guard let field, let window = field.window, window.isVisible else { return }
+                guard let field, !field.isHiddenOrHasHiddenAncestor,
+                      let window = field.window, window.isVisible, window.isKeyWindow else { return }
                 window.makeFirstResponder(field)
             }
         }

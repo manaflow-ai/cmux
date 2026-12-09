@@ -25,13 +25,15 @@ public final class HomeChiefOnboardingChief {
 
     @ObservationIgnored private var source: any HomeChiefEngineSource
     @ObservationIgnored private let catalogs: @MainActor () async -> JSONValue?
-    @ObservationIgnored private let healths: @MainActor () async -> [JSONValue]
+    @ObservationIgnored private let healths: @MainActor () async -> [JSONValue]?
     @ObservationIgnored private let cmuxSignedIn: @MainActor () -> Bool
+    @ObservationIgnored private let shouldAutoPick: @MainActor () -> Bool
 
     @ObservationIgnored private var shown: HomeChiefSnapshot?
     @ObservationIgnored private var catalog: JSONValue?
     @ObservationIgnored private var healthRows: [JSONValue] = []
     @ObservationIgnored private var healthLoaded = false
+    @ObservationIgnored private var healthRetryCount = 0
     @ObservationIgnored private var isRefreshing = false
     @ObservationIgnored private var userCustomized = false
     @ObservationIgnored private var autoPickApplied = false
@@ -59,12 +61,14 @@ public final class HomeChiefOnboardingChief {
 
     public init(source: any HomeChiefEngineSource,
                 catalog: @escaping @MainActor () async -> JSONValue? = { nil },
-                health: @escaping @MainActor () async -> [JSONValue] = { [] },
-                cmuxSignedIn: @escaping @MainActor () -> Bool = { false }) {
+                health: @escaping @MainActor () async -> [JSONValue]? = { [] },
+                cmuxSignedIn: @escaping @MainActor () -> Bool = { false },
+                shouldAutoPick: @escaping @MainActor () -> Bool = { false }) {
         self.source = source
         self.catalogs = catalog
         self.healths = health
         self.cmuxSignedIn = cmuxSignedIn
+        self.shouldAutoPick = shouldAutoPick
         self.engine = Self.checkingPlaceholder(cmuxSignedIn: cmuxSignedIn())
         // Auto-detect sign-in/install completion silently when returning to cmux (zero reload button needed).
         activeObserver = NotificationCenter.default.addObserver(
@@ -110,23 +114,41 @@ public final class HomeChiefOnboardingChief {
             guard let self else { return }
             async let snapshotTask: HomeChiefSnapshot? = try? await source.read()
             async let catalogTask: JSONValue? = catalogs()
-            async let healthTask: [JSONValue] = healths()
+            async let healthTask: [JSONValue]? = healths()
 
             let (snapshot, readCatalog, readHealth) = await (snapshotTask, catalogTask, healthTask)
             guard !Task.isCancelled, probeGeneration == gen else { return }
 
             if let snapshot { shown = snapshot }
             if let readCatalog { catalog = readCatalog }
+
+            // If health returned nil (e.g. daemon still starting during early launch), retry cleanly
+            // instead of falsely declaring a Clean Mac with 0 agents.
+            guard let readHealth else {
+                isRefreshing = false
+                if !healthLoaded && healthRetryCount < 5 {
+                    healthRetryCount += 1
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    guard !Task.isCancelled, probeGeneration == gen else { return }
+                    refresh(isManualRefresh: false)
+                } else {
+                    show()
+                }
+                return
+            }
+
             healthRows = readHealth
             healthLoaded = true
+            healthRetryCount = 0
             isRefreshing = false
 
             await applyAutoPickIfNeeded()
         }
     }
 
-    /// Evaluates the canonical priority waterfall against real Mac health & catalog and auto-applies
-    /// the winning harness & preferred model with zero human confirmation required.
+    /// Evaluates the canonical priority waterfall ONLY during local first-run Meet Chief when no
+    /// explicit Chief engine has been saved yet; otherwise hydrates directly from the saved brain
+    /// snapshot without overwriting existing users', cloud, or named Chiefs' choices.
     private func applyAutoPickIfNeeded() async {
         let rows = Self.buildHarnessRows(health: healthRows, healthLoaded: true, catalog: catalog, snapshot: shown)
         if userCustomized, let chosen = picked.harness {
@@ -138,6 +160,24 @@ public final class HomeChiefOnboardingChief {
                 if simulation == .live { onReadyForChat?() }
                 return
             }
+        }
+
+        let savedExplicitHarness = shown?.harness.flatMap { raw -> String? in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "default" else { return nil }
+            return HomeChiefOnboardingEngine.canonicalID(for: trimmed) ?? trimmed
+        }
+
+        // Preserve any saved Chief engine, cloud Chief, or non-onboarding session without overwriting!
+        if !shouldAutoPick() || !source.isLocal || savedExplicitHarness != nil {
+            let effectiveHarness = savedExplicitHarness
+                ?? shown?.effective?.harness.flatMap { HomeChiefOnboardingEngine.canonicalID(for: $0) }
+                ?? ChiefBackend.claude.id
+            picked = Picks(harness: effectiveHarness, model: .some(shown?.model), effort: shown?.effort)
+            livePhase = .ready(autoPicked: false)
+            show()
+            if simulation == .live { onReadyForChat?() }
+            return
         }
 
         if let winner = Self.resolveAutoPick(rows: rows, catalog: catalog, snapshot: shown) {
@@ -212,12 +252,13 @@ public final class HomeChiefOnboardingChief {
     private func resolveValidEffort(_ candidate: String?, for model: String?, harness id: String,
                                     catalog: JSONValue?, snapshot: HomeChiefSnapshot?) -> String? {
         guard id != HomeChiefOnboardingEngine.particle else { return nil }
-        let valid = Self.efforts(of: model, harness: id, catalog: catalog, shown: snapshot)
-        guard !valid.isEmpty else { return nil }
-        if let candidate, valid.contains(candidate) { return candidate }
-        let preferred = Self.preferredSelection(for: id, catalog: catalog, snapshot: snapshot).effort
-        if let preferred, valid.contains(preferred) { return preferred }
-        return valid.first
+        let validValues = Self.efforts(of: model, harness: id, catalog: catalog, shown: snapshot)
+        guard !validValues.isEmpty else { return nil }
+        let items = validValues.map { HomeChiefOnboardingEngine.Item(value: $0, title: Self.effortDisplayTitle($0)) }
+        let models = Self.availableModels(for: id, catalog: catalog, snapshot: snapshot)
+        let selectedRow = Self.resolvedModelRow(for: model, in: models)
+        return Self.resolveEffort(explicit: candidate, effective: nil, modelDefault: selectedRow?.defaultEffort,
+                                  harnessID: id, efforts: items)
     }
 
     /// Switches the active harness (or activates the Particle-1 fallback) using its preferred model & effort.

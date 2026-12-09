@@ -54,13 +54,15 @@ import Testing
         #expect(!next.shows)
     }
 
-    @Test func markSetupCompletePersistsDoneWithoutHidingSession() {
+    @Test func markSetupCompletePersistsDoneAndUnblocksUntilEndedWithoutHidingSession() async {
         let (defaults, suite) = Self.isolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let onboarding = ChiefOnboarding(defaults: defaults, settings: FakeSettings())
         #expect(onboarding.begin(freshInstall: true))
         onboarding.markSetupComplete()
         #expect(onboarding.shows, "keeps the card visible in the active session")
+        #expect(onboarding.setupSettled)
+        await onboarding.untilEnded()
         #expect(defaults.string(forKey: ChiefOnboarding.stateKey) == "done")
         let nextLaunch = ChiefOnboarding(defaults: defaults, settings: FakeSettings())
         #expect(!nextLaunch.shows)

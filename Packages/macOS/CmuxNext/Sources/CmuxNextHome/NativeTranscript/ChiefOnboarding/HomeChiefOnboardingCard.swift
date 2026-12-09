@@ -93,7 +93,6 @@ final class HomeChiefOnboardingCard: NSView {
     /// Forgets what it showed when dismissed; the next ``apply(_:)`` starts fresh.
     func clear() {
         closeInlinePicker(animated: false, returnFocus: false)
-        model.pillFrameInCard = .zero
     }
 
     // MARK: - Inline 3-Column Liquid Glass Drawer (120Hz Critically Damped Spring, Zero Upward Jump)
@@ -135,6 +134,8 @@ final class HomeChiefOnboardingCard: NSView {
         }
         if returnFocus {
             onReturnFocusToComposer()
+        } else if let window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: inlineDrawerClip) {
+            window.makeFirstResponder(nil)
         }
     }
 
@@ -153,14 +154,12 @@ final class HomeChiefOnboardingCard: NSView {
     private func retargetInlineSpring(to target: CGFloat, token: MotionSpring) {
         let canMove = Motion.home.canAnimate(in: self) && Motion.home.animatesMovement(in: window)
         guard canMove else {
-            // Respect Reduce Motion / animations off: snap geometry cleanly with optional subtle crossfade.
+            // Respect Reduce Motion / animations off: snap geometry cleanly with optional enter crossfade.
             stopDisplayLink()
             spring.snap(to: target)
             applyInlineExpansionFrame(snapped: true)
-            if Motion.home.canAnimate(in: self), Motion.home.animatesFades, let layer = inlineDrawerClip.layer {
-                let toAlpha: Float = target > 0.5 ? 1 : 0
-                let fromAlpha: Float = target > 0.5 ? 0 : 1
-                _ = Motion.home.set(layer, "opacity", to: NSNumber(value: toAlpha), fade: .crossfade, from: NSNumber(value: fromAlpha))
+            if target > 0.5, Motion.home.canAnimate(in: self), Motion.home.animatesFades, let layer = inlineDrawerClip.layer {
+                _ = Motion.home.set(layer, "opacity", to: NSNumber(value: Float(1)), fade: .crossfade, from: NSNumber(value: Float(0)))
             }
             return
         }
@@ -426,7 +425,11 @@ private final class DrawerLinkTarget: NSObject {
     }
 
     @objc @MainActor func tick(_ link: CADisplayLink) {
-        owner?.stepInlineDrawer(link)
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.stepInlineDrawer(link)
     }
 }
 
