@@ -46,6 +46,47 @@ async fn a_chat_an_import_is_replacing_is_left_whole() {
 }
 
 #[tokio::test]
+async fn an_open_chat_is_compacted_only_by_the_pressure_pass() {
+    let root = std::env::temp_dir().join(format!("acpmux-retention-{}", uuid::Uuid::now_v7()));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let store = crate::store::open(&cfg.store, &root).unwrap();
+    let meta = json!({
+        "schema": crate::store::META_SCHEMA, "id": "live", "name": "live", "harness": "claude",
+        "cwd": "/tmp", "status": "ready", "createdAt": 1, "updatedAt": 2,
+    });
+    store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+    let text = "x".repeat(5000);
+    let record = crate::store::EventRecord {
+        seq: 1,
+        at: 2,
+        dir: "in".into(),
+        kind: "claude.assistant".into(),
+        msg: json!({"text": text}),
+        host_seq: None,
+    };
+    store.append("live", &record).unwrap();
+    store.close_log("live");
+    drop(store);
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+    // The age-based pass never takes an open chat.
+    let pass = hub
+        .retention_pass(RetentionRequest { older_than_days: Some(0), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!((&pass["chats"], &pass["skipped"]["open"]), (&json!(0), &json!(1)), "{pass}");
+    // The pressure pass's live-idle request does: nothing runs a turn, queue or move on it.
+    let pass = {
+        let hub = hub.clone();
+        tokio::task::spawn_blocking(move || hub.retain_logs_live_idle()).await.unwrap().unwrap()
+    };
+    assert_eq!(pass["chats"], 1, "{pass}");
+    assert!(hub.events("live", 0, 10).unwrap()[0].msg["text"].as_str().unwrap().len() < 5000);
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn a_chat_written_to_while_its_log_was_read_is_left_whole() {
     let root = std::env::temp_dir().join(format!("acpmux-retention-{}", uuid::Uuid::now_v7()));
     let mut cfg = Config::default();
@@ -72,8 +113,8 @@ async fn a_chat_written_to_while_its_log_was_read_is_left_whole() {
     let hosted = std::collections::HashSet::new();
     let cutoff = now_ms() + 1000;
     let seen =
-        hub.retainable(&session, cutoff, &hosted, false).unwrap_or_else(|why| panic!("{why}"));
-    assert!(hub.untouched(&session, seen, cutoff, false), "nothing happened to it since");
+        hub.retainable(&session, cutoff, &hosted, false, false).unwrap_or_else(|why| panic!("{why}"));
+    assert!(hub.untouched(&session, seen, cutoff, false, false), "nothing happened to it since");
     // While the pass read its log, it was reopened and closed again: each status write stamps
     // the chat before its record waits for the append lock the pass holds (`write_status`).
     std::thread::sleep(std::time::Duration::from_millis(2));
@@ -81,7 +122,7 @@ async fn a_chat_written_to_while_its_log_was_read_is_left_whole() {
     hub.set_status(&session, NotWaiting::Closed);
     assert_eq!(session.status(), SessionStatus::Closed);
     assert!(
-        !hub.untouched(&session, seen, cutoff, false),
+        !hub.untouched(&session, seen, cutoff, false, false),
         "a chat closed just now is not compacted"
     );
     hub.shutdown_all().await;
@@ -205,12 +246,12 @@ async fn a_chat_whose_close_is_not_logged_yet_is_left_whole() {
         m.updated_at = now_ms();
     }
     let seen =
-        hub.retainable(&session, cutoff, &hosted, false).unwrap_or_else(|why| panic!("{why}"));
-    assert!(!hub.untouched(&session, seen, cutoff, false), "its close is under way");
+        hub.retainable(&session, cutoff, &hosted, false, false).unwrap_or_else(|why| panic!("{why}"));
+    assert!(!hub.untouched(&session, seen, cutoff, false, false), "its close is under way");
     // Its record logged after the pass looked: the log is new again.
     hub.store.append("c", &record(2)).unwrap();
     session.status_writes.fetch_sub(1, Ordering::SeqCst);
-    assert!(!hub.untouched(&session, seen, cutoff, false), "it closed just now");
+    assert!(!hub.untouched(&session, seen, cutoff, false, false), "it closed just now");
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
