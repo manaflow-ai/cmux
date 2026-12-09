@@ -184,6 +184,10 @@
       "kind": "publish",
       "why": "starts the DEV build for a landing"
     },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the live code DerivedData seed of the base tip to R2 (next-cache-writer), at most once per 60 min window; a cache seed, not a verdict"
+    },
     "cmux-next-fast-tier-seed.yml": {
       "kind": "publish",
       "why": "seeds the fast tier's cache from the base"
@@ -287,6 +291,10 @@
     "platform-billing-test-secrets.yml": {
       "kind": "publish",
       "why": "puts the Stripe test key and reported teams on the cmux-platform Workers; a deploy of secrets, no verdict about a change"
+    },
+    "pq-crypto-watch.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only post-quantum deadline and pin watch (#78427); its job skips, and pull requests run its no-new-classical check in ci-guards.yml"
     },
     "punch-pair-staging.yml": {
       "kind": "publish",
