@@ -313,7 +313,14 @@ fn a_resting_tagged_row_answers_as_its_answerer_and_a_bare_name_prefers_a_live_l
     let all = vec![&rows[5], &rows[2], &rows[0]];
     assert_eq!(ids(prefer_live_local(all.clone(), "boss")), ["a"]);
     assert_eq!(ids(prefer_live_local(all.clone(), "peer-b/boss")), ["f", "c", "a"]);
-    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[2]], "boss")), ["f", "c"]);
+    // None live here: the live peer's, never a stale or unreachable one.
+    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[2]], "boss")), ["c"]);
+    assert_eq!(ids(prefer_live_local(vec![&rows[2], &rows[5]], "boss")), ["c"]);
+    // Two live peers' namesakes stay two: the caller names the host.
+    let g = json!({"sessionId": "g", "name": "peer-c/boss", "peer": "peer-c", "status": "idle"});
+    assert_eq!(ids(prefer_live_local(vec![&rows[2], &g], "boss")), ["c", "g"]);
+    // None live anywhere: every match, as before.
+    assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[3]], "boss")), ["f", "d"]);
 }
 
 /// `_acpmux/resolve` took 0.36-0.46 s for a live chat's exact name and 1.5-7 s for a name no

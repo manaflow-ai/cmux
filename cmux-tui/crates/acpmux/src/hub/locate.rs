@@ -525,21 +525,33 @@ fn answering_rows<'a>(summaries: &'a [Value], found: Vec<&'a Value>, own: &str) 
 }
 
 /// A bare `query` that a live session of this machine has as its whole name or its
-/// `session.alias`: those sessions only, never peers' namesakes (`reply_to.rs`).
+/// `session.alias`: those sessions only, never peers' namesakes (`reply_to.rs`). With none here,
+/// the live peers' sessions that have it (`HOST/query`), never a stale or unreachable copy: a
+/// bare `chief` reached cmux33's unreachable Chief while cmux31's answered (2026-12-09).
 fn prefer_live_local<'a>(found: Vec<&'a Value>, query: &str) -> Vec<&'a Value> {
     if found.len() < 2 || query.contains('/') {
         return found;
     }
     let names = |r: &Value| {
-        r["name"].as_str() == Some(query)
+        let short = match (r["name"].as_str(), r["peer"].as_str()) {
+            (Some(name), Some(peer)) => {
+                name.strip_prefix(peer).and_then(|rest| rest.strip_prefix('/')).or(Some(name))
+            }
+            (name, None) => name,
+        };
+        short == Some(query)
             || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(query)
     };
-    let local: Vec<&Value> = found
-        .iter()
-        .copied()
-        .filter(|r| r["peer"].as_str().is_none() && is_live(r) && names(r))
-        .collect();
-    if local.is_empty() { found } else { local }
+    let live: Vec<&Value> = found.iter().copied().filter(|r| is_live(r) && names(r)).collect();
+    let local: Vec<&Value> =
+        live.iter().copied().filter(|r| r["peer"].as_str().is_none()).collect();
+    if !local.is_empty() {
+        local
+    } else if !live.is_empty() {
+        live
+    } else {
+        found
+    }
 }
 
 /// A summary's name without its peer's `peer/` prefix.
