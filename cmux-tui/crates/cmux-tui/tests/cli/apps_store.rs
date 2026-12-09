@@ -170,7 +170,11 @@ impl Client {
         writeln!(self.reader.get_mut(), "{request}").unwrap();
         loop {
             let mut line = String::new();
-            assert_ne!(self.reader.read_line(&mut line).unwrap(), 0, "the daemon closed");
+            let read = self
+                .reader
+                .read_line(&mut line)
+                .unwrap_or_else(|error| panic!("no reply to {request}: {error}"));
+            assert_ne!(read, 0, "the daemon closed");
             let reply: Value = serde_json::from_str(&line).unwrap();
             if reply["id"] == json!(self.next) {
                 return reply;
