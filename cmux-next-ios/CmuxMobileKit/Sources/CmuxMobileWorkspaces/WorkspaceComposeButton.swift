@@ -404,19 +404,11 @@ struct WorkspaceComposePanel: View {
     @ViewBuilder private var primary: some View {
         if let mac = model.target {
             let tap = model.tap ?? creator.tapStart(on: mac.id)
-            // The system's default-action look, as an alert's Create: the filled system tint with
-            // white ink, not the shell's black-and-white tint (Aziz, 2026-12-08).
-            Button {
+            // The app's neutral capsule, as before (a call to action never takes the accent), at the
+            // compact height: inside a panel it reads as a button, not a banner (Aziz, 2026-12-09).
+            PrimaryCapsule("New Workspace", systemImage: "square.and.pencil", size: .compact) {
                 choose(.create(tap.start, tap.directory, mac.id))
-            } label: {
-                Label("New Workspace", systemImage: "square.and.pencil")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 36)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .tint(Color(uiColor: .systemBlue))
             .accessibilityIdentifier("workspaces.compose.newWorkspace")
             .accessibilityHint(tap.opensAgentChat
                                ? "Creates a workspace with an agent chat in \(Self.folderName(tap.directory ?? "")) on \(displayName(mac))"
