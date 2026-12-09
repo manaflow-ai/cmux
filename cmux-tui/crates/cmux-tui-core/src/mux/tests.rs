@@ -48,6 +48,8 @@ mod disk_budget;
 mod disk_usage_read_cost;
 mod divider_visibility;
 mod dock_columns;
+#[cfg(unix)]
+mod exit_journal_row;
 mod exit_snapshot_cost;
 pub(crate) mod floating_panes;
 mod history_agent_fold;
