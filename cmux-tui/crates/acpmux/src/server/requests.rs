@@ -2661,7 +2661,7 @@ async fn dispatch_method(
             }
             Ok(json!({"policy":policy.to_string()}))
         }
-        "_acpmux/peers" => Ok(json!({"peers": hub.peers()})),
+        "_acpmux/peers" => Ok(json!({"peers": crate::qos::off_worker(|| hub.peers())})),
         "_acpmux/host_health" => Ok(super::peer_status::host_health(hub, conn.origin).await),
         crate::peer::wg_learn::ADMIT => {
             super::peer_status::wireguard_admit(hub, conn.origin, &params).await
@@ -3607,7 +3607,10 @@ async fn dispatch_method(
             Ok(serde_json::to_value(hub.here_now(&params)?).unwrap_or_default())
         }
         method::MUX_SYNC_PULL => {
-            Ok(serde_json::to_value(hub.sync_pull(&params)?).unwrap_or_default())
+            let pulled = crate::qos::off_worker(|| {
+                hub.sync_pull(&params).map(|r| serde_json::to_value(r).unwrap_or_default())
+            });
+            pulled
         }
         method::MUX_SYNC_PUSH => {
             // A mesh link renames only through `mesh_read.rs`'s checked path, not a merge; the

@@ -1888,3 +1888,7 @@ mod restart_notice_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "resolve_cost_bench.rs"]
 mod resolve_cost_bench;
+
+#[cfg(test)]
+#[path = "handlers_cost_bench.rs"]
+mod handlers_cost_bench;
