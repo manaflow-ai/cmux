@@ -7562,7 +7562,9 @@ jobs:
     environment:
       name: ${{ github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || startsWith(needs.place-nightly-next-hedge.outputs.pin, '["glaeda-trusted-next-signing",') && fromJSON(needs.place-nightly-next-hedge.outputs.pin) || 'glaeda-trusted-next-signing' }}
+    # The signers only sign (docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-signer-split.md): the hedge compile
+    # runs on the nightly build pool, beside nightly-next-build, never on a signer, so it needs no whole-Mac signing claim.
+    runs-on: ${{ vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -7570,7 +7572,6 @@ jobs:
       compile: ${{ (steps.chief-build.outcome == 'failure' || steps.mobile-host-build.outcome == 'failure' || steps.app-release-build.outcome == 'failure') && 'fail' || steps.app-release-build.outcome == 'success' && 'pass' || 'not built' }}
     env: *one-env
     steps:
-      - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
       - *x8
       - *checkout-publication-tooling-a
@@ -7583,8 +7584,6 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
-      # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
-      - *claim-publication-mac
       - *one-paths
       - *x10
       - *select-xcode-sdk-unless-resumed

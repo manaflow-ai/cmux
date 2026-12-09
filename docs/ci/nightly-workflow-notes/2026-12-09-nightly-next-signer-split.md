@@ -26,5 +26,8 @@ Now:
 
 Rollback: `vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER=off` (the signer compiles, as before).
 
-Not here yet: `nightly-next-hedge` still compiles on another signer when placed (its steps claim the whole Mac for
-signing); option R (ephemeral Linux signer) is the next step.
+Not here yet: option R (ephemeral Linux signer) is the next step.
+
+The hedge: `nightly-next-hedge` compiles on the nightly build pool (`vars.CI_NIGHTLY_ONLY_RUNNER`), never on a signer.
+It reads no signing secret, so it drops the whole-Mac signing claim steps. `place-nightly-next-hedge` still decides
+whether a hedge runs.
