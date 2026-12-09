@@ -242,6 +242,14 @@ export function FolderPopover({
     [pathTarget, offered, pathListing],
   );
   const pathByValue = useMemo(() => new Map(pathEntries.map((entry) => [entry.value, entry])), [pathEntries]);
+  // Tab's text for a row. `Use {path}` already in the field (`~/`, `/Users/me/`) completes into its
+  // first child instead, so Tab after a slash keeps stepping down as a shell does.
+  const completionFor = (value: string) => {
+    const own = folderPathCompletion(value, pathTarget, resolvedHome);
+    if (pathByValue.get(value)?.kind !== "use" || own !== query) return own;
+    const child = pathEntries.find((entry) => entry.kind === "directory");
+    return child ? folderPathCompletion(child.value, pathTarget, resolvedHome) : own;
+  };
   // GitHub repos added as projects, read as the menu opens.
   const [added, setAdded] = useState<readonly AddedRepo[]>(NO_REPOS);
   // Repos a listed folder is a clone of: that folder is their row. Listing account repos beside folders drew a local clone twice.
@@ -411,6 +419,8 @@ export function FolderPopover({
       browse();
       return;
     }
+    // Combobox steps into these (opensOnly); never pick one.
+    if (pathByValue.get(value)?.opensOnly) return;
     const cloudFolder = cloudRows.get(value);
     const repo = githubRows.get(value);
     close();
@@ -722,7 +732,9 @@ export function FolderPopover({
             setHighlightBy(by);
           }}
           // Tab completes a folder's path into the field, never an action's or GitHub row's.
-          completionText={(value) => folderPathCompletion(value, pathTarget, resolvedHome)}
+          completionText={completionFor}
+          // `/`, `/Users`, `/home`: the host refuses them as a chat folder, so choosing one steps into it.
+          opensOnly={(value) => pathByValue.get(value)?.opensOnly === true}
           onCommand={(event) => {
             if (event.nativeEvent.isComposing) return;
             const worktreeArrow =
@@ -738,7 +750,7 @@ export function FolderPopover({
                 pinned[0];
               if (
                 active?.startsWith("\u0000") ||
-                (pathTarget && active !== undefined && folderPathCompletion(active, pathTarget, resolvedHome) === query)
+                (pathTarget && active !== undefined && completionFor(active) === query)
               ) {
                 event.preventDefault();
                 event.preventBaseUIHandler?.();

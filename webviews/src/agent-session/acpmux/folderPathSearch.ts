@@ -31,6 +31,8 @@ export type FolderPathTarget = {
   prefix: string;
   /** True for `/`, `~`, `~/`, or any path ending in `/`: `Use {path}` leads above its children. */
   hasTrailingSlash: boolean;
+  /** This Mac's home folder (local only), for canonical case and the folders above it. */
+  home?: string;
 };
 
 export type FolderPathRow = {
@@ -42,6 +44,9 @@ export type FolderPathRow = {
   label: string;
   /** Known project entry when this directory is already in the user's folder list. */
   known?: KnownFolder;
+  /** `/` or a folder above home (`/Users`, `/home`): the host never lets a chat use it, so choosing the
+   * row steps into it instead of picking it. */
+  opensOnly?: true;
 };
 
 /// True when the trimmed query is a filesystem path (`/…`, `~`, `~/…`).
@@ -87,6 +92,24 @@ export function inferLocalHome(
   return fallback;
 }
 
+/// True for `/` and the folders above a home folder (`/Users`, `/home`, or any ancestor of `home`).
+/// The host never lets a chat use them (AcpmuxPathPolicy `homeOrAbove`; NewTabScreen `homeOrAbove`),
+/// so the picker never offers them as a pick. `~` paths are home or below.
+export function isAboveHomeFolder(path: string, home?: string, caseSensitive = false): boolean {
+  if (!path.startsWith("/")) return false;
+  const normalized = normalizeFolderPath(path);
+  if (normalized === "/" || /^\/(?:users|home)$/i.test(normalized)) return true;
+  if (!home) return false;
+  const fold = (value: string) => (caseSensitive ? value : value.toLowerCase());
+  return fold(normalizeFolderPath(home)).startsWith(`${fold(normalized)}/`);
+}
+
+/// A typed path a folder field may pick as typed: `/…`, `~` or `~/…`, but never `/` or a folder above
+/// home (isAboveHomeFolder).
+export function isTypedFolderPath(value: string): boolean {
+  return looksLikeFolderPath(value) && !isAboveHomeFolder(value);
+}
+
 function safeParent(path: string | undefined): string | undefined {
   return path && !path.split("/").includes("..") ? path : undefined;
 }
@@ -112,6 +135,7 @@ export function folderPathTarget(
       parent: safeParent(normalizedHome),
       prefix: "",
       hasTrailingSlash: true,
+      ...(normalizedHome ? { home: normalizedHome } : {}),
     };
   }
   if (useTilde) {
@@ -142,6 +166,7 @@ export function folderPathTarget(
       parent,
       prefix: caseSensitive ? rawPrefix : rawPrefix.toLowerCase(),
       hasTrailingSlash,
+      ...(normalizedHome ? { home: normalizedHome } : {}),
     };
   }
   const hasTrailingSlash = collapsed === "/" || collapsed.endsWith("/");
@@ -157,6 +182,7 @@ export function folderPathTarget(
     parent,
     prefix: caseSensitive ? rawPrefix : rawPrefix.toLowerCase(),
     hasTrailingSlash,
+    ...(normalizedHome ? { home: normalizedHome } : {}),
   };
 }
 
@@ -164,9 +190,36 @@ function splitSegments(path: string): string[] {
   return path === "/" ? [] : path.slice(1).split("/").filter(Boolean);
 }
 
+/// `path` with the longest leading run of segments a known folder or `home` spells rewritten in that
+/// spelling, the rest kept as typed: on this Mac `/users/me/` lists the same folders as `/Users/me/`,
+/// and every row must name a folder one way (current-row check, recents and project identity compare
+/// strings).
+function canonicalPath(
+  path: string,
+  knownFolders: readonly KnownFolder[],
+  home: string | undefined,
+  fold: (value: string) => string,
+): string {
+  const segments = splitSegments(path);
+  if (segments.length === 0) return path;
+  const folded = segments.map(fold);
+  let best: string[] = [];
+  const consider = (candidate: string) => {
+    const spelled = splitSegments(normalizeFolderPath(candidate));
+    let shared = 0;
+    while (shared < segments.length && shared < spelled.length && fold(spelled[shared]!) === folded[shared]) shared += 1;
+    if (shared > best.length) best = spelled.slice(0, shared);
+  };
+  if (home) consider(home);
+  for (const folder of knownFolders) if (folder.id.startsWith("/")) consider(folder.id);
+  return `/${[...best, ...segments.slice(best.length)].join("/")}`;
+}
+
 /// Builds the ordered path-mode rows for `target`: direct child directories matching `target.prefix`
 /// (from `knownFolders` and `listing`), plus `Use {path}` either first (after a trailing slash) or
-/// after matches when the typed path is not already an exact match.
+/// after matches when the typed path is not already an exact match. `/` and the folders above home
+/// never get a `Use` row, and their directory rows only open (`opensOnly`): the host refuses them as
+/// a chat folder, so Return there steps into the first child instead.
 export function folderPathRows(
   target: FolderPathTarget,
   knownFolders: readonly KnownFolder[],
@@ -178,7 +231,8 @@ export function folderPathRows(
   if (parent) {
     const parentSegments = splitSegments(parent);
     const parentFolded = parentSegments.map(fold);
-    const base = parent === "/" ? "" : parent;
+    const canonicalParent = canonicalPath(parent, knownFolders, target.home, fold);
+    const base = canonicalParent === "/" ? "" : canonicalParent;
 
     // Direct children and intermediate path segments from already-known folders appear immediately,
     // before the debounced `folder.complete` reply lands (and on remote hosts without `folder.complete`).
@@ -232,10 +286,13 @@ export function folderPathRows(
     kind: "directory",
     label: entry.label,
     ...(entry.known ? { known: entry.known } : {}),
+    ...(isAboveHomeFolder(entry.value, target.home, target.caseSensitive) ? { opensOnly: true as const } : {}),
   }));
 
+  const bare = target.bare.startsWith("/") ? canonicalPath(target.bare, knownFolders, target.home, fold) : target.bare;
+  if (isAboveHomeFolder(bare, target.home, target.caseSensitive)) return directoryRows;
   const useRow: FolderPathRow = {
-    value: target.bare,
+    value: bare,
     kind: "use",
     label: target.displayTyped,
   };
@@ -243,7 +300,7 @@ export function folderPathRows(
   if (target.hasTrailingSlash) {
     return [useRow, ...directoryRows];
   }
-  const bareFolded = fold(target.bare);
+  const bareFolded = fold(bare);
   const hasExact = directoryRows.some((row) => fold(row.value) === bareFolded);
   return hasExact ? directoryRows : [...directoryRows, useRow];
 }
