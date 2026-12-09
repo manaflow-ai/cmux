@@ -385,8 +385,9 @@ struct SidebarPassSectionsByChangeTests {
         let values = read.reduce(0) { $0 + $1.rows }
         print("PASS-OBSERVED rows=\(n) pass=none probed_rows=\(probed.count) " + read.map { "read_\($0.name)=\($0.rows)" }.joined(separator: " ")
             + " row_values_read=\(values) registrations_scaled=\(values * n / max(1, probed.count)) build=\(Self.build)")
-        #expect(values == 0, "rows \(n): a pass with no change read \(values) values of \(probed.count) workspaces under observation: "
-            + read.map { "\($0.name) \($0.rows)" }.joined(separator: ", "))
+        // One literal: an expectation's comment is a `Comment`, and a `String` put together with `+` is not one.
+        let byName = read.map { "\($0.name) \($0.rows)" }.joined(separator: ", ")
+        #expect(values == 0, "rows \(n): a pass with no change read \(values) values of \(probed.count) workspaces under observation: \(byName)")
 
         // The pass reads no workspace's key or resource id itself, and a real change of one must still reach it: the
         // table hears the change in its own turn and moves the counter the pass read.
