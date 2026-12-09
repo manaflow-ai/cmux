@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""scripts/ci/safe_storage_keys.py refuses every nightly that could drop saved cookies or passwords, and only those.
+"""scripts/cmux-next/safe_storage_keys.py refuses every nightly that could drop saved cookies or passwords, and only those.
 
 Each case commits the three files the check reads (scripts/cmux-next/safe-storage-keys.json,
 scripts/cmux-next/cef-manifest.json, Resources/Info.plist) to a throwaway git repo as a live nightly and a candidate,
-then runs the check as the nightly's decide step does (decide-safe-storage-keys.sh). The repo's own key list and the
-nightly that is live as this test was written are covered too. Run: python3 tests/test_ci_safe_storage_keys.py
+then runs the check. The `nightly` cases run the step as nightly.yml decide does: the live commit from a feed file
+(else PUBLISHED_SHA), a blobless fetch from the repo's origin, then the check; each way it cannot tell fails. The
+repo's own key list and the nightly that is live as this test was written are covered too.
+Run: python3 tests/test_cmux_next_safe_storage_keys.py
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -17,7 +20,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/ci/safe_storage_keys.py"
+SCRIPT = ROOT / "scripts/cmux-next/safe_storage_keys.py"
 KEYS = ROOT / "scripts/cmux-next/safe-storage-keys.json"
 
 V10 = {"tag": "v10", "salt": "saltysalt"}
@@ -36,6 +39,7 @@ def plist(product_dir_name: str | None) -> str:
 class Repo:
     def __init__(self, path: Path) -> None:
         self.path = path
+        path.mkdir(parents=True, exist_ok=True)
         self.git("init", "-q")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "test")
@@ -69,6 +73,29 @@ class Repo:
     def check(self, head: str, live: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "check", "--head", head, "--live", live,
                                "--repo", str(self.path)], capture_output=True, text=True)
+
+    def nightly(self, **env: str) -> subprocess.CompletedProcess:
+        """The decide step, with the repo itself as its origin (a blobless fetch needs uploadpack.allowFilter)."""
+        self.git("config", "uploadpack.allowFilter", "true")
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        if "origin" not in self.git("remote").split():
+            self.git("remote", "add", "origin", str(self.path))
+        clean = {key: value for key, value in os.environ.items()
+                 if key not in {"HEAD_SHA", "PUBLISHED_SHA", "FEEDS", "NIGHTLY_NEXT_FEED_BASE", "GITHUB_STEP_SUMMARY"}}
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "nightly", "--repo", str(self.path)],
+                              capture_output=True, text=True, env={**clean, **env})
+
+
+def feed(folder: Path, source: str) -> Path:
+    """An appcast whose newest item names SOURCE as its cmux:sourceCommit."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "appcast-arm64.xml").write_text(
+        '<?xml version="1.0"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" '
+        'xmlns:cmux="https://cmux.com/xml-namespaces/cmux"><channel>'
+        '<item><sparkle:version>100</sparkle:version><cmux:sourceCommit>' + "0" * 40 + '</cmux:sourceCommit></item>'
+        f'<item><sparkle:version>200</sparkle:version><cmux:sourceCommit>{source}</cmux:sourceCommit></item>'
+        '</channel></rss>', encoding="utf-8")
+    return folder
 
 
 class SafeStorageKeyCheckTests(unittest.TestCase):
@@ -160,6 +187,67 @@ class SafeStorageKeyCheckTests(unittest.TestCase):
                                verified=listed["verified_chromium_major"],
                                chromium=f"{listed['verified_chromium_major']}.0.0.0")
         self.assertKept(head, live)
+
+
+class NightlyStepTests(unittest.TestCase):
+    """`safe_storage_keys.py nightly`, the step nightly.yml decide runs last on nightly-next."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Repo(Path(self.tmp.name) / "repo")
+        self.feeds = Path(self.tmp.name) / "feed"
+        self.summary = Path(self.tmp.name) / "summary.md"
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def run_step(self, head: str, live_in_feed: str | None = None, published: str = "") -> subprocess.CompletedProcess:
+        env = {"HEAD_SHA": head, "PUBLISHED_SHA": published, "FEEDS": "appcast-arm64.xml appcast-x86_64.xml",
+               "GITHUB_STEP_SUMMARY": str(self.summary)}
+        if live_in_feed is not None:
+            env["NIGHTLY_NEXT_FEED_BASE"] = str(feed(self.feeds, live_in_feed)) + "/"
+        return self.repo.nightly(**env)
+
+    def test_the_live_feed_names_the_commit_people_run(self) -> None:
+        # The feed's newest item is a CEF 159 build without CrProductDirName (v11 only); decide's published commit
+        # would be kept. The step must compare with the feed's, and refuse.
+        risky = self.repo.build(product_dir_name=None, keys=None)
+        published = self.repo.build(keys=[V10, V11])
+        head = self.repo.build(keys=[V10, V11])
+        result = self.run_step(head, live_in_feed=risky, published=published)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("rollback:", result.stdout)
+        self.assertIn(risky[:12], self.summary.read_text(encoding="utf-8"))
+
+    def test_a_safe_update_builds(self) -> None:
+        live = self.repo.build(keys=None)
+        head = self.repo.build(keys=[V10, V11])
+        result = self.run_step(head, live_in_feed=live)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Kept:", self.summary.read_text(encoding="utf-8"))
+
+    def test_an_unreadable_feed_falls_back_to_the_published_commit(self) -> None:
+        live = self.repo.build(keys=[V10, V11])
+        head = self.repo.build(keys=[V10])
+        env = {"HEAD_SHA": head, "PUBLISHED_SHA": live, "FEEDS": "appcast-arm64.xml",
+               "NIGHTLY_NEXT_FEED_BASE": str(self.feeds / "missing")}
+        result = self.repo.nightly(**env)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("could not read the live feed's commit", result.stdout)
+        self.assertIn("update:", result.stdout)
+
+    def test_it_fails_closed_when_it_cannot_tell(self) -> None:
+        head = self.repo.build(keys=[V10, V11])
+        for env, says in (
+            ({"HEAD_SHA": ""}, "decide named no commit to build"),
+            ({"HEAD_SHA": head, "FEEDS": "appcast-arm64.xml", "NIGHTLY_NEXT_FEED_BASE": str(self.feeds / "missing")},
+             "cannot tell which nightly people run now"),
+            ({"HEAD_SHA": head, "PUBLISHED_SHA": "1" * 40}, "could not fetch"),
+        ):
+            with self.subTest(says=says):
+                result = self.repo.nightly(**env)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(says, result.stdout)
 
 
 if __name__ == "__main__":

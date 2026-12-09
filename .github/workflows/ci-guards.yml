@@ -3482,7 +3482,7 @@ jobs:
 
       - name: Validate the nightly refuses an update that could drop saved cookies or passwords
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_ci_safe_storage_keys.py
+        run: python3 tests/test_cmux_next_safe_storage_keys.py
 
       # A script fetched or checked out with a few files (a workflow's sparse list, a fleet probe's single-file
       # fetch in .github/standalone-files.json) loads with just those files (cmux#62040, #63419).

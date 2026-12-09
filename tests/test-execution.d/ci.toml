@@ -1349,7 +1349,7 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_safe_storage_keys.py"
+path = "tests/test_cmux_next_safe_storage_keys.py"
 lane = "linux-guard"
 
 [[test]]

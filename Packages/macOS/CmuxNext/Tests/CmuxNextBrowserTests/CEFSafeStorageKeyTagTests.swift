@@ -112,8 +112,9 @@ import Testing
             """)
     }
 
-    /// scripts/cmux-next/safe-storage-keys.json is what the nightly's saved-data check (scripts/ci/safe_storage_keys.py)
-    /// compares between the live nightly and the next one; it must say what this app does.
+    /// scripts/cmux-next/safe-storage-keys.json is what the nightly's saved-data check
+    /// (scripts/cmux-next/safe_storage_keys.py) compares between the live nightly and the next one; it must say what
+    /// this app does.
     @Test func theNightlyCheckReadsTheKeysThisAppUses() throws {
         let data = try Data(contentsOf: Self.repoRoot.appending(path: "scripts/cmux-next/safe-storage-keys.json"))
         let listed = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

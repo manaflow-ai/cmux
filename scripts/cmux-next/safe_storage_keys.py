@@ -21,23 +21,37 @@ A build from before the key list (no safe-storage-keys.json) re-encrypts nothing
 uses: "v11" on Chromium 159 or later when Resources/Info.plist does not set CrProductDirName to the bundle's
 `<bundle id>/Chromium` (#75865's builds), else "v10".
 
-Usage: safe_storage_keys.py check --head SHA --live SHA [--repo DIR] [--summary FILE]
-Exit 0: the update and a rollback keep every value; 1: refused (each reason printed); 2: a file could not be read.
+Usage:
+  safe_storage_keys.py check --head SHA --live SHA [--repo DIR] [--summary FILE]
+  safe_storage_keys.py nightly [--repo DIR]
+`nightly` is nightly.yml decide's last step on nightly-next: HEAD_SHA is the commit it builds, the live commit is the
+newest cmux:sourceCommit of $NIGHTLY_NEXT_FEED_BASE/<first of $FEEDS> (else $PUBLISHED_SHA), both are fetched
+blobless through scripts/ci/nightly-steps/net-retry.sh, then checked; the summary goes to $GITHUB_STEP_SUMMARY. It
+fails closed: a commit it cannot find or fetch fails it too. It lives outside scripts/ci/ (a copy of cmux-infra) because
+it reads the app's own key list. Why: docs/ci/nightly-workflow-notes/2026-12-09-decide-refuse-an-update-that-drops-saved-data.md
+Exit 0: the update and a rollback keep every value; 1: refused (each reason printed), or `nightly` could not tell
+which commits to compare; 2: a file could not be read.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import plistlib
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 KEYS_FILE = "scripts/cmux-next/safe-storage-keys.json"
 MANIFEST_FILE = "scripts/cmux-next/cef-manifest.json"
 INFO_PLIST = "Resources/Info.plist"
 PRODUCT_DIR_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)/Chromium"
+# This checkout's root (scripts/cmux-next/ is two folders down): the nightly's helpers come from it, git data from --repo.
+TOOLS = Path(__file__).resolve().parents[2]
+SHA = re.compile(r"^[0-9a-f]{40}$")
 # The first Chromium with KeychainKeyProviderUserDataDirProtection, which picks "v11" for a non-default data dir.
 USER_DATA_DIR_PROTECTION_MAJOR = 159
 LEGACY_SALTS = {"v10": "saltysalt", "v11": "pepper"}
@@ -62,7 +76,11 @@ class Build:
 
 
 def show(repo: str, ref: str, path: str) -> bytes | None:
-    result = subprocess.run(["git", "-C", repo, "show", f"{ref}:{path}"], capture_output=True)
+    """PATH at REF, or None when git cannot give it (a blobless fetch reads the blob now: bounded)."""
+    try:
+        result = subprocess.run(["git", "-C", repo, "show", f"{ref}:{path}"], capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return None
     return result.stdout if result.returncode == 0 else None
 
 
@@ -141,29 +159,77 @@ def summary(head: Build, live: Build, found: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    commands = parser.add_subparsers(dest="command", required=True)
-    check = commands.add_parser("check")
-    check.add_argument("--head", required=True, help="the commit this nightly builds")
-    check.add_argument("--live", required=True, help="the commit of the nightly people run now")
-    check.add_argument("--repo", default=".")
-    check.add_argument("--summary", help="append a Markdown summary here (GITHUB_STEP_SUMMARY)")
-    args = parser.parse_args(argv)
+def check(repo: str, head_ref: str, live_ref: str, summary_file: str | None) -> int:
     try:
-        head, live = describe(args.repo, args.head), describe(args.repo, args.live)
+        head, live = describe(repo, head_ref), describe(repo, live_ref)
     except Unreadable as error:
         print(f"::error title=Saved browser data check::{error}")
         return 2
     found = problems(head, live)
     text = summary(head, live, found)
     print(text)
-    if args.summary:
-        with open(args.summary, "a", encoding="utf-8") as out:
+    if summary_file:
+        with open(summary_file, "a", encoding="utf-8") as out:
             out.write(text)
     for item in found:
         print(f"::error title=This nightly could drop saved cookies or passwords::{item}")
     return 1 if found else 0
+
+
+def live_commit(env: dict[str, str]) -> str:
+    """The commit of the nightly people run now: the live feed's newest cmux:sourceCommit, else decide's published one."""
+    base, feeds = env.get("NIGHTLY_NEXT_FEED_BASE", ""), env.get("FEEDS", "").split()
+    if base and feeds:
+        try:
+            read = subprocess.run([sys.executable, "-I", str(TOOLS / "scripts/ci/nightly_version.py"), "published-source",
+                                   "--feed", f"{base.rstrip('/')}/{feeds[0]}"], capture_output=True, text=True,
+                                  timeout=90)
+            if read.returncode == 0 and SHA.match(read.stdout.strip()):
+                return read.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        print("::notice title=Saved browser data check::could not read the live feed's commit; using decide's "
+              "published commit")
+    return env.get("PUBLISHED_SHA", "")
+
+
+def nightly(repo: str, env: dict[str, str]) -> int:
+    head = env.get("HEAD_SHA", "")
+    if not SHA.match(head):
+        print(f"::error title=Saved browser data check::decide named no commit to build ({head or 'empty'})")
+        return 1
+    live = live_commit(env)
+    if not SHA.match(live):
+        print("::error title=Saved browser data check::cannot tell which nightly people run now (feed unreadable, no "
+              "published commit), so cannot tell whether this update keeps their saved cookies and passwords")
+        return 1
+    # --depth=1 only in a checkout that is already shallow (tests/test_ci_no_shallow_dev_fetch.py). Blobless: the check
+    # reads three small files at each commit, fetched on demand.
+    shallow = subprocess.run(["git", "-C", repo, "rev-parse", "--is-shallow-repository"], capture_output=True,
+                             text=True).stdout.strip() == "true"
+    fetch = subprocess.run(["bash", str(TOOLS / "scripts/ci/nightly-steps/net-retry.sh"), "--timeout", "90", "--",
+                            "git", "-C", repo, "fetch", "--no-recurse-submodules", "--no-tags", "--quiet",
+                            *(["--depth=1"] if shallow else []), "--filter=blob:none", "origin", head, live])
+    if fetch.returncode != 0:
+        print(f"::error title=Saved browser data check::could not fetch {head} and {live}")
+        return 1
+    return check(repo, head, live, env.get("GITHUB_STEP_SUMMARY"))
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    check_args = commands.add_parser("check")
+    check_args.add_argument("--head", required=True, help="the commit this nightly builds")
+    check_args.add_argument("--live", required=True, help="the commit of the nightly people run now")
+    check_args.add_argument("--repo", default=".")
+    check_args.add_argument("--summary", help="append a Markdown summary here (GITHUB_STEP_SUMMARY)")
+    run = commands.add_parser("nightly", help="nightly.yml decide's step: compare HEAD_SHA with the live nightly")
+    run.add_argument("--repo", default=".")
+    args = parser.parse_args(argv)
+    if args.command == "nightly":
+        return nightly(args.repo, dict(os.environ))
+    return check(args.repo, args.head, args.live, args.summary)
 
 
 if __name__ == "__main__":
