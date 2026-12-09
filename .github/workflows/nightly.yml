@@ -6401,11 +6401,11 @@ jobs:
   # nothing signed) and whose commit this run's commit contains (GitHub compare). Proof per cancel in the log;
   # scripts/ci/nightly_next_supersede_queued.py. vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED: off or dry.
   supersede-queued-nightly-next:
-    needs: [decide]
+    needs: [runner-preflight, decide]
     if: >-
       !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' &&
       (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' &&
-      needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' &&
+      needs.runner-preflight.result == 'success' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' &&
       needs.decide.outputs.should_publish == 'true' && vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED != 'off'
     runs-on: *nightly-jit-runs-on
     timeout-minutes: 10

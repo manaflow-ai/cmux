@@ -978,6 +978,14 @@ class SourceAdmission(unittest.TestCase):
         condition = DOC['jobs'][name]['if']
         return bool(evaluate(parse_expression(condition), {**self.context, **changes}))
 
+    def test_superseding_queued_runs_requires_a_successful_preflight(self):
+        name = 'supersede-queued-nightly-next'
+        self.assertIn('runner-preflight', DOC['jobs'][name]['needs'])
+        self.assertTrue(self.enabled(name, {}))
+        for result in ('failure', 'cancelled', 'skipped'):
+            with self.subTest(result=result):
+                self.assertFalse(self.enabled(name, {'needs.runner-preflight.result': result}))
+
     def test_automated_source_builds_reserve_and_special_dispatches_keep_their_path(self):
         self.assertTrue(self.enabled(self.job_name, {}))
         self.assertTrue(self.enabled(self.job_name, {'needs.decide.outputs.force': 'true'}))
