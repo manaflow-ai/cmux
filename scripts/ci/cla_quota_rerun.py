@@ -107,6 +107,11 @@ WAIT_FOR_RESET = dt.timedelta(minutes=40)
 RESET_GRACE = dt.timedelta(seconds=20)
 MAX_AGE = dt.timedelta(hours=24)
 MAX_ATTEMPT = 20
+# Re-runs per pull request head: runs the listing shows as re-run (attempt above 1) that moved in
+# HEAD_RERUN_WINDOW. At the cap a head's CLA checks wait for the window to clear (a loop cannot
+# re-run one head more than HEAD_RERUN_CAP times in ten minutes).
+HEAD_RERUN_CAP = 3
+HEAD_RERUN_WINDOW = dt.timedelta(minutes=10)
 # A run this janitor re-ran that failed again waits BACKOFF_FIRST, doubling each attempt up to
 # BACKOFF_MAX, from its last attempt's end before the next re-run. The workflow token's free
 # rate_limit read does not always see the budget CLA Assistant is refused on (2026-11-13: 4133 of
@@ -318,7 +323,21 @@ def due(run: dict[str, Any], now: dt.datetime) -> bool:
     return finished is None or now - finished >= wait
 
 
-def latest_failures(runs: list[dict[str, Any]], heads: dict[str, set[int]], now: dt.datetime) -> list[dict[str, Any]]:
+def capped_heads(runs_by_workflow: list[list[dict[str, Any]]], now: dt.datetime) -> dict[str, int]:
+    """The heads with HEAD_RERUN_CAP or more runs re-run (attempt above 1) and moved in
+    HEAD_RERUN_WINDOW, counted across the CLA workflows. A run counts once: the listing shows
+    only its latest attempt."""
+    counts: dict[str, int] = {}
+    for runs in runs_by_workflow:
+        for run in runs:
+            head, stamp = run.get("head_sha") or "", when(run.get("updated_at"))
+            if head and int(run.get("run_attempt") or 1) > 1 and stamp is not None and now - stamp <= HEAD_RERUN_WINDOW:
+                counts[head] = counts.get(head, 0) + 1
+    return {head: count for head, count in counts.items() if count >= HEAD_RERUN_CAP}
+
+
+def latest_failures(runs: list[dict[str, Any]], heads: dict[str, set[int]], now: dt.datetime,
+                    capped: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """Each pull request head's newest run, when that run failed at the head an open pull
     request into BASES still has. An older failure whose head was re-run since (passed,
     running or failed again) is never replayed: its event's base can be stale."""
@@ -330,7 +349,7 @@ def latest_failures(runs: list[dict[str, Any]], heads: dict[str, set[int]], now:
     return [run | {"number": pull_number(run, heads)} for run in newest.values()
             if run.get("status") == "completed" and run.get("conclusion") == "failure"
             and recent(run, now) and pull_number(run, heads) is not None and int(run.get("run_attempt") or 1) < MAX_ATTEMPT
-            and due(run, now)]
+            and run.get("head_sha") not in (capped or {}) and due(run, now)]
 
 
 def failed_job(gh: GitHub, run: dict[str, Any]) -> tuple[str, dt.datetime | None]:
@@ -384,6 +403,10 @@ def plan(gh: GitHub, now: dt.datetime, log: Callable[[str], None], limit: int = 
     heads = open_heads(gh, log)
     assistant_runs = workflow_runs(gh, "cla.yml")
     guard_runs = workflow_runs(gh, "cla-policy-guard.yml")
+    capped = capped_heads([assistant_runs, guard_runs], now)
+    for head, count in sorted(capped.items()):
+        log(f"::warning title=CLA re-runs capped per head::{head[:12]} had {count} CLA run(s) re-run in the last "
+            f"{int(HEAD_RERUN_WINDOW.total_seconds() // 60)} min (cap {HEAD_RERUN_CAP}); its CLA checks wait for the window to clear")
     chosen: list[dict[str, Any]] = []
     limited_at: list[dt.datetime] = []  # when a CLA Assistant job hit the installation rate limit
     seen: set[int] = set()  # CLA Assistant runs whose log was read
@@ -391,7 +414,7 @@ def plan(gh: GitHub, now: dt.datetime, log: Callable[[str], None], limit: int = 
     assistant_limit = limit - limit // 2
     reads = 0
     # `skip`: runs this job re-ran already; they take no read and no slot.
-    for run in rotated([r for r in latest_failures(assistant_runs, heads, now) if r["id"] not in skip], now):
+    for run in rotated([r for r in latest_failures(assistant_runs, heads, now, capped) if r["id"] not in skip], now):
         if reads >= MAX_LOG_READS:
             break
         reads += 1
@@ -405,7 +428,7 @@ def plan(gh: GitHub, now: dt.datetime, log: Callable[[str], None], limit: int = 
         else:
             log(f"CLA Assistant run {run['id']} for #{run['number']} failed for another reason; left alone")
 
-    guards = [run for run in rotated(latest_failures(guard_runs, heads, now), now)
+    guards = [run for run in rotated(latest_failures(guard_runs, heads, now, capped), now)
               if run["id"] not in skip and int(run.get("run_attempt") or 1) < MAX_GUARD_ATTEMPT]
     # A guard reject whose own log hides the cause can still be matched to a spent budget
     # through any rate-limited CLA Assistant failure in its window, re-run or not.
