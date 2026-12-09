@@ -964,7 +964,7 @@ impl MeshControlHook {
 
     /// The grants in force now: config.json's `meshRelay.controlFrom` as the hub holds it (a join's
     /// entries upgraded as at start), else the ones this hook was built with (a hub with no relay
-    /// config, as a test builds). cmux34, 2026-12-09: a `move` grant written to the file was refused
+    /// config, as a test builds). 2026-12-09: a `move` grant written to the file was refused
     /// `mesh.control_not_allowed` until a restart, because the hook kept its start-time copy.
     pub async fn current_allowed(&self, hub: &Hub) -> Vec<MeshControlFrom> {
         let Some(relay) = hub.config.read().await.mesh_relay.clone() else {

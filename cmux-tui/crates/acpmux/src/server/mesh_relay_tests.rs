@@ -458,7 +458,7 @@ async fn a_lost_rpc_response_is_indeterminate_not_refused() {
 /// anything runs, whatever the hub let through.
 #[tokio::test]
 async fn a_grant_added_to_the_config_counts_without_a_restart() {
-    // cmux34, 2026-12-09: `move` written to controlFrom was refused until a daemon restart.
+    // 2026-12-09: `move` written to controlFrom was refused until a daemon restart.
     let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
     config.store.mode = crate::config::StoreMode::Memory;
     config.mesh_relay = Some(
