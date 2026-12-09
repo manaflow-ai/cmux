@@ -172,7 +172,7 @@ struct SpacesAutoShowTests {
         }
         AppActions.bind(services)
         let design = DesignSettings()
-        let managed = ManagedPreferences(forced: ["sidebar.showSpaces": .bool(false)], recommended: [:], policy: [:], diagnostics: [])
+        let managed = ManagedPreferences(forced: ["sidebar.showSpaces": .bool(false)], recommended: [:])
         let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: design,
                                           fileURL: url, managedReader: FixedManagedPreferenceReader(managed), managedWatchFiles: [])
         services.settings = settings
