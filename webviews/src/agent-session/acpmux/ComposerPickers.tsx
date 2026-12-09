@@ -88,6 +88,7 @@ import {
   type IncludedOffer,
 } from "./cloudV2Inference";
 import { isFreeInferencePlan } from "./inferenceConsent";
+import { useCloudSignedIn } from "./cloudMachines";
 
 /// No included models: a picker that is not a new Cloud chat's.
 const NO_INCLUDED: readonly IncludedOffer[] = [];
@@ -412,8 +413,17 @@ export function ComposerPickers({
   // so built-in `cmux` shows its static declared Particle models immediately on click #1 without waiting for
   // the Cloud v2 bridge round-trip.
   const localOffers = includedTiers && includedTiers.state !== "unavailable" ? includedAll : undefined;
+  // Signed out, the built-in entry's Particle-1 runs on this Mac's free lease (`cmux auth token --inference`), which
+  // is not Zero Data Retention: its row says "Free · Non-ZDR" and names no plan or account.
+  const signedOut = useCloudSignedIn() === false;
   const localCmuxEntries = (entries: typeof allEntries) =>
-    withLocalCmuxEntry(entries, includedAccount, localOffers, includedNote);
+    withLocalCmuxEntry(
+      entries,
+      signedOut ? undefined : includedAccount,
+      localOffers,
+      includedNote,
+      signedOut ? { text: t("cloudIncluded.noteShared") } : undefined,
+    );
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
