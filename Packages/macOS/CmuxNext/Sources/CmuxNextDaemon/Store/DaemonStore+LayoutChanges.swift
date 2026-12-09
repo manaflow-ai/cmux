@@ -23,3 +23,21 @@ extension DaemonStore {
         Set(layout.layout.paneIDs) == Set(screen.panes.map(\.handle))
     }
 }
+
+enum PaneDeltaApply {
+    /// When an added pane already carries a surface moved out of another pane (e.g.
+    /// `move-tab-to-split` / `move-tab-to-column`), remove the stale copy from the
+    /// old holder immediately so `pane-added` never leaves duplicate tabs across panes
+    /// or confuses pending `ProvisionalTabSplit` / `ProvisionalDock` overlays if
+    /// `pane-added` and `tab-changed` arrive in separate batches.
+    @MainActor static func detachMovedTabs(of pane: PaneModel, index: inout StoreIndex) {
+        for tab in pane.tabs {
+            for record in index.tabs(onSurface: tab.surface) {
+                guard let holder = index.pane(holding: record), holder !== pane else { continue }
+                if tab.presence == nil, let presence = record.presence { tab.setPresence(presence) }
+                _ = holder.removeTab(surface: tab.surface)
+                index.remove(record)
+            }
+        }
+    }
+}

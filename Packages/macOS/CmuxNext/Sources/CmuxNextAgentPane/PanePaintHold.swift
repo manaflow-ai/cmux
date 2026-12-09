@@ -178,15 +178,14 @@ public final class PanePaintHold {
         journalBegin(incoming, gated)
         #endif
         gated.whenFirstPainted { [weak self] in self?.end(token) }
+        guard holding, self.token == token else { return }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
         // passes over (ending holds mid-burst showed each one and started a new hold on it, cmux#44329).
         let cap = gated.paintHoldLimit ?? Self.limit
         let first = min(cap, firstLimit(in: host))
         let rest = cap > first ? cap - first : .zero
-        deadline.schedule(after: first) { @MainActor [weak self] in
-            self?.firstLimitPassed(token, rest: rest)
-        }
+        deadline.schedule(after: first) { @MainActor [weak self] in self?.firstLimitPassed(token, rest: rest) }
     }
 
     /// The short limit passed before `incoming` painted: the pages still waiting in it stand in with their pictures

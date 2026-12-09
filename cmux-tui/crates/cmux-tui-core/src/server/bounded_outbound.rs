@@ -7,14 +7,12 @@ use super::BACKPRESSURE_RECHECK;
 use super::BudgetedFrame;
 use super::BudgetedText;
 use super::MAX_SERVER_CONNECTIONS;
-use super::MessageSink;
 use super::OUTBOUND_BACKPRESSURED_STREAM_CAPACITY;
 use super::OUTBOUND_BYTE_CAPACITY;
 use super::OUTBOUND_CAPACITY;
 use super::OUTBOUND_CONNECTION_BYTE_CAPACITY;
 use super::OUTBOUND_CONNECTION_CAPACITY;
 use super::OUTBOUND_CONTROL_BYTE_RESERVE;
-use super::OUTBOUND_CONTROL_RESERVE;
 use super::OutboundStream;
 use super::RENDER_ATTACH_MAX_BYTES;
 use crate::panic_free::RecoverPoison;
@@ -52,6 +50,8 @@ pub(super) struct BoundedOutboundState {
     /// Lines taken for the socket, in the order the writer writes them (every queue): a command
     /// that reads it before it reads state names the lines its client got before that read (#32408).
     pub(super) lines_taken: u64,
+    /// Monotonic sequence assigned to each admitted regular stream item for causal write barriers.
+    pub(super) next_regular_seq: u64,
 }
 
 pub(super) struct StreamOutboundUsage {
@@ -61,6 +61,7 @@ pub(super) struct StreamOutboundUsage {
 }
 
 pub(super) struct RegularOutbound {
+    seq: u64,
     message: QueuedMessage,
     stream: OutboundStream,
 }
@@ -90,7 +91,12 @@ impl QueuedMessage {
 }
 
 pub(super) enum ControlOutbound {
-    Text(Arc<BudgetedText>),
+    Text {
+        text: Arc<BudgetedText>,
+        /// Optional causal barrier `(stream_id, regular_seq)`: any queued item in `regular`
+        /// belonging to `stream_id` with `seq <= regular_seq` drains ahead of this control line.
+        after_regular: Option<(u64, u64)>,
+    },
     Flush(std::sync::mpsc::SyncSender<()>),
 }
 
@@ -218,7 +224,8 @@ impl BoundedOutbound {
     ) -> std::io::Result<()> {
         let mut state = self.state.lock().recover_poison();
         let result =
-            Self::push_regular_locked(&mut state, QueuedMessage::Line(text), stream, initial);
+            Self::push_regular_locked(&mut state, QueuedMessage::Line(text), stream, initial)
+                .map(|_| ());
         drop(state);
         self.changed.notify_all();
         result
@@ -229,7 +236,7 @@ impl BoundedOutbound {
         text: Arc<BudgetedText>,
         stream: &OutboundStream,
     ) -> std::io::Result<()> {
-        self.push_backpressured(QueuedMessage::Line(text), stream)
+        self.push_backpressured(QueuedMessage::Line(text), stream).map(|_| ())
     }
 
     /// [`Self::push_regular_backpressured`] of an `attach-frames-v1` frame: same queue, same
@@ -239,14 +246,14 @@ impl BoundedOutbound {
         frame: Arc<BudgetedFrame>,
         stream: &OutboundStream,
     ) -> std::io::Result<()> {
-        self.push_backpressured(QueuedMessage::Frame(frame), stream)
+        self.push_backpressured(QueuedMessage::Frame(frame), stream).map(|_| ())
     }
 
-    fn push_backpressured(
+    pub(super) fn push_backpressured(
         &self,
         message: QueuedMessage,
         stream: &OutboundStream,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<u64> {
         let mut state = self.state.lock().recover_poison();
         loop {
             if state.closed {
@@ -276,7 +283,7 @@ impl BoundedOutbound {
         message: QueuedMessage,
         stream: &OutboundStream,
         initial: bool,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<u64> {
         if state.closed {
             return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
         }
@@ -337,20 +344,19 @@ impl BoundedOutbound {
         });
         usage.messages += 1;
         usage.bytes += bytes;
-        let message = RegularOutbound { message, stream: stream.clone() };
+        state.next_regular_seq = state.next_regular_seq.wrapping_add(1).max(1);
+        let seq = state.next_regular_seq;
+        let message = RegularOutbound { seq, message, stream: stream.clone() };
         if initial {
             state.initial.push_back(message);
         } else {
             state.regular.push_back(message);
         }
-        Ok(())
+        Ok(seq)
     }
 
     pub(super) fn push_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()> {
-        let mut state = self.state.lock().recover_poison();
-        Self::push_control_locked(&mut state, text)?;
-        self.changed.notify_one();
-        Ok(())
+        self.push_control_after(text, None)
     }
 
     /// [`Self::push_control`] for a sender that may wait: when the control
@@ -468,7 +474,10 @@ impl BoundedOutbound {
                 });
                 usage.messages += 1;
                 usage.bytes += bytes;
+                state.next_regular_seq = state.next_regular_seq.wrapping_add(1).max(1);
+                let seq = state.next_regular_seq;
                 state.regular.push_back(RegularOutbound {
+                    seq,
                     message: QueuedMessage::Line(text),
                     stream: stream.clone(),
                 });
@@ -527,22 +536,7 @@ impl BoundedOutbound {
         state: &mut BoundedOutboundState,
         text: Arc<BudgetedText>,
     ) -> std::io::Result<()> {
-        if state.closed {
-            return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
-        }
-        let bytes = text.len();
-        if state.control_messages >= OUTBOUND_CONTROL_RESERVE
-            || bytes > OUTBOUND_CONTROL_BYTE_RESERVE.saturating_sub(state.control_bytes)
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::WouldBlock,
-                "outbound control reserve overflowed",
-            ));
-        }
-        state.control_messages += 1;
-        state.control_bytes += bytes;
-        state.control.push_back(ControlOutbound::Text(text));
-        Ok(())
+        Self::push_control_locked_after(state, text, None)
     }
 
     #[cfg(test)]
@@ -605,9 +599,21 @@ impl BoundedOutbound {
             Self::record_stream_pop(state, &message);
             return Some(message.message.into_item());
         }
+        if let Some(ControlOutbound::Text { after_regular: Some((stream_id, need_seq)), .. }) =
+            state.control.front()
+        {
+            let (stream_id, need_seq) = (*stream_id, *need_seq);
+            if let Some(pos) =
+                state.regular.iter().position(|m| m.stream.id == stream_id && m.seq <= need_seq)
+            {
+                let message = state.regular.remove(pos)?;
+                Self::record_stream_pop(state, &message);
+                return Some(message.message.into_item());
+            }
+        }
         if let Some(control) = state.control.pop_front() {
             return Some(match control {
-                ControlOutbound::Text(text) => {
+                ControlOutbound::Text { text, .. } => {
                     state.control_messages = state.control_messages.saturating_sub(1);
                     state.control_bytes = state.control_bytes.saturating_sub(text.len());
                     OutboundItem::Text(text)
@@ -640,7 +646,7 @@ impl BoundedOutbound {
     pub(super) fn close(&self) {
         let mut state = self.state.lock().recover_poison();
         state.closed = true;
-        state.control.retain(|item| matches!(item, ControlOutbound::Text(_)));
+        state.control.retain(|item| matches!(item, ControlOutbound::Text { .. }));
         drop(state);
         self.changed.notify_all();
     }
@@ -901,94 +907,5 @@ impl SinkControl {
             }
             None => {}
         }
-    }
-}
-
-impl MessageSink for QueuedSink {
-    fn send_initial(
-        &self,
-        text: Arc<BudgetedText>,
-        stream: &OutboundStream,
-    ) -> std::io::Result<()> {
-        self.outbound.push_initial(text, stream)
-    }
-
-    fn send_stream(&self, text: Arc<BudgetedText>, stream: &OutboundStream) -> std::io::Result<()> {
-        self.outbound.push_regular(text, stream)
-    }
-
-    fn send_stream_backpressured(
-        &self,
-        text: Arc<BudgetedText>,
-        stream: &OutboundStream,
-    ) -> std::io::Result<()> {
-        self.outbound.push_regular_backpressured(text, stream)
-    }
-
-    fn send_frame_backpressured(
-        &self,
-        frame: Arc<BudgetedFrame>,
-        stream: &OutboundStream,
-    ) -> std::io::Result<()> {
-        self.outbound.push_frame_backpressured(frame, stream)
-    }
-
-    fn send_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()> {
-        self.outbound.push_control(text)
-    }
-
-    fn send_control_backpressured(
-        &self,
-        text: Arc<BudgetedText>,
-        deadline: Instant,
-    ) -> std::io::Result<()> {
-        self.outbound.push_control_backpressured(text, deadline)
-    }
-
-    fn send_terminal(
-        &self,
-        text: Arc<BudgetedText>,
-        stream: &OutboundStream,
-    ) -> std::io::Result<()> {
-        self.outbound.push_terminal(text, stream)
-    }
-
-    fn send_ordered_terminal(
-        &self,
-        text: Arc<BudgetedText>,
-        stream: &OutboundStream,
-    ) -> std::io::Result<()> {
-        self.outbound.push_ordered_terminal(text, stream)
-    }
-
-    fn is_open(&self) -> bool {
-        self.outbound.is_open()
-    }
-
-    fn set_write_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
-        self.control.as_ref().map_or(Ok(()), |control| control.set_write_timeout(timeout))
-    }
-
-    fn flush_control(&self, timeout: Duration) -> std::io::Result<()> {
-        self.control.as_ref().map_or(Ok(()), |_| self.outbound.flush_control(timeout))
-    }
-
-    fn close(&self) {
-        self.outbound.close();
-    }
-
-    fn abort(&self) {
-        self.outbound.abort();
-        if let Some(control) = &self.control {
-            control.close();
-        }
-    }
-
-    fn close_after_control(&self) {
-        self.outbound.close_after_control();
-    }
-
-    fn lines_written(&self) -> Option<u64> {
-        Some(self.outbound.lines_taken())
     }
 }

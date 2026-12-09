@@ -130,8 +130,31 @@ pub(super) fn subscribe_command(
         };
     let writer = writer.clone();
     let outbound_stream = writer.start_stream(&subscription_overflow_json())?;
-    std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
+    let event_barrier = (surface.is_none() && page_events.is_none()).then(|| {
+        super::message_writer::SubscribeEventBarrier::new(events.clone(), outbound_stream.id)
+    });
+    if let Some(barrier) = &event_barrier {
+        writer.set_event_barrier(barrier.clone());
+    }
+    let worker_barrier = event_barrier.clone();
+    let worker_writer = writer.clone();
+    let spawn_result = std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
+        struct BarrierGuard {
+            writer: MessageWriter,
+            barrier: Option<Arc<super::message_writer::SubscribeEventBarrier>>,
+        }
+        impl Drop for BarrierGuard {
+            fn drop(&mut self) {
+                if let Some(barrier) = &self.barrier {
+                    self.writer.clear_event_barrier(barrier);
+                }
+            }
+        }
+        let writer = worker_writer;
+        let event_barrier = worker_barrier;
         let _permit = permit;
+        let _barrier_guard =
+            BarrierGuard { writer: writer.clone(), barrier: event_barrier.clone() };
         let mut transport_overflow = false;
         // Replay the current authenticated worker identity before consuming
         // live events. This closes the identify -> subscribe race and also
@@ -169,15 +192,32 @@ pub(super) fn subscribe_command(
         // The replay goes through the same filters as a live event (incognito, page relays).
         let mut presence_replay = presence_replay.into_iter();
         while writer.is_open() && outbound_stream.is_open() {
-            let next = match presence_replay.next() {
-                Some(event) => Ok(event),
-                None => events.recv_until_interrupted(&interrupt),
+            let (drained_through, event) = match presence_replay.next() {
+                Some(event) => (None, event),
+                None => match events.recv_sequenced_until_interrupted(&interrupt) {
+                    Ok((drained_through, event)) => (Some(drained_through), event),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                },
             };
-            let event = match next {
-                Ok(event) => event,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            };
+            // Always advance the causal barrier when this iteration ends (even when filtered out),
+            // recording the pushed regular-queue sequence when written to the stream.
+            struct StepAck<'a> {
+                barrier: Option<&'a Arc<super::message_writer::SubscribeEventBarrier>>,
+                drained_through: Option<u128>,
+                pushed_seq: Option<u64>,
+            }
+            impl Drop for StepAck<'_> {
+                fn drop(&mut self) {
+                    if let (Some(barrier), Some(drained_through)) =
+                        (self.barrier, self.drained_through)
+                    {
+                        barrier.note_processed(drained_through, self.pushed_seq);
+                    }
+                }
+            }
+            let mut step_ack =
+                StepAck { barrier: event_barrier.as_ref(), drained_through, pushed_seq: None };
             let mut value = match &event {
                 // The client applies none (SWITCH FRAMES SF-5); attach streams still carry it.
                 MuxEvent::ScrollChanged { .. } if scroll_on_attach => continue,
@@ -466,15 +506,29 @@ pub(super) fn subscribe_command(
             {
                 continue;
             }
-            if let Err(error) = writer.send_stream_backpressured(&value, &outbound_stream) {
-                transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;
-                break;
+            match writer.send_stream_backpressured_seq(&value, &outbound_stream) {
+                Ok(seq) => {
+                    if seq > 0 {
+                        step_ack.pushed_seq = Some(seq);
+                    }
+                }
+                Err(error) => {
+                    step_ack.drained_through = None;
+                    transport_overflow = error.kind() == std::io::ErrorKind::WouldBlock;
+                    break;
+                }
             }
         }
         if events.overflowed() || transport_overflow {
             let _ = writer.send_terminal(&subscription_overflow_json(), &outbound_stream);
         }
-    })?;
+    });
+    if let Err(error) = spawn_result {
+        if let Some(barrier) = &event_barrier {
+            writer.clear_event_barrier(barrier);
+        }
+        return Err(error.into());
+    }
     Ok(json!({}))
 }
 

@@ -173,7 +173,9 @@ impl Mux {
         // see a tab's new session path only once that commit succeeds.
         let (prepared, session_paths) = crate::event_bus::defer_session_paths(|| {
             let mut plan = prepare(&mut state, &registry)?;
-            let tabs = resource_tab_deltas::TabMembership::capture(&state, &plan.patch);
+            let tabs = (!plan.emits_own_tree_deltas)
+                .then(|| resource_tab_deltas::TabMembership::capture(&state, &plan.patch))
+                .flatten();
             let before = plan.stage_checked(&mut state, operation)?;
             anyhow::Ok((plan, before, tabs))
         });
