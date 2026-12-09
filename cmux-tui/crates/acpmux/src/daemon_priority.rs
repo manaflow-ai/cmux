@@ -187,6 +187,11 @@ pub fn cli_join_daemon() -> bool {
     imp::join_daemon()
 }
 
+/// This process's cgroup v2 path (Linux; None elsewhere), which the daemon records in its lock.
+pub fn own_cgroup() -> Option<String> {
+    imp::own_cgroup()
+}
+
 static NICE: OnceLock<Knob> = OnceLock::new();
 
 /// Whether `args` (without the program name) start the daemon: `daemon` or `daemon run`.
@@ -281,24 +286,21 @@ mod imp {
     }
 
     /// The unified hierarchy's path of this process (`0::/user.slice/…`).
-    fn own_cgroup() -> Option<String> {
-        cgroup_of("self")
-    }
-
-    /// The unified hierarchy's path of `/proc/<pid>` (`self` or a number).
-    fn cgroup_of(pid: &str) -> Option<String> {
-        let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    pub(super) fn own_cgroup() -> Option<String> {
+        let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
         text.lines().find_map(|l| l.strip_prefix("0::")).map(str::to_owned)
     }
 
-    /// [`super::cli_join_daemon`]: the daemon's pid from its lock, both cgroups' `cpu.weight`,
-    /// then `0` (this process, every thread) into the daemon's `cgroup.procs`. The kernel lets it
-    /// only when the user may write that file and the common ancestor's: inside the user manager's
-    /// delegated tree, not across a system scope.
+    /// [`super::cli_join_daemon`]: the cgroup the live daemon recorded in its lock, both
+    /// cgroups' `cpu.weight`, then `0` (this process, every thread) into the daemon's
+    /// `cgroup.procs`. The kernel lets it only when the user may write that file and the common
+    /// ancestor's: inside the user manager's delegated tree, not across a system scope.
     pub(super) fn join_daemon() -> bool {
         let lock = crate::config::home().join("daemon.lock");
-        let Some(pid) = crate::daemon::live_holder_pid(&lock) else { return false };
-        let (Some(own), Some(daemon)) = (own_cgroup(), cgroup_of(&pid.to_string())) else {
+        if crate::daemon::live_holder_pid(&lock).is_none() {
+            return false;
+        }
+        let (Some(own), Some(daemon)) = (own_cgroup(), crate::daemon::holder_cgroup(&lock)) else {
             return false;
         };
         let read =
@@ -363,6 +365,10 @@ mod imp {
     pub(super) fn join_daemon() -> bool {
         false
     }
+
+    pub(super) fn own_cgroup() -> Option<String> {
+        None
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -377,6 +383,10 @@ mod imp {
     }
     pub(super) fn join_daemon() -> bool {
         false
+    }
+
+    pub(super) fn own_cgroup() -> Option<String> {
+        None
     }
 }
 
