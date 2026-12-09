@@ -655,8 +655,11 @@ fn sync_flag(
     if batch.doc().workspace_item(&reference).is_none() {
         try_apply(batch, Op::Adopt { refs: vec![reference.clone()], to: None });
     }
+    // Not pinned yet: neither a row of the Pinned band nor a member pinned inside
+    // its group. Pin decides where (a member is pinned inside its group, in a pinned
+    // group too; anything else goes to the band).
     if let Some(item) = batch.doc().workspace_item(&reference)
-        && item.section != PINNED_SECTION_ID
+        && !(item.pinned_in_group() || (item.section == PINNED_SECTION_ID && item.parent.is_none()))
     {
         let id = item.id.clone();
         try_apply(batch, Op::Pin { items: vec![id] });

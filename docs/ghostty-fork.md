@@ -154,7 +154,9 @@ When we change the fork, update this document and the parent submodule SHA.
   live terminal at the frame's size after that output; `Metal.zig` `hostFrame(false)` returns `.ready_program` (C
   `GHOSTTY_HOST_FRAME_READY_PROGRAM = 7`) for such a kept frame and `.ready` for a frame of the size only. While the
   embedder presents host sizes, a program-fresh frame also goes through the main queue, so the embedder's pre-commit
-  observer presents it in that refresh. cmux uses it for the resize hold (`TerminalFramePresenter`, RESIZE P0 12).
+  observer presents it in that refresh. cmux used it for the resize hold (`TerminalFramePresenter`, RESIZE P0 12)
+  until 2026-12-07; since then no size waits for the program's redraw, and cmux presents such a frame as it does a
+  `.ready` one.
 - Conflict notes: touches `src/renderer/Metal.zig` next to #86's `hostFrameWaits`, `src/apprt/structs.zig` `HostFrame`
   and `include/ghostty.h` `ghostty_host_frame_e`.
 
