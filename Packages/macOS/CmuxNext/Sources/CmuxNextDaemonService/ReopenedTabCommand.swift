@@ -26,6 +26,11 @@ public struct ReopenedTabCommand {
     public let pane: PaneModel
     /// The tab the reopened one goes right after, at its old slot (`TabModel.id`); nil: the pane's first slot.
     public let anchor: String?
+    /// The tab group the closed tab was in, while its pane holds that group open; nil otherwise. The daemon lists the
+    /// reopened tab with no group and puts it back in a later change: the strip shows the tab in this group from the
+    /// stand-in's first frame, after the group's chip (`NewTabSuccession`). A collapsed group hides its tabs: the
+    /// tab then shows as the daemon lists it, as before.
+    public let group: TabGroupID?
     let look: ClosedTabLook
 
     /// Nil when nothing stands in for `item` (see the type's comment), or its pane is gone.
@@ -37,6 +42,7 @@ public struct ReopenedTabCommand {
               let pane = item.paneID.flatMap({ daemon.store.pane(idOrResource: $0.rawValue) }) else { return nil }
         self.pane = pane
         self.anchor = pane.tabs.prefix(max(item.index, 0)).last?.id
+        self.group = look.snapshot.tabGroup.flatMap { group in pane.tabGroups.contains { $0.id == group && !$0.collapsed } ? group : nil }
         self.look = look
     }
 
