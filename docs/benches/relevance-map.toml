@@ -693,7 +693,6 @@ name = "Cloud start"
 paths = [
   "cmux-tui/crates/cmux-cloud-start-core",
   "cmux-tui/crates/cmux-cloud-environment",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace",
 ]
 situations = ["main-thread"]
 benches = ["cloud-journey-first-text-production", "cloud-start-matrix-production"]
