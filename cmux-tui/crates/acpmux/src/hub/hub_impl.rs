@@ -1,5 +1,4 @@
-//! Building a `Hub`: its constructors, `build`, and the setters and handles read right after.
-//! Moved out of `hub/mod.rs` unchanged (only visibility kept equal: `pub(super)` there is `pub(crate)` here).
+//! `Hub` method implementations kept separate from the type and module declarations.
 
 use super::*;
 
@@ -48,7 +47,7 @@ impl Hub {
         Self::build(config, store, mailbox, true, true, wireguard, false)
     }
 
-    pub(super) fn build(
+    fn build(
         config: Config,
         store: Box<dyn Store>,
         mailbox: Mailbox,
@@ -502,7 +501,7 @@ impl Hub {
     /// A background reader of [`Hub::subscribe`] fell `missed` events behind (rework stage 3,
     /// E4): counted, logged, and the chats it may have missed a turn's end of, the idle ones, to
     /// look at again.
-    pub(crate) fn lagged_reader(&self, reader: &'static str, missed: u64) -> Vec<Arc<Session>> {
+    pub(super) fn lagged_reader(&self, reader: &'static str, missed: u64) -> Vec<Arc<Session>> {
         READER_LAGS.fetch_add(missed, Ordering::Relaxed);
         tracing::warn!(
             reader,
@@ -548,5 +547,205 @@ impl Hub {
 
     pub fn mailbox(&self) -> &Mailbox {
         &self.mailbox
+    }
+
+    pub(super) fn install_stored_session(
+        &self,
+        meta: SessionMeta,
+        deferred: bool,
+        hosted: bool,
+        saved: bool,
+    ) {
+        if let Some(session) = self.install_stored(meta, deferred, hosted, saved) {
+            // A session read from the store may be another row's parent: every closed row is
+            // built again, and no cursor from before it is followed (`Events::changed`), which
+            // costs one barrier, not a walk of every session per session read at start.
+            self.events.changed(Some(&session));
+        }
+    }
+
+    /// An evicted chat back in memory (`evict.rs`): as a start reads it, but its own row alone
+    /// changes. It was in the list all along, so no other row reads it anew.
+    pub(super) fn install_stored_session_quiet(&self, meta: SessionMeta) {
+        if let Some(session) = self.install_stored(meta, false, false, true) {
+            self.events.row_changed(&session);
+        }
+    }
+
+    fn install_stored(
+        &self,
+        meta: SessionMeta,
+        deferred: bool,
+        hosted: bool,
+        saved: bool,
+    ) -> Option<Arc<Session>> {
+        // An on-demand read may already have installed and updated this chat. Never replace it
+        // with the snapshot the background list read earlier.
+        let mut sessions = self.sessions.lock_or_recover();
+        if sessions.contains_key(&meta.id) {
+            return None;
+        }
+        let saved_meta = saved.then(|| meta.clone());
+        let mut meta = meta;
+        // An agent whose host still runs keeps its saved status until adoption reaches it:
+        // it works on meanwhile, never shown idle (claude-sr2, 2026-10-26).
+        let kept = deferred
+            && hosted
+            && matches!(
+                meta.status,
+                SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Ready
+            );
+        if meta.status != SessionStatus::Closed && !kept {
+            meta.status = SessionStatus::Idle;
+        }
+        // A kept Waiting loads working: the ask it waited on lives in its host, which asks it
+        // again when adoption reaches it, and that ask sets it Waiting with what it asks
+        // (`hosts.rs`, `Hub::set_waiting`). Until then nothing here is open to answer, and a
+        // Waiting that says no reason is never shown (goal cloud-chat-waiting-always-explained).
+        if kept && meta.status == SessionStatus::Waiting {
+            meta.status = SessionStatus::Running;
+        }
+        // Every child's short name stays taken (`subsessions.rs`).
+        if let Some(link) = &meta.subsession {
+            self.subsessions.note_name(&link.started_by, &link.short_name);
+        }
+        // A live sub-session holds a slot of its parent (`subsessions.rs`). Idle-finished,
+        // disconnected and closed children are retained in the store but do not use a slot.
+        if let Some(link) = meta.subsession.as_ref() {
+            self.subsessions.note_status(&link.started_by, &meta.id, meta.status);
+        }
+        let cut_off = fork_start::close_cut_off(&mut meta);
+        let session = self.make_session(meta);
+        if let Some(meta) = saved_meta {
+            session.meta_writer.note_saved(&meta, self.store.digest(&meta));
+        }
+        session.caught_up.store(false, Ordering::SeqCst);
+        *session.transfer_authority.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // Its log is read after the ready line (`log_load.rs`).
+        *session.log_load.lock_or_recover() = false;
+        session.log_loaded.store(false, Ordering::SeqCst);
+        sessions.insert(session.id.clone(), session.clone());
+        drop(sessions);
+        // Closed for good: the next start finds it closed and says nothing again.
+        if cut_off {
+            self.save_meta(&session);
+        }
+        self.update_live_session_index(&session);
+        Some(session)
+    }
+
+    /// Wait until every chat log is read, or their load failed (immediate outside a deferred
+    /// daemon start). A request for one chat waits for its own log instead (`session_log`).
+    pub(crate) async fn wait_logs(&self) {
+        let mut rx = self.logs_ready.subscribe();
+        let _ = rx.wait_for(|ready| *ready).await;
+    }
+
+    /// Meta is saved less often than events; after a hard stop the log can be
+    /// ahead of it. Counts the tail past `lastSeq` once, so no sequence is
+    /// handed out twice; only that tail is read.
+    pub(super) fn catch_up(&self, session: &Session) {
+        #[cfg(test)]
+        log_load::catch_up_note(&log_load::NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
+        let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.catch_up_locked(session, false);
+    }
+
+    fn catch_up_locked(&self, session: &Session, checked: bool) {
+        // Once: every caller holds `append_lock`. Marked only once the tail is counted, since
+        // `scan_events` reads the mark without that lock (review of #36022, finding 1).
+        if session.caught_up.load(Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(test)]
+        log_load::catch_up_note(&log_load::NOTE_IN_CATCH_UP, "counts the tail");
+        let after =
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).harness_failures.through_seq;
+        let mut results = Vec::new();
+        // Under the append lock; `turn_result` is indexed: an all-failure chat reads its copies.
+        let restored = self.store.scan_back_read(
+            checked,
+            &session.id,
+            after,
+            u64::MAX,
+            &|dir, kind| dir != b"mux" || kind != b"turn_result",
+            &mut |record| {
+                let success =
+                    record.msg["status"] == "completed" && record.msg["stopReason"] != "cancelled";
+                results.push(record);
+                // A success settles everything before it; the bounded window settles the rest
+                // (a streak older than it reads as starting at the window's oldest result).
+                !success && results.len() < crate::session_liveness::RESTORE_RESULTS
+            },
+        );
+        let rebuilt = restored.is_ok() && !results.is_empty();
+        if rebuilt {
+            let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            // A result past the saved metadata is one a kill lost the save of: its summary is the
+            // chat's last turn before any request reads it (every chat request waits for this
+            // read, `log_load.rs`), not only once the queue resume corrects it.
+            if let Some(newest) = results.first() {
+                Self::correct_last_turn(&mut meta, newest);
+            }
+            for record in results.into_iter().rev() {
+                meta.harness_failures.observe(&record.msg, record.seq, record.at);
+            }
+        }
+        let last_seq = session.meta.lock().unwrap().last_seq;
+        self.catch_up_harness_sandbox(session, last_seq);
+        if let Ok((extra, last)) = self.store.tail_after(&session.id, last_seq)
+            && extra > 0
+        {
+            // Where its own recovery at the log's end begins, read from the log: the saved one
+            // is of before that tail (review of #37284 at 8b5f3063, F2). Unread, it names none,
+            // and the owner compares by `lastSeq` alone.
+            let recovered = self.recovery_tail(session, last).ok().flatten();
+            let mut meta = session.meta.lock().unwrap();
+            meta.recovered_after = recovered;
+            meta.event_count += extra;
+            meta.last_seq = last;
+            // Whether the tail held a transcript record is not read here: say it may have.
+            meta.transcript_seq = last;
+            // The log ran ahead of the saved session (a hard stop): a newer command list may be
+            // in that tail, so a client reads the log for it instead of trusting the saved one.
+            meta.available_commands = None;
+            session.seq.fetch_max(last, Ordering::SeqCst);
+        }
+        // What an earlier run kept while a restore held the chat, and had not stored, is kept
+        // again (review of #37284 at b7496c3f, F1). Until that list reads, the chat is not
+        // caught up: the next append or read tries again, and its log is not read, so no queue
+        // is rebuilt without the edits and removals it holds (review of #37284 at 23e76b07, F2).
+        // Then the tool output bodies a killed run held back and wrote beside the log are stored,
+        // before any record of this run and before its log is read (`store/deferred.rs`).
+        if !self.take_back_kept(session) || !self.take_back_held(session) {
+            if rebuilt {
+                self.save_meta(session);
+            }
+            return;
+        }
+        session.caught_up.store(true, Ordering::SeqCst);
+        // Kept, so the next start scans only past what this one read.
+        if rebuilt {
+            self.save_meta(session);
+        }
+    }
+
+    /// Runs `work` for each session on up to 8 threads (sessions are independent).
+    pub(super) fn on_every_core(
+        &self,
+        sessions: &[Arc<Session>],
+        work: impl Fn(&Arc<Session>) + Sync,
+    ) {
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..workers.min(sessions.len()) {
+                scope.spawn(|| {
+                    while let Some(session) = sessions.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        work(session);
+                    }
+                });
+            }
+        });
     }
 }

@@ -84,7 +84,7 @@ class Reused:
     def run(self, tail: str, sparse: str) -> subprocess.CompletedProcess:
         script = f"set -euo pipefail\nreuse=reused\n{tail}\n"
         env = git_fixture_env.fixture_env({**os.environ, "HOME": str(self.tmp), "SHA": self.sha, "SPARSE": sparse})
-        return subprocess.run(["bash", "-c", script], cwd=self.ws, env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", "-c", script], cwd=self.ws, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def files(self) -> set[str]:
         return {str(p.relative_to(self.ws)) for p in self.ws.rglob("*") if p.is_file() and ".git" not in p.parts}

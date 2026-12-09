@@ -34,7 +34,7 @@ ENV = {**os.environ, **workflow_env()}
 
 def guard(*args, env=None):
     return subprocess.run([sys.executable, str(GUARD), *args], env=env or ENV,
-                          capture_output=True, text=True).returncode
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL).returncode
 
 
 def appcast(*urls, channel="cmux-next"):

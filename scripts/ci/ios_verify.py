@@ -618,9 +618,8 @@ def simulator_p90(read=None, environ=os.environ) -> float | None:
     url = f"{controller_url(environ)}/v1/status"
     try:
         if read is None:
-            import urllib.request
-            with urllib.request.urlopen(url, timeout=10) as response:
-                body = response.read()
+            import deadline_http  # HERE is on sys.path
+            body = deadline_http.request(url, 10, raise_errors=True)[1]
         else:
             body = read(url)
         value = float(json.loads(body)["step_queue_wait_p90_seconds"]["simulator"])
@@ -1150,14 +1149,14 @@ def search_prs(repo: str, q: str) -> list[dict]:
 
 def nightly_sha() -> str | None:
     """The commit the NIGHTLY Leo runs was built from: the NIGHTLY_TAG tag (fetched fresh)."""
-    git("fetch", "-q", "--no-tags", "origin", f"+refs/tags/{NIGHTLY_TAG}:refs/tags/{NIGHTLY_TAG}", check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "--no-tags", "origin", f"+refs/tags/{NIGHTLY_TAG}:refs/tags/{NIGHTLY_TAG}", check=False)
     return git("rev-parse", "-q", "--verify", f"refs/tags/{NIGHTLY_TAG}^{{commit}}", check=False) or None
 
 
 def in_nightly(sha: str | None, nightly: str | None) -> bool:
     if not (sha and nightly):
         return False
-    git("fetch", "-q", "--no-tags", "origin", sha, check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "--no-tags", "origin", sha, check=False)
     return subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", sha, nightly]).returncode == 0
 
 
@@ -1252,10 +1251,10 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
 
 def fetch_head(view: dict) -> str:
     """Fetch the PR's base and head (refs/pull/N/head: any checkout of the repo has it, whatever branch it is on)."""
-    git("fetch", "-q", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
     oid = view["headRefOid"]
     if not git("cat-file", "-t", f"{oid}^{{commit}}", check=False):
-        git("fetch", "-q", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
+        git("fetch", "-q", "--no-recurse-submodules", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
     return oid
 
 
@@ -1295,7 +1294,7 @@ def merge_base_first(view: dict, argv: list[str] | None = None) -> tuple[str, bo
     """Merge the moved base into the checked-out head, then into the PR on GitHub (base_update); returns (head,
     merged). A checkout at another commit re-executes the loop from a worktree at the head (run_in_head_tree)."""
     fetch_head(view)
-    git("fetch", "-q", "origin", view["headRefName"], check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "origin", view["headRefName"], check=False)
     head = git("rev-parse", "HEAD")
     if head != view["headRefOid"]:
         run_in_head_tree(view, sys.argv[1:] if argv is None else argv)
@@ -1350,9 +1349,9 @@ def base_update(view: dict, head: str) -> str:
             raise SystemExit(f"ios verify: GitHub took the base merge but #{number}'s head is still {head[:10]} after "
                              f"{BASE_UPDATE_WAIT_S} s; rerun once it moves")
         time.sleep(5)
-    git("fetch", "-q", "origin", f"refs/pull/{number}/head", check=False)
+    git("fetch", "-q", "--no-recurse-submodules", "origin", f"refs/pull/{number}/head", check=False)
     if not git("cat-file", "-t", f"{new}^{{commit}}", check=False):
-        git("fetch", "-q", "origin", new)
+        git("fetch", "-q", "--no-recurse-submodules", "origin", new)
     if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", head, new]).returncode:
         raise SystemExit(f"ios verify: #{number}'s head moved to {new[:10]}, which does not hold {head[:10]}; "
                          "someone pushed meanwhile, rerun")
