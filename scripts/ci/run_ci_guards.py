@@ -403,7 +403,10 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path, label: 
                 returncode = proc.wait(timeout=limit)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                os.killpg(proc.pid, signal.SIGKILL)
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
                 proc.wait()
                 returncode = STEP_TIMED_OUT
         finally:
