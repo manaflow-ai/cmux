@@ -7041,6 +7041,73 @@ a.cv-sha:focus-visible {
   padding-inline-start: calc(var(--ds-space-3) - 2px);
   border-inline-start: 2px solid color-mix(in srgb, var(--agent-status-failure) 70%, transparent);
 }
+/* The footer line (turn-error-card `line` arms, TurnRows.tsx TurnFooter): the failure draws in the turn's footer
+   row, the line the live turn held, at the footer's own height, so the turn's end moves nothing on screen (Leo,
+   2026-12-09: "we need to prevent layout shifts on all manner of completions"). The cause ellipsizes on one line;
+   Details opens under it on click, the reader's own move. */
+.cv-message-footer-row.cv-turn-footer-row--failure {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.cv-turn-footer-row--failure:has(.cv-turn-error__details[open]) {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.cv-turn-error--inline {
+  flex: 0 1 auto;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  min-height: var(--cv-footer-button);
+  padding-block: 0;
+}
+.cv-turn-error--inline .cv-turn-error__cause {
+  align-items: center;
+  min-width: 0;
+}
+.cv-turn-error--inline .cv-turn-error__cause > .text-fg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-turn-error--inline .cv-turn-error__icon {
+  margin-top: 0;
+}
+.cv-turn-error--inline:has(.cv-turn-error__dismiss) .cv-turn-error__cause {
+  padding-inline-end: 0;
+}
+.cv-turn-error--inline .cv-turn-error__actions {
+  flex: none;
+  flex-wrap: nowrap;
+  padding-inline-start: 0;
+}
+.cv-turn-error--inline .cv-turn-auth-action {
+  min-height: var(--cv-footer-button);
+  padding-block: 0;
+  white-space: nowrap;
+}
+.cv-turn-error--inline .cv-turn-error__dismiss {
+  position: static;
+}
+.cv-turn-error--inline:has(.cv-turn-error__details[open]) {
+  flex-basis: 100%;
+  flex-wrap: wrap;
+}
+.cv-turn-error--inline:has(.cv-turn-error__details[open]) .cv-turn-error__actions {
+  flex-wrap: wrap;
+}
+.cv-turn-error--line-tint {
+  padding-inline: var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--agent-status-failure) 8%, transparent);
+}
+.cv-turn-error--line-quiet .cv-turn-error__cause > .text-fg {
+  color: var(--cv-text-muted);
+}
 
 /* R104: a block that appears while the reply streams, and a row that arrives live (a reply, a
  * tool call, a status line), fade in on the shared standard token. `translate` and

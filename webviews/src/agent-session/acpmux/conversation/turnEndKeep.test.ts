@@ -10,7 +10,14 @@
 import { expect, test } from "bun:test";
 import { layoutConversation, type AcpmuxRow } from "../model";
 import { shapeThoughts, withTurnEndKept } from "./thoughts";
-import { liveCallRows, liveThoughtRows, stoppedFoldClosed, TurnEndKeep, withoutTurnEndHidden } from "./turnEndKeep";
+import {
+  liveCallRows,
+  liveLineCall,
+  liveThoughtRows,
+  stoppedFoldClosed,
+  TurnEndKeep,
+  withoutTurnEndHidden,
+} from "./turnEndKeep";
 
 const THOUGHT =
   "The user wants the jump gone. The thought stays where it was drawn until it leaves the screen, so nothing under it moves.";
@@ -179,4 +186,26 @@ test("with no rows on screen to read, the end hides nothing", () => {
   keep.keptFor("chat", true, [prompt, thinking(false), reply]);
   keep.keptFor("chat", false, [prompt, thinking(false), reply, summary]);
   expect(keep.hidden.size).toBe(0);
+});
+
+test("a Stop that cut a running call keeps no footer line under that call, which holds the live line's place", () => {
+  const run = (status: string) =>
+    row("c9", "activity", 2_000, {
+      items: [
+        { kind: "tool", text: "Run cargo test", tool: { id: "t9", title: "Run cargo test", kind: "execute", status } },
+      ],
+    } as Partial<AcpmuxRow>);
+  const stopped = row("s8", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
+  expect(liveLineCall([prompt, thinking(false), run("in_progress")])).toBe("c9");
+  expect(liveLineCall([prompt, run("completed"), reply])).toBeUndefined();
+  const keep = new TurnEndKeep();
+  pass(keep, [prompt, thinking(false), run("in_progress")], true);
+  const ended = pass(keep, [prompt, thinking(false), run("failed"), stopped], false);
+  expect(ended.find((each) => each.id === "s8")?.turnEndKept).toBeUndefined();
+  // A Stop while the live line said "Thinking" still keeps that line's slot for its footer.
+  const other = new TurnEndKeep();
+  pass(other, [prompt, thinking(true)], true);
+  expect(pass(other, [prompt, thinking(false), stopped], false).find((each) => each.id === "s8")?.turnEndKept).toBe(
+    true,
+  );
 });

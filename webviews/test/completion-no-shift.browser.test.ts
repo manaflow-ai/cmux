@@ -300,6 +300,11 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
   });
   const daemonCall = { ...tool("c3", "Read turnEndKeep.ts", "cat turnEndKeep.ts", START + 1_000), foldId: 7 };
   const c2 = tool("c2", "apply patch", "apply_patch", START + 2_000);
+  /// The call a Stop cuts, as the daemon's row: running in the live line, then stopped.
+  const daemonRun = (status: string) => ({
+    ...tool("c4", "Run cargo test -p acpmux", "cargo test -p acpmux", START + 2_000, status),
+    foldId: 7,
+  });
 
   /// Each completion: the live turn's rows (the turn still working) and the rows of the commit that
   /// ends it (the chat stops working in the same commit, as App's next snapshot does).
@@ -342,6 +347,12 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     cancelled: {
       live: [prompt, typing, c1, tool("c2", "bun test", "bun test", START + 2_000, "in_progress")],
       end: [prompt, c1, tool("c2", "bun test", "bun test", START + 2_000, "failed"), summary("cancelled")],
+    },
+    // As the live app runs a Stop mid-call: the thought, then a call still running in the live line;
+    // the end stops the call and brings the "You stopped" footer.
+    "thinking-cancelled": {
+      live: [prompt, daemonThought, daemonRun("in_progress")],
+      end: [prompt, daemonThought, daemonRun("failed"), summary("cancelled")],
     },
     interrupt: {
       live: [prompt, c1, reply(CUT, true)],
@@ -580,22 +591,33 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           await frames(page, 2);
           const report = measure(await stop(page));
           console.log(`COMPLETION-NO-SHIFT ${JSON.stringify({ engine: name, detail, kind, ...report })}`);
-          // Ends that bring news the live turn could not draw, under everything it drew: a failed turn's
-          // error card; a turn stopped mid-call at a level that shows calls, whose running call (drawn in
-          // the live line's slot while it ran) takes that slot as its own line and whose "You stopped"
-          // footer comes under it. The followed view keeps its end in view, so every row moves up
-          // together by what was added, as a streamed line moves them (Chromium counts no layout
-          // shift); nothing moves within, and nothing above it goes.
-          const appends = kind === "error";
-          if (appends) {
-            expect(report.heightDelta, "the end only adds under what was drawn").toBeGreaterThan(0);
-            const by = report.movers.map((mover) => Number(mover.split(" ").at(-1)));
-            for (const dy of by) expect(Math.abs(dy - report.heightDelta)).toBeLessThanOrEqual(SLACK_PX);
-            expect(report.cls).toBe(0);
-          } else {
-            expect(report.movers, `what the ${kind} completion moved (px)`).toEqual([]);
-            expect(report.maxDy).toBeLessThanOrEqual(SLACK_PX);
-          }
+          // Every end, the error's and the Stop's too, draws its news in the line the live turn held
+          // (the failure in the footer line, turn-error-card `line`): nothing on screen moves.
+          expect(report.movers, `what the ${kind} completion moved (px)`).toEqual([]);
+          expect(report.maxDy).toBeLessThanOrEqual(SLACK_PX);
           await page.close();
         });
+
+  // The error's footer line, each turn-error-card arm, as screenshots for the PR's gallery (CI's
+  // artifact folder, FAST_CHECKS_OUT): the end of a failed turn at Thinking.
+  const shots = process.env.FAST_CHECKS_OUT;
+  for (const [name] of engines)
+    for (const arm of ["card", "line", "line-tint", "line-quiet"])
+      test.skipIf(!shots)(`${name}: the error end's ${arm} look, a screenshot`, async () => {
+        const page = await open(name, "thinking");
+        await page.evaluate((chosen) => {
+          (globalThis as unknown as { cmuxExperiments: Record<string, string> }).cmuxExperiments = {
+            "turn-error-card": chosen,
+          };
+        }, arm);
+        const past = history(TURNS);
+        await show(page, [...past, ...KINDS.error!.live], true, true);
+        await settle(page);
+        await page.screenshot({ path: `${shots}/error-${arm}-${name}-live.png` });
+        await show(page, [...past, ...KINDS.error!.end], false, false);
+        await settle(page);
+        await frames(page, 4);
+        await page.screenshot({ path: `${shots}/error-${arm}-${name}.png` });
+        await page.close();
+      });
 });

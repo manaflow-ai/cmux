@@ -1,5 +1,7 @@
 // The virtual stack reads the same lengths as the generated CSS grid tokens.
 import grid from "../../../../schemas/layout-grid/layout-grid.json";
+import { experimentArm } from "../../experiments/experiment";
+import { failureInFooter, turnErrorCard } from "./conversation/turnErrorCard.experiment";
 
 export const gridLength = (name: string): number => {
   const metric = grid.metrics.find((value) => value.name === name);
@@ -245,9 +247,10 @@ export function rowMark(row: MarkedRow): number {
     return MARK_INDICATOR;
   if (row.kind === "turnSummary")
     // Inverse of turns.ts isEmptyFooter, inline to stay import-free (a kept footer, turnEndKeep.ts,
-    // is never empty).
-    return row.status !== "failed" &&
-      row.status !== "error" &&
+    // is never empty). A failure drawn in the footer line (turn-error-card `line` arms) is that footer
+    // row, in the live line's slot.
+    return ((row.status !== "failed" && row.status !== "error") ||
+      (row.recovered !== true && failureInFooter(experimentArm(turnErrorCard)))) &&
       !row.githubConnect &&
       (row.turnEndKept === true || (row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
       ? MARK_FOOTER_ROW

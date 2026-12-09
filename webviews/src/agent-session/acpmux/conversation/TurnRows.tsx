@@ -80,7 +80,7 @@ import {
 import { experimentArm } from "../../../experiments/experiment";
 import { useExperimentArm } from "../../../experiments/useExperimentArm";
 import { forumCallLook } from "./forumCall.experiment";
-import { turnErrorCard } from "./turnErrorCard.experiment";
+import { failureInFooter, turnErrorCard } from "./turnErrorCard.experiment";
 import { capacityWaitLook } from "./capacityWait.experiment";
 import { CapacityWaitContext, waitsFor } from "../capacityWait";
 import { CapacityWaitCard } from "./CapacityWaitCard";
@@ -612,6 +612,10 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const chat = useContext(SteerChatContext);
   const dismissed = useFailureDismissed(chat, row.id);
   const showsCard = failed && !waiting && !row.recovered && !dismissed;
+  // A `line` arm draws the failure in the footer row itself, the line the live turn held, so the
+  // turn's end moves nothing on screen (Leo, 2026-12-09: "we need to prevent layout shifts on all
+  // manner of completions"); Details opens under it on click.
+  const failureLine = showsCard && failureInFooter(experimentArm(turnErrorCard));
   const promptOnly = row.toolCount === 0 && !text && !copy && !row.turnWork?.length && !row.changedFiles;
   if (!failed && promptOnly && !stoppedWord) return null;
   // A failed turn that said nothing, whose card went (the chat went on, or its × closed it) and that
@@ -642,7 +646,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   return (
     <>
       {waiting && capacityWait && <CapacityWaitCard wait={capacityWait} look={waitLook} />}
-      {showsCard && (
+      {showsCard && !failureLine && (
         <TurnFailure
           onDismiss={() => dismissFailure(chat, row.id)}
           message={row.error}
@@ -680,7 +684,33 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
                 : "cv-turn-actions"
         }
       >
-        <MessageFooterRow className="cv-turn-footer-row">
+        <MessageFooterRow
+          className={failureLine ? "cv-turn-footer-row cv-turn-footer-row--failure" : "cv-turn-footer-row"}
+        >
+          {failureLine && (
+            <TurnFailure
+              onDismiss={() => dismissFailure(chat, row.id)}
+              message={row.error}
+              code={row.errorCode}
+              route={turnRoute}
+              switchModel={switchModel}
+              compact={compact}
+              reauthenticate={turnReauthenticate}
+              cloudSignIn={turnCloudSignIn}
+              openClaudeCloudSettings={turnOpenClaudeCloudSettings}
+              apiKeySignIn={turnApiKeySignIn}
+              retryRowId={row.retryRowId}
+              prompt={prompt}
+              retry={failedRetry}
+              goOn={goOn}
+              goOnLabel={recovery?.label}
+              retrying={retrying}
+              retryProgress={retryProgress}
+              retryLabel={retryLabel}
+              failedAgain={row.failedAgain === true}
+              retryNote={retryNote}
+            />
+          )}
           <span className="cv-turn-action-group">
             {!messages && copy && <MessageCopy text={copy} />}
             {(footerRetry || retryModels) && (
@@ -900,9 +930,14 @@ function TurnFailure({
     </Button>
   );
   return (
-    <div className={`cv-turn-note cv-turn-error cv-turn-error--${arm}`} data-failure-kind={kind}>
+    <div
+      className={`cv-turn-note cv-turn-error cv-turn-error--${arm}${failureInFooter(arm) ? " cv-turn-error--inline" : ""}`}
+      data-failure-kind={kind}
+    >
       <span className="cv-turn-error__cause">
-        {arm !== "note" && <AlertCircle size={arm === "card" ? 16 : 14} className="cv-turn-error__icon" />}
+        {arm !== "note" && arm !== "line-quiet" && (
+          <AlertCircle size={arm === "card" ? 16 : 14} className="cv-turn-error__icon" />
+        )}
         <span className="text-fg">{sentence}</span>
       </span>
       <span className="cv-turn-error__actions">
