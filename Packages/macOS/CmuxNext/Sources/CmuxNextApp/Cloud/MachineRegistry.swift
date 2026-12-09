@@ -161,8 +161,8 @@ final class MachineRegistry {
     /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).
     func daemon(forPane pane: PaneModel) -> DaemonService { local.store.pane(pane.handle) === pane ? local : firstRemote { $0.store.pane(pane.handle) === pane } ?? local }
 
-    /// The daemon holding `tab` (by identity), the same way; observation state closures ask per tab (field hang 08eb54bd9c).
-    func daemon(forTab tab: TabModel) -> DaemonService { local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local }
+    /// The daemon holding `tab` by its indexed store identity; an unindexed or removed tab takes the identity fallback.
+    func daemon(forTab tab: TabModel) -> DaemonService { tab.storeOwnerID.flatMap { owner in ObjectIdentifier(local.store) == owner ? local : firstRemote { ObjectIdentifier($0.store) == owner } } ?? (local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local) }
 
     /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts; it builds no array.
     func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? {
