@@ -71,6 +71,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_proof, run_cloud_leg  # noqa: E402
 from cmux_next_pair_mac_order import mac_order_leg, mac_window_shot  # noqa: E402
 from cmux_next_pair_start_on_send import start_on_send_leg  # noqa: E402
+from cmux_next_pair_move import move_leg  # noqa: E402
 
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
@@ -574,6 +575,10 @@ def wait_for(fn, seconds, every=1.0):
         time.sleep(every)
 
 
+class MoveLegDone(Exception):
+    """The move leg ran (main's `--move`): the phone legs are skipped, the rig tears down as ever."""
+
+
 def main():
     ap = argparse.ArgumentParser()
     for flag in ("--mac-app", "--ios-app", "--sims", "--udid", "--bundle-id", "--work", "--out", "--summary"):
@@ -604,6 +609,10 @@ def main():
     # in an agent tab the Mac opened and nobody sent in starts its chat, and the agent replies. On with the commit's
     # `Pair-E2E-Start-On-Send: 1` trailer (below), as for mac-order.
     ap.add_argument("--start-on-send", action="store_true")
+    # The move leg (cmux_next_pair_move.py): only that leg, no phone: a second tagged copy of the Mac app as a second
+    # hub machine, and a chat moved mid-turn from A to B and back with agent.moveToMachine (cmux#78245). On with the
+    # commit's `Pair-E2E-Move: 1` trailer (below), as for mac-order.
+    ap.add_argument("--move", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
     # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
     # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
@@ -788,6 +797,8 @@ def main():
     # The same for the mac-order leg: `Pair-E2E-Mac-Order: 1` on the commit under test.
     a.mac_order = a.mac_order or commit_trailer("Pair-E2E-Mac-Order") == "1"
     a.start_on_send = a.start_on_send or commit_trailer("Pair-E2E-Start-On-Send") == "1"
+    a.move = a.move or commit_trailer("Pair-E2E-Move") == "1"
+    move_ok, move_ends = None, []
     # A run of one leg after pairing: the theme, upload, attach, reconnect, flap and restart legs are the ordinary runs'.
     one_leg = a.web_pane or a.mac_order or a.start_on_send
     if a.hold:
@@ -851,6 +862,29 @@ def main():
             # Evidence only (the pairing page's own wait judges the run): a Keychain write would empty the file.
             refreshed = wait_for(lambda: mac_session_refreshed(store), 30, every=2)
             note(f"- Mac session: {'an access token from the step session in its token store file' if refreshed else 'no access token in its token store file in 30 s'}")
+        if a.move:
+            # Only the move leg: two Macs on the hub, no phone. B's daemons and tag files go with the rig's (below).
+            def on_b(b_app, b_bundle, b_tag, b_ls_env):
+                b_teardown = TagTeardown(b_app)
+                move_ends.append((b_app, b_bundle, b_tag, b_ls_env, b_teardown))
+                return b_teardown
+
+            def launch_b(argv, path, b_env):
+                stream = Stream(argv, path, env=b_env)
+                streams.append(stream)
+                return stream.proc
+
+            if "refresh_token" not in account:
+                note("- move: needs the step's agent session (cmux-ci run --sign-in agent) -> FAIL")
+                move_ok = False
+            else:
+                move_ok = move_leg(mac_app=a.mac_app, tag=tag, mac_bundle=mac_bundle, sock=sock, rpc=rpc, exe_env=env,
+                                   account=account, token_store=mac_token_store, write_session=write_mac_session,
+                                   step_root=env["CMUX_NEXT_ACPMUX_ROOT"],
+                                   fake_agent=os.path.join(ROOT, "cmux-tui/crates/acpmux/tests/fake_agent.py"),
+                                   launch=launch_b, on_b=on_b, home=pwd.getpwuid(os.getuid()).pw_dir, work=a.work,
+                                   out=a.out, screens=screens, note=note)
+            raise MoveLegDone()
         pairing_logs = f'processID == {app.pid} AND subsystem == "com.cmuxterm.app.next" AND category BEGINSWITH "app.iphone"'
         streams.append(mac_log := Stream(["/usr/bin/log", "stream", "--level", "info", "--style", "compact",
                                           "--predicate", pairing_logs], os.path.join(a.out, "mac-pairing.log")))
@@ -1051,7 +1085,16 @@ def main():
                           rig_name=RIG_MAC_NAME, work=a.work, out=a.out,
                           shot=phone_shot, note=note)
             cloud_ok = True
+    except MoveLegDone:
+        pass
     finally:
+        for b_app, b_bundle, b_tag, b_ls_env, b_teardown in move_ends:
+            try:
+                b_teardown.end()
+                _forget_tag_files(b_app, b_bundle, b_tag, b_ls_env)
+                shutil.rmtree(os.path.dirname(b_app), ignore_errors=True)
+            except Exception as error:  # noqa: BLE001  A's teardown below still runs
+                print(f"move: B's teardown: {type(error).__name__}: {error}", flush=True)
         if app and app.poll() is None and (a.hold or signin_is_shared()):
             # A held pair keeps its session: the next hold signs in with it again. So does a run on an
             # ios-live slot: its session is the host's one agent session, which every slot's phone and the
@@ -1097,6 +1140,8 @@ def main():
             # The public archive is an allowlist in Cloud mode. Raw screenshots,
             # pairing/app logs and failure captures remain unavailable to upload.
             allowlist_public_cloud_artifact(a.out)
+    if a.move:
+        return 0 if move_ok else 1
     if discovery:
         note(f"- discovery: Allow request {'PASS' if ask_ok else 'FAIL'}, restart with a split identity "
              f"{'PASS' if restart_ok else 'FAIL'}")

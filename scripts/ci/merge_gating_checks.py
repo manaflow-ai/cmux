@@ -91,6 +91,9 @@ def gates_status(context: str, spec: dict[str, Any]) -> bool:
 ROUTER_WORKFLOW = WORKFLOWS / "pr-router.yml"
 
 
+OVERLAY_JOB = "ci-infra-overlay"
+
+
 def expected_router_jobs(spec: dict[str, Any], router_workflow: Path = ROUTER_WORKFLOW, tiers_path: Path = TIERS,
                          workflows: Path = WORKFLOWS) -> dict[str, dict[str, Any]]:
     """router_jobs as pr-router.yml, the callee workflow files and the tier file say it should read.
@@ -118,6 +121,11 @@ def drift(spec: dict[str, Any], **paths: Path) -> list[str]:
     """What router_jobs gets wrong, one line each; empty when it matches the router."""
     want = expected_router_jobs(spec, **paths)
     have = spec.get("router_jobs") or {}
+    # RFD 0284 step 2: each workflow whose jobs read scripts/ci carries a ci-infra-overlay job (the reusable
+    # ci-infra-overlay.yml) that fetches cmux-infra's copy at ci-stable. It is plumbing, not a router lane, and gates
+    # like any check run; it is never listed, so this holds with or without it in pr-router.yml.
+    want.pop(OVERLAY_JOB, None)
+    have = {k: v for k, v in have.items() if k != OVERLAY_JOB}
     lines = []
     for job_id in sorted(set(want) | set(have)):
         if job_id not in have:
