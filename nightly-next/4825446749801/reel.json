@@ -1,0 +1,559 @@
+{
+  "version": 1,
+  "build": "4825446749801",
+  "notes": "notes/4825446749801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 78305,
+      "title": "ci: run workflow policy regressions on affected PRs",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78199,
+      "title": "test: isolate slow request log reader pools",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78159,
+      "title": "fix(tui): a terminal whose end closes its workspace takes the walk of a workspace close, not of the session",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78207,
+      "title": "acpmux read grants: a folder already granted is never asked or granted again",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78109,
+      "title": "Remote chats: no trust card on a running chat; the hub carries permission asks",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78042,
+      "title": "release: require the cmux Developer ID in the dev updater",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77291,
+      "title": "Composer: Shift-Return growth no longer flickers the scroll thumb",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77291/hv-525d307278e5-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77210,
+      "title": "fix(chat): replies stay drawn when WebKit stops a visible page's frames and animations",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77210/hv-ec77558a6427-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 78288,
+      "title": "ci: jobs measured over 8 GiB under their callers read the L/XL overflow labels first",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76119,
+      "title": "nightly: upload the live code module outputs while Apple notarizes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78255,
+      "title": "cmux-tui: keep proc-macro dylibs unstripped in dev and test builds",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78223,
+      "title": "test(next): compare chat row performance by round",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78197,
+      "title": "Fix palette idle warmup loader-lock hang",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78226,
+      "title": "iOS kit: the kept-file read test's prompts carry their msg (base red: AgentKeptTranscriptTests)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78265,
+      "title": "test(reload): the live code relink finishes under the real tag lock, and hangs without the owner hand-off",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78072,
+      "title": "fix(palette,popups): derive nested corner radii concentrically from enclosing surfaces",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78072/hv-18588fde8877-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 78243,
+      "title": "fix(chief): route image descriptions, reactions, and nightly review via FollowingCompactor",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78210,
+      "title": "ci: run the changed-tests full-tree guard",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78246,
+      "title": "Use private temporary paths for warm-slot captures (cx-6xthhx)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78229,
+      "title": "cloud journey: the v2 start's stub write is outside the first-text clock",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78211,
+      "title": "cloud-move-matrix: claude stub profile on model aliases so the Cloud move sets no unknown model",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78002,
+      "title": "acpmux: acp.trust.set from a phone or Web client follows the Mac pane's home-folder rule (T45)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77906,
+      "title": "acpmux: run the chat store budget watcher on macOS",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78249,
+      "title": "ci: pq-crypto-watch carries no cron on feat-cmux-next (ci-v2 R13)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78160,
+      "title": "perf-cron: send Mac parts unpinned when the bench host refuses the step",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78089,
+      "title": "loop setup: new warm slots start latest-ish, recover from a cut clone, and judge disk on the slot's volume",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78237,
+      "title": "Cloud Chief machine and the apt steps like it: skip apt when the packages are baked, name the missing-sudo error; declare the chief jobs containerless",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78186,
+      "title": "ci: build fork Windows PRs on hosted runners",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78167,
+      "title": "ios-e2e: the Mac build step's bound fits a measured cold build (fix forward of #74164)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78033,
+      "title": "Sidebar: pinned rows and group headers fade and marquee long names",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78012,
+      "title": "feat(sidebar): default working+unread mark to blue dot replacing spinner",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78173,
+      "title": "perf-bench: a fixture launch can sample the app and name what its main thread did under the first-frame gate",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78090,
+      "title": "perf(sidebar): a row change nobody asked for waits under a held drag, list reloads per change in a carry 1 → 0",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78221,
+      "title": "fix(sidebar): the list follows the pinned range by one gap, whatever its last row is",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78204,
+      "title": "sidebar (Swift, step B of 2): a folded group hides every workspace in it, the active one too",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77810,
+      "title": "link: seed promote, pull and fetch take --store (RFD 0206 option 3)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78142,
+      "title": "Measure: whether a subagent pane shows its subagent (first open, Escape, reopen, relaunch)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78101,
+      "title": "Chief send-agents: finish an open pull request instead of opening a second",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78203,
+      "title": "sidebar layout (Rust, step A of 2): a folded group draws its header alone, never its active workspace",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76353,
+      "title": "acpmux: a machine a hub read drops a moment ago is waited for, not refused (supersedes #71097)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76353/hv-fbad57bbea98-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 78209,
+      "title": "sidebar tests: the row under a group stays under it short of a sixth of its last member",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78082,
+      "title": "nightly: newest wins, a covered or superseded nightly-next run stops before it builds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78189,
+      "title": "test(next): the waking-address test reads the bar after the toolbar's render",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78177,
+      "title": "fix(sidebar): a workspace row dragged right after a group is folded opens its gap between rows",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78194,
+      "title": "nightly: the prebuild take and gate read on the CI pool tokens (GH_TOKEN_SPARES)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78079,
+      "title": "ci: transcript-replay runs after the merge, not on pull requests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78179,
+      "title": "ci: keep fork handoffs and status retries off owned runners",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78175,
+      "title": "ci: isolate fork UI and cloud jobs from owned hosts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78043,
+      "title": "style(acpmux): rustfmt the six files base feat-cmux-next left unformatted",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78170,
+      "title": "ci: keep fork benchmark code off owned runners",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78187,
+      "title": "test(next): the pane-hold place test's New Tab stand-in reports no tools in the tab row",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78144,
+      "title": "fix(next new tab): a page that takes another folder shows once it drew it, its trust question in place",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77925,
+      "title": "sidebar: a row held still drops where its gap shows after the rows change",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78145,
+      "title": "perf(next settings): Cmd-, right after closing Settings shows the page at once: the closed tab's page waits in the window with its size",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78134,
+      "title": "test(next): the close-selection test waits for the tab before the closed one in its group",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77969,
+      "title": "Bound warm DerivedData snapshot retention",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78120,
+      "title": "fix(sidebar): the rows under a lifted open workspace group's card are drawn in the frame it lifts",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78164,
+      "title": "tab strip tests: mend the tests of #78076 (a reopened tab's slot); no source change",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78133,
+      "title": "fix(next): a blank web tab's list of recent pages stays over a close onto another blank web tab",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78064,
+      "title": "acpmux: deliver watched replies through the bridge",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78024,
+      "title": "perf(sidebar): an open workspace group's lift reads the rows it shows, not every member",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78055,
+      "title": "Chief iMessage replies: restore connectors/verticalLoop and fix reply framing & auto-threading",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78121,
+      "title": "sidebar: an empty pinned group folds and opens on a click and on Space",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78116,
+      "title": "fix(next): a reopened Markdown tab shows its own address row and page at once, not the tab before it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78032,
+      "title": "spawn-owner: the transcript rollover runs in the hub's scope; baseline rows go down and sort (pick-forward of #77551)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78105,
+      "title": "fix(next terminal): a split's new pane comes in with its terminal's first frame",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78147,
+      "title": "collate-agents-latency: the collate bench with its remote 75 ms away, no root (userspace delaying proxy)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78156,
+      "title": "fix(next tabs): a tab dropped on a pane's edge shows its new pane in the drop's turn",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77860,
+      "title": "fix(next): a web tab left for a tab that has not painted stays until it paints",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78086,
+      "title": "cloud-move-matrix: the stub Codex lives in $HOME/.codex, where a move finds its transcript",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78026,
+      "title": "release-rails: the backend lock test expects each NEXT push in its own group (#77690)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78106,
+      "title": "ci: filter Ghostty license filenames before filesystem checks",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77650,
+      "title": "app platform: regenerate cmux-app-host files after the Cloud v1 removal",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77984,
+      "title": "cmux-tui: the daemon's own checkpoints store no session state, so a session of any size seals its journal",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77692,
+      "title": "cmux-tui: a fat leg's memory check waits for its owned unit's resize",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77719,
+      "title": "acpmux: swap to an update's build while the owner app is gone",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78139,
+      "title": "cloud-move-matrix: stub Claude on the Cloud side of a move",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78075,
+      "title": "ci: allow owner-synced test fixtures in manifest guard",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78076,
+      "title": "tab strip: a reopened tab stands in its own slot, after its group's chip and past the pinned tabs' gap",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78100,
+      "title": "feat(feature-flags): correlate Sentry, PostHog, and Axiom end-to-end",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78115,
+      "title": "fix(next): a Markdown tab is shown with its file, not with an empty editor or \"Loading…\"",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71936,
+      "title": "acpmux: a slow peer's silence budget is kept for an hour, so its link stops dropping each few minutes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71936/hv-dfd81957ca1b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 78092,
+      "title": "ci: clone earlier Sparkle disk images on macOS",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77899,
+      "title": "perf(sidebar): the rows a lifted group's card uncovers get their views after the lift's turn",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78096,
+      "title": "fix(home-rules): default effort list follows the first model",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78099,
+      "title": "fix(home): chief popover pickers follow settings > chief",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78112,
+      "title": "fix(chief): memory compaction follows the turns' harness",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78094,
+      "title": "loop: slot builds find node, and one unreachable slot Mac no longer hides the pool; warm-loop Measured",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78062,
+      "title": "cloud journey: the v2 start calls as the install's minted token, not the job's sign-in session",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77334,
+      "title": "Test promote and Bring Back end to end (RFD 0206 option 3, step 6)",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
