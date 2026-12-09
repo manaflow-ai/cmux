@@ -281,7 +281,7 @@ final class DragLiftView: NSView {
         context.draw(rows, in: frame)
         // A cut card: clear at its bottom edge, whole `fade` above it (`SidebarLiftCap`).
         if let cap = liftCap, size.height < cap.full - 0.5,
-           let gradient = CGGradient(colorsSpace: nil, colors: [CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 1)] as CFArray, locations: nil) {
+           let gradient = CGGradient(colorsSpace: nil, colors: [NSColor.clear.cgColor, NSColor.black.cgColor] as CFArray, locations: nil) {
             context.clip(to: CGRect(x: 0, y: 0, width: size.width, height: cap.fade))
             context.setBlendMode(.destinationIn)
             context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: cap.fade), options: [])

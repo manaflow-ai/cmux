@@ -161,7 +161,9 @@ public final class AgentPageDrawnParking: NSView {
         view.autoresizingMask = fills ? [.width, .height] : []
         if view.frame != frame { view.frame = frame }
         if case .hidden(let picture?) = back {
-            cover.showLaunchImage(picture, limit: .seconds(3))
+            // A picture of a page under the view's own bar goes where the page is, not at the area's top.
+            let top = host.isFlipped ? frame.minY - host.bounds.minY : host.bounds.maxY - frame.maxY
+            cover.showLaunchImage(picture, at: view.drawnPictureArea?.offsetBy(dx: frame.minX - host.bounds.minX, dy: top), limit: .seconds(3))
             view.standOverDrawnPicture()
             cover.onLaunchImageCleared = { [weak view] in view?.drawnPictureWent() }
             view.afterDrawnFrame { [weak cover] in
