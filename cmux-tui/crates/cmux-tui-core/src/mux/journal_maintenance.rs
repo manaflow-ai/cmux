@@ -125,6 +125,11 @@ struct ControlState {
     /// The worker sleeps until the journal changes: only then does a commit
     /// notify it, so commits never wake it while it waits out an interval.
     waiting_for_change: bool,
+    /// Why the last tick was deferred, while every tick since has been deferred for that
+    /// reason: it is logged when it changes, not on each tick.
+    deferred: Option<String>,
+    /// Deferrals logged so far (a test reads it).
+    deferrals_logged: u64,
 }
 
 /// The worker's stop signal and its "the registry changed" wake. The mux owns
@@ -152,6 +157,30 @@ impl JournalMaintenanceControl {
                 self.changed.notify_all();
             }
         }
+    }
+
+    /// Notes that a tick was deferred for `reason`. True when the reason is new: the first
+    /// deferred tick, or another reason than the tick before. A session that stays over a
+    /// limit is deferred on every tick (each 30 s) for the same reason, which then fills the
+    /// log with one line for each tick and says nothing new.
+    fn note_deferred(&self, reason: &str) -> bool {
+        let mut state = self.lock();
+        if state.deferred.as_deref() == Some(reason) {
+            return false;
+        }
+        state.deferred = Some(reason.to_string());
+        state.deferrals_logged = state.deferrals_logged.saturating_add(1);
+        true
+    }
+
+    /// A tick ran to its end: the next deferral is logged, whatever its reason.
+    fn note_not_deferred(&self) {
+        self.lock().deferred = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn deferrals_logged(&self) -> u64 {
+        self.lock().deferrals_logged
     }
 
     fn stop(&self) {
@@ -504,13 +533,27 @@ impl Mux {
             self.report_internal_diagnostic(report);
         }
         match result {
-            Ok(TickOutcome::Settled) if !ledgers_remain => TickOutcome::Settled,
-            Ok(_) => TickOutcome::WorkRemains,
+            Ok(outcome) => {
+                self.journal_maintenance_control.note_not_deferred();
+                if outcome == TickOutcome::Settled && !ledgers_remain {
+                    TickOutcome::Settled
+                } else {
+                    TickOutcome::WorkRemains
+                }
+            }
             Err(error) => {
-                eprintln!("cmux-tui: journal maintenance deferred: {error:#}");
-                self.report_internal_diagnostic(
-                    "journal maintenance deferred; checkpoint maintenance will retry",
-                );
+                // Said when it starts and when its reason changes, not on each tick: the
+                // tick is tried again each 30 s for as long as its cause stays.
+                let reason = format!("{error:#}");
+                if self.journal_maintenance_control.note_deferred(&reason) {
+                    eprintln!(
+                        "cmux-tui: journal maintenance deferred: {reason} (tried again on \
+                         each tick; not logged again while the reason is the same)"
+                    );
+                    self.report_internal_diagnostic(
+                        "journal maintenance deferred; checkpoint maintenance will retry",
+                    );
+                }
                 TickOutcome::WorkRemains
             }
         }
@@ -530,7 +573,72 @@ impl Mux {
             .unwrap_or_else(PoisonError::into_inner)
             .continue_legacy_kind_backfill()?;
         let records = self.backfill_sealed_reducer_records()?;
-        Ok(legacy || records)
+        let packs = self.pack_legacy_reducer_records()?;
+        Ok(legacy || records || packs)
+    }
+
+    /// One bounded slice of the move of an older build's kept reducer
+    /// records into packs (`session_journal::reducer_records`): a segment's
+    /// rows are read on a connection of the move's own, written as one pack,
+    /// and then deleted a few rows at a time, each write one short hold of
+    /// the registry lock. It needs no cursor: the oldest row left says where
+    /// it is. True while rows remain.
+    pub(super) fn pack_legacy_reducer_records(&self) -> anyhow::Result<bool> {
+        use crate::workspace_registry::session_journal::reducer_records::{
+            ReducerRecordPackStep, prepare_reducer_record_pack,
+        };
+        // The cleanup rebuilds every segment under a new id.
+        if self.output_cleanup_pending() {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        let mut reader = None;
+        let mut wrote = false;
+        let remains = loop {
+            if started.elapsed() >= REDUCER_RECORD_BACKFILL_BUDGET {
+                break true;
+            }
+            let step = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .plan_reducer_record_pack()?;
+            match step {
+                ReducerRecordPackStep::Done => break false,
+                ReducerRecordPackStep::Delete { segment_id, first } => {
+                    self.workspace_registry
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .delete_packed_reducer_rows(&segment_id, first)?;
+                }
+                ReducerRecordPackStep::Pack { segment_id, first } => {
+                    if reader.is_none() {
+                        let path = self
+                            .workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .session_journal_database_path()
+                            .context("the reducer record packs need a persistent session")?;
+                        reader = Some(crate::workspace_registry::open_registry_database_read_only(
+                            &path,
+                        )?);
+                    }
+                    let Some(reader) = reader.as_ref() else { continue };
+                    if let Some(prepared) = prepare_reducer_record_pack(reader, segment_id, first)?
+                    {
+                        self.workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .commit_reducer_record_pack(prepared)?;
+                    }
+                }
+            }
+            wrote = true;
+        };
+        if wrote {
+            self.request_registry_flush();
+        }
+        Ok(remains)
     }
 
     /// One bounded slice of the backfill of kept reducer records

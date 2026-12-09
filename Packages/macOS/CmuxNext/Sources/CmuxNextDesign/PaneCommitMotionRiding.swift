@@ -10,6 +10,9 @@ public import AppKit
 /// the content it moves that had not begun yet.
 @MainActor
 public protocol PaneCommitMotionRiding: NSView {
+    /// The move that begins in this frame is a zoom: the pane takes its whole screen. Called just before that move's
+    /// ``paneCommitMotionDidBegin()``; a split, a close and an unzoom do not call it.
+    func paneCommitMotionWillZoom()
     /// The pane's move begins in this frame: its new size shows from here, under the moving clip.
     func paneCommitMotionDidBegin()
     /// The motion ended (or a change showed in one frame): the pane is at rest.
@@ -17,6 +20,7 @@ public protocol PaneCommitMotionRiding: NSView {
 }
 
 public extension PaneCommitMotionRiding {
+    func paneCommitMotionWillZoom() {}
     func paneCommitMotionDidBegin() {}
     func paneCommitMotionDidEnd() {}
 }
