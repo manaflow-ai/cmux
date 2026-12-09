@@ -352,8 +352,7 @@ pub struct PresentationSnapshot {
     pub frontend_browsers: HashMap<String, FrontendBrowserRecord>,
     /// `conversation-tabs-v1` records keyed by public browser id.
     pub conversation_tabs: HashMap<String, ConversationTabRecord>,
-    /// `remote-terminal-tabs-v1` / `remote-object-tabs-v1` references keyed
-    /// by public browser id.
+    /// `remote-object-tabs-v1` (and `remote-terminal-tabs-v1`) references by public browser id.
     pub remote_terminals: HashMap<String, RemoteObjectRecord>,
     /// Key of the store's home workspace (`workspace-kind-v1`), if any.
     pub home_workspace: Option<String>,
