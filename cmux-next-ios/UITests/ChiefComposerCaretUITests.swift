@@ -47,6 +47,8 @@ final class ChiefComposerCaretUITests: XCTestCase {
             print("T58 NOTE tearDown keyboards: \(keyboards.log.joined(separator: "; "))")
             return after
         }
+        XCTAssertFalse((after + keyboardsAtSetUp).contains { $0.hasPrefix("no ") },
+                       "Settings read at setUp \(keyboardsAtSetUp) and tearDown \(after)")
         XCTAssertEqual(after, keyboardsAtSetUp, "the simulator's keyboard settings after the test are the ones before it")
         super.tearDown()
     }
@@ -203,7 +205,8 @@ final class ChiefComposerCaretUITests: XCTestCase {
     func testCaretUnderHisKeyboardDark() {
         let keyboards = SystemKeyboardSettings()
         keyboards.setPredictive(false)
-        keyboards.addKeyboard(searching: "Arabic")
+        XCTAssertTrue(keyboards.addKeyboard(searching: "Arabic"),
+                      "his second keyboard (a globe key) is on: \(keyboards.log.joined(separator: "; "))")
         let run = Run(test: self, look: "dark-his-kb", appearance: .dark, size: "UICTContentSizeCategoryXL")
         print("T58 NOTE dark-his-kb | settings: \(keyboards.log.joined(separator: "; "))")
         run.focus()
@@ -1163,9 +1166,12 @@ private final class SystemKeyboardSettings {
         return "Predictive \(after)"
     }
 
-    /// From the open Keyboard page to its Keyboards list (scrolled back up to the row first).
+    /// From the open Keyboard page to its Keyboards list (scrolled back up to the row first). The row
+    /// is found inside a cell: the page's own title is also "Keyboards", and a tap on the title does
+    /// nothing (until 2026-12-09 every run tapped it, so no keyboard was ever added or read).
     private func showKeyboardsList() -> Bool {
-        let row = settings.staticTexts["Keyboards"].firstMatch
+        let inCell = settings.cells.staticTexts["Keyboards"].firstMatch
+        let row = inCell.exists ? inCell : settings.cells.matching(NSPredicate(format: "label BEGINSWITH 'Keyboards'")).firstMatch
         var tries = 0
         while !(row.exists && row.isHittable), tries < 5 { settings.swipeDown(); tries += 1 }
         guard row.exists else { log.append("no Keyboards row"); return false }
@@ -1185,11 +1191,16 @@ private final class SystemKeyboardSettings {
         return after
     }
 
-    func addKeyboard(searching language: String) {
-        guard openKeyboardPage() else { return }
-        guard showKeyboardsList() else { settings.terminate(); return }
+    /// Adds the first keyboard whose name starts with `language`. Returns whether the Keyboards list
+    /// shows it after.
+    @discardableResult
+    func addKeyboard(searching language: String) -> Bool {
+        guard openKeyboardPage() else { return false }
+        guard showKeyboardsList() else { settings.terminate(); return false }
         let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
-        if settings.staticTexts[language].exists { log.append("\(language) keyboard already there"); settings.terminate(); return }
+        if settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists {
+            log.append("\(language) keyboard already there"); settings.terminate(); return true
+        }
         add.tap()
         let search = settings.searchFields.firstMatch
         if search.waitForExistence(timeout: 3) {
@@ -1197,7 +1208,7 @@ private final class SystemKeyboardSettings {
             search.typeText(language)
         }
         let cell = settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch
-        guard cell.waitForExistence(timeout: 5) else { log.append("no \(language) keyboard to add"); settings.terminate(); return }
+        guard cell.waitForExistence(timeout: 5) else { log.append("no \(language) keyboard to add"); settings.terminate(); return false }
         cell.tap()
         // Some languages ask for a layout next; take the first.
         let done = settings.buttons["Done"]
@@ -1205,8 +1216,11 @@ private final class SystemKeyboardSettings {
             if settings.cells.count > 0 { settings.cells.element(boundBy: 0).tap() }
             done.tap()
         }
-        log.append("added \(language): \(settings.staticTexts[language].exists || settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists)")
+        let added = settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.waitForExistence(timeout: 5)
+            || settings.staticTexts[language].exists
+        log.append("added \(language): \(added)")
         settings.terminate()
+        return added
     }
 
     /// The keyboards a stock simulator lists. Any other one was added, by this suite or by a run
