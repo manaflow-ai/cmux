@@ -407,6 +407,10 @@ path = "tests/test_fast_gates_sparse_covers_check_inputs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fast_tier_cargo_key.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_fast_tier_cargo_replay.py"
 lane = "manual"
 reason = "No workflow step runs this focused receipt regression test. Run python3 tests/test_fast_tier_cargo_replay.py after changing the cargo replay helper or its reuse steps."
