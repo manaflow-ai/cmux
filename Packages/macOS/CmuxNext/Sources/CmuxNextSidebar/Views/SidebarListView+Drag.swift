@@ -6,6 +6,10 @@ import QuartzCore
 extension SidebarListViewComponents {
     typealias Drag = SidebarListDrag
     func beginDrag(_ press: Press) {
+        withRowGeometry { liftDrag(press) } // the card's rows and the lift's look read the row geometry once
+    }
+    /// The lift itself (`beginDrag` makes it one pass over the rows it reads).
+    private func liftDrag(_ press: Press) {
         hoverCards.dismiss(.click)
         abandonSettle()
         endLanding()
@@ -558,6 +562,10 @@ extension SidebarListViewComponents {
     /// rows keep their views and content; only geometry moves. A retarget
     /// mid-flight continues from what is on screen (`SidebarDragSpring`).
     func showDragLayout() {
+        withRowGeometry { showDragLook() } // every frame the look reads: the row geometry once (`SidebarListView+DragLookPass`)
+    }
+    /// The look itself (`showDragLayout` makes it one pass over the rows it reads).
+    private func showDragLook() {
         let layout = displayLayout()
         displayed = layout
         spliceBase = nil // the drag's look is no full layout of the model
@@ -621,21 +629,6 @@ extension SidebarListViewComponents {
         let lines = groupLineViews.update(groupLines(layout), from: groupLines(layout, current: true), in: self, above: decorations, animated: true)
         SidebarDragSpring.move(lines.springs, in: self)
         Motion.sidebar.animate(.move, in: self, { lines.changes() }, completion: { [leaving = lines.leaving] in leaving.forEach { $0.removeFromSuperview() } })
-    }
-
-    /// The rows a drag look moves, in layout order: the rows with a view and the rows the realization rect reaches
-    /// (found from the rows at or above its top: the rows are in y order and do not overlap). The other rows have no
-    /// view and get none, so a retarget costs the rows on screen, not every row the list holds.
-    func dragLookRows(_ layout: SidebarLayout, realize: NSRect) -> [Int] {
-        var rows = Set(rowViews.keys.compactMap { layout.position(of: $0) })
-        if !realize.isNull {
-            var i = layout.lastIndex(startingAtOrBefore: realize.minY) ?? 0
-            while i < layout.rows.count, layout.rows[i].y < realize.maxY {
-                rows.insert(i)
-                i += 1
-            }
-        }
-        return rows.sorted()
     }
 
     /// How far in the held drag's gap starts: the x of the rows of the group its drop joins (`SidebarIndent`).
