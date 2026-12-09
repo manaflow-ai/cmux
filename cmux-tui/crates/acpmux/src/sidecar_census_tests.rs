@@ -465,7 +465,11 @@ fn leftover_bash_tool_shells_let_a_harness_end() {
         from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
     let idle = vec![
         under(11, 10, "/home/u/cmux mcp serve"),
-        under(12, 10, "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null"),
+        under(
+            12,
+            10,
+            "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null",
+        ),
         under(13, 12, "ugrep -r x ."),
         under(14, 10, "/bin/bash -c fifo=$1 out=$2 limit=$3 cat"),
         under(15, 14, "tail -f /tmp/out"),

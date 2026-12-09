@@ -151,7 +151,7 @@ nonisolated enum SidebarLayoutWire {
         struct Tree: Encodable { var parents: [String: String], collapsed, opened: [String], foldsDeep, hidesStarted: Bool, keeps: [String] }
         struct History: Encodable { var pinned: Int, hasEarlier, earlierFolded: Bool, earlier: Int, hasMore, showsLoading: Bool }
         var excludedWorkspaces: [String], blockHeights: [String: CGFloat], collapsedDocSections, emptyDocSections: [String]
-        var showEmptyPinned: Bool, gapHeight: CGFloat, showsSoleMachineHeader, flattensMachines: Bool, revealedWorkspaces: [String: [String]]
+        var showEmptyPinned: Bool, gapHeight: CGFloat, showsSoleMachineHeader, flattensMachines: Bool
         var expanded, workspacesAsTabs, hidesWorkspaces: Bool, grouping: Grouping, foldsDone: Bool, settled: [String]
         var foldsArchived, archiveSection: Bool, openDoneFolds: [SidebarDoneFoldID], rowLimit: Int, openShowMore: [SidebarDoneFoldID]
         var excludedGroup, excludedItem: String?, filterMatches: [String]?, gap: Gap?, activeWorkspaceId: String?
@@ -162,7 +162,6 @@ nonisolated enum SidebarLayoutWire {
             (excludedWorkspaces, blockHeights, collapsedDocSections) = (ids(o.excludedWorkspaces), o.blockHeights, Array(o.collapsedDocSections))
             (emptyDocSections, showEmptyPinned, gapHeight) = (Array(o.emptyDocSections), o.showEmptyPinned, o.gapHeight)
             (showsSoleMachineHeader, flattensMachines, expanded) = (o.showsSoleMachineHeader, o.flattensMachines, o.expanded)
-            revealedWorkspaces = Dictionary(uniqueKeysWithValues: o.revealedWorkspaces.map { ($0.key.rawValue, ids($0.value)) })
             (workspacesAsTabs, hidesWorkspaces, foldsDone, settled) = (o.workspacesAsTabs, o.hidesWorkspaces, o.foldsDone, ids(o.settled))
             grouping = Grouping(by: o.grouping.by.rawValue, byStatus: o.grouping.byStatus, collapsed: o.grouping.collapsed.map { snake($0.rawValue) })
             (foldsArchived, archiveSection, openDoneFolds) = (o.foldsArchived, o.archiveSection, Array(o.openDoneFolds))
