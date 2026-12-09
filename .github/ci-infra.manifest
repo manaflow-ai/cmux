@@ -200,7 +200,7 @@ a09d93f48f814f3265a7abbab7dd10c85ed3368cecaa78a0421dd3bfdbb0eeab  scripts/ci/cmu
 8795b180a0397e79390b289cd5f45c95d54df48501b0131ca30be356c4dc6e1b  scripts/ci/cmux-next-steps/checks-god-files-and-types-swift.sh
 53d1448d54514284a9fecfc05c30d616bb4645f4189c5f2bde7433a41a5ee927  scripts/ci/cmux-next-steps/checks-god-files-cmux-tui-rust.sh
 434e4b645873aae49c6f0c873dca7d2089594bf9a8fbc146073521a58afc6092  scripts/ci/cmux-next-steps/checks-no-new-swiftui-macos-ui-is-appkit.sh
-b353575c77d622c26eea41743775766871d2ce61ded38a090b0245f82e78f32a  scripts/ci/cmux-next-steps/checks-prepare-python.sh
+d368b038da28b74b0c064466e6a8e5e526a769c8a37b07ee071b4460176326bc  scripts/ci/cmux-next-steps/checks-prepare-python.sh
 042c02f7555d6549f2bb0a370d8738789a36b7e33daab9ccf609d0f2383fa56c  scripts/ci/cmux-next-steps/checks-previous-checked-tip.sh
 245e187104663a68988dd04d56b43bf7a162a3d866d3f58560341e7f4d5cfc90  scripts/ci/cmux-next-steps/checks-private-kvc-is-checked.sh
 22b3bda9c11b041557f5ac3b27fa68f07d1359aec8bf6d9006b86e938530538d  scripts/ci/cmux-next-steps/checks-react-pages-are-listed-native-chrome-and-home-are-swift.sh
@@ -1324,7 +1324,7 @@ cae6d898c053bcccf59d0f13e76f3f78693902711c50e32041b2675ad919555b  scripts/ci/use
 b502fc465f7ecf61238014e98335464433e127b75d741c20846a487a990a05cb  scripts/ci/user_visible_defaults.py
 4c23006170779cf43043ee07ce3a932cdfff0cf7ae7d2f08e1a4cb538ea7f656  scripts/ci/vacuous_tests.py
 beac0606e0fe940dbd87305ad576ee222ccd39dbc6d26658d8f33fc7cad0f61d  scripts/ci/validate_test_execution_registry.py
-c53c836952f92fb60738710ce31d80a3ed05554fe07d3420a150621915ea741a  scripts/ci/venv-with-packages.sh
+92e52017677919d8ee27aeee8eab4ccdcea6dc1a46982b683ac9fd9888bf8be2  scripts/ci/venv-with-packages.sh
 fd9b3592a87a7739ed7bb3998bd3bdcf8ee9c85f0b7385bb67e0a9f19d70a5d6  scripts/ci/vercel_merge_gate.py
 577fe232da9e715705cd6823e5fb6c990600364d3996e69b12121d0255be03bd  scripts/ci/verify-binary-archs.sh
 cfcbbbfa5ac7b7c63cb733c517ef42f3301508a157c1059981667f9b7b87af95  scripts/ci/verify-dmg-artifact.sh
