@@ -51,7 +51,7 @@ extension MotionGate {
 
     /// Fades the mark out (`fadeOut`) when content replaces it.
     public func concealLaunchMark(_ mark: CALayer) {
-        for key in mark.animationKeys() ?? [] where key.hasPrefix("launch.") { mark.removeAnimation(forKey: key) }
-        set(mark, "opacity", to: Float(0), fade: .fadeOut)
+        let shownOpacity = (mark.presentation() == nil ? (mark.animation(forKey: "launch.opacity") as? CABasicAnimation)?.fromValue : nil) ?? Motion.presentationValue(mark, "opacity")
+        for key in mark.animationKeys() ?? [] where key.hasPrefix("launch.") { mark.removeAnimation(forKey: key) }; set(mark, "opacity", to: Float(0), fade: .fadeOut, from: shownOpacity)
     }
 }

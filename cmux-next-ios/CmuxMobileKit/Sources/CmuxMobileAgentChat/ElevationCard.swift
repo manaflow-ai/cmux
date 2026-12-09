@@ -53,7 +53,7 @@ public struct ElevationCard: View {
                     .disabled(sending)
                 Button(action: approve) {
                     HStack(spacing: 6) {
-                        if sending { CmuxSpinner(tint: Color.cmuxMobileOnAccent).controlSize(.small).accessibilityHidden(true) }
+                        if sending { CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .button).controlSize(.small).accessibilityHidden(true) }
                         Text(sending ? PermissionActionBar.sendingAllow : "Approve")
                     }
                 }

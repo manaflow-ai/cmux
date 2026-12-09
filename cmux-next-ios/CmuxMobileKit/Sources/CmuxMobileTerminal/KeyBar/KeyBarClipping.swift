@@ -1,56 +1,5 @@
 import CoreGraphics
 
-/// Which keys of the key row's scroller are really on screen.
-///
-/// The scroller passes under the pinned keyboard key, joystick and compose
-/// key. A key scrolled under them is clipped from view, but its
-/// accessibility frame stays where it was: activating "Left Arrow" by its
-/// frame landed on ctrl. An activation lands on the frame's center, so a key
-/// whose center is outside the row's visible bounds is hidden from
-/// accessibility and offered as an action on the row instead. A key cut at
-/// an edge but with its center showing stays (tapping its center hits it).
-public struct KeyBarClipping: Sendable {
-    public init() {}
-
-    /// Whether `key`'s activation point (its center) is inside `visible`,
-    /// the scroll view's visible bounds in the same coordinate space.
-    public func isActivatable(_ key: CGRect, in visible: CGRect?) -> Bool {
-        guard let visible else { return true }
-        guard visible.width > 0, key.width > 0 else { return false }
-        return key.midX > visible.minX && key.midX < visible.maxX
-    }
-
-    /// Whether all of `key` is inside `visible`. At rest the row shows only
-    /// whole keys: a key the edge cuts is not drawn (no sliver, R2-4).
-    public func isWhole(_ key: CGRect, in visible: CGRect?) -> Bool {
-        guard let visible else { return true }
-        return key.minX >= visible.minX - 0.5 && key.maxX <= visible.maxX + 0.5
-    }
-}
-
-/// The key row's leading fade, classic cmux iOS's (`AccessoryEdgeFadeScrollView`,
-/// #11271): over the scroller's first `width` points keys dissolve as they
-/// slide toward the pinned keys. Invisible at rest, it ramps in with the first
-/// points of scroll and is full once the row has scrolled a whole band.
-public struct KeyRowFade: Sendable {
-    /// The band, and the scroll over which the fade ramps in (about one key).
-    public static let width: CGFloat = 24
-
-    public init() {}
-
-    /// Opacity of a key at the scroller's leading edge after `scrolled`
-    /// points: 1 at rest and in the rubber band, 0 from `width` on.
-    public func leadingEdgeAlpha(scrolled: CGFloat) -> Double {
-        Double(1 - min(1, max(0, scrolled / Self.width)))
-    }
-
-    /// The band's width in a scroller `viewportWidth` wide: never more than
-    /// the scroller itself.
-    public func bandWidth(viewportWidth: CGFloat) -> CGFloat {
-        max(0, min(Self.width, viewportWidth))
-    }
-}
-
 /// What the bottom dock shows (classic cmux iOS's dock): the key row is
 /// always there, keyboard up or down; the composer is open by default and can
 /// be closed with the compose key; Hide Toolbar takes both away (and the

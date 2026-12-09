@@ -12,7 +12,14 @@
 // turn, not move and stay sticky"; "not sure this makes much sense ... outside of the main turn").
 import { translate } from "../i18n";
 
-export type BgDone = { promptId: string; description: string; failed: boolean; exit?: number };
+export type BgDone = {
+  promptId: string;
+  description: string;
+  failed: boolean;
+  /// An exit 0 whose command may hide a failure (a pipe with no pipefail, bg_exit_masking.rs).
+  unverified?: boolean;
+  exit?: number;
+};
 
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 
@@ -24,16 +31,26 @@ export function bgDoneNotice(msg: Record<string, unknown> | undefined): BgDone |
   const provenance = meta?.provenance;
   const taskId = text(provenance?.bgTaskId);
   if (!provenance || !taskId || provenance.kind !== "notice") return undefined;
-  const notice = provenance.notice as { title?: unknown; severity?: unknown } | undefined;
+  const notice = provenance.notice as { title?: unknown; severity?: unknown; outcome?: unknown } | undefined;
   const title = text(notice?.title) ?? "";
-  const exit = /\(exit (-?\d+)\)\s*$/.exec(title)?.[1];
-  // acpmux marks every end that did not go well `warn` (bg_notify.rs): a nonzero exit, and a task
-  // stopped, killed or lost, which has no exit code.
-  const failed = notice?.severity === "warn" || (exit !== undefined && Number(exit) !== 0);
+  const exit = /\(exit (-?\d+)[;)]/.exec(title)?.[1];
+  // acpmux names the outcome (bg_notify.rs `end_outcome`): `failed` only for a nonzero exit or a
+  // task stopped, killed or lost. An exit 0 whose command may hide a failure is `unverified`, not a
+  // failure (Leo, 2026-12-04, on "Background task failed" for a task that exited 0). A notice from
+  // before `outcome` reads the same from its title: "(exit 0; this command's exit may not be its own".
+  const outcome = text(notice?.outcome);
+  const unverified =
+    outcome === "unverified" ||
+    (outcome === undefined && exit !== undefined && Number(exit) === 0 && /\(exit 0;/.test(title));
+  const failed =
+    outcome !== undefined
+      ? outcome === "failed"
+      : !unverified && (notice?.severity === "warn" || (exit !== undefined && Number(exit) !== 0));
   return {
     promptId,
     description: text(provenance.bgTaskDescription) ?? taskId,
     failed,
+    ...(unverified && { unverified: true }),
     ...(exit !== undefined && { exit: Number(exit) }),
   };
 }
@@ -44,7 +61,7 @@ export function bgDoneStarted(done: BgDone): Record<string, unknown> {
   const failed = done.failed;
   const exit = failed && done.exit !== undefined && done.exit !== 0 ? done.exit : undefined;
   const summary = !failed
-    ? translate("bgTask.completed", { command: done.description })
+    ? translate(done.unverified ? "bgTask.finishedUnverified" : "bgTask.completed", { command: done.description })
     : exit === undefined
       ? translate("bgTask.failed", { command: done.description })
       : `${translate("bgTask.failed", { command: done.description })} · ${translate("tools.exit", { code: exit })}`;

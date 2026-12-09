@@ -1,5 +1,5 @@
-// Tool rows share one column (Leo, 2026-10-31: "WHY IS THERE PRETOOLUSE", "WHY IS IT ALGINED SO
-// [...] SHIT", "WHY IS IT RENDERED SO SHIT", "why are these indented for no reason"): a commands
+// Tool rows share one column (Leo, 2026-10-31: "Why is there pretooluse", "Why is it algined so
+// [...] BADLY", "Why is it rendered so bad", "why are these indented for no reason"): a commands
 // group holding a call a hook blocked, one that failed and one that went on in the background,
 // beside lone rows. Every row's glyph and words start at the same x, every step shows its glyph, a
 // verb is followed by one space, and a hook's block says "blocked by hook" with no "PreToolUse" until

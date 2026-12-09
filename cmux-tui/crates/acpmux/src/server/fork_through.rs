@@ -126,7 +126,12 @@ pub(super) fn retarget(params: &Value) -> Result<Option<crate::hub::Retarget>, R
     }
     // A model with no harness starts the fork on that model of the chat's own harness
     // (`fork_subagent::ForkStart`), not a switch.
-    Ok(text("harness")?.map(|harness| crate::hub::Retarget { harness, model, remote: false }))
+    Ok(text("harness")?.map(|harness| crate::hub::Retarget {
+        harness,
+        model,
+        remote: false,
+        person: false,
+    }))
 }
 
 /// The earlier turn a `session/fork` from `acp.session.fork` forks through.

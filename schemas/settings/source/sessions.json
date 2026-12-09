@@ -416,6 +416,31 @@
           ]
         },
         {
+          "key": "phone.keepAwakeWhileConnected",
+          "name": "phoneKeepAwakeWhileConnected",
+          "note": "On: idle system sleep also stays off, on battery too, while a phone is linked to this Mac and for two minutes after its last link ends (KeepAwakePolicy.phoneLinked, IPhoneHostService). Adds to phone.keepAwake, which holds while iPhone connections are on (plugged in by default). A sleeping Mac cannot be reached or woken from a phone over the internet; this only keeps an awake Mac from idling to sleep mid-session.",
+          "title": {
+            "key": "settings.phone.keepAwakeWhileConnected",
+            "text": "Stay Awake While a Phone Is Connected"
+          },
+          "help": {
+            "key": "settings.phone.keepAwakeWhileConnected.help",
+            "text": "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "sleep",
+            "awake",
+            "iphone",
+            "phone",
+            "mobile",
+            "battery",
+            "connected",
+            "power"
+          ]
+        },
+        {
           "key": "phone.cloudReplica",
           "name": "cloudReplica",
           "note": "On: the daemon publishes a narrow copy of this Mac's workspace list to the Cloud service (cloud-host-replica-v1, plans/cmux-next/object-sync/DESIGN.md phase 3), so a phone reads it while the Mac is offline and renames through it while the Mac is online. Off: the copy is deleted (replica.purge) and nothing is published. Opt-in until the default is decided (#13742).",

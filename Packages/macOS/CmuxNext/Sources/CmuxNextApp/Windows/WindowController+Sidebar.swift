@@ -11,7 +11,7 @@ extension WindowController {
         // Each frame of the sidebar's width animation collapses or restores the
         // toolbar band; strips under it follow in the same layout pass.
         root.onToolbarBandPresenceChange = { [weak self] in
-            for pane in self?.content?.panes.values.map({ $0 }) ?? [] { pane.view.stripView.updateWindowControlsAvoidance() }
+            for pane in self?.content?.panes.values.map({ $0 }) ?? [] { pane.view.stripView.updateWindowControlsAvoidance(); PaneTabRowFieldRow.relay(from: pane.view.stripView) } // a field in the tab row starts after the band
             WindowControlsAvoiders.refresh(in: self?.window)
         }
         // The Home page rides the sidebar's slide inside the main pane card with no layout of its

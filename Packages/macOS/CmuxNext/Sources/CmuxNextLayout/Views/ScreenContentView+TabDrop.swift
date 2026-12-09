@@ -117,7 +117,7 @@ extension ScreenContentView {
         if isCanvas { return geometry.panes[pane].map { PaneChromeGeometry.contentRect(forCell: $0, style: context.style).size } }
         guard let split = DropPreviewLayout(splitting: pane, zone: zone, in: layout, removing: nil,
                                            evenSizing: context.model.splitSizing == .even, equalizesClose: !zoomed) else { return nil }
-        let after = ScreenGeometry.compute(split.layout, viewport: bounds.size, style: context.style, scale: window?.backingScaleFactor ?? 2)
+        let after = ScreenGeometry.compute(split.layout, viewport: bounds.size, style: context.style, scale: PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor))
         guard let cell = after.panes[DropPreviewLayout.newPane] else { return nil }
         return PaneChromeGeometry.contentRect(forCell: cell, style: context.style).size
     }
@@ -160,7 +160,7 @@ extension ScreenContentView {
             after = .columns(changed)
         }
         let computed = ScreenGeometry.compute(after, viewport: bounds.size, style: context.style,
-                                              scale: window?.backingScaleFactor ?? 2)
+                                              scale: PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor))
         guard let cell = computed.panes[newPane] else { return nil }
         return PaneChromeGeometry.contentRect(forCell: cell, style: context.style).size
     }
@@ -180,7 +180,7 @@ extension ScreenContentView {
                 after = nil
             } else {
                 dropGeometryComputes &+= 1
-                after = ScreenGeometry.compute(predicted.layout, viewport: bounds.size, style: context.style, scale: window?.backingScaleFactor ?? 2)
+                after = ScreenGeometry.compute(predicted.layout, viewport: bounds.size, style: context.style, scale: PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor))
             }
         }
         dropAnswers.previews[key] = .some(after)
@@ -189,7 +189,7 @@ extension ScreenContentView {
 
     private func answerKey(evenSizing: Bool) -> DropAnswerMemo.Key {
         DropAnswerMemo.Key(layoutRevision: layoutRevision, viewport: bounds.size, style: context.style,
-                           scale: window?.backingScaleFactor ?? 2, zoomed: zoomed, evenSizing: evenSizing)
+                           scale: PaneTargetGeometry.resolvedScale(windowScale: window?.backingScaleFactor), zoomed: zoomed, evenSizing: evenSizing)
     }
 
     /// Where splitting `pane` along `axis` goes on this screen right now (once per layout, viewport and style).

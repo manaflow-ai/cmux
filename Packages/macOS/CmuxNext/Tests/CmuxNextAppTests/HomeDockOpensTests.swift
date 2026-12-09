@@ -7,7 +7,7 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
-/// home-chief-pane.md H1 and H5. Leo 2026-10-21: "JUST MAKE THE TAB FUCKING THING SHOW UP ON THE MAIN
+/// home-chief-pane.md H1 and H5. Leo 2026-10-21: "Just make the tab thing show up on the main
 /// PANE TOO". Home's pinned dock takes the tabs a person drags in (`allow_tabs`), but nothing opens in
 /// it: a terminal, browser, file or page tab the CLI, MCP, a script or the app makes there moves to a
 /// column right of it, and an open in the background leaves the focus in Home.

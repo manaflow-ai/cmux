@@ -1,6 +1,6 @@
 //! A storm: every fault a scenario wires, flipped from one seed at every tick, instead of a soak.
 //!
-//! Leo, 2026-11-27: "fuck soaks we just slam shit and aritificially tick stuff into oblivion"
+//! Leo, 2026-11-27: "forget soaks we just slam stuff and aritificially tick stuff into oblivion"
 //! (connectivity, cpu, ram, disk). A soak runs for hours and hopes the bad combinations line up.
 //! A storm lines them up on purpose: each tick (a few milliseconds of real time, or any span on a
 //! paused tokio clock) it may move the network ([`Proxy`]), the disk ([`DiskFault`]), the CPU

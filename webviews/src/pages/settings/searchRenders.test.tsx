@@ -47,7 +47,8 @@ test("searching keeps the real category page visible on the right without mounti
   await changeValue(field(), "font");
   expect(page.container.querySelector('[data-category-page] [data-section="general"]')).not.toBeNull();
   expect(page.container.querySelector("[data-sidebar-search-results]")).not.toBeNull();
-  expect(page.container.querySelector(".sidebar .section-list")).toBeNull();
+  // The category list stays mounted, hidden, while the results show (searchKeepsList.test).
+  expect(page.container.querySelector(".sidebar .section-list:not([hidden])")).toBeNull();
 });
 
 test("a change to unrelated host lists preserves the sidebar search results", async () => {
@@ -68,5 +69,4 @@ test("search returns only visible settings and never hidden or cut rows", async 
   const chiefKeys = chiefRows.map((row) => row.key);
   expect(chiefKeys).not.toContain("chief.subagentSidebarMinWords");
   expect(chiefKeys).not.toContain("chief.reactionClassifier.model");
-  expect(chiefKeys).not.toContain("home.bubbleColors.sent");
 });

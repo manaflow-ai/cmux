@@ -20,6 +20,7 @@ public struct TabsKitTheme: Sendable {
     /// Safari color tokens.
     public struct Colors: Sendable {
         public var label = Colors.pair(0x000000, 0xFFFFFF)
+        /// A disabled glyph on an opaque surface (menus). On glass, `tabsKitHistoryGlyph(enabled:)`.
         public var glyphDisabled = Colors.pair(0xC5C5C7, 0x5B5B5D)
         public var secondaryLabel = Colors.pair(0x3C3C43, 0xEBEBF5, lightAlpha: 0.6, darkAlpha: 0.6)
         /// Behind pages (start page, swipe gaps, placeholder cards).
@@ -64,7 +65,7 @@ public struct TabsKitTheme: Sendable {
         /// A bottom bar ignores it.
         public var controlsEdge: TabsKitBarEdge = .bottom
         /// What the top bar's middle shows: Safari's address capsule, or the paged strip of the
-        /// active tab's pane's tabs (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
+        /// workspace's tabs, pane by pane (`pagedTabs`, Conductor's horizontal tabs). The grid, Back and
         /// Tabs stay as they are in both.
         public var toolbarStyle: TabsKitToolbarStyle = .address
         /// The paged strip's chips (Conductor's iPhone toolbar measured at 3x, scaled to the kit's
@@ -84,6 +85,9 @@ public struct TabsKitTheme: Sendable {
         public var quickSlide: TabsKitQuickSlide = .off
         /// How the dock's preview card becomes the page when the finger lifts (`TabsKitQuickSlideLanding`).
         public var quickSlideLanding: TabsKitQuickSlideLanding = .snapshot
+        /// The strip along the leading edge where a page swipe to the next tab never starts: the
+        /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
+        public var pageSwipeEdge: CGFloat = 20
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
@@ -92,6 +96,12 @@ public struct TabsKitTheme: Sendable {
         public var sideInset: CGFloat = 34
         /// Glass circle diameter and bar height (48).
         public var control: CGFloat = 48
+        /// The top-left circle that leaves the tab (``TabsDataSource/leave(_:)``): its symbol and
+        /// VoiceOver label. A pushed page keeps Back's chevron; a page that is the detail of a
+        /// split view (the list beside it, as on the Mac) shows the sidebar toggle instead.
+        public var exitSymbol: String = "chevron.left"
+        public var exitLabel: String = "Back"
+        public var exitHint: String = "Leaves the tab"
         /// Gap between circles and the capsule (8).
         public var gap: CGFloat = 8
         /// Extra width of the back pill when forward history exists.
@@ -131,6 +141,22 @@ public struct TabsKitTheme: Sendable {
         public var menuGroupGap: CGFloat = 21
 
         public init() {}
+
+        /// Where a top row's first control starts: `topSideInset`, past the window's top-leading
+        /// corner (`GeometryProxy.containerCornerInsets.topLeading`) when that corner reaches down
+        /// to the row (`rowY`, its top in window points). On iPad the window controls (close,
+        /// minimize, arrange) sit in that corner over an iPhone app's window, and a navigation bar
+        /// moves its leading items clear of them the same way; on iPhone the corner is empty.
+        /// The page's Back, the grid's Back and Select's Close use it, so they stay in one place.
+        public func topLeading(rowY: CGFloat, corner: CGSize) -> CGFloat {
+            corner.width > 0 && corner.height > rowY ? topSideInset + corner.width : topSideInset
+        }
+
+        /// The window's top-leading corner a top row clears (`topLeading`), its first control
+        /// `topSideInset` in (`LeadingCornerRoom.cornerToClear`).
+        public func cornerToClear(_ corner: CGSize, room: CGFloat?) -> CGSize {
+            LeadingCornerRoom.cornerToClear(corner, room: room, sideInset: topSideInset)
+        }
     }
 
     /// Springs fitted to the Safari reference recordings. The tab zoom's
@@ -172,7 +198,7 @@ public struct TabsKitTheme: Sendable {
 public enum TabsKitToolbarStyle: Sendable, Equatable {
     /// Safari's address capsule (title, subtitle, page menu, reload).
     case address
-    /// A paged horizontal strip of the active tab's pane's tabs: the active tab's chip sits in
+    /// A paged horizontal strip of the workspace's tabs, pane by pane: the active tab's chip sits in
     /// the middle, a drag pages the strip one chip at a time and the page follows it 1:1, and
     /// the strip's ends fade under the bar's side buttons (the native scroll edge effect).
     /// Only with `barEdge == .top`; a bottom bar keeps the address capsule.
@@ -255,12 +281,35 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
 extension EnvironmentValues {
     /// The kit's theme (`.tabsKitTheme(_:)`).
     @Entry public var tabsKitTheme = TabsKitTheme()
+    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`) a top row
+    /// clears (`Metrics.cornerToClear`): the iPad window controls over an iPhone app's window, empty
+    /// on iPhone and iPhone Duo. `TabsView` sets it; the top row's leading controls start past it
+    /// (`ToolbarLayout.topLeading`).
+    @Entry var tabsKitLeadingCorner: CGSize = .zero
 }
 
 extension View {
     /// Sets the theme of the `TabsView` below.
     public func tabsKitTheme(_ theme: TabsKitTheme) -> some View {
         environment(\.tabsKitTheme, theme)
+    }
+
+    /// A back or forward glyph on glass: the label tint, or, with nowhere to go, the system's
+    /// disabled tint (`.tertiary`, vibrant on the glass: what a disabled `UIBarButtonItem` draws and
+    /// Safari's own ‹ › show), so the chevron stays plainly there but reads as off. Not
+    /// `colors.glyphDisabled`: that fixed gray was measured over Safari's old opaque bar and sat
+    /// about as bright as the Liquid Glass under it (Aziz, 2026-12-04: "too obscured").
+    public func tabsKitHistoryGlyph(enabled: Bool) -> some View {
+        modifier(HistoryGlyphTint(enabled: enabled))
+    }
+}
+
+private struct HistoryGlyphTint: ViewModifier {
+    let enabled: Bool
+    @Environment(\.tabsKitTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(enabled ? AnyShapeStyle(theme.colors.label) : AnyShapeStyle(.tertiary))
     }
 }
 #endif

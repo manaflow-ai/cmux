@@ -1,7 +1,7 @@
 import Foundation
 
 /// The names the app gives the parts it registers with app health's Rust model. They are never drawn: the model
-/// repairs a part by itself and writes what it did to the log (Leo, 2026-11-22, ask-a78f915862: "the fuck is
+/// repairs a part by itself and writes what it did to the log (Leo, 2026-11-22, ask-a78f915862: "what is
 /// actionable about "needs a repair". if it's unactionable, get rid of it."), so there is no line, card or toast
 /// for a part that is stuck, repairing or out of repairs.
 struct AppHealthStrings {

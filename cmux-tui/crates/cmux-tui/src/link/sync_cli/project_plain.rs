@@ -32,9 +32,14 @@ const BATCH_CAP: usize = 256;
 
 enum PlainEvent {
     Record(StagedRecord),
-    MadeFile { relative: String, bytes: Vec<u8> },
+    MadeFile {
+        relative: String,
+        bytes: Vec<u8>,
+    },
     NestedRepo(String),
     HeadDir(String),
+    /// A folder `skip` named, left unwalked.
+    Skipped(String),
 }
 
 enum Open {
@@ -64,6 +69,9 @@ struct PlainQueue {
 struct PlainWalk<'a> {
     top: &'a Path,
     head_only: bool,
+    /// Folders (paths from the top) a whole listing does not walk: the last listing left them on
+    /// this Mac ([`super::fit_hint`]).
+    skip: &'a HashSet<String>,
     stop: AtomicBool,
     error: Mutex<Option<anyhow::Error>>,
     queue: Mutex<PlainQueue>,
@@ -74,11 +82,15 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Lists `folder` into `sorter`. A whole listing (`!head_only`) walks no folder `skip` names:
+/// each one it met in place of a walk goes in `skipped`.
 pub(super) fn discover_plain(
     folder: &Path,
     head_only: bool,
+    skip: &HashSet<String>,
     sorter: &mut RunSorter,
     head_dirs: &mut Vec<String>,
+    skipped: &mut Vec<String>,
 ) -> anyhow::Result<()> {
     let handle =
         place::Dir::open(folder).with_context(|| format!("cannot list {}", folder.display()))?;
@@ -86,6 +98,7 @@ pub(super) fn discover_plain(
     let walk = PlainWalk {
         top: folder,
         head_only,
+        skip,
         stop: AtomicBool::new(false),
         error: Mutex::new(None),
         queue: Mutex::new(PlainQueue::default()),
@@ -144,6 +157,10 @@ pub(super) fn discover_plain(
                         head_dirs.push(dir);
                         Ok(())
                     }
+                    PlainEvent::Skipped(dir) => {
+                        skipped.push(dir);
+                        Ok(())
+                    }
                 };
                 if let Err(err) = res {
                     walk.stop.store(true, Ordering::Relaxed);
@@ -162,6 +179,8 @@ pub(super) fn discover_plain(
     }
     head_dirs.sort();
     head_dirs.dedup();
+    skipped.sort();
+    skipped.dedup();
 
     if !head_only {
         nested_repos.sort();
@@ -301,7 +320,7 @@ impl PlainWalk<'_> {
                 } else {
                     format!("{}/{name}", job.relative)
                 };
-                if relative == ".DS_Store" {
+                if names::local_only(&relative) {
                     return Ok(());
                 }
                 let path = job.path.join(name);
@@ -334,6 +353,10 @@ impl PlainWalk<'_> {
                             || skips::heavy(&job.path, name)
                             || ignored_by(&ignores, &path, true)
                         {
+                            return Ok(());
+                        }
+                        if !self.head_only && self.skip.contains(&relative) {
+                            self.emit(PlainEvent::Skipped(relative), batch, tx);
                             return Ok(());
                         }
                         let in_harness = harness(&relative);

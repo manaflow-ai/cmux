@@ -386,7 +386,7 @@ fn prewarm_facts(value: Value) -> Prewarm {
     prewarm(&serde_json::from_value(value).unwrap())
 }
 
-/// Leo, 2026-12-03: "use the fucking tech". The app's status lags the platform's, so a prewarm
+/// Leo, 2026-12-03: "use the tech". The app's status lags the platform's, so a prewarm
 /// that started only a machine the app saw `paused` almost never ran (census 2026-12-04).
 #[test]
 fn a_typing_prewarm_starts_the_machine_whatever_status_the_app_last_saw() {

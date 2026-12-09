@@ -210,13 +210,28 @@ class VmPoolRoute(unittest.TestCase):
         state, routes = self.route(set())
         self.assertEqual((state, routes), ("offline", {}))
 
-    def test_an_unknown_census_routes_by_affinity_with_the_ring_fallback(self) -> None:
-        state, routes = self.route(None)
-        self.assertEqual(state, "unknown")
-        self.assertEqual({k: v for k, v in routes["15"].items() if k != "i"},
-                         {"major": "15", "host": "cmux-macos-vm-2", "slots": 1, "leg": "primary",
-                          "fallback": "cmux-macos-vm-3", "fallback_slots": 1})
-        self.assertEqual(routes["14.0"]["fallback"], "cmux-macos-vm-5")
+    def vm_live(self, census_state, live):
+        pool = json.loads((ROOT / ".github/macos-vm-pool.json").read_text())
+        state, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=census_state), NOW, pool, IMAGES,
+                                                   live=lambda _env: live)
+        return state, {r["major"]: r for r in routes}, lines
+
+    def test_a_stale_census_with_live_runners_routes_to_the_labels_that_have_one(self) -> None:
+        old = census(at=NOW - dt.timedelta(minutes=11))
+        live = [runner("vm2", "online", "cmux-macos-vm-2"), runner("vm3", "offline", "cmux-macos-vm-3")]
+        state, routes, lines = self.vm_live(old, live)
+        self.assertEqual(state, "online")
+        self.assertEqual({r["host"] for r in routes.values()}, {"cmux-macos-vm-2"})
+        self.assertTrue(any("live runner list" in line for line in lines))
+
+    def test_a_stale_census_with_no_live_runner_is_an_infra_skip(self) -> None:
+        state, routes, lines = self.vm_live(census(at=NOW - dt.timedelta(minutes=30)), [])
+        self.assertEqual((state, routes), ("offline", {}))
+
+    def test_no_census_and_no_live_read_queues_no_leg(self) -> None:
+        state, routes, lines = self.vm_live("", None)
+        self.assertEqual((state, routes), ("offline", {}))
+        self.assertTrue(any("live runner list could not be read" in line for line in lines))
 
     def test_a_labels_slots_are_its_online_runners_at_most_two(self) -> None:
         extra = [runner(f"cmux-macos-vm-1-{n}", "online", "cmux-macos-vm-1") for n in (2, 3)]
@@ -243,20 +258,18 @@ class VmPoolRoute(unittest.TestCase):
                  "NIGHTLY_VM_POOL": str(ROOT / ".github/macos-vm-pool.json"),
                  "NIGHTLY_VM_IMAGES": str(ROOT / "scripts/fuzz/macos-matrix/images.json")}
             e.pop("GITHUB_STEP_SUMMARY", None)
+            e.pop("GITHUB_TOKEN", None)  # a token would make the preflight read the live runner list over the network
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_runner_preflight.py")], env=e, check=True,
                            capture_output=True, text=True)
             lines = dict(line.split("=", 1) for line in out.read_text().splitlines())
-        self.assertEqual(lines["vm_host"], "unknown")
-        route = json.loads(lines["vm_route"])
-        self.assertEqual(len(route), len(IMAGES["images"]))
-        self.assertEqual([r["i"] for r in route], list(range(len(route))))
-        for r in route:  # nightly.yml's runs-on reads the leg's label by its index
-            self.assertEqual(lines[f"vm_host_{r['i']}"], r["host"])
+        self.assertEqual(lines["vm_host"], "offline")  # no token here, so no live read either
+        self.assertEqual(json.loads(lines["vm_route"]), [])
 
     def test_images_json_fits_the_legs_nightly_yml_can_place(self) -> None:
         self.assertLessEqual(len(IMAGES["images"]), preflight.VM_LEGS_MAX)
         many = {"images": [{"major": str(n)} for n in range(preflight.VM_LEGS_MAX + 2)]}
-        _, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=""), NOW, POOL, many)
+        rows = ROWS[:4] + [runner(f"{label}-1", "online", label) for label in RING]
+        _, routes, lines = preflight.vm_routes(env(CI_RUNNER_STATE=census(rows)), NOW, POOL, many)
         self.assertEqual(len(routes), preflight.VM_LEGS_MAX)
         self.assertTrue(any("::error" in line for line in lines), "the rest get no leg, said out loud")
 
@@ -345,9 +358,8 @@ class Wiring(unittest.TestCase):
         # (tests/test_nightly_one_mini.py), so it never waits longer than decide would.
         self.assertEqual(runs_on, workflow_jobs.single_runs_on(self.JOBS["decide"]))
         self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
-        # 3 minutes with the one-mini mode off; on, glaeda's capacity wait gets 120 more
-        # (tests/test_nightly_mini_gate_timeouts.py).
-        self.assertEqual(job["timeout-minutes"], "${{ vars.CI_NIGHTLY_MINI != '' && 123 || 3 }}")
+        # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
+        self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
@@ -359,9 +371,10 @@ class Wiring(unittest.TestCase):
         self.assertEqual(step_env["NIGHTLY_SCHEDULE"], "${{ github.event.schedule }}")
 
     def test_the_judged_labels_match_decides_route(self) -> None:
-        self.assertIn("vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || "
-                      f"'{preflight.DEDICATED}'", workflow_jobs.single_runs_on(self.JOBS["decide"]))
-        self.assertIn("vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI_BUILDER", workflow_jobs.single_runs_on(self.JOBS["build-nightly-app"]))
+        # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
+        self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'",
+                      workflow_jobs.single_runs_on(self.JOBS["decide"]))
+        self.assertNotIn("CI_NIGHTLY_MINI", workflow_jobs.single_runs_on(self.JOBS["decide"]))
 
 
 if __name__ == "__main__":

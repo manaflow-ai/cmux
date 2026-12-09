@@ -36,10 +36,10 @@ extension WindowRules.NewTabKind {
     /// agent tabs and New Tab pages count (`newTabOfPaneKind`). A terminal when the FFI does not answer.
     /// A chat tab the app keeps no agent record for (a Mac tab that shows a Cloud chat in place, its own
     /// session and agent unnamed) is still a chat: its daemon record says so (`agentSession`).
-    @MainActor static func of(_ id: String, tab: TabModel?, services: AppServices) -> NewTabKind {
-        let recorded = services.agentTabs.isAgentTab(id)
+    @MainActor static func of(_ id: String, tab: TabModel?, services: AppServices, machine: String? = nil) -> NewTabKind {
+        let recorded = services.agentTabs.isAgentTab(id, machine: machine)
         let agent = recorded || tab?.agentSession != nil
-        let facts = facts(tab, id: id, agent: agent, newTabPage: recorded && services.agentTabs.isNewTabPage(id))
+        let facts = facts(tab, id: id, agent: agent, newTabPage: recorded && services.agentTabs.isNewTabPage(id, machine: machine))
         return WindowRules().newTabKind(facts)?.sameKind ?? .terminal
     }
 }

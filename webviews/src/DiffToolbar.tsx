@@ -681,7 +681,7 @@ export function FloatingToolbar({
   );
 }
 
-function OverflowMenuRow({
+export function OverflowMenuRow({
   item,
   label,
   onChoose,
@@ -709,6 +709,76 @@ function OverflowMenuRow({
       <span className="menu-label">{label(item.labelKey)}</span>
       <span className="menu-check">{item.checked ? <Icon name="check" /> : null}</span>
     </button>
+  );
+}
+
+/** A submenu inside the options menu, opening to the left of the right-anchored menu. */
+export function ViewMenuSubmenu({
+  children,
+  icon,
+  id,
+  label,
+}: {
+  children: React.ReactNode;
+  icon: IconName;
+  id?: string;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const submenuRef = usePopupSettle<HTMLDivElement>(focusFirstMenuItem);
+  return (
+    <div className="toolbar-submenu-anchor" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button
+        ref={triggerRef}
+        type="button"
+        role="menuitem"
+        className="menu-item toolbar-menu-item"
+        data-option={id}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(true);
+          }
+        }}
+      >
+        <Icon name={icon} />
+        <span className="menu-label">{label}</span>
+        <span className="menu-check">
+          <Icon name="chevronRight" />
+        </span>
+      </button>
+      {open ? (
+        <div
+          ref={submenuRef}
+          // one-material-allow: a submenu is a floating menu of its own beside its parent, not a control on the parent's glass; the parent's tree holds it for hover and focus
+          className="toolbar-menu ui-popup ui-glass toolbar-submenu options-submenu"
+          role="menu"
+          tabIndex={-1}
+          aria-label={label}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowRight" || event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              triggerRef.current?.focus();
+              return;
+            }
+            onMenuKeyDown(event, () => {
+              setOpen(false);
+              triggerRef.current?.focus();
+            });
+            event.stopPropagation();
+          }}
+        >
+          {children}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

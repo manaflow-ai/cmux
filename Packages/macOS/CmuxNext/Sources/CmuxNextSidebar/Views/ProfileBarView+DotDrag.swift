@@ -20,9 +20,10 @@ extension ProfileBarView {
 
     /// The pressed dot follows `point` (bar coordinates) once the press moved past the threshold.
     func dragDot(to point: NSPoint) {
-        if dotDrag == nil {
+        if dotDrag == nil || dotDrag?.landing == true {
             guard let pressed, let start = pressPoint, model.profiles.indices.contains(pressed), model.profiles.count > 1,
                   dotIsDrawn(at: pressed), SidebarPress.movedPastThreshold(from: start, to: point) else { return }
+            if let landing = dotDrag { endDotDrag(landing) }
             beginDotDrag(pressed, at: start)
         }
         guard let drag = dotDrag, !drag.landing else { return }
@@ -49,7 +50,12 @@ extension ProfileBarView {
 
     /// The release of a dot drag: drops it (true), or false when no dot was dragged (a click).
     func dropDot() -> Bool {
-        guard let drag = dotDrag, !drag.landing else { return dotDrag != nil }
+        guard let drag = dotDrag else { return false }
+        if drag.landing {
+            guard pressPoint != nil else { return true }
+            endDotDrag(drag)
+            return false
+        }
         drag.landing = true
         // A daemon update can remove or reorder Spaces while the pointer is down.
         // The layer indices still refer to the order at the start of the drag.
@@ -89,10 +95,11 @@ extension ProfileBarView {
     }
 
     private func beginDotDrag(_ index: Int, at start: NSPoint) {
+        endStripChange() // the drag's own dot layers take over
         guard let host = layer else { return }
         let rects = slotRects()
         let strip = strip
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         let container = CALayer()
         container.frame = bounds
         // The dots stay inside the strip's drawn range: a dot sliding past the "+" or the bar's edges is cut there,
@@ -165,7 +172,7 @@ extension ProfileBarView {
     }
 
     /// `draw` rendered at `scale` into an image `size` big, in flipped coordinates like the bar's.
-    private static func render(_ size: NSSize, scale: CGFloat, _ draw: (NSRect) -> Void) -> CGImage? {
+    static func render(_ size: NSSize, scale: CGFloat, _ draw: (NSRect) -> Void) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

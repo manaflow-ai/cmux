@@ -11,7 +11,7 @@ fn under(pid: u32, ppid: u32, args: &str) -> Under {
 fn identity(argv: Vec<String>) -> Identity {
     let first = argv.first().cloned().unwrap_or_default();
     let exe = if first.contains('/') { first } else { format!("/usr/local/bin/{first}") };
-    Identity { exe: exe.into(), argv, cwd: None }
+    Identity { exe: exe.into(), argv, cwd: None, exec: None }
 }
 
 /// [`classify`] with harness 10 run as `claude`, each process's argv its `ps` line split on
@@ -220,6 +220,48 @@ fn a_native_leaders_own_helper_lets_it_end() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A Codex session started through the link Codex's own installer leaves on PATH
+/// (`~/.local/bin/codex` -> `.../packages/standalone/releases/<version>/bin/codex`): its
+/// `codex-code-mode-host` runs from the release folder, not the link's, and is still the
+/// harness's own helper, so the idle chat ends with its MCP servers. Another program beside the
+/// link, or a helper in a folder that is not a release, still keeps it up.
+#[test]
+fn a_standalone_installs_helper_lets_a_linked_leader_end() {
+    let servers = from_json(Some(&json!({
+        "acpmux": {"command": "/home/u/.local/bin/acpmux", "args": ["acpmux-mcp"]},
+    })));
+    let (root, _) = node_on_path();
+    let release = root.join("packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin");
+    let shared = root.join("local-bin");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    for name in ["codex", "codex-code-mode-host"] {
+        std::fs::write(release.join(name), "").unwrap();
+    }
+    let link = shared.join("codex");
+    std::os::unix::fs::symlink(release.join("codex"), &link).unwrap();
+    let release = std::fs::canonicalize(&release).unwrap();
+    let helper = format!("{}/codex-code-mode-host --listen grpc+stdio://", release.display());
+    let leader = format!("{} -c agents.max_depth=16 app-server", link.display());
+    let idle = vec![under(11, 10, "/home/u/.local/bin/acpmux acpmux-mcp"), under(12, 10, &helper)];
+    assert!(matches!(census_of(&idle, &leader, &servers), Census::Clear));
+
+    let beside_link = format!("{}/codex-code-mode-host", shared.display());
+    std::fs::write(&beside_link, "").unwrap();
+    for extra in [under(13, 12, "/usr/bin/node /tmp/sandbox.js"), under(13, 10, &beside_link)] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(
+            matches!(census_of(&found, &leader, &servers), Census::Busy { pid: 13, .. }),
+            "{:?}",
+            found.last()
+        );
+    }
+    assert!(standalone_install(&release.join("codex")));
+    assert!(!standalone_install(&shared.join("codex")));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The relayed harness and its helpers are told by exact argv and the kernel's executable, as
 /// servers are: a child that names itself the native program or a helper (`exec -a`) is
 /// neither, a leader is a launcher only when it runs the interpreter its argv names (a bare
@@ -237,6 +279,7 @@ fn a_relay_or_helper_is_its_executable_not_its_argv() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let launch = |exe: &str, interp: &str| who(exe, &[interp, &launcher, "app-server"]);
     let relayed = who(&native, &[&native, "app-server"]);
@@ -381,6 +424,68 @@ fn a_native_wrappers_numbered_agent_name_relays_to_the_agent() {
     }
 }
 
+/// `sr2 claude2 --autocompact N --app ARGS` consumes its own flags: its `claude` carries ARGS but
+/// not that run, and a tree of only that `claude` and its MCP server stayed up for good.
+#[test]
+fn a_wrappers_own_flags_need_not_reach_its_agent() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
+    let sr2 = &format!("/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app {args}");
+    let claude = format!("/home/u/.local/bin/claude --settings /tmp/s.json {args}");
+    let idle = vec![under(11, 10, &claude), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&idle, sr2, &servers), Census::Clear));
+    // Another session's claude shares only the wrapper's own flags: still other work.
+    let other = "/home/u/.local/bin/claude --autocompact 157125 --app -p --session-id OTHER";
+    let found = vec![under(11, 10, other), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&found, sr2, &servers), Census::Busy { pid: 11, .. }));
+    // A wrapper whose args are only its own flags has nothing to tell its agent by.
+    let bare = "/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app";
+    let agent = vec![under(11, 10, "/home/u/.local/bin/claude --settings /tmp/s.json")];
+    assert!(matches!(census_of(&agent, bare, &servers), Census::Busy { pid: 11, .. }));
+}
+
+/// A `<defunct>` child runs nothing: it never keeps a harness up (`proc_table.rs` skips it).
+#[test]
+fn a_zombie_child_never_keeps_a_harness_up() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let table = "10 1 10 S claude -p\n11 10 10 S /home/u/cmux mcp serve\n\
+                 12 10 10 Z (zsh) <defunct>\n13 12 10 Z (ugrep) <defunct>\n";
+    let found = crate::agent_host::tree::under_in(table, 10, 1).unwrap();
+    assert!(found.iter().all(|p| p.pid == 11));
+    assert!(matches!(census(&found, &servers), Census::Clear));
+}
+
+/// Bash-tool shells left by a finished turn (and what runs under them) do not keep a harness up;
+/// any other program under the harness still does.
+#[test]
+fn leftover_bash_tool_shells_let_a_harness_end() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let idle = vec![
+        under(11, 10, "/home/u/cmux mcp serve"),
+        under(
+            12,
+            10,
+            "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null",
+        ),
+        under(13, 12, "ugrep -r x ."),
+        under(14, 10, "/bin/bash -c fifo=$1 out=$2 limit=$3 cat"),
+        under(15, 14, "tail -f /tmp/out"),
+    ];
+    assert!(matches!(census(&idle, &servers), Census::Clear));
+    for extra in [
+        under(16, 10, "/usr/bin/python3 -m http.server 8000"),
+        under(16, 10, "/bin/zsh -c echo hi"),
+        under(16, 10, "/bin/zsh -c source /tmp/not-a-snapshot.sh"),
+    ] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(matches!(census(&found, &servers), Census::Busy { pid: 16, .. }));
+    }
+}
+
 /// A Python framework build (Homebrew's, python.org's) runs a script as
 /// `.../Python.framework/Versions/X/Resources/Python.app/Contents/MacOS/Python SCRIPT ARGS`, not as
 /// the `python3` its `#!` line names. The census took every Python MCP server (agent-memory,
@@ -430,6 +535,7 @@ fn a_native_wrapper_or_its_agent_is_its_executable_not_its_argv() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let (sr2, claude) = ("/home/u/.local/bin/sr2", "/opt/homebrew/bin/claude");
     let leader = who(sr2, &[sr2, "claude", "-p", "--session-id", "S"]);
@@ -449,6 +555,117 @@ fn a_native_wrapper_or_its_agent_is_its_executable_not_its_argv() {
     assert!(matches!(census(&leader, &spoofed), Census::Busy { pid: 11, .. }));
     let spoofed = who("/usr/bin/python3", &[sr2, "claude", "-p", "--session-id", "S"]);
     assert!(matches!(census(&spoofed, &agent), Census::Busy { pid: 11, .. }));
+}
+
+/// An update moves the file a running wrapper or agent was started from: sr2's own update renames
+/// the old binary (`sr2` runs as `sr2.prev`), and Claude Code's relinks its launcher (`claude`, a
+/// link to `versions/2.1.334` at the start, is a script now). The executable then no longer is the
+/// file argv names, but the kernel's exec path, the path the process was started from, still is.
+/// Before, every such harness stayed up idle for good: 1,147 of 2,521 "idle harness stays up" lines
+/// on Leo's Mac named the agent itself, and 107 harnesses were resident against a cap of 16
+/// (2026-12-06).
+#[test]
+fn a_wrapper_or_agent_whose_file_an_update_moved_is_still_known_by_its_exec_path() {
+    let servers = from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp"]}})));
+    let who = |exe: &str, argv: &[&str], exec: Option<&str>| Identity {
+        exe: exe.into(),
+        argv: argv.iter().map(|w| w.to_string()).collect(),
+        cwd: None,
+        exec: exec.map(Into::into),
+    };
+    let (sr2, claude) = ("/home/u/bin/sr2", "/home/u/.local/bin/claude");
+    let args = ["--settings", "x", "-p", "--session-id", "S"];
+    let leader = |exe: &str, exec| who(exe, &[sr2, "claude2", "-p", "--session-id", "S"], exec);
+    let agent = |exe: &str, exec| who(exe, &[&[claude][..], &args[..]].concat(), exec);
+    let server = who("/home/u/cmux", &["/home/u/cmux", "mcp"], None);
+    let found = [under(11, 10, "claude"), under(12, 11, "cmux")];
+    let census = |leader: &Identity, agent: &Identity| {
+        classify(&found, 10, &servers, None, |pid| match pid {
+            10 => Some(leader.clone()),
+            11 => Some(agent.clone()),
+            12 => Some(server.clone()),
+            _ => None,
+        })
+    };
+    let (moved_sr2, old_claude) =
+        ("/home/u/bin/sr2.prev", "/home/u/.local/share/claude/versions/2.1.334");
+    // Started from the files argv names, which an update moved since: the harness may end.
+    assert!(matches!(
+        census(&leader(moved_sr2, Some(sr2)), &agent(old_claude, Some(claude))),
+        Census::Clear
+    ));
+    // No exec path read (Linux, an older reader): as before, the moved files are not known.
+    assert!(matches!(
+        census(&leader(moved_sr2, None), &agent(sr2, Some(sr2))),
+        Census::Busy { .. }
+    ));
+    assert!(matches!(
+        census(&leader(sr2, Some(sr2)), &agent(old_claude, None)),
+        Census::Busy { pid: 11, .. }
+    ));
+    // Started from another file: argv only names the agent (`exec -a`), still not the agent.
+    assert!(matches!(
+        census(&leader(sr2, Some(sr2)), &agent("/usr/bin/python3", Some("/usr/bin/python3"))),
+        Census::Busy { pid: 11, .. }
+    ));
+}
+
+/// The kernel's side of the rule above, with real processes: a program started through a link,
+/// which an update then points at a new version (Claude Code's `~/.local/bin/claude`), and one
+/// whose file an update renamed (`sr2` to `sr2.prev`). Its executable is no longer the file argv
+/// names, and it is still known by the path it was started from.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_running_program_whose_link_or_file_an_update_moved_is_still_the_file_it_started_from() {
+    use crate::agent_host::tree;
+    let root = std::env::temp_dir().join(format!("census-moved-{}", uuid::Uuid::now_v7()));
+    let versions = root.join("versions");
+    std::fs::create_dir_all(&versions).unwrap();
+    for v in ["1", "2"] {
+        std::fs::copy("/bin/sleep", versions.join(v)).unwrap();
+    }
+    let link = root.join("agent");
+    std::os::unix::fs::symlink(versions.join("1"), &link).unwrap();
+    let wrapper = root.join("wrapper");
+    std::fs::copy("/bin/sleep", &wrapper).unwrap();
+    let mut linked = std::process::Command::new(&link).arg("30").spawn().unwrap();
+    let mut renamed = std::process::Command::new(&wrapper).arg("30").spawn().unwrap();
+    // The process has exec'd once its argv reads as the program's.
+    let read = |pid: u32, file: &Path| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(who) =
+                tree::identity(pid).filter(|w| w.argv.first().map(Path::new) == Some(file))
+            {
+                return who;
+            }
+            assert!(std::time::Instant::now() < deadline, "no identity for {pid}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    read(linked.id(), &link);
+    read(renamed.id(), &wrapper);
+    // The updates: the link moves to version 2, the wrapper's file is renamed and replaced.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(versions.join("2"), &link).unwrap();
+    std::fs::rename(&wrapper, root.join("wrapper.prev")).unwrap();
+    std::fs::copy("/bin/sleep", &wrapper).unwrap();
+    for (child, file) in [(&linked, &link), (&renamed, &wrapper)] {
+        let who = read(child.id(), file);
+        assert!(
+            !same_file(file, &who.exe),
+            "{file:?} still is the running file: no update to test"
+        );
+        assert_eq!(who.exec.as_deref(), Some(file.as_path()), "{who:?}");
+        assert!(runs_file(&who, file.to_str().unwrap()), "{who:?}");
+        // Another file argv could name is still not it.
+        assert!(!runs_file(&who, versions.join("2").to_str().unwrap()), "{who:?}");
+    }
+    for child in [&mut linked, &mut renamed] {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -559,6 +776,7 @@ fn a_rewritten_argv_does_not_make_a_server() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let cases = [
         (who("/opt/cmux/bin/cmux", &["/opt/cmux/bin/cmux", "mcp", "serve"]), true),
@@ -590,6 +808,7 @@ fn a_server_reexecuted_through_its_own_script_is_still_the_server() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let cases = [
         (
@@ -721,6 +940,7 @@ fn a_relative_server_is_the_one_in_the_harnesss_folder() {
         exe: exe.to_path_buf(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: cwd.map(Path::to_path_buf),
+        exec: None,
     };
     let script = ["node", "./server.js", "--port", "0"];
     let cases = [
@@ -899,7 +1119,9 @@ fn a_sandbox_the_leader_runs_its_agent_in_lets_it_end() {
     let (launcher, bin, _) = npm_codex(&root);
     let args = ["-c", "agents.max_depth=16", "app-server"];
     let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-    let who = |exe: &str, argv: Vec<String>| Some(Identity { exe: exe.into(), argv, cwd: None });
+    let who = |exe: &str, argv: Vec<String>| {
+        Some(Identity { exe: exe.into(), argv, cwd: None, exec: None })
+    };
     let python = "/usr/bin/python3.12";
     let leader = [&["python3", "/home/u/tools/box"][..], &args].concat();
     let command = [&[python, "-I", "/run/box/box", "__inner", "--", &launcher][..], &args].concat();
@@ -946,10 +1168,42 @@ fn a_sandbox_the_leader_runs_its_agent_in_lets_it_end() {
     ] {
         let exe = if argv[0] == "bwrap" { bwrap.clone() } else { argv[0].replace("node", &node) };
         *extra.borrow_mut() =
-            Some((17, Identity { exe: exe.into(), argv: argv.clone(), cwd: None }));
+            Some((17, Identity { exe: exe.into(), argv: argv.clone(), cwd: None, exec: None }));
         let mut found = idle.clone();
         found.push(under(17, parent, "work"));
         assert!(matches!(census(&found, &bwrap), Census::Busy { pid: 17, .. }), "{argv:?}");
     }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A server a wrapper adds to the leader's argv (`--mcp-config FILE` after acpmux read the launch)
+/// counts once the census reads the leader's argv; a process the file does not name still does not.
+#[test]
+fn servers_a_wrapper_adds_to_the_leaders_argv_count() {
+    let (root, node) = node_on_path();
+    let config = root.join("hands.json");
+    let server = json!({"mcpServers": {"hands": {"command": node.clone(), "args": ["-I", "/opt/hands.py"]}}});
+    std::fs::write(&config, server.to_string()).unwrap();
+    let leader_line = format!("/usr/local/bin/claude -p --mcp-config {}", config.display());
+    let leader = identity(leader_line.split(' ').map(str::to_owned).collect());
+    let added = with_leader_configs(Vec::new(), &leader, None);
+    assert_eq!(added.len(), 1, "the wrapper's server is read from the leader's argv");
+    assert_eq!(with_leader_configs(added.clone(), &leader, None), added, "no repeats");
+    let found = [under(11, 10, &format!("{node} -I /opt/hands.py"))];
+    let by = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { found[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&found, 10, &[], None, by), Census::Busy { pid: 11, .. }));
+    assert!(matches!(classify(&found, 10, &added, None, by), Census::Clear));
+    let other = [under(11, 10, &format!("{node} -I /opt/other.py"))];
+    let by_other = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { other[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&other, 10, &added, None, by_other), Census::Busy { pid: 11, .. }));
+    // A relative file with no known folder is not read.
+    let relative = identity(vec!["claude".into(), "--mcp-config".into(), "hands.json".into()]);
+    assert!(with_leader_configs(Vec::new(), &relative, None).is_empty());
     let _ = std::fs::remove_dir_all(root);
 }

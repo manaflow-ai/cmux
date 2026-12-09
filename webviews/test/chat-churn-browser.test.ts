@@ -6,7 +6,7 @@
 //
 // Leo, 2026-11-22: "this is also a crazy situation for the folding and whatever the steer and you think
 // and messages and situations come in and subagents come in and out", "i am still seeing flickers and
-// flashes of bullshit. sub-second in and out bullshit."
+// flashes of nonsense. sub-second in and out nonsense."
 //
 // `CHAT_CHURN_SCENARIOS=a,b` picks scenarios; `CHAT_CHURN_OUT=FILE` writes the reports as JSON.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -70,7 +70,7 @@ await requireBrowserLane("chat-churn-browser.test.ts", async () => {
   ];
   // Scenarios that must move nothing above the reader's anchor until the turn ends (its end's fold is
   // the turn-end lane's): a reply streaming over the wrap-up card, a command leaving the live line
-  // under a task's note (Leo, 2026-11-22: "the content within neeeds to be fucking settling fucking
+  // under a task's note (Leo, 2026-11-22: "the content within neeeds to be settling
   // night instantly without extraneous movement").
   const STILL = new Set(["stream-under-card"]);
   const TURN_END = new Set(["turn_end", "turn_result", "status ready"]);

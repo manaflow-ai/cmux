@@ -50,6 +50,8 @@ mod cache;
 pub(super) mod catalog;
 #[path = "project_fit.rs"]
 mod fit;
+#[path = "project_fit_hint.rs"]
+mod fit_hint;
 #[path = "project_head.rs"]
 mod head;
 #[path = "project_plain.rs"]
@@ -952,10 +954,17 @@ fn dial(
 const UNANSWERED: &str = "the machine closed the link without answering (asleep or unreachable)";
 
 fn unanswered(error: std::io::Error) -> anyhow::Error {
-    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    use std::io::ErrorKind::{
+        BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut, UnexpectedEof, WouldBlock,
+    };
     match error.kind() {
-        ConnectionReset | ConnectionAborted | BrokenPipe => {
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => {
             anyhow::anyhow!("{UNANSWERED}: {error}")
+        }
+        // A read past its timeout: `WouldBlock` on macOS ("Resource temporarily unavailable (os
+        // error 35)"), `TimedOut` on Linux. Named as the wait it is, never as the errno.
+        WouldBlock | TimedOut => {
+            anyhow::anyhow!("the machine did not answer within {START_WAIT:?}")
         }
         _ => error.into(),
     }

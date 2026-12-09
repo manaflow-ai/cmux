@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A `use` re-export may not be wider than the item it names (rustc E0364/E0365), checked in milliseconds, no build.
 
-Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
 cmux#67401 added `pub(super) use chat_name::ChatName;` in cli/cloud_start_chat.rs for a `pub(super) struct ChatName`
 in cli/cloud_start_chat/chat_name.rs: the re-export reaches `cli`, the struct only `cli::cloud_start_chat`. cmux-tui
 stopped compiling on feat-cmux-next until #67967. The compiler names it, but only after a build; this names it from

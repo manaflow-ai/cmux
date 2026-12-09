@@ -107,10 +107,16 @@ final class ToolbarPlacementUITests: XCTestCase {
         }
 
         // The terminal, from its card.
-        let zsh = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'zsh'")).firstMatch
+        let zsh = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'zsh' AND label ENDSWITH ', tab'")).firstMatch
         if zsh.waitForExistence(timeout: 5) {
-            // Its card's lower half: the card's top can sit under the header at the largest text size.
-            zsh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
+            // Inside the card's picture: its accessibility frame runs past the picture and title
+            // (a tap at 75 % landed between rows), and its top can sit under the header at AX5.
+            let grid = app.staticTexts["workspace.grid.title"]
+            for dy in [0.35, 0.2, 0.5] where grid.exists {
+                zsh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
+                _ = grid.waitForNonExistence(timeout: 3)
+            }
+            XCTAssertFalse(grid.exists, "\(p): zsh's card opened the terminal\n\(app.debugDescription)")
             pause(1.5)
             shot(app, "\(p)-5-terminal")
             if let field = composer(app) {

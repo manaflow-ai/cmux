@@ -2,6 +2,7 @@
 #if DEBUG && os(iOS)
 import CmuxAgentQuestion
 import Foundation
+import UIKit
 
 /// The agent chat gallery's scenarios (``AgentChatGalleryScenario``): each card, row and state the
 /// chat draws, as the records acpmux sends for Claude Code and Codex. Grouped as the audit page is.
@@ -78,6 +79,50 @@ enum AgentChatGalleryFixtures {
     static func lines(_ count: Int, _ make: (Int) -> String) -> String { (1...count).map(make).joined(separator: "\n") }
 
     static let image = AgentAttachment(id: "att-image", kind: .image, name: "connection-settings.png", data: MockScript.attachmentPNG)
+
+    /// A screenshot-like PNG as base64 (a title bar, a sidebar, lines of text, a tray), the Mac
+    /// gallery's ReadImageResult picture: a desktop window, or a phone screen (`tall`).
+    static func screenshotPNG(tall: Bool) -> String {
+        // width-allow: the pixel size of a fixture picture (a phone screenshot's), never a layout width.
+        let size = tall ? CGSize(width: 390, height: 844) : CGSize(width: 880, height: 520)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(hue: 0.61, saturation: 0.18, brightness: 0.96, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(hue: 0.61, saturation: 0.14, brightness: 0.88, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size.width, height: 34))
+            context.fill(CGRect(x: 0, y: 0, width: tall ? 0 : 190, height: size.height))
+            UIColor(hue: 0.61, saturation: 0.6, brightness: 0.75, alpha: 1).setFill()
+            let left: CGFloat = tall ? 24 : 222
+            for line in 0..<8 {
+                context.fill(CGRect(x: left, y: 70 + CGFloat(line) * 34, width: min(size.width - left - 18, 200 + CGFloat((line * 53) % 160)), height: 12))
+            }
+            UIColor(hue: 0.61, saturation: 0.14, brightness: 0.82, alpha: 1).setFill()
+            context.fill(CGRect(x: left, y: size.height - 120, width: size.width - left - 32, height: 88))
+            UIColor(hue: 0.42, saturation: 0.45, brightness: 0.62, alpha: 1).setFill()
+            for chip in 0..<(tall ? 1 : 4) { context.fill(CGRect(x: left + 18 + CGFloat(chip) * 140, y: size.height - 92, width: 120, height: 32)) }
+        }
+        return image.pngData()?.base64EncodedString() ?? ""
+    }
+
+    /// pi's bash call as acpmux relays it (hub/tool_shell.rs), decoded from its records: the
+    /// command in its input, its output only in `_meta.terminal_output.data`, one part per update,
+    /// and its exit in `rawOutput`.
+    static func piBash() -> ACPToolCall {
+        var call = ACPToolCall(id: "toolu_1", title: "cargo test -p demo", kind: .execute, status: .inProgress,
+                               rawInput: .object(["command": .string("cargo test -p demo"), "cwd": .string("/work/demo")]))
+        let records = [
+            #"{"toolCallId":"toolu_1","_meta":{"terminal_output":{"terminal_id":"toolu_1","data":"running 2 tests\ntest greet ... FAILED\n"}}}"#,
+            #"{"toolCallId":"toolu_1","_meta":{"terminal_output":{"terminal_id":"toolu_1","data":"test parse ... ok\n"}}}"#,
+            #"{"toolCallId":"toolu_1","status":"failed","rawOutput":{"exit_code":101},"_meta":{"terminal_output":{"terminal_id":"toolu_1","data":"\ntest result: FAILED. 1 passed; 1 failed\n"},"terminal_exit":{"terminal_id":"toolu_1","exit_code":101,"signal":null}}}"#,
+        ]
+        for record in records {
+            if let update = try? JSONDecoder().decode(ACPToolCallUpdate.self, from: Data(record.utf8)) { call.apply(update) }
+        }
+        return call
+    }
+
     static let file = AgentAttachment(id: "att-file", kind: .file, name: "crash-2026-12-03.log",
                                       data: Data("Thread 0 Crashed:\n0  cmux  LinkDialer.dial(_:) + 212\n".utf8))
 
@@ -94,6 +139,10 @@ enum AgentChatGalleryFixtures {
 
     Don't change the pairing flow, and keep the relay as the last resort. Write down what you measured.
     """
+
+    /// A person's message with a log pasted in: past twenty lines it folds (`PromptFold`).
+    static let pastedLog = "Why does the reconnect take so long? Here's the link log from the last walk to the kitchen:\n\n"
+        + lines(60) { n in String(format: "09:%02d:%02d link: %@", 12 + n / 30, (n * 7) % 60, n % 5 == 0 ? "ICE checking (relay, wg, webrtc)" : "keepalive \(n) ok rtt=\(18 + n % 9) ms") }
 
     static let longAnswer = """
     ## What happens on a Wi-Fi handoff
@@ -271,7 +320,7 @@ enum AgentChatGalleryFixtures {
     // MARK: Scenarios
 
     static func scenarios() -> [AgentChatGalleryScenario] {
-        session + userMessages + answers + reasoning + tools + edits + work + approvals + endings + nextSteps + composer + motion
+        session + userMessages + answers + reasoning + tools + edits + work + approvals + endings + notices + nextSteps + composer + motion + macPlan + accuracy
     }
 
     // Session start, empty and loading states.
@@ -318,6 +367,11 @@ enum AgentChatGalleryFixtures {
                   events: turn("t1", "Run the link tests and tell me what fails.", [say("All 31 link tests pass. Nothing fails.", "t1-m")])),
             .init(id: "user-long", group: g, title: "Long multi-paragraph prompt",
                   events: turn("t1", longPrompt, [say("I'll start with the dialer and measure before changing anything.", "t1-m")])),
+            .init(id: "user-pasted-log", group: g, title: "A pasted 60-line log: folded on 20 lines, Show more",
+                  events: turn("t1", pastedLog, [say("The reconnect waits out the 8 s ICE timeout before it tries WireGuard.", "t1-m")])),
+            .init(id: "user-pasted-log-open", group: g, title: "The pasted log opened: all of it, Show less",
+                  events: turn("t1", pastedLog, [say("The reconnect waits out the 8 s ICE timeout before it tries WireGuard.", "t1-m")]),
+                  open: [.prompts]),
             .init(id: "user-attachments", group: g, title: "Prompt with an image and a file attached",
                   events: turn("t1", "Here's the settings screen and the crash log. Why does it crash on Connect?", attachments: [image, file],
                                [say("The crash is in `LinkDialer.dial(_:)`: it force-unwraps the relay URL, which is nil when Settings has no relay.", "t1-m")])),
@@ -427,11 +481,46 @@ enum AgentChatGalleryFixtures {
                       call(ACPToolCall(id: "o4", title: "", kind: .other, status: .completed)),
                       say("Done.", "t1-m4"),
                   ])),
-            .init(id: "tool-image-output", group: g, title: "Gap: a tool that returned an image (screenshot), expanded",
+            .init(id: "tool-image-output", group: g, title: "A tool that returned an image (screenshot), expanded",
                   events: turn("t1", "Take a screenshot of the settings page.", [
                       call(ACPToolCall(id: "i1", title: "mcp__playwright__browser_take_screenshot", kind: .other, status: .completed,
                                        content: [.content(.image(mimeType: "image/png", data: MockScript.attachmentPNG?.base64EncodedString() ?? ""))])),
                       say("Here's the settings page.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "tool-image-closed", group: g, title: "A tool that returned an image, closed: the image at the row's edge",
+                  events: turn("t1", "Take a screenshot of the settings page.", [
+                      call(ACPToolCall(id: "i1", title: "mcp__playwright__browser_take_screenshot", kind: .other, status: .completed,
+                                       content: [.content(.image(mimeType: "image/png", data: MockScript.attachmentPNG?.base64EncodedString() ?? ""))])),
+                      say("Here's the settings page.", "t1-m"),
+                  ])),
+            .init(id: "tool-image-read", group: g, title: "Claude Read of a phone screenshot (PNG): the image, expanded",
+                  events: turn("t1", "Look at the screenshot I saved.", [
+                      call(ACPToolCall(id: "i1", title: "Read after-tray-expanded.png", kind: .read, status: .completed,
+                                       content: [.content(.text("")), .content(.image(mimeType: "image/png", data: Self.screenshotPNG(tall: true)))],
+                                       locations: [.init(path: "/tmp/after-tray-expanded.png")])),
+                      say("The tray opens upward and covers the composer.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "tool-images-several", group: g, title: "A tool that returned three images, expanded",
+                  events: turn("t1", "Capture the three sizes.", [
+                      call(ACPToolCall(id: "i1", title: "mcp__playwright__browser_take_screenshot", kind: .other, status: .completed,
+                                       content: [.content(.text("Captured 3 viewports.")),
+                                                 .content(.image(mimeType: "image/png", data: Self.screenshotPNG(tall: false))),
+                                                 .content(.image(mimeType: "image/png", data: Self.screenshotPNG(tall: true))),
+                                                 .content(.image(mimeType: "image/png", data: MockScript.attachmentPNG?.base64EncodedString() ?? ""))])),
+                      say("All three sizes are captured.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "command-codex-formatted", group: g, title: "Codex command that failed before printing (output in rawOutput.formatted_output), expanded",
+                  harness: .codex,
+                  events: turn("t1", "Read the fetch module.", [
+                      call(ACPToolCall(id: "x1", title: "sed -n 1,80p src/net/fetch.ts", kind: .execute, status: .failed,
+                                       rawInput: .object(["command": .array([.string("bash"), .string("-lc"), .string("sed -n 1,80p src/net/fetch.ts")])]),
+                                       rawOutput: .object(["exit_code": .number(1), "formatted_output": .string("sed: src/net/fetch.ts: No such file or directory")]))),
+                      say("That file isn't there; the fetch helpers live in `src/lib/http.ts`.", "t1-m"),
+                  ]), open: [.tools]),
+            .init(id: "command-pi-terminal", group: g, title: "pi bash call whose output streams as _meta.terminal_output, expanded",
+                  events: turn("t1", "Run the demo tests.", [
+                      call(Self.piBash()),
+                      say("One test fails: `greet` still prints the old string.", "t1-m"),
                   ]), open: [.tools]),
             .init(id: "tool-terminal-output", group: g, title: "Gap: a command whose output is an ACP terminal, expanded",
                   events: turn("t1", "Run the dev server.", [
@@ -439,6 +528,15 @@ enum AgentChatGalleryFixtures {
                                        rawInput: .object(["command": .string("bun run dev")]))),
                       say("The dev server is up on port 5173.", "t1-m"),
                   ]), open: [.tools]),
+            // `DisclosureContent`: a row with nothing under it draws no chevron and takes no tap.
+            .init(id: "tool-nothing-to-open", group: g, title: "A call that returned nothing (no chevron, no tap) over one that opens",
+                  events: turn("t1", "Is the old dialer still used?", [
+                      call(ACPToolCall(id: "s0", title: "Search LegacyDialer", kind: .search, status: .completed, content: [],
+                                       rawInput: .object(["pattern": .string("LegacyDialer")]))),
+                      say("Nothing matches `LegacyDialer`.", "t1-m"),
+                      call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
+                      say("The only dialer is `dial()`.", "t1-m2"),
+                  ]), open: [.worked]),
             .init(id: "tool-group", group: g, title: "Grouped calls (reads, search, run), collapsed",
                   events: turn("t1", "Explore the link code.", [
                       call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/lib.rs")), call(read("r2", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
@@ -644,9 +742,11 @@ enum AgentChatGalleryFixtures {
                    "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)", harness: .codex),
             .init(id: "stopped", group: g, title: "Stopped by the person",
                   events: turn("t1", "Run the whole suite.", [call(exec("x1", "cargo test --workspace", exit: nil, status: .inProgress))], ended: .cancelled)),
-            .init(id: "retrying", group: g, title: "Retrying the model (attempt 2 of 10, 529)", status: .running,
-                  events: prompt("t1", "Fix the reconnect delay.") + [.retrying(attempt: 2, maxAttempts: 10, status: 529)], runningTurn: "t1"),
-            .init(id: "client-error", group: g, title: "Client error over the composer",
+            .init(id: "retrying", group: g, title: "Retrying a busy model (529): Waiting for capacity", status: .running,
+                  events: prompt("t1", "Fix the flaky upload test") + [.retrying(attempt: 2, maxAttempts: 10, status: 529)], runningTurn: "t1"),
+            .init(id: "retrying-unavailable", group: g, title: "Retrying an unreachable model: Model API unavailable, retrying…", status: .running,
+                  events: prompt("t1", "Fix the flaky upload test") + [.retrying(attempt: 3, maxAttempts: 14, status: nil, busy: false)], runningTurn: "t1"),
+            .init(id: "client-error", group: g, title: "Client error in the top toast",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]),
                   draft: "Turn the relay off for this Mac.",
                   after: { store in store.clientError = "Couldn't reach Studio Mac. Your message is still in the composer." }),
@@ -654,9 +754,9 @@ enum AgentChatGalleryFixtures {
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]) + [
                       .promptNotSent(text: "Turn the relay off for this Mac.", attachments: [], promptID: "p-lost", reason: AgentChatStore.unreachableNotSentReason(macName: "Studio Mac", seconds: 10)),
                   ]),
-            .init(id: "full-access-off", group: g, title: "Full access off notice",
+            .init(id: "mac-refusal", group: g, title: "The Mac's own refusal, as it comes",
                   events: turn("t1", "Is the relay on?", [say("Yes.", "t1-m")]),
-                  after: { store in store.clientError = AgentChatStore.fullAccessOffNotice }),
+                  after: { store in store.clientError = "Full access is off for this device: turn it on for this device in Settings > Devices on the Mac" }),
             .init(id: "queue-paused", group: g, title: "Failed turn holds the queue (Resume)",
                   events: turn("t1", "Fix the reconnect delay.", [call(read("r1", MockScript.dialerPath))], ended: .failed,
                                error: #"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#)
@@ -664,6 +764,88 @@ enum AgentChatGalleryFixtures {
                          .queuePaused(true, reason: nil)]),
         ]
     }
+
+    /// acpmux's notes in the transcript (`AgentNotice`), as the Mac's `agent-pane.compaction-note`
+    /// gallery draws them: compactions, a move to the fallback harness, a policy the harness can't
+    /// keep, a host's line.
+    static var notices: [AgentChatGalleryScenario] {
+        let g = "Errors, stops and notices"
+        func note(_ seq: Int, _ kind: AgentNotice.Kind, at minute: Double = 0.2) -> AgentSessionEvent {
+            let id = switch kind {
+            case .compaction: "compaction-\(seq)"
+            case .failover: "failover-\(seq)"
+            case .policyUnenforced: "policy-\(seq)"
+            case .host: "host-\(seq)"
+            }
+            return .notice(AgentNotice(id: id, kind: kind, at: at(minute)))
+        }
+        func compaction(_ state: AgentNotice.Compaction.State, reason: String? = nil, error: String? = nil,
+                        pre: Int? = nil, post: Int? = nil) -> AgentNotice.Kind {
+            .compaction(.init(state: state, trigger: "auto", reason: reason, error: error, preTokens: pre, postTokens: post))
+        }
+        let migrate = "Finish the migration and run the tests"
+        let resumed = "Picking up where we left off: the migration is applied, running the tests now."
+        let sidebar = prompt("t1", "Fix the sidebar spacing") + [say("Fixed: the rows now use the 8 pt grid.", "t1-m"), end("t1", at: 23.0 / 60)]
+        return [
+            .init(id: "notice-compaction-account", group: g, title: "Compacted to move to another account (folds with the turn)",
+                  events: prompt("t1", migrate) + [note(5, compaction(.completed, reason: "account_switch", pre: 412_000, post: 18_400)),
+                                                   say(resumed, "t1-m"), end("t1", at: 41.0 / 60)]),
+            .init(id: "notice-compaction-open", group: g, title: "Compacted to move to another account, Worked for open",
+                  events: prompt("t1", migrate) + [note(5, compaction(.completed, reason: "account_switch", pre: 412_000, post: 18_400)),
+                                                   say(resumed, "t1-m"), end("t1", at: 41.0 / 60)], open: [.worked]),
+            .init(id: "notice-cache-expiry", group: g, title: "Compacted before the prompt cache expired (after the turn)",
+                  events: sidebar + [note(9, compaction(.completed, reason: "cache_expiry", pre: 412_000, post: 31_000), at: 5)]),
+            .init(id: "notice-cache-expiry-running", group: g, title: "Compacting before the prompt cache expires (running, idle chat)",
+                  events: sidebar + [note(9, compaction(.running, reason: "cache_expiry"), at: 5)]),
+            .init(id: "notice-compaction-running", group: g, title: "/compact failed, then /compact running (live line)", status: .running,
+                  events: prompt("t1", "/compact") + [note(2, compaction(.failed, error: "Prompt is too long")), end("t1", at: 0.3)]
+                      + prompt("t2", "/compact", at: 1) + [note(6, compaction(.running), at: 1.1)], runningTurn: "t2"),
+            .init(id: "notice-compaction-unheard", group: g, title: "Compaction whose end was never heard: Compaction ended",
+                  events: prompt("t1", migrate) + [note(5, compaction(.running, reason: "account_switch")), say(resumed, "t1-m"), end("t1", at: 0.5)]),
+            .init(id: "notice-failover", group: g, title: "Moved to the fallback harness after a usage limit",
+                  events: prompt("t1", "Keep going on the refactor") + [note(5, .failover(from: "claude-sr2", to: "codex")),
+                                                                         say("Continuing the refactor from the restored context.", "t1-m"), end("t1", at: 0.2)]),
+            .init(id: "notice-policy-opencode", group: g, title: "OpenCode: its own settings decide what it asks (above the first prompt)",
+                  events: [note(1, .policyUnenforced(policy: "approve-reads", ownSettings: true), at: -0.1)]
+                      + prompt("t1", "Tidy the README") + [say("Done: the install section now comes first.", "t1-m"), end("t1", at: 0.15)]),
+            .init(id: "notice-policy-pi", group: g, title: "Pi: never asks, so Deny all has no effect (above the first prompt)",
+                  events: [note(1, .policyUnenforced(policy: "deny-all", ownSettings: false), at: -0.1)]
+                      + prompt("t1", "Summarize the open issues")
+                      + [say("There are three: the flaky upload test, the slow cold start and the missing Thai strings.", "t1-m"), end("t1", at: 0.1)]),
+            .init(id: "notice-host", group: g, title: "A line from the host (cmux Cloud resized the machine)",
+                  events: sidebar + [note(9, .host("Resized to L (8 vCPU, 32 GB) by the agent: the build ran out of memory"), at: 3)]),
+            .init(id: "notice-records", group: g, title: "acpmux's records, through the live decoder: policy, retry, compaction, failover, host line",
+                  load: { macPlanRecords?(noticeRecords) ?? [] }),
+        ]
+    }
+
+    /// One chat's acpmux records (`{seq, at, dir, kind, msg}`), as `_acpmux/events` sends them: the
+    /// policy note logged as the chat started, a busy model's retry, a compaction that runs and
+    /// completes, the move to the fallback harness, the answer, the turn's end and a host's line.
+    static let noticeRecords: String = {
+        let start = base.timeIntervalSince1970 * 1000
+        func record(_ seq: Int, _ seconds: Double, _ dir: String, _ kind: String, _ msg: String) -> String {
+            #"{"sessionId":"gallery","seq":\#(seq),"at":\#(Int(start + seconds * 1000)),"dir":"\#(dir)","kind":"\#(kind)","msg":\#(msg)}"#
+        }
+        func update(_ body: String) -> String { #"{"method":"session/update","params":{"sessionId":"gallery","update":\#(body)}}"# }
+        return [
+            record(1, -5, "mux", "policy_unenforced",
+                   #"{"policy":"approve-reads","modeId":null,"reason":"opencode decides what it asks in its own settings"}"#),
+            record(2, 0, "mux", "user_message", #"{"turnId":"t1","promptId":"p1","text":"Keep going on the refactor"}"#),
+            record(3, 0, "mux", "turn_started", #"{"turnId":"t1"}"#),
+            record(4, 3, "mux", "turn_retrying", #"{"turnId":"t1","attempt":1,"maxRetries":10,"errorStatus":529,"line":"busy"}"#),
+            record(5, 9, "in", "session/update",
+                   update(#"{"sessionUpdate":"compaction","state":"running","trigger":"auto","reason":"account_switch"}"#)),
+            record(6, 20, "in", "session/update",
+                   update(#"{"sessionUpdate":"compaction","state":"completed","trigger":"auto","preTokens":412000,"postTokens":18400}"#)),
+            record(7, 21, "mux", "failover", #"{"from":"claude-sr2","to":"codex","reason":"usage_limit","turnId":"t1"}"#),
+            record(8, 26, "in", "session/update",
+                   update(#"{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"Continuing the refactor from the restored context."}}"#)),
+            record(9, 30, "mux", "turn_result", #"{"turnId":"t1","status":"completed"}"#),
+            record(10, 200, "mux", "host_notice",
+                   #"{"text":"Resized to L (8 vCPU, 32 GB) by the agent: the build ran out of memory","source":"cloud"}"#),
+        ].joined(separator: "\n")
+    }()
 
     static var nextSteps: [AgentChatGalleryScenario] {
         let g = "Next-step asks"
@@ -722,7 +904,7 @@ enum AgentChatGalleryFixtures {
                   events: prompt("t1", "Fix the reconnect delay.") + [call(read("r1", MockScript.dialerPath))],
                   draft: "Also check the relay.", runningTurn: "t1"),
             .init(id: "jump-to-bottom", group: g, title: "Long transcript scrolled up: jump-to-bottom button", events: long),
-            .init(id: "jump-running", group: g, title: "Jump-to-bottom while the agent works (spinner badge)", status: .running,
+            .init(id: "jump-running", group: g, title: "Jump-to-bottom while the agent works (the arrow alone, no spinner)", status: .running,
                   events: long + prompt("l6", "One more pass.", at: 20) + [call(exec("lx", "cargo test", exit: nil, status: .inProgress))], runningTurn: "l6"),
         ]
     }

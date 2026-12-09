@@ -1860,7 +1860,7 @@ fn install_every_listing(apps: &Apps, shelf: Option<&str>) -> Vec<(String, Optio
 }
 
 /// Leo, 2026-11-16: "if i click install it means it works / these dont do
-/// anythin / stop shipping these into the app store if they're fucking busted".
+/// anythin / stop shipping these into the app store if they're busted".
 /// Every app the shipped App Store lists (the first-party directory as the Mac
 /// app hands it to its daemon, with no other app directory, as after #44290) provides
 /// an open target after installation, or a setting switch that changes the daemon's value. A

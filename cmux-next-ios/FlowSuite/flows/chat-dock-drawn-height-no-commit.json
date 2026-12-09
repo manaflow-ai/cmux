@@ -1,0 +1,16 @@
+{
+  "id": "chat-dock-drawn-height-no-commit",
+  "title": "The agent chat's bottom stack reports its drawn height inside SwiftUI's graph update without committing a Core Animation transaction or laying a view out there (a DEBUG simulator build aborted in AG::precondition_failure)",
+  "source": [
+    "regression:chat-dock-drawn-height-no-commit"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/DrawnStackHeightCommitTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/DrawnStackHeightCommitTests.swift"
+  ]
+}

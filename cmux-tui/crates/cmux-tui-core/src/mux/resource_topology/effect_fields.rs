@@ -190,6 +190,12 @@ pub(super) fn validate_effect_fields(
                     "invalid viewport pane width"
                 );
             }
+            if let Some(sizing) = fields.get(crate::state::layout_sizing::SPLIT_SIZING_FIELD) {
+                anyhow::ensure!(
+                    sizing.as_str().and_then(crate::SplitSizingPolicy::parse_str).is_some(),
+                    "bad request: sizing must be \"even\" or \"halve\""
+                );
+            }
             rows::validate_row_height_field(fields, direction)?;
             pane_browser::validate_pane_browser_fields(fields)?;
             let _ = effect_cell_size(fields)?;

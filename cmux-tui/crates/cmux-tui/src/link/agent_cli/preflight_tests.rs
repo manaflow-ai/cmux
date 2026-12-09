@@ -20,7 +20,7 @@ fn a_refusal_line_carries_the_machines_code_words_and_side() {
         error: "acpmux refused the request: transfer.harness: no such harness".into(),
         side: "target",
     };
-    let (line, status) = line(Err(refused), 12);
+    let (line, status) = line(Err(refused), Some("codex"), 12);
     assert_eq!(status, 1);
     assert_eq!(line["error_code"], "agent_transfer.refused");
     assert_eq!(line["side"], "target");
@@ -35,6 +35,22 @@ fn an_older_daemon_reads_as_unasked() {
         details: Value::Null,
     };
     assert!(predates(&older));
-    let (line, status) = line(Ok(Said::Unasked), 1);
+    let (line, status) = line(Ok(Said::Unasked), None, 1);
     assert_eq!((status, &line["unasked"]), (0, &json!(true)));
+    assert!(line.get("agent").is_none());
+}
+
+/// A chat started from the CLI has no harness on its tab: the app picks the move's login by the
+/// agent this line names, so a Codex chat never carries a Claude login (2026-12-05).
+#[test]
+fn the_line_names_the_chats_agent_whatever_the_machine_said() {
+    let info = json!({"harness": "codex", "family": "codex"});
+    assert_eq!(agent(&info).as_deref(), Some("codex"));
+    let claude = json!({"harness": "claude-code", "family": ""});
+    assert_eq!(agent(&claude).as_deref(), Some("claude-code"));
+    assert_eq!(agent(&json!({})), None);
+    let (takes, _) = line(Ok(Said::Takes { lacking: vec![] }), Some("codex"), 3);
+    assert_eq!(takes["agent"], "codex");
+    let (unasked, _) = line(Ok(Said::Unasked), Some("codex"), 3);
+    assert_eq!(unasked["agent"], "codex");
 }

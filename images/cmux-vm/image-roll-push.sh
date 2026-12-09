@@ -17,7 +17,8 @@
 # that refusal exits 3 with GitHub's reason, never retried as a moved tip). PLATFORM_TOKEN pushes cmux-platform
 # main in platform mode. Tokens reach git only as extra headers in the environment. --dry-run makes the
 # commits and prints them, and pushes nothing.
-# Prints `pushed <sha>`, `nothing <reason>` or `dry-run <sha>` as its last line; the step output
+# Prints `pushed <sha>`, `nothing <reason>`, `dry-run <sha>` or `pr-opened #N <url>` (PR_TOKEN set and the push refused
+# by a rule: see propose_roll) as its last line; the step output
 # `result` and `sha` (GITHUB_OUTPUT) say the same.
 set -euo pipefail
 action="${1:?usage: image-roll-push.sh roll|rollback ...}"; shift
@@ -58,6 +59,38 @@ git_with_token() {
   GIT_CONFIG_KEY_0="http.${server}/.extraheader" \
   GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)" \
     git "$@"
+}
+
+# Proposes the refused roll commit as ONE pull request into $branch: the commit goes to $CMUX_IMAGE_ROLL_PROPOSAL
+# (default image-roll/promote), force-replaced by each newer roll, and the one open pull request from it is kept.
+# It waits for a human review like any other change; nothing here approves or bypasses. Reports
+# `pr-opened #N <url>` and writes pr=<url>; returns 1 (the caller exits 3) when the branch or pull request fails.
+propose_roll() {
+  local sha="$1" proposal="${CMUX_IMAGE_ROLL_PROPOSAL:-image-roll/promote}" label="${CMUX_IMAGE_ROLL_PROPOSAL_LABEL:-image-roll}"
+  local repo="${GITHUB_REPOSITORY:-manaflow-ai/cmux}" url="" title body
+  if ! git push -q --force origin "${sha}:refs/heads/${proposal}"; then
+    echo "image-roll-push: the push to ${proposal} was refused too; no pull request" >&2
+    return 1
+  fi
+  url="$(GH_TOKEN="$PR_TOKEN" gh pr list --repo "$repo" --base "$branch" --head "$proposal" --state open --json url --jq '.[0].url // empty' 2>/dev/null || true)"
+  title="$(head -1 "$message_file")"
+  if [ -n "$url" ]; then
+    GH_TOKEN="$PR_TOKEN" gh pr edit "$url" --repo "$repo" --title "$title" > /dev/null 2>&1 \
+      || echo "::warning title=Image roll proposal::could not retitle ${url}" >&2
+  else
+    body="$(printf '%s\n\n---\n\n%s refused the Cloud VM image roll'"'"'s direct push (a repository rule requires a pull request and the roll App has no bypass), so the roll commit waits here. One pull request is kept open: a newer roll replaces its head. Merging it rolls production as the direct push would have; it needs a review like any other change, and the roll never approves or bypasses it.\n\n## Changelog\n\nnone\n' "$(cat "$message_file")" "$branch")"
+    url="$(GH_TOKEN="$PR_TOKEN" gh pr create --repo "$repo" --base "$branch" --head "$proposal" --title "$title" --label "$label" --body "$body" 2>/dev/null)" \
+      || url="$(GH_TOKEN="$PR_TOKEN" gh pr create --repo "$repo" --base "$branch" --head "$proposal" --title "$title" --body "$body" 2>&1)" || {
+        echo "image-roll-push: could not open the pull request from ${proposal} into ${branch}: ${url}" >&2
+        return 1
+      }
+    url="$(printf '%s\n' "$url" | grep -Eo 'https://[^ ]+/pull/[0-9]+' | tail -1)"
+    [ -n "$url" ] || { echo "image-roll-push: gh pr create answered no pull request URL" >&2; return 1; }
+  fi
+  echo "image-roll-push: the roll commit waits in ${url} (${proposal}) for the review ${branch}'s rule requires; production stays on its image until it merges." >&2
+  report pr-opened "#${url##*/} ${url}" "$sha"
+  echo "pr=${url}" >> "$out"
+  return 0
 }
 
 rollout_args=()
@@ -214,6 +247,9 @@ for push_try in 1 2 3 4 5; do
   # refusal it is, not as a tip that kept moving.
   if grep -qE 'GH013|GH006|declined due to repository rule|protected branch' "$push_err"; then
     echo "image-roll-push: GitHub refused the push to ${branch} by a repository rule, not a moved tip; nothing landed." >&2
+    # PR_TOKEN set: the roll commit waits in one pull request for the review the rule asks for, instead of being
+    # dropped (ruleset 28526612 on feat-cmux-next since 2026-12-02 requires one; run 47233891789 threw a good bake away).
+    if [ -n "${PR_TOKEN:-}" ] && propose_roll "$sha"; then exit 0; fi
     echo "::error title=Image roll push refused::${branch} has a ruleset or branch protection the roll's App token cannot pass (see the remote lines above); nothing landed." >&2
     exit 3
   fi

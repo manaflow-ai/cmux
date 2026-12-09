@@ -286,8 +286,8 @@ test("a gallery stage is not an overlay surface", () => {
   }
 });
 
-// A hover surface a page draws by hand (role="tooltip") is glass too (Leo, 2026-11-20: "WHERE IS THE
-// GLASS EVERYWHERE ALL THESE STUPID F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT"). The header
+// A hover surface a page draws by hand (role="tooltip") is glass too (Leo, 2026-11-20: "Where is the
+// glass everywhere all these stupid hover tooltips and hover preview stuff"). The header
 // icons' preview was one: its class named no tooltip and its sheet set no blur, so no check saw it.
 test("every hand-drawn hover surface (role=tooltip) in the page code is glass", () => {
   expect(findSolidRoleTooltips()).toEqual([]);

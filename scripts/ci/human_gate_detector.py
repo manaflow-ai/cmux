@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flag any agent gate a person's pull request hits (Leo, 2026-11-29: "for everybody else, just keep shit normal").
+"""Flag any agent gate a person's pull request hits (Leo, 2026-11-29: "for everybody else, just keep stuff normal").
 
 Two checks, both pure over fetched JSON:
 

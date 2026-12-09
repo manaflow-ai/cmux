@@ -3,8 +3,8 @@ import CmuxNextCompat
 import CmuxNextWakeups
 
 /// What a person does while this Mac's cmux is still starting waits and runs once it is ready, in the
-/// order they did it, instead of a "Try again in a moment" refusal (Leo, 2026-11-17: "remove bullshit
-/// ceremony + bullshit text + bullshit belt and suspenders"). Two reasons wait: the local service has
+/// order they did it, instead of a "Try again in a moment" refusal (Leo, 2026-11-17: "remove nonsense
+/// ceremony + nonsense text + nonsense belt and suspenders"). Two reasons wait: the local service has
 /// not answered yet (``RefusalStrings/daemonConnecting``), and the home session's spaces and groups
 /// are still loading (``RefusalStrings/personalStateLoading``). A run waits when its action is off for
 /// one of them (``ActionRecovery``, for a key, a menu or the palette) or its handler refused with one
@@ -85,11 +85,19 @@ public final class DaemonStartupWait {
         }
     }
 
-    /// Performs a held run for the person the way a sign-in resumes one
-    /// (``CloudSignInRecovery/resume(_:_:in:)``): a reason that still holds once cmux is ready is shown.
+    /// Performs a held run for the person once cmux is ready; a reason that still holds is shown.
     private func replay(_ id: ActionID, _ invocation: ActionInvocation) {
         guard let registry else { return }
-        CloudSignInRecovery.resume(id, invocation, in: registry)
+        if let reason = registry.unavailableReason(for: id) {
+            registry.refuse(reason)
+            return
+        }
+        if invocation.target == nil, registry.descriptor(for: id)?.paletteTarget != nil,
+           let collect = registry.argumentCollector {
+            collect(id, invocation)
+            return
+        }
+        registry.perform(id, invocation: invocation)
     }
 
     /// Keeps `run` until the wait for `reason` ends; false (nothing kept) when `reason` does not wait,

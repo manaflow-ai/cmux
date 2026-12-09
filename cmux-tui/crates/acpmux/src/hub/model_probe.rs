@@ -2,9 +2,22 @@
 //! run, the lists agents report (`model_lists`), and the probe that asks every ACP harness for
 //! its models without creating a session.
 
-use super::model_lists::{Freshness, ListTag};
+use super::model_lists::{AcpFingerprint, AcpListUpdate, Freshness, ListTag};
 use super::*;
+use crate::live_models::{AcpCache, AcpCachedEntry, AcpModelList};
 use std::sync::PoisonError;
+
+#[derive(Default)]
+struct ModelReport {
+    reported: usize,
+    update: Option<AcpListUpdate>,
+}
+
+impl ModelReport {
+    fn changed(&self) -> bool {
+        self.update.as_ref().is_some_and(|update| update.changed)
+    }
+}
 
 impl Hub {
     /// Every model id a profile can run: declared in config, then reported
@@ -35,28 +48,27 @@ impl Hub {
     /// persists the update to disk and announces `_acpmux/harnesses_changed`.
     pub(super) fn remember_models(&self, agent: &str, meta: &SessionMeta) {
         let now = self.model_lists.stamp();
-        let (binary, auth) = self.model_lists.acp_fingerprint(agent).unwrap_or((None, None));
-        let changed = self.remember_models_from_with(
+        let report = self.remember_models_from_with(
             agent,
             meta.config_options.as_deref(),
             meta.models.as_ref(),
-            binary,
-            auth,
+            None,
             now,
         );
-        if changed
+        if report.update.as_ref().is_some_and(|update| update.changed || update.upgraded)
             && let (Some(hub), Ok(runtime)) = (
                 self.hub_ref.get().and_then(std::sync::Weak::upgrade),
                 tokio::runtime::Handle::try_current(),
             )
         {
+            let changed = report.changed();
             let name = agent.to_owned();
             runtime.spawn(async move {
                 let profile = { hub.config.read().await.harnesses.get(&name).cloned() };
                 if let Some(profile) = profile
                     && profile.kind == crate::config::HarnessKind::Acp
                 {
-                    hub.keep_probed_models(&name, &profile, true).await;
+                    hub.keep_probed_models(&name, &profile, changed).await;
                 }
             });
         }
@@ -66,7 +78,7 @@ impl Hub {
     /// an earlier report): only then do watchers hear of it (`keep_probed_models`). `written`:
     /// the cache clock (`model_lists`) when the report was asked for, so a refresh or a profile
     /// change since leaves the list stale.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(all(test, acpmux_tests_hub))]
     fn remember_models_from(
         &self,
         agent: &str,
@@ -74,7 +86,8 @@ impl Hub {
         models: Option<&Value>,
         written: cmux_tag_cache::Stamp,
     ) -> bool {
-        self.remember_models_from_with(agent, config_options, models, None, None, written)
+        self.remember_models_from_with(agent, config_options, models, Some((None, None)), written)
+            .changed()
     }
 
     fn remember_models_from_with(
@@ -82,52 +95,51 @@ impl Hub {
         agent: &str,
         config_options: Option<&Value>,
         models: Option<&Value>,
-        binary: Option<crate::live_models::CacheKey>,
-        auth: Option<crate::harness_health::agent_files::AuthFingerprint>,
+        fingerprint: Option<AcpFingerprint>,
         written: cmux_tag_cache::Stamp,
-    ) -> bool {
-        let mut list: Vec<(String, String)> = Vec::new();
-        if let Some(opts) = config_options.and_then(Value::as_array)
-            && let Some(o) =
+    ) -> ModelReport {
+        let options = config_options.and_then(Value::as_array);
+        let mut list = options
+            .and_then(|opts| {
                 opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model"))
-        {
-            list.extend(crate::model_catalog::choices(o));
-        }
-        if list.is_empty()
-            && let Some(models) =
-                models.and_then(|m| m.get("availableModels")).and_then(Value::as_array)
-        {
-            for m in models {
+            })
+            .map(crate::model_catalog::choices)
+            .unwrap_or_default();
+        let from_model_option = !list.is_empty();
+        let available = models.and_then(|m| m.get("availableModels")).and_then(Value::as_array);
+        if !from_model_option && let Some(available) = available {
+            for m in available {
                 let v = m.get("modelId").and_then(Value::as_str).unwrap_or("").to_owned();
                 let n = m.get("name").and_then(Value::as_str).unwrap_or(&v).to_owned();
                 list.push((v, n));
             }
         }
         if list.is_empty() {
-            return false;
+            return ModelReport::default();
         }
         self.recheck_live_models(agent, &list);
-        // Only a report that lists `availableModels` says what the levels are: a resumed chat's
-        // answer without them keeps the ones known.
-        let lists_ids = models.and_then(|m| m.get("availableModels")).is_some_and(Value::is_array);
-        let efforts_changed = lists_ids && {
-            let mut efforts = crate::model_catalog::variant_efforts(&list, models);
-            if let Some((model, levels)) = config_options
-                .and_then(Value::as_array)
-                .and_then(|opts| crate::model_catalog::option_efforts(opts))
-            {
-                efforts.entry(model).or_insert(levels);
-            }
-            let mut known = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner);
-            let old = if efforts.is_empty() {
-                known.remove(agent)
-            } else {
-                known.insert(agent.to_owned(), efforts.clone())
-            };
-            old.unwrap_or_default() != efforts
+        let reported = list.len();
+        // Fallback ids stay as the agent listed them: each is selectable as it is.
+        let mut efforts = if from_model_option {
+            crate::model_catalog::variant_efforts(&list, models)
+        } else {
+            Default::default()
         };
-        let list_changed = self.model_lists.put_acp_with(agent, list, binary, auth, written);
-        efforts_changed || list_changed
+        if let Some((model, levels)) =
+            options.and_then(|opts| crate::model_catalog::option_efforts(opts))
+        {
+            efforts.entry(model).or_insert(levels);
+        }
+        // A resumed chat can omit availableModels. Keep the levels it did not report.
+        let update = self.model_lists.put_acp_with(
+            agent,
+            AcpModelList { models: list, efforts, from_model_option, ..Default::default() },
+            fingerprint,
+            reported,
+            available.is_some(),
+            written,
+        );
+        ModelReport { reported, update }
     }
 
     /// Startup's model lists from disk: the live lists, then the ACP probes'. A models read
@@ -155,7 +167,7 @@ impl Hub {
     /// first `_acpmux/models` names OpenCode's or Gemini's models, not only "default"; the
     /// probe still runs and replaces the list.
     pub(super) async fn load_acp_cache(&self) {
-        self.load_acp_cache_from(crate::live_models::AcpCache::default_dir()).await;
+        self.load_acp_cache_from(AcpCache::default_dir()).await;
     }
 
     pub(super) async fn load_acp_cache_from(&self, dir: std::path::PathBuf) {
@@ -163,10 +175,10 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
-        let cached =
-            tokio::task::spawn_blocking(move || crate::live_models::AcpCache::new(dir).load_all())
-                .await
-                .unwrap_or_default();
+        let cached = tokio::task::spawn_blocking(move || AcpCache::new(dir).load_all())
+            .await
+            .unwrap_or_default();
+        // Disk entries carry no effort option, so keep their model ids as saved.
         *self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner) =
             cached.into_iter().collect();
         let cfg = self.config.read().await;
@@ -185,7 +197,6 @@ impl Hub {
         if cached.is_empty() {
             return;
         }
-        let mut restored_efforts = Vec::new();
         let lists: Vec<_> = harnesses
             .iter()
             .filter_map(|(name, profile)| {
@@ -193,76 +204,63 @@ impl Hub {
                     return None;
                 }
                 let entry = cached.get(name)?;
-                if entry.profile != crate::live_models::AcpCache::profile_key(profile) {
+                if entry.profile != AcpCache::profile_key(profile) {
                     return None;
                 }
-                if !entry.efforts.is_empty() {
-                    restored_efforts.push((name.clone(), entry.efforts.clone()));
-                }
-                Some((name.clone(), entry.models.clone(), entry.binary.clone()))
+                Some((name.clone(), entry.list.clone()))
             })
             .collect();
-        let served = self.model_lists.serve_acp_from_disk_with(lists);
-        if !served.is_empty() && !restored_efforts.is_empty() {
-            let mut known = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner);
-            for (name, efforts) in restored_efforts {
-                if served.contains(&name) {
-                    known.entry(name).or_insert(efforts);
-                }
-            }
-        }
+        drop(cached);
+        self.model_lists.serve_acp_from_disk_with(lists);
     }
 
     /// A probe of `name` under `profile` answered: its list goes to disk when the disk copy is
     /// not the same, and watchers hear `_acpmux/harnesses_changed` only when the served list
     /// `changed`, so a probe that confirms the cached list, or a repeat probe, announces nothing.
-    async fn keep_probed_models(&self, name: &str, profile: &HarnessProfile, changed: bool) {
-        let dir = crate::live_models::AcpCache::default_dir();
+    async fn keep_probed_models(
+        self: &Arc<Self>,
+        name: &str,
+        profile: &HarnessProfile,
+        changed: bool,
+    ) {
+        let dir = AcpCache::default_dir();
         self.keep_probed_models_in(dir, name, profile, changed).await;
     }
 
     pub(super) async fn keep_probed_models_in(
-        &self,
+        self: &Arc<Self>,
         dir: std::path::PathBuf,
         name: &str,
         profile: &HarnessProfile,
         changed: bool,
     ) {
-        let Some(list) = self.model_lists.acp(name) else {
-            return;
-        };
-        let efforts = self
-            .known_efforts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(name)
-            .cloned()
-            .unwrap_or_default();
-        let binary = self.model_lists.acp_fingerprint(name).and_then(|(b, _)| b);
-        let entry = crate::live_models::AcpCachedEntry {
-            profile: crate::live_models::AcpCache::profile_key(profile),
-            models: list,
-            efforts,
-            binary,
-        };
-        let on_disk = self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner).get(name)
-            == Some(&entry);
-        if !on_disk {
-            let (harness, to_store) = (name.to_owned(), entry.clone());
-            let stored = tokio::task::spawn_blocking(move || {
-                crate::live_models::AcpCache::new(dir).store_entry(&harness, &to_store)
-            })
-            .await;
-            match stored {
-                Ok(Ok(())) => {
-                    self.acp_cached
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(name.to_owned(), entry);
+        let hub = self.clone();
+        let (harness, profile) = (name.to_owned(), profile.clone());
+        let stored = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let _write = hub.acp_cache_write.lock().unwrap_or_else(PoisonError::into_inner);
+            let list = {
+                let cfg = hub.config.blocking_read();
+                if cfg.harnesses.get(&harness) != Some(&profile) {
+                    return Ok(());
                 }
-                Ok(Err(e)) => tracing::warn!(agent = %name, error = %e, "model list not kept"),
-                Err(_) => {}
+                hub.model_lists.acp_list(&harness)
+            };
+            let Some(list) = list else { return Ok(()) };
+            let entry = AcpCachedEntry { profile: AcpCache::profile_key(&profile), list };
+            if hub.acp_cached.lock().unwrap_or_else(PoisonError::into_inner).get(&harness)
+                != Some(&entry)
+            {
+                AcpCache::new(dir).store_entry(&harness, &entry)?;
+                hub.acp_cached
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(harness, entry);
             }
+            Ok(())
+        })
+        .await;
+        if let Ok(Err(e)) = stored {
+            tracing::warn!(agent = %name, error = %e, "model list not kept");
         }
         if changed {
             self.announce_harnesses().await;
@@ -343,8 +341,8 @@ impl Hub {
                 )
                 .await
                 {
-                    Ok(Ok(n)) => {
-                        tracing::info!(agent = %name, models = n, "model probe done");
+                    Ok(Ok((reported_models, kept_models))) => {
+                        tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
                         hub.clear_probe_error(&name).await;
                     }
                     Ok(Err(e)) => {
@@ -455,7 +453,7 @@ impl Hub {
         self: &Arc<Self>,
         name: &str,
         profile: &HarnessProfile,
-    ) -> anyhow::Result<usize> {
+    ) -> anyhow::Result<(usize, usize)> {
         self.probe_one_at(name, profile, false).await
     }
 
@@ -466,7 +464,7 @@ impl Hub {
         name: &str,
         profile: &HarnessProfile,
         quiet: bool,
-    ) -> anyhow::Result<usize> {
+    ) -> anyhow::Result<(usize, usize)> {
         self.acp_ages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -566,8 +564,7 @@ impl Hub {
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
-                        binary,
-                        auth,
+                        Some((binary, auth)),
                         written,
                     )
                 })
@@ -585,10 +582,13 @@ impl Hub {
                 let mut kept = self.probed_choices.lock().unwrap_or_else(PoisonError::into_inner);
                 kept.insert(name.to_owned(), choices.clone()) != Some(choices)
             });
-            if let Some(changed) = remembered {
-                self.keep_probed_models(name, profile, changed || choices == Some(true)).await;
+            if let Some(report) = &remembered {
+                self.keep_probed_models(name, profile, report.changed() || choices == Some(true))
+                    .await;
             }
-            Ok(self.model_lists.acp(name).map(|l| l.len()).unwrap_or(0))
+            let reported_models = remembered.map_or(0, |report| report.reported);
+            let kept_models = self.model_lists.acp(name).map_or(0, |list| list.len());
+            Ok((reported_models, kept_models))
         });
         let result = tokio::select! {
             listed = listed => listed,

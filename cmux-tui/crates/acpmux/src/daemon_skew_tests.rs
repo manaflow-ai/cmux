@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 
 use serde_json::json;
 
@@ -217,4 +218,63 @@ fn each_daemon_is_restarted_once() {
     assert!(first_restart(Some(990_001)));
     assert!(!first_restart(Some(990_001)));
     assert!(first_restart(Some(990_002)));
+}
+
+/// Two processes saw the same old daemon refuse a command. The first restarted it while the
+/// second waited for the restart lock: the second asks again, finds another pid already on the
+/// installed build, and restarts nothing (cmux#69842: daemons "each trying to take over from the
+/// others").
+struct Raced {
+    inner: OldDaemon,
+    identifies: Cell<u32>,
+    lock: PathBuf,
+}
+
+impl RawDaemon for Raced {
+    fn send_once(&self, cmd: &str, params: Value) -> Result<Value, DaemonError> {
+        if cmd == IDENTIFY {
+            self.identifies.set(self.identifies.get() + 1);
+            // The other process's restart lands between our identify and our turn at the lock.
+            if self.identifies.get() == 2 {
+                self.inner.restarts.set(self.inner.restarts.get() + 1);
+            }
+        }
+        self.inner.send_once(cmd, params)
+    }
+    fn installed_build(&self, cli: &Path) -> Option<Value> {
+        self.inner.installed_build(cli)
+    }
+    fn restart_in_place(&self, cli: &Path) -> Result<(), String> {
+        self.inner.restart_in_place(cli)
+    }
+    fn restart_lock(&self) -> Option<PathBuf> {
+        Some(self.lock.clone())
+    }
+}
+
+#[test]
+fn a_second_process_that_saw_the_same_old_daemon_does_not_restart_it_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = Raced {
+        inner: OldDaemon::new(980_041, &[]),
+        identifies: Cell::new(0),
+        lock: dir.path().join("sock.skew-restart.lock"),
+    };
+    assert_eq!(
+        request(&daemon, "list-workspaces", json!({})).unwrap(),
+        json!({"answered": "list-workspaces"})
+    );
+    // One restart in all: the other process's. Ours would have made it two.
+    assert_eq!(daemon.inner.restarts.get(), 1);
+}
+
+#[test]
+fn the_restart_lock_is_exclusive_and_released_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sock.skew-restart.lock");
+    let held = RestartLock::take(&path).expect("free lock");
+    let other = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    assert!(other.try_lock().is_err(), "held by the first");
+    drop(held);
+    assert!(other.try_lock().is_ok(), "free again once dropped");
 }

@@ -1310,12 +1310,16 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
 /// codex-acp's config option for the fast (priority) service tier.
 pub const FAST_MODE_OPTION: &str = "fast-mode";
 
-/// `session/new`'s `_meta.acpmux`: name, harness, policy, model, effort,
-/// preset, env and peer. On a peer (a cloud VM) a policy that does not ask is
+/// `session/new`'s `_meta.acpmux`: name, harness, tags (the interactive class,
+/// [`PRIORITY_TAG`]), policy, model, effort, preset, env and peer. On a peer (a cloud VM) a policy that does not ask is
 /// left out: a peer refuses one from a remote connection, and the VM's own
 /// default (its config.json) applies; `ask` (the spawn floor) is still sent.
 pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
-    let mut meta = json!({"name": spec.name, "harness": spec.harness});
+    let mut meta = json!({
+        "name": spec.name,
+        "harness": spec.harness,
+        "tags": {(PRIORITY_TAG): INTERACTIVE},
+    });
     if spec.peer.is_none() || matches!(spec.policy.as_str(), "ask" | "deny-all") {
         meta["policy"] = json!(spec.policy);
     }
@@ -1345,6 +1349,16 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     }
     meta
 }
+
+/// acpmux's session tag for its gateway class (acpmux `subrouter_priority.rs` `TAG`), and the
+/// class every Chief session asks for: its turns, its compactor, its subagents (local or on a
+/// Cloud peer) and its inbox. acpmux reads `_meta.acpmux.tags.priority` at create
+/// (`asked_tag`), so the first start already runs at it, and every restart and resume keeps it.
+/// Without it acpmux starts each one `background`, its class for a session no person created,
+/// though the person is waiting on the Chief's work.
+pub const PRIORITY_TAG: &str = "priority";
+/// The class [`PRIORITY_TAG`] asks for.
+pub const INTERACTIVE: &str = "interactive";
 
 /// acpmux's `_meta.acpmux` key for a session's stop condition, and its session/new answer's flag
 /// that the session keeps it (acpmux `hub/stop_condition.rs`).
@@ -1524,6 +1538,29 @@ impl Acpmux {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    /// Whether this port's default turn preset (`self.preset`) can be applied
+    /// to a session on `harness` when the caller passed `preset: None`.
+    ///
+    /// A Claude turn preset carries Claude-only args and a system prompt that
+    /// acpmux refuses on every non-Claude harness, and a Codex turn preset
+    /// carries `CODEX_HOME`/`CODEX_PATH`. Never fall back across families.
+    fn default_preset_for(&self, harness: &str, ready: &HashSet<String>) -> Option<&str> {
+        let preset = self.preset.as_ref()?;
+        if !ready.contains(&preset.name) {
+            return None;
+        }
+        preset_matches_harness(preset, harness).then_some(preset.name.as_str())
+    }
+}
+
+fn preset_matches_harness(preset: &Preset, harness: &str) -> bool {
+    if preset.harness == harness {
+        return true;
+    }
+    let is_claude = |h: &str| h == "claude" || h.starts_with("claude-");
+    let is_codex = |h: &str| h == "codex" || h.starts_with("codex-");
+    (is_claude(&preset.harness) && is_claude(harness))
+        || (is_codex(&preset.harness) && is_codex(harness))
 }
 
 impl AgentPort for Acpmux {
@@ -1551,11 +1588,7 @@ impl AgentPort for Acpmux {
             }
             // A peer session: this daemon's presets do not exist there.
             None if spec.peer.is_some() => None,
-            None => self
-                .preset
-                .as_ref()
-                .filter(|p| ready.contains(&p.name))
-                .map(|p| p.name.as_str()),
+            None => self.default_preset_for(&spec.harness, &ready),
         };
         new_session_watching(&*self.client()?, spec, preset, keep_waiting)
     }
@@ -1867,11 +1900,7 @@ impl AgentPort for Acpmux {
         let preset = match preset {
             Some(name) if ready.contains(name) => Some(name.to_owned()),
             Some(_) => return Ok(()),
-            None => self
-                .preset
-                .as_ref()
-                .filter(|p| ready.contains(&p.name))
-                .map(|p| p.name.clone()),
+            None => self.default_preset_for(harness, &ready).map(str::to_owned),
         };
         let mut params = json!({"harness": harness, "cwd": cwd});
         if let Some(preset) = preset {
@@ -2090,6 +2119,39 @@ mod wait_start_tests {
                 .get("waitStart")
                 .is_none()
         );
+    }
+
+    /// Every session the Chief creates asks acpmux for the interactive gateway class at create:
+    /// its turns, its compactor, its subagents, on this machine or a Cloud peer. None may run
+    /// `background` (acpmux's class for a session no person created).
+    #[test]
+    fn every_chief_session_asks_for_the_interactive_class() {
+        let role = |role: &str| SessionSpec {
+            tags: chief_tags("home", role),
+            ..SessionSpec::default()
+        };
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let cloud = SessionSpec {
+            peer: Some("cloud1".into()),
+            ..subagent.clone()
+        };
+        for (what, spec, preset) in [
+            ("turn", role("turn"), None),
+            ("compactor", role(super::COMPACTOR_ROLE), None),
+            ("subagent", subagent, Some("optchat-sub-home")),
+            ("cloud subagent", cloud, None),
+            ("plain", SessionSpec::default(), None),
+        ] {
+            let meta = session_meta(&spec, preset);
+            assert_eq!(
+                meta["tags"][super::PRIORITY_TAG],
+                super::INTERACTIVE,
+                "{what}: {meta}"
+            );
+        }
     }
 
     /// cmuxterm-hq#9636: a compactor node's session asks acpmux to keep no long prompt body; a

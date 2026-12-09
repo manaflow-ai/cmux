@@ -248,6 +248,13 @@ extension ConversationStore {
         }
     }
 
+    /// Sends `message` now, connected or not: its rows show at once and a send that cannot go out
+    /// is the outbox's to hold (``ConversationSendOutbox``).
+    public func sendNow(_ message: ConversationComposeMessage) {
+        guard meID != nil else { return sendWhenConnected(message) }
+        deliver(message)
+    }
+
     /// The text and images as one message, then the recording on its own.
     private func deliver(_ message: ConversationComposeMessage) {
         if message.hasTextOrImages {

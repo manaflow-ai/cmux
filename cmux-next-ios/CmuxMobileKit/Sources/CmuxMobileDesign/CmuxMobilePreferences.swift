@@ -10,6 +10,8 @@ public enum CmuxMobilePreferences {
         public static let wrapCode = "cmuxMobile.settings.wrapCode"
         public static let keyClicks = "cmuxMobile.settings.keyClicks"
         public static let predictiveEcho = "cmuxMobile.settings.predictiveEcho"
+        /// The predictive echo default this install has been moved to (``migratePredictiveEchoDefault(_:)``).
+        public static let predictiveEchoDefaultVersion = "cmuxMobile.settings.predictiveEchoDefaultVersion"
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"
@@ -31,7 +33,7 @@ public enum CmuxMobilePreferences {
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
         /// Settings → Horizontal Tabs (on by default in this dogfood lane): a workspace's top bar shows the
-        /// active tab's pane's tabs as a paged strip of chips (Conductor's iPhone toolbar) in place of the
+        /// workspace's tabs, pane by pane, as a paged strip of chips (Conductor's iPhone toolbar) in place of the
         /// title capsule. The tab grid stays.
         public static let horizontalTabs = "cmuxMobile.settings.horizontalTabs"
         /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
@@ -54,7 +56,10 @@ public enum CmuxMobilePreferences {
     public static let terminalFontSizes = 9...24
     public static let defaultWrapCode = false
     public static let defaultKeyClicks = true
-    public static let defaultPredictiveEcho = true
+    /// Off (Aziz, 2026-12-04: "turn predictive echo off by default"): the terminal shows only what
+    /// the Mac sent. Settings → Terminal → Predictive echo still turns it on. `SettingsStore` keeps
+    /// the same default (`SettingsStore.defaultPredictiveEcho`; a test holds the two equal).
+    public static let defaultPredictiveEcho = false
     public static let defaultTerminalJumpToBottom = true
     public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
@@ -67,14 +72,11 @@ public enum CmuxMobilePreferences {
     public static let defaultToolbarPlacement = "bottom"
     #endif
     public static let defaultHorizontalTabs = true
-    /// The quick slide a build starts with: the fisheye dock in DEV builds (Aziz, 2026-12-03, on
-    /// the hold-and-scrub strip: "I expected something smoother and more elaborate"), off in
-    /// release builds until one is picked.
-    #if DEBUG
+    /// The quick slide every build starts with: the fisheye dock (Aziz, 2026-12-03, on the
+    /// hold-and-scrub strip: "I expected something smoother and more elaborate"; then "i like the
+    /// horizontal slide"). Release builds (cmux INTERNAL, the App Store) have it too: they have no
+    /// Developer page to pick one, and off left INTERNAL without the slide (I42).
     public static let defaultQuickSlide = "dock"
-    #else
-    public static let defaultQuickSlide = "off"
-    #endif
     /// The dock's landing a build starts with (I22: the one the frame traces picked).
     public static let defaultQuickSlideLanding = "snapshot"
 
@@ -114,9 +116,26 @@ public enum CmuxMobilePreferences {
     }
 
     /// Typed characters show at once over a slow link, underlined until the
-    /// remote echoes them (the terminal's `TerminalSurfacePrediction`).
+    /// remote echoes them (the terminal's `TerminalSurfacePrediction`). Off unless the person
+    /// turned it on.
     public static func predictiveEcho(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: Key.predictiveEcho) as? Bool ?? defaultPredictiveEcho
+    }
+
+    /// The predictive echo default's current version: 1 is off by default (2026-12-04).
+    static let predictiveEchoDefaultVersion = 1
+
+    /// Once per install, at launch before anything reads the setting: a stored "on" from before
+    /// the default became off is dropped, so the install reads the new default (off). Builds
+    /// before it could store "on" while the default was on (a Settings toggle off and back on,
+    /// the pre-rename settings move), and that "on" says nothing about wanting it now. The
+    /// version is stored, so a person who turns it on afterwards keeps it on.
+    public static func migratePredictiveEchoDefault(_ defaults: UserDefaults = .standard) {
+        guard defaults.integer(forKey: Key.predictiveEchoDefaultVersion) < predictiveEchoDefaultVersion else { return }
+        if defaults.object(forKey: Key.predictiveEcho) as? Bool == true {
+            defaults.removeObject(forKey: Key.predictiveEcho)
+        }
+        defaults.set(predictiveEchoDefaultVersion, forKey: Key.predictiveEchoDefaultVersion)
     }
 
     public static func dismissKeyboardAfterSend(_ defaults: UserDefaults = .standard) -> Bool {
@@ -130,7 +149,7 @@ public enum CmuxMobilePreferences {
     }
 
     /// Whether a message sent while the agent works steers it, as the Mac's composer decides:
-    /// Send and Return steer the turn (Leo, 2026-11-05: "WHY THE F*** ARE MY MESSAGES BEING
+    /// Send and Return steer the turn (Leo, 2026-11-05: "Why are my messages being
     /// QUEUED INSTEAD OF STEERING"); only Queue (send after this turn), the Mac's ⌘Return, waits
     /// for the turn, and with queueing off it steers too. An agent that cannot steer still runs
     /// it after the turn.
@@ -174,7 +193,7 @@ public enum CmuxMobileMenuCustomization {
     public static let menus: [Menu] = [
         Menu(id: "workspaceRow", title: String(localized: "Workspace rows"), items: [
             Item(id: "workspaceRow.tabs", title: String(localized: "Tabs"), systemImage: "square.on.square"),
-            Item(id: "workspaceRow.sendMessage", title: String(localized: "Send Message…"), systemImage: "paperplane"),
+            Item(id: "workspaceRow.sendMessage", title: String(localized: "Mention in Chief…"), systemImage: "paperplane"),
             Item(id: "workspaceRow.arrange", title: String(localized: "Pin, Appearance, Options, Group and Move"), systemImage: "pin"),
             Item(id: "workspaceRow.rename", title: String(localized: "Rename"), systemImage: "pencil"),
             Item(id: "workspaceRow.duplicate", title: String(localized: "Duplicate Workspace"), systemImage: "plus.square.on.square"),
@@ -187,7 +206,13 @@ public enum CmuxMobileMenuCustomization {
         ]),
     ]
 
+    /// The items the menus leave out now: none while the customization does not ``applies(_:)``.
     public static func hidden(_ defaults: UserDefaults = .standard) -> Set<String> {
+        applies(defaults) ? stored(defaults) : []
+    }
+
+    /// The items the person turned off, kept while the page is hidden.
+    static func stored(_ defaults: UserDefaults) -> Set<String> {
         Set(defaults.stringArray(forKey: CmuxMobilePreferences.Key.hiddenMenuItems) ?? [])
     }
 
@@ -195,8 +220,23 @@ public enum CmuxMobileMenuCustomization {
         !hidden(defaults).contains(id)
     }
 
+    /// Whether the person's choices apply. Long-Press Menus is hidden for v1 (the model's
+    /// `UnfinishedFeature.longPressMenus`), so in Release every item shows again; a developer build
+    /// reads that feature's switch by its key (`devswitch.features.longPressMenus`; this module
+    /// does not link the model).
+    public static func applies(_ defaults: UserDefaults = .standard) -> Bool {
+        #if DEBUG
+        return defaults.string(forKey: switchKey) == "on"
+        #else
+        return false
+        #endif
+    }
+
+    /// The developer switch `applies` reads (the model's `UnfinishedFeature.longPressMenus.switchKey`).
+    public static let switchKey = "devswitch.features.longPressMenus"
+
     public static func setShown(_ shown: Bool, _ id: String, _ defaults: UserDefaults = .standard) {
-        var set = hidden(defaults)
+        var set = stored(defaults)
         if shown { set.remove(id) } else { set.insert(id) }
         if set.isEmpty {
             defaults.removeObject(forKey: CmuxMobilePreferences.Key.hiddenMenuItems)

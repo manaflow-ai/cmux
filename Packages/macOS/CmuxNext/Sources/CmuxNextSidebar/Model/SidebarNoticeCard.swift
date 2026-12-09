@@ -39,8 +39,8 @@ public nonisolated struct SidebarNoticeCard: Hashable, Sendable {
     }
 
     /// A control on the card's right edge, vertically centred in the card, bigger than the x (a
-    /// running download's cancel; Leo 2026-10-31: "PUT A BIGGER SYMBOL ON THE RIGHT ... CENTER
-    /// THE FUCKING BUTTON ON THE RIGHT VERTICALLY"). Pressing it sends `noticeAction` with `id`.
+    /// running download's cancel; Leo 2026-10-31: "Put a bigger symbol on the right ... CENTER
+    /// the button on the right vertically"). Pressing it sends `noticeAction` with `id`.
     public struct Trailing: Hashable, Sendable {
         public var id: String
         /// An SF Symbol.

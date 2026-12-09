@@ -856,7 +856,7 @@ const AGENT_NAME = /^[\w.@/:-]+(?: [\w.@/:-]+){0,3}$/;
 const NOT_A_NAME = /^(?:Request interrupted|Subagent hand-back|cmux agent message)/;
 
 /// A one-word sender name then a colon, `merge-timeout: please deploy …`; `unsigned` drops it only
-/// when it names the sender, so the line never names it twice (Leo, 2026-11-02, on "lane-vm-01/merge-timeout · lane-v… merge-timeout: please deploy …": "wtf these tool
+/// when it names the sender, so the line never names it twice (Leo, 2026-11-02, on "lane-vm-01/merge-timeout · lane-v… merge-timeout: please deploy …": "these tool
 /// call spacing things are still weird").
 const COLON_PREFIX = /^([\w.@/-]+):\s+(\S[\s\S]*)$/;
 function colonFirst(text: string): { name: string; text: string } | undefined {

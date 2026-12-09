@@ -117,6 +117,11 @@ function recorder(): { calls: Calls; actions: MachineChipActions } {
 const chip = () => document.querySelector<HTMLButtonElement>('button[data-menu="Machine"]')!;
 const dot = () => chip().querySelector(".acpmux-machine-chip-dot")?.getAttribute("data-dot") ?? null;
 const row = (value: string) => document.querySelector<HTMLElement>(`[data-value="${value}"]`);
+/// A choice of Session Info's chooser by its label (the kit's radio rows carry no data-value).
+const choice = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+    (item) => item.querySelector(".ui-menu-label")?.textContent === label,
+  );
 
 async function draw(props: Omit<MachineChipProps, "actions">, actions: MachineChipActions = recorder().actions) {
   if (!root) {
@@ -518,4 +523,52 @@ test("the chip is a control of the row: nothing draws on it, a narrow composer d
   expect(rule('.acpmux-machine-chip-slot[data-place="center"] > .acpmux-composer-customize')).toContain(
     "inset-inline-start: 100%",
   );
+});
+
+// Leo, 2026-12-04: "just get rid of the pickers in the composer and put the good refined one in session info".
+test("Session Info's chooser: one list, Cloud is the move, no name head, no second Move to Cloud", async () => {
+  const picked: string[] = [];
+  await draw({
+    machine: { kind: "local", name: "Studio" },
+    place: LOCAL,
+    offloads: ["move"],
+    trigger: "row",
+    choices: { modes: ["local", "cloud"], pin: "local", setPin: (pin) => void picked.push(pin) },
+  });
+  await open();
+  expect(row("machine-move-cloud")).toBeNull();
+  expect(document.querySelector(".acpmux-machine-menu-head")).toBeNull();
+  expect(choice(translate("place.local"))?.getAttribute("aria-checked")).toBe("true");
+  expect(choice(translate("place.cloud"))?.textContent).toContain(translate("hybrid.pin.cloud.hint"));
+  await act(async () => choice(translate("place.cloud"))!.click());
+  await settle();
+  expect(picked).toEqual(["cloud"]);
+});
+
+test("Session Info's chooser while a move runs: Cancel above the list, the other choice greyed", async () => {
+  await draw({
+    machine: { kind: "local", name: "Studio" },
+    place: { ...LOCAL, move: MOVE },
+    offloads: ["move"],
+    trigger: "row",
+    choices: { modes: ["local", "cloud"], pin: "local", setPin: () => undefined },
+  });
+  await open();
+  expect(row("machine-cancel-move")).not.toBeNull();
+  expect(choice(translate("place.cloud"))?.getAttribute("aria-disabled")).toBe("true");
+});
+
+test("Session Info's chooser: a move the app would refuse greys its choice with why", async () => {
+  await draw({
+    machine: { kind: "local", name: "Studio" },
+    place: LOCAL,
+    offloads: ["move"],
+    offloadReasons: { move: "Sign in to cmux to move this chat to Cloud" },
+    trigger: "row",
+    choices: { modes: ["local", "cloud"], pin: "local", setPin: () => undefined },
+  });
+  await open();
+  const cloud = choice(translate("place.cloud"))!;
+  expect(cloud.getAttribute("aria-disabled")).toBe("true");
+  expect(cloud.querySelector(".ui-menu-subtitle")!.textContent).toBe("Sign in to cmux to move this chat to Cloud");
 });

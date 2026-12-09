@@ -1,6 +1,6 @@
 //! `cmux link offload`: runs one local command on a Cloud machine over this folder's view, then
 //! publishes what it wrote back here (RFD 0007, build order step 7, "Offload"; Leo, 2026-11-22:
-//! "being able to auto-offload shit, having things be fucking extension arms of your computer").
+//! "being able to auto-offload stuff, having things be extension arms of your computer").
 //!
 //! No copy step and no new transport. It composes three pieces that already ship, all over the
 //! one machine socket every `cmux link` command takes (`--socket`, the app's link to the machine):

@@ -87,6 +87,8 @@ export interface HarnessOptions {
   readonly createSwitches?: CreateSwitches;
   /** The CMUX_VM_TEAM_KEYS var (src/auth/team-keys.ts), merged with the service keys as the Worker does. */
   readonly teamKeys?: string;
+  /** Awaited by the ownership store's `find` before it answers, so a test can hold the ownership read open. */
+  readonly ownershipFindWaits?: () => Promise<void>;
 }
 
 export interface CreateSwitches {
@@ -196,8 +198,11 @@ export async function makeHarness(options: HarnessOptions = {}) {
       return row?.creation?.key ?? null;
     }),
     find: (tenantId, kind, cmuxId) =>
-      Effect.sync(() =>
-        Option.fromNullable(resources.find((row) => row.tenantId === tenantId && row.kind === kind && row.cmuxId === cmuxId && live(row))),
+      Effect.zipRight(
+        options.ownershipFindWaits === undefined ? Effect.void : Effect.promise(options.ownershipFindWaits),
+        Effect.sync(() =>
+          Option.fromNullable(resources.find((row) => row.tenantId === tenantId && row.kind === kind && row.cmuxId === cmuxId && live(row))),
+        ),
       ),
     findMany: (tenantId, kind, cmuxIds) =>
       Effect.sync(() => {

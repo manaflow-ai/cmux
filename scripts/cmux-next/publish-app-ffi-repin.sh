@@ -492,9 +492,16 @@ held_pr() {
     # An advisory check gates nothing (land-judge lands past it), so its failure is not a reason to throw away the
     # head's CI. 2026-11-27: re-pin run 46033637560 moved cmux#60965 off 2da59316 for "2 failed check(s) of its own":
     # "nightly app compile arm64 fleet job (advisory)" and the merge-train status (below), while its land was seated.
-    jq -r '.[] | select(.conclusion as $c
+    # A re-pin head is the base commit it was staged on plus the pin (app-ffi-pin.json and Package.swift's checksum
+    # line), so only a check that builds or runs against the pin can fail because of it (REPIN_PIN_CHECKS). Any other
+    # failure is base content the head carries. PR-only checks never run on a base push, so the base subtraction below
+    # cannot see them. 2026-12-01: cmux#70721 sat at re-pin from 01:09Z while "pr pipeline / linux" failed on the
+    # base's bench-relevance-map drift (cmux-vm-pool, scripts/dev; fixed by #71997), each move reset its CI, and the
+    # app FFI pin fell 744 min behind (goal fix-running-ffi-pin, bound 120).
+    jq -r --arg pin "${REPIN_PIN_CHECKS:-compile|swift|fast tier|canary|daemon|crash|ffi|xcframework|macos|scheme|generated|nightly|release|build|cmux-next}" '.[] | select(.conclusion as $c
       | ["failure", "timed_out", "action_required", "startup_failure", "stale"] | index($c))
-      | select(.name | test("\\(advisory\\)$") | not) | .name' < <(printf '%s\n' "$runs")
+      | select(.name | test("\\(advisory\\)$") | not)
+      | select(.name | test($pin; "i")) | .name' < <(printf '%s\n' "$runs")
   }
   local head_runs head_failed base_failed="" staged_on running
   head_runs="$(check_runs "$previous")" || return 2
@@ -531,7 +538,13 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' < <(printf '%s\n' "$head_runs"))" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
-  if (( age >= hold_min && (failed > 0 || running == 0) )); then
+  # A head with checks still queued or running keeps them past hold_min until hold_running_max, failed check or not: the
+  # move cancels every check still waiting for a runner, and a re-pin head's required checks (pr pipeline / linux, the
+  # fleet compile) queue for an hour on a saturated cmux-linux pool. 2026-12-06: #75338 was moved at 90 min (9d79a2a2),
+  # then again at fa89eec2 and f684eff7 while its linux jobs sat queued, each move sent its CI to the back of a 791-job
+  # queue, and the app FFI pin fell 955 min behind (goal fix-running-ffi-pin, bound 120).
+  hold_running_max="${REPIN_HOLD_RUNNING_MAX_MIN:-120}"
+  if (( age >= hold_min && (running == 0 || (failed > 0 && age >= hold_running_max)) )); then
     echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min), $failed failed, $running running: moving it" >&2
     return 1
   fi

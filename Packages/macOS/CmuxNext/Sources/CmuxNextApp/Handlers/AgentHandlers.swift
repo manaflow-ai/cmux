@@ -168,10 +168,10 @@ enum AgentHandlers {
             _ = registry.perform("palette.newAgentChat", invocation: invocation)
             return .done
         })
-        registry.bindEffect("palette.newCloudChat", effect: { invocation in  // New Agent Chat's tab; its seed picks Cloud, carrying a page's `handoff` token
-            let handoff = invocation["handoff"]?.stringValue; if invocation.target == nil, invocation.allowsViewChange, openChatWorkspace(invocation, context: context, seed: .picksCloud(after: context.scope(invocation).pane?.agentSeedFromSelectedTab(), handoff: handoff), cloud: true) { return .done } // a person's own: a workspace of its own (cmux#45947)
-            withAgentPane(invocation, context: context, seed: .picksCloud(handoff: handoff)) { $0.openAgentTab(seed: .picksCloud(after: $0.agentSeedFromSelectedTab(), handoff: handoff)) }
-            return .done })
+        registry.bindEffect("palette.newCloudChat", effect: { invocation in
+            openLocalChat(invocation, context: context)
+            return .done
+        })
         registry.bindAgentPaneSessionInfo { invocation in
             focusedAgentView(.toggleSessionInfo, context, invocation)?.toggleSessionInfo()
         }
@@ -463,10 +463,10 @@ enum AgentHandlers {
         }
         let connection = try context.requireConnection()
         let handle = pane.pane.handle
-        let options = SpawnOptions(cwd: tab.cwd, workspace: context.services.workspaceKey(of: pane.pane))
-        let cwd = tab.cwd
-        // A new row is as tall as the agent's row (New Row's G3 rule).
         let rowHeight = pane.workspace?.layoutModel.newRowHeight(below: pane.layoutPaneID) ?? 1000
+        let targetSize = paneForkTerminalSize(pane, destination: TerminalForkPlacement(destination), rowHeight: rowHeight)
+        let options = SpawnOptions(cwd: tab.cwd, size: targetSize, workspace: context.services.workspaceKey(of: pane.pane))
+        let cwd = tab.cwd
         let logger = context.daemon.logger
         let refusals = context.services.refusalHUD, windows = context.services.windows
         let repair = context.services.emptyWorkspaces
@@ -503,7 +503,7 @@ enum AgentHandlers {
                 case .workspace:
                     workspace = key
                     surface = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: repair) { created in
-                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, on: connection).surface
+                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, size: options.size, on: connection).surface
                     }
                 }
                 if let surface { try await connection.send(surface, text: line) }
@@ -549,6 +549,10 @@ enum AgentHandlers {
         }
         // Open as Text applies on the file's machine, including Cloud Markdown.
         let asText = invocation["asText"]?.boolValue ?? (invocation["asText"]?.stringValue == "true")
+        // `cmux open` run from an agent chat: a quote or annotation from the file's viewer goes back to that chat, also off screen.
+        if target == .tab, let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session), let url = AgentPaneFileOpen.resolve(path) {
+            context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
+        }
         // A pane no window shows (an agent's workspace off screen): a tab there, the view unchanged (user, 2026-11-18).
         if !paneless, target == .tab, let parked = context.parkedPane(invocation) {
             if let reason = context.services.viewers.openFile(URL(fileURLWithPath: path), parkedIn: parked, userChose: invocation.origin == .user,
@@ -576,10 +580,6 @@ enum AgentHandlers {
                 throw ActionFailure(message: MiscHandlerStrings.pathNotAbsolute(path))
             }
             guard let url = AgentPaneFileOpen.resolve(path) else { throw ActionFailure(message: MiscHandlerStrings.fileNotFound(path)) }
-            // `cmux open` run from an agent chat: a quote from the file's viewer goes back to that chat.
-            if let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session) {
-                context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
-            }
             if let reason = context.services.viewers.openFile(url, on: nil, from: pane, userChose: invocation.origin == .user, asText: asText) { throw ActionFailure(message: reason) }
             return
         }

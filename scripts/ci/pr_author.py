@@ -1,7 +1,7 @@
 """Whose pull request is this: one of our agents, or a person.
 
-Leo, 2026-11-29: "yo make sure we dont have bullshit in ci like there shouldnt be review or land gates esp for our
-teammates. for ourselves, fine whatever. for everybody else, just keep shit normal."
+Leo, 2026-11-29: "yo make sure we dont have nonsense in ci like there shouldnt be review or land gates esp for our
+teammates. for ourselves, fine whatever. for everybody else, just keep stuff normal."
 
 Agent gates (cmux/land-tier, cmux/ui-proof, the iOS land hold, risk evidence, private-names, language boundaries,
 merge freeze, the Swift logic, size, crash and localization ratchets) apply to agent pull requests only. A person's

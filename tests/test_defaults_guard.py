@@ -552,7 +552,7 @@ class SettingsSourceStampTests(unittest.TestCase):
         self.assertEqual(self.repo.guard("check-stamp").returncode, 2)
 
     def test_check_is_gone(self):
-        """The approval check was deleted (Leo 2026-11-25: "the fuck is a defaults guard for. if it's not
+        """The approval check was deleted (Leo 2026-11-25: "what is a defaults guard for. if it's not
         useful, get rid of it"); the snapshot and the stamp stay."""
         self.assertEqual(self.repo.guard("check", "--base", "HEAD", "--head", "HEAD").returncode, 2)
 

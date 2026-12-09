@@ -107,6 +107,8 @@ import Foundation
             return TabCloseOverlay(store: store).apply(surfaces)
         case .dockTab(let surface, let pane, let provisional, let dock, let standIn):
             return ProvisionalDock.apply(surface: surface, from: pane, provisional: provisional, dock: dock, standIn: standIn, to: store)
+        case .splitTab(let surface, let pane, let target, let direction, let provisional):
+            return ProvisionalTabSplit.apply(surface: surface, from: pane, target: target, direction: direction, provisional: provisional, to: store)
         case .closeStandInPane:
             guard let pane = CancelledCreation.closingPane(intent, in: store), let hidden = CancelledCreation.hidePane(pane, in: store) else { return nil }
             return .hiddenPane(hidden)
@@ -256,6 +258,8 @@ import Foundation
             ProvisionalSplit.undo(screen: screen, layout: layout, columns: columns, pane: pane, in: store)
         case .dockTab(let dock):
             ProvisionalDock.undo(dock, in: store)
+        case .splitTab(let split, let moved):
+            ProvisionalTabSplit.undo(split: split, moved: moved, in: store)
         case .closedStandIn(let overlay, let hidden):
             // Applied overlay first, then the hide: undone in reverse.
             if let hidden { CancelledCreation.unhide(.hiddenTab(hidden), in: store) }

@@ -78,11 +78,11 @@ import Testing
         #expect(page.hasSuffix(#"cua_win '' press_key '{"key":"pagedown"}'"#))
     }
 
+    /// The bar's computer is the Chief's own: the app makes a control source for no Cloud machine since the
+    /// Cloud v1 removal (``AppServices/chiefComputerControlSource(agent:machine:)``).
     @Test func popupControlBarWiresWithoutOpeningTheSettingsPopover() {
         let services = ChiefComputerControlTests.services()
         let conversation = "conv-\(UUID().uuidString.prefix(8).lowercased())"
-        let machine = "vm_b4db504d886b262aca56"
-        services.cloud.computerControl.attachedMachines[conversation] = machine
         let popup = HomeChiefComputerPopup()
         #expect(popup.controlBar.source == nil)
         ChiefComputerWiring.followControl(nil, popup: popup, host: services, conversation: conversation)

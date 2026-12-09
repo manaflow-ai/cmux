@@ -1090,6 +1090,7 @@ pub(crate) fn public_workspaces(mux: &Mux) -> Result<Vec<Value>, ResourceError> 
         );
         let mut workspaces = public_workspace_values(&registry_snapshot, &frame)?;
         crate::state::values::decorate_workspaces(connection, &mut workspaces)?;
+        crate::state::workspace_sidebar::decorate(connection, &mut workspaces)?;
         Ok(workspaces)
     })
     .map_err(operation_failed)

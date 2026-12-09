@@ -9,7 +9,7 @@ extension HomeDirectory {
     /// Runs `compose.NAME` on a JSON request whose values come from the owner's untyped replies; nil when it
     /// cannot (the linked library lacks it, stopping a debug build, as ``HomeComposeRules`` does).
     /// Nonisolated: the encode and decode run on the caller's thread, never as main-actor work.
-    nonisolated static func rule(_ name: String, _ request: [String: Any]) -> Any? {
+    nonisolated static func composeRule(_ name: String, _ request: [String: Any]) -> Any? {
         do {
             let data = try JSONSerialization.data(withJSONObject: request, options: [.fragmentsAllowed])
             let reply = try HomeRules.callJSON("compose.\(name)", String(decoding: data, as: UTF8.self))

@@ -96,7 +96,7 @@ public struct RecoveryGalleryRoot: View {
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
-    /// The Home list's problem row as ConversationsHome draws it.
+    /// The problem row the Home list drew (the Chief tab replaced the list, 2026-12-06).
     private func homeNote(id: String, read: @escaping @MainActor () async -> Void) -> some View {
         VStack(spacing: 6) {
             Text(RecoveryMessage.home.text)
@@ -123,7 +123,7 @@ public struct RecoveryGalleryRoot: View {
                 }
                 galleryLabel("C")
                 HStack(spacing: 10) {
-                    CmuxSpinner().controlSize(.small)
+                    CmuxSpinner(role: .connecting).controlSize(.small)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("atlas-dev via Aziz's Mac Studio").font(.subheadline)
                         ProgressView(value: 12, total: 40)
@@ -152,9 +152,12 @@ public struct RecoveryGalleryRoot: View {
         let rows = ["Fix the login redirect", "Bump the parser to 2.4", "Why is CI slow on arm64?"]
         func list(_ status: ListStatusRow.State?, dimmed: Bool = false) -> some View {
             List {
-                if let status { ListStatusRow(status) }
-                // visible-only: a fixed gallery of three rows.
-                ForEach(rows, id: \.self) { Text($0).opacity(dimmed ? 0.45 : 1) }
+                Section {
+                    // visible-only: a fixed gallery of three rows.
+                    ForEach(rows, id: \.self) { Text($0).opacity(dimmed ? 0.45 : 1) }
+                } header: {
+                    if let status { ListStatusRow(status) }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollDisabled(true)
@@ -167,12 +170,12 @@ public struct RecoveryGalleryRoot: View {
                 galleryLabel("A · past the bound, rows kept")
                 list(.stale)
                 galleryLabel("A · empty list, connecting")
-                CmuxSpinner(label: Text("Connecting to your Mac…")).frame(height: 120)
+                CmuxSpinner(label: Text("Connecting to your Mac…"), role: .connecting).frame(height: 120)
                 galleryLabel("B · floating pill")
                 list(nil)
                     .overlay(alignment: .bottom) {
                         HStack(spacing: 8) {
-                            CmuxSpinner().controlSize(.small)
+                            CmuxSpinner(role: .connecting).controlSize(.small)
                             Text("Reconnecting…").font(.footnote.weight(.medium))
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8)

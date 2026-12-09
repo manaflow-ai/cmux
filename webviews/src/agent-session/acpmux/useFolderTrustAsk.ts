@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  KEPT_TRUST_KEY,
   agentHomeTrust,
   readFolderTrust,
   folderOnly,
@@ -85,8 +86,35 @@ export function composerTrustBlock(holds: boolean, blocked: SendBlock | undefine
   return holds ? blocked : undefined;
 }
 
+/// Whether the page's trust question still waits for its folder's read, and who waits for that read to end. The host asks through `window.cmuxAcpmuxTrustRead`: a New Tab page that took another folder out of sight shows in its pane once the question is in place, so the composer does not move after it (CmuxNextAgentPane AgentPaneView+NewTabOwedFrame).
+const pageRead = { reading: false, waiting: [] as (() => void)[] };
+
+function notePageRead(reading: boolean): void {
+  pageRead.reading = reading;
+  if (reading) return;
+  const waiting = pageRead.waiting;
+  pageRead.waiting = [];
+  for (const done of waiting) done();
+}
+
+/// Resolves once no read holds the page's trust question back: at once when none is on the way.
+export function pageTrustRead(): Promise<void> {
+  if (!pageRead.reading) return Promise.resolve();
+  return new Promise((done) => {
+    pageRead.waiting.push(done);
+  });
+}
+
+declare global {
+  interface Window {
+    /// The host's wait for the folder's trust question (CmuxNextAgentPane AgentPaneView+NewTabOwedFrame).
+    cmuxAcpmuxTrustRead?: () => Promise<void>;
+  }
+}
+if (typeof window !== "undefined") window.cmuxAcpmuxTrustRead = pageTrustRead;
+
 /// The last answer read per folder, kept for the next chat there (another tab, workspace, or pooled page): a switch draws known trust from its first render and the read only refreshes it (Leo 2026-10-19: the permission UI flickered on every switch while each read was in flight). acpmux still refuses a prompt the current trust disallows (`trust_gate.rs`), and that refusal rereads the folder.
-const KNOWN_KEY = "cmux.agentPane.folderTrust.v1";
+const KNOWN_KEY = KEPT_TRUST_KEY;
 const KNOWN_LIMIT = 200;
 let known: Map<string, FolderTrust> | undefined;
 
@@ -101,7 +129,7 @@ function knownTrust(): Map<string, FolderTrust> {
   return known;
 }
 
-/// The kept answers as written (``keptTrustText``), each under the folder spelling the chat asked with (`key`): acpmux answers for the resolved path (trust.rs `normalize_cwd`: /var is /private/var, no trailing slash). Kept under `cwd` alone, a relaunch found nothing, drew no question until the read ~1 s later, and the chat jumped 91 px at the swap from the copy (relaunch-shift round 3; Leo, 2026-11-11: "this is so wack idk wtf happened after restarting the loading is so wack"). An older page's list has no `key`: `cwd` is it.
+/// The kept answers as written (``keptTrustText``), each under the folder spelling the chat asked with (`key`): acpmux answers for the resolved path (trust.rs `normalize_cwd`: /var is /private/var, no trailing slash). Kept under `cwd` alone, a relaunch found nothing, drew no question until the read ~1 s later, and the chat jumped 91 px at the swap from the copy (relaunch-shift round 3; Leo, 2026-11-11: "this is so wack idk what happened after restarting the loading is so wack"). An older page's list has no `key`: `cwd` is it.
 export function keptTrustFrom(text: string | null | undefined): Map<string, FolderTrust> {
   const kept = new Map<string, FolderTrust>();
   const saved = JSON.parse(text ?? "[]") as unknown;
@@ -332,6 +360,11 @@ export function useFolderTrustAsk(
   const bumpRevision = useCallback(() => setRevision((value) => value + 1), []);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [reading, setReading] = useState(first.reading);
+  // The host's wait follows the question the page has committed (`pageTrustRead`).
+  useLayoutEffect(() => {
+    notePageRead(reading);
+    return () => notePageRead(false);
+  }, [reading]);
   /// Bumped by `recheck` (acpmux refused a prompt the pane did not hold): reread the folder.
   const [reads, setReads] = useState(0);
 

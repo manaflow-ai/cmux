@@ -8,7 +8,9 @@
 //   - `cmux.diff.languages` answers the user language pack, and the stream of the same name
 //     sends it again when the folder changes;
 //   - `cmux.diff.comments {method, params}` carries the classic `cmuxDiffComments` messages
-//     (comments, viewed files, viewer prefs). The page uses it only when `ops` lists it.
+//     (comments, viewed files, viewer prefs). The page uses it only when `ops` lists it;
+//   - `cmux.diff.annotate {change}` and the stream `cmux.diff.annotations` carry the chat
+//     annotations of selected code (diff-viewer/DiffChatAnnotations.tsx, diffAnnotationStore.ts, ViewerAnnotationRelay).
 // Patches are served by the host at `cmux-page://cmux.diff/__patch/<token>/...`.
 import { createPageClient, isPageError, type PageClient } from "../pages/shared/pageClient";
 import type { DiffViewerConfig } from "../types";
@@ -21,6 +23,14 @@ export const DIFF_PAGE_LANGUAGES = "cmux.diff.languages";
 /** The host's prefs after each change made elsewhere (DiffPageProvider+Stores `prefsStream`). */
 export const DIFF_PAGE_PREFS_STREAM = "cmux.diff.prefs";
 export const DIFF_PAGE_COMMENTS_OP = "cmux.diff.comments";
+/** One change to the page's chat annotations: `{change}` (DiffChatAnnotations.tsx). */
+export const DIFF_PAGE_ANNOTATE_OP = "cmux.diff.annotate";
+/** Every chat's annotations made in the tab's repository: `{annotations}`, now and after each change. */
+export const DIFF_PAGE_ANNOTATIONS_STREAM = "cmux.diff.annotations";
+/** The send dock's targets: `{targets: [{id, kind, name}], default}` (annotations/sendTargets.ts). */
+export const DIFF_PAGE_SEND_TARGETS_OP = "cmux.diff.sendTargets";
+/** Sends the page's annotations `{target?, annotations}` to one pane as one message. */
+export const DIFF_PAGE_SEND_ALL_OP = "cmux.diff.sendAll";
 /** The path prefix of the patches the page host serves. */
 export const DIFF_PAGE_PATCH_PREFIX = "/__patch/";
 /** The sidecar protocol the page speaks when the host's config names none. */

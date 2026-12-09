@@ -8,7 +8,8 @@
 //!   while the disk is under its free-space floor: start with a warning;
 //! - `lanes.max_lanes` of this machine in the fleet registry: a create while
 //!   this host's live sessions (running, ready, waiting; a peer's are not
-//!   counted) are at the cap starts all the same, with a warning that names
+//!   counted, nor is an idle one whose lane failed: `idle_dead_lane`) are at the
+//!   cap starts all the same, with a warning that names
 //!   the cap and the host the placement engine would pick instead
 //!   (`placement.rs`, as `new --host auto` and lane-place weigh hosts). A cap
 //!   only warns: no launch is refused for load or a cap (Leo's rulebook; at
@@ -112,18 +113,27 @@ impl OverCap {
 pub const SATURATED_HOLD_ENV: &str = "ACPMUX_SATURATED_HOLD";
 
 /// Whether this host refuses a saturated over-cap create ([`holds_saturated`]): off unless
-/// `SATURATED_HOLD_ENV` is `1` or the registry sets `lane_place.hold_saturated` to `true`.
-/// `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
+/// `SATURATED_HOLD_ENV` is `1`, this machine's own record sets `lanes.hold_saturated` to
+/// `true`, or (with no per-host setting) the registry sets `lane_place.hold_saturated` to
+/// `true`. The per-host setting is read from the same fleet registry the router places by
+/// (RFD 0220), so a person's own Mac can hold daemon-side creates (fork, offer_session,
+/// sessions_new) past its cap while the rest of the fleet stays warn-only
+/// (2026-12-09). `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
 pub(crate) fn saturated_hold_on(
     registry: Option<&Value>,
+    machine: Option<&str>,
     env: impl Fn(&str) -> Option<String>,
 ) -> bool {
     match env(SATURATED_HOLD_ENV).as_deref().map(str::trim) {
         Some("1") => true,
         Some("0") => false,
         _ => {
-            registry.and_then(|r| r.pointer("/lane_place/hold_saturated")).and_then(Value::as_bool)
-                == Some(true)
+            let host = machine.and_then(|m| {
+                registry?.get("machines")?.get(m)?.pointer("/lanes/hold_saturated")?.as_bool()
+            });
+            host.or_else(|| {
+                registry?.pointer("/lane_place/hold_saturated").and_then(Value::as_bool)
+            }) == Some(true)
         }
     }
 }
@@ -440,6 +450,21 @@ pub(super) fn claim(id: &str) {
     let _ = MAKING.try_with(|making| making.made.set(id.to_owned()));
 }
 
+/// Whether a session is an idle dead lane, which holds no lane toward the cap: out of a turn
+/// (not running, not waiting) and its lane failed (`lane_failed`: a usage limit, a dead login,
+/// exhausted accounts, a refused chain). Leo 2026-11-21: "lanes dont count if they are idle and
+/// out of usage". The same rule as lane-place's `holds_lane`. `lane_failed` is asked only of a
+/// session out of a turn.
+fn idle_dead_lane(status: SessionStatus, lane_failed: impl FnOnce() -> bool) -> bool {
+    !matches!(status, SessionStatus::Running | SessionStatus::Waiting) && lane_failed()
+}
+
+/// Whether a session's lane failed: its summary's `lane.state` is `failed` (`views::lane`), as
+/// every session list shows it.
+fn lane_failed(summary: &Value) -> bool {
+    super::views::lane(summary).get("state").and_then(Value::as_str) == Some("failed")
+}
+
 /// The live sessions `live` plus the admitted creates whose session is not one of
 /// them: a create is counted once, as its session once that runs.
 fn counted(live: &std::collections::HashSet<&str>, open: &[Arc<Making>]) -> usize {
@@ -471,9 +496,20 @@ impl Hub {
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         // What a cap counts (`residency::costs_for_cap`): a chat whose harness is resident,
         // not records, so a hibernated chat (its record kept, its harness gone) takes no lane.
+        // Nor does an idle dead lane (`idle_dead_lane`): only a session whose last turn failed
+        // can have a failed lane, so only those build their summary.
         let live: Vec<&Arc<Session>> = sessions
             .iter()
             .filter(|s| super::residency::costs_for_cap(s, s.status(), hosted.contains(&s.id)))
+            .filter(|s| {
+                !idle_dead_lane(s.status(), || {
+                    s.read_meta(|m| {
+                        m.last_turn.as_ref().is_some_and(|t| {
+                            t.get("status").and_then(Value::as_str) == Some("failed")
+                        })
+                    }) && lane_failed(&self.session_summary(s))
+                })
+            })
             .collect();
         // Filler work a real start may take the room of (`admission_redirect::is_filler`).
         let fillers = live
@@ -570,11 +606,17 @@ impl Hub {
             Some(why) => tracing::info!("session admitted with no lane cap: {why}"),
             None => {}
         }
+        // Low disk: this host's own reading under the registry floor the peer pick weighs.
+        let low_disk = super::admission_redirect::under_disk_floor(
+            &here.health,
+            crate::placement::disk_floor(registry.as_deref(), &here.name),
+        );
         let reason = super::admission_redirect::considered(
             &ask,
             verdict.uncapped.is_none(),
             verdict.over.is_some(),
             busy,
+            low_disk,
         );
         // The connected peers as the placement engine weighs them, once for the move
         // and the warning.
@@ -713,7 +755,9 @@ impl Hub {
         // or it is refused with where to start it (`holds_saturated`).
         if let Some(over) = verdict.over.as_ref()
             && holds_saturated(
-                saturated_hold_on(registry.as_deref(), |k| std::env::var(k).ok()),
+                saturated_hold_on(registry.as_deref(), machine.as_deref(), |k| {
+                    std::env::var(k).ok()
+                }),
                 busy,
                 &ask,
                 admitted.placed.is_some() || admitted.freed.is_some(),
@@ -814,6 +858,9 @@ impl Hub {
             // only the hub reaches, where the suggested start would fail with `no peer`.
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
+            // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
+            // a redirected start there fails for lack of gh and wt.
+            .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
         super::admission_scale_up::solo_pick(&mut verdict, registry);

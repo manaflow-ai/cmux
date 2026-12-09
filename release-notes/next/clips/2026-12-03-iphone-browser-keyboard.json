@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "In an iPhone browser tab the keyboard shortens the page without narrowing it, and the keys above it float as glass.",
+  "launch_args": ["-cmux-mobile-browser-events", "keyboard"],
+  "steps": [
+    {"title": "A browser tab opens", "wait": 1.5},
+    {"title": "A field takes focus: the keyboard rises, then goes", "wait": 6, "clip": true}
+  ],
+  "crop": [0, 0.3, 1, 0.7]
+}

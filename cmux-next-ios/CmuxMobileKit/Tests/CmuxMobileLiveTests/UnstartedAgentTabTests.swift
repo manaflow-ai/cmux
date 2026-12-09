@@ -82,12 +82,12 @@ private struct SilentDialer: MacLinkDialer {
         // Whatever the source says on open has reached the store and drawn by now (the store
         // reads its events on its own task; the old notice came in its first batch).
         for _ in 0..<40 where chat.clientError == nil {
-            try await Task.sleep(for: .milliseconds(25))
+            try await Task.sleep(for: .milliseconds(25)) // test: a window for a notice on open, which must not come; load only shortens it
         }
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .milliseconds(600)) // test: a window for a notice, which must not come, and for the screen to draw; load only shortens it
         for style in [UIUserInterfaceStyle.light, .dark] {
             window.overrideUserInterfaceStyle = style
-            try await Task.sleep(for: .milliseconds(300))
+            try await Task.sleep(for: .milliseconds(300)) // test: time for the style to draw before the screenshot, an attachment and not a check
             window.layoutIfNeeded()
             CATransaction.flush()
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { context in

@@ -31,10 +31,12 @@ The iPhone is the first of PHONES the runtime supports, unless the step names on
 candidate runtime that has it (2026-12-01: a host's newest iOS 27.2 runtime listed only iPhone Duo). The one
 other families it takes are the iPad mini: its window (744 x 1133 pt) stands in for an unfolded
 foldable iPhone's nearly square screen, which the app's Debug build lays out for (cmuxterm-hq
-docs/design/ios-foldable.md); and the 13-inch iPad App Review judges the app on (IPAD_13, the same
-list as ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), which
+docs/design/ios-foldable.md); and the iPads App Review judges the app on (IPAD_REVIEW: the iPad Air
+11-inch (M3) of the 2026-12-03 rejection and the 13-inch ones, IPAD_13, the same list as
+ios-review-gate.yml's iPad leg, cmux-next-ios/scripts/app_review_pick_simulator.py), which
 cmux-next-ios-sim.sh builds iPhone-only for, as that leg does. `--device ipad-13` takes the first of
-IPAD_13 the runtime has (fleet step arguments hold no parentheses). No other iPad. NAME
+IPAD_13 the runtime has, `--device ipad-air-11` the iPad Air 11-inch (M3) (fleet step arguments hold no
+parentheses). No other iPad. NAME
 is the device type's name ("iPhone 16e"), the same with commas for spaces ("iPhone,16e",
 since fleet step arguments hold no spaces), or its identifier's last part
 ("iPhone-SE-3rd-generation", for names with parentheses). A name the runtime does not
@@ -66,16 +68,27 @@ def version_key(runtime):
     return [int(x) if x.isdigit() else 0 for x in str(runtime.get("version", "0")).split(".")]
 
 
-# App Review's iPad: a 13-inch one (app_review_pick_simulator.py PREFERRED["ipad"], in its order).
+# App Review's iPads (app_review_pick_simulator.py PREFERRED["ipad"], in its order): the iPad Air
+# 11-inch (M3) App Review rejected 1.0.0 on (2026-12-03), and the 13-inch ones (2026-11-07).
+IPAD_AIR_11 = "iPad Air 11-inch (M3)"
+IPAD_AIR_11_ALIAS = "ipad-air-11"
 IPAD_13 = ("iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Air 13-inch (M3)")
 IPAD_13_ALIAS = "ipad-13"
+IPAD_REVIEW = (IPAD_AIR_11,) + IPAD_13
 # Device families a step may name: every iPhone, the iPad mini (an unfolded foldable's stand-in) and
-# the 13-inch iPads App Review uses.
-FAMILIES = ("iPhone", "iPad mini") + IPAD_13
+# the iPads App Review uses.
+FAMILIES = ("iPhone", "iPad mini") + IPAD_REVIEW
 
 
 def find_device(types, want):
     """The device type identifier and name for want among types ({name: identifier}), or raise SystemExit."""
+    if want.lower() == IPAD_AIR_11_ALIAS:
+        if IPAD_AIR_11 in types:
+            return types[IPAD_AIR_11], IPAD_AIR_11
+        raise SystemExit(
+            f"cmux-next-ios-sim.sh: device={want}: this runtime has no {IPAD_AIR_11}; "
+            f"available iPad types: {', '.join(sorted(k for k in types if k.startswith('iPad'))) or 'none'}"
+        )
     if want.lower() == IPAD_13_ALIAS:
         for name in IPAD_13:
             if name in types:
@@ -91,7 +104,7 @@ def find_device(types, want):
             return ident, name
     phones = sorted(types)
     raise SystemExit(
-        f"cmux-next-ios-sim.sh: device={want}: this runtime has no such iPhone, iPad mini or 13-inch iPad device type; "
+        f"cmux-next-ios-sim.sh: device={want}: this runtime has no such iPhone, iPad mini or App Review iPad device type; "
         f"available iPhone types: {', '.join(phones) or 'none'}"
     )
 

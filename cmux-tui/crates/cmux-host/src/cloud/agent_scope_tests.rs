@@ -13,10 +13,12 @@ fn sources() -> Vec<(PathBuf, String)> {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
             if path.is_dir() {
                 walk(&path, out);
-            } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs" {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    out.push((path, text));
-                }
+            } else if name.ends_with(".rs")
+                && !name.ends_with("_tests.rs")
+                && name != "tests.rs"
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                out.push((path, text));
             }
         }
     }

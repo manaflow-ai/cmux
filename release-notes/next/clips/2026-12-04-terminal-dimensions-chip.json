@@ -1,0 +1,80 @@
+{
+  "caption": "When a phone resizes a terminal, its size shows in the pane's top-right corner, and goes when the phone lets go.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "New workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Tour"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Show the Tour workspace",
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "focus"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Save a pretend phone",
+      "daemon": true,
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "clear; echo IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwoiIiJBIHByZXRlbmQgcGhvbmUgZm9yIGEgY211eCB0ZXJtaW5hbDogYXR0YWNoZXMgdG8gYSB0ZXJtaW5hbCBvdmVyIHRoZSBkYWVtb24gc29ja2V0IGFzIGFub3RoZXIKZGV2aWNlIChkZXZpY2Vfa2luZCBpcGhvbmUgYnkgZGVmYXVsdCksIHNvIHRoZSBNYWMncyBkaW1lbnNpb25zIGNoaXAgYW5kIENvbm5lY3RlZCBEZXZpY2VzIHNob3cgaXQuCgogICAgZmFrZV9kZXZpY2UucHkgWy0tc29ja2V0IFBBVEhdIFstLXRlcm1pbmFsIHRlcm1fLi4uXSBbLS1raW5kIGlwaG9uZV0gWy0tbmFtZSAiTWF5YSdzIGlQaG9uZSJdCiAgICAgICAgICAgICAgICAgICBbLS1jb2xzIDUwXSBbLS1yb3dzIDMwXSBbLS1jbGFpbS1hZnRlciAxXSBbLS1yZWxlYXNlLWFmdGVyIDhdIFstLWRldGFjaC1hZnRlciAxMl0KCkRlZmF1bHRzIGNvbWUgZnJvbSB0aGUgdGVybWluYWwgaXQgcnVucyBpbiAoQ01VWF9UVUlfU09DS0VULCBDTVVYX1RVSV9URVJNSU5BTF9JRCkuIFBoYXNlczogYXR0YWNoCihubyBzaXplIGNvdW50ZWQgdW5kZXIgbGFzdCBhY3RpdmU7IHVuZGVyIEZpdCB0aGUgU21hbGxlc3QgVmlld2VyIHRoZSB2aWV3cG9ydCBjb3VudHMgYXQgb25jZSksCmNsYWltIGFmdGVyIE4gcyAoYSBwaG9uZSBvcGVuaW5nIGEgZnVsbC1zY3JlZW4gYXBwKSwgcmVsZWFzZSBhZnRlciBNIHMgKGl0IGxlZnQgdGhlIGFwcCksIGRldGFjaAphZnRlciBLIHMuIEEgbmVnYXRpdmUgdGltZSBza2lwcyB0aGF0IHBoYXNlLiBTdGRsaWIgb25seS4KIiIiCmltcG9ydCBhcmdwYXJzZQppbXBvcnQganNvbgppbXBvcnQgb3MKaW1wb3J0IHNvY2tldAppbXBvcnQgc3lzCmltcG9ydCB0aHJlYWRpbmcKaW1wb3J0IHRpbWUKCgpjbGFzcyBMaW5rOgogICAgZGVmIF9faW5pdF9fKHNlbGYsIHBhdGgpOgogICAgICAgIHNlbGYuc29jayA9IHNvY2tldC5zb2NrZXQoc29ja2V0LkFGX1VOSVgsIHNvY2tldC5TT0NLX1NUUkVBTSkKICAgICAgICBzZWxmLnNvY2suY29ubmVjdChwYXRoKQogICAgICAgIHNlbGYuZmlsZSA9IHNlbGYuc29jay5tYWtlZmlsZSgicmIiKQogICAgICAgIHNlbGYubmV4dF9pZCA9IDAKICAgICAgICBzZWxmLnJlcGxpZXMgPSB7fQogICAgICAgIHNlbGYuY29uZCA9IHRocmVhZGluZy5Db25kaXRpb24oKQogICAgICAgIHNlbGYucmVhZGVyID0gdGhyZWFkaW5nLlRocmVhZCh0YXJnZXQ9c2VsZi5fcmVhZCwgZGFlbW9uPVRydWUpCiAgICAgICAgc2VsZi5yZWFkZXIuc3RhcnQoKQoKICAgIGRlZiBfcmVhZChzZWxmKToKICAgICAgICBmb3IgbGluZSBpbiBzZWxmLmZpbGU6CiAgICAgICAgICAgIHRyeToKICAgICAgICAgICAgICAgIG1lc3NhZ2UgPSBqc29uLmxvYWRzKGxpbmUpCiAgICAgICAgICAgIGV4Y2VwdCBWYWx1ZUVycm9yOgogICAgICAgICAgICAgICAgY29udGludWUgICMgYSBiaW5hcnkgT1VUUFVUIGZyYW1lIG9yIHBhcnRpYWwgbGluZTogbm90IG91cnMKICAgICAgICAgICAgaWYgaXNpbnN0YW5jZShtZXNzYWdlLCBkaWN0KSBhbmQgbWVzc2FnZS5nZXQoImlkIikgaXMgbm90IE5vbmU6CiAgICAgICAgICAgICAgICB3aXRoIHNlbGYuY29uZDoKICAgICAgICAgICAgICAgICAgICBzZWxmLnJlcGxpZXNbbWVzc2FnZVsiaWQiXV0gPSBtZXNzYWdlCiAgICAgICAgICAgICAgICAgICAgc2VsZi5jb25kLm5vdGlmeV9hbGwoKQoKICAgIGRlZiByZXF1ZXN0KHNlbGYsIGNtZCwgKipwYXJhbXMpOgogICAgICAgIHNlbGYubmV4dF9pZCArPSAxCiAgICAgICAgcmVxdWVzdF9pZCA9IHNlbGYubmV4dF9pZAogICAgICAgIHNlbGYuc29jay5zZW5kYWxsKGpzb24uZHVtcHMoeyJpZCI6IHJlcXVlc3RfaWQsICJjbWQiOiBjbWQsICoqcGFyYW1zfSkuZW5jb2RlKCkgKyBiIlxuIikKICAgICAgICB3aXRoIHNlbGYuY29uZDoKICAgICAgICAgICAgc2VsZi5jb25kLndhaXRfZm9yKGxhbWJkYTogcmVxdWVzdF9pZCBpbiBzZWxmLnJlcGxpZXMsIHRpbWVvdXQ9MTApCiAgICAgICAgICAgIHJlcGx5ID0gc2VsZi5yZXBsaWVzLnBvcChyZXF1ZXN0X2lkLCBOb25lKQogICAgICAgIGlmIHJlcGx5IGlzIE5vbmU6CiAgICAgICAgICAgIHJhaXNlIFN5c3RlbUV4aXQoZiJ7Y21kfTogbm8gcmVwbHkiKQogICAgICAgIGlmIHJlcGx5LmdldCgib2siKSBpcyBub3QgVHJ1ZToKICAgICAgICAgICAgcmFpc2UgU3lzdGVtRXhpdChmIntjbWR9OiB7cmVwbHkuZ2V0KCdlcnJvcicpfSIpCiAgICAgICAgcmV0dXJuIHJlcGx5LmdldCgiZGF0YSIpIG9yIHt9CgogICAgZGVmIHNlbmQoc2VsZiwgY21kLCAqKnBhcmFtcyk6CiAgICAgICAgc2VsZi5uZXh0X2lkICs9IDEKICAgICAgICBzZWxmLnNvY2suc2VuZGFsbChqc29uLmR1bXBzKHsiaWQiOiBzZWxmLm5leHRfaWQsICJjbWQiOiBjbWQsICoqcGFyYW1zfSkuZW5jb2RlKCkgKyBiIlxuIikKCgpkZWYgbWFpbigpOgogICAgcGFyc2VyID0gYXJncGFyc2UuQXJndW1lbnRQYXJzZXIoKQogICAgcGFyc2VyLmFkZF9hcmd1bWVudCgiLS1zb2NrZXQiLCBkZWZhdWx0PW9zLmVudmlyb24uZ2V0KCJDTVVYX1RVSV9TT0NLRVQiKSkKICAgIHBhcnNlci5hZGRfYXJndW1lbnQoIi0tdGVybWluYWwiLCBkZWZhdWx0PW9zLmVudmlyb24uZ2V0KCJDTVVYX1RVSV9URVJNSU5BTF9JRCIpKQogICAgcGFyc2VyLmFkZF9hcmd1bWVudCgiLS1raW5kIiwgZGVmYXVsdD0iaXBob25lIikKICAgIHBhcnNlci5hZGRfYXJndW1lbnQoIi0tbmFtZSIsIGRlZmF1bHQ9Ik1heWEncyBpUGhvbmUiKQogICAgcGFyc2VyLmFkZF9hcmd1bWVudCgiLS1kZXZpY2UtaWQiLCBkZWZhdWx0PSJERU1PLVBIT05FLTEiKQogICAgcGFyc2VyLmFkZF9hcmd1bWVudCgiLS1jb2xzIiwgdHlwZT1pbnQsIGRlZmF1bHQ9NTApCiAgICBwYXJzZXIuYWRkX2FyZ3VtZW50KCItLXJvd3MiLCB0eXBlPWludCwgZGVmYXVsdD0zMCkKICAgIHBhcnNlci5hZGRfYXJndW1lbnQoIi0tY2xhaW0tYWZ0ZXIiLCB0eXBlPWZsb2F0LCBkZWZhdWx0PTEpCiAgICBwYXJzZXIuYWRkX2FyZ3VtZW50KCItLXJlbGVhc2UtYWZ0ZXIiLCB0eXBlPWZsb2F0LCBkZWZhdWx0PTgpCiAgICBwYXJzZXIuYWRkX2FyZ3VtZW50KCItLWRldGFjaC1hZnRlciIsIHR5cGU9ZmxvYXQsIGRlZmF1bHQ9MTIpCiAgICBhcmdzID0gcGFyc2VyLnBhcnNlX2FyZ3MoKQogICAgaWYgbm90IGFyZ3Muc29ja2V0IG9yIG5vdCBhcmdzLnRlcm1pbmFsOgogICAgICAgIHJhaXNlIFN5c3RlbUV4aXQoIm5lZWRzIC0tc29ja2V0IGFuZCAtLXRlcm1pbmFsIChvciBydW4gaXQgaW4gYSBjbXV4IHRlcm1pbmFsKSIpCiAgICBsaW5rID0gTGluayhhcmdzLnNvY2tldCkKICAgIGlkZW50aXR5ID0gbGluay5yZXF1ZXN0KCJpZGVudGlmeSIpCiAgICBsaW5rLnJlcXVlc3QoInNldC1jbGllbnQtaW5mbyIsIG5hbWU9ImZha2UtZGV2aWNlIiwga2luZD0iZnJvbnRlbmQiLAogICAgICAgICAgICAgICAgIGNhcGFiaWxpdGllcz1bInNoYXJlZC1zaXppbmctdjEiXSwgZGV2aWNlX2tpbmQ9YXJncy5raW5kLCBkZXZpY2VfbmFtZT1hcmdzLm5hbWUsCiAgICAgICAgICAgICAgICAgZGV2aWNlX2lkPWFyZ3MuZGV2aWNlX2lkKQogICAgYXR0YWNoZWQgPSBsaW5rLnJlcXVlc3QoImF0dGFjaC1zdXJmYWNlIiwgZXhwZWN0ZWRfdGVybWluYWxfaWQ9YXJncy50ZXJtaW5hbCwKICAgICAgICAgICAgICAgICAgICAgICAgICAgIGV4cGVjdGVkX2dlbmVyYXRpb249aWRlbnRpdHkuZ2V0KCJnZW5lcmF0aW9uIiksIGNvbHM9YXJncy5jb2xzLCByb3dzPWFyZ3Mucm93cykKICAgIHN1cmZhY2UgPSBhdHRhY2hlZC5nZXQoInN1cmZhY2UiKQogICAgbGVhc2UgPSBhdHRhY2hlZC5nZXQoImxlYXNlIikKICAgIHByaW50KGYiYXR0YWNoZWQgc3VyZmFjZT17c3VyZmFjZX0gbGVhc2U9eyd5ZXMnIGlmIGxlYXNlIGVsc2UgJ25vJ30iLCBmbHVzaD1UcnVlKQogICAgc3RhcnQgPSB0aW1lLm1vbm90b25pYygpCgogICAgZGVmIGF0KHNlY29uZHMpOgogICAgICAgIGlmIHNlY29uZHMgPCAwOgogICAgICAgICAgICByZXR1cm4gRmFsc2UKICAgICAgICB0aW1lLnNsZWVwKG1heCgwLCBzdGFydCArIHNlY29uZHMgLSB0aW1lLm1vbm90b25pYygpKSkKICAgICAgICByZXR1cm4gVHJ1ZQoKICAgIGlmIGF0KGFyZ3MuY2xhaW1fYWZ0ZXIpOgogICAgICAgIGxpbmsuc2VuZCgicmVzaXplLWF0dGFjaGVkLXZpZXciLCBzdXJmYWNlPXN1cmZhY2UsIGxlYXNlPWxlYXNlLCBjb2xzPWFyZ3MuY29scywgcm93cz1hcmdzLnJvd3MpCiAgICAgICAgbGluay5zZW5kKCJzZXQtY2xpZW50LXNpemluZyIsIHN1cmZhY2U9c3VyZmFjZSwgZW5hYmxlZD1UcnVlLCBleGNsdXNpdmU9VHJ1ZSkKICAgICAgICBwcmludChmImNsYWltZWQge2FyZ3MuY29sc314e2FyZ3Mucm93c30iLCBmbHVzaD1UcnVlKQogICAgaWYgYXQoYXJncy5yZWxlYXNlX2FmdGVyKToKICAgICAgICBsaW5rLnNlbmQoInJlbGVhc2UtYXR0YWNoZWQtdmlldy1zaXplIiwgc3VyZmFjZT1zdXJmYWNlLCBsZWFzZT1sZWFzZSkKICAgICAgICBwcmludCgicmVsZWFzZWQiLCBmbHVzaD1UcnVlKQogICAgaWYgYXQoYXJncy5kZXRhY2hfYWZ0ZXIpOgogICAgICAgIGxpbmsuc29jay5jbG9zZSgpCiAgICAgICAgcHJpbnQoImRldGFjaGVkIiwgZmx1c2g9VHJ1ZSkKICAgICAgICByZXR1cm4KICAgIHdoaWxlIFRydWU6CiAgICAgICAgdGltZS5zbGVlcCgzNjAwKQoKCmlmIF9fbmFtZV9fID09ICJfX21haW5fXyI6CiAgICBzeXMuZXhpdChtYWluKCkpCg== | base64 -d > \"$TMPDIR/pretend-phone.py\" && echo saved\r"
+      ],
+      "wait": 3
+    },
+    {
+      "title": "A full-screen app on the pretend phone",
+      "daemon": true,
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "clear; python3 \"$TMPDIR/pretend-phone.py\" --claim-after 1 --release-after 5 --detach-after 6 > /dev/null 2>&1 &\r"
+      ],
+      "wait": 7,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.2,
+    0.0,
+    0.8,
+    0.7
+  ]
+}

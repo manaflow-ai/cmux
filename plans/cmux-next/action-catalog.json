@@ -17594,7 +17594,7 @@
         "is_palette_visible" : true,
         "palette_family" : null,
         "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
+        "palette_tier" : "daily"
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
@@ -17726,255 +17726,6 @@
         "workspace"
       ],
       "title" : "Reset Workspace Theme",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-        {
-          "isAskedInPalette" : false,
-          "isRequired" : true,
-          "isSuppliedByTarget" : false,
-          "isTargetDescription" : false,
-          "isTargetName" : false,
-          "kind" : "string",
-          "name" : "theme",
-          "suggestions" : {
-            "allowsMultiple" : false,
-            "otherTitle" : "Light and Dark Pair…",
-            "pinned" : [
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Use Ghostty Config",
-                "value" : "config"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine",
-                "value" : "Rose Pine"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine Moon",
-                "value" : "Rose Pine Moon"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Catppuccin Mocha",
-                "value" : "Catppuccin Mocha"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "TokyoNight",
-                "value" : "TokyoNight"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Gruvbox Dark",
-                "value" : "Gruvbox Dark"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Nord",
-                "value" : "Nord"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Vesper",
-                "value" : "Vesper"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Soft Blue",
-                "value" : "Soft Blue"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Clay Orange",
-                "value" : "Clay Orange"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Olive Grey",
-                "value" : "Olive Grey"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Rose Pine Dawn",
-                "value" : "Rose Pine Dawn"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Catppuccin Latte",
-                "value" : "Catppuccin Latte"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "GitHub Light Default",
-                "value" : "GitHub Light Default"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Soft Blue Light",
-                "value" : "Soft Blue Light"
-              },
-              {
-                "subtitle" : null,
-                "symbol" : null,
-                "title" : "Clay Orange Light",
-                "value" : "Clay Orange Light"
-              }
-            ],
-            "source" : "ghosttyThemes"
-          },
-          "title" : "Theme"
-        }
-      ],
-      "category" : "terminal",
-      "cliName" : "terminal set-theme",
-      "computed" : {
-        "canonical_action_id" : "terminal.setTheme",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "daily"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ThemeActionCatalog",
-      "hint" : null,
-      "id" : "terminal.setTheme",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "terminal",
-        "tab",
-        "theme",
-        "colors",
-        "ghostty",
-        "palette"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "contextMenu"
-      ],
-      "symbol" : "paintbrush",
-      "targets" : [
-        "tab"
-      ],
-      "title" : "Set Terminal Theme…",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "terminal",
-      "cliName" : "terminal clear-theme",
-      "computed" : {
-        "canonical_action_id" : "terminal.clearTheme",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "ThemeActionCatalog",
-      "hint" : null,
-      "id" : "terminal.clearTheme",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "terminal",
-        "tab",
-        "theme",
-        "reset",
-        "ghostty"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "contextMenu"
-      ],
-      "symbol" : "eraser",
-      "targets" : [
-        "tab"
-      ],
-      "title" : "Reset Terminal Theme",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -31622,7 +31373,7 @@
         "palette",
         "contextMenu"
       ],
-      "symbol" : "display",
+      "symbol" : "shareplay",
       "targets" : [
 
       ],
@@ -45883,6 +45634,93 @@
     },
     {
       "arguments" : [
+
+      ],
+      "category" : "terminal",
+      "cliName" : "action terminal-connected-devices",
+      "computed" : {
+        "canonical_action_id" : "terminal.connectedDevices",
+        "cli" : false,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : null,
+      "focuses" : false,
+      "group" : "TerminalActionCatalog",
+      "hint" : null,
+      "id" : "terminal.connectedDevices",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "iphone",
+        "phone",
+        "ipad",
+        "device",
+        "devices",
+        "connected",
+        "shared",
+        "size",
+        "sizing",
+        "resize",
+        "dimensions",
+        "columns",
+        "rows",
+        "grid",
+        "take over"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : {
+          "exempt" : "guiOnly"
+        },
+        "contextMenuExemption" : null,
+        "contextMenus" : [
+          {
+            "context" : "tab",
+            "folder" : null,
+            "group" : "identity",
+            "label" : null,
+            "parent" : null,
+            "rank" : 592,
+            "style" : "item"
+          }
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette",
+        "contextMenu"
+      ],
+      "symbol" : "iphone",
+      "targets" : [
+        "tab"
+      ],
+      "title" : "Connected Devices…",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
         {
           "isAskedInPalette" : false,
           "isRequired" : false,
@@ -49225,82 +49063,6 @@
         "pane"
       ],
       "title" : "Toggle Browser Design Mode",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "browser",
-      "cliName" : "browser toggle-react-grab",
-      "computed" : {
-        "canonical_action_id" : "toggleReactGrab",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "niche"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "BrowserActionCatalog",
-      "hint" : null,
-      "id" : "toggleReactGrab",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "browser",
-        "react",
-        "inspect"
-      ],
-      "mainMenu" : "view",
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-        "browserFocused"
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : null,
-        "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : "options",
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          }
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "menu"
-      ],
-      "symbol" : "hand.point.up.left",
-      "targets" : [
-        "pane"
-      ],
-      "title" : "Toggle React Grab",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -80430,6 +80192,80 @@
 
       ],
       "category" : "agents",
+      "cliName" : "action agent-pane-toggle-verbose-transcript",
+      "computed" : {
+        "canonical_action_id" : "agentPane.toggleVerboseTranscript",
+        "cli" : false,
+        "default_aliases" : [
+
+        ],
+        "is_palette_visible" : true,
+        "palette_family" : null,
+        "palette_suggestion_rank" : null,
+        "palette_tier" : "standard"
+      },
+      "defaultChord" : null,
+      "defaultShortcut" : null,
+      "description" : null,
+      "focuses" : false,
+      "group" : "AgentTranscriptActionCatalog",
+      "hint" : null,
+      "id" : "agentPane.toggleVerboseTranscript",
+      "isDebugOnly" : false,
+      "isDestructive" : false,
+      "isGlobalHotKey" : false,
+      "isPersonOnly" : false,
+      "keywords" : [
+        "agent",
+        "chat",
+        "verbose",
+        "transcript",
+        "ctrl+o",
+        "detail",
+        "thinking",
+        "tool output",
+        "hooks",
+        "full transcript"
+      ],
+      "mainMenu" : null,
+      "opensWorkspaceContent" : false,
+      "paletteTarget" : null,
+      "paletteTargetSource" : null,
+      "requires" : [
+        "agentPaneFocused"
+      ],
+      "shortcutFamily" : null,
+      "shortcutLabel" : null,
+      "startsTerminal" : false,
+      "surfacePlan" : {
+        "cli" : {
+          "exempt" : "guiOnly"
+        },
+        "contextMenuExemption" : "guiOnly",
+        "contextMenus" : [
+
+        ],
+        "mcpExemption" : null,
+        "palette" : "offered"
+      },
+      "surfaces" : [
+        "palette",
+        "keyboard"
+      ],
+      "symbol" : "doc.plaintext",
+      "targets" : [
+        "pane"
+      ],
+      "title" : "Show Verbose Transcript",
+      "waitsForKeyedCreate" : false,
+      "waitsForPerson" : false,
+      "waitsForResult" : false
+    },
+    {
+      "arguments" : [
+
+      ],
+      "category" : "agents",
       "cliName" : "action agent-chat-copy-identifier",
       "computed" : {
         "canonical_action_id" : "agentChat.copyIdentifier",
@@ -84065,7 +83901,14 @@
         "palette_tier" : "standard"
       },
       "defaultChord" : null,
-      "defaultShortcut" : null,
+      "defaultShortcut" : {
+        "key" : "y",
+        "modifiers" : [
+          "opt",
+          "shift",
+          "cmd"
+        ]
+      },
       "description" : "Moves a chat tab of this Mac to a Cloud machine: copies the chat's folder (--path, else the chat's own) to the machine (--machine machine:<id>, else a connected one, else any, else a new one), moves the chat there and opens it, keeping its session and history. An agent can ask only for its own chat, and its run ignores --path and --machine: it shows the person a card in that chat (Move, Not now, Always) and moves only when they click Move or Always, except that a chat in a folder the person already answered Always for moves at once.",
       "focuses" : false,
       "group" : "CloudActionCatalog",
@@ -84084,7 +83927,7 @@
         "remote",
         "sync"
       ],
-      "mainMenu" : null,
+      "mainMenu" : "file",
       "opensWorkspaceContent" : false,
       "paletteTarget" : null,
       "paletteTargetSource" : null,
@@ -84113,6 +83956,8 @@
       },
       "surfaces" : [
         "palette",
+        "keyboard",
+        "menu",
         "contextMenu"
       ],
       "symbol" : "icloud.and.arrow.up",
@@ -84142,7 +83987,14 @@
         "palette_tier" : "standard"
       },
       "defaultChord" : null,
-      "defaultShortcut" : null,
+      "defaultShortcut" : {
+        "key" : "y",
+        "modifiers" : [
+          "ctrl",
+          "shift",
+          "cmd"
+        ]
+      },
       "description" : "Brings a chat that a move from this Mac put on a Cloud machine back to this Mac: pulls its folder, moves the chat back, opens it here and closes the machine's tab. Only a person runs it: an agent's run (MCP, or the CLI from an agent's chat) is refused.",
       "focuses" : false,
       "group" : "CloudActionCatalog",
@@ -84162,7 +84014,7 @@
         "agent",
         "sync"
       ],
-      "mainMenu" : null,
+      "mainMenu" : "file",
       "opensWorkspaceContent" : false,
       "paletteTarget" : null,
       "paletteTargetSource" : null,
@@ -84191,6 +84043,8 @@
       },
       "surfaces" : [
         "palette",
+        "keyboard",
+        "menu",
         "contextMenu"
       ],
       "symbol" : "icloud.and.arrow.down",
@@ -87511,7 +87365,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Pauses the machine (--target machine:<id>); the run ends when the server has paused it, answering machine_id, target and status `paused`. A pause that takes longer than 30 s answers `pending: true` with status `pausing` and goes on; `cmux vm status` shows when it lands. `cmux cloud resume-machine --target machine:<id>` starts it again.",
+      "description" : "Pauses the machine (--target machine:<id>); the run ends when the server has paused it, answering machine_id, target and status `paused`. A pause that takes longer than 30 s answers `pending: true` with status `pausing` and goes on; `cmux cloud machine-status --target machine:<id>` shows when it lands. `cmux cloud resume-machine --target machine:<id>` starts it again.",
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -87585,7 +87439,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Resumes a paused machine (--target machine:<id>); the run ends when the server has resumed it, answering machine_id, target and status `running`. A resume that takes longer than 30 s answers `pending: true` with status `starting` and goes on; `cmux vm status` shows when it lands.",
+      "description" : "Resumes a paused machine (--target machine:<id>); the run ends when the server has resumed it, answering machine_id, target and status `running`. A resume that takes longer than 30 s answers `pending: true` with status `starting` and goes on; `cmux cloud machine-status --target machine:<id>` shows when it lands.",
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -92836,7 +92690,7 @@
         "palette",
         "contextMenu"
       ],
-      "symbol" : "link",
+      "symbol" : "link.icloud",
       "targets" : [
         "workspace",
         "tab"
@@ -97156,7 +97010,7 @@
       "arguments" : [
         {
           "isAskedInPalette" : false,
-          "isRequired" : true,
+          "isRequired" : false,
           "isSuppliedByTarget" : false,
           "isTargetDescription" : false,
           "isTargetName" : false,
@@ -97223,7 +97077,7 @@
       "targets" : [
 
       ],
-      "title" : "cmux Documentation…",
+      "title" : "cmux Documentation",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -131995,9 +131849,6 @@
       "terminal.resetFontSize" : [
         "font"
       ],
-      "terminal.setTheme" : [
-        "theme"
-      ],
       "workspace.newOnMachine" : [
         "machine"
       ],
@@ -132048,10 +131899,10 @@
       "tab.search",
       "terminal.decreaseFontSize",
       "terminal.increaseFontSize",
-      "terminal.setTheme",
       "toggleSidebar",
       "toggleSplitZoom",
-      "workspace.newOnMachine"
+      "workspace.newOnMachine",
+      "workspace.setTheme"
     ],
     "duplicates" : {
       "remote.copyError" : "copyWorkspaceSSHError",
@@ -132844,7 +132695,6 @@
       "tabs.overflow.scroll",
       "tabs.overflow.shrink",
       "taskManager.killProcess",
-      "toggleReactGrab",
       "updates.installEarlierBuild",
       "updates.rollback",
       "workspace.importClassic",

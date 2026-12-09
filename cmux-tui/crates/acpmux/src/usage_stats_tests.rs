@@ -159,6 +159,50 @@ fn a_claude_compact_boundary_with_post_tokens_updates_context_tokens() {
 }
 
 #[test]
+fn transcripts_outside_their_folder_are_found_through_one_shared_listing() {
+    // Claude: the cwd's folder has none; another project folder has it, plain or compressed.
+    let home = tempfile::tempdir().unwrap();
+    let (source, _) = claude(home.path());
+    let now = ms("2026-10-30T12:00:00Z");
+    std::fs::create_dir_all(home.path().join("projects/-other")).unwrap();
+    assert_eq!(locate(&source, ".jsonl", now), None);
+    let moved = home.path().join("projects/-elsewhere").join(format!("{SID}.jsonl"));
+    append(&moved, &[assistant("msg_1", "2026-10-30T11:00:00Z", usage(1, 0, 0, 1), false)]);
+    // The listing made at `now` answers until it is INDEX_TTL_MS old, then is made again.
+    assert_eq!(locate(&source, ".jsonl", now + 1000), None);
+    assert_eq!(locate(&source, ".jsonl", now + INDEX_TTL_MS), Some(moved.clone()));
+    let archived = moved.with_extension("jsonl.zst");
+    std::fs::rename(&moved, &archived).unwrap();
+    let later = now + 2 * INDEX_TTL_MS;
+    assert_eq!(locate(&source, ".jsonl", later), None);
+    assert_eq!(locate(&source, ".jsonl.zst", later), Some(archived.clone()));
+    // A file listed but gone since is not returned.
+    std::fs::remove_file(&archived).unwrap();
+    assert_eq!(locate(&source, ".jsonl.zst", later), None);
+
+    // Codex: a rollout far from its creation day, newest day first.
+    let home = tempfile::tempdir().unwrap();
+    let mut env = BTreeMap::new();
+    env.insert("CODEX_HOME".to_owned(), home.path().display().to_string());
+    let source = Source {
+        family: "codex".into(),
+        agent_session_id: SID.into(),
+        cwd: "/w".into(),
+        created_at: now,
+        argv: None,
+        env,
+        unprompted: false,
+    };
+    let old = home.path().join(format!("sessions/2026/09/01/rollout-a-{SID}.jsonl"));
+    let new = home.path().join(format!("sessions/2026/10/20/rollout-b-{SID}.jsonl"));
+    std::fs::create_dir_all(home.path().join("sessions/2026/10/30")).unwrap();
+    append(&old, &[json!({})]);
+    append(&new, &[json!({})]);
+    assert_eq!(locate(&source, ".jsonl", now), Some(new));
+    assert_eq!(locate(&source, ".jsonl.zst", now), None);
+}
+
+#[test]
 fn a_chat_whose_transcript_is_not_found_has_no_stats() {
     let home = tempfile::tempdir().unwrap();
     let (source, path) = claude(home.path());

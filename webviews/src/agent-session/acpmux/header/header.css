@@ -2,12 +2,12 @@
    "why do you still have this spacing and these separators"): square buttons (24px, on a 26px pitch) with no separators,
    one 16px glyph size (HEADER_GLYPH). At rest they are plain glyphs on the header with nothing behind them: no fill,
    border, shadow or band of the page's color (Leo 2026-10-25: "why do the icons have their own background border
-   situation instead of just being, you know, good"; 2026-11-02: "FOR THE FUCKING STUPID BACKGROUND ON THE FUCKING TOP
+   situation instead of just being, you know, good"; 2026-11-02: "For the stupid background on the top
    RIGHT ICONS TO BE REMOVED"). Only the button under the pointer shows the hover pill, and a toggle whose panel is
    open (or a button whose menu is open) shows the filled rounded square, as in his reference; the 24px square is the
    hit target. test/chat-header-tab-row-surface.test.ts keeps it so. The "..." menu (src/ui Menu) sits on the menu
    surface. */
-.acpmux-header-tools{flex:none;display:flex;align-items:center;gap:var(--acpmux-header-tool-gap,var(--grid-half-step))}
+.acpmux-header-tools{--ds-radius-control:var(--cmux-toolbar-button-radius,var(--cmux-button-radius,7px));flex:none;display:flex;align-items:center;gap:var(--acpmux-header-tool-gap,var(--grid-half-step))}
 .acpmux-header-tool-group{display:flex;align-items:center;gap:var(--acpmux-header-tool-gap,var(--grid-half-step));min-width:0}
 .acpmux-header-symbol{display:inline-block;flex:none;background:currentColor;pointer-events:none}
 /* HeaderIcon's glyph, SF Symbol mask or pack svg alike: the compact icon box (16px at the default interface size), so
@@ -564,4 +564,54 @@
   padding: calc(var(--ds-space-1) + var(--grid-half-step));
   overflow-wrap: anywhere;
   color: var(--agent-status-failure);
+}
+
+/* In-card floating chat header (Shell and Connected Tab Sheet): nothing on the left (the pane's
+   tab right above already names the chat) and no bar or blur across the middle. At scrollTop 0 the
+   transcript starts below the header via extraTopInset and the top-right tools sit as plain glyphs.
+   Once scrolled, only the compact top-right tool group takes an opaque card-surface pill so bubbles
+   and text in narrow splits pass underneath without colliding or bleeding through. */
+.acpmux-stage[data-shell-card] {
+  --acpmux-header-height: var(--cmux-card-header-height, 34px);
+}
+.acpmux-stage[data-shell-card] > .acpmux-header[data-shell-card] {
+  position: relative;
+  z-index: var(--layer-sticky);
+  padding: 0 var(--cmux-card-header-inset, 10px);
+  background: transparent;
+  pointer-events: none;
+}
+.acpmux-stage[data-shell-card]:not(:has(> [data-enter="top"], > .acpmux-checkpoint-review)) > .acpmux-scroll {
+  margin-top: calc(-1 * var(--acpmux-header-height, 34px));
+}
+.acpmux-stage[data-shell-card] > .acpmux-scroll :is(.acpmux-find, .acpmux-minimap) {
+  top: var(--acpmux-header-height, 34px);
+}
+.acpmux-header[data-shell-card] .acpmux-header-status-content {
+  pointer-events: auto;
+}
+/* Keep identical padding at rest and when scrolled so lifting the floating corner pill shifts no icon. */
+.acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
+  margin-inline-start: auto;
+  margin-inline-end: -3px;
+  padding: 2px 3px;
+  border-radius: calc(var(--cmux-toolbar-button-radius, var(--ds-radius-control)) + 3px);
+  pointer-events: auto;
+  background: transparent;
+  box-shadow: none;
+  transition:
+    background-color var(--acpmux-motion-hover, 120ms) var(--acpmux-motion-ease, ease-out),
+    box-shadow var(--acpmux-motion-hover, 120ms) var(--acpmux-motion-ease, ease-out);
+}
+/* Scrolled: lift only the compact top-right corner cluster onto an opaque card-surface pill. */
+.acpmux-stage[data-shell-card]:has(> .acpmux-scroll[data-fade-top]) > .acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
+  background: var(--agent-page-bg);
+  box-shadow:
+    0 0 0 0.5px var(--agent-border),
+    0 1px 4px color-mix(in srgb, #000 12%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-header[data-shell-card] .acpmux-handoff-header-tools {
+    transition: none;
+  }
 }

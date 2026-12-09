@@ -9,7 +9,7 @@ import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMe
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
-import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth } from "./modelMenuWidth";
+import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth, roomAround } from "./modelMenuWidth";
 
 let QuickModelColumns: typeof import("./QuickModelColumns").QuickModelColumns;
 
@@ -347,6 +347,36 @@ const click = async (node: HTMLElement) => {
   await act(async () => node.click());
   await settle();
 };
+/// The app links the page opens from now on (openAppLink clicks an anchor that bubbles to window), held back
+/// from jsdom's navigation.
+const watchLinks = () => {
+  const opened: string[] = [];
+  window.addEventListener("click", (event) => {
+    const link = event.composedPath().find((node) => node instanceof window.HTMLAnchorElement);
+    if (!link) return;
+    opened.push((link as HTMLAnchorElement).href);
+    event.preventDefault();
+  });
+  return opened;
+};
+
+// Chromium's scroll methods return a Promise (Chrome 158, CEF 159). The rail's reveal effect returned it,
+// React called it as the effect's cleanup on the next tab or on unmount, and the pane's boundary reloaded
+// the page: a New Tab Send that unmounts the picker reloaded the New Tab page.
+test("a scrollIntoView that returns a Promise never breaks a tab change or the menu's unmount", async () => {
+  fakeLayout = (window) => {
+    window.Element.prototype.scrollIntoView = function () {
+      return Promise.resolve();
+    } as unknown as Element["scrollIntoView"];
+  };
+  await openMenu();
+  await click(tab("Codex"));
+  // The first tab's effect ran before a tab was highlighted; this second change runs the Codex tab's cleanup.
+  await click(tab("Claude"));
+  expect(tab("Claude").hasAttribute("data-hl")).toBe(true);
+  await act(async () => root!.unmount());
+  root = undefined;
+});
 
 // An empty Starred tab has no model, so no account: its corner draws a plain person ring, not a
 // button (Lucas 2026-11-28: an empty corner read as missing).
@@ -1104,9 +1134,13 @@ test("the account card lists only the other accounts, then Add account…", asyn
   const add = [...card.querySelectorAll<HTMLElement>("[role=button]")].find(
     (node) => node.textContent === "Add account…",
   )!;
+  const opened = watchLinks();
   await click(add);
-  expect(document.querySelector('[role="dialog"].acpmux-add-account')).not.toBeNull();
+  // Settings > Models adds the account; the chat draws no sheet of its own.
+  expect(opened).toEqual(["cmux://settings/models"]);
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   expect(calls.added).toHaveLength(0);
+  expect(calls.open).toBe(false);
 });
 
 test("an account switch folds the card back to the avatar and keeps the menu open (#50998)", async () => {
@@ -1272,9 +1306,10 @@ test("the card keeps harnesses apart from accounts; a harness pick moves the che
     { name: "Claude Code (sr2 internal)", current: false },
   ]);
   expect(addRow()).toBe("Add account to Claude Code…");
+  const opened = watchLinks();
   await click(card.querySelector<HTMLElement>(".acpmux-cols-add")!);
-  // Claude Code's own sheet: its setup token is offered there.
-  expect(document.querySelector('[role="dialog"].acpmux-add-account input[value="token"]')).not.toBeNull();
+  // Every Add opens Settings > Models, where Claude Code's setup token is offered.
+  expect(opened).toEqual(["cmux://settings/models"]);
 });
 
 // cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
@@ -1634,9 +1669,9 @@ test("a harness this Mac does not have leads its list with its note and Install 
   expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
 });
 
-// cmux#68911: on Antigravity's card, Add account… opened a sheet whose only sign-in added a route to
-// the login agy already ran on, so nothing happened. It now runs that harness's own sign-in.
-test("Add account… on a one-login harness runs its own sign-in for that harness (#68911)", async () => {
+// Add account… on any harness's card opens Settings > Models, where its sign-in lives (Antigravity's
+// own Google sign-in included, cmux#68911), and never starts a sign-in or adds a route from the chat.
+test("Add account… on a one-login harness opens Settings > Models, not a sign-in in the chat", async () => {
   const antigravity: QuickFamily = {
     id: "agy",
     name: "Antigravity",
@@ -1654,15 +1689,11 @@ test("Add account… on a one-login harness runs its own sign-in for that harnes
   const add = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find(
     (node) => node.textContent === "Add account…",
   )!;
+  const opened = watchLinks();
   await click(add);
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"].acpmux-add-account')!;
-  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways[0]).toBe("Sign in with Antigravity");
-  await act(async () => {
-    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
-  });
-  await settle();
-  expect(calls.terminalLogins).toEqual(["agy"]);
+  expect(opened).toEqual(["cmux://settings/models"]);
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
+  expect(calls.terminalLogins).toEqual([]);
   expect(calls.added).toEqual([]);
 });
 
@@ -1772,4 +1803,181 @@ test("harness install/setup strip sits in the models column, not above the left 
   const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
+});
+
+// A trace of the real app (2026-12-06): a search for "o" matched 773 models, every match was drawn, and
+// each key restyled, measured and animated all of them (p95 117 ms a key). Only the rows near the view
+// draw now, and the keyboard still reaches, shows and lands a row far down the list.
+test("a search matching hundreds of models draws a view's worth of rows; the keyboard still reaches and lands a far one", async () => {
+  const many = (family: QuickFamily, name: string, count: number): QuickFamily => ({
+    ...family,
+    models: Array.from({ length: count }, (_, at) => model(family.id, `${name} ${String(at).padStart(3, "0")}`)),
+    more: [],
+  });
+  // Rows and headings 28 px tall, stacked under a 4 px padding in a models column 300 px tall (each
+  // empty block as tall as its style); jsdom lays nothing out.
+  fakeLayout = (window) => {
+    const proto = window.HTMLElement.prototype;
+    const heightOf = (node: HTMLElement) =>
+      node.matches(".acpmux-cols-row, .acpmux-cols-group") ? 28 : Number.parseFloat(node.style.height) || 0;
+    Object.defineProperty(proto, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return heightOf(this);
+      },
+    });
+    Object.defineProperty(proto, "offsetTop", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.parentElement?.matches("[role=listbox]")) return 0;
+        let top = 4;
+        for (let node = this.previousElementSibling; node; node = node.previousElementSibling)
+          top += heightOf(node as HTMLElement);
+        return top;
+      },
+    });
+    Object.defineProperty(proto, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.matches("[role=listbox]") ? 300 : 0;
+      },
+    });
+  };
+  const calls = await openMenu([many(claude, "Opus", 250), many(codex, "Sol", 220), gemini]);
+  await search("o");
+  const matches = 250 + 220 + 1;
+  const drawn = () => popup().querySelectorAll("[role=listbox] [role=option]").length;
+  const animated = () => popup().querySelectorAll("[role=listbox] :is([data-entering], [data-flipping])").length;
+  expect(drawn()).toBeGreaterThan(0);
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+  // Each drawn row names its place in the whole list.
+  expect(rows()[0]!.getAttribute("aria-setsize")).toBe(String(matches));
+
+  const steps = 150;
+  for (let step = 0; step < steps; step++) await press("ArrowDown");
+  const input = popup().querySelector<HTMLInputElement>(".acpmux-cols-search input")!;
+  const active = input.getAttribute("aria-activedescendant");
+  expect(active).toBe(`acpmux-cols-model-${steps}`);
+  const highlighted = document.getElementById(active!)!;
+  expect(highlighted.getAttribute("role")).toBe("option");
+  expect(highlighted.hasAttribute("data-hl")).toBe(true);
+  expect(highlighted.getAttribute("aria-posinset")).toBe(String(steps + 1));
+  // The column scrolled to it: its neighbours draw too, and still only a view's worth.
+  const listbox = popup().querySelector<HTMLElement>("[role=listbox]")!;
+  expect(listbox.scrollTop).toBeGreaterThan(0);
+  expect(listbox.querySelector(`[aria-posinset="${steps}"]`)).not.toBeNull();
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+
+  // A scroll back to the top draws the first rows again, under their heading, and keeps the highlight.
+  await act(async () => {
+    listbox.scrollTop = 0;
+    listbox.dispatchEvent(new dom!.window.Event("scroll"));
+  });
+  await settle();
+  expect(listbox.querySelector('[aria-posinset="1"]')).not.toBeNull();
+  expect(listbox.querySelector(".acpmux-cols-group")?.textContent).toContain("Claude");
+  expect(document.getElementById(active!)?.hasAttribute("data-hl")).toBe(true);
+  expect(drawn()).toBeLessThanOrEqual(60);
+
+  const name = highlighted.querySelector(".acpmux-cols-name")!.textContent;
+  await press("Enter");
+  expect(calls.picks.map((pick) => pick.name)).toEqual([name!]);
+  expect(calls.open).toBe(false);
+});
+
+// The Cloud plan's included models (cloudV2Inference.ts): an entry of the provider's own whose rows carry a note.
+// Austin 2026-12-06, on a narrow picker whose name wrapped one letter a line beside a note that never shrank and a
+// rail tooltip that read "Particle · CLI login".
+const particle: QuickFamily = {
+  id: "particle",
+  name: "Particle",
+  mark: "provider:cmux",
+  accountName: "Included with your plan",
+  models: [
+    { ...model("particle", "Particle-1"), tag: "Included · ZDR" },
+    { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+  ],
+  more: [],
+};
+
+test("a row with a note is marked for the one-line layout and its note names itself whole", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const tagged = row("DeepSeek V4.1 Flash");
+  expect(tagged.hasAttribute("data-tagged")).toBe(true);
+  const note = tagged.querySelector<HTMLElement>(".acpmux-cols-tag")!;
+  expect(note.textContent).toBe("Included · ZDR");
+  // Cut by a narrow menu, the note's tooltip says it whole.
+  expect(note.getAttribute("title")).toBe("Included · ZDR");
+  // The name comes first, then the note, then the check: the check never sits inside the note.
+  const order = [...tagged.children].map((child) => child.className.split(" ")[0]);
+  expect(order.indexOf("acpmux-cols-name")).toBeLessThan(order.indexOf("acpmux-cols-tag"));
+  expect(order.indexOf("acpmux-cols-tag")).toBeLessThan(order.indexOf("acpmux-cols-check"));
+  // A plain row is untouched.
+  await click(tab("Claude"));
+  expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
+});
+
+test("an entry the plan includes names that in its account corner, never CLI login", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
+  expect(avatar.getAttribute("title")).toBe("Particle · Included with your plan");
+  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+});
+
+test("menuSizeNames: included row notes never widen the menu; only short tags measure with the name", () => {
+  const base: QuickFamily = {
+    ...particle,
+    models: [model("particle", "Particle-1 (Lil Cmux)"), model("particle", "DeepSeek V4.1 Flash")],
+  };
+  const withNotes: QuickFamily = {
+    ...particle,
+    models: [
+      {
+        ...model("particle", "Particle-1 (Lil Cmux)"),
+        tag: "Included · Non-ZDR (1.5x)",
+        tagTitle: "Included with your plan · shared-data mode · 1.5× more included usage",
+      },
+      { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+    ],
+  };
+  expect(menuSizeNames([withNotes, claude])).toEqual(menuSizeNames([base, claude]));
+  const withBadge: QuickFamily = {
+    ...claude,
+    models: [{ ...model("claude", "Opus"), tag: "New" }],
+  };
+  expect(menuSizeNames([withBadge])).toContain("Opus  New");
+});
+
+test("roomAround: a flex-growing row note (.acpmux-cols-tag) never inflates measured menu chrome", () => {
+  installDom();
+  const makeRow = (withTag: boolean) => {
+    const rowEl = document.createElement("div");
+    rowEl.className = "acpmux-cols-row";
+    rowEl.style.paddingLeft = "8px";
+    rowEl.style.paddingRight = "8px";
+    rowEl.style.columnGap = "6px";
+    Object.defineProperty(rowEl, "clientWidth", { value: 260 });
+    const nameEl = document.createElement("span");
+    nameEl.className = "acpmux-cols-name";
+    nameEl.textContent = "Particle-1 (Lil Cmux)";
+    rowEl.appendChild(nameEl);
+    if (withTag) {
+      const tagEl = document.createElement("span");
+      tagEl.className = "acpmux-cols-tag";
+      tagEl.textContent = "Included · Non-ZDR (1.5x)";
+      tagEl.getBoundingClientRect = () => ({ width: 140 }) as DOMRect;
+      rowEl.appendChild(tagEl);
+    }
+    const checkEl = document.createElement("span");
+    checkEl.className = "acpmux-cols-check";
+    checkEl.getBoundingClientRect = () => ({ width: 14 }) as DOMRect;
+    rowEl.appendChild(checkEl);
+    document.body.appendChild(rowEl);
+    return { rowEl, nameEl };
+  };
+  const plain = makeRow(false);
+  const tagged = makeRow(true);
+  expect(roomAround(tagged.nameEl, 268)).toBe(roomAround(plain.nameEl, 268));
 });

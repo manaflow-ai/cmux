@@ -443,7 +443,7 @@ export function nearTrailingEdge(rect: Box, x: number, y: number, lane: number):
 
 // The computed overflow first: it needs only style, while scrollHeight and clientHeight lay the page
 // out. Under a streaming transcript that layout was a forced one every frame for each element on the
-// pointer's path (Leo: "we should be abel to get a buttry 120hz even when shit's going terribly");
+// pointer's path (Leo: "we should be abel to get a buttry 120hz even when stuff's going terribly");
 // most elements are not scrollers and now cost no layout at all.
 function overflows(element: Element, axis: "x" | "y"): boolean {
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);

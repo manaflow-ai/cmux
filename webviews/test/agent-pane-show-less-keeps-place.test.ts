@@ -2,7 +2,7 @@
 // Closing a long output from its Show less, scrolled down to at the transcript's end, keeps the
 // reader at the control they clicked (foldAnchor.ts `foldHoldTarget`): held by its row's top, the
 // row closed up above the view and the kept room left the view blank (review BLOCK at 5e59e449).
-// An opened call's line reads whole (Leo, ask-486cb2cec3: "why the fuck did you guys ffucking
+// An opened call's line reads whole (Leo, ask-486cb2cec3: "why did you guys
 // ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE"). Both are the transcript gallery's
 // own plays, each failing its own check.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";

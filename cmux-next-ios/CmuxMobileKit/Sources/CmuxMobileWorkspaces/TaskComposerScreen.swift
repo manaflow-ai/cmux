@@ -102,8 +102,8 @@ struct TaskComposerScreen: View {
                         .accessibilityIdentifier("taskComposer.leave.delete")
                     Button("Cancel", role: .cancel) {}
                 }
-                .photosPicker(isPresented: $choosingPhotos, selection: $photoItems,
-                              maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
+                .lazyPhotosPicker(isPresented: $choosingPhotos, selection: $photoItems,
+                                  maxSelectionCount: max(1, TaskDraft.imageLimit - draft.images.count), matching: .images)
                 .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result { Task { await addFiles(urls) } }
                 }
@@ -501,7 +501,8 @@ struct TaskComposerScreen: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(tinted ? theme.colors.onAccent.color : theme.colors.label3.color)
                 .frame(width: 38, height: 38)
-                .glassEffect(tinted ? .regular.tint(theme.colors.accent.color).interactive() : .regular, in: .circle)
+                // A plain filled circle like every send, never Liquid Glass of its own (Aziz 2026-12-03).
+                .cmuxMobilePressBackground(tinted ? theme.colors.accent.color : Color.cmuxMobileFill, in: .circle)
                 .overlay(alignment: .topTrailing) {
                     if count > 1 {
                         Text("\(count)")
@@ -519,7 +520,7 @@ struct TaskComposerScreen: View {
                 .fixedSize()
                 .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(.cmuxPressFillInLabel)
         .disabled(!enabled)
         .accessibilityLabel(count > 1 ? "Start \(count)" : "Start")
         .accessibilityValue("in \(draft.launch.title)")
@@ -586,12 +587,12 @@ struct TaskComposerScreen: View {
             let catalog = try await creator.agentCatalog(on: mac.id)
             // A Mac switched meanwhile: its own load answers.
             guard !Task.isCancelled else { return }
-            // Picks the Mac no longer offers (or a phone can't start) are dropped.
+            // Picks the Mac no longer offers (or can't run now) are dropped.
             creator.taskDraft.picks = creator.taskDraft.picks.filter { catalog.harness($0.harness)?.canStart == true }
             phase = .loaded(catalog)
         } catch {
             guard !Task.isCancelled else { return }
-            phase = .failed((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+            phase = .failed(UserFacingError.message(error))
         }
     }
 
@@ -773,7 +774,7 @@ struct TaskComposerBanner: View {
 }
 
 /// One agent's settings for New Task, each its own picker on what the Mac lists for it: Model,
-/// Effort (the model's levels), Mode (the modes a phone may start a chat in) and each of the
+/// Effort (the model's levels), Mode (every mode the agent reports) and each of the
 /// agent's other options (Fast mode, its own settings). A picker starts on the person's last pick
 /// for the agent (`WorkspaceCreator.settled`); one the Mac lists nothing for is left out.
 struct TaskComposerSettingsMenus: View {

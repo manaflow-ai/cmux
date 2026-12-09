@@ -55,7 +55,7 @@ concurrency:
   # A newer dispatch on the same branch replaces its older ladder. A post-merge call (inputs.sha set) is keyed by its
   # commit, job and caller run, so a batch run and its bisect probes never cancel one another.
   group: chat-size-ladder-${{ github.ref }}${{ inputs.sha && format('-{0}-{1}-call-{2}', inputs.sha, inputs.only, github.run_id) || '' }}
-  cancel-in-progress: ${{ inputs.sha == '' }}
+  cancel-in-progress: ${{ github.event_name != 'push' && (inputs.sha == '') }}
 
 permissions:
   contents: read
@@ -69,7 +69,7 @@ jobs:
     name: chat-size ladder, base vs head (advisory)
     # The push that registers this file (no sha: post-merge always passes one) starts no ladder.
     if: ${{ !(github.event_name == 'push' && inputs.sha == '') && (inputs.only == '' || inputs.only == 'ladder') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

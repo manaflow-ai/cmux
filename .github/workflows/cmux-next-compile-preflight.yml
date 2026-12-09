@@ -110,7 +110,7 @@ jobs:
       id-token: write
     # The router's answer (pr_router.py preflight_web); a push or a dispatch has no input and builds.
     if: ${{ inputs.web != 'false' || inputs.force_web }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Budget: a cache hit or an unchanged web source is under 30 s; a cold build on a warm runner about 2 min
     # (bun install from the runner's own package cache, then the four bundles).
     timeout-minutes: 8
@@ -159,7 +159,7 @@ jobs:
       # Not with publish false: nothing reads the consumer tree then (the live-base merge in the root is the build and
       # its source key), yet writing its ~69k files took 120-263 s on a VM runner guest's disk, and it was the step
       # running when 8 of 13 web bundle build jobs hit the 8 min timeout (2026-11-29 00-03Z, after the double
-      # build went in #66400). Leo: "stop waiting on ci to get these fucking things in".
+      # build went in #66400). Leo: "stop waiting on ci to get these things in".
       - name: The requested bundle source is the root checkout (a worktree, no second fetch)
         if: inputs.source_ref != '' && inputs.source_ref == github.sha && inputs.publish && steps.touched-early.outputs.web != 'false'
         env:

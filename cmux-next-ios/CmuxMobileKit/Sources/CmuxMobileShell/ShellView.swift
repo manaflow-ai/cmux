@@ -41,6 +41,9 @@ final class KeptModel<Model: AnyObject> {
         return made
     }
 
+    /// The kept model, if one was made.
+    var current: Model? { kept }
+
     func discard(cleanup: (Model) -> Void = { _ in }) {
         if let kept { cleanup(kept) }
         kept = nil
@@ -54,6 +57,11 @@ struct ShellView: View {
     @Environment(BillingModel.self) private var billing: BillingModel?
     @State private var shell: ShellModel
     @State private var inviteEmail = ""
+    /// Screen Sharing's DEV switch (``UnfinishedFeature/screenSharing``): a flip builds or ends the
+    /// service at once. Release builds ignore the stored value.
+    @AppStorage(UnfinishedFeature.screenSharing.switchKey) private var screenSharingSwitch = ""
+    /// WebRTC in the transport picker (hidden for v1): turned off while chosen, the link goes back to WireGuard.
+    @AppStorage(UnfinishedFeature.webrtcTransport.switchKey) private var webrtcSwitch = ""
     private let options: ShellLaunchOptions
     /// RootView's coordinator; it can arrive after the shell is built.
     private let live: LiveCoordinator?
@@ -87,8 +95,12 @@ struct ShellView: View {
                 store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
                 store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
             }
+            // A fixed path report for Settings → Transport → Connection and the DEV link overlay.
+            if auth.isMock, let demo = UserDefaults.standard.string(forKey: "cmux-mobile-link-report-demo") {
+                LinkOverlayHost.applyLaunchDemo(demo, to: store)
+            }
             #endif
-            if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
+            if let tab = options.initialTab.flatMap(RootTab.init(launchName:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
                 shell.settingsPath = [page]
@@ -111,6 +123,7 @@ struct ShellView: View {
         .ignoresSafeArea()
         #if DEBUG
         .modifier(BillingDemoSheet(billing: billing))
+        .modifier(LinkOverlayHost(store: shell.store))
         #endif
         .cmuxMobileToast($shell.toast)
         .modifier(LiveCallHost(shell: shell))
@@ -150,6 +163,15 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
+        // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
+        .onChange(of: shell.store.closeNotice?.id) { _, _ in
+            guard shell.tab != .workspaces, let notice = shell.store.closeNotice else { return }
+            shell.store.closeNotice = nil
+            shell.toast = CmuxMobileToast(symbol: notice.symbol, text: notice.text, detail: notice.detail,
+                                          action: notice.actionTitle.map { title in CmuxMobileToast.Action(title) { notice.copyDraft() } },
+                                          staysUntilDismissed: notice.lifetime == nil, shownFor: notice.lifetime)
+        }
         // Notification taps: open now, or once the Mac's tree places the tab.
         .onChange(of: NotificationRouter.shared.pending, initial: true) { _, route in
             guard let route else { return }
@@ -181,6 +203,9 @@ struct ShellView: View {
         .onChange(of: shell.lastOpenLocation) { _, location in
             shell.locationChanged(location)
         }
+        // The unfinished features' DEV switches apply live (UnfinishedFeature).
+        .onChange(of: screenSharingSwitch) { _, _ in shell.refreshScreenSharing() }
+        .onChange(of: webrtcSwitch) { _, _ in shell.settings.refreshOfferedTransport() }
         .modifier(WorkspaceDataObserver(shell: shell))
         .onChange(of: pushKinds, initial: true) { _, preferences in
             PushRegistration.shared.setPreferences(preferences)
@@ -206,13 +231,34 @@ struct ShellView: View {
             #if DEBUG
             if CommandLine.arguments.contains("-cmux-mobile-team-transparent") { DemoDriver(shell: shell).seedTransparentTeams() }
             KeyboardPinTrace.startIfRequested()
+            // Settings > Developer > Switches > Caret Trace: the composer's caret to a rolling file.
+            CaretTrace.attach()
+            // Before the demo: WorkspacesLaunchStatesUITests reads every frame of its first load.
+            LaunchBandMeter.startIfRequested()
+            MainStallWatchdog.startPingLogIfRequested()
+            PerfStallSampler.startLogIfRequested()
             NewTabLiveProbe.attach(shell)
+            PhoneNavRig.attach(shell)
+            // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
+            PerfHub.attach(shell)
+            // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
+            MockStripMac.start(shell.store)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            // `CMUX_MOBILE_DEBUG_TABBAR_PRESS=open|openprompt`: a page opens under a press held on the tab bar.
+            TabBarPressRig.attach(shell)
+            // `-cmux-mobile-mock-mac-standby starts|refuses|never`: Start cmux on an offline Mac (StartMacFromPhoneUITests).
+            MockMacStandby.runIfConfigured(store: shell.store)
+            // The stress fleet's chats come over acpmux's protocol from an in-app Mac (StressCodexMac).
+            StressCodexLink.install()
+            // `CMUX_MOBILE_STRESS_MOCK=N`: N workspaces of Codex chats, kept busy (Settings > Developer > Stress).
+            StressMockFleet.shared.seedFromEnvironment(into: shell.store)
+            // `CMUX_MOBILE_CHAT_BENCH=1`: the first stress chat opens by itself (the chat scroll bench runs in it).
+            ChatBenchLaunch.openIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
@@ -317,6 +363,8 @@ private struct LinkSettingsObserver: ViewModifier {
                 // moment) still shows the page: only the background hides it.
                 // Hidden pages stop painting on the Mac and give up the lane.
                 StreamedBrowserDirectory.shared.setAppActive(phase != .background)
+                // What the browser tabs keep between launches is in its file before the app can be suspended.
+                if phase == .background { NativeBrowserTabs.shared.saveSoon() }
                 // Relative times stop ticking unseen, and read the time at once on return.
                 MinuteClock.shared.setActive(phase != .background)
                 // The notification preview shows these chats' last messages.
@@ -354,6 +402,14 @@ private struct LiveCallHost: ViewModifier {
     let shell: ShellModel
     private let call = ChiefLiveCall.shared
     private let voice = AgentVoiceMode.shared
+    /// Voice mode is hidden for v1 (UnfinishedFeature.voice): with no account installed there is no
+    /// voice button in either composer and nothing starts the voice bar. A flip installs or removes it.
+    @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
+
+    private var voiceAccountID: String? {
+        guard UnfinishedFeature.voice.isEnabled(stored: voiceSwitch), shell.auth.isSignedIn else { return nil }
+        return shell.auth.user?.id
+    }
 
     func body(content: Content) -> some View {
         content
@@ -384,7 +440,7 @@ private struct LiveCallHost: ViewModifier {
                 call.configure(store: shell.store, accountID: user?.id,
                                userName: user?.name.split(separator: " ").first.map(String.init))
                 ChiefCallLauncher.shared.handler = { [shell] chief in shell.callChief(chief) }
-                voice.install(accountID: user?.id)
+                voice.install(accountID: voiceAccountID)
                 voice.openKeySettings = { [shell] in shell.openChiefCallSettings() }
                 // One audio line at a time: voice mode ends a Chief call, a Chief call ends voice mode.
                 voice.endOtherAudio = { [call] in call.close() }
@@ -392,6 +448,7 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.compose = { [weak shell] subject in shell?.messageChief(about: subject) }
                 ChiefMessenger.shared.composeText = { [weak shell] text in shell?.messageChief(text: text) }
             }
+            .onChange(of: voiceAccountID) { _, id in voice.install(accountID: id) }
             .onDisappear {
                 ChiefCallLauncher.shared.handler = nil
                 voice.install(accountID: nil)

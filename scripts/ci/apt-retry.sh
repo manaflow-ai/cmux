@@ -19,6 +19,14 @@
 # its deadline or apt says it could not connect, the next try points the Ubuntu archive and security sources at
 # the next mirror in APT_RETRY_MIRRORS. A mirror that is reachable but wrong still fails the install: red stays red.
 #
+# A deadline can also cut dpkg itself. On 2026-12-05 ("Swift to Rust FFI on Linux") an install unpacked from 11:20:58
+# to 11:30:16 on a slow disk and hit APT_RETRY_INSTALL_S mid-"Setting up". This script read the kill as an unreachable
+# archive, and the next apt-get failed at once with "E: dpkg was interrupted, you must manually run 'dpkg --configure
+# -a'", which it treated as fatal (exit 100). In another job the workflow's pre-checkout `timeout 40 apt-get install
+# git` left dpkg in that state for this script's first try. So every try starts with a bounded `dpkg --configure -a`
+# (nothing to do on a clean system); a try the deadline cut after dpkg started (every package had downloaded: the
+# archive answered) installs again without moving the mirror; and "dpkg was interrupted" is retried.
+#
 # Usage: apt-retry.sh INSTALL_ARGS...   e.g. apt-retry.sh -y -qq --no-install-recommends python3 zlib1g-dev
 # Runs as root directly, else through `sudo -n`.
 set -uo pipefail
@@ -41,6 +49,8 @@ bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh" --kill-after=10)
 opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
 mirror_sync='unexpected size|Mirror sync in progress|Hash Sum mismatch|File has unexpected size|Release file for .* is not valid yet|Some index files failed to download'
 unreachable='Connection failed|Could not connect|Unable to connect|Could not resolve|Temporary failure resolving|Connection timed out|Network is unreachable|No route to host'
+# dpkg's own lines: apt prints them only after every package was downloaded.
+dpkg_ran='^(Preparing to unpack|Unpacking|Setting up) '
 export DEBIAN_FRONTEND=noninteractive
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
@@ -56,9 +66,18 @@ use_mirror() {
   echo "apt-retry: the Ubuntu archive did not answer; using $to" >&2
 }
 
+# Finish a dpkg run a deadline (ours, or an earlier step's) cut, so apt-get does not refuse with "dpkg was
+# interrupted". Not part of the try's log: its "Setting up" lines are not the install's.
+finish_dpkg() {
+  command -v dpkg >/dev/null 2>&1 || return 0
+  ${as_root[@]+"${as_root[@]}"} "${bound[@]}" "$install_s" dpkg --configure -a >&2 ||
+    echo "apt-retry: dpkg --configure -a failed (exit $?); trying apt-get anyway" >&2
+}
+
 next_mirror=0
 for (( try = 1; try <= tries; try++ )); do
   rc=0
+  finish_dpkg
   {
     ${as_root[@]+"${as_root[@]}"} "${bound[@]}" "$update_s" apt-get update -qq "${opts[@]}" &&
       ${as_root[@]+"${as_root[@]}"} "${bound[@]}" "$install_s" apt-get install "${opts[@]}" "$@"
@@ -66,6 +85,14 @@ for (( try = 1; try <= tries; try++ )); do
   rc=${PIPESTATUS[0]}
   (( rc == 0 )) && exit 0
   (( try < tries )) || break
+  if (( rc == 124 || rc == 137 )) && grep -Eq "$dpkg_ran" "$log"; then
+    echo "apt-retry: the ${install_s}s deadline cut dpkg mid-install (try $try of $tries); the archive answered, so finishing dpkg and installing again" >&2
+    continue
+  fi
+  if grep -q 'dpkg was interrupted' "$log"; then
+    echo "apt-retry: dpkg was left mid-run (try $try of $tries); finishing dpkg and installing again" >&2
+    continue
+  fi
   if (( rc == 124 || rc == 137 )) || grep -Eq "$unreachable" "$log"; then
     if (( next_mirror < ${#mirrors[@]} )); then
       use_mirror "${mirrors[next_mirror]}"

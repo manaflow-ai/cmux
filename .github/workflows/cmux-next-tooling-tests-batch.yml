@@ -40,7 +40,7 @@ jobs:
   tooling-tests:
     name: tooling-tests
     if: ${{ (inputs.only == '' || inputs.only == 'tooling-tests') && github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 25
@@ -470,6 +470,11 @@ jobs:
         id: tt-ios-sim-appearance
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-appearance ')) }}
         run: python3 -I tests/test_ios_sim_appearance.py
+
+      - name: The UI-test iPhone skips the keyboard's slide-to-type card (ios-sim-keyboard.sh)
+        id: tt-ios-sim-keyboard
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-keyboard ')) }}
+        run: python3 -I tests/test_ios_sim_keyboard.py
 
       - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
         id: tt-ios-sim-one-build

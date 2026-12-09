@@ -55,7 +55,7 @@ test("a prompt with no attachments sends only its text, and an empty one sends n
 
 // The switch's queue holds the prompt as the chat's first row from the moment it is sent, so the
 // page becomes that chat once the folder is accepted, not after the start (Leo 2026-10-30: "I
-// SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN CHATS").
+// should be always able to satrt new chats").
 test("keeps the New Tab visible until its folder is accepted, then becomes the chat", async () => {
   let leaves = 0;
   let acceptFolder: ((folder: string) => void) | undefined;
@@ -103,7 +103,7 @@ test("a refused folder start settles instead of leaving the submit pending", asy
 
 // A busy Mac: acpmux took a minute and a half to give the harness a session ("pooled session failed
 // to start: no harness session within 90s"), and the New Tab sat on the typed prompt the whole time
-// (Leo 2026-10-30: "I TSHOULDN'T FUCKING MATTER IF MY COMPUTER IS LOADED"). The page becomes the chat
+// (Leo 2026-10-30: "I tshouldn't matter if my computer is loaded"). The page becomes the chat
 // at once with the prompt queued in it, and the prompt goes once the start answers.
 test("a start that takes two minutes opens the chat at once with the prompt queued", async () => {
   jest.useFakeTimers();

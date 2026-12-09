@@ -25,7 +25,10 @@ public struct EffectPickerGeometry: Equatable, Sendable {
     public let title: CGRect
     public let segments: CGRect
 
-    public init(sendButton: CGRect, width: CGFloat, safeTop: CGFloat, effectCount: Int = 4) {
+    /// `sides`: the screen's horizontal safe-area insets. The title and the
+    /// Bubble/Screen control centre on the safe band, clear of an iPhone
+    /// Duo's vertical system bar (on one side only; 0 on an iPhone in portrait).
+    public init(sendButton: CGRect, width: CGFloat, safeTop: CGFloat, effectCount: Int = 4, sides: ConversationSideInsets = .zero) {
         cancel = sendButton
         let count = CGFloat(max(1, effectCount))
         let height = 2 * Self.trackPadding + count * Self.dotSize + (count - 1) * (Self.dotPitch - Self.dotSize)
@@ -39,8 +42,8 @@ public struct EffectPickerGeometry: Equatable, Sendable {
             CGRect(x: sendButton.minX, y: track.minY + Self.trackPadding + CGFloat(index) * Self.dotPitch, width: Self.dotSize, height: Self.dotSize)
         }
         labelTrailing = track.minX - Self.labelGap
-        title = CGRect(x: 20, y: safeTop + 29, width: width - 40, height: 26.33)
-        segments = CGRect(x: (width - 240) / 2, y: safeTop + 70, width: 240, height: 32)
+        title = CGRect(x: sides.left + 20, y: safeTop + 29, width: width - sides.left - sides.right - 40, height: 26.33)
+        segments = CGRect(x: sides.left + (width - sides.left - sides.right - 240) / 2, y: safeTop + 70, width: 240, height: 32)
     }
 
     /// The draft bubble before an effect is picked: `size` is its body

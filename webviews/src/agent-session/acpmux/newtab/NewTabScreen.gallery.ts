@@ -97,7 +97,7 @@ const FF_OMNIBAR = {
     },
   ],
   workspaces: [
-    { id: "workspace-chief", name: "chief-pet-default-off", detail: "~" },
+    { id: "workspace-chief", name: "chief-default-off", detail: "~" },
     { id: "workspace-toolbar", name: "toolbar-diffviewer", detail: "~" },
     { id: "workspace-efficiency", name: "app-efficiency", detail: "~" },
   ],
@@ -804,41 +804,6 @@ export default agentPaneEntry({
         noFixedCreateButtons(ctx);
       },
     },
-    "fix-from-link": {
-      note: "A lone GitHub issue URL leaves the normal composer intact and offers the explicit Fix in a new worktree action beneath it.",
-      ready: newTab({
-        template: "minimal",
-        location: "https://github.com/manaflow-ai/cmux/issues/38426",
-        projects: [CWD],
-      }),
-      snapshot: noChat(manySessions(3), { listedSessions: true }),
-      play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".nt-fix-chip") !== null);
-        if (ctx.document.querySelector(".nt-fix-error")) throw new Error("the idle fix action shows an error");
-      },
-    },
-    "fix-from-link-error": {
-      note: "When checkout discovery fails, the Fix in a new worktree action stays in place and reports the host error inline beside the composer.",
-      ready: newTab({
-        template: "minimal",
-        location: "https://github.com/manaflow-ai/cmux/issues/38426",
-        projects: [CWD],
-      }),
-      snapshot: noChat(manySessions(3), { listedSessions: true }),
-      native: {
-        "chat.fix_from_link": {
-          nativeError: {
-            code: "fix.checkout_missing",
-            userMessage: "No local checkout found; choose its folder or clone it first.",
-          },
-        },
-      },
-      play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector<HTMLButtonElement>(".nt-fix-chip") !== null);
-        await ctx.click({ selector: ".nt-fix-chip" });
-        await ctx.waitFor(() => ctx.document.querySelector(".nt-fix-error[role=alert]") !== null);
-      },
-    },
     "layout-codex-tabs-above": {
       note: "Minimal keeps project, machine and model controls below the composer, with a free Fast bolt in the model picker.",
       ready: newTab({ template: "minimal" }),
@@ -924,7 +889,7 @@ export default agentPaneEntry({
           throw new Error("the New Tab + offers Search files, which it cannot run");
       },
     },
-    // Leo, 2026-10-31: "our + button is ass" / "inside chat and in the composer it's ass". New Tab's
+    // Leo, 2026-10-31: "our + button is bad" / "inside chat and in the composer it's bad". New Tab's
     // + is the chat composer's (ComposerPlusMenu): it opens over the project and machine pills above
     // the box, and its glass hides them (it draws outside the box's backdrop root).
     "attachment-menu-pills": {

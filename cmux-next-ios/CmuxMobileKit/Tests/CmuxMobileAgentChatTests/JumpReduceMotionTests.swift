@@ -117,6 +117,9 @@ import UIKit
         let transcript = try transcript(reducesMotion: true)
         defer { transcript.window.isHidden = true }
         let path = transcript.jump()
+        // The jump's own write is heard: a path that heard nothing would pass the cut check below
+        // without proving anything (it did, from #74389 until the transcript's offset was `dynamic`).
+        #expect(!path.offsets.isEmpty, "the jump wrote no offset an observer heard")
         #expect(transcript.cut(path) == nil, "no cut short of the bottom: \(path.offsets)")
         #expect(!path.opacities.contains { $0 < 1 }, "the transcript is never hidden: \(path.opacities)")
         let motion = transcript.motion()
@@ -131,13 +134,18 @@ import UIKit
     @Test func withoutReduceMotionTheLongJumpStillAnimates() throws {
         let transcript = try transcript(reducesMotion: false)
         defer { transcript.window.isHidden = true }
+        let bottom = transcript.bottomY
         let path = transcript.jump()
         let cut = try #require(transcript.cut(path), "the long jump cuts first: \(path.offsets)")
-        // One screen short of where the jump lands: rows measured as the cut lays them out can
-        // move the newest turn's bottom by a few points, which the jump follows (it re-targets).
+        // The cut is one screen short of the newest turn's bottom as it is when the jump starts.
+        #expect(abs(bottom - cut - transcript.scroll.bounds.height) < 1, "one screen short: cut \(cut), bottom \(bottom)")
+        // The cut's layout pass measures the rows near the newest turn, which can move its bottom
+        // (15 pt in a 2026-12-06 run: the spring then ran past the end and the list put it back).
+        // The spring lands where the content ends after that pass: the model value an animation
+        // writes at once.
         let landed = transcript.scroll.contentOffset.y
-        #expect(abs(landed - cut - transcript.scroll.bounds.height) < 12, "one screen short: cut \(cut), landed \(landed)")
-        #expect(abs(landed - transcript.bottomY) < 12)
+        #expect(abs(landed - transcript.bottomY) < 1,
+                "lands on the newest turn: landed \(landed), bottom \(transcript.bottomY) (\(bottom) when the jump started)")
     }
 }
 #endif

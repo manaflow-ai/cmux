@@ -5,7 +5,7 @@ import CmuxNextWakeupsTestSupport
 import Testing
 
 /// A toast's Details shows the details in the toast itself, never somewhere else (Leo 2026-10-29:
-/// "the FUCKING details are FUCKING STUPID BECAUSE IT TAKES YOU TO FUCKING SETTINGS????"). The
+/// "the details are stupid because it takes you to settings????"). The
 /// center owns whether they show (`showsDetails(serial:)`, `CmuxToastShown.showsDetails`); the host
 /// only draws it.
 @MainActor

@@ -33,12 +33,16 @@ mod archive_group_tests;
 mod archive_tests;
 pub mod check;
 pub mod doc;
+#[cfg(test)]
+mod drop_table_tests;
 pub mod migrate;
 pub mod mirror;
 pub mod model;
 #[cfg(test)]
 mod nested_pin_tests;
 pub mod order_key;
+#[cfg(test)]
+mod pin_in_group_tests;
 #[cfg(test)]
 mod pin_tests;
 pub mod plan;
@@ -60,7 +64,11 @@ pub mod view;
 #[cfg(test)]
 mod host_group_tests;
 #[cfg(test)]
+mod machine_forget_tests;
+#[cfg(test)]
 mod nested_group_tests;
+#[cfg(test)]
+mod unbounded_tests;
 
 pub use doc::Doc;
 pub use model::*;

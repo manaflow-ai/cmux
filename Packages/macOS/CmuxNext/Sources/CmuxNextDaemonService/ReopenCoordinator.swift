@@ -1,4 +1,4 @@
-import CmuxNextActions
+public import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextDaemon
 import Foundation
@@ -49,6 +49,10 @@ public final class ReopenCoordinator {
     private var closesByMachine: [String: MachineCloseState] = [:]
     private var closeWaiters: [CheckedContinuation<Void, Never>] = []
     private var reopenLanes: [String: Task<Void, Never>] = [:]
+    var nextCloseSizingWaiterID: UInt64 = 0
+    var activeCloseSizing: [String: Int] = [:]
+    var activeTabReopens: [String: Int] = [:]
+    var closeSizingWaiters: [String: [(id: UInt64, continuation: CheckedContinuation<Void, Never>)]] = [:]
     private var queuedReopenCount: Int = 0
     private var queuedReopenTail: Task<Void, Never>?
 
@@ -185,7 +189,7 @@ public final class ReopenCoordinator {
     public func endClose(
         _ token: CloseToken,
         succeeded: Bool,
-        currentClosedIDs: @MainActor () -> Set<String>,
+        currentClosedIDs: @escaping @MainActor () -> Set<String>,
         waitForClosedChange: @MainActor (@escaping @MainActor () -> Bool) async -> Void
     ) async {
         guard var state = closesByMachine[token.machineID], state.activeTokens.contains(token.id) else { return }
@@ -263,7 +267,7 @@ public final class ReopenCoordinator {
         on daemon: DaemonService,
         label: String,
         expectRecord: Bool = true,
-        run: @escaping @Sendable (DaemonConnection) async throws -> Void
+        run: @escaping DaemonCommandBody
     ) -> ActionWork {
         let token = beginClose(on: daemon, expectRecord: expectRecord)
         // task-owner: caller tracks returned ActionWork in ActionRegistry
@@ -297,19 +301,23 @@ public final class ReopenCoordinator {
     }
 
     /// Dispatches a reopen-newest action: synchronously when idle, or FIFO-queued behind pending closes/reopens.
-    public func dispatchReopen<Entry>(
+    /// `shown` runs in the turn that claims the entry, before the reopen is sent: the caller's own turn when idle
+    /// (what the reopen shows in the key's frame, tab-close/reopen-in-turn). Its result goes to `performClaimed`.
+    public func dispatchReopen<Entry, Shown>(
         track: (ActionWork) -> Void,
         pick: @escaping @MainActor () -> Entry?,
         key: @escaping @MainActor (Entry) -> (machineID: String, itemID: String),
-        performClaimed: @escaping @MainActor (Entry) async -> ActionWorkFailure?,
+        shown: @escaping @MainActor (Entry) -> Shown,
+        performClaimed: @escaping @MainActor (Entry, Shown) async -> ActionWorkFailure?,
         onEmpty: @escaping @MainActor () -> ActionWorkFailure?
     ) {
         guard shouldQueueReopen else {
             guard let entry = pick() else { _ = onEmpty(); return }
             let pair = key(entry)
             guard tryClaim(machineID: pair.machineID, itemID: pair.itemID) else { return }
+            let shown = shown(entry)
             // task-owner: caller tracks returned ActionWork in ActionRegistry
-            track(Task { await performClaimed(entry) })
+            track(Task { await performClaimed(entry, shown) })
             return
         }
         // task-owner: caller tracks returned ActionWork in ActionRegistry
@@ -319,7 +327,8 @@ public final class ReopenCoordinator {
                     guard let entry = pick() else { return nil }
                     let pair = key(entry)
                     guard self.tryClaim(machineID: pair.machineID, itemID: pair.itemID) else { return nil }
-                    return { await performClaimed(entry) }
+                    let shown = shown(entry)
+                    return { await performClaimed(entry, shown) }
                 },
                 fallback: onEmpty
             )
