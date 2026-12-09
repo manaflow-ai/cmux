@@ -138,6 +138,12 @@ test("FormDialog without inputs focuses primary submit button instead of Cancel"
     ),
   );
   await settleReact();
+  // Base UI moves initial focus in a timer after the popup opens: let those timers run.
+  for (let tick = 0; tick < 5; tick++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
   const submitBtn = dom.window.document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   expect(dom.window.document.activeElement === submitBtn).toBe(true);
   expect(closed).toBe(0);

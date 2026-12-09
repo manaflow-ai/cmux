@@ -23,13 +23,15 @@ export interface FormDialogProps {
 
 export function FormDialog({ title, lead, onClose, onSubmit, actions, busy, wide, children }: FormDialogProps) {
   // The first field takes focus (else the primary submit action): the sheet's first decision.
-  const formRef = useRef<HTMLFormElement | null>(null);
-  const initialFocus = () =>
-    formRef.current?.querySelector<HTMLElement>("input:not([type=file]), textarea") ??
-    formRef.current?.querySelector<HTMLElement>('.lg-form-actions button[type="submit"]') ??
-    formRef.current?.querySelector<HTMLElement>('.lg-form-actions button[aria-keyshortcuts="Enter"]') ??
-    formRef.current?.querySelector<HTMLElement>(".lg-form-actions button") ??
-    null;
+  const first = useRef<HTMLElement | null>(null);
+  const frame = (node: HTMLFormElement | null) => {
+    first.current =
+      node?.querySelector<HTMLElement>("input:not([type=file]), textarea") ??
+      node?.querySelector<HTMLElement>('.lg-form-actions button[type="submit"]') ??
+      node?.querySelector<HTMLElement>('.lg-form-actions button[aria-keyshortcuts="Enter"]') ??
+      node?.querySelector<HTMLElement>(".lg-form-actions button") ??
+      null;
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!busy) onSubmit?.();
@@ -56,10 +58,10 @@ export function FormDialog({ title, lead, onClose, onSubmit, actions, busy, wide
       label={title}
       className={`ui-glass ui-glass-floats lg-form${wide ? " wide" : ""}`}
       backdropClassName="lg-scrim"
-      initialFocus={initialFocus}
+      initialFocus={first}
     >
       <form
-        ref={formRef}
+        ref={frame}
         className="lg-form-frame"
         // The form says why a field is wrong in its own status line: the browser's validation bubble
         // (an email field's) would stop the submit before it, so it is off.
