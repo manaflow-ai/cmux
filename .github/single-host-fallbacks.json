@@ -369,10 +369,6 @@
       "fallback": "another runner pool",
       "after_minutes": 10
     },
-    "SIGNER_HANDOFF_RUNNER": {
-      "fallback": "none by design: unset skips the one-shot job (its if: needs the variable), and the keys must land on the one signing Mac named, so no other pool may take it",
-      "after_minutes": 5
-    },
     "CI_OVERFLOW_LINUX_L": {
       "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
       "after_minutes": 5
