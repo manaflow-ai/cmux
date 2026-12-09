@@ -8,9 +8,9 @@
 // so that is the jump.").
 //
 // The reader parks 1200 px up a running turn, the turn's calls finish and its reply comes in (and,
-// with a queue, the queued prompts run and the queue card leaves the bottom stack), then the reader
-// wheels back down to the end in 40 px steps and on past it. At each step the rows in view move
-// up by what the wheel scrolled and no more nor less; then, at rest at the end, they hold still.
+// with a queue, a steer is read before the queued prompts run). The visible row holds still while
+// parked. The reader then wheels back to the end in 40 px steps and on past it. At each step the
+// rows in view move up by what the wheel scrolled. At rest at the end, they hold still.
 // Any other move is the transcript moving content under the viewport ("px moved"), which is 0.
 //
 // One chat of 40 finished turns and a running one (support/papercutChat.ts) through the pane's dev
@@ -101,22 +101,47 @@ await requireBrowserLane("agent-pane-scrolled-up-bottom-trim.test.ts", async () 
   const cases: {
     name: string;
     session?: Record<string, unknown>;
-    arrive: PapercutStep[];
+    arrivals: { name: string; steps: PapercutStep[] }[];
     /// Attach only the newest records and hold every older page's reply until the reader is back at the
     /// end with the room kept: the page then lands above them, which must not eat the room nor move them.
     olderPageAtEnd?: true;
   }[] = [
-    { name: "calls and a reply", arrive: runningTurnEnds },
+    { name: "calls and a reply", arrivals: [{ name: "turn ends", steps: runningTurnEnds }] },
     {
-      name: "calls, a reply and the queue's prompts",
+      name: "a steer, a reply and the queue's prompts",
       session: { steering: true, queuePaused: false, queued: queue.length, queue },
-      arrive: [
-        ...runningTurnEnds,
-        ...queuedRuns("q-1", queue[0]!.prompt, 1),
-        ...queuedRuns("q-2", queue[1]!.prompt, 2),
+      arrivals: [
+        {
+          name: "steer arrives",
+          steps: [
+            [
+              "mux",
+              "user_message",
+              {
+                text: "Keep the answer short",
+                promptId: "steer-1",
+                turnId: "turn-run",
+                steer: true,
+                client: "pane",
+                _meta: { origin: { actor: "person" } },
+              },
+            ],
+          ],
+        },
+        {
+          name: "steer is read",
+          steps: [["mux", "steer_read", { promptId: "steer-1", turnId: "turn-run" }]],
+        },
+        { name: "first turn replies and ends", steps: runningTurnEnds },
+        { name: "first queued prompt runs", steps: queuedRuns("q-1", queue[0]!.prompt, 1) },
+        { name: "second queued prompt runs", steps: queuedRuns("q-2", queue[1]!.prompt, 2) },
       ],
     },
-    { name: "calls and a reply, then an older page lands", arrive: runningTurnEnds, olderPageAtEnd: true },
+    {
+      name: "calls and a reply, then an older page lands",
+      arrivals: [{ name: "turn ends", steps: runningTurnEnds }],
+      olderPageAtEnd: true,
+    },
   ];
 
   /// Waits until the transcript and the stack hold still over 12 painted frames, and no finite
@@ -210,14 +235,28 @@ await requireBrowserLane("agent-pane-scrolled-up-bottom-trim.test.ts", async () 
           expect(rest.fromEnd).toBeLessThanOrEqual(1);
           for (let moved = 0; moved < 1200; moved += STEP) await wheel(page, -STEP);
           await settle(page);
-          for (const [dir, kind, msg] of each.arrive) pane.record(kind, msg, dir);
-          await settle(page);
+          const beforeArrivals = await view(page);
+          expect(beforeArrivals.fromEnd).toBeGreaterThan(600);
+          const anchor = beforeArrivals.tops[Math.floor(beforeArrivals.tops.length / 2)];
+          if (!anchor) throw new Error("No visible transcript row at the parked position");
+          const [anchorId, anchorTop] = anchor;
+          const expectParked = (after: View, stage: string) => {
+            const top = after.tops.find(([id]) => id === anchorId)?.[1];
+            if (top === undefined) throw new Error(`${stage}: parked row ${anchorId} left the viewport`);
+            expect(Math.abs(top - anchorTop), `${stage}: parked row ${anchorId} moved`).toBeLessThanOrEqual(1);
+          };
+
+          for (const arrival of each.arrivals) {
+            for (const [dir, kind, msg] of arrival.steps) pane.record(kind, msg, dir);
+            await settle(page);
+            expectParked(await view(page), arrival.name);
+          }
           // fixed-wait: past the page's own arrival holds (a sent prompt's room is held FLOOR_HOLD_MS on its
           // timer), so what the reader comes back down to is what those timers left, not what they will cut.
           await page.waitForTimeout(500);
           await settle(page);
           const parked = await view(page);
-          // Still where the reader parked: arrivals never pull a reader who scrolled up down.
+          expectParked(parked, "after arrival holds");
           expect(parked.fromEnd).toBeGreaterThan(600);
           /// Each step: [what the wheel could scroll, how far the rows in view moved down beyond it].
           const steps: [number, number][] = [];
