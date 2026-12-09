@@ -192,7 +192,7 @@ and by a relay with exactly the same rights and the same audit record.
 | --- | --- | --- | --- |
 | **SSH** | company servers, any machine you can `ssh` to | the person's own `ssh` and its config (bastions, certificates, hardware keys) | no new port, no listener, nothing new for a firewall to allow. The remote end is the host's cmux started by the SSH login. Always available; the enrollment path. |
 | **Direct** | same LAN, VPN, private mesh network | the host listens on TCP on addresses the person named | off by default; bound to named interfaces only, never to all; one TCP port; works where UDP is blocked. |
-| **Relay** | NAT both sides, Cloud machines, web proxies | both ends make an outbound HTTPS WebSocket on port 443 to a relay | passes web proxies and TLS inspection because the session inside is end-to-end. A company may run its own relay; the relay is one small stateless program. No relay is used unless configured. |
+| **Relay** | NAT both sides, Cloud machines, web proxies | both ends make an outbound HTTPS WebSocket on port 443 to a relay | passes web proxies and TLS inspection because the session inside is end-to-end. A company may run its own relay; the relay is one small stateless program. No relay is used unless configured; there is no default relay for now. |
 
 The client keeps an ordered list of routes per host and uses the first that answers; a
 better route found later takes over at a resume point with no visible change. A route is
@@ -307,6 +307,6 @@ it.
 1. The better rule for agent sign-in on a person's own hosts (D7 is "for now").
 2. Auto-open the browser split when a dev server starts (today: the mark only).
 3. A Cloud Space's idle rule for a machine with no attached client and no running agent.
-4. Who runs the default relay for people with no company relay, and whether a person with no
-   account may use it.
+4. A default relay: none for now (Lawrence, 2026-12-09), so reach is SSH and Direct until a
+   person or a company configures a relay; a default relay comes later.
 5. Whether mesh-identity enrollment (4.5) is on by default on a personal machine.
