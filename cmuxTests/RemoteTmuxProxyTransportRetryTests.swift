@@ -2488,6 +2488,13 @@ private struct FuzzTransportProfile: RemoteTmuxTransportProfile {
         }
     }
 
+    var keepsStreamAcrossNetworkOutages: Bool {
+        switch shape {
+        case .persistentRemote: return et.keepsStreamAcrossNetworkOutages
+        case .plainSSH: return ssh.keepsStreamAcrossNetworkOutages
+        }
+    }
+
     func commandLengthOverrun(
         sessionName: String, mode: RemoteTmuxControlAttachMode
     ) -> (actual: Int, budget: Int)? {
