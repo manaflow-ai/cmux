@@ -120,6 +120,14 @@ class WorkflowRatchet(unittest.TestCase):
         self.assertNotIn("apt-get update", text)
         self.assertIn("scripts/ci/apt-retry.sh", text)
 
+    def test_ensure_swift_updates_only_through_the_retrying_script(self) -> None:
+        # Its own bounded `apt-get update` loop never moved off a stalled archive: 5 of 9 mobile-core-linux runs on
+        # feat-cmux-next failed "could not install libcurl4-openssl-dev" in 255 s with no apt line (2026-12-09).
+        text = (ROOT / "scripts" / "ci" / "ensure-swift.sh").read_text(encoding="utf-8")
+        code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+        self.assertFalse([line for line in code if "apt-get update" in line], "ensure-swift.sh runs its own apt-get update")
+        self.assertTrue(any('apt-retry.sh"' in line for line in code), "ensure-swift.sh does not call apt-retry.sh")
+
 
 def write_stub(directory: Path, name: str, body: str) -> None:
     path = directory / name

@@ -64,10 +64,10 @@ class ScreenShareBudgetGateTests(unittest.TestCase):
 
     def test_cut_before_judgement_is_a_fail_naming_the_last_stage(self):
         self.assertEqual(self.gate(SHIM, "init"), 0)
-        self.assertEqual(self.gate(SHIM, "mark-stage", "eval started on cmux18"), 0)
+        self.assertEqual(self.gate(SHIM, "mark-stage", "eval started on host-a"), 0)
         rec = self.record()
         self.assertEqual((rec["verdict"], rec["stage"], rec["last_stage_reached"]),
-                         ("fail", "unknown", "eval started on cmux18"))
+                         ("fail", "unknown", "eval started on host-a"))
 
 
 if __name__ == "__main__":

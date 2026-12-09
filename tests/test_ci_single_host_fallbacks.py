@@ -526,9 +526,9 @@ class SingleHostFallbacks(unittest.TestCase):
         return self.scan({"x.yml": f"jobs:\n  a:\n    runs-on: {json.dumps(value)}\n"}, policy)
 
     def test_review_f1_a_constant_fromjson_label_is_read(self) -> None:
-        """Review F1 on #40894: `fromJSON('["glaeda-runner-cmux22-new"]')` stayed unresolved and the label loop
+        """Review F1 on #40894: `fromJSON('["glaeda-runner-cmux82-new"]')` stayed unresolved and the label loop
         read only resolved values, so the undeclared label passed. A constant fromJSON is its labels now."""
-        label = "glaeda-runner-cmux22-new"
+        label = "glaeda-runner-cmux82-new"
         for value in (f"${{{{ fromJSON('[\"{label}\"]') }}}}", f"${{{{ fromJSON('\"{label}\"') }}}}",
                       f"${{{{ fromJSON('{{\"mac\": \"{label}\"}}').mac }}}}",
                       f"${{{{ fromJSON('{{\"mac\": \"{label}\"}}')['MAC'] }}}}",
@@ -552,7 +552,7 @@ class SingleHostFallbacks(unittest.TestCase):
                 self.assertEqual(wj.expression_values(expression), expected)
 
     def test_review_f1_a_label_inside_an_unresolved_part_is_read(self) -> None:
-        label = "glaeda-runner-cmux22-new"
+        label = "glaeda-runner-cmux82-new"
         findings = self.runs_on(f"${{{{ fromJSON(needs.a.outputs.x || '[\"{label}\"]') }}}}")
         self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
 
@@ -614,7 +614,7 @@ class SingleHostFallbacks(unittest.TestCase):
 
 
     def test_review_f3_a_literal_fromjson_runner_array_is_scanned(self) -> None:
-        label = "glaeda-runner-cmux22-review"
+        label = "glaeda-runner-cmux82-review"
         findings = self.runs_on(f"${{{{ fromJSON('[\"{label}\"]') }}}}")
         self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
 

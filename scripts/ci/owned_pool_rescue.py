@@ -83,7 +83,7 @@ next re-run, which every runs-on sends to retry_runner (Blacksmith) from
 attempt 3 on, so a refusal costs two re-runs at most. cmux-next is the
 exception: the bot's first re-run (attempt 2) already drops the stale placement
 label and overflows to the free Blacksmith slot macos-placement found, else the
-owned side label (claude-sr2, 2026-10-21: under saturation a second mini queue
+owned side label (a coordinator, 2026-10-21: under saturation a second mini queue
 cost a pull request another rescue window and its running jobs). The sweeper
 still watches that attempt 2, since it stays on the minis when no slot was
 free; one on Blacksmith has no job waiting on an owned label, so it is never

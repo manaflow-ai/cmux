@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -150,6 +151,12 @@ class SignerOnly(unittest.TestCase):
 
 class HandoffContract(unittest.TestCase):
     SOURCE = "a" * 40
+    REF = "refs/heads/nightly-next"
+
+    def setUp(self):
+        ref = patch.dict(os.environ, {"GITHUB_REF": self.REF})
+        ref.start()
+        self.addCleanup(ref.stop)
 
     def packed(self, tmp: Path) -> tuple[Path, dict]:
         out = tmp / "handoff"
@@ -157,7 +164,8 @@ class HandoffContract(unittest.TestCase):
         archive = out / pb.ARCHIVE_NAME
         archive.write_bytes(b"unsigned app bytes")
         env = {"GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": pb.BUILD_JOB, "RUNNER_NAME": "m4pro-3",
-               "NIGHTLY_BUILD_SHA": self.SOURCE}
+               "NIGHTLY_BUILD_SHA": self.SOURCE, "GITHUB_REF": self.REF, "CMUX_BUILD_CLEAN_ENV": "trusted-only-runner",
+               "CMUX_CI_FLEET_CACHE_OFF": "1"}
         with patch.dict(os.environ, env):
             manifest = pb.write_manifest(archive)
         return out, manifest
@@ -205,6 +213,46 @@ class HandoffContract(unittest.TestCase):
                 self.assertEqual(pb.check_handoff(out, RUN, self.SOURCE, manifest["sha256"])["sha256"], manifest["sha256"])
             with self.assertRaises(reuse.reuse.Miss):
                 pb.check_handoff(out, RUN, self.SOURCE, "c" * 64)
+
+    def test_pack_records_the_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, manifest = self.packed(Path(tmp))
+            self.assertEqual((manifest["ref"], manifest["clean_env"], manifest["cache_trust"]),
+                             (self.REF, "trusted-only-runner", "off"))
+
+    def test_the_build_anywhere_rule_refuses_each_misfit(self):
+        """The signer admits by digest plus provenance, never by host (signer-service.md, the build-anywhere rule)."""
+        import nightly_release_product_reuse as reuse
+
+        cases = {
+            "pull request ref": ({"ref": "refs/pull/1/merge"}, None, "not a trusted ref"),
+            "no ref": ({"ref": ""}, None, "not a trusted ref"),
+            "another trusted ref": ({"ref": "refs/heads/main"}, None, "not this run's"),
+            "unclean environment": ({"clean_env": "unknown"}, None, "environment is unknown"),
+            "unrecorded environment": ({"clean_env": None}, None, "environment is unrecorded"),
+            "pull-request-written cache": ({"cache_trust": "pr-writable"}, None, "caches that are pr-writable"),
+            "unrecorded cache": ({"cache_trust": None}, None, "caches that are unrecorded"),
+        }
+        for name, (change, expected_ref, needle) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                out, manifest = self.packed(Path(tmp))
+                manifest = {**manifest, **change}
+                manifest = {k: v for k, v in manifest.items() if v is not None}
+                (out / pb.MANIFEST_NAME).write_text(json.dumps(manifest))
+                with self.assertRaises(reuse.reuse.Miss) as raised:
+                    pb.check_handoff(out, RUN, self.SOURCE, manifest["sha256"], expected_ref)
+                self.assertIn(needle, str(raised.exception))
+        for env in pb.CLEAN_ENVS:
+            with self.subTest(env), tempfile.TemporaryDirectory() as tmp:
+                out, manifest = self.packed(Path(tmp))
+                (out / pb.MANIFEST_NAME).write_text(json.dumps({**manifest, "clean_env": env}))
+                pb.check_handoff(out, RUN, self.SOURCE, manifest["sha256"])
+
+    def test_provenance_defaults_refuse_an_unknown_builder(self):
+        self.assertEqual(pb.provenance({})["clean_env"], "unknown")
+        self.assertEqual(pb.provenance({})["cache_trust"], "unknown")
+        self.assertEqual(pb.provenance({"RUNNER_ENVIRONMENT": "github-hosted"})["clean_env"], "ephemeral-vm")
+        self.assertEqual(pb.provenance({"CMUX_CACHE_TRUST": "trusted-writes-only"})["cache_trust"], "trusted-writes-only")
 
 
 class Install(unittest.TestCase):

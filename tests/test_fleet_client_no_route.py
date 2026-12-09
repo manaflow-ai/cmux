@@ -93,7 +93,7 @@ class FleetClientNoRouteTests(unittest.TestCase):
                         "if sys.argv[1] == 'probe':\n    sys.exit(8)\n"
                         "Path(sys.argv[2], 'ci-client.py').write_text('')\n")
         env = dict(os.environ, CONTROLLER="http://controller.invalid", RUNNER_TEMP=str(tmp), GITHUB_ENV=str(tmp / "env"),
-                   RUNNER_NAME="cmux8s-mac-mini-glaeda-19", GITHUB_ACTION_PATH=str(action), HOME=str(tmp))
+                   RUNNER_NAME="cmux68s-glaeda-19", GITHUB_ACTION_PATH=str(action), HOME=str(tmp))
         out = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", fetch_step()], env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stdout)
