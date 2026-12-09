@@ -1,4 +1,5 @@
-import { authenticate, type Principal } from "../auth.ts"
+import type { Principal } from "@cmux/ownership"
+import { authenticate } from "../auth.ts"
 import type { Env } from "../env.ts"
 import { readRawBody, timingSafeEqual } from "../ingress/verify.ts"
 import { handleAdminFlags } from "./admin.ts"
