@@ -277,6 +277,7 @@ tests/test_ci_self_hosted_downloads_are_fresh.py
 tests/test_ci_session_label_routing.py
 tests/test_ci_settings_catalog_keys.py
 tests/test_ci_setup_bun_cache_layout.py
+tests/test_ci_shadow_digest_budget.py
 tests/test_ci_shadow_release_publisher.py
 tests/test_ci_shard1_background.py
 tests/test_ci_shed_superseded_runs.py
