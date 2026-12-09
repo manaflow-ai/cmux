@@ -46,9 +46,10 @@ or, building the app in the step:
 Local, on a built app (never on a laptop in use):
   cef-tab-bench.py --tag T --app "<...>/cmux DEV T.app" [--rounds 6] [--sessions light,stress] [--json F]
 """
-import argparse, glob, json, os, signal, socket, subprocess, sys, tempfile, time
+import argparse, glob, json, os, signal, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # bench_arms, also under `python3 -I`
+from bench_debug_rpc import debug_rpc  # noqa: E402
 import bench_arms  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
 from state_wait import wait_stable, wait_until  # noqa: E402
@@ -98,22 +99,7 @@ app = None
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def action(name, args=None, timeout=60, focus=True):

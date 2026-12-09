@@ -5,7 +5,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// Borderless icon button with gray hover and press fills (no accent color).
-final class ChromeIconButton: ClickableButton {
+final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private let density = DensityBinding()
     /// The pack icon the button draws (`BrowserToolbarReport.icons`).
     private(set) var iconName = IconName.placeholder
@@ -62,7 +62,7 @@ final class ChromeIconButton: ClickableButton {
         density.update { [weak self] in
             guard let self else { return }
             // The tab's ratio on its own side (Lucas 2026-11-15: one shape at every density).
-            layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: side(toolbar: toolbar))
+            layer?.cornerRadius = OmnibarStyle.toolbarButtonCornerRadius(for: self, isToolbar: toolbar, side: side(toolbar: toolbar))
             applyIcon()
             onDensityChange?(); updateFill()
         }
@@ -227,7 +227,7 @@ final class ChromeIconButton: ClickableButton {
     var isMenuOpen = false {
         didSet {
             guard isMenuOpen != oldValue else { return }
-            if !isMenuOpen { hover?.refresh() }
+            if !isMenuOpen { if pressTracker == nil { holdsPress = false }; hover?.refresh() }
             updateFill()
         }
     }
@@ -306,7 +306,7 @@ final class ChromeIconButton: ClickableButton {
         MainRunLoopBlock.perform { [weak self] in
             guard let self, window != nil else { return }
             isMenuOpen = true
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: 2), in: self)
+            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: PopupPlacement.defaultGap), in: self)
             isMenuOpen = false
         }
     }
