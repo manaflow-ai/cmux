@@ -89,7 +89,6 @@ cmux-tui/crates/acpmux/src/hub/live_models.rs	3
 cmux-tui/crates/acpmux/src/hub/live_name.rs	1
 cmux-tui/crates/acpmux/src/hub/media_handles.rs	1
 cmux-tui/crates/acpmux/src/hub/memory_inbox.rs	1
-cmux-tui/crates/acpmux/src/hub/mod.rs	1
 cmux-tui/crates/acpmux/src/hub/model_probe.rs	3
 cmux-tui/crates/acpmux/src/hub/offer_results.rs	1
 cmux-tui/crates/acpmux/src/hub/peer_snapshot/warm.rs	2
@@ -111,6 +110,7 @@ cmux-tui/crates/acpmux/src/hub/silent_turn.rs	1
 cmux-tui/crates/acpmux/src/hub/stale_host_respawn.rs	1
 cmux-tui/crates/acpmux/src/hub/stalled_turn.rs	1
 cmux-tui/crates/acpmux/src/hub/startup.rs	3
+cmux-tui/crates/acpmux/src/hub/status_write.rs	1
 cmux-tui/crates/acpmux/src/hub/subagent_retry.rs	2
 cmux-tui/crates/acpmux/src/hub/subagent_retry_manual.rs	1
 cmux-tui/crates/acpmux/src/hub/subsessions.rs	2
