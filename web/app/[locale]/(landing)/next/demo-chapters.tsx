@@ -29,25 +29,11 @@ function Shortcut({ keys }: { keys: Keycap[] }) {
   );
 }
 
-function Arrow({ flip }: { flip?: boolean }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d={flip ? "M10 3 5 8l5 5" : "m6 3 5 5-5 5"}
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 /**
- * A demo row whose side column is a carousel that follows its recording:
- * one card for the feature on screen (its title, one line and shortcut
- * keycaps), a segmented bar for every feature, and arrows. Clicking a
- * segment or an arrow jumps the recording to that feature.
+ * A demo row whose side column follows its recording: every feature it
+ * shows as a step, the one on screen opened to its line and shortcut
+ * keycaps, with a rail that fills as the recording plays. Clicking a step
+ * jumps the recording to it.
  */
 export function DemoChapters({
   title,
@@ -97,10 +83,6 @@ export function DemoChapters({
     video.play().catch(() => {});
   };
 
-  const prev = chapters[(active - 1 + chapters.length) % chapters.length];
-  const next = chapters[(active + 1) % chapters.length];
-  const count = (n: number) => String(n).padStart(2, "0");
-
   return (
     <section ref={rowRef} className="grid gap-5 lg:grid-cols-[20rem_minmax(0,1fr)] lg:gap-10">
       <div className="lg:sticky lg:top-24 lg:self-start lg:pt-1">
@@ -109,59 +91,38 @@ export function DemoChapters({
           {body}
         </p>
 
-        <div className="next-carousel mt-7">
-          <div className="next-carousel-head">
-            <span className="next-carousel-count">
-              {count(active + 1)}
-              <span> / {count(chapters.length)}</span>
-            </span>
-            <span className="next-carousel-nav">
-              <button type="button" aria-label={prev.title} onClick={() => jump(active - 1)}>
-                <Arrow flip />
-              </button>
-              <button type="button" aria-label={next.title} onClick={() => jump(active + 1)}>
-                <Arrow />
-              </button>
-            </span>
-          </div>
-
-          <div className="next-carousel-bar">
-            {chapters.map((chapter, index) => (
+        <ol className="next-steps mt-7">
+          {chapters.map((chapter, index) => (
+            <li
+              key={chapter.key}
+              className={`next-step${index === active ? " is-active" : ""}`}
+            >
+              <span className="next-step-rail" aria-hidden="true">
+                <span style={{ height: `${fill(index) * 100}%` }} />
+              </span>
               <button
-                key={chapter.key}
                 type="button"
-                className="next-carousel-seg"
-                aria-label={chapter.title}
+                className="next-step-title"
                 aria-current={index === active ? "step" : undefined}
                 onClick={() => jump(index)}
               >
-                <span style={{ width: `${fill(index) * 100}%` }} />
+                {chapter.title}
               </button>
-            ))}
-          </div>
-
-          {/* Every slide sits in the same cell so the column keeps the
-              tallest one's height and nothing below it jumps. */}
-          <div className="next-carousel-slides" aria-live="polite">
-            {chapters.map((chapter, index) => (
-              <div
-                key={chapter.key}
-                className={`next-carousel-slide${index === active ? " is-active" : ""}`}
-                aria-hidden={index !== active}
-              >
-                <span className="next-carousel-title">{chapter.title}</span>
-                <span className="next-carousel-body">{chapter.body}</span>
-                {chapter.shortcuts && (
-                  <span className="next-carousel-keys">
-                    {chapter.shortcuts.map((keys, i) => (
-                      <Shortcut key={i} keys={keys} />
-                    ))}
-                  </span>
-                )}
+              <div className="next-step-detail" aria-hidden={index !== active}>
+                <div>
+                  <p className="next-step-body">{chapter.body}</p>
+                  {chapter.shortcuts && (
+                    <span className="next-step-keys">
+                      {chapter.shortcuts.map((keys, i) => (
+                        <Shortcut key={i} keys={keys} />
+                      ))}
+                    </span>
+                  )}
+                </div>
               </div>
-            ))}
-          </div>
-        </div>
+            </li>
+          ))}
+        </ol>
       </div>
       <div className="min-w-0">{children}</div>
     </section>
