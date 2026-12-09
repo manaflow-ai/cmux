@@ -40,6 +40,7 @@ TAG=""
 LAUNCH=0
 NO_LIVE_CODE=0
 BUILD_ONLY=0
+RAW=0
 # 1: a tagged Debug --launch loads its web UI from this checkout's dev server (--no-live-web: 0).
 LIVE_WEB="${CMUX_RELOAD_LIVE_WEB:-1}"
 LIVE_WEB_URL=""
@@ -733,7 +734,8 @@ usage() {
 Usage: ./scripts/reload.sh --tag <name> [options]
 
 A web or daemon change needs no build: `cmux app try .` copies your NIGHTLY and
-swaps your code into the copy. This script is for changes that need a build.
+swaps your code into the copy. An agent's reload of such a tree runs that instead
+and says so (--raw, or CMUX_RAW=1, builds anyway).
 
 Options:
   --tag <name>           Required. Short tag for parallel builds (e.g., feature-xyz-lol).
@@ -1241,6 +1243,10 @@ while [[ $# -gt 0 ]]; do
       BUILD_ONLY=1
       shift
       ;;
+    --raw)
+      RAW=1
+      shift
+      ;;
     --keep-app)
       KEEP_APP="${2:-}"
       if [[ -z "$KEEP_APP" ]]; then
@@ -1368,6 +1374,35 @@ if [[ -z "$TAG" ]]; then
   usage
   exit 1
 fi
+
+# One door (Leo, 2026-12-08: "we replace the commands that you run. It should just be routed directly over. You can
+# override to have the normal command if you want"): an agent's reload of a tree whose change needs no new app is
+# `cmux app try .` (a copy of the NIGHTLY with this tree's web and daemon swapped in, beside it), not a build.
+# hot-verify.py plan decides against the NIGHTLY; anything it cannot answer, a failed try, --build-only (a script that
+# wants the bundle), --raw or CMUX_RAW=1 builds as before. One line says which and how long.
+reload_fast_path() {
+  [[ "$RAW" -ne 1 && "${CMUX_RAW:-}" != 1 && -z "${CMUX_FAST_PATH_DEPTH:-}" && "$BUILD_ONLY" -ne 1 ]] || return 1
+  [[ -n "${CLAUDECODE:-}" || -n "${ACPMUX_SESSION_ID:-}${ACPMUX_SESSION_NAME:-}" ]] || compgen -e | grep -q '^CODEX_' || return 1
+  local nightly="${CMUX_RELOAD_TRY_APP:-/Applications/cmux NIGHTLY.app}" repo started=$SECONDS needs
+  [[ -d "$nightly" ]] && command -v cmux >/dev/null 2>&1 || return 1
+  repo="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+  needs="$(python3 "$repo/scripts/cmux-next/hot-verify.py" plan --source "dir:$repo" --app "$nightly" --json 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin).get("needs_build"))' 2>/dev/null || true)"
+  if [[ "$needs" != False ]]; then
+    [[ "$needs" == True ]] && echo "fast path: this tree needs a new app binary: building tag $TAG ($((SECONDS - started)) s to decide)" >&2
+    return 1
+  fi
+  if (cd "$repo" && CMUX_FAST_PATH_DEPTH=1 cmux app try .); then
+    echo "fast path: cmux app try . (this tree needs no new app) in $((SECONDS - started)) s; --raw builds tag $TAG" >&2
+    exit 0
+  fi
+  echo "fast path: cmux app try . did not take it: building tag $TAG" >&2
+  return 1
+}
+reload_fast_path || true
+# The build below is the routed path: its own xcodebuild and cargo calls run as typed (the fast-path shim on PATH
+# passes every call through while this is set).
+export CMUX_FAST_PATH_DEPTH=1
 
 # A dogfood tag's --release is the bench configuration: optimized as Release (-O, whole module, no DEBUG) with the
 # debug.* socket commands that the dogfood gate, the smoke, the journeys and the benches drive. The fleet recipe
