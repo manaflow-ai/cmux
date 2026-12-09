@@ -53,6 +53,12 @@ Mac): `git cow add -b BRANCH PATH [COMMIT]` takes `git worktree add`'s arguments
   removes only the removable ones, with a plain `git worktree remove`. Never remove a worktree with
   unpushed commits or uncommitted files; report it. Removing one also deletes its ignored files
   (screenshots, receipts), so ask the user before you `--apply` on worktrees that are not yours.
+- **Build output.** `python3 scripts/cmux_worktree.py targets` lists the Cargo targets (22-60 GB each on
+  cmux-tui) of this clone's worktrees and of the same-origin checkouts beside it; `--apply` deletes only those
+  whose branch is done (HEAD landed, or its PR merged or closed at HEAD) and that are not in use (no process
+  working in the checkout, idle 6 h, cargo's lock free). `add` runs it in the background at most every 6 hours
+  (`CMUX_WORKTREE_TARGETS_GC=0`: never). On a Mac with the fleet client an agent's cargo runs on the fleet:
+  `scripts/cargo-fleet ARGS` ([cmux-tui](../../cmux-tui/AGENTS.md#rust-builds-on-a-persons-mac-the-fleet)).
 - **Old worktrees.** `python3 scripts/cmux_worktree.py dedupe` lists how much of the idle (24 h)
   worktrees' unchanged tracked files could share the seed's blocks; `--apply` clones them in place,
   with the git index lock held, keeping each file's content and mtime. Changed files are never touched.

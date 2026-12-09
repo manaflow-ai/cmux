@@ -44,6 +44,11 @@ path = "tests/test_agent_instructions.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_cargo_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_cargo_guard.py"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse find/rg/du walks of ~, / and the worktree farm (cmux#74402). Run it yourself: python3 tests/test_agent_scan_guard.py"
@@ -1646,6 +1651,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_workflow_mac_nounset_empty_array.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_worktree_targets.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_worktree_targets.py"
 
 [[test]]
 path = "tests/test_xcode_build_timeline.py"

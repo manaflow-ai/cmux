@@ -1529,6 +1529,9 @@ class ZigProvisionTest(unittest.TestCase):
         self.assertEqual(binary, tree / "cmux-tui/target/release/cmux-tui")
         self.assertIsInstance(zig_s, float)
         self.assertEqual([c[0][0] for c in calls], ["cargo", "bash", "cargo"])
+        # The macOS daemon has to build here: the agent cargo guard lets it link (scripts/agent-cargo/cc).
+        self.assertEqual([calls[0][1]["env"]["CMUX_LOCAL_CARGO"], calls[2][1]["env"]["CMUX_LOCAL_CARGO"]],
+                         ["hot-verify", "hot-verify"])
         env = calls[1][1]["env"]
         self.assertEqual(env["ZIG_FORCE_LOCAL_INSTALL"], "1")
         self.assertEqual(env["GHOSTTY_ZIG_SOURCE"], "ghostty-next")

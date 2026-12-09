@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Run a cargo command of this checkout on the build fleet instead of this Mac.
+
+    scripts/cargo-fleet test -p acpmux some_test        # from the checkout or any folder in it
+    scripts/cargo-fleet --dry-run clippy -p cmux-config  # print the fleet command, run nothing
+
+The command runs in the same folder of the checkout (the top runs in cmux-tui/), with the working
+tree as it is now, uncommitted edits included. Where it goes:
+
+  rbx      the fleet's Rust builder (when `rbx` is on PATH): the checkout is synced to a lane named
+           after this worktree, which keeps its own warm target and incremental state there, so the
+           second run of a lane is incremental. One lane per worktree; never a shared target here.
+  cmux-ci  otherwise `cmux-ci test --setup rust -- 'cd DIR && cargo ...'`: a fleet machine with the
+           Rust toolchain runs a snapshot of the working tree.
+
+Both are Linux. A macOS-only test goes to scripts/verify-cmux-tui-hosted.sh --filter NAME.
+`--via rbx|cmux-ci` picks one. An absolute path argument inside the checkout is made relative to
+the folder the command runs in; one outside the checkout cannot reach the fleet and is refused.
+
+Why: agents' cargo builds on a person's Mac kept a 22-60 GB target per worktree and filled its disk
+(2026-12-06). scripts/agent-cargo/cc refuses them there and names this command. Exit status is the
+fleet command's.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def git(*args: str, cwd: Path) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+
+
+def lane_name(top: Path) -> str:
+    """The rbx lane for a worktree: its folder name in rbx's alphabet (lowercase letters, digits, . _ -)."""
+    name = re.sub(r"[^a-z0-9._-]+", "-", top.name.lower()).strip("-.") or "cmux"
+    return name[:63]
+
+
+def relative_args(args: list[str], top: Path, run_dir: Path) -> list[str]:
+    """ARGS with absolute paths inside TOP made relative to RUN_DIR; ValueError for one outside TOP."""
+    out = []
+    for arg in args:
+        prefix, value = "", arg
+        if arg.startswith("--") and "=" in arg:
+            prefix, value = arg.split("=", 1)
+            prefix += "="
+        if value.startswith("/"):
+            path = Path(os.path.realpath(value))
+            if path != top and top not in path.parents:
+                raise ValueError(f"{arg}: a path outside this checkout ({top}) does not exist on the fleet")
+            value = os.path.relpath(path, run_dir)
+        out.append(prefix + value)
+    return out
+
+
+def plan(argv: list[str], cwd: Path, via: str | None, which=shutil.which) -> list[str]:
+    """The fleet command line for `cargo ARGV` run from CWD."""
+    top = Path(git("rev-parse", "--show-toplevel", cwd=cwd)).resolve()
+    prefix = git("rev-parse", "--show-prefix", cwd=cwd).rstrip("/")
+    run_rel = prefix or "cmux-tui"
+    run_dir = top / run_rel
+    args = relative_args(argv, top, run_dir)
+    if via is None:
+        via = "rbx" if which("rbx") else "cmux-ci" if which("cmux-ci") else None
+    if via == "rbx":
+        return ["rbx", "--lane", lane_name(top), "--cwd", run_rel, "--", "cargo", *args]
+    if via == "cmux-ci":
+        script = f"cd {shlex.quote(run_rel)} && cargo {shlex.join(args)}"
+        return ["cmux-ci", "test", "--setup", "rust", "--", script]
+    raise LookupError("no fleet route on this machine: neither rbx nor cmux-ci is on PATH. "
+                      "Run cargo here (an outside contributor's checkout builds locally).")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="scripts/cargo-fleet", description=__doc__.split("\n\n")[0],
+                                     usage="scripts/cargo-fleet [--via rbx|cmux-ci] [--dry-run] CARGO-ARGS...")
+    parser.add_argument("--via", choices=("rbx", "cmux-ci"))
+    parser.add_argument("--dry-run", action="store_true", help="print the fleet command and run nothing")
+    parser.add_argument("cargo", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    cargo = args.cargo[1:] if args.cargo[:1] == ["--"] else args.cargo
+    if cargo[:1] == ["cargo"]:
+        cargo = cargo[1:]
+    if not cargo:
+        parser.error("pass the cargo arguments, for example: scripts/cargo-fleet test -p acpmux NAME")
+    try:
+        command = plan(cargo, Path.cwd(), args.via)
+    except subprocess.CalledProcessError:
+        print("cargo-fleet: run it inside a cmux checkout", file=sys.stderr)
+        return 2
+    except (LookupError, ValueError) as error:
+        print(f"cargo-fleet: {error}", file=sys.stderr)
+        return 2
+    print("cargo-fleet: " + shlex.join(command), file=sys.stderr, flush=True)
+    if args.dry_run:
+        return 0
+    return subprocess.run(command).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

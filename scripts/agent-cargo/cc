@@ -1,0 +1,77 @@
+#!/bin/bash
+# The linker cargo uses for Apple targets in this repository (.cargo/config.toml). It is `cc`, as
+# rustc's default is, except for one case: an agent's cargo build on a Mac that has a route to the
+# build fleet. That build is refused here, at its first link (a build script, in the first seconds of
+# a cold build), with the command that runs it on the fleet.
+#
+# Why: agent worktrees each built their own cmux-tui/target on the person's Mac (22-60 GB each, two
+# thirds of it `incremental`) and filled its disk twice on 2026-12-06, down to 151 MB, while the
+# fleet that runs these builds sat idle. The rule ("agents never compile or test on the person's
+# Mac") was prose plus an opt-in PATH guard that this Mac did not have, and an agent that started
+# outside the checkout never loaded the repository's hooks. Cargo reads this repository's
+# .cargo/config.toml for every build in a checkout, whoever starts it, so this is the one place that
+# sees them all without a per-Mac install.
+#
+# It runs `cc` unchanged when any of these holds:
+#   - not macOS, or CI (CI, GITHUB_ACTIONS);
+#   - no agent started it (no CLAUDECODE, CODEX_THREAD_ID, CODEX_SANDBOX, OPENCODE_SESSION_ID,
+#     CMUX_AGENT_SESSION_ID, CMUX_AGENT_SESSION, ACPMUX_SESSION_ID or AI_AGENT): a person's own build;
+#   - there is no fleet route on PATH (neither `rbx` nor `cmux-ci`): an outside contributor's agent
+#     has nowhere else to build;
+#   - the Mac is a fleet worker or a build host (/Users/Shared/cmux-build-fleet, or the hq guard's
+#     build-role build-host or dev-peer);
+#   - CMUX_LOCAL_CARGO is set (a build that must run here, such as `cmux app try .`'s daemon build),
+#     or CMUX_EXEC_ROUTED is (a router already placed the command).
+# Tests: tests/test_agent_cargo_guard.py.
+set -u
+
+# CMUX_AGENT_CARGO_OS, CMUX_AGENT_CARGO_HOME and CMUX_AGENT_CARGO_FLEET_DIR exist for the tests, which run
+# on Linux and on fleet Macs too.
+os="${CMUX_AGENT_CARGO_OS:-$(uname -s)}"
+home="${CMUX_AGENT_CARGO_HOME:-$HOME}"
+
+local_ok() {
+  [[ "$os" != Darwin ]] && return 0
+  [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]] && return 0
+  [[ -n "${CMUX_LOCAL_CARGO:-}${CMUX_EXEC_ROUTED:-}" ]] && return 0
+  [[ -z "${CLAUDECODE:-}${CODEX_THREAD_ID:-}${CODEX_SANDBOX:-}${OPENCODE_SESSION_ID:-}${CMUX_AGENT_SESSION_ID:-}${CMUX_AGENT_SESSION:-}${ACPMUX_SESSION_ID:-}${AI_AGENT:-}" ]] && return 0
+  command -v rbx >/dev/null 2>&1 || command -v cmux-ci >/dev/null 2>&1 || return 0
+  [[ -d "${CMUX_AGENT_CARGO_FLEET_DIR:-/Users/Shared/cmux-build-fleet}" ]] && return 0
+  local role
+  role="$(cat "$home/.local/lib/cmux-local-build-guards/build-role" 2>/dev/null || true)"
+  [[ "$role" == build-host || "$role" == dev-peer ]] && return 0
+  return 1
+}
+
+if local_ok; then
+  exec cc "$@"
+fi
+
+# The cargo command that started this link (rustc's parent), for the fleet command to run instead. Its
+# first word is cargo (rustup's proxy or the toolchain's binary), or the second after an interpreter.
+cargo_args=""
+pid="$PPID"
+for _ in 1 2 3 4; do
+  pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+  [[ -n "$pid" && "$pid" != 0 && "$pid" != 1 ]] || break
+  read -r -a words <<<"$(ps -o args= -p "$pid" 2>/dev/null || true)"
+  for i in 0 1; do
+    if [[ "${words[$i]:-}" == */cargo || "${words[$i]:-}" == cargo ]]; then
+      cargo_args="${words[*]:$((i + 1))}"
+      break 2
+    fi
+  done
+done
+cargo_args="${cargo_args:-test ...}"
+# A leading +toolchain picks the local toolchain; the fleet uses the checkout's rust-toolchain.toml.
+[[ "$cargo_args" == +* ]] && cargo_args="${cargo_args#* }"
+
+cat >&2 <<MSG
+agent cargo guard: an agent's cargo build does not run on this Mac; this Mac has the build fleet.
+Run it there, from the same folder: scripts/cargo-fleet ${cargo_args}
+(scripts/cargo-fleet sends this checkout, uncommitted edits included, to the fleet's Rust builder and
+streams the result.) A macOS-only test: scripts/verify-cmux-tui-hosted.sh --filter NAME.
+Local agent builds kept a 22-60 GB target per worktree and filled this Mac's disk (2026-12-06).
+Only when the person asked for a build on this Mac: CMUX_LOCAL_CARGO=1 cargo ...
+MSG
+exit 1

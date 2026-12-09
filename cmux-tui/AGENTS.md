@@ -13,6 +13,23 @@ The script rejects dirty or unpushed work, verifies the exact commit in every ho
 
 `rust-toolchain.toml` is the single Rust toolchain source for hosted TUI tests, package builds, and live conformance. Change that file instead of adding a workflow-specific Rust version.
 
+## Rust builds on a person's Mac: the fleet
+
+An agent's cargo build does not run on a person's Mac that has the fleet client (`rbx` or `cmux-ci` on PATH): the
+repository's `.cargo/config.toml` links Apple targets through `scripts/agent-cargo/cc`, which refuses it at its first
+link and prints the command to run instead. Run cargo there with the same arguments, from the same folder:
+
+```bash
+scripts/cargo-fleet test -p acpmux some_test     # this worktree's own lane on the Rust builder, edits included
+scripts/cargo-fleet clippy -p cmux-config        # --via cmux-ci without rbx; --dry-run prints the command
+```
+
+Both routes are Linux; a macOS-only test goes to `verify-cmux-tui-hosted.sh --filter` (above). Agent worktrees' local
+targets (22-60 GB each) filled a person's Mac twice on 2026-12-06. A person's own build, CI, fleet Macs and Macs
+without the fleet client link as before; `cmux app try .` builds its daemon here on purpose. `CMUX_LOCAL_CARGO=1`
+only when the person asked for a build on this Mac. `python3 scripts/cmux_worktree.py targets [--apply]` frees the
+targets of checkouts whose branch landed or whose PR merged or closed (`add` runs it in the background).
+
 ## A fix names its port to the other branch
 
 A fix under cmux-tui/ that lands on main or on feat-cmux-next names, in its PR body, the PR that ports it to the other branch, or says 'No port: <why>'; the review subagent refuses a daemon fix without that line.
@@ -26,6 +43,9 @@ python3 .github/scripts/cmux-tui-clippy-changed.py \
   --base "$(git merge-base HEAD origin/feat-cmux-next)" \
   --panic-ratchet "$(mktemp)"
 ```
+
+On a person's Mac with the fleet client its clippy builds are refused like any agent build (below): run clippy for
+a changed crate with `scripts/cargo-fleet clippy -p CRATE`, and the PR's CI runs this same check.
 
 The command checks only committed changes (base..HEAD). It runs the panic ratchet (`scripts/cmux-next/rust_panic_ratchet.py`) on each changed crate and then clippy on those crates and their dependents. A ratchet hit (exit 1, `rust-panic-ratchet: RED`) fails CI: fix it with a typed error, or put a reviewed `#[allow(clippy::<lint>, reason = "...")]` on the smallest item that needs it, and never raise the baseline. Other clippy lints show up as warnings and never fail CI. Fix the ones in your diff now anyway, because the PR autofix job would otherwise push a commit later. For one crate, a cold run takes about 2 to 3 minutes (139 s for the ratchet and 63 s for clippy on a 16-core Linux lane, measured on cmux-braid-carrier).
 

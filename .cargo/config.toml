@@ -16,8 +16,17 @@ LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT"
 # ld64 records the personality per entry. Unwinding (panics, catch_unwind, backtraces) is unchanged:
 # scripts/measure/bin-cmux-compact-unwind.sh checks it. A RUSTFLAGS variable replaces this list, so
 # scripts/cmux-next/build-app-ffi.sh (which sets one) does not get it yet.
+#
+# The linker is `cc` (rustc's default for these targets) through scripts/agent-cargo/cc, which refuses an
+# agent's cargo build on a Mac that has the build fleet and names the fleet command instead
+# (scripts/cargo-fleet). Agent worktrees' local targets (22-60 GB each) filled a person's Mac twice on
+# 2026-12-06. Every other build (a person's, CI's, a fleet Mac's, a Linux cross build) links with `cc`
+# exactly as before. The path is relative to this file's repository root (cargo resolves a program path
+# with a slash from the folder that holds .cargo/).
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "llvm-args=--emit-compact-unwind-non-canonical"]
+linker = "scripts/agent-cargo/cc"
 
 [target.x86_64-apple-darwin]
 rustflags = ["-C", "llvm-args=--emit-compact-unwind-non-canonical"]
+linker = "scripts/agent-cargo/cc"

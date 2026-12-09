@@ -2415,11 +2415,14 @@ def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
     binary and the seconds the Zig install took (None when none was needed)."""
     run = run or subprocess.run
     argv = ["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"]
-    done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    # The app needs a macOS daemon built from this tree, which the fleet's Rust builder (Linux) cannot give, so
+    # this one build stays here even for an agent: the agent cargo guard (scripts/agent-cargo/cc) lets it link.
+    env = {**os.environ, "CMUX_LOCAL_CARGO": "hot-verify"}
+    done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600, env=env)
     zig_s = None
     if done.returncode != 0 and zig_pin_unmet(done.stderr):
         zig_s = provision_zig(src_tree, run=run)
-        done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+        done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600, env=env)
     if done.returncode != 0:
         raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
     return src_tree / "cmux-tui/target/release/cmux-tui", zig_s
