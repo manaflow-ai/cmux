@@ -118,7 +118,7 @@ fn cold_segments_page_back_as_before() {
 }
 
 /// A record longer than a chunk may hold goes cold in pieces, reads back whole and pages back as
-/// before. cosmic-gray, 2026-12-09: a 1.6 MB line made segment 30 of a coordinator chat fail its
+/// before. 2026-12-09: a 1.6 MB line made segment 30 of a coordinator chat fail its
 /// read-back at every pass, and no later segment went cold (28 of 1,151).
 #[test]
 fn a_record_longer_than_a_chunk_goes_cold_in_pieces() {

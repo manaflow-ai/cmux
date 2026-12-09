@@ -492,8 +492,8 @@ fn write_archive(
             }
             // A line longer than a chunk may hold goes in pieces of at most [`CHUNK_PIECE`]. Whole,
             // its chunk passed `CHUNK_MAX`, never read back, and its segment, the oldest still hot,
-            // stopped every later one going cold (cosmic-gray, 2026-12-09: a 1.6 MB line in
-            // segment 30 of a coordinator chat; 28 of its 1,151 segments cold). A chunk that
+            // stopped every later one going cold (2026-12-09: a 1.6 MB line in segment 30 of
+            // a coordinator chat; 28 of its 1,151 segments cold). A chunk that
             // starts inside a line names no first seq (0), so `offset_of_seq` scans its segment.
             let mut rest = line.as_slice();
             while chunk.len() + rest.len() > CHUNK_PIECE {
