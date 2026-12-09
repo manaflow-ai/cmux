@@ -54,6 +54,24 @@ extension TerminalFramePresenter {
         pass()
     }
 
+    /// A layout change placed the pane of `view` in this step, and `view` shows no frame yet (a split's new pane): its
+    /// first frame, when Ghostty has drawn it, becomes its layer's contents now, so the pane comes in with its picture
+    /// in one commit. It is what a refresh does for a watched terminal (`tick()`), in the step that places the pane
+    /// instead of at the refresh after it: the bounds already have the frame's size (they were given without a
+    /// present). The terminal is watched from here, as it is from its first size, so its commit is reported at the
+    /// refreshes after it as for any first frame (`tick()`). Nothing for a frame that is not drawn, for one drawn
+    /// ahead of its bounds, or for a terminal a request owns (the turn's pass shows it).
+    func showFirstFrameWithChange(_ view: TerminalSurfaceView) {
+        let ownership = view.frameOwnership
+        guard ownership.embedderPresents, ownership.ahead == nil, view.presentedFrame == nil, !isWaiting(view) else { return }
+        let state = view.hostFrame(present: false)
+        guard state == GHOSTTY_HOST_FRAME_READY || state == GHOSTTY_HOST_FRAME_READY_PROGRAM else { return }
+        CATransaction.lock()
+        _ = view.hostFrame(present: true)
+        CATransaction.unlock()
+        watch(view)
+    }
+
     /// Refreshes from its request that a zoom keeps a terminal's last picture for its program's repaint, at most: the
     /// count cmux#72678 had (0.3 s at 120 Hz, 0.6 s at 60 Hz). The zoom's end ends the keep sooner.
     static let repaintKeepTicks: UInt64 = 36
