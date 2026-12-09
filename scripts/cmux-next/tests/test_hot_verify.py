@@ -757,6 +757,10 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(fleet({"Rust the app links (FFI): the app's release is not the change's": ["pin.json"]}))
         self.assertTrue(fleet({"Rust the app links (FFI), in the commits the app lacks": ["lib.rs"]}))
         self.assertTrue(fleet({"web ABI": ["the change's web needs ABI 5, the app has 4"]}))
+        # cmux#78616: a bundled helper's source the app builds from Native/ (optchat-chief's inspector page).
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/DiffSidecar/src/lib.rs"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/run.sh"]}))
         # What changes what the app is, or has no NIGHTLY before, stays a build.
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/Info.plist"]}))
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/cmux.entitlements"]}))
