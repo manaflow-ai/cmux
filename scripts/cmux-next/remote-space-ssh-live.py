@@ -133,7 +133,10 @@ def wait(predicate, what, seconds=30):
 
 def ssh(command, timeout=60):
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", opts.host, command]
-    done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"ERROR(timeout {timeout}s)"
     return done.stdout.strip() if done.returncode == 0 else f"ERROR({done.returncode}): {done.stderr.strip()[-300:]}"
 
 
@@ -152,12 +155,22 @@ def workspaces():
 
 
 def remote_workspace_ids():
-    return {w.get("id") for w in ((machine() or {}).get("workspaces") or [])}
+    """The topology ids (ws_...) of the host's workspaces: `remote.machines` lists their store keys, and a topology
+    workspace names its key and its session."""
+    row = machine() or {}
+    keys, session = {w.get("id") for w in row.get("workspaces") or []}, row.get("session_id")
+    return {wid for wid, w in workspaces().items() if w.get("key") in keys or (session and w.get("session") == session)}
 
 
 def tabs(workspace):
     return [tab | {"pane": pane.get("id")} for screen in (workspace or {}).get("screens") or []
             for pane in screen.get("panes") or [] for tab in pane.get("tabs") or []]
+
+
+def described(ids):
+    """Each workspace's machine and session as the topology reports them: evidence of where it runs."""
+    ws = workspaces()
+    return {wid: {k: (ws.get(wid) or {}).get(k) for k in ("machine", "session", "key", "name")} for wid in ids}
 
 
 def all_tabs():
@@ -352,7 +365,7 @@ def setup_and_terminal():
     row = wait(machine, "the host's machine row", 60)
     if row and not row.get("session_id") and wait(lambda: (machine() or {}).get("session_id"), "connected", 45) is None:
         act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
-    session = wait(lambda: (machine() or {}).get("session_id"), "the host daemon's session id", 600)
+    session = (wait(linked, "the host's daemon linked (installed or updated first when needed)", 600) or {}).get("session_id")
     row = machine() or {}
     note("the host's daemon", session=session, status=row.get("status"), link=row.get("link"),
          version=row.get("daemon_version"), compatibility=row.get("compatibility"), missing=row.get("missing_features"),
@@ -378,7 +391,7 @@ def setup_and_terminal():
     remote_before, local_before = remote_workspace_ids(), local_terminals()
     act("newTab", {"focus": True})
     made = wait(lambda: sorted(remote_workspace_ids() - remote_before), "Cmd-N's workspace on the host", 60)
-    check("terminal", "T3", bool(made) and local_terminals() == local_before, workspaces=made,
+    check("terminal", "T3", bool(made) and local_terminals() == local_before, workspaces=described(made or []),
           new_local_terminals=sorted(set(local_terminals()) - set(local_before)))
     S["ws"] = (made or [None])[0]
     term = S["term"] = next((t["id"] for t in tabs(workspaces().get(S["ws"])) if t.get("kind") in ("terminal", "pty")), None)
@@ -592,13 +605,13 @@ def offline():
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
     check("terminal", "T6", "not connected" in json.dumps(refused).lower() and not started and local_terminals() == local_before,
-          reply=refused, new_local_workspaces=started)
+          reply=refused, new_local_workspaces=described(started))
     all_before = set(workspaces())
     in_space = act("space.newWorkspace", {"space": S["space"]})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
     check("terminal", "T7", "not connected" in json.dumps(in_space).lower() and not started and local_terminals() == local_before,
-          reply=in_space, new_local_workspaces=started)
+          reply=in_space, new_local_workspaces=described(started), link=(machine() or {}).get("link"))
     rpc("browser.page.reload", {"tab": S["browser"]})
     page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
         or page_text(S["browser"])
