@@ -88,7 +88,7 @@ package final class MachineLinks {
         }
         // Chromium cannot open a page: a page off loopback opens in the holder's tree as before, unbound.
         if unavailable != nil { return LinkRoute(url: url, plan: .holder(record: nil), machine: holder.machineID, reuses: true) }
-        if remote, loopback, let refusal = refusal(printer, workspace: source.flatMap { holder.store.workspace(holdingTab: $0.id)?.id }) {
+        if remote, loopback, let refusal = self.refusal(printer, workspace: source.flatMap { holder.store.workspace(holdingTab: $0.id)?.id }) {
             return .refuse(url, refusal)
         }
         return LinkRoute(url: url, engine: CmuxNextDaemon.BrowserEngine.cef.rawValue, plan: .bind(printer.machineID),
@@ -214,8 +214,8 @@ package final class MachineLinks {
     /// does nothing and the port mark's click is the only way in.
     package func bindOpenPort(into registry: ActionRegistry, target: @escaping @MainActor (ActionInvocation) -> (host: any ChatMachineSignInHost, tab: TabModel)?) {
         registry.bindEffect("terminal.openPort", effect: { [weak self] invocation in
-            guard let self, let (host, tab) = target(invocation) else { return .done }
-            openPort(of: tab, from: host)
+            guard let self, let found = target(invocation) else { return .done }
+            openPort(of: found.tab, from: found.host)
             return .done
         })
     }

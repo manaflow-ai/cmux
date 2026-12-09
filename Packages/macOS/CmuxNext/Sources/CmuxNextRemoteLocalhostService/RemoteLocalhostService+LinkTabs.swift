@@ -1,6 +1,6 @@
 import CmuxNextDaemon
-import CmuxNextDaemonService
-import Foundation
+package import CmuxNextDaemonService
+package import Foundation
 
 /// Links of terminals and chats keep their computer on the tab they open (``MachineLinks``), also when that computer
 /// is the one of the tree that holds the tab: such a "home" binding changes nothing while the tab stays in its tree

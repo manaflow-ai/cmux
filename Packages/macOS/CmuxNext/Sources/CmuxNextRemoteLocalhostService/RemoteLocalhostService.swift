@@ -71,7 +71,7 @@ public final class RemoteLocalhostService {
     /// machine through this Mac's tunnel.
     public func route(for tab: TabModel, engine: BrowserEngineKind, url: URL? = nil,
                       known: (daemon: DaemonService, workspace: String?)? = nil) -> RemoteLocalhostRoute {
-        if let binding = binding(of: tab, daemon: known?.daemon) {
+        if let binding = self.binding(of: tab, daemon: known?.daemon) {
             return binding.machine.map { boundRoute($0, engine: engine) } ?? .thisMac
         }
         let daemon = known?.daemon ?? machines.daemon(forTab: tab)
@@ -174,7 +174,7 @@ public final class RemoteLocalhostService {
     /// unregistered `cloud-v2:` tabs stay `.blank` across relaunches rather than using the main profile).
     public func storePlan(for tab: TabModel, url: URL?) -> RemoteLocalhostStorePlan {
         let route = route(for: tab, engine: .cef, url: url)
-        if let binding = binding(of: tab) {
+        if let binding = self.binding(of: tab) {
             if let url, LoopbackHost(url: url)?.isLoopback == true, let callback = binding.callback, !callback.allows(url) { return .blank }
             if let machine = binding.machine, machine.hasPrefix(Self.proxyMachinePrefix), proxyMachines[machine] == nil { return .blank }
             if binding.machine == nil, url.flatMap(LoopbackHost.init(url:))?.isLoopback != true { return .profile(.noLoopback) }
