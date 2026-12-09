@@ -30,9 +30,9 @@ const PHONE = "(max-width: 640px)";
  * `<name>-1032.mp4` for phones and `<name>-poster.webp`. H.264 only: at this
  * quality VP9 came out larger and softer, and every browser plays H.264.
  *
- * The `eager` clip (the hero) starts downloading and playing at once. Every
- * other clip downloads nothing until it scrolls near the viewport, then plays
- * only while it is on screen. Under reduced motion no clip autoplays: each
+ * The `eager` clip starts downloading and playing at once. Every other clip
+ * downloads nothing until it scrolls onto the screen, and plays only while it
+ * is on screen. Under reduced motion no clip autoplays: each
  * shows its poster with controls.
  */
 export function NextVideo({
@@ -71,7 +71,8 @@ export function NextVideo({
           video.pause();
         }
       },
-      { rootMargin: "200px 0px" },
+      // Zero margin: a clip plays only while some of it is on screen.
+      { threshold: 0 },
     );
     observer.observe(video);
     return () => observer.disconnect();

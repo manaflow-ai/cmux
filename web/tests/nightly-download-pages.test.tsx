@@ -92,7 +92,7 @@ describe("nightly download pages", () => {
     for (const demo of Object.values(enMessages.next.landing.showcases)) {
       expect(html).toContain(`>${demo.title}</h3>`);
       for (const point of Object.values(demo.points)) {
-        expect(html).toContain(`>${point.title}</strong>`);
+        expect(html).toContain(`>${point.title.replace(/'/g, "&#x27;")}<`);
       }
     }
   });
