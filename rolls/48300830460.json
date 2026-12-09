@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48300830460",
+  "recorded_at": "2026-12-09T13:02:02Z",
+  "reason": "cmux-tui ac5b6157cd37 changes the image's cmux-tui (pinned d87996fe23b2)",
+  "dry_run": false,
+  "cmux_tui": "ac5b6157cd372575db25096186deb9799d968b86",
+  "fixes": [
+    {
+      "sha": "6178f0f3dfbe214658c0fc059b774055e0cc22ac",
+      "mergedAt": "2026-12-09T02:57:14-08:00",
+      "subject": "cmux NEXT: the New Tab and agent chat top right buttons are native, in step with the divider (#77412)"
+    },
+    {
+      "sha": "7b9c451c710c4d925b11b4a6ffd5f4dcd26139c3",
+      "mergedAt": "2026-12-09T02:54:46-08:00",
+      "subject": "Settings Connect dialogs: real Claude version check, Sign in with ChatGPT (browser), one primary, no subtitles (#77481)"
+    },
+    {
+      "sha": "c200a00a304a80e6897c2f18b8de8ab43f65ef7d",
+      "mergedAt": "2026-12-09T02:48:05-08:00",
+      "subject": "Name what stopped a turn; one loading mark from launch to the (#78157)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-09T13:02:02Z",
+    "snapshot_id": "sh-7f060b1b29f04218b0963e31a3760786",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48300830460): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "900d3269b77cacbd084ec54f009bfe5ac028ec07",
+    "image": "cloud-native-auto-ac5b6157-48300830460-1",
+    "revision": "ci-48300830460-1",
+    "at": "2026-12-09T13:02:02Z"
+  },
+  "rolled_back": false
+}
