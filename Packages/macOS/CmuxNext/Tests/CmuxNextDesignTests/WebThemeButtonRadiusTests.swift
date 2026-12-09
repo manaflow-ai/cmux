@@ -30,13 +30,14 @@ import Testing
         let layout = TabLayoutStyle.shell
         #expect(layout.bezelInset == tabGap)
         let cardR = layout.cardCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
-        #expect(cardR == max(Metrics.scale(6), Metrics.standardWindowCornerRadius - (tabGap + PaneTabRowRim.height)))
+        #expect(abs(cardR - max(Metrics.scale(6), Metrics.standardWindowCornerRadius - (tabGap + PaneTabRowRim.height))) < 0.001)
         if density == .comfortable {
             #expect(CornerFlush.isShellActive)
         }
         if CornerFlush.isShellActive {
             let side = Metrics.scale(24)
-            #expect(Metrics.buttonCornerRadius(proportionalTo: side) == min(layout.innerCornerRadius(inset: max(0, (Metrics.tabHeight - side) / 2)), side / 2))
+            let expectedButton = min(layout.innerCornerRadius(inset: max(0, (Metrics.tabHeight - side) / 2)), side / 2)
+            #expect(abs(Metrics.buttonCornerRadius(proportionalTo: side) - expectedButton) < 0.001)
             let vars = WebTheme(ThemeTokens.derive(from: ThemeInput(background: ThemeRGB(hex: 0x101018), foreground: ThemeRGB(hex: 0xE8E8F0)))).variables
             let zoom = max(design.uiScale, 0.01)
             #expect(vars["--cmux-button-radius"] == SidebarCardMetrics.px(max(Metrics.scale(4), layout.innerCornerRadius(inset: tabGap)) / zoom))
