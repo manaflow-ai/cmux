@@ -35,10 +35,6 @@ path = "tests/test_advisory_job_names.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_allowlist_json.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_agent_bridge_contract_ops.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
@@ -54,6 +50,10 @@ reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse 
 
 [[test]]
 path = "tests/test_algo_stays_private.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_allowlist_json.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1537,6 +1537,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_ui_font.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ui_gallery_scenes.py"
 lane = "linux-guard"
 
 [[test]]
