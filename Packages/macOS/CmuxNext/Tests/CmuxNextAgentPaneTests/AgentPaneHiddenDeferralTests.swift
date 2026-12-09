@@ -25,7 +25,9 @@ import Testing
 
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file), pageHost: false))
         defer { view.close() }
-        #expect(abs(Double(view.webView.pageZoom) - 1.0) < 1e-6)
+        // Let the initial unprimed ObservationStream settle while the view is still visible.
+        for _ in 0..<5 { await Task.yield() }
+        let beforeZoom = Double(view.webView.pageZoom)
 
         // Place under a hidden ancestor: uiScale changes defer zoom push.
         let hiddenParent = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
@@ -33,14 +35,17 @@ import Testing
         hiddenParent.addSubview(view)
         #expect(view.isHiddenOrHasHiddenAncestor)
 
-        design.uiScale = 1.5
+        let targetScale: CGFloat = abs(beforeZoom - 1.5) < 0.01 ? 1.25 : 1.5
+        design.uiScale = targetScale
         for _ in 0..<20 { await Task.yield() }
-        #expect(abs(Double(view.webView.pageZoom) - 1.0) < 1e-6, "hidden AgentPaneView defers applyZoom")
+        #expect(abs(Double(view.webView.pageZoom) - beforeZoom) < 1e-6, "hidden AgentPaneView defers applyZoom")
 
-        // Reparent into a visible superview: viewDidMoveToSuperview flushes deferred zoom immediately.
+        // Reparent into a visible superview: pin uiScale synchronously right before reparent so no
+        // concurrent suite can interleave before viewDidMoveToSuperview flushes the deferred zoom.
+        design.uiScale = targetScale
         let visibleParent = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         visibleParent.addSubview(view)
         #expect(!view.isHiddenOrHasHiddenAncestor)
-        #expect(abs(Double(view.webView.pageZoom) - 1.5) < 1e-6, "reparent to visible superview flushes deferred zoom")
+        #expect(abs(Double(view.webView.pageZoom) - Double(targetScale)) < 1e-6, "reparent to visible superview flushes deferred zoom")
     }
 }

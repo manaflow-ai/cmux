@@ -1,3 +1,4 @@
+import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextWakeupsTestSupport
 import Foundation
@@ -40,11 +41,14 @@ extension CEFSparePageSuites {
         }
 
         @Test func adoptPopupWindowClearsUnplacedReaperAndEarlyEvents() async throws {
+            _ = NSApplication.shared
             let clock = ManualClock()
             let (runtime, root) = try CEFSparePageTests.runtime(forkAPI: 27, clock: clock)
             defer { CEFSparePageTests.tearDown(runtime, root) }
 
             let (host, _, _) = try CEFSparePageTests.liveHost(runtime)
+            runtime.hosts[host.key] = host
+            defer { runtime.hosts[host.key] = nil }
             runtime.lastShownWebHost = host
 
             let popupBrowser: Int32 = 902
@@ -56,8 +60,19 @@ extension CEFSparePageSuites {
             runtime.popupWindowCreated(window: 888, browser: popupBrowser)
             let adopted = await Self.waitUntil { runtime.tabsByBrowser[popupBrowser] != nil }
             #expect(adopted)
+            let popupTab = try #require(runtime.tabsByBrowser[popupBrowser])
             #expect(runtime.orphans.unplaced[popupBrowser] == nil)
             #expect(runtime.orphans.takeEarlyEvents(popupBrowser).isEmpty)
+
+            // Attach the popup window so `CEFPaneHost.popupAttachDeadline` cancels too, proving
+            // `unplacedReaper` itself was cancelled and zero sleepers remain on `clock`.
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240), styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = popupTab.host.hostView
+            #expect(popupTab.host.attachPopupWindowIfNeeded(popupTab))
+            #expect(await Self.waitUntil { clock.sleeperCount == 0 }, "both unplacedReaper and popupAttachDeadline must be cancelled")
 
             // Advancing well past the 10s TTL must not close the adopted popup browser.
             clock.advance(by: .seconds(15))
@@ -70,7 +85,10 @@ extension CEFSparePageSuites {
             let (runtime, root) = try CEFSparePageTests.runtime(forkAPI: 27, clock: clock)
             defer { CEFSparePageTests.tearDown(runtime, root) }
 
-            _ = try CEFSparePageTests.liveHost(runtime)
+            let (host, _, _) = try CEFSparePageTests.liveHost(runtime)
+            runtime.hosts[host.key] = host
+            defer { runtime.hosts[host.key] = nil }
+
             let orphanBrowser: Int32 = 903
             runtime.orphans.adopt(browser: orphanBrowser, window: 777, created: .none)
             #expect(runtime.orphans.keepEarly(.title(browser: orphanBrowser, title: "Early Title"), browser: orphanBrowser))
@@ -79,6 +97,7 @@ extension CEFSparePageSuites {
             // Fork inserts orphan into live host window 1 -> dropUnplaced preserves earlyEvents for adoption.
             runtime.orphans.placeUnplaced(browser: orphanBrowser, window: 1)
             #expect(runtime.orphans.unplaced[orphanBrowser] == nil)
+            #expect(await Self.waitUntil { clock.sleeperCount == 0 }, "placeUnplaced must cancel unplacedReaper")
             let adopted = await Self.waitUntil { runtime.tabsByBrowser[orphanBrowser] != nil }
             #expect(adopted)
             #expect(runtime.tabsByBrowser[orphanBrowser]?.state.title == "Early Title")
@@ -101,6 +120,7 @@ extension CEFSparePageSuites {
             // Shutdown cancels the reaper and marks runtime unable to accept new browsers.
             runtime.state = .shutDown
             runtime.orphans.cancelReaper()
+            #expect(await Self.waitUntil { clock.sleeperCount == 0 }, "shutdown cancelReaper must cancel pending sleeper")
 
             clock.advance(by: .seconds(15))
             for _ in 0..<20 { await Task.yield() }

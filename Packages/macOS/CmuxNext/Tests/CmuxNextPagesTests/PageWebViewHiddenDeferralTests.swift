@@ -21,7 +21,9 @@ import Testing
         let descriptor = PageDescriptor(id: "test.hidden-defer", resource: "hidden-defer", namespaces: [])
         let page = try #require(PageWebView(descriptor: descriptor, root: root, routes: [], chromium: nil))
         defer { page.close() }
-        #expect(abs(Double(page.webKitView.pageZoom) - 1.0) < 1e-6)
+        // Let the initial unprimed ObservationStream settle while the view is still visible.
+        for _ in 0..<5 { await Task.yield() }
+        let beforeZoom = Double(page.webKitView.pageZoom)
 
         // Place under a hidden ancestor: uiScale changes must defer instead of touching WKWebView.
         let hiddenParent = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
@@ -29,14 +31,17 @@ import Testing
         hiddenParent.addSubview(page)
         #expect(page.isHiddenOrHasHiddenAncestor)
 
-        design.uiScale = 1.5
+        let targetScale: CGFloat = abs(beforeZoom - 1.5) < 0.01 ? 1.25 : 1.5
+        design.uiScale = targetScale
         for _ in 0..<20 { await Task.yield() }
-        #expect(abs(Double(page.webKitView.pageZoom) - 1.0) < 1e-6, "hidden PageWebView defers applyUIScale")
+        #expect(abs(Double(page.webKitView.pageZoom) - beforeZoom) < 1e-6, "hidden PageWebView defers applyUIScale")
 
-        // Reparent into a visible superview: viewDidMoveToSuperview flushes deferred zoom immediately.
+        // Reparent into a visible superview: pin uiScale synchronously right before reparent so no
+        // concurrent suite can interleave before viewDidMoveToSuperview flushes the deferred zoom.
+        design.uiScale = targetScale
         let visibleParent = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         visibleParent.addSubview(page)
         #expect(!page.isHiddenOrHasHiddenAncestor)
-        #expect(abs(Double(page.webKitView.pageZoom) - 1.5) < 1e-6, "reparent to visible superview flushes deferred zoom")
+        #expect(abs(Double(page.webKitView.pageZoom) - Double(targetScale)) < 1e-6, "reparent to visible superview flushes deferred zoom")
     }
 }
