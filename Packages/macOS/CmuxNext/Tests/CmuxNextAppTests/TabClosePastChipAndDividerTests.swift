@@ -91,7 +91,7 @@ import Testing
     @Test func onlyAFirstMemberWhoseChipStaysIsPinnedToTheChip() throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
-            func anchors(closing closed: [TabID]) throws -> [TabID?] {
+            @MainActor func anchors(closing closed: [TabID]) throws -> [TabID?] {
                 let rig = Self.rig(Self.grouped, groups: Self.groups, selected: "a")
                 rig.model.tabs.removeAll { closed.contains($0.id) }
                 if closed.contains("h") { rig.model.groups.removeAll { $0.id == "H" } }
