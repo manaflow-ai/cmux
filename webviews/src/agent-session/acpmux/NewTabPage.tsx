@@ -655,7 +655,7 @@ export function NewTabPage({
     setText(next);
   };
   const startFromOutcome = () => {
-    if (kind !== "agent") return;
+    if (kind !== "agent" || text.length > 0) return;
     edit(OUTCOME_STARTER_TEMPLATE);
     requestAnimationFrame(() => {
       field.current?.focus();
@@ -760,6 +760,7 @@ export function NewTabPage({
                 type="button"
                 className="acpmux-newtab-outcome"
                 data-action="outcome-starter"
+                disabled={text.length > 0}
                 onClick={startFromOutcome}
               >
                 {nt("outcomeStarter.start")}

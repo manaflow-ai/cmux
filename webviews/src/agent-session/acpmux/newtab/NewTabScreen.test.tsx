@@ -345,7 +345,7 @@ test("New Tab exposes the chat composer attachment menu", async () => {
   expect(document.querySelector('[data-value="add.files"]')).toBeTruthy();
 });
 
-test("New Tab fills the outcome starter without submitting", async () => {
+test("New Tab fills the outcome starter without submitting or replacing a draft", async () => {
   const asks: string[] = [];
   await act(async () => {
     root!.render(
@@ -369,6 +369,12 @@ test("New Tab fills the outcome starter without submitting", async () => {
 
   const field = await promptField();
   expect(field.acpmuxMarkdownField!.value()).toBe(OUTCOME_STARTER_TEMPLATE);
+
+  const draft = "Keep my in-progress prompt";
+  await typePrompt(draft);
+  expect(starter!.disabled).toBe(true);
+  await act(async () => starter!.click());
+  expect(field.acpmuxMarkdownField!.value()).toBe(draft);
   expect(asks).toEqual([]);
 });
 

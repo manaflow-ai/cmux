@@ -1952,7 +1952,7 @@ export function NewTabScreen(props: Props) {
     );
   };
   const startFromOutcome = () => {
-    if (shell || profilePick) return;
+    if (shell || profilePick || text.length > 0) return;
     edit(OUTCOME_STARTER_TEMPLATE);
     requestAnimationFrame(() => {
       field.current?.focus();
@@ -3148,6 +3148,7 @@ export function NewTabScreen(props: Props) {
                 type="button"
                 className="nt-outcome-starter"
                 data-action="outcome-starter"
+                disabled={text.length > 0}
                 onClick={startFromOutcome}
               >
                 {nt("outcomeStarter.start")}

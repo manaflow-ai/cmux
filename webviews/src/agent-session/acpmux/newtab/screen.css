@@ -17,7 +17,8 @@
 .nt-input{display:flex;align-items:flex-start;gap:var(--ds-space-2);min-height:var(--nt-box-height);--nt-input-pad-inline:calc(18px * var(--acpmux-density, 1));padding:0 var(--nt-input-pad-inline)}
 .nt-outcome-starter-row{display:flex;justify-content:flex-end;padding:var(--ds-space-1) var(--nt-input-pad-inline) 0}
 .nt-outcome-starter{border:0;padding:var(--ds-space-1) 0;color:var(--acpmux-composer-dim);background:none;font:inherit;font-size:var(--text-detail)}
-.nt-outcome-starter:hover{color:var(--agent-text)}
+.nt-outcome-starter:hover:not(:disabled){color:var(--agent-text)}
+.nt-outcome-starter:disabled{opacity:.5}
 .nt-outcome-starter:focus-visible{outline:var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);outline-offset:2px;border-radius:var(--ds-radius-control)}
 :root[data-borders=none] .nt-composer-surface{--acpmux-composer-edge:transparent;--acpmux-card-ring:inset 0 0 0 var(--cmux-hairline,.5px) transparent}
 /* The field wraps a long draft and grows with it (field-sizing; NewTabScreen fits it only in an engine
