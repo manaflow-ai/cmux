@@ -408,7 +408,8 @@ class ChiefBenchCase: XCTestCase {
     // MARK: The channel to the app's runner
 
     @MainActor
-    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light") throws {
+    func launch(fresh: Bool, history count: Int? = nil, pageDelayMs: Int = 0, appearance: String = "light",
+                environment: [String: String] = [:], arguments: [String] = []) throws {
         channel = "/tmp/cmux-chief-bench-\(UUID().uuidString)"
         nextID = 0
         FileManager.default.createFile(atPath: channel + ".cmd", contents: Data())
@@ -421,7 +422,8 @@ class ChiefBenchCase: XCTestCase {
                                 // Chief's conversation is the Chief tab's root: the app starts on
                                 // Workspaces, so the screen is first built when the runner opens it.
                                 "-cmux-mobile-tab", "workspaces",
-                                "-cmux-mobile-demo", "chief-bench"]
+                                "-cmux-mobile-demo", "chief-bench"] + arguments
+        for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launch()
         app.passFirstRunSetup(appearTimeout: 6)
         let deadline = Date().addingTimeInterval(120)

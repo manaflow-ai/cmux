@@ -140,6 +140,9 @@ public final class ConversationViewController: UIViewController {
 
     let layout = ConversationTranscriptLayout()
     private(set) lazy var collectionView = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
+    /// The transcript's own scroll indicator: the reader's place in the whole conversation,
+    /// not in the window of rows held (`ConversationViewController+ScrollKnob`).
+    let scrollKnob = ConversationScrollKnobState()
     let header = ConversationHeaderView()
     /// The header's bottom: 92 pt below the safe top, or the compact bar's
     /// bottom in landscape.
@@ -361,6 +364,7 @@ public final class ConversationViewController: UIViewController {
         collectionView.alwaysBounceVertical = true
         collectionView.dataSource = self
         collectionView.delegate = self
+        attachScrollKnob()
         for reuseClass in 0..<ConversationReuseClass.count {
             collectionView.register(MessageCell.self, forCellWithReuseIdentifier: MessageCell.reuseID(class: reuseClass))
         }
@@ -532,6 +536,8 @@ public final class ConversationViewController: UIViewController {
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         configureHeaderPlaceholder()
+        // The developer switch, and VoiceOver, are read again each time the screen shows.
+        scrollKnob.knob.refreshMode()
         if hidesNavigationBar { navigationController?.setNavigationBarHidden(true, animated: animated) }
         // In front: the theme takes this conversation's text size.
         ConversationThemeOwners.appeared(self)
@@ -575,6 +581,7 @@ public final class ConversationViewController: UIViewController {
         super.viewWillDisappear(animated)
         isOnScreen = false
         store.endVisit()
+        saveScrollKnob()
         #if DEBUG
         scrollProbe?.stop()
         scrollProbe = nil
@@ -1614,7 +1621,14 @@ public final class ConversationViewController: UIViewController {
         defer { probeSection(.apply, since: probeStart) }
         #if DEBUG
         let benchStart = benchUpdateObserver == nil ? 0 : CACurrentMediaTime()
+        let knobBefore = benchKnobBegin()
         #endif
+        defer {
+            #if DEBUG
+            if let knobBefore { benchKnobEnd(knobBefore) }
+            #endif
+            scrollKnobApplied()
+        }
         let oldIDs = rowIDs
         prefetchedRange = 0..<0
 
@@ -2297,6 +2311,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
 
     public func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
         isScrollingToTop = false
+        scrollKnob.knob.rested()
         maybeLoadOlder()
     }
 
@@ -2313,6 +2328,8 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         // As in Messages, nothing changes the transcript under the finger
         // (what waited for a flight landing here waits for the lift).
         liveGate.beginDragging()
+        // A finger on the transcript: a place its indicator was dragged to is dropped.
+        scrollKnob.seeking = nil
         // A flight is pinned to the screen; once the reader scrolls, show the real row.
         landAllFlights()
         dismissPhotoDrawer()
@@ -2326,6 +2343,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         if !decelerate {
             isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
             trimHistoryIfResting()
+            scrollKnob.knob.rested()
         }
         // What arrived while the finger dragged applies at the lift.
         if let held = liveGate.endDragging() { rebuild(change: held) }
@@ -2336,6 +2354,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
         trimHistoryIfResting()
+        scrollKnob.knob.rested()
         landHeldPageIfFree()
     }
 
@@ -2443,6 +2462,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // The open's round trip for spare cells is not the reader's scroll.
         if isWarmingCellPools { return }
+        scrollKnobScrolled()
         // The finger drags the keyboard below the safe area, where the guide
         // stops reporting it; the composer follows the finger there.
         if keyboardDragLocation != nil { followKeyboardProgress() }
@@ -2492,6 +2512,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     }
 
     func transcriptDidPrepare() {
+        scrollKnobLaidOut()
         if layoutPrepareStart > 0 { probeSection(.layoutPrepare, since: layoutPrepareStart) }
     }
 
@@ -2729,6 +2750,15 @@ final class TranscriptCollectionView: UICollectionView {
         }
     }
 
+    /// The transcript's own scroll indicator, placed with each layout pass and shown for a
+    /// moment where UIKit would flash its own.
+    weak var ownIndicator: ConversationScrollKnob?
+
+    override func flashScrollIndicators() {
+        if ownIndicator?.flash() == true { return }
+        super.flashScrollIndicators()
+    }
+
     let topFadeMask = CAGradientLayer()
     private var lastMaskGeometry: (CGFloat, CGFloat)?
     /// How far ahead of the content offset the rows are drawn, along the
@@ -2754,6 +2784,7 @@ final class TranscriptCollectionView: UICollectionView {
         if updateBottomEdgeEffect() { setNeedsLayout() }
         // Cells placed in this pass (reused ones too) take the current lead.
         for cell in visibleCells { Self.place(cell, offset: rowOffset(for: cell)) }
+        ownIndicator?.place()
         // Outgoing bubbles' gradient is fixed to the screen. Placed here,
         // after the cells for this offset are placed, not on scroll: a cell
         // reused at the other edge would otherwise show the gradient of the
