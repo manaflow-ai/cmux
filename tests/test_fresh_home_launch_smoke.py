@@ -1853,8 +1853,8 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         self.assert_cleaned_up(report)
 
     def test_a_fresh_launch_with_the_first_agent_chat_passes(self):
-        # hq "live apply agent loop" failed here as "Home did not render ... first_run.history_import_shown missing"
-        # (run 48425663152): a fresh launch opens the first agent chat (#48416), not Home or Bring your history.
+        # Every fresh launch failed here as "Home did not render ... first_run.history_import_shown missing": it opens
+        # the first agent chat (#48416), not Home or Bring your history.
         status, output, report = self.run_smoke("first-chat", "--seconds", "0", "--startup-timeout", "10")
         self.assertEqual(status, smoke.PASS, output)
         self.assertEqual(report["verdict"], "pass")

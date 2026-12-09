@@ -804,8 +804,8 @@ def first_chat_tab(snap: dict | None) -> dict | None:
     """An agent chat tab selected on a visible window's stage; None otherwise.
 
     A fresh launch opens the first agent chat in its own workspace (OnboardingService.openFirstChat, #48416), so
-    the window shows that chat, not Home, and the app writes no first-run mark: hq's live apply agent loop failed
-    as "Home did not render ... first_run.history_import_shown missing" with the chat up (run 48425663152).
+    the window shows that chat, not Home, and the app writes no first-run mark: every such launch failed as
+    "Home did not render ... first_run.history_import_shown missing" with the chat up.
     """
     topology = (snap or {}).get("topology") or {}
     staged = {window.get("workspace") for window in topology.get("windows") or []
