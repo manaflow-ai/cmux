@@ -56,7 +56,7 @@ const EVERYTHING = [
 const ALIAS_SOURCE = /new URL\(\s*["']\.\/(src\/[^"']+)["']/g;
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".css"];
-// `new URL("./x.png", import.meta.url)` loads an asset as surely as an import does (ChiefDock's mascots).
+// `new URL("./x.png", import.meta.url)` loads an asset as surely as an import does.
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\bnew\s+URL\s*\(\s*)["']([^"']+)["']/g;
 
 /** Why an entry is in the sample, closest first (the tier is the index here). */
