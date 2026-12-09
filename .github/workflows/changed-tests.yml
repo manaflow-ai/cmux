@@ -103,6 +103,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/
+            /.github/post-merge-batch.json
             /ci/
             /scripts/ci/
             /scripts/cmux-next/**/*.py
