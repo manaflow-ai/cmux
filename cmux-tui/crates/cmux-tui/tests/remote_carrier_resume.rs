@@ -813,6 +813,10 @@ struct Report {
     chat_ticks_at_kill: usize,
     chat_detail: String,
     silent_detect_ms: f64,
+    /// A silent carrier with a key typed at once: the new link's start after the key.
+    silent_typed_ms: f64,
+    /// That key's echoes after the new link (1: delivered once).
+    silent_typed_echoed: usize,
 }
 
 impl Report {
@@ -822,7 +826,7 @@ impl Report {
              {:.2}s {:.2}MiB/s wire_down/payload={:.3} echo_idle_p50={:.1}ms echo_p50={:.1}ms \
              echo_p95={:.1}ms (n={}) pause={:.0}ms killed={} break_keys_echoed={} \
              usable_after_return={:.0}ms websocket_ok={} ({}) chat_ok={} ticks={} \
-             (at kill {}) silent_detect={:.0}ms{}",
+             (at kill {}) silent_detect={:.0}ms silent_typed={:.0}ms (echoed {}){}",
             self.mode,
             self.lanes,
             self.rtt_ms,
@@ -848,6 +852,8 @@ impl Report {
             self.chat_ticks,
             self.chat_ticks_at_kill,
             self.silent_detect_ms,
+            self.silent_typed_ms,
+            self.silent_typed_echoed,
             if self.chat_detail.is_empty() {
                 String::new()
             } else {
@@ -1292,6 +1298,27 @@ fn run_scenario(lanes: &str, link: Link, download: usize, mode: Mode) -> Report 
             }
         }
     }
+    // The same with a key typed as the carrier goes silent: the send's own answer deadline
+    // (in-band ack), not the heartbeat, finds it. The key reaches the shell once.
+    if report.silent_detect_ms.is_finite() {
+        let from = term.output_count();
+        let typed_wall = wall_ms();
+        let stopped = remote.signal_links(libc::SIGSTOP);
+        send_keys(&term, surface, b"zx9");
+        report.silent_typed_ms = remote
+            .new_link_after(typed_wall, Duration::from_secs(120))
+            .map_or(f64::INFINITY, |new| new - typed_wall);
+        if term.output_with(from, b"zx9", WAIT).is_some() {
+            report.silent_typed_echoed = count(&term.outputs_since(from), b"zx9");
+        }
+        for relay in &stopped {
+            // SAFETY: recorded relay pids of this test, stopped above.
+            unsafe {
+                libc::kill(relay.pid, libc::SIGKILL);
+                libc::kill(relay.pid, libc::SIGCONT);
+            }
+        }
+    }
     eprintln!("remote_carrier_resume: {}", report.line());
     report
 }
@@ -1330,6 +1357,8 @@ fn survives_a_carrier_kill() {
     assert!(report.websocket_ok, "{}", report.line());
     assert_eq!(report.break_keys_echoed, 1, "keys typed in the break: {}", report.line());
     assert!(report.silent_detect_ms.is_finite(), "a silent carrier was never replaced");
+    assert!(report.silent_typed_ms.is_finite(), "a typed silent carrier: {}", report.line());
+    assert_eq!(report.silent_typed_echoed, 1, "{}", report.line());
 }
 
 /// The measurement matrix (ignored in the normal run; see the file's doc).

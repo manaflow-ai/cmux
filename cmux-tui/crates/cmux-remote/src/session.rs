@@ -185,6 +185,7 @@ impl ReliableSession {
             transition: Arc::new(tokio::sync::RwLock::new(())),
             lane_sends: PerLane::from_fn(|_| tokio::sync::Mutex::new(())),
             outbound_progress: PerLane::from_fn(|_| tokio::sync::Notify::new()),
+            inbound: tokio::sync::watch::Sender::new(0),
             state: Mutex::new(ReliabilityState::new()),
         });
         let pumped = crate::switch_duplicate::window().map(|_| PumpedLink::new(link.clone()));
@@ -484,6 +485,7 @@ impl ReliableSession {
                 });
             }
 
+            self.shared.inbound.send_modify(|count| *count = count.wrapping_add(1));
             let _transition = self.shared.transition.read().await;
             let deliver = {
                 let mut state = self.shared.lock_state();
@@ -565,6 +567,11 @@ impl ReliableSession {
                 payload: Bytes::from(frame.payload),
             }));
         }
+    }
+
+    /// Counts each frame of this session's generation read off its links, acks included.
+    pub(crate) fn subscribe_inbound(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.shared.inbound.subscribe()
     }
 
     async fn send_ack(&self, lane: Lane) -> Result<(), SessionError> {
@@ -738,6 +745,9 @@ struct SharedState {
     transition: Arc<tokio::sync::RwLock<()>>,
     lane_sends: PerLane<tokio::sync::Mutex<()>>,
     outbound_progress: PerLane<tokio::sync::Notify>,
+    /// Frames read off the session's links, acks included: in-band proof the path
+    /// answers (`crate::connection::ack_deadline`).
+    inbound: tokio::sync::watch::Sender<u64>,
     state: Mutex<ReliabilityState>,
 }
 
