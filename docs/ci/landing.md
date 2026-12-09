@@ -27,6 +27,27 @@ Do not edit `CHANGELOG.md` in feature PRs; release tooling owns it.
 
 ## CI runners and nightlies
 
+### Rust release profiles
+
+NIGHTLY and ordinary release builds use `--release`: the main Rust workspace compiles with
+16 codegen units and thin LTO. This keeps Rust code generation parallel without dropping LTO.
+The nightly artifact recipe also pins the largest packages to 16 units so a package override
+cannot put them back on one unit.
+
+A full stable rebuild can explicitly trade compile time for size by selecting `release-stable`
+in the `cmux-tui` workspace. For example, from the repository root:
+
+```sh
+cargo build --manifest-path cmux-tui/Cargo.toml --locked --profile release-stable -p cmux-tui --bin cmux-tui
+```
+
+`release-stable` uses one codegen unit and fat LTO; its artifacts go under
+`target/release-stable/` (or `target/<triple>/release-stable/` with `--target`). Select this
+profile when compiling fresh stable binaries, not when signing or promoting an existing
+nightly artifact: promotion preserves the code already built.
+
+### Runner rules
+
 For `feat-cmux-next` compile and build work, use fast checks first, then any
 free compatible owned Mac through the controller, and Blacksmith macOS only as
 the last resort. A compile or build must never depend on a single-host
