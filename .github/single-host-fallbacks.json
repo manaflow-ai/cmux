@@ -118,6 +118,10 @@
       "fallback": "unset by default, so the gate jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal",
       "after_minutes": 5
     },
+    "CI_FORK_POOL": {
+      "fallback": "unset by default, so fork PR jobs use the Blacksmith 4-vCPU Ubuntu pool",
+      "after_minutes": 5
+    },
     "CI_FORK_LINUX_RUNNER": {
       "fallback": "another runner pool",
       "after_minutes": 5,
