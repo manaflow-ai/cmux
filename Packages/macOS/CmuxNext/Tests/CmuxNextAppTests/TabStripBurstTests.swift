@@ -27,6 +27,8 @@ import Testing
         var made = 0
         /// The tabs closed, newest last (Cmd-Shift-T takes the last), each with the index it had.
         var closed: [(item: TabItem, index: Int)] = []
+        /// The tabs listed again while their cell still closed: the strip takes each back in that cell.
+        var relisted: Set<TabID> = []
         var problems: [String] = []
         var table: [String] = []
         var tick = 0
@@ -59,10 +61,11 @@ import Testing
             sync()
         }
 
-        /// Cmd-Shift-T: the tab closed last comes back at its place, selected.
+        /// Cmd-Shift-T: the tab closed last comes back at its place, selected, under the id it closed with.
         mutating func reopen() throws {
             try #require(!closed.isEmpty, "SETUP: nothing closed to reopen")
             let last = closed.removeLast()
+            if strip.dying.contains(last.item.id) { relisted.insert(last.item.id) }
             rig.model.tabs.insert(last.item, at: min(last.index, rig.model.tabs.count))
             rig.model.selectedID = last.item.id
             sync()
@@ -133,7 +136,13 @@ import Testing
                 let titleX = m.contentLeadingInset + m.iconSize + m.iconTitleSpacing
                 guard form.showsIcon, form.showsTitle, tab.width > titleX + 20 else { continue }
                 if frame.iconOpacity < 0.999 { problems.append("tick \(tick): \(tab.id.rawValue), \(tab.width) pt wide, hides its icon") }
-                if frame.titleOpacity < 0.999 || frame.titleEnd - frame.titleX < 1 {
+                // A closing tab keeps its title to its end and an opening tab shows it from its first frame: both are
+                // asked for it at every width. A tab listed again while its cell closed widens back from what the close
+                // left of it; from its icon alone, its title shows once, when the tab can show as much of it as at rest
+                // (`TabCell.titlesShownOnce`: no fade sweeping the letters as the tab grows). Until it has its width,
+                // this row does not ask it for its title.
+                let widensBack = relisted.contains(tab.id) && tab.cell.openClip == nil && tab.width < tab.cell.layer.frame.width - 0.75
+                if !widensBack, frame.titleOpacity < 0.999 || frame.titleEnd - frame.titleX < 1 {
                     problems.append("tick \(tick): \(tab.id.rawValue), \(tab.width) pt wide, hides its title")
                 }
             }

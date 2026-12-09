@@ -100,11 +100,17 @@ import Testing
             }
             let after = Self.moveKeys(strip)
             #expect(after == keys, "\(echoes) syncs that moved no tab changed the moves of a \(act.rawValue): \(keys) became \(after)")
-            let echoed = Self.path(strip, from: begin - step * Double(echoes), for: duration)
+            // The echoed move is read from the begin its layers hold now. `age` took the echoes' time off that begin one
+            // step at a time, and `begin - step * echoes` is not that sum to the last bit: read one bit before the
+            // move's begin, tick 0 shows a move that has not begun, every tab at rest.
+            let expected = begin - step * Double(echoes)
+            let echoedBegin = try #require(TabCloseMotionTests.latestMoveBegin(Array(strip.cells.values)), "SETUP: no move is left on the strip after the echoes")
+            #expect(abs(echoedBegin - expected) < 0.000_001, "\(echoes) syncs that moved no tab began the move of a \(act.rawValue) again, \(echoedBegin - expected) s after its begin")
+            let echoed = Self.path(strip, from: echoedBegin, for: duration)
             let differences = Self.differences(alone, echoed)
             #expect(differences.isEmpty, Comment(rawValue: "a \(act.rawValue) with \(echoes) echoes: \(differences.count) ticks differ\n" + differences.prefix(12).joined(separator: "\n")))
             // It ends when it would have: at rest one tick past its duration, every tab at its model frame.
-            let end = begin - step * Double(echoes) + duration + 1.0 / 120
+            let end = echoedBegin + duration + 1.0 / 120
             for (id, cell) in strip.cells where !strip.dying.contains(id) {
                 let shown = TabCloseMotionTests.shown(cell, at: end)
                 #expect(abs(shown.x - cell.layer.frame.minX) < 0.5 && abs(shown.width - cell.layer.frame.width) < 0.5,
