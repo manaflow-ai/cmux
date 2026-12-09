@@ -17,6 +17,11 @@
 //! does not adopt. The projection itself stays readable and writable for
 //! older apps; after the migration the two are not kept in sync.
 //!
+//! A record's lists are parts: rows of their own, written one entry at a
+//! time by a patch (`window_record_parts.rs`, `window_record_patch.rs`). The
+//! row here is then the record's head. A record put whole (an app without
+//! patches) is at most [`MAX_RECORD_BYTES`]; a record in parts has no limit.
+//!
 //! Gap: the owner is not authenticated yet. The daemon trusts the
 //! `install_id` a request names (client-enforced single writer) until
 //! connections carry an authenticated install identity.
@@ -87,6 +92,7 @@ pub(crate) fn create_window_record_schema(transaction: &Transaction<'_>) -> anyh
            PRIMARY KEY(install_id, window_id)
          );",
     )?;
+    super::window_record_parts::create_window_record_parts_schema(transaction)?;
     Ok(())
 }
 
@@ -174,12 +180,29 @@ pub(crate) fn record(
         .transpose()
 }
 
-/// Every record of every install, ordered by install then window.
+/// Every record of every install, ordered by install then window. A record
+/// in parts is read as a reader of a whole record expects it
+/// ([`readable_record`](super::window_record_parts::readable_record)).
 pub(crate) fn record_snapshots(connection: &Connection) -> anyhow::Result<Vec<Value>> {
+    use super::window_record_parts as parts;
     let mut statement = connection
         .prepare(&format!("SELECT {COLUMNS} FROM window_records ORDER BY install_id, window_id"))?;
     let rows = statement.query_map([], row)?.collect::<Result<Vec<_>, _>>()?;
-    rows.into_iter().map(|row| stored(row).map(|record| record.snapshot)).collect()
+    rows.into_iter()
+        .map(|row| {
+            let (install_id, window_id) = (row.0.clone(), row.1.clone());
+            let mut snapshot = stored(row)?.snapshot;
+            if snapshot.get("record").is_some_and(parts::in_parts) {
+                snapshot["record"] = parts::readable_record(
+                    connection,
+                    &install_id,
+                    &window_id,
+                    &snapshot["record"],
+                )?;
+            }
+            Ok(snapshot)
+        })
+        .collect()
 }
 
 /// Write one record at `revision` (insert or replace) and return its
