@@ -38,6 +38,29 @@ public final class ChiefWelcomePlayer {
         return play(welcome) { intro.markShown(.welcome, for: conversation) }
     }
 
+    /// Persists `messages` immediately as Chief's opening bubbles in `conversation` (no typing dots,
+    /// no blank flash), and marks `intro` shown so the legacy welcome script never replays after Meet Chief.
+    @discardableResult
+    public func postMessages(_ messages: [(clientID: String, text: String)], in conversation: ConversationID,
+                             source: DaemonHomeSource, connection: DaemonConnection?, intro: ChiefIntroStore) -> Bool {
+        intro.markShown(.welcome, for: conversation)
+        guard let connection, !messages.isEmpty else { return false }
+        let owner = HomeChiefWelcomeOwner(conversation: conversation, source: source, connection: connection)
+        let welcome = ChiefWelcome(conversation: conversation.rawValue, owner: owner, showsTyping: false)
+        let beats = messages.map { ChiefWelcome.Beat(clientID: $0.clientID, text: $0.text, quiet: .zero, typing: .zero) }
+        let request = welcome.request(beats, now: Date())
+        let logger = logger
+        // task-owner: one onboarding handoff import; ends when the owner stores the messages
+        Task {
+            do {
+                try await owner.importWelcome(request)
+            } catch {
+                logger.error("chief onboarding handoff: \(String(describing: error), privacy: .public)")
+            }
+        }
+        return true
+    }
+
     /// Plays `welcome` unless one is already playing.
     /// - Parameters:
     ///   - welcome: The welcome to play.

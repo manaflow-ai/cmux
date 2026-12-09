@@ -32,8 +32,17 @@ public final class HomeNativeTranscriptView: NSView {
     let firstRun = HomeFirstRunView()
     /// Meet Chief on the empty Chief chat (HomeNativeTranscriptView+ChiefOnboarding.swift); hidden while none shows.
     let chiefOnboarding = HomeChiefOnboardingCard()
+    /// Clips Meet Chief under the blurred header while letting clicks outside the card pass straight to the transcript.
+    let chiefOnboardingClip = HomeChiefOnboardingClipView()
+    /// Whether Meet Chief scrolls upward with the top of the transcript (true on first-run empty chat; false when reopened over history).
+    var chiefOnboardingScrollsWithRows = true
+    /// Reserved top clearance from pinned/setup cards and Meet Chief, combined into `transcript.rowsTopClearance`.
+    var pinnedTopClearance: CGFloat = 0
+    var onboardingTopClearance: CGFloat = 0
     /// A click on Meet Chief's card; the host runs it on the app's ``ChiefOnboarding``.
     public var onChiefOnboarding: (HomeChiefOnboardingAction) -> Void = { _ in }
+    /// Holds a prompt typed while Chief's tiny startup model check is still running (true: queued; false: send now).
+    public var onChiefOnboardingQueuePrompt: ((String) -> Bool)?
     var starterSent = false
     var starterIntakes = 0 { didSet { updateStarterAvailability() } }
     let me: ParticipantID
@@ -230,10 +239,17 @@ public final class HomeNativeTranscriptView: NSView {
         addSubview(firstRun)
         chiefOnboarding.isHidden = true
         chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
-        // While Meet Chief shows, a message typed in the box answers its step (Lucas 2026-12-08: "more interactable
-        // via text messages"); it is not sent to the Chief.
+        chiefOnboarding.onReturnFocusToComposer = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
+        chiefOnboardingClip.isHidden = true
+        chiefOnboardingClip.attach(card: chiefOnboarding, scrollTarget: transcript)
+        // Only hold a typed prompt while the tiny startup model check is still in flight; once resolved,
+        // sends always go directly to Chief without interception.
         transcript.onTakeSend = { [weak self] text in self?.chiefOnboardingAnswered(text) ?? false }
-        addSubview(chiefOnboarding)
+        transcript.onScrolled = { [weak self] in
+            guard let self, !self.chiefOnboarding.isHidden, self.chiefOnboardingScrollsWithRows else { return }
+            self.needsLayout = true
+        }
+        addSubview(chiefOnboardingClip)
         noticeLabel.isHidden = true
         noticeLabel.font = Typography.caption
         noticeLabel.alignment = .center

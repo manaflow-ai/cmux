@@ -1,57 +1,53 @@
 public import CmuxNextHomeModel
+import Foundation
 
-/// What Meet Chief's card shows (``HomeNativeTranscriptView/showChiefOnboarding(_:)``): a value copy of
-/// ``ChiefOnboarding``, so the card holds no reference to the model (the Home's snapshot boundary).
+/// Value snapshot drawn by Meet Chief's onboarding surface (`HomeChiefOnboardingCard`),
+/// decoupling the SwiftUI view from live model references.
 public struct HomeChiefOnboardingState: Sendable, Equatable {
-    /// The step on screen.
+    /// Current step (single `.meet` step).
     public var step: ChiefOnboardingStep
-    /// The step's place, from 0.
-    public var index: Int
-    /// How many steps there are.
-    public var count: Int
-    /// The mode the customize step shows.
-    public var mode: ChiefPermissionMode
-    /// Whether the person may change the mode here.
-    public var canChooseMode: Bool
-    /// An administrator sets the mode (the customize step says so instead of offering the choice).
-    public var modeManaged: Bool
-    /// Whether Chief routes each subagent to the best agent (`chief.autoRouteSubagents`).
-    public var autoRoute: Bool
-    /// The last change did not save.
-    public var writeFailed: Bool
-    /// The harness step's engine; nil until the brain answers, or with no engine to show.
+    /// Resolved startup probe, auto-picked harness/model, and per-harness browsable catalog rows.
     public var engine: HomeChiefOnboardingEngine?
-    /// The last rename did not take.
-    public var renameFailed = false
-    /// The Chief's name now (the customize step's field and monogram).
-    public var chiefName = ""
+    /// Prompt held while the startup probe finishes; auto-sent as soon as auto-pick resolves.
+    public var queuedPrompt: String?
+    /// Single-character account monogram for the top-left rail avatar (e.g. "L").
+    public var accountInitial: String
+    /// Account description shown in the avatar's tooltip (e.g. email or macOS user name).
+    public var accountLabel: String
+    /// Whether Meet Chief was explicitly reopened from the Command Palette over an existing chat.
+    public var reopened: Bool
+    /// Whether this process is a DEV/debug build (gates the unobtrusive `Simulate:` menu).
+    public var isDevBuild: Bool
+    /// Active DEV simulation scenario (`.live` in production and by default in DEV builds).
+    public var simulation: HomeChiefOnboardingEngine.SimulationScenario
+    /// Whether a settings write failed.
+    public var writeFailed: Bool
 
-    public init(step: ChiefOnboardingStep, index: Int, count: Int, mode: ChiefPermissionMode, canChooseMode: Bool,
-                modeManaged: Bool, autoRoute: Bool, writeFailed: Bool, engine: HomeChiefOnboardingEngine? = nil) {
+    public init(step: ChiefOnboardingStep = .meet, engine: HomeChiefOnboardingEngine? = nil,
+                queuedPrompt: String? = nil, accountInitial: String = "U", accountLabel: String = "Local account",
+                reopened: Bool = false, isDevBuild: Bool = false,
+                simulation: HomeChiefOnboardingEngine.SimulationScenario = .live, writeFailed: Bool = false) {
         self.step = step
-        self.index = index
-        self.count = count
-        self.mode = mode
-        self.canChooseMode = canChooseMode
-        self.modeManaged = modeManaged
-        self.autoRoute = autoRoute
-        self.writeFailed = writeFailed
         self.engine = engine
+        self.queuedPrompt = queuedPrompt
+        self.accountInitial = accountInitial
+        self.accountLabel = accountLabel
+        self.reopened = reopened
+        self.isDevBuild = isDevBuild
+        self.simulation = simulation
+        self.writeFailed = writeFailed
     }
 
-    /// The card's state for `onboarding` now; nil while it does not show. Read inside observation, it follows
-    /// every change the card draws (the step, a pick, a setting changed elsewhere).
-    /// - Parameter onboarding: The app's Meet Chief.
     @MainActor
-    public init?(_ onboarding: ChiefOnboarding) {
+    public init?(_ onboarding: ChiefOnboarding, accountInitial: String = "U", accountLabel: String = "Local account",
+                 isDevBuild: Bool = false) {
         guard onboarding.shows else { return nil }
-        self.init(step: onboarding.step, index: onboarding.index, count: onboarding.steps.count, mode: onboarding.mode,
-                  canChooseMode: onboarding.canChooseMode, modeManaged: onboarding.modeManaged, autoRoute: onboarding.autoRoute,
-                  writeFailed: onboarding.writeFailed)
+        self.init(step: onboarding.step, accountInitial: accountInitial, accountLabel: accountLabel,
+                  reopened: onboarding.reopened, isDevBuild: isDevBuild, writeFailed: onboarding.writeFailed)
     }
 
-    /// Whether Back shows.
-    public var canGoBack: Bool { index > 0 }
-    /// Whether the primary button ends it (Start chatting).
-    public var isLast: Bool { index == count - 1 }
+    /// True while the initial startup probe has not resolved yet.
+    public var isChecking: Bool {
+        engine?.isChecking ?? true
+    }
 }
