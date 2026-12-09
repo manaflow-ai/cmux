@@ -32,6 +32,7 @@ RUNNER_PREFIX = pick_mod.pool.RUNNER_LABEL_PREFIX
 MARK = sys.modules["signing_runner"].RUNNER_NAME_MARK
 POOL = MARK[1:]
 SIGNER = pick_mod.SIGNER_LABEL
+PRIMARY_HOST, SECONDARY_HOST = pick_mod.DEFAULT_HOSTS
 LABEL_ONLY = json.dumps([SIGNER], separators=(",", ":"))
 NOW = dt.datetime(2026, 11, 21, tzinfo=dt.timezone.utc)
 _ids = iter(range(1, 10_000))
@@ -512,8 +513,8 @@ class EvaluateTests(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as scratch:
             out = Path(scratch) / "out"
-            ultra = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}ultra1-{POOL}"]'
-            cmux = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}cmux15-{POOL}"]'
+            ultra = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}{SECONDARY_HOST}-{POOL}"]'
+            cmux = f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}{PRIMARY_HOST}-{POOL}"]'
             with mock.patch.object(pick_mod, "evaluate_all", return_value=(("ultra1", ultra, "ok"), ("cmux15", cmux, "free"))):
                 pick_mod.main({"GITHUB_OUTPUT": str(out)})
             text = out.read_text()
@@ -635,7 +636,7 @@ class GuestPinTests(unittest.TestCase):
         self.assertEqual(pick_mod.guest_pin_for("evil", f'["{POOL}-trusted-next-signing","x"]'), "")
 
     def test_guest_never_carries_the_signer_label(self):
-        pin = pick_mod.guest_pin_for("cmux15", f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}cmux15-{POOL}"]')
+        pin = pick_mod.guest_pin_for(PRIMARY_HOST, f'["{POOL}-trusted-next-signing","{RUNNER_PREFIX}{PRIMARY_HOST}-{POOL}"]')
         self.assertNotIn(pick_mod.SIGNER_LABEL, pin)
 
 
@@ -669,9 +670,12 @@ class HedgeTests(unittest.TestCase):
         self.assertTrue(hedge_pin.startswith(f'["{SIGNER}",'))
 
     def test_a_fallback_pick_has_no_hedge(self):
-        both = fleet(cmux15_pool=runner(f"cmux15-{POOL}", busy=True), ultra1_pool=runner(f"ultra1-{POOL}", busy=True))
-        holders = {1: [one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}cmux15-{POOL}")), one("in_progress", f"cmux15-{POOL}")],
-                   2: [one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}ultra1-{POOL}")), one("in_progress", f"ultra1-{POOL}")]}
+        both = fleet(**{f"{PRIMARY_HOST}_pool": runner(f"{PRIMARY_HOST}-{POOL}", busy=True),
+                        f"{SECONDARY_HOST}_pool": runner(f"{SECONDARY_HOST}-{POOL}", busy=True)})
+        holders = {1: [one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}{PRIMARY_HOST}-{POOL}")),
+                       one("in_progress", f"{PRIMARY_HOST}-{POOL}")],
+                   2: [one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}{SECONDARY_HOST}-{POOL}")),
+                       one("in_progress", f"{SECONDARY_HOST}-{POOL}")]}
         (_, pin, _), (_, hedge_pin, why) = pick_mod.evaluate_all(
             env(both), get=Api([loop_run(1), loop_run(2)], holders), now=NOW)
         self.assertEqual((pin, hedge_pin), (LABEL_ONLY, ""), why)
