@@ -12,6 +12,7 @@ import {
   type RowToolBinding,
 } from "./nativeRowTools";
 import type { Translate } from "../i18n";
+import { receiveNativeRowPopup } from "./nativeRowPopup";
 
 export interface NativeRowToolsHost {
   enabled: boolean;
@@ -61,7 +62,10 @@ export function useNativeRowTools(
   ]);
   const current = useRef(bindings);
   current.current = bindings;
-  const payload = JSON.stringify({ tools: bindings.map(({ tool }) => tool) });
+  // A click menu is this page's React menu or popover at the button (Leo 2026-12-09: "the popover/react?").
+  const payload = JSON.stringify({
+    tools: bindings.map(({ tool }) => (tool.menu?.length ? { ...tool, popup: true } : tool)),
+  });
   const sent = useRef<string | undefined>(undefined);
   const [failed, setFailed] = useState<string>();
   useEffect(() => {
@@ -102,7 +106,10 @@ export function useNativeRowTools(
   }, [onFallback, fallenBack]);
   useEffect(() => {
     if (!active) return;
-    return onNativeRowToolInvocation((value) => dispatchNativeRowTool(value, current.current));
-  }, [active]);
+    return onNativeRowToolInvocation((value) => {
+      if (receiveNativeRowPopup(value, () => current.current, callNative)) return;
+      dispatchNativeRowTool(value, current.current);
+    });
+  }, [active, callNative]);
   return active;
 }

@@ -44,6 +44,14 @@ public final class TitlebarBandButton: ClickableButton {
     public var controlSide: (() -> CGFloat)? {
         didSet { needsLayout = true }
     }
+    /// Accepts the keyboard until it next resigns it: the page hands it back after Escape closes the popup it
+    /// opened (`PaneToolbarView.pagePopupClosed`), so Space opens it again. A click never focuses it.
+    public var takesKeyFocus = false
+    override public var acceptsFirstResponder: Bool { takesKeyFocus || super.acceptsFirstResponder }
+    override public func resignFirstResponder() -> Bool {
+        takesKeyFocus = false
+        return super.resignFirstResponder()
+    }
     private let badgeLabel = NSTextField(labelWithString: "")
     private var renderedIconSize: CGFloat = 0
     public private(set) lazy var hover = ChromeHover(self, behindContent: true)

@@ -63,6 +63,13 @@ public final class PaneToolbarView: NSView {
     public var onNativeTool: ((String, String?) -> Void)?
     /// Owner-checked URL selection, paired with the tab-row event publication.
     public var onNativeToolURL: ((String, String?, URL) -> Void)?
+    /// Opens the page's popup for a ``PaneTabRowTool/popup`` tool at the button's frame in window coordinates; false
+    /// when the page cannot, and the button draws its own menu.
+    public var onNativeToolPopup: ((String, NSRect) -> Bool)?
+    /// Closes the page's popup for a tool (its button pressed again while open).
+    public var onNativeToolPopupClose: ((String) -> Void)?
+    /// The tool whose page popup is open, and the reveal hold that keeps the row shown meanwhile.
+    private var pagePopup: (id: String, hold: HoverReveal.Hold?)?
     /// Opens a validated native menu URL. Injectable for tests; production uses AppKit's workspace.
     public var openURL: (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }
     /// The pane's tab bar, a sibling: hovering its frame reveals the controls too, and once its tabs
@@ -233,7 +240,12 @@ public final class PaneToolbarView: NSView {
             } else {
                 button.target = self
                 button.action = #selector(pressNative(_:))
-                button.pressMenu = { [weak self] in self?.menu(for: item) }
+                // The page draws what it opens when it says so (RFD 0207); its rows are the fallback menu.
+                button.pressMenu = { [weak self, weak button] in
+                    guard let self else { return nil }
+                    if item.popup, let button, self.togglePagePopup(item, from: button) { return nil }
+                    return self.menu(for: item)
+                }
 #if DEBUG
                 let present = button.presentMenu
                 button.presentMenu = { [weak self] menu, source in
@@ -695,7 +707,7 @@ public final class PaneToolbarView: NSView {
             button.contentTintColor = performWithTheme { ink(item.lit ? Palette.litGlyph : Palette.textSecondary, index) }
         }
         for (offset, (button, item)) in zip(nativeButtons, nativeItems).enumerated() {
-            let lit = item.toggled && isPaneFocused
+            let lit = (item.toggled && isPaneFocused) || pagePopup?.id == item.id
             if button.hover.state.selected != lit { button.hover.state.selected = lit; button.hover.refresh(animated: false) }
             button.contentTintColor = performWithTheme { ink(lit ? Palette.litGlyph : Palette.textSecondary, buttons.count + offset) }
         }
@@ -772,6 +784,40 @@ public final class PaneToolbarView: NSView {
     @objc private func press(_ sender: TitlebarBandButton) {
         guard items.indices.contains(sender.tag) else { return }
         onPerform?(items[sender.tag].id)
+    }
+
+    /// Opens, or closes when it is open, the page's popup for `item` at `button`.
+    /// - Returns: false when the page could not take it.
+    private func togglePagePopup(_ item: PaneTabRowTool, from button: TitlebarBandButton) -> Bool {
+        if pagePopup?.id == item.id {
+            onNativeToolPopupClose?(item.id)
+            endPagePopup()
+            return true
+        }
+        guard let open = onNativeToolPopup, button.window != nil,
+              open(item.id, button.convert(button.bounds, to: nil)) else { return false }
+        endPagePopup()
+        pagePopup = (item.id, reveal.hold())
+        applyTint()
+        return true
+    }
+
+    private func endPagePopup() {
+        pagePopup?.hold?.release()
+        pagePopup = nil
+        applyTint()
+    }
+
+    /// The page closed the popup of `toolID` (`pane.tabRowTools.popupClosed`): the button unlights and, after Escape,
+    /// takes the keyboard back, as a web menu returns focus to its trigger.
+    public func pagePopupClosed(toolID: String, reason: String) {
+        guard pagePopup?.id == toolID else { return }
+        endPagePopup()
+        guard reason == "escape", let index = nativeItems.firstIndex(where: { $0.id == toolID }),
+              nativeButtons.indices.contains(index), let window else { return }
+        let button = nativeButtons[index]
+        button.takesKeyFocus = true
+        window.makeFirstResponder(button)
     }
 
     @objc private func pressNative(_ sender: TitlebarBandButton) {

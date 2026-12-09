@@ -359,6 +359,13 @@ extension AgentPaneRequest {
         case "attachment.sourceIcon":
             if let bundleId = params?["bundleId"] as? String, AttachmentSource.isBundleId(bundleId) { self = .attachmentSourceIcon(bundleId) }
             else { self = .unsupported(method) }
+        case "pane.tabRowTools.popupClosed":
+            if let id = params?["id"] as? String, !id.isEmpty, id.utf8.count <= AgentPaneTabRowTools.maximumTextBytes,
+               let reason = params?["reason"] as? String, ["escape", "pick", "outside", "replaced"].contains(reason) {
+                self = .tabRowToolsPopupClosed(id: id, reason: reason)
+            } else {
+                self = .unsupported(method)
+            }
         case "harness.symbol":
             if let name = params?["name"] as? String, HarnessSymbolImages.isSymbolName(name) { self = .harnessSymbol(name) }
             else { self = .unsupported(method) }
