@@ -9,6 +9,7 @@ import CmuxNextDesignTokens
 @MainActor
 public final class ChromeTokenPauseGate {
     private var tasks: [OwnedTask] = []
+    private var factory: (() -> [OwnedTask])?
     private var pausedStamp: (chrome: UInt64, tunables: Int)?
 
     public init() {}
@@ -19,12 +20,26 @@ public final class ChromeTokenPauseGate {
         (DesignSettings.shared.chromeTokenEpoch, TunableStore.shared.untrackedRevision)
     }
 
-    public func start(_ make: () -> [OwnedTask]) {
+    /// Starts one primed `ObservationStream.current` task so no redundant initial tick fires.
+    public static func watch<Value: Sendable>(
+        _ read: @escaping @MainActor @Sendable () -> Value,
+        onChange: @escaping @MainActor @Sendable (Value) -> Void
+    ) -> OwnedTask {
+        let (_, later) = ObservationStream.current(read)
+        return Task { for await value in later { onChange(value) } }.owned()
+    }
+
+    public func start(_ make: @escaping () -> [OwnedTask]) {
+        factory = make
         guard pausedStamp == nil, tasks.isEmpty else { return }
         tasks = make()
     }
 
     public func stop() { tasks.removeAll() }
+
+    public func setPaused(_ paused: Bool, onResumeChanged: () -> Void) {
+        setPaused(paused, onResumeChanged: onResumeChanged, start: { factory?() ?? [] })
+    }
 
     public func setPaused(_ paused: Bool, onResumeChanged: () -> Void, start make: () -> [OwnedTask]) {
         if paused {

@@ -77,18 +77,15 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         reveal.hold(stripView, until: .tabs)
         reveal.hold(contentHost, until: .pane)
         agentTagObservation = observeAgentTag(stripModel).owned()
-        themeDidChange(); chromeGate.start { makeChromeTokenObservations() }
+        themeDidChange(); chromeGate.start { [weak self] in self?.makeChromeTokenObservations() ?? [] }
     }
 
     private func makeChromeTokenObservations() -> [OwnedTask] {
         let stripModel = stripView.model
-        let (_, tokenLater) = ObservationStream.current({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, stripModel.hidesLoneTab, OmnibarPlacement.current) })
-        let (_, bgLater) = ObservationStream.current({ (DesignSettings.shared.paneBackgrounds, DesignSettings.shared.flourishes.paneArt) })
-        let (_, placeLater) = ObservationStream.current({ (DesignSettings.shared.tabBarPosition, DesignSettings.shared.tabBarOrder, DesignSettings.shared.browserToolbarPosition) })
         return [
-            Task { [weak self] in for await _ in tokenLater { self?.needsLayout = true; self?.refreshBandHeight() } }.owned(),
-            Task { [weak self] in for await _ in bgLater { self?.paintPaneBackdrop() } }.owned(),
-            Task { [weak self] in for await (p, o, t) in placeLater { self?.barPosition = p; self?.barOrder = o; self?.toolbarPosition = t } }.owned(),
+            ChromeTokenPauseGate.watch({ (PaneChromeMetrics.current, ChromeTunables.nativeRowTools.value, CornerFlush.isShellActive, stripModel.hidesLoneTab, OmnibarPlacement.current) }) { [weak self] _ in self?.needsLayout = true; self?.refreshBandHeight() },
+            ChromeTokenPauseGate.watch({ (DesignSettings.shared.paneBackgrounds, DesignSettings.shared.flourishes.paneArt) }) { [weak self] _ in self?.paintPaneBackdrop() },
+            ChromeTokenPauseGate.watch({ (DesignSettings.shared.tabBarPosition, DesignSettings.shared.tabBarOrder, DesignSettings.shared.browserToolbarPosition) }) { [weak self] p, o, t in self?.barPosition = p; self?.barOrder = o; self?.toolbarPosition = t },
         ]
     }
 
@@ -96,7 +93,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         guard paused != chromeGate.isPaused else { return }; stripView.setTokenObservationPaused(paused); toolbar?.view.setRestObservationPaused(paused)
         let prev = pausedHidesLoneTab; pausedHidesLoneTab = paused ? stripView.model.hidesLoneTab : nil
         var refreshed = false
-        chromeGate.setPaused(paused, onResumeChanged: { let d = DesignSettings.shared; barPosition = d.tabBarPosition; barOrder = d.tabBarOrder; toolbarPosition = d.browserToolbarPosition; paintPaneBackdrop(); refreshBandHeight(); needsLayout = true; refreshed = true }, start: { makeChromeTokenObservations() })
+        chromeGate.setPaused(paused) { let d = DesignSettings.shared; barPosition = d.tabBarPosition; barOrder = d.tabBarOrder; toolbarPosition = d.browserToolbarPosition; paintPaneBackdrop(); refreshBandHeight(); needsLayout = true; refreshed = true }
         if !paused, let prev, prev != stripView.model.hidesLoneTab, !refreshed { refreshBandHeight(); needsLayout = true }
     }
 

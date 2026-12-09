@@ -26,7 +26,7 @@ extension TabStripView {
 
     func startObservingTokens() {
         if tokenGate.isPaused { needsTokenSyncOnResume = true; return }
-        tokenGate.start { [makeTokenObservation(applyInitial: true)] }
+        tokenGate.start { [weak self] in self.map { [$0.makeTokenObservation(applyInitial: true)] } ?? [] }
     }
 
     private static func currentTokenSnapshot() -> TokenSnapshot {

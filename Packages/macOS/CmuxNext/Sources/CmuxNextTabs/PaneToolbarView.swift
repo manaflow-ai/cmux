@@ -122,15 +122,14 @@ public final class PaneToolbarView: NSView {
         _ = reveal.add(groupPill)
         // Hidden at rest by default (Lawrence 2026-10-20; Leo's muted look is a value above 0); a Debug
         // Settings change applies at once. task-owner: this view (cancelled in deinit); event-driven.
-        applyRest(); restGate.start { [makeRestObservation()] }
+        applyRest(); restGate.start { [weak self] in self.map { [$0.makeRestObservation()] } ?? [] }
     }
 
     private func makeRestObservation() -> OwnedTask {
-        let (_, later) = ObservationStream.current({ (TabTunables.restingControlOpacity.value, TabTunables.crowdedControls.value, TabTunables.crowdedControlOpacity.value, DesignSettings.shared.sidebarSections.hidesControlsUntilHover, DesignSettings.shared.toolbarButtonStyle) })
-        return Task { [weak self] in for await _ in later { self?.applyRest() } }.owned()
+        ChromeTokenPauseGate.watch({ (TabTunables.restingControlOpacity.value, TabTunables.crowdedControls.value, TabTunables.crowdedControlOpacity.value, DesignSettings.shared.sidebarSections.hidesControlsUntilHover, DesignSettings.shared.toolbarButtonStyle) }) { [weak self] _ in self?.applyRest() }
     }
 
-    public func setRestObservationPaused(_ paused: Bool) { restGate.setPaused(paused, onResumeChanged: { applyRest() }, start: { [makeRestObservation()] }) }
+    public func setRestObservationPaused(_ paused: Bool) { restGate.setPaused(paused) { applyRest() } }
 
     /// Hidden at rest while the tabs leave room; muted once they fill the bar (Leo 2026-10-20: no
     /// reservation of hidden icons, and no push or overlay that takes the rightmost tabs away).
