@@ -243,9 +243,9 @@ class DecideTests(unittest.TestCase):
         self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
 
     def test_a_busy_github_fleet_sends_the_mac_parts_unpinned_when_the_bench_host_refuses(self):
-        # 2026-12-07 to 12-09: cmux20-bench, the only bench worker, read "claim paused" (owned_drained) while a nightly
-        # waited for a Mac at every tick; "only on the bench host" ran no Mac part anywhere, and no_host_for_tip ended
-        # each tip's Mac parts 2 h later (idle-gpu-disk's memory-agents rows went stale).
+        # 2026-12-07 to 12-09: the only bench worker read "claim paused" (drained) while a nightly waited for a Mac at
+        # every tick; "only on the bench host" ran no Mac part anywhere, and no_host_for_tip ended each tip's Mac parts
+        # 2 h later (the memory-agents rows went stale).
         busy = "nightly.yml waits for a runner"
         refusing = {h: "claim paused" for h in cron.BENCH_HOSTS}
         state = cron.empty_state(T0)

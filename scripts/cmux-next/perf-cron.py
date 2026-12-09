@@ -2705,8 +2705,8 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # Mac parts HOST_WAIT_HOURS later, tip after tip. On the controller route the part goes unpinned instead: the
     # controller queues it only on a measure worker that is idle, not lent to runners and wanted by no queued
     # foreground job (perf_cron.go), so it still takes no Mac from the waiting build. 2026-12-07 to 12-09:
-    # cmux20-bench, the one bench worker, read "claim paused" (owned_drained) while a nightly waited for a Mac at
-    # every tick; no Mac part ran, and idle-gpu-disk's memory-agents rows went stale.
+    # the one bench worker read "claim paused" (drained) while a nightly waited for a Mac at every tick; no Mac part
+    # ran, and the memory-agents rows went stale.
     bench_refusing = bool(bench) and controller_route and host_whys is not None and \
         host_whys.get(bench) in HOST_REFUSING_WHYS
     if bench_refusing:
