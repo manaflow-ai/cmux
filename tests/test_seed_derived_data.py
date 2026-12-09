@@ -22,8 +22,6 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import gh_expressions  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import seed_derived_data as seed  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
@@ -766,7 +764,7 @@ def evaluate(expression, context):
     text = expression.strip()
     # A template (`a-${{ x }}${{ y }}`, #62221's ready_for_review group) is its literal text with each
     # expression's value in place, the way Actions renders one.
-    parts = gh_expressions.EXPRESSION.split(text)
+    parts = re.split(r"\$\{\{(.*?)\}\}", text, flags=re.S)
     if len(parts) > 3 or (len(parts) == 3 and (parts[0] or parts[2])):
         out = []
         for i, part in enumerate(parts):
