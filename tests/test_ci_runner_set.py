@@ -218,6 +218,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'ci-hosted-backlog-rescue.yml': {'backlog'},
     'ci-hosted-light-rescue.yml': {'rescue'},
     'ci-hosted-queue-rescue.yml': {'rescue'},
+    'ci-infra-overlay.yml': {'fetch'},  # RFD 0284: holds the cmux-infra read token
     'ci-main-full-suite.yml': {'report'},
     'ci-manual-dispatch-guard.yml': {'guard'},
     'ci-owned-pool-rescue.yml': {'rescue'},
