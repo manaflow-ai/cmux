@@ -257,6 +257,7 @@ extension SidebarListViewComponents {
             drag.docGeometry = doc.geometry(base, width: bounds.width, acceptance: drag.docAcceptance, blocks: drag.blockBases)
             // The outliner rule: at a nested block's bottom edge the pointer's x picks the level (`SidebarIndent`).
             drag.docGeometry?.outline = (indent, inset, indentWidth)
+            keepHome(drag) // made again under the held drag (the rows changed): the rows' own place is still the drag's
         }
         guard let geometry = drag.docGeometry else { return }
         holdOrigin(drag, geometry: geometry) // before the first move decides: the rows' own place is the drag's
