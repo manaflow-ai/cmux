@@ -286,6 +286,13 @@ if [ -n "$failed" ]; then
   echo "error: web bundle builders failed:$failed" >&2
   exit 1
 fi
+# An --out-root build (the PR-time compile preflight) writes its own inspector page and
+# skipped the in-tree --check above; compare that page with the committed one, so a
+# change to its inputs (sources, styles, webviews/bun.lock's esbuild) cannot merge stale.
+if [ -n "$OUT_ROOT" ] && ! cmp -s "$OUT_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html"; then
+  echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
+  exit 1
+fi
 
 if [ -z "$OUT_ROOT" ] && [ -s "$ROOT/$PAGES/__oops-dropped" ]; then
   echo "web bundles built without the optional pages $(tr '\n' ' ' < "$ROOT/$PAGES/__oops-dropped")(ci-oops; not stamped, so the next build rebuilds them)"
