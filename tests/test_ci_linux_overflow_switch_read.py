@@ -67,7 +67,8 @@ REMAINING: dict[str, int] = {
     "ci-macos.yml": 3,
     "ci-queue-janitor.yml": 1,
     "ci-web.yml": 5,
-    "ci.yml": 2,
+    "ci.yml": 1,
+    "classic-migration-staging.yml": 1,
     "cloud-capture-provision.yml": 1,
     "cloud-chat-proof.yml": 4,
     "cloud-chief-machine.yml": 1,
@@ -94,7 +95,7 @@ REMAINING: dict[str, int] = {
     "cmux-duress.yml": 1,
     "cmux-machine-channel.yml": 4,
     "cmux-mobile-ffi-release.yml": 2,
-    "cmux-next-agent-conn-chaos.yml": 1,
+    "cmux-mobile-link-stats.yml": 1,
     "cmux-next-base-autofix.yml": 5,
     "cmux-next-base-linux.yml": 2,
     "cmux-next-base-tier-kick.yml": 1,
@@ -145,6 +146,7 @@ REMAINING: dict[str, int] = {
     "cmux-tui-release-cut.yml": 1,
     "cmux-tui-release-delivery.yml": 1,
     "cmux-tui-release.yml": 2,
+    "cmux-tui-spec.yml": 1,
     "cmux-tui-team-signed.yml": 3,
     "cmux-tui-testbox-warmup.yml": 1,
     "cmux-tui-tree-request.yml": 2,
@@ -297,31 +299,17 @@ class LinuxRunsOnReadsTheOverflowSwitch(unittest.TestCase):
                         f"${{{{ {OWNER} || 'cmux-linux' }}}}",
                         "cmux-linux",
                         "${{ " + OWNER + " || fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}",
-                        f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX && 'cmux-linux' || 'cmux-linux' }}}}",
-                        "${{ " + OWNER + " || fromJSON('[\"cmux-linux\",\"cmux-l\"]') }}"):
+                        f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX && 'cmux-linux' || 'cmux-linux' }}}}"):
             with self.subTest(runs_on=runs_on):
                 self.assertEqual(unswitched(job(runs_on)), 1)
         for runs_on in (f"${{{{ {OWNER} || {FORK} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}",
                         f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}",
                         f"${{{{ {OWNER} || 'cmux-linux' }}}} # frozen-label: credentialed job",
                         f"${{{{ {OWNER} || 'cmux-fleet-linux-x64' }}}}",
-                        "${{ " + OWNER + " || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX"
-                        " || fromJSON('[\"cmux-linux\",\"cmux-l\"]') }}",
                         "macos-26",
                         "cmux-linux-arm"):
             with self.subTest(runs_on=runs_on):
                 self.assertEqual(unswitched(job(runs_on)), 0)
-
-    def test_tui_spec_acpmux_sim_reads_the_switch(self) -> None:
-        """2026-12-09: acpmux-sim waited on cmux-linux,cmux-l with the owned pool held under pressure and no
-        overflow read; it takes the L overflow label while the switch is on and keeps its size class owned."""
-        text = (WORKFLOWS / "cmux-tui-spec.yml").read_text(encoding="utf-8")
-        body = re.search(r"^  acpmux-sim:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.S | re.M)
-        self.assertIsNotNone(body)
-        runs_on = re.search(r"^    runs-on: (.*)$", body.group(1), re.M)
-        self.assertIsNotNone(runs_on)
-        self.assertRegex(runs_on.group(1), OVERFLOW_SWITCH)
-        self.assertIn("vars.CI_OVERFLOW_LINUX_L", runs_on.group(1))
 
     def test_backend_gates_that_block_a_push_read_the_switch(self) -> None:
         text = (WORKFLOWS / "backend.yml").read_text(encoding="utf-8")

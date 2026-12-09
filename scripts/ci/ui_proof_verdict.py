@@ -133,14 +133,6 @@ PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {
 LOOK_FAILED = "UI look could not run"
 NO_LOOK = "Visual change, no look at this head"
 LOOK_WAIT = "Visual change, "
-POST_REFUSED = "record built, not posted"
-# A refused record post leaves cmux/ui-proof pending, never failure: the proof was built, and only GitHub refused the
-# comment. cmux#77777 (run 48198573697, 2026-12-09 01:09Z): the cmux-bot App's installation had spent its hour ("API
-# rate limit exceeded for installation ID ...", reset 01:23Z) on both cmux-bot tokens, the two pool tokens can never
-# comment ("Resource not accessible by integration": pull_requests read only), and the status turned red naming only
-# the last token's refusal, which hid the spent hour. The sweep reruns the post once the hour has reset.
-POST_WAIT_MAX_S = 150  # a reset this close is waited out inside the step's 5 min
-POST_RETRY_AFTER_S = 20 * 60  # the sweep reruns a refused post this long after it was refused
 # The longest a look can take and still answer: two looks (the first, and one more when it returns no out.tar), each
 # bounded by the controller (cmuxterm-hq build-fleet/cmd/controller/hot_verify_look.go: submit 30 min, queue 3 h,
 # run 45 min). A pending older than this has no look coming: the controller never saw the request or never reported.
@@ -1097,46 +1089,6 @@ def stale_pending(prs: list[dict], now: dt.datetime, hours: float = STALE_HOURS)
     return out
 
 
-def refused_posts(prs: list[dict], now: dt.datetime, after_s: int = POST_RETRY_AFTER_S) -> list[dict]:
-    """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a pending POST_REFUSED older than AFTER_S:
-    their look built a record GitHub refused to take, and rerunning the run that built it posts it."""
-    out = []
-    for pr in prs:
-        ctx = (((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}).get("status") or {}
-        ctx = ctx.get("context") or {}
-        if ctx.get("state") != "PENDING" or not ctx.get("createdAt") or \
-                not str(ctx.get("description") or "").startswith(POST_REFUSED):
-            continue
-        run = re.search(r"/actions/runs/(\d+)", ctx.get("targetUrl") or "")
-        at = dt.datetime.fromisoformat(ctx["createdAt"].replace("Z", "+00:00"))
-        if run and now - at > dt.timedelta(seconds=after_s):
-            out.append({"pr": pr["number"], "sha": pr["headRefOid"], "since": ctx["createdAt"], "run": run.group(1),
-                        "description": ctx.get("description") or ""})
-    return out
-
-
-POST_RERUNS_MAX = 3  # past this many reruns of one run the post is failure, saying so: a token is broken, not spent
-
-
-def rerun_run(repo: str, run: str, tokens: list[str]) -> str:
-    """Rerun every job of RUN (the result run that built a record it could not post) with the first token allowed;
-    "gave up" once RUN has run 1 + POST_RERUNS_MAX times."""
-    try:
-        attempt = int(proof_record.with_tokens(lambda t: api(f"repos/{repo}/actions/runs/{run}", t), tokens)
-                      .get("run_attempt") or 1)
-    except Exception as e:  # noqa: BLE001 - unread: the next sweep asks again
-        return f"run {run} unread ({type(e).__name__})"
-    if attempt > POST_RERUNS_MAX:
-        return f"gave up: run {run} refused its post on {attempt} attempts"
-    for token in tokens:
-        try:
-            api(f"repos/{repo}/actions/runs/{run}/rerun", token, "POST", {})
-            return f"reran run {run}"
-        except Exception as e:  # noqa: BLE001 - the next token
-            print(f"{STATUS_CONTEXT}: rerun of run {run} refused ({refusal(e)[0][:200]})", file=sys.stderr)
-    return f"run {run} not rerun"
-
-
 def answered_failures(prs: list[dict]) -> list[dict]:
     """The open PRs (as stale_pending reads them) whose cmux/ui-proof is a look failure (LOOK_FAILED): a record
     posted after it answers it, and only a gate rerun reads that record. 2026-11-28, cmux#63752: the sweep posted
@@ -1161,7 +1113,7 @@ SWEEP_QUERY = """query($owner: String!, $name: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes { number headRefOid
         commits(last: 1) { nodes { commit { status { context(name: "cmux/ui-proof") {
-          state description createdAt targetUrl } } } } } }
+          state description createdAt } } } } } }
     }
   }
 }"""
@@ -1231,7 +1183,7 @@ def rerun_gate_rest(repo: str, sha: str, tokens: list[str], after: str = "") -> 
 
 
 def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = None, post=None,
-          answered=None, rerun=None, rules_at: str = RULES_AT, rerun_post=None) -> list[dict]:
+          answered=None, rerun=None, rules_at: str = RULES_AT) -> list[dict]:
     """Every open PR whose cmux/ui-proof waits on a look: a trusted record posted after the pending re-runs the gate
     (the look answered, the gate never read it); else a pending past HOURS turns the look failure. A look failure
     with a trusted record posted after it re-runs the gate too (answered_failures).
@@ -1266,12 +1218,6 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
             state, desc = look_failed(f"no look result within {hours:g} h of the pending post", s["pr"])
             s["posted"] = post(state, desc, repo, s["sha"], tokens, os.environ.get("RUN_URL", ""))
             out.append(s)
-    for s in refused_posts(prs, now):
-        s["rerun"] = (rerun_post or (lambda run: rerun_run(repo, run, tokens)))(s["run"])
-        if s["rerun"].startswith("gave up"):
-            s["posted"] = post("failure", f"{s['rerun']}: {s['description'][len(POST_REFUSED) + 2:]}"[:140], repo,
-                               s["sha"], tokens, os.environ.get("RUN_URL", ""))
-        out.append(s)
     for s in answered_failures(prs):
         try:
             at = answered(s["pr"], s["sha"])
@@ -1437,55 +1383,29 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     return state, desc
 
 
-def refusal(e: Exception) -> tuple[str, int | None]:
-    """A post's refusal: (its own words, the epoch its rate limit resets at, or None when it is no rate limit)."""
-    why = f"{type(e).__name__}: {e}"
-    reset = None
-    if isinstance(e, urllib.error.HTTPError):
-        try:
-            why += " " + e.read().decode("utf-8", "replace")[:200]
-        except Exception:  # noqa: BLE001
-            pass
-        h = e.headers or {}
-        if e.code in (403, 429) and (h.get("x-ratelimit-remaining") == "0" or h.get("retry-after") or e.code == 429
-                                     or "rate limit" in why.lower()):
-            try:
-                reset = int(h.get("x-ratelimit-reset") or 0) or int(time.time()) + int(h.get("retry-after") or 60)
-            except ValueError:
-                reset = int(time.time()) + 60
-    return why, reset
+POST_REFUSED = "record built, post refused"
 
 
-def post_record(repo: str, pr: int, body: str, tokens: list[str], sleep=time.sleep,
-                now=time.time) -> tuple[bool, str, int | None]:
-    """Comment BODY on PR with each token in turn: (posted, why it was not, the earliest rate-limit reset seen). The
-    gate trusts only a record from a repository writer or a listed bot App (proof_record.DEFAULT_BOTS), so the tokens
-    are those Apps'. A rate limit is the reason named over a token that cannot comment at all (it says when a post
-    can pass); a reset within POST_WAIT_MAX_S is waited out and the limited tokens asked once more.
+def post_record(repo: str, pr: int, body: str, tokens: list[str]) -> tuple[bool, str]:
+    """Comment BODY on PR with each token in turn: (posted, the last refusal's own words). The gate trusts only a
+    record from a repository writer or a listed bot App (proof_record.DEFAULT_BOTS), so the tokens are those Apps'.
     2026-11-28, cmux#62400: the CI pool's one token (pull_requests: read) was refused ("Resource not accessible by
     integration") with nothing after it, the step's continue-on-error read it as success, and cmux/ui-proof sat
     pending on a look that had run."""
-    why, limited_why, reset, limited = "no token", "", None, []
+    why = "no token"
     for token in tokens:
         try:
             api(f"repos/{repo}/issues/{pr}/comments", token, "POST", {"body": body})
-            return True, "", None
+            return True, ""
         except Exception as e:  # noqa: BLE001 - the next token
-            why, at = refusal(e)
+            why = f"{type(e).__name__}: {e}"
+            if isinstance(e, urllib.error.HTTPError):
+                try:
+                    why += " " + e.read().decode("utf-8", "replace")[:200]
+                except Exception:  # noqa: BLE001
+                    pass
             print(f"{STATUS_CONTEXT}: record post refused ({why})", file=sys.stderr)
-            if at is not None:
-                limited.append(token)
-                limited_why = limited_why or why
-                reset = at if reset is None else min(reset, at)
-    if reset is not None and 0 <= reset - now() <= POST_WAIT_MAX_S:
-        sleep(max(0, reset - now()) + 2)
-        for token in limited:
-            try:
-                api(f"repos/{repo}/issues/{pr}/comments", token, "POST", {"body": body})
-                return True, "", None
-            except Exception as e:  # noqa: BLE001
-                print(f"{STATUS_CONTEXT}: record post refused after the reset ({refusal(e)[0]})", file=sys.stderr)
-    return False, limited_why or why, reset
+    return False, why
 
 
 def rerun_gate(repo: str, sha: str) -> str:
@@ -1702,30 +1622,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "post-record":
         repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
         posters = [t for t in os.environ.get("POST_TOKENS", "").split() if t]
-        ok, why, reset = post_record(repo, args.pr, Path(args.file).read_text(), posters)
+        ok, why = post_record(repo, args.pr, Path(args.file).read_text(), posters)
         if ok:
             print(rerun_gate(repo, sha))
             return 0
-        retry = max(reset or 0, int(time.time()) + POST_RETRY_AFTER_S)
-        then = dt.datetime.fromtimestamp(retry, dt.timezone.utc).strftime("%H:%MZ")
-        why = re.sub(r"\s+", " ", why)
-        said = re.search(r'"message"\s*:\s*"([^"]+)"', why)  # GitHub's own words, without the request id
-        short = re.sub(r"\. If you reach out.*", "", said.group(1)) if said else why
-        desc = f"{POST_REFUSED}: {short[:70]}; the sweep reposts after {then}"
-        # A warning, not an error: the proof was built; a refused comment is GitHub's, and the sweep answers it.
-        print(f"::warning title=cmux/ui-proof::{POST_REFUSED}: {why[:400]}")
+        desc = f"{POST_REFUSED}: {why}"
+        print(f"::error title=cmux/ui-proof::{desc[:400]}")
         tokens = [t for t in os.environ.get("TOKENS", "").split() if t]
         for token in tokens:
             try:
                 if settled_success(current_status(repo, sha, token)):
-                    print(f"{STATUS_CONTEXT}: already success at {sha[:12]}; the refused post changes nothing")
-                    return 0
-            except Exception:  # noqa: BLE001 - unread: post the pending, the sweep or a later record answers it
+                    print(f"{STATUS_CONTEXT}: already success at {sha[:12]}; the refused post is not posted as failure")
+                    return 1
+            except Exception:  # noqa: BLE001 - unread: post the failure, a later record overturns it
                 continue
             break
-        posted = post_status("pending", desc, repo, sha, tokens, os.environ.get("RUN_URL", ""))
-        print(f"{STATUS_CONTEXT}: pending: {desc}" + ("" if posted else " (NOT posted)"))
-        return 0
+        posted = post_status("failure", desc, repo, sha, tokens, os.environ.get("RUN_URL", ""))
+        print(f"{STATUS_CONTEXT}: failure: {desc}" + ("" if posted else " (NOT posted)"))
+        return 1
     if args.cmd == "report":
         got = report(os.environ.get("REPO", "manaflow-ai/cmux"), os.environ.get("GH_TOKEN", ""), args.days)
         if args.json:

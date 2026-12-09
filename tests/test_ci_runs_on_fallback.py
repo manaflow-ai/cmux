@@ -436,20 +436,8 @@ def ungated_role_labels(expression: str, gated: bool = False) -> list[str]:
 
 
 def rescued_paths() -> set[str]:
-    """The workflows ci-owned-pool-rescue.yml watches: a queue on an owned label there is re-dispatched.
-
-    The rescue runs from main's copy (a scheduled workflow runs from the default branch); feat-cmux-next carries none
-    since ci-v2 R4, so this reads main's. Skips when main is not fetched here."""
-    if RESCUE.is_file():
-        text = RESCUE.read_text(encoding="utf-8")
-    else:
-        import subprocess
-        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:.github/workflows/{RESCUE.name}"],
-                               capture_output=True, text=True, check=False)
-        if shown.returncode != 0:
-            raise unittest.SkipTest(f"main's {RESCUE.name} is not readable here (origin/main not fetched)")
-        text = shown.stdout
-    return set(str(yaml.safe_load(text)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+    """The workflows ci-owned-pool-rescue.yml watches: a queue on an owned label there is re-dispatched."""
+    return set(str(load(RESCUE)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
 
 
 def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
@@ -1089,14 +1077,14 @@ class RunsOnFallbackTests(unittest.TestCase):
                                                          "'pull_request' && github.event.pull_request.number) }}"}))
         self.assertIsNotNone(evicting("x.yml", {"group": "${{ github.ref == 'refs/heads/main' && 'main' }}"}))
         # A scalar `labels` is one label, and an empty or single-host alternative is no fallback.
-        self.assertIn("glaeda-runner-cmux75", runs_on_text({"runs-on": {"group": "mac",
-                                                                        "labels": "glaeda-runner-cmux75"}}))
+        self.assertIn("glaeda-runner-cmux15", runs_on_text({"runs-on": {"group": "mac",
+                                                                        "labels": "glaeda-runner-cmux15"}}))
         self.assertIsNone(POOL_FALLBACK.search(" || ''"))
         self.assertIsNone(POOL_FALLBACK.search(" || vars.CI_SEED_TRUSTED_RUNNER"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || 'blacksmith-6vcpu-macos-26'"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || vars.MACOS_RUNNER_26 || 'x'"))
-        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux75"))
-        self.assertTrue(SINGLE_HOST.search("runs-on: cmux82"))
+        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux15"))
+        self.assertTrue(SINGLE_HOST.search("runs-on: cmux22"))
         self.assertFalse(SINGLE_HOST.search("glaeda-side-std-xcode-26.6"))
         self.assertFalse(SINGLE_HOST.search("blacksmith-6vcpu-macos-26"))
         # The large-Mac rule: a literal last resort fails; a picker's answer, or a 6 vCPU last resort, passes.

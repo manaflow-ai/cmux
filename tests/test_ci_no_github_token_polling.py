@@ -310,10 +310,6 @@ ALLOWED: dict[str, str] = {
         'local-only: nightly_golden.py error-line reads the build log and makes no GitHub calls; the scanner sees the shared rate-limit writer loop but this mode never reaches it',
     'nightly-golden-compile.yml: Record the verdict and alert on a failure':
         'retry only: nightly_golden.py retries transient GitHub reads four times with 5/15/25 s waits, then fails; rate-limit writes have the job budget',
-    "nightly-golden-compile.yml: Record the green golden status from the compile job (the verdict's second writer)":
-        'retry only: one status write, tried at most 3 times (0/10/30 s apart) and only after a failed write, inside the step\'s 2-min bound; the verdict job writes it again',
-    'nightly-golden-compile.yml: Advance the golden compile ref':
-        'retry only: nightly_golden.py advance-ref writes one ref (move_golden: a few writes over MOVE_WAITS) and gh_run retries a transient failure four times 5/15/25 s apart; the job installs gh_app_token.sh, so its gh calls go as the cmux-bot App first (its own budget), github.token only as the fallback',
     'nightly.yml: Build nightly app (Release)':
         'bounded watcher: the nightly hedge checks the primary golden verdict every 20 s and exits when the primary records a result or the job ends',
     'release.yml: Install universal Ghostty CLI helper':

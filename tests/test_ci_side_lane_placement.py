@@ -37,7 +37,7 @@ CARRIED = SIDE
 # #68244 retired the blacksmith-* labels: a fork PR takes a hosted one-job Mac.
 FORK_MAC = "macos-26"
 NIGHTLY_POOL = "glaeda-trusted-light-xcode-26.6"
-NIGHTLY_RUNNER = "glaeda-runner-cmux82-nightly-next"
+NIGHTLY_RUNNER = "glaeda-runner-cmux22-nightly-next"
 # The GUI suites take the owned pool's gui label, never the generic side label.
 GUI = "glaeda-gui-std-xcode-26.6"
 # #61222 (RFD 0185): the workflow routes read the unified mac-* labels; the runners above keep the old ones too.
@@ -533,12 +533,12 @@ class Decide(unittest.TestCase):
             self.assertEqual(placement.decide(env(SIDE_LABEL=label), idle)[:2], ((), ()), label)
 
     def test_dedicated_nightly_runner_requires_online_idle_exact_labels(self):
-        dedicated = runner("cmux82", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
+        dedicated = runner("cmux22", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
         route = {"NIGHTLY_POOL": NIGHTLY_POOL, "NIGHTLY_RUNNER": NIGHTLY_RUNNER}
         self.assertTrue(placement.nightly_runner_ready(route, [dedicated]))
         self.assertFalse(placement.nightly_runner_ready(route, [{**dedicated, "busy": True}]))
         self.assertFalse(placement.nightly_runner_ready(
-            route, [runner("cmux82", labels=(NIGHTLY_POOL, "other-runner"))]))
+            route, [runner("cmux22", labels=(NIGHTLY_POOL, "other-runner"))]))
 
     def test_it_reuses_the_main_pickers_idle_placement(self):
         # One rule for both callers: pr_runner_pool.idle_placement().
@@ -785,11 +785,11 @@ class LightFastRoute(unittest.TestCase):
         self.assertEqual(placement.light_side_label("blacksmith-6vcpu-macos-26"), "")
 
     def test_an_idle_light_side_runner_takes_the_fast_tier(self):
-        runners = [runner("cmux77-glaeda-1", labels=(LIGHT_SIDE,)), runner("cmux77-glaeda-3", busy=True, labels=(FAST,))]
+        runners = [runner("cmux17-glaeda-1", labels=(LIGHT_SIDE,)), runner("cmux17-glaeda-3", busy=True, labels=(FAST,))]
         self.assertEqual(placement.light_fast_route(self.values(), runners, light_seen()), LIGHT_SIDE)
 
     def test_a_nightly_or_release_job_waiting_on_the_light_family_keeps_it_free(self):
-        runners = [runner("cmux77-glaeda-1", labels=(LIGHT_SIDE,))]
+        runners = [runner("cmux17-glaeda-1", labels=(LIGHT_SIDE,))]
         for name in ("glaeda-light-xcode-26.6", "glaeda-trusted-light-xcode-26.6", LIGHT_SIDE):
             with self.subTest(name=name):
                 seen = light_seen({name: {"reserved_queued": 1}})
@@ -799,9 +799,9 @@ class LightFastRoute(unittest.TestCase):
         self.assertEqual(placement.light_fast_route(self.values(), runners, seen), LIGHT_SIDE)
 
     def test_nothing_known_or_nothing_free_places_nothing(self):
-        idle = [runner("cmux77-glaeda-1", labels=(LIGHT_SIDE,))]
-        busy = [runner("cmux77-glaeda-1", busy=True, labels=(LIGHT_SIDE,)),
-                runner("cmux78-glaeda-1", status="offline", labels=(LIGHT_SIDE,))]
+        idle = [runner("cmux17-glaeda-1", labels=(LIGHT_SIDE,))]
+        busy = [runner("cmux17-glaeda-1", busy=True, labels=(LIGHT_SIDE,)),
+                runner("cmux18-glaeda-1", status="offline", labels=(LIGHT_SIDE,))]
         cases = {
             "unread runners": (self.values(), None, light_seen()),
             "no snapshot": (self.values(), idle, None),
@@ -818,10 +818,10 @@ class LightFastRoute(unittest.TestCase):
                 self.assertEqual(placement.light_fast_route(values, runners, seen), "")
 
     def test_main_sends_the_fast_tier_to_the_idle_light_side_runner(self):
-        busy_fast = runner("cmux77-glaeda-3", busy=True, labels=(FAST,))
-        idle_light = runner("cmux77-glaeda-1", labels=(LIGHT_SIDE,))
+        busy_fast = runner("cmux17-glaeda-3", busy=True, labels=(FAST,))
+        idle_light = runner("cmux17-glaeda-1", labels=(LIGHT_SIDE,))
         cases = (([busy_fast, idle_light], LIGHT_SIDE),
-                 ([runner("cmux77-glaeda-3", labels=(FAST,)), idle_light], FAST),
+                 ([runner("cmux17-glaeda-3", labels=(FAST,)), idle_light], FAST),
                  ([busy_fast], ""))
         for runners, expected in cases:
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
@@ -896,7 +896,7 @@ class LightSpillRoute(unittest.TestCase):
         self.assertEqual(placement.light_spill_route(self.values(), busy, nightly, live=full[0], waiting=full[1]),
                          ("", ()))
         self.assertEqual(placement.light_spill_route(self.values(), busy, light_seen()), ("", ()))
-        offline = [runner("cmux77-glaeda-1", status="offline", labels=(LIGHT_SIDE,))]
+        offline = [runner("cmux17-glaeda-1", status="offline", labels=(LIGHT_SIDE,))]
         self.assertEqual(placement.light_spill_route(self.values(), offline, light_seen(), live=full[0], waiting=full[1]),
                          ("", ()))
 
@@ -2104,9 +2104,9 @@ class SingleHostRoute(unittest.TestCase):
     LARGE, SMALL = "blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26"
 
     def one_host(self, label: str, busy: bool = True) -> list[dict]:
-        return [runner("cmux69s-glaeda-2", busy=busy, labels=(STD, label)),
-                runner("cmux69s-glaeda-3", busy=busy, labels=(STD, label)),
-                runner("cmux68s-glaeda-2", status="offline", labels=(STD, label))]
+        return [runner("cmux9s-mac-mini-glaeda-2", busy=busy, labels=(STD, label)),
+                runner("cmux9s-mac-mini-glaeda-3", busy=busy, labels=(STD, label)),
+                runner("cmux8s-mac-mini-glaeda-2", status="offline", labels=(STD, label))]
 
     def test_route_wait_calls_a_busy_single_host_label_a_dead_end(self):
         seen = placement.cascade.Seen(waits={}, owned={SIDE: 12.0})
@@ -2114,7 +2114,7 @@ class SingleHostRoute(unittest.TestCase):
         self.assertEqual(placement.route_wait(SIDE, [], seen), float("inf"))
         self.assertIsNone(placement.route_wait(SIDE, self.one_host(SIDE, busy=False), seen))
         self.assertIsNone(placement.route_wait(SIDE, None, seen))
-        two = [*self.one_host(SIDE), runner("cmux70s-glaeda-4", busy=True)]
+        two = [*self.one_host(SIDE), runner("cmux10s-mac-mini-glaeda-4", busy=True)]
         self.assertEqual(placement.route_wait(SIDE, two, seen), 12.0)
         self.assertEqual(placement.route_wait(SIDE, two, placement.cascade.Seen(waits={})), 0.0)
         self.assertIsNone(placement.route_wait(SIDE, two, None))
@@ -2122,7 +2122,7 @@ class SingleHostRoute(unittest.TestCase):
     def test_route_wait_reads_the_gates_when_the_snapshot_is_stale(self):
         # 2026-11-10: the janitor snapshot was late while glaeda's gates showed 55 jobs queued on the side label,
         # the oldest 21 hours; the stale snapshot alone voided the reading, so no dead end was seen.
-        two = [*self.one_host(SIDE), runner("cmux70s-glaeda-4", busy=True)]
+        two = [*self.one_host(SIDE), runner("cmux10s-mac-mini-glaeda-4", busy=True)]
         now = dt.datetime(2026, 11, 10, 21, 30, tzinfo=dt.timezone.utc)
         gates = {"gates": {"labels": {SIDE: {"queued": 55, "oldest_queued_s": 76022, "as_of": "2026-11-10T21:22:15Z"}}}}
         seen = placement.cascade.Seen(waits={}, owned={SIDE: 1267.0}, stale=True, snapshot=gates, observed_at=now)

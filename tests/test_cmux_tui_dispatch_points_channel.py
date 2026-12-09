@@ -113,7 +113,7 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
                 self.assertFalse((fx.ws / "b/y").exists())
                 env = git_fixture_env.fixture_env({**os.environ, "RUNNER_ENVIRONMENT": environment})
                 result = subprocess.run(["bash", "-e", "-c", repair["run"]],
-                                        cwd=fx.ws, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                        cwd=fx.ws, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((fx.ws / "b/y").exists(), environment == "self-hosted")
 
