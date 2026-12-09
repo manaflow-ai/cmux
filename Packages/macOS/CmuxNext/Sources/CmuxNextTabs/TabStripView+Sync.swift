@@ -210,8 +210,10 @@ extension TabStripView {
                  token: cellsAnimate && closing && !adding ? .tabClose : nil,
                  keepsSelectedInView: revealsSelection)
         if let selected, selected != lastSelectedID, !revealsSelection {
-            // Closing mode holds the scroll under the pointer: the tab a close selected comes into view when it ends.
-            if closingModeWidth != nil, closing { closingWatch.revealsSelectionOnExit = true } else { reveal(selected, animated: animated) }
+            // Closing mode holds the scroll under the pointer: a tab selected meanwhile comes into view when it ends. The
+            // pane picks the tab after a selected one closes in a later sync than the close (its most recent tab, often
+            // far off: the strip jumped to it under the pointer, dogfood 2026-12-09), so this is not tied to `closing`.
+            if closingModeWidth != nil { closingWatch.revealsSelectionOnExit = true } else { reveal(selected, animated: animated) }
         }
         lastSelectedID = selected
         refreshHoverCard()

@@ -44,6 +44,27 @@ import CmuxNextTestSupport
         #expect(harness.strip.scrollOffset <= max + 0.5, "the exit left the held room: \(harness.strip.scrollOffset) > \(max)")
     }
 
+    /// Closing the selected tab: the pane selects its next tab in a later sync (its most recent one, here far off at
+    /// the start). The strip stays under the pointer and shows that tab once the pointer leaves.
+    @Test func aSelectionMovedOffScreenInClosingModeWaitsForTheExit() async throws {
+        let count = 60
+        let harness = try await scrolledToEnd(count: count)
+        defer { harness.window.closeAfterTest() }
+        let closing = TabID("tab\(count - 5)")
+        harness.model.selectedID = closing
+        await harness.settle()
+        let offset = harness.strip.scrollOffset
+        harness.click(try harness.closeButton(closing))
+        await harness.settle()
+        harness.model.selectedID = TabID("tab0")
+        await harness.settle()
+        #expect(harness.closed == [closing])
+        #expect(abs(harness.strip.scrollOffset - offset) < 0.5, "the new selection scrolled the strip under the pointer")
+
+        harness.strip.closingWatch.exit()
+        #expect(harness.strip.scrollOffset < 0.5, "the exit did not bring the selected first tab into view: \(harness.strip.scrollOffset)")
+    }
+
     @Test func closingTheLastTabBringsItsLeftNeighbourUnderThePointer() async throws {
         let count = 60
         let harness = try await scrolledToEnd(count: count)

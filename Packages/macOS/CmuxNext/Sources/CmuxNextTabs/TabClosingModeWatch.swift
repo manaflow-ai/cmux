@@ -23,7 +23,7 @@ import CmuxNextWakeups
     /// strip as wide as before the closes, so a close in an overflowed strip scrolled to its end leaves the scroll where
     /// it was and the next tab slides under the pointer, its trailing room empty until the mode ends. nil: not held.
     private(set) var scrollExtent: CGFloat?
-    /// A close moved the selection to a tab the strip did not scroll to (closing mode holds the scroll): the exit reveals it.
+    /// The selection moved in closing mode to a tab the strip did not scroll to (the mode holds the scroll): the exit reveals it.
     var revealsSelectionOnExit = false
 
     init(strip: TabStripView) { self.strip = strip }
