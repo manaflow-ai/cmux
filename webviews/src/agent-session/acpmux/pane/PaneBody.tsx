@@ -89,13 +89,11 @@ import { configureQuickActions, quickActions, type QuickActionMode } from "../he
 import { ChatDisplaySettings } from "../ChatDisplaySettings";
 import { afterDeleteDismiss } from "../header/deleteDismiss";
 import { DeleteChatDialog } from "../header/DeleteChatDialog";
-import { readChatMini } from "../header/miniRow";
 import { ToastLayer } from "../ToastLayer";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
 import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
 import { newWorktree, cloneRepository } from "../startFolderModel";
 import { LiveChatChoice } from "../LiveChatChoice";
-import { WatchBanner } from "../WatchBanner";
 import { HandoffReviewMessage } from "../handoff/ReviewMessage";
 import { withExtensionCommands, withToolCommands } from "../composer/extensionCommands";
 import { ReplayScreen } from "../replay/ReplayScreen";
@@ -1589,7 +1587,7 @@ export function drawPaneBody({
                       }
                       summary={sessionInfo.on ? null : (native) => <SummaryButton card={summaryCard} native={native} />}
                       menu={chatMenu}
-                      onMenuOpen={() => Promise.all([readTabState(true), readChatMini()])}
+                      onMenuOpen={() => readTabState(true)}
                       expand={continuing && canContinue ? "continue" : undefined}
                       onExpanded={stopContinuing}
                     />
@@ -1650,24 +1648,11 @@ export function drawPaneBody({
                   )}
                 />
                 {environmentCardNode}
-                {underHeader.watching &&
-                  snapshot.summary?.watching &&
-                  // A chat its terminal drives is a live view of the same session, not View Only.
-                  !snapshot.summary.terminal &&
-                  !snapshot.liveTakeOver && (
-                    <WatchBanner
-                      family={snapshot.summary.watching}
-                      bridged={snapshot.summary.bridged === true}
-                      held={snapshot.summary.held === true}
-                      onTakeOver={() => void directClient.current?.takeOver().catch(() => undefined)}
-                      // A conversation a terminal holds is this chat's own: it comes back, nothing forks from it.
-                      onContinue={
-                        snapshot.summary.held === true
-                          ? undefined
-                          : () => void directClient.current?.continueWatched().catch(() => undefined)
-                      }
-                    />
-                  )}
+                {/* A watched session is one session with many views (RFD 0074): opening it gives a normal chat,
+                      with no View Only banner and no Take Over or Continue in New Chat (Leo, 2026-12-08: "we
+                      shouldnt be seeing that message liek that nor encountering that situation"). A reply goes to
+                      the session where it runs (bridged), or takes it over once the app running it lets go
+                      (`takeOver` with `waitWhileLive`, acpmux `hub/take_over_wait.rs`). */}
                 {underHeader.watching && snapshot.liveTakeOver && (
                   <LiveChatChoice
                     {...snapshot.liveTakeOver}
@@ -1837,6 +1822,7 @@ export function drawPaneBody({
             versions={artifactVersionList}
             pinned={!!artifact.pinned}
             sourceTitle={artifact.sourceTitle}
+            sourceSessionId={artifact.sessionId}
             onPinChange={
               artifact.sessionId
                 ? (pinned) =>

@@ -97,3 +97,51 @@ test("Show Verbose Transcript on a chat already at Verbose goes to the default, 
   expect(toggleVerbose("b")).toBe("normal");
   expect(chatDetailOf("b")).toBe("normal");
 });
+
+// Settings > Chat Detail seemed to do nothing in a chat once its own menu (or the old Presentation and
+// Transcript View menus) had set it: the pick held forever. A pick now holds only while the default it
+// was picked under stands, so a change of the setting reaches every chat.
+test("a chat picked in its own menu follows a later change of the setting", () => {
+  setChatDetail("a", "thinking");
+  expect(chatDetailOf("a")).toBe("thinking");
+  for (const level of ["messages", "normal", "thinking", "verbose"] as const) {
+    setChatDisplay({ "agentPane.display.detail": level });
+    expect(chatDetailOf("a")).toBe(level);
+    expect(chatDetailOf("b")).toBe(level);
+  }
+});
+
+test("a bare stored pick and the old maps' choices give way to a changed setting", () => {
+  localStorage.setItem("cmux.acpmux.detail", JSON.stringify({ a: "messages" }));
+  localStorage.setItem("cmux.acpmux.transcriptView", JSON.stringify({ b: "thinking" }));
+  localStorage.setItem("cmux.acpmux.presentation", JSON.stringify({ c: "messages" }));
+  // Under Normal, the default they were picked under, they hold.
+  expect([chatDetailOf("a"), chatDetailOf("b"), chatDetailOf("c")]).toEqual(["messages", "thinking", "messages"]);
+  setChatDisplay({ "agentPane.display.detail": "verbose" });
+  expect([chatDetailOf("a"), chatDetailOf("b"), chatDetailOf("c")]).toEqual(["verbose", "verbose", "verbose"]);
+  expect(hasOwnChatDetail("a")).toBe(false);
+});
+
+test("a pick made under the new default holds until the default changes again", () => {
+  setChatDisplay({ "agentPane.display.detail": "verbose" });
+  setChatDetail("a", "messages");
+  expect(chatDetailOf("a")).toBe("messages");
+  expect(hasOwnChatDetail("a")).toBe(true);
+  expect(JSON.parse(localStorage.getItem("cmux.acpmux.detail")!)).toEqual({
+    a: { level: "messages", under: "verbose" },
+  });
+  setChatDisplay({ "agentPane.display.detail": "thinking" });
+  expect(chatDetailOf("a")).toBe("thinking");
+});
+
+test("picking the level the default gives stores nothing, so the chat keeps following the setting", () => {
+  setChatDetail("a", "normal");
+  expect(hasOwnChatDetail("a")).toBe(false);
+  expect(JSON.parse(localStorage.getItem("cmux.acpmux.detail") ?? "{}")).toEqual({});
+  // A chat with a pick of its own that picks the default's level drops its pick.
+  setChatDetail("b", "verbose");
+  setChatDetail("b", "normal");
+  expect(hasOwnChatDetail("b")).toBe(false);
+  setChatDisplay({ "agentPane.display.detail": "messages" });
+  expect([chatDetailOf("a"), chatDetailOf("b")]).toEqual(["messages", "messages"]);
+});

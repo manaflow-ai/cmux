@@ -43,7 +43,9 @@ pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
 pub const DEBOUNCE: Duration = Duration::from_millis(1500);
 
 /// How long a decision waits for the classifier; then it is no wake.
-pub const JUDGE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Cold-starting a non-Claude harness (e.g. codex-acp) plus one short turn can
+/// take ~10–25 s, so 35 s gives enough headroom without hanging on a wedge.
+pub const JUDGE_TIMEOUT: Duration = Duration::from_secs(35);
 
 /// The longest part of the Chief's message the classifier reads.
 const MESSAGE_CHARS: usize = 2000;
@@ -55,12 +57,14 @@ SKIP when the reaction only acknowledges: a thumbs up, love, laugh or emphasis o
 When unsure, SKIP.\n\
 Answer with exactly one line: WAKE: <short reason> or SKIP: <short reason>.";
 
-/// One classifier question: the harness (None: the host's Claude route),
-/// the model, and the whole prompt text.
+/// One classifier question: the harness (None: the active compactor route),
+/// the model (None: the active route's default), an optional reasoning effort
+/// override (None: the compactor's default), and the whole prompt text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JudgeAsk {
     pub harness: Option<String>,
-    pub model: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub prompt: String,
 }
 
@@ -79,16 +83,30 @@ pub trait ReactionJudge: Send + Sync {
 pub struct ReactionWakeConfig {
     /// A reaction may wake the Chief (else it is a quiet note).
     pub can_wake: bool,
-    /// The classifier's harness; None: the host's Claude route.
+    /// The classifier's harness; None: the active compactor route.
     pub harness: Option<String>,
-    pub model: String,
+    /// The classifier's model; None: the active harness's default.
+    pub model: Option<String>,
+    /// Reasoning effort override for the one-line classifier; None: route default.
+    pub effort: Option<String>,
     pub prompt: String,
 }
 
 impl ReactionWakeConfig {
     /// `choice` (this Chief's engine.json) over `user` (the user's cmux.json)
-    /// over the defaults; an empty string is unset.
+    /// over the defaults (Claude family); an empty string is unset.
     pub fn resolve(choice: &EngineChoice, user: Option<&Value>) -> ReactionWakeConfig {
+        Self::resolve_for_family(choice, user, crate::acpmux::Family::Claude)
+    }
+
+    /// `choice` over `user` over the defaults for `family`: Claude defaults to
+    /// `DEFAULT_MODEL` (Haiku); Codex and other harnesses default to `None`
+    /// and never receive a Claude-only model id.
+    pub fn resolve_for_family(
+        choice: &EngineChoice,
+        user: Option<&Value>,
+        family: crate::acpmux::Family,
+    ) -> ReactionWakeConfig {
         let get = |key: &str| user.and_then(|d| crate::agent_memory::settings::value(d, key));
         let text = |key: &str| {
             get(key)
@@ -101,6 +119,10 @@ impl ReactionWakeConfig {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
+        let configured_model =
+            own(&choice.classifier_model).or_else(|| text("chief.reactionClassifier.model"));
+        let model = crate::compactor::sanitize_model_for_family(family, configured_model)
+            .or_else(|| (family == crate::acpmux::Family::Claude).then(|| DEFAULT_MODEL.to_owned()));
         ReactionWakeConfig {
             can_wake: choice
                 .reactions_can_wake
@@ -108,9 +130,11 @@ impl ReactionWakeConfig {
                 .unwrap_or(true),
             harness: own(&choice.classifier_harness)
                 .or_else(|| text("chief.reactionClassifier.harness")),
-            model: own(&choice.classifier_model)
-                .or_else(|| text("chief.reactionClassifier.model"))
-                .unwrap_or_else(|| DEFAULT_MODEL.to_owned()),
+            model,
+            // Codex's default compactor effort (`medium`) spends 15–60 s
+            // reasoning on a one-line WAKE/SKIP check; `low` answers in a few
+            // seconds well within JUDGE_TIMEOUT.
+            effort: (family == crate::acpmux::Family::Codex).then(|| "low".to_owned()),
             prompt: own(&choice.classifier_prompt)
                 .or_else(|| text("chief.reactionClassifier.prompt"))
                 .unwrap_or_else(|| DEFAULT_PROMPT.to_owned()),
@@ -283,7 +307,21 @@ impl super::Brain {
 
     pub(super) fn reaction_config_for(&self, choice: &EngineChoice) -> ReactionWakeConfig {
         let user = self.user_settings_doc();
-        let mut config = ReactionWakeConfig::resolve(choice, user.as_ref());
+        let raw = ReactionWakeConfig::resolve(choice, user.as_ref());
+        let target_harness = raw
+            .harness
+            .clone()
+            .or_else(|| self.compactor_harness())
+            .or_else(|| choice.compactor_harness.clone())
+            .unwrap_or_else(|| self.resolve_engine(choice).harness);
+        let family = if self.settings.families.is_empty() {
+            crate::acpmux::Family::from_name(
+                target_harness.split('-').next().unwrap_or(&target_harness),
+            )
+        } else {
+            self.family_of(&target_harness)
+        };
+        let mut config = ReactionWakeConfig::resolve_for_family(choice, user.as_ref(), family);
         if let Some(on) = self.reaction_wake.wake_override {
             config.can_wake = on;
         }
@@ -405,6 +443,7 @@ impl super::Brain {
         let ask = JudgeAsk {
             harness: config.harness.clone(),
             model: config.model.clone(),
+            effort: config.effort.clone(),
             prompt: format!(
                 "{}\n\nThe Chief's message:\n<<<\n{text}\n>>>\n\nThe user's reaction: {label}",
                 config.prompt
