@@ -1,5 +1,5 @@
-title: A new workspace never shows an empty content area
+title: A new workspace at the top keeps the content area drawn
 category: fixed
 docs: https://cmux.com/docs/next/workspaces
 
-A new workspace, or the one shown after a close, no longer shows an empty content area while its New Tab page draws. The workspace before it stays on screen until the page is ready.
+With new workspaces placed at the top (the default), the content area no longer goes empty while a new workspace's New Tab page draws. The workspace before it stays on screen until the page is ready.
