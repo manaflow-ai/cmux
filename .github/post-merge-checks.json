@@ -432,6 +432,10 @@
       "kind": "publish",
       "why": "a push of its own file only registers this dispatch-only signed-in Cloud move matrix (#74997), so a dispatch of it does not answer 404; its job skips a push"
     },
+    "mac-move-matrix.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only stub Mac to Mac move matrix (#78527), as cloud-move-matrix.yml, so a dispatch of it does not answer 404; its job skips a push"
+    },
     "cmux-next-objc-probe-heal.yml": {
       "kind": "publish",
       "why": "a bot: on a base push whose objc selector check says probe needed, a fleet Mac probes and the cmux bot opens the table pull request (#73797); the check itself runs on pull requests"
