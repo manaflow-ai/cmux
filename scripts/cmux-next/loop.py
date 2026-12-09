@@ -615,10 +615,15 @@ def write_shim(p, cores: int) -> None:
     prefix maps, with this slot's DerivedData mapped too, so a job the slot compiled replays in its next build."""
     p["bin"].mkdir(parents=True, exist_ok=True)
     real = run(["xcrun", "--find", "xcodebuild"]).stdout.strip() or "/usr/bin/xcodebuild"
-    # One CAS per slot, not per Mac: a store another slot's checkout filled crashed Xcode's build service when it
-    # replayed that slot's cached diagnostics (SWBBuildService SIGABRT in swiftscan_cache_replay_compilation ->
-    # FileSpecificDiagnosticConsumer::subconsumerForLocation, bad_optional_access), twice on ultra2 slot a's setup
-    # after slot b filled the shared store (2026-12-09). Its own store still makes the slot's next build replay.
+    # One CAS per slot, not per Mac, so one slot's sweep never empties another's store under its build. Its own
+    # store still makes the slot's next build replay.
+    # The SWBBuildService crash once blamed on a shared store (SIGABRT, bad_optional_access in
+    # FileSpecificDiagnosticConsumer::subconsumerForLocation under replayCachedDiagnostics) was batch mode: Xcode
+    # 27.2 aborts replaying the cached diagnostics of a *batch* Swift job (CmuxNextSettings: the generated
+    # resource_bundle_accessor.swift plus files that warn), whatever store wrote it. It crashed slots with their
+    # own CAS too (ultra2 a, aws-m4pro-7 a, 12-08/09, Xcode 27B52 everywhere), and an emptied CAS crashed again on
+    # its second build. So a cached build here compiles one file per job (SWIFT_ENABLE_BATCH_MODE=NO, last on the
+    # command line so nothing overrides it), as CI admission (#77461) and the fleet writer (hq#51324) do.
     cas_dir = slot_cas(p)
     cas = "" if os.environ.get("LOOP_CAS") == "0" else str(cas_dir)
     if cas:
@@ -637,12 +642,14 @@ esac
 extra=(-jobs "${{LOOP_JOBS:-{cores}}}")
 cas={shlex.quote(cas)}
 script={shlex.quote(str(p['checkout']))}/scripts/ci/fleet-compilation-cache.sh
+tail=()
 if [[ -n "$cas" && -x "$script" ]]; then
   extra+=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$cas")
   while IFS= read -r s; do [[ -n "$s" ]] && extra+=("$s"); done < <(
     CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA={shlex.quote(str(p['dd']))} "$script" 2>/dev/null)
+  # Xcode 27.2 crashes replaying a cached batch Swift job's diagnostics: cached jobs compile one file each.
+  tail+=(SWIFT_ENABLE_BATCH_MODE=NO)
 fi
-tail=()
 # A live code build links CmuxNextApp statically, so there is no framework to embed; Xcode 27.2 names the
 # embed's source CmuxNextApp-product, which scripts/live-code/lib/xcodebuild-args.sh's exclusion missed.
 if [[ "${{CMUX_LIVE_CODE_BUILD:-}}" == 1 ]]; then
