@@ -19,8 +19,8 @@
 # CMUX_CLOUD_V2_BRIDGE_TARGET names another bun target (bun-darwin-arm64,
 # bun-darwin-x64, ...); the default is the host's. The app is arm64 only.
 # scripts/cmux-next/bundle-acpmux.sh places the output in the app, and
-# scripts/sign-cmux-bundle-helpers.sh signs it with every other Mach-O in bin/
-# (cmux-helper.entitlements allows the JIT bun's runtime needs).
+# scripts/sign-cmux-bundle-helpers.sh signs it with cmux-helper-jit.entitlements
+# (scoped JIT + unsigned-executable-memory entitlements required by bun).
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
