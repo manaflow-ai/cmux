@@ -160,6 +160,7 @@ fn session_cfg(opts: &Opts) -> Res<SessionCfg> {
         window: opts.get("window").map(parse_window_id).transpose()?,
         max_fps: encode_profile.stream_fps(max_fps),
         encode_profile,
+        auto_ultra_max_kbps: None,
         start_kbps: pin.map_or_else(|| opts.num_or("start-kbps", 8000), Ok)?,
         max_kbps: pin.unwrap_or_else(|| {
             cmux_rd_core::profile::max_kbps(encode_profile, explicit_max_kbps, 50_000)

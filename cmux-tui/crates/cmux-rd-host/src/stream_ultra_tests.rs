@@ -7,7 +7,6 @@
 
 use super::outage_drop_tests::{feedback, header, QuietDesktop, RecordingCarrier, SizedEncoder};
 use super::*;
-use cmux_rd_core::pacer::PacerPolicy;
 use cmux_rd_proto::Arrival;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
@@ -21,6 +20,7 @@ fn session(profile: EncodeProfile) -> MediaSession {
         window: None,
         max_fps: 60,
         encode_profile: profile,
+        auto_ultra_max_kbps: None,
         start_kbps: (START_BPS / 1000) as u32,
         max_kbps: 150_000,
         pin_kbps: None,
@@ -56,7 +56,8 @@ fn session(profile: EncodeProfile) -> MediaSession {
     .expect("session");
     // Pacing is on unless `CMUX_RD_PACE=0`; keep the session's own pacer when it built one.
     if session.pacer.is_none() {
-        session.pacer = Some(new_pacer(profile, session.engine.pacing_bps()));
+        session.pacer =
+            Some(Pacer::with_policy(pacer_policy(profile, session.engine.pacing_bps())));
     }
     session
 }

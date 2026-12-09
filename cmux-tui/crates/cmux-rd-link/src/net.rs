@@ -890,6 +890,7 @@ impl Driver {
                         cmux_rd_proto::DatagramKind::Video
                             | cmux_rd_proto::DatagramKind::Fec
                             | cmux_rd_proto::DatagramKind::UpMedia
+                            | cmux_rd_proto::DatagramKind::Probe
                     )
                 })
             {
