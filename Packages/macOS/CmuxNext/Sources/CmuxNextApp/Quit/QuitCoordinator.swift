@@ -246,7 +246,7 @@ final class QuitCoordinator {
                 }
                 await services.home.chief.shutdownForEndSessions()
                 let keep = ChiefHostStop.appAcpmuxEndKeep(chiefUsesAppAcpmux: services.home.chief.home.usesAppAcpmux)
-                return await QuitAgents.end(acpmux, keep: keep, waitForShutdown: attempts.isRetry())
+                return await QuitAgents.end(acpmux, keep: keep, waitForShutdown: attempts.isRetry(), daemons: services.acpmuxDaemons)
             },
             stopBrowserEngines: { [weak self] in
                 DebugTimings.markLaunch("quit.saved")

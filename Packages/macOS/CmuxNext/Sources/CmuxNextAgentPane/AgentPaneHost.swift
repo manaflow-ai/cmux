@@ -97,19 +97,6 @@ extension AgentPaneHostProviding {
     }
 }
 
-/// A host's own refusal of a handshake, already in the user's language (a chat on another
-/// machine that its machine refused to start); the pane says it as it is.
-public nonisolated protocol AgentPaneHostRefusal: Error {
-    var userMessage: String { get }
-    /// The machine the refused chat belongs to, for the composer's machine chip (cx-k21v): a chat
-    /// of another machine never shows this Mac's name, also while it is refused. Nil: unknown.
-    var machineName: String? { get }
-}
-
-public extension AgentPaneHostRefusal {
-    var machineName: String? { nil }
-}
-
 /// Why the live host could not produce a handshake.
 public nonisolated enum AgentPaneHostError: Error, Equatable, Sendable {
     /// No `acpmux` executable in the app bundle, on `PATH`, or in the usual
@@ -872,6 +859,11 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         } catch AcpmuxDaemonLauncher.Failure.refused(let why) {
             logger.error("acpmux daemon refused to start: \(why, privacy: .public)")
             throw failure(environment, .refused(why), detail: why)
+        } catch is AcpmuxLocalDaemons.EndedByQuit {
+            // This app's quit is ending the home's sessions and its daemon with them: nothing
+            // starts one again while the app goes. The pane stays quiet, as while a restart this
+            // launch carries out is under way; no failure is recorded, since nothing failed.
+            throw AgentPaneHostError.daemonRestarting
         } catch is AgentPaneDeadlineExceeded {
             logger.error("acpmux launcher timed out log=\(environment.logPath, privacy: .public)")
             throw AgentPaneHostError.timedOut
