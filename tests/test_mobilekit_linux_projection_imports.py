@@ -201,6 +201,9 @@ def missing_foundation_api(source: Path) -> list[str]:
 
 
 TYPE_DECL = re.compile(r"^(?:public |internal |package |final |open )*(?:struct|enum|class|actor|protocol)\s+([A-Z][A-Za-z0-9_]*)")
+# A top-level (unindented) function: a shared test helper such as `waitUntil` lives in its own file.
+FUNC_DECL = re.compile(r"^(?:@MainActor |public |internal |package )*func\s+([a-z][A-Za-z0-9_]*)")
+ANY_FUNC_DECL = re.compile(r"^\s*(?:@\w+ |public |internal |package |private |fileprivate |static |nonisolated )*func\s+([a-z][A-Za-z0-9_]*)")
 
 
 def projection_only_types() -> list[str]:
@@ -213,16 +216,22 @@ def projection_only_types() -> list[str]:
     compiled_set = set(compiled)
     declared_live: set[str] = set()
     for source in compiled:
-        declared_live |= {m.group(1) for _, t in live_lines(source) if (m := TYPE_DECL.match(t))}
+        for _, t in live_lines(source):
+            if m := TYPE_DECL.match(t) or ANY_FUNC_DECL.match(t):
+                declared_live.add(m.group(1))
     dropped: set[str] = set()
-    for directory in {source.parent for source in compiled if "Sources" in source.parts}:
+    for directory in {source.parent for source in compiled}:
         for other in directory.rglob("*.swift"):
             if other not in compiled_set:
-                dropped |= {m.group(1) for m in map(TYPE_DECL.match, other.read_text(encoding="utf-8").splitlines()) if m}
+                for line in other.read_text(encoding="utf-8").splitlines():
+                    if m := TYPE_DECL.match(line) or FUNC_DECL.match(line):
+                        dropped.add(m.group(1))
     dropped -= declared_live
     if not dropped:
         return []
-    use = re.compile(r"\b(" + "|".join(sorted(dropped)) + r")\b")
+    names = "|".join(sorted(dropped))
+    # A type is named bare; a function only when called bare (not `x.name(` or `Self.name(`).
+    use = re.compile(r"(?<![.\w])(" + names + r")\b(?!:)")
     found = []
     for source in compiled:
         for number, text in live_lines(source):
