@@ -154,6 +154,9 @@ import SwiftUI
     /// it), scaled into the card. A copy of what is already drawn: no layout, no second page.
     /// Nothing happens (the still stays) for another kind of tab or when the copy fails.
     func captureActive() {
+        #if DEBUG
+        reportStillAges()
+        #endif
         guard let id = active, tabs[id] != nil, capturable?(id) == true, let layout, let screen, let window = screen.window,
               layout.page.width >= 1, layout.card.width >= 1, layout.card.height >= 1 else { return }
         let start = CACurrentMediaTime()
@@ -221,6 +224,23 @@ import SwiftUI
         link = nil
         target = nil
     }
+
+    #if DEBUG
+    /// Measurement only (the developer performance dashboard): as the dock opens, how old each
+    /// other tab's still is (seconds since it was drawn) and whether its card changed since
+    /// (`stale`). The longest age is the gauge `dock.stillAgeMax`; the event `dock.stills` lists
+    /// each as `age/stale`.
+    private func reportStillAges() {
+        let now = CACurrentMediaTime()
+        let seen = tabs.keys.filter { $0 != active && stills[$0] != nil }
+            .map { (age: now - (drawnAt[$0] ?? now), stale: stale.contains($0)) }
+        guard let oldest = seen.map(\.age).max() else { return }
+        let center = NotificationCenter.default
+        center.post(name: Notification.Name("cmux.perf.gauge"), object: nil, userInfo: ["name": "dock.stillAgeMax", "value": oldest])
+        let detail = seen.map { String(format: "%.2f/%@", $0.age, $0.stale ? "stale" : "current") }.joined(separator: " ")
+        center.post(name: Notification.Name("cmux.perf.event"), object: nil, userInfo: ["name": "dock.stills", "detail": detail])
+    }
+    #endif
 
     /// Draws the next stale still that is due; false when none is (a later one waits for its turn).
     private func step() -> Bool {
