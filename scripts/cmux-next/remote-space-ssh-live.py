@@ -20,7 +20,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
   chat      C1 a new chat in the Space runs its agent on the host (pid, hostname), none on this Mac  C2 its tool
             call edits a file on the host, not here  C3 the streaming answer shows (chat state, window snapshot)
             C4 the turn runs on through the link drop and the transcript is complete after it  C5 a link in the
-            chat opens with the chat's computer
+            chat opens with the chat's computer  C6 New Chat beside the host's terminal tab (`remote.openTerminalHere`)
+            in a workspace of this Mac runs its agent on the host
 
 The chat's agent is a scripted stand-in (remote-space-proof/agent.py over acpmux's fake_agent.py): no model, no
 credentials, nothing copied from a Mac but the two scripts. One line per check: `LANE <lane> <id> PASS|FAIL|
@@ -72,7 +73,8 @@ LANES = {
              "C2": "the chat's tool call edits a file on the host, not on this Mac",
              "C3": "the streaming answer shows in the chat pane (state and window snapshot)",
              "C4": "the turn runs on through the link drop; the transcript is complete after reconnect",
-             "C5": "a link in the chat opens with the chat's computer"},
+             "C5": "a link in the chat opens with the chat's computer",
+             "C6": "New Chat beside the host's terminal tab in a workspace of this Mac runs the agent on the host"},
 }
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
 
@@ -204,10 +206,24 @@ def hop_log():
     return [json.loads(line) for line in raw.splitlines() if line.startswith("{")]
 
 
+DAEMON_EXE = {}
+
+
+def is_host_daemon(owner):
+    """Whether `owner` (name:pid from the host server's log) is a cmux-tui process on the host. The session daemon
+    re-executes itself through /proc/self/exe, so its name reads `exe`: its executable decides."""
+    name, _, pid = str(owner or "").rpartition(":")
+    if name.startswith("cmux-tui"):
+        return True
+    if pid.isdigit() and pid not in DAEMON_EXE:
+        DAEMON_EXE[pid] = ssh(f"readlink /proc/{pid}/exe; tr '\\0' ' ' < /proc/{pid}/cmdline")
+    return pid.isdigit() and "cmux-tui" in DAEMON_EXE[pid].split("\n")[0]
+
+
 def daemon_hops(since, path_prefix=""):
     """The host server's hops since `since` on paths starting with `path_prefix`, and whether a cmux-tui owns each."""
     hops = [h for h in hop_log() if h.get("t", 0) >= since - 2 and str(h.get("path", "")).startswith(path_prefix)]
-    return hops, bool(hops) and all(str(h.get("owner") or "").startswith("cmux-tui") for h in hops)
+    return hops, bool(hops) and all(is_host_daemon(h.get("owner")) for h in hops)
 
 
 def mac_listeners():
@@ -386,10 +402,11 @@ def setup_and_terminal():
     followed = cli(["room", space, "follow", "--sessions", session])
     check("terminal", "T1", bool(space) and bound[0] == 0 and followed[0] == 0, space=space, update=bound[:2],
           follow=followed[:2], surface="bundled cmux CLI (room update/follow); no action binds a Space to a computer")
-    remote_before = remote_workspace_ids()
     act("space.switch", {"space": space})
-    first = wait(lambda: sorted(remote_workspace_ids() - remote_before), "a workspace on the host after entering", 60)
-    check("terminal", "T2", bool(first), workspaces=first)
+    # The Space follows the host's session: entering it shows the host's workspaces (an empty host gets a new one).
+    focused = lambda: (rpc("snapshot.get").get("topology") or {}).get("focus", {}).get("workspace")  # noqa: E731
+    shown = wait(lambda: (lambda w: w if w and w in remote_workspace_ids() else None)(focused()), "a host workspace shown", 60)
+    check("terminal", "T2", bool(shown), focused=described([focused()]))
     remote_before, local_before = remote_workspace_ids(), local_terminals()
     act("newTab", {"focus": True})
     made = wait(lambda: sorted(remote_workspace_ids() - remote_before), "Cmd-N's workspace on the host", 60)
@@ -423,21 +440,19 @@ def browser_lane():
     rpc("debug.terminal.links", {"clear": True})
     start = time.time()
     click = rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": term})
-    browser = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == "browser"), None), "browser tab", 30)
+    browser = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == "browser"
+                                 and str(t.get("id")).startswith("tab_")), None), "browser tab (its real id)", 30)
     term_pane = next((t["pane"] for t in tabs(workspaces().get(ws)) if t["id"] == term), None)
     bid = S["browser"] = (browser or {}).get("id")
-    text = wait(lambda: (lambda s: s if "through the workspace proxy" in s or "direct" in s else None)(page_text(bid)),
-                "the page's hop line", 45) or page_text(bid)
+    text = wait(lambda: (lambda s: s if "cmux proxy demo" in s else None)(page_text(bid)), "the host's page", 45) or page_text(bid)
     rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": term})
     count = len([t for t in tabs(workspaces().get(ws)) if t.get("kind") == "browser"])
     check("browser", "B1", bool(browser) and browser.get("pane") != term_pane and count == 1, click=click,
           browser=browser, browser_tabs_after_second_click=count)
     hops, by_daemon = daemon_hops(start, "/")
-    owner = next((h.get("owner") for h in hops if h.get("owner")), "") or ""
-    pid = owner.rpartition(":")[2]
-    daemon_ps = ssh(f"ps -o pid=,args= -p {pid}") if pid.isdigit() else ""
-    check("browser", "B2", by_daemon and "cmux-tui" in daemon_ps and "through the workspace proxy" in text,
-          owners=sorted({h.get("owner") or "none" for h in hops}), daemon=daemon_ps, page=text[:300])
+    owners = sorted({h.get("owner") or "none" for h in hops})
+    check("browser", "B2", by_daemon and "cmux proxy demo" in text, owners=owners, page=text[:300],
+          exe={o: DAEMON_EXE.get(o.rpartition(":")[2]) for o in owners})
     check("browser", "B3", mac_listeners() == "", lsof=mac_listeners(), proxy=rpc("debug.remote-localhost"))
     expected = hashlib.sha256(bytes(range(256)) * 4096 * BIG_MB).hexdigest()
     start = time.time()
@@ -461,7 +476,7 @@ def browser_lane():
     got = got or json.loads(page_eval(bid, "JSON.stringify(window.__rs || null)") or "null") or {}
     hops = [h for h in hop_log() if h.get("t", 0) >= start - 2]
     owners = {p: sorted({h.get("owner") or "none" for h in hops if str(h.get("path")).startswith(p)}) for p in ("/ws", "/ticks", "/big")}
-    daemon = lambda p: owners[p] and all(o.startswith("cmux-tui") for o in owners[p])  # noqa: E731
+    daemon = lambda p: owners[p] and all(is_host_daemon(o) for o in owners[p])  # noqa: E731
     check("browser", "B4", got.get("ws") == f"echo:ping-rs host={host_name}" and daemon("/ws"), started=started,
           ws=got.get("ws"), owners=owners["/ws"])
     sse = got.get("sse") or []
@@ -478,7 +493,7 @@ def browser_lane():
     local_text = wait(lambda: (lambda s: s if "THIS-MAC-PAGE" in s else None)(page_text(local_browser)), "Mac page", 30) or ""
     mark = time.time()
     rpc("browser.page.reload", {"tab": bid})
-    host_text = wait(lambda: (lambda s: s if "through the workspace proxy" in s else None)(page_text(bid)), "host page", 30) or ""
+    host_text = wait(lambda: (lambda s: s if "cmux proxy demo" in s else None)(page_text(bid)), "host page", 30) or ""
     hops, by_daemon = daemon_hops(mark, "/")
     stop(mac_server)
     check("browser", "B7", "THIS-MAC-PAGE" in local_text and "THIS-MAC-PAGE" not in host_text and by_daemon
@@ -568,7 +583,7 @@ def outage():
 def browser_after():
     mark = time.time()
     rpc("browser.page.reload", {"tab": S["browser"]})
-    again = wait(lambda: (lambda s: s if "through the workspace proxy" in s else None)(page_text(S["browser"])), "reload", 45)
+    again = wait(lambda: (lambda s: s if "cmux proxy demo" in s else None)(page_text(S["browser"])), "reload", 45)
     hops, by_daemon = daemon_hops(mark, "/")
     check("browser", "B9", bool(again) and by_daemon, hops=hops[-3:], page=(again or "")[:200])
 
@@ -594,6 +609,39 @@ def chat_after():
     hops, by_daemon = daemon_hops(mark, "/chat-link")
     check("chat", "C5", f"chat link host={host_name}" in page and by_daemon and not gets(S["decoy_log"]), click=click,
           tab=opened, page=page[:160], hops=hops[-2:])
+
+
+@owns("C6")
+def mixed_chat():
+    """A terminal of the host in a workspace of this Mac, and New Chat beside it: the chat's agent runs on the host."""
+    ws = S["local_ws"]
+    before = {t["id"] for t in tabs(workspaces().get(ws))}
+    pane = next((t["pane"] for t in tabs(workspaces().get(ws)) if t["id"] == S["local_term"]), None)
+    here = act("remote.openTerminalHere", {"machine": (machine() or {}).get("id"), "direction": "right"},
+               target={"kind": "pane", "id": pane}, focus=False)
+    remote_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
+                                    and str(t["id"]).startswith("tab_")), None), "the host's terminal tab here", 30) or {}
+    before = {t["id"] for t in tabs(workspaces().get(ws))}
+    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "tab", "id": remote_tab.get("id")})
+    chat_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
+                                  and t.get("kind") not in ("terminal", "pty", "browser")), None), "the chat tab here", 30) or {}
+    cpane = chat_tab.get("pane")
+    wait(lambda: chat_state(cpane).get("connection"), "the chat page", 60)
+    if not chat_state(cpane).get("sessionId"):
+        note("mixed chat new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
+    trust_shown = lambda: bool((chat("query", pane=cpane, selector=".acpmux-trust-ask-action").get("elements")))  # noqa: E731
+    if wait(lambda: chat_state(cpane).get("sessionId") or ("trust" if trust_shown() else None), "session or trust", 60) == "trust":
+        chat("click", pane=cpane, text="Trust")
+    path, word = f"{REMOTE_DIR}/mixed-edit.txt", f"mixed-{random.randint(10**5, 10**6)}"
+    sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {S['chat_url']}")
+    said = wait(lambda: (lambda t: t if "RSPROOF-DONE" in t else None)(((chat_state(cpane).get("lastAssistant") or {}).get("text") or "")),
+                "the mixed chat's turn", 60) or ((chat_state(cpane).get("lastAssistant") or {}).get("text") or "")
+    fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
+    on_host = ssh(f"ps -o pid=,args= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
+    content = ssh(f"cat {path}")
+    check("chat", "C6", fields.get("host") == host_name and "agent.py" in on_host and content == word and not os.path.exists(path), here=here,
+          remote_tab=remote_tab, opened=opened, chat_tab=chat_tab, sent=sent, said=said[:200], ps_on_host=on_host,
+          host_file=content)
 
 
 @owns("T6", "T7", "B10")
@@ -624,7 +672,7 @@ def offline():
 
 
 try:
-    for step in (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, offline):
+    for step in (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat, offline):
         step()
 finally:
     stop(procs.get("decoy"))
