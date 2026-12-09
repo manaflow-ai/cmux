@@ -15,6 +15,12 @@
 // Origin-served resources (strict PageCSP allows nothing else): `<assetBase><path relative to file's folder>` images; `<libBase>ondine.js`, `mermaid.js`, `vega.js` (vega.min.js then vega-lite.min.js) diagrams; `<remoteImageBase><base64url of URL>` guarded remote images, after the reader approves the document (or enables automatic loading).
 import type { DiffViewerAppearance } from "../../appearance";
 
+export type {
+  DocumentChange as MarkdownChange,
+  DocumentConflict as MarkdownConflict,
+  DocumentSaveResult as MarkdownSaveResult,
+} from "../shared/documentSave";
+
 export const MARKDOWN_CONFIG_OP = "cmux.markdown.config";
 export const MARKDOWN_SAVE_OP = "cmux.markdown.save";
 export const MARKDOWN_RENAME_OP = "cmux.markdown.rename";
@@ -104,28 +110,8 @@ export interface MarkdownLook {
   appearance?: DiffViewerAppearance;
 }
 
-export interface MarkdownSaveResult {
-  hash: string;
-}
-
 export interface MarkdownRenameResult {
   path: string;
-}
-
-/** A change of the file on disk: new `text`, or `deleted`. `unavailable` (hash null) reports the file's machine (#25581, Cloud workspace): reason while it can't answer, null once it can; file unchanged. */
-export interface MarkdownChange {
-  path: string;
-  hash: string | null;
-  text?: string;
-  deleted?: boolean;
-  unavailable?: string | null;
-}
-
-/** The details of a `cmux.markdown.conflict` error. */
-export interface MarkdownConflict {
-  hash: string | null;
-  text?: string;
-  deleted?: boolean;
 }
 
 /** The file part of a `cmux.markdown.open` answer (a `MarkdownConfig`). */
