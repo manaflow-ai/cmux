@@ -143,10 +143,6 @@ extension SidebarListViewComponents {
             drag.lastY = point.y
         }
         SidebarEmptyZones.update(self, drag, at: point)
-        // A tall group's card still shrinks to its cut: the rows it carries past the list's window show as they enter it.
-        if let block = drag.liftBlock, block.hasWaitingRows, started < drag.liftedAt + SidebarListDrag.liftSettles {
-            SidebarListLift.showRows(self, of: block, at: drag.lift.frame.origin)
-        }
         if drag.group != nil { return updateGroupDrag(drag) }
         if drag.docItems != nil { return updateDocDrag(drag, point: point) }
         let (base, rules) = dragBase(drag)
@@ -261,6 +257,7 @@ extension SidebarListViewComponents {
             drag.docGeometry = doc.geometry(base, width: bounds.width, acceptance: drag.docAcceptance, blocks: drag.blockBases)
             // The outliner rule: at a nested block's bottom edge the pointer's x picks the level (`SidebarIndent`).
             drag.docGeometry?.outline = (indent, inset, indentWidth)
+            keepHome(drag) // made again under the held drag (the rows changed): the rows' own place is still the drag's
         }
         guard let geometry = drag.docGeometry else { return }
         holdOrigin(drag, geometry: geometry) // before the first move decides: the rows' own place is the drag's
@@ -434,14 +431,6 @@ extension SidebarListViewComponents {
         if let anchor = drag.renameOnLand { inlineRename.beginGroup(of: anchor) }
     }
 
-    /// Where a dropped card is drawn while it settles or flies (list coordinates): its whole path, from where its
-    /// flight began to its slot (the frame jumps to the slot at once; the layer flies there); none otherwise.
-    var flyingCardFrames: [NSRect] {
-        [settling?.drag, landing].compactMap { $0 }.filter { $0.lift.superview === self }.map { drag in
-            drag.flightStart.map { $0.union(drag.lift.frame) } ?? drag.lift.frame
-        }
-    }
-
     /// Whether `frame` (a row's) sits under one of `cards`. The card draws no material of its own in a
     /// translucent window (`DragLiftView`), so a row fading out under it reads through it: Leo 2026-11-05,
     /// "it, like, briefly flickers", the emptied Coordinators header fading under the dropped
@@ -575,25 +564,14 @@ extension SidebarListViewComponents {
         stuckHeader = findStuckHeader(in: layout)
         defer { endStuckPass(from: wasStuck) }
         let realize = realizationRect()
+        var entering: [SidebarRow] = []
         for i in dragLookRows(layout, realize: realize) {
             let row = layout.rows[i]
             let target = drawnFrame(for: row)
             guard let view = rowViews[row.key] else {
-                // A row the look adds (an empty Pinned that takes the drop) fades in at its slot. A dragged row with no
-                // view gets none: it is hidden under the card until the drop, and the drop's reload draws it where it
-                // lands. (A tall group's rows all stand in the card's gap: each got a view here, at the lift.)
-                guard target.intersects(realize), !suppressed.contains(row.key) else { continue }
-                let view = dequeue(row.key)
-                view.targetSize = target.size
-                configure(view, row: row, animated: false)
-                view.layer?.removeAllAnimations()
-                Motion.withoutAnimation {
-                    view.frame = target
-                    view.alphaValue = 0
-                }
-                addSubview(view, positioned: .above, relativeTo: decorations)
-                rowViews[row.key] = view
-                if !suppressed.contains(row.key) { SidebarDragSpring.fade(view, to: 1) }
+                // A row the look brings in fades in at its slot (`showLookRows`). A dragged row with no view gets
+                // none: it is hidden under the card until the drop, and the drop's reload draws it where it lands.
+                if target.intersects(realize), !suppressed.contains(row.key) { entering.append(row) }
                 continue
             }
             view.targetSize = target.size
@@ -614,6 +592,7 @@ extension SidebarListViewComponents {
                 break
             }
         }
+        showLookRows(entering)
         // A row the look leaves out (a placeholder a gap replaces) fades where it is; the next apply recycles it.
         for (key, view) in rowViews where layout.row(for: key) == nil && !suppressed.contains(key) {
             SidebarDragSpring.fade(view, to: 0)
