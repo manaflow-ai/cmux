@@ -40,6 +40,7 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 | Sentry (crashes, hangs, OOM) with scrubbing and breadcrumbs | `CmuxSentryTelemetry`, app | sentry |
 | MetricKit subscriber, resource sampler, unclean-exit sentinel | `CmuxMobileModel` / app | resources |
 | Latency windows (link, RPC, terminal, streams) and usage counters | per surface | latency |
+| Workspaces list fetch (`workspace_list_fetch`, `ttu` `ws_list_*`) | `CmuxMobileModel` (`WorkspaceListLoad`, `WorkspaceListLoadTelemetry`) | list telemetry |
 | Settings → Help → Diagnostics (Copy Logs, Share diagnostics, diagnostic id) | `CmuxMobileSettings` | settings |
 
 ## Wire
@@ -347,6 +348,62 @@ A request that ends because the person left (a cancellation) records nothing. Th
 sample (`PhoneSurfaceLatency`, read from the link at most every 5 s); the network is the recorder's. The pure parts
 (`RPCLedger`, `TerminalLatencyMeter`, `StreamQualityTracker`) take an injected clock and a reporter over a recorder the
 test scripts.
+
+## Workspaces list fetch
+
+How long a Mac's whole Workspaces list takes to reach the phone, where the time went, and what it cost on the wire.
+It is measured once, as `WorkspaceListLoad` (`CmuxMobileModel`, recorded by `WorkspaceListLoadRecorder.shared` from
+the link, the daemon channel, each list page and the list's "Updating…"), and read three times: the Performance page,
+the fetch benches, and telemetry (`WorkspaceListLoadTelemetry`, an observer of the recorder that `ConnectTimeline.
+followApplicationState` starts). A load starts when the setup batch goes out on a new daemon channel and ends when the
+list is live and the reads after it (`list-personal`, `sidebar_layout.get`, `sidebar.get`) are in. It leaves in two
+shapes:
+
+- **`ttu` latency samples**, sent the moment a load ends, keyed by the row shape (`full`, `omit`, `slim`, with `_z`
+  when compressed): `ws_list_first_<shape>` (setup sent to the first rows on screen) and `ws_list_whole_<shape>` (to
+  the whole list live, with its wire `bytes` as a counter; a failed, refused or broken-off load counts as `fail`), by
+  `population` (`cold`: the Mac's first list this run; `reconnect`: read again after the link or channel came back),
+  transport, path and network. A pull to refresh sends no sample. These ride the existing `latency_window`, so p50/p95
+  hold even where records were dropped.
+- **`workspace_list_fetch`**, one record per load (contract/telemetry/workspace_list_fetch.json): `load` (`cold`,
+  `reconnect`, `refresh`), `attempt` (`launch`, `foreground`), `outcome` (`complete`, `partial`, `failed`, `refused`,
+  with `reason_code`), `rows`, `pages`, `replies`, `wire_bytes` (as they crossed the channel, compressed with
+  `deflate-v1`) and `text_bytes` (after inflating), the capability words (`deflate`, `omit_empty`, `slim`, `paged`),
+  `link_up_ms` and `channel_open_ms` (from the launch or the return to the front), `handshake_ms`, and from the load's
+  start `first_row_ms`, `whole_ms`, `updating_ms` (to the top "Updating…" going away), `setup_ms`, `page_wait_ms`
+  (round trips plus the Mac's serve time), `page_transfer_ms`, `apply_ms`, `reads_ms`, with `biggest_phase` naming the
+  slowest; then `transport`, `path`, `network`. A complete load's record waits up to 60 s for "Updating…" to go away
+  (`WorkspaceListLoadTelemetry.updatingWait`), so it carries `updating_ms`. At most 60 an hour per phone
+  (`recordsPerHour`); the next one sent carries `dropped_before`. No Mac id, name, workspace or tab text. A new kind:
+  the Worker must be deployed with its catalog before phones send it (below, "Adding a field"); until then the service
+  refuses these records and the `ttu` samples carry the numbers.
+
+"Updating…" shows over saved rows once a refresh has lasted the quiet bound (`QuietStatusGate.threshold`, 10 s), so
+`updating_ms` past 10 s is how long the notice stayed up.
+
+Beside it, the connection steps the list waits on, all `latency_window`:
+
+| Surface | Op | What |
+|---|---|---|
+| `dial` | `wg_handshake` | the WireGuard handshake: the dial's `wg_resp_received` mark less `wg_init_sent` |
+| `dial` | `total`, each step | the whole dial and its steps (existing) |
+| `ttu` | `link_connected`, `daemon_channel_open`, `first_daemon_response` | launch or foreground to the link up, to the Mac's daemon channel open, and to the setup's answer (`ConnectTimeline`) |
+| `ttu` | `link` (`reconnect`) | a drop to the link back (existing); `connection_window` `reconnects` and `link_event` `reason_code` say how often and why |
+
+**p50/p95 of the whole list by network, path and shape** (from the `ttu` windows; every phone):
+
+```bash
+axiom query "['cmux-ios-telemetry-preview'] | where kind == 'latency_window' and surface == 'ttu' and op startswith 'ws_list_whole_' | extend shape = replace_string(op, 'ws_list_whole_', '') | summarize windows = count(), reads = sum(ok_count), failed = sum(fail_count), p50_ms = percentile(latency_ms_p50, 50), p95_ms = percentile(latency_ms_p95, 95), wire_kb = round(sum(bytes) / 1024.0 / sum(ok_count), 0) by network, path, shape, population | order by network asc, path asc, shape asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+**The same per read**, exact percentiles, once the Worker takes `workspace_list_fetch`:
+
+```bash
+axiom query "['cmux-ios-telemetry-preview'] | where kind == 'workspace_list_fetch' and outcome == 'complete' | extend shape = strcat(iff(slim, 'slim', iff(omit_empty, 'omit', 'full')), iff(deflate, '_z', '')) | summarize reads = count(), installs = dcount(install_id), p50_ms = percentile(whole_ms, 50), p95_ms = percentile(whole_ms, 95), first_p50_ms = percentile(first_row_ms, 50), rows_p50 = percentile(rows, 50), wait_p50_ms = percentile(page_wait_ms, 50), updating_p95_ms = percentile(updating_ms, 95), wire_kb_p50 = percentile(wire_bytes, 50) / 1024, ratio = round(sum(text_bytes) * 1.0 / sum(wire_bytes), 1) by network, path, shape, load, biggest_phase | order by network asc, path asc, shape asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+Read `-prod` too (principle 6). The p95 of per-window p95s is an upper hint, not an exact percentile: compare
+`workspace_list_fetch` where it exists.
 
 ## Did a transport change help: before and after by build
 
