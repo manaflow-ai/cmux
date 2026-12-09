@@ -50,13 +50,22 @@ final class GlassMenuListView: NSView {
     static let minWidth: CGFloat = 220
     /// Top-level Helium-style browser More menu width (matches Helium's 303 pt card).
     static let browserMoreMinWidth: CGFloat = 303
+    /// Compact submenu floor for `.browserMore` (lets narrow submenus like Find and Edit hug ~144 pt).
+    static let browserMoreSubmenuMinWidth: CGFloat = 140
     static let maxWidth: CGFloat = 360
+    /// Generous submenu ceiling for `.browserMore` (live Bookmarks and History titles).
+    static let browserMoreSubmenuMaxWidth: CGFloat = 460
     static let separatorHeight: CGFloat = MenuMetrics.separatorHeight
     /// Full-bleed separator band in `.browserMore` (8 pt above + 1 pt hairline + 8 pt below).
     static let browserMoreSeparatorHeight: CGFloat = 17
 
     private var effectiveMinWidth: CGFloat {
-        chromeStyle == .browserMore && !isSubmenu ? Self.browserMoreMinWidth : Self.minWidth
+        guard chromeStyle == .browserMore else { return Self.minWidth }
+        return isSubmenu ? Self.browserMoreSubmenuMinWidth : Self.browserMoreMinWidth
+    }
+
+    private var effectiveMaxWidth: CGFloat {
+        chromeStyle == .browserMore && isSubmenu ? Self.browserMoreSubmenuMaxWidth : Self.maxWidth
     }
 
     var verticalPadding: CGFloat {
@@ -66,7 +75,7 @@ final class GlassMenuListView: NSView {
 
     private var horizontalInset: CGFloat {
         if let padding = look.padding { return padding }
-        return chromeStyle == .browserMore ? 6 : MenuMetrics.highlightInset
+        return chromeStyle == .browserMore ? 0 : MenuMetrics.highlightInset
     }
 
     private var activeSeparatorHeight: CGFloat {
@@ -150,9 +159,11 @@ final class GlassMenuListView: NSView {
         }
         layout.minHeight = rowHeight
         layout.hoverFills = false
-        // The pill is concentric with the panel (outer radius minus padding) unless a
-        // theme file's menu look sets it (`appearance.menu.highlightRadius`).
-        layout.fillRadius = resolvedHighlightRadius(inset: inset)
+        // The pill is concentric with the panel (outer radius minus padding) unless `.browserMore`
+        // (full-bleed edge-to-edge highlight matching Helium) or a theme file's menu look sets it.
+        layout.fillRadius = chromeStyle == .browserMore && look.highlightRadius == nil
+            ? 0
+            : resolvedHighlightRadius(inset: inset)
         if let stepper = item as? GlassMenuStepperItem {
             let row = GlassMenuStepperRowView(stepper, leading: iconColumn ? icon(item.image) : nil, layout: layout)
             row.onNewValue = { [weak self, weak row] value in
@@ -161,6 +172,15 @@ final class GlassMenuListView: NSView {
                                   [.announcement: value, .priority: NSAccessibilityPriorityLevel.high.rawValue])
             }
             row.onCloseAndRun = { [weak self] actionItem in self?.onCloseAndRun(actionItem) }
+            if let identifier = item.identifier { row.setAccessibilityIdentifier(identifier.rawValue) }
+            return row
+        }
+        if Self.isSectionHeader(item) {
+            layout.leadingColumn = 0
+            layout.gap = 0
+            let row = PopupRowView(leading: nil, title: item.title, subtitle: nil, trailing: nil, layout: layout, interactive: false)
+            row.titleLabel.font = Typography.system(size: Typography.body.pointSize, weight: TypeScale.emphasis)
+            row.titleLabel.ink = chromeStyle == .browserMore ? .primary : .secondary
             if let identifier = item.identifier { row.setAccessibilityIdentifier(identifier.rawValue) }
             return row
         }
@@ -239,7 +259,7 @@ final class GlassMenuListView: NSView {
                 height += max(size.height, rowHeight)
             }
         }
-        return CGSize(width: min(width, Self.maxWidth).rounded(.up), height: height.rounded(.up))
+        return CGSize(width: min(width, effectiveMaxWidth).rounded(.up), height: height.rounded(.up))
     }
 
     override func layout() {
@@ -297,13 +317,19 @@ final class GlassMenuListView: NSView {
     /// The stepper row at `index`, if that row is one.
     func stepperRow(at index: Int) -> GlassMenuStepperRowView? { view(at: index) as? GlassMenuStepperRowView }
 
+    /// True for `NSMenuItem.sectionHeader(title:)` (macOS 14+): non-interactive even when `autoenablesItems == false`.
+    static func isSectionHeader(_ item: NSMenuItem) -> Bool {
+        if #available(macOS 14.0, *) { return item.isSectionHeader }
+        return false
+    }
+
     /// Typing jumps to the row whose title starts with the letters (``GlassMenuTypeSelect``); false
     /// when `event` types no letter or no row matches.
     func typeSelect(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
               let characters = event.characters, characters.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) })
         else { return false }
-        let titles = rows.map { row in row.item.flatMap { $0.view == nil && $0.isEnabled ? $0.title : nil } }
+        let titles = rows.map { row in row.item.flatMap { $0.view == nil && $0.isEnabled && !Self.isSectionHeader($0) ? $0.title : nil } }
         guard let index = typeSelect.pick(characters, at: event.timestamp, titles: titles, current: highlighted) else { return false }
         onTypeSelect(index)
         return true
@@ -315,7 +341,7 @@ final class GlassMenuListView: NSView {
         var next = index ?? (direction > 0 ? -1 : rows.count)
         for _ in rows.indices {
             next = (next + direction + rows.count) % rows.count
-            if let item = rows[next].item, item.view == nil, item.isEnabled { return next }
+            if let item = rows[next].item, item.view == nil, item.isEnabled, !Self.isSectionHeader(item) { return next }
         }
         return nil
     }

@@ -129,6 +129,7 @@ public final class GlassMenu {
         if parentMenu == nil, let previous = Self.activeRoot(), previous !== self {
             previous.close()
         }
+        menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         let rows = GlassMenuRow.rows(of: menu)
         guard rows.contains(where: { $0.item != nil }) else { return false }
@@ -189,10 +190,80 @@ public final class GlassMenu {
 
     /// Loads the menu's rows without showing it (tests drive the rows and keys directly).
     func loadRows() {
+        menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         list.chromeStyle = chromeStyle
         list.isSubmenu = parentMenu != nil
         list.load(GlassMenuRow.rows(of: menu))
+    }
+
+    // MARK: Press tracking
+
+    /// Follows the press that opened the menu, as an `NSMenu` tracks the press on its pop-up button
+    /// (Lawrence, 2026-11-17: "now mousedown drag mouseup doesnt work like it does natively"). The
+    /// control that took the press keeps the mouse, so its drags and its release reach the control,
+    /// never the menu's panels: the control hands each one here.
+    ///
+    /// - A drag over a row highlights it (and opens its submenu); off every row, the deepest menu
+    ///   shows no highlight.
+    /// - A release on an enabled row without a submenu runs it. A release elsewhere in the menu
+    ///   (a separator, a disabled row, a submenu's row) leaves it open.
+    /// - A release on the control is a click: the menu stays open for a second click.
+    /// - A release anywhere else closes the menu and runs nothing.
+    ///
+    /// - Parameter event: a `leftMouseDragged` or `leftMouseUp` of the press, in the control's window.
+    public func trackPress(_ event: NSEvent) {
+        let root = root
+        guard !root.closed, root.isShown, let window = event.window else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        let hit = root.hit(at: point)
+        switch event.type {
+        case .leftMouseDragged:
+            guard let (menu, index) = hit else {
+                root.deepest.list.highlight(nil)
+                return
+            }
+            if let index, let item = menu.list.row(at: index)?.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item) {
+                menu.hovered(index)
+            } else if menu.child == nil {
+                menu.list.highlight(nil)
+            }
+        case .leftMouseUp:
+            if let (menu, index) = hit {
+                guard let index, let item = menu.list.row(at: index)?.item, item.view == nil, item.isEnabled, !GlassMenuListView.isSectionHeader(item),
+                      item.submenu == nil, !(item is GlassMenuStepperItem) else { return }
+                root.finish(runs: item)
+                return
+            }
+            if root.isOnAnchor(screenPoint: point) { return }
+            root.finish(runs: nil)
+        default:
+            return
+        }
+    }
+
+    /// The last open menu of the chain (the root without a submenu open).
+    private var deepest: GlassMenu { child?.deepest ?? self }
+
+    /// The menu of the chain under `point` (screen), innermost first, with the row under it (nil on
+    /// the inset or a gap).
+    private func hit(at point: CGPoint) -> (GlassMenu, Int?)? {
+        var chain: [GlassMenu] = []
+        var menu: GlassMenu? = self
+        while let current = menu {
+            chain.append(current)
+            menu = current.child
+        }
+        for current in chain.reversed() where current.isShown && current.panel.popupCardFrame.contains(point) {
+            let local = current.list.convert(current.panel.convertPoint(fromScreen: point), from: nil)
+            return (current, current.list.index(at: local))
+        }
+        return nil
+    }
+
+    private func isOnAnchor(screenPoint point: CGPoint) -> Bool {
+        guard let anchor = anchorView, let window = anchor.window else { return false }
+        return anchor.bounds.contains(anchor.convert(window.convertPoint(fromScreen: point), from: nil))
     }
 
     /// The stepper row of this menu (or a submenu) whose button `event`'s key equivalent runs.
@@ -238,7 +309,7 @@ public final class GlassMenu {
     }
 
     private func pick(_ index: Int) {
-        guard let row = list.row(at: index), let item = row.item, item.isEnabled else { return }
+        guard let row = list.row(at: index), let item = row.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item) else { return }
         if item.submenu != nil { return openSubmenu(index, fromKeyboard: true) }
         // A stepper row's buttons run its items; the row itself never closes the menu.
         if item is GlassMenuStepperItem { return }

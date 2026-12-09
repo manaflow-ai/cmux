@@ -504,4 +504,54 @@ import Testing
         #expect(GitHubConnections.backendTeam(project: "project", stackTeam: "team") == "team_3051e6705a6a35841b74")
         #expect(GitHubConnections.backendTeam(project: "project", stackTeam: nil) == nil)
     }
+
+    @Test func deduplicatesDuplicateInstallationConnectionsAndRevokesAllOwnedDuplicatesOnDisconnect() async {
+        var revoked: Set<String> = []
+        let model = GitHubConnections(scope: { self.scope }, call: { _, op, params, _ in
+            if op == "integration.revoke", let id = params["connection"]?.stringValue {
+                revoked.insert(id)
+                return [:]
+            }
+            return [
+                "connections": .array([
+                    [
+                        "id": "conn_older",
+                        "provider": "github",
+                        "created_by": "user",
+                        "status": revoked.contains("conn_older") ? "revoked" : "active",
+                        "updated_at": 1000,
+                        "account": ["key": "github:installation:185972505", "name": "austinywang"],
+                    ],
+                    [
+                        "id": "conn_newer",
+                        "provider": "github",
+                        "created_by": "user",
+                        "status": revoked.contains("conn_newer") ? "revoked" : "active",
+                        "updated_at": 2000,
+                        "account": ["key": "github:installation:185972505", "name": "austinywang"],
+                    ],
+                    [
+                        "id": "conn_org",
+                        "provider": "github",
+                        "created_by": "user",
+                        "status": "active",
+                        "updated_at": 1500,
+                        "account": ["key": "github:installation:999999", "name": "manaflow-ai"],
+                    ],
+                ]),
+                "providers": [["provider": "github", "configured": true]],
+            ]
+        }, open: { _ in })
+
+        await model.perform("githubRefresh")
+        let visible = model.pageState["connections"]?.arrayValue ?? []
+        #expect(visible.count == 2)
+        #expect(visible.map { $0["id"]?.stringValue } == ["conn_newer", "conn_org"])
+        #expect(visible.first?["accountKey"]?.stringValue == "github:installation:185972505")
+
+        await model.perform("githubDisconnect", connection: "conn_newer")
+        #expect(revoked == ["conn_newer", "conn_older"])
+        let remaining = model.pageState["connections"]?.arrayValue ?? []
+        #expect(remaining.map { $0["id"]?.stringValue } == ["conn_org"])
+    }
 }

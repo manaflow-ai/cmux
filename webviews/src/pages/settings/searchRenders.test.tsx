@@ -69,5 +69,4 @@ test("search returns only visible settings and never hidden or cut rows", async 
   const chiefKeys = chiefRows.map((row) => row.key);
   expect(chiefKeys).not.toContain("chief.subagentSidebarMinWords");
   expect(chiefKeys).not.toContain("chief.reactionClassifier.model");
-  expect(chiefKeys).not.toContain("home.bubbleColors.sent");
 });

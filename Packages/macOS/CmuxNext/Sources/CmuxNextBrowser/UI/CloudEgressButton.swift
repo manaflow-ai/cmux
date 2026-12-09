@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextActions
 import CmuxNextDesign
 import CmuxNextIcons
 
@@ -59,6 +60,18 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     /// What the switch shows; nil while hidden.
     private(set) var shown: BrowserEgressSwitch?
+    /// The menu's three choices, actions of the switch's own registry: `makeMenuItem` builds the rows and the registry
+    /// runs them, with no selector of their own (check-menu-actions.py). Not the app's registry: there they would join
+    /// the palette and the control catalog as bare choices. Its rows' target holds it weakly; the switch keeps it.
+    private lazy var choiceActions: ActionRegistry = {
+        let registry = ActionRegistry()
+        for choice in BrowserEgressSwitch.Choice.allCases {
+            registry.register(Action(id: Self.actionID(of: choice), title: choice.rawValue) { [weak self] in
+                self?.onChoose?(choice)
+            })
+        }
+        return registry
+    }()
     private let density = DensityBinding()
 
     override init(frame: NSRect) {
@@ -155,15 +168,17 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
             case .cloud: Strings.egressMenuCloud(shown.machineName)
             case .local: Strings.egressMenuLocal
             }
-            let trampoline = MenuTrampoline()
-            trampoline.action = { [weak self] in self?.onChoose?(choice) }
-            let item = NSMenuItem(title: title, action: #selector(MenuTrampoline.fire), keyEquivalent: "")
-            item.target = trampoline
-            item.representedObject = trampoline // the item keeps its target alive
+            guard let item = choiceActions.makeMenuItem(for: Self.actionID(of: choice)) else { continue }
+            item.title = title
             item.state = choice == shown.choice ? .on : .off
             menu.addItem(item)
         }
         return menu
+    }
+
+    /// A choice's action in the menu's registry, which `ActionRegistry.menuRun(of:)` reads off its row.
+    static func actionID(of choice: BrowserEgressSwitch.Choice) -> ActionID {
+        ActionID(rawValue: "browser.egress.\(choice.rawValue)")
     }
 
     private func showChoices() {
@@ -200,7 +215,7 @@ final class CloudEgressButton: NSView, PointerHoverReporting {
 
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
-        performWithTheme { image.contentTintColor = OmnibarStyle.iconInk }
+        performWithTheme { image.contentTintColor = OmnibarStyle.inBarIconInk(for: self) }
     }
 
     private func paintFill(animated: Bool) {

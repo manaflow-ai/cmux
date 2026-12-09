@@ -49,7 +49,7 @@
   "appearance.wallpaperTint": false,
   "browser.omnibar.glass": "off",
   "appearance.fontSmoothing": "antialiased",
-  "appearance.chromeStyle": "floating",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "none",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "tabs",

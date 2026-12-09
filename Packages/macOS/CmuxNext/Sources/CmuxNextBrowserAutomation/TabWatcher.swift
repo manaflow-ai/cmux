@@ -1,4 +1,5 @@
 import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 import Observation
@@ -19,6 +20,8 @@ final class TabWatcher {
     private var lastURL: URL?
     private var lastExit: BrowserProcessExit?
     private var stopped = false
+    /// The armed tracking of the tab's state: one at a time, cancelled when the watcher is released.
+    private var stateTracking: CancellableTracking.Held?
     private var urlObservation: NSKeyValueObservation?
     private var loadingObservation: NSKeyValueObservation?
     private var navigationObserver: UUID?
@@ -76,12 +79,16 @@ final class TabWatcher {
     }
 
     private func observe() {
-        guard !stopped, let tab else { return }
-        let state = withObservationTracking {
+        guard !stopped, let tab else {
+            stateTracking = nil // stopped, or the tab is gone: its end cancels it
+            return
+        }
+        let (state, registration) = CancellableTracking.track {
             tab.state
         } onChange: { [weak self] in
             Task { @MainActor in self?.observe() }
         }
+        stateTracking = registration.held
         apply(state, tab: tab)
     }
 

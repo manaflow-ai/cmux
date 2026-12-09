@@ -159,8 +159,22 @@ pub fn titles(
         .clone()
         .or_else(|| default_runs.clone())
         .and_then(|id| release_of(&id, &snapshot.models));
+    // Default on a harness whose list names no default release (Claude Code's): the efforts of
+    // the first model the menu lists that takes any, as Meet Chief does for a harness it does
+    // not run yet, never every level acpmux maps ("minimal" is no Claude level). A model the
+    // brain names but the list lacks keeps the brain's list.
+    let takes_from = running.or_else(|| {
+        let names_none = default_runs.as_deref().is_none_or(|id| id == "default");
+        if snapshot.model.is_some() || !names_none {
+            return None;
+        }
+        menu.items.iter().find_map(|item| {
+            release_of(&item.value, &snapshot.models)
+                .filter(|release| release.efforts.as_ref().is_some_and(|levels| !levels.is_empty()))
+        })
+    });
     let takes: Option<Vec<String>> =
-        running.and_then(|running| running.efforts.clone()).map(|levels| {
+        takes_from.and_then(|running| running.efforts.clone()).map(|levels| {
             if snapshot.efforts.is_empty() {
                 levels
             } else {
