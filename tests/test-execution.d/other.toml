@@ -246,6 +246,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cef_sandbox_guard.py"
 
 [[test]]
+path = "tests/test_chat_renderer_placement.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_chat_renderer_placement.py"
+
+[[test]]
 path = "tests/test_checks_pr_gate.py"
 lane = "linux-guard"
 
