@@ -633,7 +633,7 @@ check '[[ $status == 2 ]]' "a fallback wait that is not whole seconds is refused
 # own commit's artifacts run was building the tree. The two-unreadable bound is only for a wait that has a
 # fallback tree to bundle.
 bundle TREE_FALLBACK="" STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 rebuild_ends=unset " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 rebuild_ends=1 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "with no fallback tree the bundle waits for the build commit's tree within the step's budget and checks"
 # NIGHTLY 46157002388 (2026-11-28) held the signing Mac past 50 min in this step: the no-fallback wait
 # used await-tree-client.sh's own bound. With no tree in the step's 1800 s budget, none to fall back to
@@ -648,6 +648,15 @@ bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=later
 check '[[ $status == 2 ]]' "a wait budget that is not whole seconds is refused"
 bundle CMUX_TUI_TREE_CLIENT_FALLBACK=off STUB_WAIT_EXACT="$app"
 check '[[ $status == 0 ]] && grep -qx "tree=exact" "$TMP/bundle-out" && ! grep -q "await wait=0 " "$TMP/bundle-log"' "CMUX_TUI_TREE_CLIENT_FALLBACK=off keeps the wait"
+# NIGHTLY 48196219702 (2026-12-09, tree match on = CMUX_TUI_TREE_CLIENT_FALLBACK=off, no TREE_FALLBACK) waited the
+# full 1799 s on a tree whose producer had failed, then failed. A tree miss falls back to the newest published
+# tree (RFD 0021 option 4) and the wait ends at the first failed or rebuilding producer answer.
+printf '#!/usr/bin/%s\necho "pin $*" >> "$STUB_LOG"; echo "commit=%s"; echo "key=%s"\n' env "$base" "$base_key" > "$B/scripts/cmux-next/pin-cmux-tui.sh"
+sed -i.bak '1s|.*|#!/usr/bin/env bash|' "$B/scripts/cmux-next/pin-cmux-tui.sh"; chmod +x "$B/scripts/cmux-next/pin-cmux-tui.sh"
+bundle CMUX_TUI_TREE_CLIENT_FALLBACK=off TREE_FALLBACK=""
+check '[[ $status == 0 ]] && grep -qx "commit=$base" "$TMP/bundle-out" && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -q "^await wait=[0-9]* unreadable=0 rebuild_ends=1 " "$TMP/bundle-log"' \
+  "tree match on: a tree miss bundles the newest published tree, and the wait ends at a failed or rebuilding producer"
+rm -f "$B/scripts/cmux-next/pin-cmux-tui.sh" "$B/scripts/cmux-next/pin-cmux-tui.sh.bak"
 bundle STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
 check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -qx "install $base" "$TMP/bundle-log" && grep -qx "install $app" "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "a fallback tree the installer refuses falls back to waiting for the build commit's tree"
