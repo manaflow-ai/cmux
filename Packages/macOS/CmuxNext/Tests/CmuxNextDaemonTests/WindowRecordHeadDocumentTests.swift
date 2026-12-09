@@ -387,6 +387,21 @@ struct WindowRecordHeadDocumentTests {
         #expect(try await last.store.load().windows == [changed])
     }
 
+    @Test func aWindowThatShowsAnotherWindowsWorkspaceKeepsIt() async throws {
+        let (projections, records) = (FakeWindowProjections(), FakeWindowRecords())
+        let run = WindowRun(projections: projections, records: records)
+        // Two windows share a space: the second shows a workspace the first lists, and its own
+        // record lists only its own. The launch reads it shown there, not moved to one it lists.
+        var second = Self.window("w2", workspaces: 3, order: 1)
+        second.workspaceKeys = second.workspaceKeys.map { WorkspaceKey(rawValue: "other-" + $0.rawValue) }
+        second.workspaceKey = WorkspaceKey(rawValue: "key-6")
+        let windows = [Self.window(workspaces: 8, shown: 2), second]
+        try await run.save(windows)
+        let next = WindowRun(projections: projections, records: records)
+        #expect(try await next.store.load().windows == windows)
+        #expect(next.listReads == 1, "fixture: the launch read the whole document, not the records")
+    }
+
     @Test func aDaemonThatRestartedIsReadBeforeItsRecordsCountAsStored() async throws {
         let (projections, records) = (FakeWindowProjections(), FakeWindowRecords())
         let run = WindowRun(projections: projections, records: records)
