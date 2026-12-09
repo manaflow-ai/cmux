@@ -16551,7 +16551,9 @@ export class AcpmuxDirectClient {
   /// While the other app still runs it, acpmux refuses (`adopt.live`) and the pane offers Open Anyway
   /// and, for Claude Code, Fork It, which call this with `ifLive`.
   /// Resolves true once the chat runs it, false if it still only views.
-  async takeOver(ifLive?: "fork" | "open"): Promise<boolean> {
+  /// `waitWhileLive`: a reply's take over, which acpmux holds while another app runs the conversation
+  /// (`hub/take_over_wait.rs`) instead of refusing it as live, so the person is never asked to choose.
+  async takeOver(ifLive?: "fork" | "open", opts?: { waitWhileLive?: boolean }): Promise<boolean> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
     // A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, and only
@@ -16592,7 +16594,11 @@ export class AcpmuxDirectClient {
       return true;
     }
     try {
-      await this.request("_acpmux/watch_take_over", { sessionId, ...(ifLive ? { ifLive } : {}) });
+      await this.request("_acpmux/watch_take_over", {
+        sessionId,
+        ...(ifLive ? { ifLive } : {}),
+        ...(!ifLive && opts?.waitWhileLive ? { waitWhileLive: true } : {}),
+      });
       return true;
     } catch (error) {
       if (error instanceof AcpmuxRpcError && error.reason === "adopt.live" && !ifLive) {

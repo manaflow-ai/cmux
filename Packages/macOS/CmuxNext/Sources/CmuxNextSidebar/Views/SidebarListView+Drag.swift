@@ -143,10 +143,6 @@ extension SidebarListViewComponents {
             drag.lastY = point.y
         }
         SidebarEmptyZones.update(self, drag, at: point)
-        // A tall group's card still shrinks to its cut: the rows it carries past the list's window show as they enter it.
-        if let block = drag.liftBlock, block.hasWaitingRows, started < drag.liftedAt + SidebarListDrag.liftSettles {
-            SidebarListLift.showRows(self, of: block, at: drag.lift.frame.origin)
-        }
         if drag.group != nil { return updateGroupDrag(drag) }
         if drag.docItems != nil { return updateDocDrag(drag, point: point) }
         let (base, rules) = dragBase(drag)
@@ -261,6 +257,7 @@ extension SidebarListViewComponents {
             drag.docGeometry = doc.geometry(base, width: bounds.width, acceptance: drag.docAcceptance, blocks: drag.blockBases)
             // The outliner rule: at a nested block's bottom edge the pointer's x picks the level (`SidebarIndent`).
             drag.docGeometry?.outline = (indent, inset, indentWidth)
+            keepHome(drag) // made again under the held drag (the rows changed): the rows' own place is still the drag's
         }
         guard let geometry = drag.docGeometry else { return }
         holdOrigin(drag, geometry: geometry) // before the first move decides: the rows' own place is the drag's
@@ -432,14 +429,6 @@ extension SidebarListViewComponents {
         releaseLines()
         updateHover()
         if let anchor = drag.renameOnLand { inlineRename.beginGroup(of: anchor) }
-    }
-
-    /// Where a dropped card is drawn while it settles or flies (list coordinates): its whole path, from where its
-    /// flight began to its slot (the frame jumps to the slot at once; the layer flies there); none otherwise.
-    var flyingCardFrames: [NSRect] {
-        [settling?.drag, landing].compactMap { $0 }.filter { $0.lift.superview === self }.map { drag in
-            drag.flightStart.map { $0.union(drag.lift.frame) } ?? drag.lift.frame
-        }
     }
 
     /// Whether `frame` (a row's) sits under one of `cards`. The card draws no material of its own in a

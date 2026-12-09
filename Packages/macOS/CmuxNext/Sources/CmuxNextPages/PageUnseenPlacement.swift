@@ -28,11 +28,25 @@ public final class PageUnseenPlacement {
     }
 
     /// A hold made the host clear until its page painted. True when the page now draws out of sight: a Chromium page
-    /// not there already.
+    /// not there already, or a page whose Chromium page is still being made. A tab shown in the turn it was opened or
+    /// reopened has none yet when its pane's hold asks: asked only of a page that existed, it stayed in place, the
+    /// Chromium page arrived under the clear view and was told hidden, and the tab before it stayed for the hold's
+    /// whole limit (journal of a bench twin, 2026-12-08, a Markdown tab reopened: `unseen=0`, an end at the limit with
+    /// `painted=0`, its first frame a few refreshes later; once its page existed: `unseen=1`, an end the next refresh).
     public func drawUnseen() -> Bool {
-        guard !isUnseen, (content as? PageWebView)?.showsChromium == true else { return false }
+        guard !isUnseen, (content as? PageWebView)?.isOnChromium == true else { return false }
         place(unseen: true)
         return true
+    }
+
+    /// The host lays out (a page's change of engine asks for it): a page out of sight whose Chromium page could not
+    /// be made shows in WebKit, which draws under a clear view where it is, so it is back across its host now. The
+    /// hold that asked finds it in place when it ends.
+    public func layOutByEngine() {
+        guard isUnseen, (content as? PageWebView)?.isOnChromium != true else { return }
+        isUnseen = false
+        for side in sides { side.constant = 0 }
+        (content as? PageWebView)?.drawsWhileAway = false
     }
 
     /// The hold ended: the page is back across its host, in the caller's transaction.
