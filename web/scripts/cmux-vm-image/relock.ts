@@ -19,6 +19,7 @@
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_LOCK_PATH, type BaseObservation, fingerprintProblems, parseInputsLock, withFingerprint } from "./lock";
 
 /** The same command bake.ts checkBase runs (its DPKG_LIST), so the digest is the one the bake compares. */
@@ -119,4 +120,5 @@ export async function main(argv = process.argv): Promise<number> {
   throw new Error("usage: relock.ts measure [--lock P] [--out-dir D] | apply --kernel K --sha S --count N [--lock P]");
 }
 
-if (import.meta.main) process.exit(await main());
+// Bun-only `import.meta.main` is not in TypeScript's ImportMeta type (promote-record.ts).
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(await main());
