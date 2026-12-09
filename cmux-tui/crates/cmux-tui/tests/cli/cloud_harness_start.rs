@@ -107,7 +107,7 @@ fn a_picker_harness_that_dies_at_start_signed_out_says_sign_in_required_naming_i
 static FAKE_CLAUDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "{}/../acpmux/tests/fake_claude.py",
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     )
 });
 

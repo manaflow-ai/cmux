@@ -16,7 +16,7 @@ use std::process::Command;
 fn the_macos_binary_resolves_computer_use_without_its_desktop_feature() {
     let manifest = &format!(
         "{}/Cargo.toml",
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     );
     let out = Command::new(env!("CARGO"))
         .args(["tree", "--manifest-path", manifest, "-p", "cmux-tui", "--target"])

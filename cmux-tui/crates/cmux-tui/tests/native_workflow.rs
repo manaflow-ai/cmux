@@ -22,14 +22,14 @@ use std::time::{Duration, Instant};
 static FAKE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "{}/../acpmux/tests/fake_workflow_agent.py",
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     )
 });
 /// The stand-in agent that answers `envs: A,B` with its own environment.
 static PROBE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "{}/../acpmux/tests/fake_agent.py",
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     )
 });
 const SCRIPT: &str = ".cmux/workflows/proof.workflow.js";

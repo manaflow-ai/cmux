@@ -26,7 +26,7 @@ mod agent_message_reply_in_place {
     static FAKE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         format!(
             "{}/../acpmux/tests/fake_agent.py",
-            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
         )
     });
 

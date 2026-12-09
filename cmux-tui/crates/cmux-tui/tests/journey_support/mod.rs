@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 pub static FAKE_AGENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "{}/../acpmux/tests/fake_agent.py",
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     )
 });
 

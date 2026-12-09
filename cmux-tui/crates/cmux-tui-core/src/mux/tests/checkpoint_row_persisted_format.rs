@@ -14,16 +14,18 @@ use serde_json::Value;
 use super::*;
 use crate::journal_checkpoint::JOURNAL_BOUNDARY_VERSION;
 
-const FIXTURES: &str = &format!(
-    "{}/../../persisted-formats/journal-checkpoint-boundary-row",
-    std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
-);
+static FIXTURES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../../persisted-formats/journal-checkpoint-boundary-row",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
+    )
+});
 
 /// `(version, revision, path)` of each fixture, oldest first: `v2.json` is `(2, 1)`,
 /// `v2-2.json` is `(2, 2)`.
 fn fixtures() -> Vec<(u32, u32, PathBuf)> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(FIXTURES).expect("read the boundary row fixtures") {
+    for entry in std::fs::read_dir(FIXTURES.as_str()).expect("read the boundary row fixtures") {
         let path = entry.unwrap().path();
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
         let Some(rest) = stem.strip_prefix('v') else { continue };
@@ -154,7 +156,7 @@ fn cmux_next_persisted_journal_checkpoint_boundary_row_every_older_shape_loads()
     let all = fixtures();
     assert!(
         all.iter().any(|(version, _, _)| *version == JOURNAL_BOUNDARY_VERSION),
-        "no fixture of boundary row version {JOURNAL_BOUNDARY_VERSION} in {FIXTURES}: a version \
+        "no fixture of boundary row version {JOURNAL_BOUNDARY_VERSION} in {FIXTURES.as_str()}: a version \
          raise ships with a fixture of the new row (and keeps the old ones)"
     );
     for (version, revision, path) in all {
@@ -234,11 +236,13 @@ fn cmux_next_persisted_journal_checkpoint_boundary_row_every_older_shape_loads()
 
 #[test]
 fn cmux_next_persisted_journal_checkpoint_boundary_row_writer_shape_has_a_fixture() {
-    let (version, _, path) =
-        fixtures().into_iter().next_back().unwrap_or_else(|| panic!("no fixture in {FIXTURES}"));
+    let (version, _, path) = fixtures()
+        .into_iter()
+        .next_back()
+        .unwrap_or_else(|| panic!("no fixture in {FIXTURES.as_str()}"));
     assert_eq!(
         version, JOURNAL_BOUNDARY_VERSION,
-        "the newest fixture in {FIXTURES} is not of the version this build writes"
+        "the newest fixture in {FIXTURES.as_str()} is not of the version this build writes"
     );
     let (value, newest) = fixture(&path);
 

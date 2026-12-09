@@ -9,16 +9,18 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const FIXTURES: &str = &format!(
-    "{}/../../persisted-formats/terminal-host-record",
-    std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
-);
+static FIXTURES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../../persisted-formats/terminal-host-record",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
+    )
+});
 
 /// `(version, revision, path)` of each fixture, oldest first: `v4.json` is `(4, 1)`, `v4-2.json`
 /// is `(4, 2)`.
 fn fixtures() -> Vec<(u32, u32, PathBuf)> {
     let mut out = Vec::new();
-    for entry in fs::read_dir(FIXTURES).expect("read the terminal-host-record fixtures") {
+    for entry in fs::read_dir(FIXTURES.as_str()).expect("read the terminal-host-record fixtures") {
         let path = entry.unwrap().path();
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
         let Some(rest) = stem.strip_prefix('v') else { continue };
@@ -67,7 +69,7 @@ fn cmux_next_persisted_terminal_host_record_every_older_shape_loads() {
     let all = fixtures();
     assert!(
         all.iter().any(|(v, _, _)| *v == HOST_RECORD_VERSION),
-        "no fixture of terminal-host record version {HOST_RECORD_VERSION} in {FIXTURES}: a version \
+        "no fixture of terminal-host record version {HOST_RECORD_VERSION} in {FIXTURES.as_str()}: a version \
          raise ships with a fixture of the new shape (and keeps the old ones)"
     );
     for (version, revision, path) in all {

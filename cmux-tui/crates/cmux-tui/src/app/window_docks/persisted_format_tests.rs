@@ -15,7 +15,7 @@ use std::path::PathBuf;
 static FIXTURES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "{}/../../persisted-formats/window-docks",
-        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
     )
 });
 

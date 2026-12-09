@@ -26,7 +26,7 @@ mod agent_message_launch_credential {
     static FAKE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         format!(
             "{}/../acpmux/tests/fake_agent.py",
-            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
         )
     });
     const NAME: &str = "CMUX_LAUNCH_CREDENTIAL";

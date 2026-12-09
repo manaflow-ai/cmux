@@ -1257,10 +1257,12 @@ fn cmux_chat_here_checks_its_files_before_it_starts_a_chat() {
 /// acpmux's stand-in Claude Code: a prompt `peer-hold: <JSON>` writes the
 /// `system/peer_message_hold` line Claude Code 2.1.322 writes for another
 /// session's message it holds instead of giving it to the model.
-const FAKE_CLAUDE: &str = &format!(
-    "{}/../acpmux/tests/fake_claude_auto.py",
-    std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak()
-);
+static FAKE_CLAUDE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "{}/../acpmux/tests/fake_claude_auto.py",
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")
+    )
+});
 
 /// Bench round 6 (W7-A): a chat's Claude Code held another session's message
 /// and nothing showed it. `chat state` (and the `agents_chat_state` tool that
@@ -1270,7 +1272,7 @@ const FAKE_CLAUDE: &str = &format!(
 fn w7a_chat_state_shows_the_messages_a_chat_s_claude_code_holds() {
     let mut config = acpmux_config(false);
     config["harnesses"]["claude"] =
-        json!({"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio"});
+        json!({"argv": ["python3", FAKE_CLAUDE.as_str()], "kind": "claude-stdio"});
     config["titles"] = json!({"generate": false});
     let daemon = machine_with("chat-held", config);
     let workspace = workspace(&daemon);
