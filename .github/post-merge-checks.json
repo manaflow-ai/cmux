@@ -404,6 +404,10 @@
       "kind": "publish",
       "why": "a push of its own file only keeps this dispatch-only workflow registered; its job runs on pull_request only, so it skips"
     },
+    "cmux-next-post-merge-tick.yml": {
+      "kind": "publish",
+      "why": "a bot: every landing asks the post-merge batch tick whether to start a batch run (RFD 0217 part 7, land then batch); it builds and tests nothing"
+    },
     "rivals-nightly.yml": {
       "kind": "publish",
       "why": "benches shipped rival apps on a fleet Mac, a probe of live systems"

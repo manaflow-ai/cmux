@@ -1,0 +1,70 @@
+name: cmux NEXT post-merge tick on landing
+
+# Land, then batch (cmuxterm-hq RFD 0217 part 7, RFD 0200 tier 3): the landed tip runs the batch table at most
+# 8 landings or 10 minutes after the newest batch run started. main's cmux-next-post-merge-dispatch.yml ticks every
+# 30 minutes, too slow for that, so every landing on feat-cmux-next also asks the tick here, the same question in
+# two or three GitHub API calls (scripts/ci/post_merge_batch.py tick). Nothing builds or tests here and no runner
+# waits; a newer landing cancels an older tick. vars.NEXT_POST_MERGE_LAND_BATCH: shadow (the default) only prints
+# what the land-then-batch rule would start, as a `land-batch` notice; on lets it start batch runs.
+on:
+  push:
+    branches: [feat-cmux-next]
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-post-merge-tick
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    if: github.repository == 'manaflow-ai/cmux'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    permissions:
+      actions: write
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the tick logic
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # Every top-level scripts/ci module: post_merge_batch.py imports siblings (github_refusal, job_deadline, ...).
+          sparse-checkout: |
+            /scripts/ci/*.py
+            .github/post-merge-batch.json
+          sparse-checkout-cone-mode: false
+      # The cmux bot App's own budget, as main's tick shim: the job token shares the repository's Actions budget.
+      - name: Mint the cmux bot App token
+        id: app-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+      - name: Mint the batch App read token
+        id: read-token-batch
+        if: ${{ vars.CMUX_NEXT_BATCH_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_NEXT_BATCH_APP_ID }}
+          private-key: ${{ secrets.CMUX_NEXT_BATCH_APP_KEY }}
+          permission-actions: read
+          permission-contents: read
+      - name: Ask the tick
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+          GH_READ_TOKEN: ${{ steps.read-token-batch.outputs.token }}
+          NEXT_POST_MERGE_WINDOW_MINUTES: ${{ vars.NEXT_POST_MERGE_WINDOW_MINUTES }}
+          NEXT_POST_MERGE_EVERY_MERGES: ${{ vars.NEXT_POST_MERGE_EVERY_MERGES }}
+          NEXT_POST_MERGE_LAND_BATCH: ${{ vars.NEXT_POST_MERGE_LAND_BATCH }}
+          # Open batch reverts: shadow (the default) prints what the revert path would do; on labels them.
+          POST_MERGE_REVERT_LAND: ${{ vars.POST_MERGE_REVERT_LAND }}
+        run: python3 scripts/ci/post_merge_batch.py tick --repo "$GITHUB_REPOSITORY" --branch feat-cmux-next
