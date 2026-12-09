@@ -5,7 +5,16 @@ set -euo pipefail
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 echo "HOST $(hostname) cores $(nproc) uid $(id -u)"
-test -S "$XDG_RUNTIME_DIR/bus" || { echo "FAIL: no user manager bus at $XDG_RUNTIME_DIR/bus"; exit 3; }
+LINGERED=0
+if ! test -S "$XDG_RUNTIME_DIR/bus"; then
+  # No user manager for this uid: start one (linger) when allowed, and undo it at exit.
+  if loginctl enable-linger "$(id -un)" 2>/dev/null || sudo -n loginctl enable-linger "$(id -un)" 2>/dev/null; then
+    LINGERED=1; trap 'loginctl disable-linger "$(id -un)" 2>/dev/null || sudo -n loginctl disable-linger "$(id -un)" 2>/dev/null || true' EXIT
+    for _ in $(seq 1 30); do test -S "$XDG_RUNTIME_DIR/bus" && break; sleep 1; done
+  fi
+fi
+test -S "$XDG_RUNTIME_DIR/bus" || { echo "FAIL: no user manager bus at $XDG_RUNTIME_DIR/bus (linger refused)"; exit 3; }
+echo "user manager: lingered=$LINGERED"
 U=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service
 echo "user@ subtree_control: $(cat $U/cgroup.subtree_control)"; echo "app.slice subtree_control: $(cat $U/app.slice/cgroup.subtree_control 2>/dev/null || echo none)"
 systemd-run --user --scope --quiet -p CPUWeight=50 -- sh -c 'echo "probe scope: $(cat /proc/self/cgroup)"' || { echo "FAIL: systemd-run --user"; exit 4; }
