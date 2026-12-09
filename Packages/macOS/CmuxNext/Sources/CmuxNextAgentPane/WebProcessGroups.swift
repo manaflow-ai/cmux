@@ -19,45 +19,29 @@ import WebKit
 @MainActor
 final class WebProcessGroups {
     /// The most pages one web content process serves.
-    let pagesPerProcess: Int
-    /// The first page of the current group; its process serves the next pages.
-    private weak var anchor: WKWebView?
-    /// Pages made in the current group, the anchor included.
-    private var members = 0
+    var pagesPerProcess: Int { fill.pagesPerProcess }
+    /// The groups' live pages: a new page joins the fullest live group with room (``WebProcessFill``).
+    private let fill: WebProcessFill
     /// The ends of these pages' processes, grouped by termination: one Reload reloads every chat
     /// that ended with it (``AgentPageTerminations``).
     let terminations = AgentPageTerminations()
 
     /// - Parameter pagesPerProcess: The most pages one process serves (at least 1).
     init(pagesPerProcess: Int = 8) {
-        self.pagesPerProcess = max(pagesPerProcess, 1)
+        fill = WebProcessFill(pagesPerProcess: pagesPerProcess)
     }
 
-    /// Makes the page's web view with `make` from `configuration`, related to the current group's
-    /// first page while that page lives, the group has room and both use the same process pool and
-    /// data store (WebKit shares a process only then). Otherwise the view starts a new group.
+    /// Makes the page's web view with `make` from `configuration`, related to a live page of the
+    /// fullest group that has room and uses the same process pool and data store (WebKit shares a
+    /// process only then). Otherwise the view starts a new group. A released or closed page frees
+    /// its place, whichever page of the group it was.
     func webView(for configuration: WKWebViewConfiguration, make: (WKWebViewConfiguration) -> WKWebView) -> WKWebView {
-        // A retired anchor whose page closed (WebViewRetirement) serves no new page.
-        if let anchor, members < pagesPerProcess, WebViewRetirement.isPageClosed(anchor) != true,
-           anchor.configuration.processPool === configuration.processPool,
-           anchor.configuration.websiteDataStore === configuration.websiteDataStore,
-           Self.relate(configuration, to: anchor) {
-            members += 1
-            return make(configuration)
-        }
+        let placement = fill.prepare(configuration)
         let view = make(configuration)
-        anchor = view
-        members = 1
+        fill.joined(view, placement)
         return view
     }
 
-    /// Sets `_relatedWebView`; false when this WebKit has no such SPI (the page gets its own process).
-    private static func relate(_ configuration: WKWebViewConfiguration, to view: WKWebView) -> Bool {
-        // crash-allow: WebKit private selector, used only after responds(to:) confirms it exists (no unknown-selector exception).
-        let selector = NSSelectorFromString("_setRelatedWebView:")
-        guard configuration.responds(to: selector) else { return false }
-        // crash-allow: WebKit private selector, used only after responds(to:) confirms it exists (no unknown-selector exception).
-        configuration.perform(selector, with: view)
-        return true
-    }
+    /// Live pages per group, oldest group first (tests).
+    var livePagesPerGroup: [Int] { fill.livePagesPerGroup }
 }
