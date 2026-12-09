@@ -2540,3 +2540,11 @@
   background: #ffffff;
   color: #ff9500;
 }
+
+/* A real recording as the window: the clip already draws the cmux window
+   (1720x1080, 16:10.05), so the slot drops its own fill and chrome. */
+.sc-win.sc-win-video {
+  width: 860px;
+  height: 540px;
+  background: #1e1e1e;
+}

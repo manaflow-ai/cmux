@@ -1,123 +1,11 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ClaudeMark, GitHubMark, TerminalGlyph, XMark } from "./live-demo/brand-marks";
-import { GitHubPrPage } from "./live-demo/browser-pages-github";
-import { XHomePage } from "./live-demo/browser-pages-x";
-import { ChiefPane, type ChiefItem } from "./live-demo/chief-pane";
-import { ComputerUseShowcaseBand } from "./computer-use-showcase";
-import {
-  ExtensionsPuzzleIcon,
-  MoreVerticalIcon,
-  NavBackIcon,
-  NavForwardIcon,
-  NavReloadIcon,
-  OmniboxCuIcon,
-  OmniboxStarIcon,
-  OmniboxTuneIcon,
-} from "./live-demo/browser-toolbar-icons";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Plus,
-  Search,
-} from "./live-demo/icons";
+import { NextVideo } from "./next-video";
 import "./feature-showcases.css";
 
 const STAGE_W = 920;
 const STAGE_H = 540;
-
-type MiniRow = { label: string; glow?: "purple" | "amber"; dot?: boolean; spin?: boolean };
-
-const BASE_ROWS: MiniRow[] = [
-  { label: "Fix rate limiter race" },
-  { label: "Idempotent Stripe webhooks", dot: true },
-  { label: "Profile slow memberships query", spin: true },
-  { label: "Sheet fling velocity" },
-  { label: "OpenAPI v2 examples", dot: true },
-  { label: "Apple Pay express checkout", glow: "purple" },
-  { label: "Fix 1-cent VAT rounding", glow: "purple" },
-  { label: "Move PDF invoices to queue", glow: "purple" },
-  { label: "Webhook retry backoff", glow: "purple" },
-  { label: "pricing-tiers", glow: "purple" },
-  { label: "Coupon expiry checks", glow: "purple" },
-  { label: "Design Tokens" },
-  { label: "eu-west staging", glow: "amber" },
-];
-
-function SidebarToggleIcon() {
-  return (
-    <svg width="13" height="10" viewBox="0 0 15 12" fill="none" aria-hidden="true">
-      <rect x="0.8" y="0.8" width="13.4" height="10.4" rx="2.2" stroke="currentColor" strokeWidth="1.25" />
-      <path d="M5.4 1v10" stroke="currentColor" strokeWidth="1.25" />
-    </svg>
-  );
-}
-
-function HouseIcon() {
-  return (
-    <svg width="12.5" height="12.5" viewBox="0 0 16 16" fill="none" className="sc-sb-house-ic" aria-hidden="true">
-      <path
-        d="M1.8 7.5 8 2.2l6.2 5.3"
-        stroke="currentColor"
-        strokeWidth="1.45"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M3.6 6.3v6.5a1.1 1.1 0 0 0 1.1 1.1h1.9v-3.5a.55.55 0 0 1 .55-.55h1.7a.55.55 0 0 1 .55.55v3.5h1.9a1.1 1.1 0 0 0 1.1-1.1V6.3"
-        stroke="currentColor"
-        strokeWidth="1.45"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-/** Exact cmux NEXT Computer Use blue-cyan kite cursor + floating "cmux" tag pill. */
-export function ComputerUseKiteCursor({
-  x,
-  y,
-  rippleKey,
-  pressing = false,
-}: {
-  x: number;
-  y: number;
-  rippleKey: number;
-  pressing?: boolean;
-}) {
-  return (
-    <div
-      className={`sc-cu-cursor${pressing ? " is-pressing" : ""}`}
-      style={{ transform: `translate3d(${x}px, ${y}px, 0)` }}
-      aria-hidden="true"
-    >
-      {rippleKey > 0 && <span key={rippleKey} className="sc-cu-ripple" />}
-      <svg className="sc-cu-kite" viewBox="-1 -1 19 19" width="21" height="21">
-        <defs>
-          <linearGradient
-            id="sc-cu-cursor-grad"
-            gradientUnits="userSpaceOnUse"
-            x1="0"
-            y1="0"
-            x2="10.34"
-            y2="13.38"
-          >
-            <stop offset="0" stopColor="#62d8fb" />
-            <stop offset="0.45" stopColor="#2691fc" />
-            <stop offset="1" stopColor="#3060f6" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M-0.46 2.40 A2.16 2.16 0 0 1 2.40 -0.38 L15.54 5.25 A1.08 1.08 0 0 1 15.66 7.17 L10.17 10.41 A0.81 0.81 0 0 0 9.83 10.79 L8.15 14.83 A2.03 2.03 0 0 1 4.39 14.79 Z"
-          fill="url(#sc-cu-cursor-grad)"
-        />
-      </svg>
-      <span className="sc-cu-tag">cmux</span>
-    </div>
-  );
-}
 
 /** Crisp macOS menu bar + museum wallpaper + scaled 920x540 cmux NEXT window + frosted Dock. */
 export function DesktopStage({
@@ -249,365 +137,95 @@ export function DesktopStage({
   );
 }
 
-/** Pixel-matched miniature cmux NEXT sidebar for the 920x540 showcase stages. */
-export function MiniSidebar({
-  active,
-  rows = BASE_ROWS,
-  onSelect,
-}: {
-  active: string;
-  rows?: MiniRow[];
-  onSelect?: (label: string) => void;
-}) {
-  const [readSet, setReadSet] = useState<Record<string, boolean>>({});
-  return (
-    <div className="sc-sb">
-      <div className="sc-sb-top">
-        <span className="sc-lights">
-          <i className="r" />
-          <i className="y" />
-          <i className="g" />
-        </span>
-        <span className="sc-sb-nav" aria-hidden="true">
-          <SidebarToggleIcon />
-          <ArrowLeft size={10.5} strokeWidth={1.7} />
-          <ArrowRight size={10.5} strokeWidth={1.7} className="sc-sb-nav-dim" />
-        </span>
-        <span className="sc-sb-plus" aria-hidden="true">
-          <Plus size={12} strokeWidth={1.7} />
-        </span>
-      </div>
+type VideoShowcase = {
+  title: ReactNode;
+  body: ReactNode;
+  /** Clip stem under /public/next (see NextVideo). */
+  video: string;
+  wallpaper: string;
+  wallpaperPos: string;
+  label: string;
+};
 
-      <button
-        type="button"
-        className={`sc-sb-chief${active === "Chief" ? " on" : ""}`}
-        onClick={() => onSelect?.("Chief")}
-      >
-        <HouseIcon />
-        <span>Chief</span>
-      </button>
-
-      <div className="sc-sb-rows">
-        {rows.map((r) => (
-          <button
-            key={r.label}
-            type="button"
-            className={`sc-sb-row${r.label === active ? " on" : ""}${r.glow ? ` glow-${r.glow}` : ""}`}
-            onClick={() => {
-              if (r.dot) setReadSet((prev) => ({ ...prev, [r.label]: true }));
-              onSelect?.(r.label);
-            }}
-          >
-            <span>{r.label}</span>
-            {r.dot && !readSet[r.label] && <i className="sc-dot" />}
-            {r.spin && <i className="sc-spin" />}
-          </button>
-        ))}
-      </div>
-
-      <div className="sc-sb-foot">
-        <span className="sc-av">L</span>
-        <span className="sc-mag" aria-hidden="true">
-          <Search size={12} strokeWidth={1.7} />
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/** Row 1: Split Showcase matching Radius's crisp framed macOS desktop row. */
-function SplitShowcaseBand() {
-  const [activeWs, setActiveWs] = useState("Fix rate limiter race");
-
-  return (
-    <section className="next-band next-sc-row">
-      <div className="next-sc-copy">
-        <h3 className="next-sc-h">Split anything.</h3>
-        <p className="next-sc-p">
-          Put an agent chat next to a terminal, a diff, or a live browser tab. Drag tabs across
-          splits or open scrolling columns so panes keep their width.
-        </p>
-      </div>
-
-      <DesktopStage
-        wallpaper="/next/live/bierstadt-storm-rockies.avif"
-        wallpaperPos="center 52%"
-        label="cmux NEXT split panes"
-      >
-        <MiniSidebar active={activeWs} onSelect={setActiveWs} />
-        <div className="sc-main sc-split-2">
-          <div className="sc-pane">
-            <div className="sc-tabbar">
-              <span className="sc-tab on">
-                <ClaudeMark size={11} fill="currentColor" />
-                <span>Fix rate limiter race</span>
-              </span>
-              <span className="sc-plus" aria-hidden="true">
-                <Plus size={12} strokeWidth={1.6} />
-              </span>
-            </div>
-            <div className="sc-chat">
-              <div className="sc-bubble-u">
-                Check why burst requests slip past the sliding window.
-              </div>
-              <div className="sc-worked">Worked for 4s</div>
-              <p className="sc-prose">
-                Moved <code>zcount</code> and <code>zadd</code> into a single Redis multi pipeline
-                and verified exact quota counts under 200 concurrent requests.
-              </p>
-              <div className="sc-diff-card">
-                <div className="sc-diff-head">
-                  <b>Edited 2 files</b>
-                  <span className="add">+38</span>
-                  <span className="del">-11</span>
-                  <span className="sc-review-pill">Review</span>
-                </div>
-                <div className="sc-diff-row">
-                  <span>src/middleware/rate-limit.ts</span>
-                  <span className="add">+26</span>
-                  <span className="del">-7</span>
-                </div>
-                <div className="sc-diff-row">
-                  <span>tests/rate-limit.test.ts</span>
-                  <span className="add">+12</span>
-                  <span className="del">-4</span>
-                </div>
-              </div>
-              <div className="sc-composer">
-                <div className="sc-comp-pill">
-                  <Plus size={12} strokeWidth={1.6} />
-                  <span>Type / for commands</span>
-                </div>
-                <div className="sc-comp-foot">
-                  <span>Bypass permissions ⌄</span>
-                  <span className="sc-comp-model">
-                    <ClaudeMark size={11} />
-                    <b>Opus 5.5</b> Medium
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="sc-vdiv" />
-
-          <div className="sc-col-stack">
-            <div className="sc-pane">
-              <div className="sc-tabbar">
-                <span className="sc-tab on">
-                  <TerminalGlyph size={11} />
-                  <span>bun test</span>
-                </span>
-                <span className="sc-plus" aria-hidden="true">
-                  <Plus size={12} strokeWidth={1.6} />
-                </span>
-              </div>
-              <div className="sc-term">
-                <div className="t-dim">~/cmux on fix/rate-limit</div>
-                <div className="t-cmd">$ bun test tests/rate-limit.test.ts</div>
-                <div className="t-blank" />
-                <div className="t-ok">✓ enforces exact sliding window under 200 concurrent reqs</div>
-                <div className="t-ok">✓ expires stale buckets atomically in Redis pipeline</div>
-                <div className="t-ok">✓ returns accurate Retry-After headers</div>
-                <div className="t-blank" />
-                <div className="t-cyan">42 pass · 0 fail [148ms]</div>
-                <div className="t-cursor-line">
-                  <span>:</span>
-                  <i className="sc-cursor" />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </DesktopStage>
-    </section>
-  );
-}
-
-const CHIEF_SHOWCASE_ROWS: MiniRow[] = [
-  { label: "Webhook retry backoff", dot: true },
-  { label: "Profile slow memberships query", spin: true },
-  { label: "Fix rate limiter race" },
-  { label: "Idempotent Stripe webhooks", dot: true },
-  { label: "Sheet fling velocity" },
-  { label: "OpenAPI v2 examples" },
-  { label: "Apple Pay express checkout", glow: "purple" },
-  { label: "Fix 1-cent VAT rounding", glow: "purple" },
-  { label: "Move PDF invoices to queue", glow: "purple" },
-  { label: "pricing-tiers", glow: "purple" },
-  { label: "Coupon expiry checks", glow: "purple" },
-  { label: "Design Tokens" },
-  { label: "eu-west staging", glow: "amber" },
-];
-
-const CHIEF_SHOWCASE_ITEMS: ChiefItem[] = [
-  { id: "sc-t0", kind: "timestamp", label: "Today 5:14 PM" },
+// Real cmux NEXT recordings (1720x1080 or 2200x1382 of a 3440x2160, 60 fps
+// capture) shown as the window on each painted desktop.
+const VIDEO_SHOWCASES: VideoShowcase[] = [
   {
-    id: "sc-o1",
-    kind: "outgoing",
-    text: "spin up an agent to audit webhook retries and another to profile the slow memberships query",
-    receipt: "Read 5:14 PM",
+    title: "Split anything.",
+    body: "Put an agent chat next to a terminal, a diff, or a live browser tab. Drag tabs across splits or open scrolling columns so panes keep their width.",
+    video: "demo",
+    wallpaper: "/next/live/bierstadt-storm-rockies.avif",
+    wallpaperPos: "center 52%",
+    label: "cmux NEXT: opening an agent chat from a New Tab, then a terminal and a browser in splits",
   },
   {
-    id: "sc-i1",
-    kind: "incoming",
-    avatar: "CH",
-    text: "Started Opus 5.5 in ",
-    linkText: "Webhook retry backoff",
-    linkTargetWs: "greeting",
-    afterLink: " and Gemini 4 on the memberships query. I will ping you here as each one finishes.",
-  },
-  { id: "sc-t1", kind: "timestamp", label: "Today 5:18 PM" },
-  {
-    id: "sc-i2",
-    kind: "incoming",
-    avatar: "CH",
-    hideAvatar: true,
-    noTail: true,
-    text: "Webhook retry audit finished with 14/14 checks green. Here is where your active workspaces stand:",
+    title: "Delegate to Chief.",
+    body: "Message Chief like a teammate to spin up workspaces, run agents on any model, and report back when checks go green or a run needs you.",
+    video: "chief",
+    wallpaper: "/next/live/monet-cliff-pourville.avif",
+    wallpaperPos: "center 40%",
+    label: "cmux NEXT Chief assistant sending agents off and reporting on workspaces",
   },
   {
-    id: "sc-i3",
-    kind: "incoming",
-    avatar: "CH",
-    table: {
-      headers: ["Workspace", "Model", "Status"],
-      rows: [
-        ["Webhook retry backoff", "Opus 5.5", "PR #419 ready to review"],
-        ["Profile slow memberships query", "Gemini 4", "Running EXPLAIN on replica"],
-        ["Fix rate limiter race", "Opus 5.5", "14/14 checks green"],
-      ],
-    },
+    title: "Browse the web",
+    body: "Sign in to GitHub, localhost, or any web app with your Chrome extensions and DevTools open next to the code that drives them.",
+    video: "browser-use",
+    wallpaper: "/next/live/dahl-cloud-study.avif",
+    wallpaperPos: "center 45%",
+    label: "cmux NEXT: an agent opening cmux.com in the built-in browser and finding the docs",
   },
   {
-    id: "sc-i4",
-    kind: "incoming",
-    avatar: "CM",
-    senderLabel: "Webhook retry backoff",
-    text: "Added advisory locks and capped exponential backoff. Ready for Lucas to review in ",
-    linkText: "Webhook retry backoff",
-    linkTargetWs: "greeting",
-    afterLink: ".",
+    title: "Computer Use, built in.",
+    body: (
+      <>
+        Mention <code>@Computer Use</code> in any chat to let an agent inspect, click, and type in
+        native Mac apps in the background while you keep working.
+      </>
+    ),
+    video: "computer-use",
+    wallpaper: "/next/live/monet-impression-sunrise.avif",
+    wallpaperPos: "center 50%",
+    label: "cmux NEXT Computer Use driving macOS Calculator in the background",
+  },
+  {
+    title: "Chats that talk to each other.",
+    body: "Agent chats can read each other's sessions and send each other messages, so work moves between agents without copy and paste.",
+    video: "sessions",
+    wallpaper: "/next/live/bierstadt-storm-rockies.avif",
+    wallpaperPos: "center 30%",
+    label: "cmux NEXT: two agent chats side by side, one reading and answering the other",
   },
 ];
 
-const NOOP = () => {};
-
-/** Row 2: Chief Showcase displaying multi-agent orchestration, status tables, and subagent updates. */
-function ChiefShowcaseBand() {
+function VideoShowcaseBand({ title, body, video, wallpaper, wallpaperPos, label }: VideoShowcase) {
   return (
     <section className="next-band next-sc-row">
       <div className="next-sc-copy">
-        <h3 className="next-sc-h">Delegate to Chief.</h3>
-        <p className="next-sc-p">
-          Message Chief like a teammate to spin up workspaces, run agents on any model, and report
-          back when checks go green or a run needs you.
-        </p>
+        <h3 className="next-sc-h">{title}</h3>
+        <p className="next-sc-p">{body}</p>
       </div>
 
       <DesktopStage
-        wallpaper="/next/live/monet-cliff-pourville.avif"
-        wallpaperPos="center 40%"
-        label="cmux NEXT Chief assistant orchestrating agents across workspaces"
+        wallpaper={wallpaper}
+        wallpaperPos={wallpaperPos}
+        label={label}
+        winClassName="sc-win-video"
       >
-        <MiniSidebar active="Chief" rows={CHIEF_SHOWCASE_ROWS} />
-        <div className="sc-main cmux-demo sc-chief-embed">
-          <ChiefPane
-            items={CHIEF_SHOWCASE_ITEMS}
-            typing={false}
-            draft=""
-            onDraftChange={NOOP}
-            onSendMessage={NOOP}
-            onJumpToWorkspace={NOOP}
-            onUserInteract={NOOP}
-          />
-        </div>
-      </DesktopStage>
-    </section>
-  );
-}
-
-/** Row 3: Clean Embedded Chromium Showcase (GitHub PR + X tabs). */
-function BrowserShowcaseBand() {
-  const [tab, setTab] = useState<"gh" | "x">("gh");
-
-  return (
-    <section className="next-band next-sc-row">
-      <div className="next-sc-copy">
-        <h3 className="next-sc-h">Browse the web</h3>
-        <p className="next-sc-p">
-          Sign in to GitHub, localhost, or any web app with your Chrome extensions and DevTools open
-          next to the code that drives them.
-        </p>
-      </div>
-
-      <DesktopStage
-        wallpaper="/next/live/dahl-cloud-study.avif"
-        wallpaperPos="center 45%"
-        label="cmux NEXT embedded Chromium browser"
-      >
-        <MiniSidebar active="Fix rate limiter race" />
-        <div className="sc-main">
-          <div className="sc-pane">
-            <div className="sc-tabbar">
-              <button
-                type="button"
-                className={`sc-tab${tab === "gh" ? " on" : ""}`}
-                onClick={() => setTab("gh")}
-              >
-                <GitHubMark size={11} />
-                <span>PR #418 · rate-limit</span>
-              </button>
-              <button
-                type="button"
-                className={`sc-tab${tab === "x" ? " on" : ""}`}
-                onClick={() => setTab("x")}
-              >
-                <XMark size={10} />
-                <span>Home / X</span>
-              </button>
-              <span className="sc-plus" aria-hidden="true">
-                <Plus size={12} strokeWidth={1.6} />
-              </span>
-            </div>
-            <div className="sc-omnibar">
-              <span className="sc-nav-arrows" aria-hidden="true">
-                <NavBackIcon size={12.5} className="dim" />
-                <NavForwardIcon size={12.5} className="dim" />
-                <NavReloadIcon size={12} />
-              </span>
-              <span className="sc-bar-sep" aria-hidden="true" />
-              <span className="sc-url-pill">
-                <OmniboxTuneIcon size={12.5} />
-                <span className="sc-url">
-                  {tab === "gh" ? "github.com/manaflow-ai/cmux/pull/418" : "x.com"}
-                </span>
-                <span className="sc-url-right" aria-hidden="true">
-                  <OmniboxCuIcon size={12.5} />
-                  <OmniboxStarIcon size={12.5} />
-                </span>
-              </span>
-              <span className="sc-bar-sep" aria-hidden="true" />
-              <span className="sc-ext-badges" aria-hidden="true">
-                <ExtensionsPuzzleIcon size={12.5} />
-                <i className="sc-prof">D</i>
-                <MoreVerticalIcon size={12.5} />
-              </span>
-            </div>
-
-            <div className="sc-gh-body sc-gh-rich cmux-demo-embed">
-              {tab === "gh" ? <GitHubPrPage /> : <XHomePage />}
-            </div>
-          </div>
-        </div>
+        <NextVideo
+          name={video}
+          width={video === "demo" ? 2200 : 1720}
+          height={video === "demo" ? 1382 : 1080}
+          label={label}
+          className="block h-full w-full object-cover"
+        />
       </DesktopStage>
     </section>
   );
 }
 
 /**
- * Framed macOS Desktop Showcase rows for /next:
- * Centered display banner + 4 pixel-matched macOS desktop stages.
+ * Framed macOS Desktop Showcase rows for /next: a centered banner, then one
+ * painted desktop per feature with a real recording of it as the window.
  */
 export function FeatureShowcases() {
   return (
@@ -615,10 +233,9 @@ export function FeatureShowcases() {
       <div className="next-band next-sc-banner">
         <h2 className="next-sc-banner-h">Everything in one place.</h2>
       </div>
-      <SplitShowcaseBand />
-      <ChiefShowcaseBand />
-      <BrowserShowcaseBand />
-      <ComputerUseShowcaseBand />
+      {VIDEO_SHOWCASES.map((showcase) => (
+        <VideoShowcaseBand key={showcase.video} {...showcase} />
+      ))}
     </>
   );
 }

@@ -79,6 +79,25 @@ describe("nightly download pages", () => {
     expect(html.match(/loading="eager"/g)?.length).toBe(1);
   });
 
+  test("/next showcases are real cmux NEXT recordings, each with a phone encode and poster", () => {
+    const html = render(NextNightlyPage, "en");
+    const names = [...new Set([...html.matchAll(/src="\/next\/([\w-]+?)(?:-1032)?\.mp4"/g)].map((m) => m[1]))];
+    expect(names).toEqual(["demo", "chief", "browser-use", "computer-use", "sessions"]);
+    for (const name of names) {
+      expect(html).toContain(`src="/next/${name}-1032.mp4" type="video/mp4" media="(max-width: 640px)"`);
+      expect(html).toContain(`poster="/next/${name}-poster.webp"`);
+      for (const file of [`${name}.mp4`, `${name}-1032.mp4`, `${name}-poster.webp`]) {
+        expect(existsSync(new URL(`../public/next/${file}`, import.meta.url))).toBe(true);
+      }
+    }
+    // Muted and inline; the server never autoplays or downloads a clip.
+    expect(html.match(/<video[^>]*\bmuted\b[^>]*\bplaysInline\b[^>]*preload="none"/g)?.length).toBe(5);
+    expect(html).not.toMatch(/<video[^>]*autoPlay/);
+    for (const title of ["Split anything.", "Delegate to Chief.", "Browse the web", "Computer Use, built in.", "Chats that talk to each other."]) {
+      expect(html).toContain(`>${title}</h3>`);
+    }
+  });
+
   test("/nightly keeps downloading the classic cmux NIGHTLY DMG", () => {
     const html = render(NightlyPage, "en");
     expect(html).toContain(
