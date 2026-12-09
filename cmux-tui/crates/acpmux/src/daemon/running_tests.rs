@@ -11,6 +11,7 @@ async fn no_daemon_is_an_error_at_once_and_nothing_is_started() {
     let started = std::time::Instant::now();
     let got = connect_running_with(
         Path::new("/x/acpmux.sock"),
+        None,
         || false,
         || {
             tries.fetch_add(1, Ordering::SeqCst);
@@ -30,6 +31,7 @@ async fn a_daemon_in_its_handover_is_waited_for() {
     let tries = AtomicUsize::new(0);
     let got = connect_running_with(
         Path::new("/x/s"),
+        None,
         || true,
         || {
             let n = tries.fetch_add(1, Ordering::SeqCst);
@@ -44,6 +46,7 @@ async fn a_daemon_in_its_handover_is_waited_for() {
 async fn a_slow_but_alive_daemon_is_not_cut_off_by_the_old_budget() {
     let task = tokio::spawn(connect_running_with(
         Path::new("/x/s"),
+        None,
         || true,
         || async {
             tokio::time::sleep(Duration::from_secs(31)).await;
@@ -59,6 +62,7 @@ async fn a_slow_but_alive_daemon_is_not_cut_off_by_the_old_budget() {
 async fn a_closed_socket_fails_fast_even_when_the_connect_future_is_slow() {
     let got = connect_running_with(
         Path::new("/x/s"),
+        None,
         || false,
         || async { Err::<(), _>(anyhow::anyhow!("connection refused")) },
     )
@@ -90,4 +94,42 @@ fn the_lock_probe_requires_the_kernel_lock_not_just_a_pid_file() {
     // A pid no process has (above the default pid_max) is still not a holder.
     std::fs::write(&lock, "999999999\n").unwrap();
     assert!(!lock_has_live_holder(&lock));
+}
+
+/// The call's own first connect is its connection: no second connect and hello when it answered
+/// (RFD 0124 R3; the duress bigchat leg counted two hellos per `acpmux ls`).
+#[tokio::test]
+async fn a_first_try_that_answered_is_the_connection() {
+    let tries = AtomicUsize::new(0);
+    let got = connect_running_with(
+        Path::new("/x/s"),
+        Some(Ok(7)),
+        || true,
+        || {
+            tries.fetch_add(1, Ordering::SeqCst);
+            async { Ok(9) }
+        },
+    )
+    .await;
+    assert_eq!(got.unwrap(), 7);
+    assert_eq!(tries.load(Ordering::SeqCst), 0, "no second connect");
+}
+
+/// A first try that failed counts as the first try: with no live holder the call fails at once,
+/// without connecting again.
+#[tokio::test]
+async fn a_first_try_that_failed_is_not_repeated_without_a_holder() {
+    let tries = AtomicUsize::new(0);
+    let got = connect_running_with(
+        Path::new("/x/acpmux.sock"),
+        Some(Err::<(), _>(anyhow::anyhow!("refused"))),
+        || false,
+        || {
+            tries.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        },
+    )
+    .await;
+    assert_eq!(detail(&got.unwrap_err()), "no_daemon");
+    assert_eq!(tries.load(Ordering::SeqCst), 0);
 }
