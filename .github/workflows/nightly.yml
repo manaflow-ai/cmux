@@ -320,6 +320,9 @@ jobs:
             exit 0
           fi
           [ -n "${CI_INFRA_TOKEN:-}" ] || fail "no CI_INFRA_READ_TOKEN for trusted CI scripts"
+          # The Mac token step puts github.token on every github.com fetch through GIT_CONFIG_COUNT, which git reads
+          # after -c: its empty value drops our header and cmux-infra answers "repository not found". Our header alone.
+          export GIT_CONFIG_COUNT=0
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
           url=https://github.com/manaflow-ai/cmux-infra.git
           sha=$ref
