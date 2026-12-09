@@ -993,10 +993,10 @@ pub fn bytes(channel: &'static str, label: impl FnOnce() -> String, bytes: usize
 }
 
 /// The channel a connection of `origin` sends on.
-pub fn channel_of(origin: crate::server::Origin) -> &'static str {
+pub fn channel_of(origin: crate::conn_origin::Origin) -> &'static str {
     match origin {
-        crate::server::Origin::Peer => channel::PEER,
-        crate::server::Origin::Web => channel::WEB,
+        crate::conn_origin::Origin::Peer => channel::PEER,
+        crate::conn_origin::Origin::Web => channel::WEB,
         _ => channel::IPC,
     }
 }
@@ -1008,7 +1008,7 @@ pub fn request_started() -> Option<Instant> {
 }
 
 /// [`Watch::request`] on [`global`] for a request that arrived at `started`.
-pub fn request_done(started: Option<Instant>, method: &str, origin: crate::server::Origin) {
+pub fn request_done(started: Option<Instant>, method: &str, origin: crate::conn_origin::Origin) {
     if let Some(started) = started
         && on()
     {
