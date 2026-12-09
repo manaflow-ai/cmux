@@ -50,6 +50,11 @@ pub trait FrameLink: Send + Sync {
     fn closed_by(&self) -> Option<String> {
         None
     }
+    /// The count of frames this link has read off its carriers, taken where it reads them:
+    /// it moves while the application reads nothing. `None`: the link keeps no count.
+    fn inbound_frames(&self) -> Option<watch::Receiver<u64>> {
+        None
+    }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError>;
     async fn receive(&self) -> Result<Option<Bytes>, LinkError>;
     async fn close(&self) -> Result<(), LinkError>;
@@ -700,6 +705,7 @@ pub struct LaneMuxLink {
     tasks: StdMutex<Vec<JoinHandle<()>>>,
     closed: AtomicBool,
     close_state: watch::Sender<LinkCloseState>,
+    inbound: Arc<watch::Sender<u64>>,
 }
 
 impl fmt::Debug for LaneMuxLink {
@@ -767,6 +773,7 @@ impl LaneMuxLink {
             tunnel: tunnel_tx,
         };
         let lifecycle = LinkLifecycle::new(physical_count);
+        let inbound = Arc::new(watch::Sender::new(0_u64));
         let mut tasks = Vec::with_capacity(physical_routes.len() * 2);
         let mut physical_by_lane = PerLane::from_fn(|_| usize::MAX);
         for (physical, route) in physical_routes.into_iter().enumerate() {
@@ -784,6 +791,7 @@ impl LaneMuxLink {
                 .map(|lane| (*lane, ingress_senders.get(*lane).clone()))
                 .collect::<BTreeMap<_, _>>();
             let reader_lifecycle = lifecycle.clone();
+            let reader_inbound = inbound.clone();
             let reader = tokio::spawn(async move {
                 let mut terminal = reader_lifecycle.subscribe();
                 loop {
@@ -794,6 +802,7 @@ impl LaneMuxLink {
                     };
                     match received {
                         Ok(Some(encoded)) => {
+                            reader_inbound.send_modify(|count| *count = count.wrapping_add(1));
                             let validity = WireFrame::decode(&encoded)
                                 .map_err(|error| LinkError::Protocol(error.to_string()))
                                 .and_then(|frame| {
@@ -882,6 +891,7 @@ impl LaneMuxLink {
             tasks: StdMutex::new(tasks),
             closed: AtomicBool::new(false),
             close_state,
+            inbound,
         })
     }
 
@@ -903,6 +913,10 @@ impl FrameLink for LaneMuxLink {
 
     fn terminal_control_drain_active(&self) -> bool {
         self.lifecycle.terminal_control_drain_active()
+    }
+
+    fn inbound_frames(&self) -> Option<watch::Receiver<u64>> {
+        Some(self.inbound.subscribe())
     }
 
     /// Every physical link of one mux runs the same handshake config; the oldest is the safe one.

@@ -568,6 +568,12 @@ impl ReliableSession {
         }
     }
 
+    /// The count of frames this session's link reads off its carriers
+    /// ([`FrameLink::inbound_frames`]).
+    pub(crate) fn inbound_frames(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.link.inbound_frames()
+    }
+
     async fn send_ack(&self, lane: Lane) -> Result<(), SessionError> {
         let encoded = encode_ack(&self.shared, self.generation, lane, self.link.frame_version())?;
         self.scheduler.send(lane, encoded).await.map_err(ScheduleError::into_session_error)
