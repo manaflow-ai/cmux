@@ -1,13 +1,15 @@
 //! Ordinary wake messages across local turns, peer outages and daemon crashes.
 #![cfg(unix)]
-use crate::daemon_env;
-#[path = "../durable_watch_lifecycle/daemon.rs"]
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+#[path = "durable_watch_lifecycle/daemon.rs"]
 mod daemon;
 use daemon::{Daemon, Wakes, next_wake, observe, quiet};
 use serde_json::{Value, json};
-#[path = "../durable_watch_lifecycle/peer.rs"]
+#[path = "durable_watch_lifecycle/peer.rs"]
 mod peer;
-#[path = "../durable_watch_lifecycle/purge.rs"]
+#[path = "durable_watch_lifecycle/purge.rs"]
 mod purge;
 use peer::Peer;
 use std::{sync::atomic::Ordering, time::Duration};

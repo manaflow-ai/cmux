@@ -46,7 +46,7 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         // `SpawnSpec.env` too.
         ("cpu_class.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // Every start goes through `acpmux(exe, home)`, which calls `apply`.
-        ("deny_tests/windows_daemon.rs", "daemon_env::bin().to_path_buf()"),
+        ("windows_daemon.rs", "daemon_env::bin().to_path_buf()"),
         // A disposable-account run swaps in a relocated build; the next line calls `apply`.
         ("person_allow.rs", "Command::new(machine_consent_home::binary(daemon_env::bin()))"),
         // The same swap; `cli` clears the environment and sets `daemon_env::vars`.

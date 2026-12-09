@@ -7,7 +7,9 @@
 // log load exists only with debug assertions.
 #![cfg(all(unix, debug_assertions))]
 
-use crate::daemon_env;
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
+const HERMETIC: daemon_env::Process = daemon_env::Process::deny();
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -41,7 +43,7 @@ fn phase<'a>(gauges: &'a Value, name: &str) -> Option<&'a Value> {
 
 #[test]
 fn the_start_task_sorts_the_list_order_before_any_log_is_read() {
-    let _ = &crate::HERMETIC;
+    let _ = &HERMETIC;
     let dir = std::env::temp_dir().join(format!("amx-lo-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("h");
