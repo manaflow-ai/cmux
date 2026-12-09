@@ -359,7 +359,7 @@ async fn a_chat_evicted_for_the_cap_and_touched_comes_back_whole() {
 #[test]
 fn eviction_is_on_by_default_and_0_turns_it_off() {
     assert_eq!(evict::evict_idle_secs(None), evict::DEFAULT_EVICT_IDLE_SECS);
-    assert_eq!(evict::DEFAULT_EVICT_IDLE_SECS, 600);
+    assert_eq!(evict::DEFAULT_EVICT_IDLE_SECS, 120);
     assert_eq!(evict::evict_idle_secs(Some("0")), 0);
     assert_eq!(evict::evict_idle_secs(Some(" 30 ")), 30);
     assert_eq!(evict::evict_idle_secs(Some("soon")), evict::DEFAULT_EVICT_IDLE_SECS);

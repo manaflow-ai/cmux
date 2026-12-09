@@ -1,5 +1,5 @@
 //! Cold segments: a chat's sealed log segments compressed off the hot path, losslessly, and read
-//! back in place (`hub/cold_segments.rs` moves them; `agents.chats.coldSegments`, off by default).
+//! back in place (`hub/cold_segments.rs` moves them; `agents.chats.coldSegments`, on by default).
 //!
 //! An open chat's log only grows: 152 MB at 100k rows, every byte of it local. A segment no longer
 //! written (every one but the newest; `000000`, a fork's or a moved chat's history, too, with
