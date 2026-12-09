@@ -9,6 +9,11 @@ name: Post-quantum crypto watch
 # checks out feat-cmux-next below; here it runs by hand (`gh workflow run pq-crypto-watch.yml`).
 on:
   workflow_dispatch:
+  # A dispatch-only file that is only on feat-cmux-next is unknown to GitHub, so `gh workflow run` answers 404
+  # (tests/test_ci_workflows_registered.py). The push that changes this file registers it.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/pq-crypto-watch.yml]
 
 permissions: {}
 

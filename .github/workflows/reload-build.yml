@@ -855,7 +855,13 @@ jobs:
           fi
 
           app_path="$(awk '/^App path:/{getline; sub(/^  /,""); print; exit}' "$log")"
-          [ -n "$app_path" ] && [ -d "$app_path" ] || { echo "could not locate built app" >&2; exit 1; }
+          if [ -z "$app_path" ] || [ ! -d "$app_path" ]; then
+            # reload.sh exited 0 with no "App path:": show its own log, where its summary went.
+            own_log="$(sed -n 's/^==> reload starting (tag: .*, log: \(.*\))$/\1/p' "$log" | tail -1)"
+            echo "::error title=reload-build::could not locate built app: reload.sh exited 0 but printed no \"App path:\" (its own log: ${own_log:-none})" >&2
+            [ -n "$own_log" ] && [ -f "$own_log" ] && tail -n 80 "$own_log" >&2
+            exit 1
+          fi
           echo "app_path=$app_path" >> "$GITHUB_OUTPUT"
           mkdir -p artifact
           ( cd "$(dirname "$app_path")" && ditto -c -k --sequesterRsrc --keepParent "$(basename "$app_path")" "$GITHUB_WORKSPACE/artifact/app.zip" )
