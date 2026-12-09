@@ -1,6 +1,6 @@
 public import Foundation
 @preconcurrency import Sparkle
-import CmuxUpdaterCore
+public import CmuxUpdaterCore
 import Security
 
 /// Coordinates cmux's custom Sparkle update flow: owns the `SPUUpdater` and its
