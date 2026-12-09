@@ -574,6 +574,7 @@ def jobs(state) -> int:
 
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
+    ensure_shim(p, state)
     env = dict(os.environ)
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
@@ -609,10 +610,9 @@ def slot_cas(p) -> Path:
 
 def write_shim(p, cores: int) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
-    unless LOOP_CAS=0, the compilation cache on with one CAS per Mac that every slot reads and fills
+    unless LOOP_CAS=0, the compilation cache on in the slot's own CAS (slot_cas)
     (hq docs/findings/2026-12-05-xcode-path-keyed-state.md): scripts/ci/fleet-compilation-cache.sh's
-    prefix maps, with this slot's DerivedData mapped too, so a job one slot compiled replays in every
-    other slot's build at once, whatever its seat path."""
+    prefix maps, with this slot's DerivedData mapped too, so a job the slot compiled replays in its next build."""
     p["bin"].mkdir(parents=True, exist_ok=True)
     real = run(["xcrun", "--find", "xcodebuild"]).stdout.strip() or "/usr/bin/xcodebuild"
     # One CAS per slot, not per Mac: a store another slot's checkout filled crashed Xcode's build service when it
@@ -629,7 +629,7 @@ def write_shim(p, cores: int) -> None:
             pass
     shim = p["bin"] / "xcodebuild"
     body = f"""#!/bin/bash
-# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the Mac's shared compilation cache.
+# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the slot's own compilation cache.
 real={shlex.quote(real)}
 case " $* " in
   *" -version "*|*" -showsdks "*|*" -list "*|*" -showBuildSettings "*|*" -find"*|*" -resolvePackageDependencies "*) exec "$real" "$@" ;;
@@ -651,8 +651,22 @@ fi
 exec "$real" "${{extra[@]}}" "$@" "${{tail[@]}}"
 """
     if not shim.is_file() or shim.read_text() != body:
-        shim.write_text(body)
-        shim.chmod(0o755)
+        # Replaced whole, never rewritten in place: a build still running the old shim keeps reading its own copy.
+        tmp = shim.with_suffix(".tmp")
+        tmp.write_text(body)
+        tmp.chmod(0o755)
+        tmp.replace(shim)
+
+
+def ensure_shim(p, state) -> None:
+    """The slot's shim as this loop.py writes it, before any build uses it. Only `setup` wrote it before, so a slot
+    set up before a shim change kept the old one: one slot's still pointed at the per-Mac shared CAS after
+    the move to one CAS per slot, and every push and lease there crashed SWBBuildService replaying another slot's
+    diagnostics (2026-12-09). Once per process: write_shim rewrites only when the contents differ."""
+    if state.get("_shim"):
+        return
+    write_shim(p, int(state.get("cores") or 6))
+    state["_shim"] = True
 
 
 def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
@@ -1161,7 +1175,7 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
-        write_shim(p, args.cores)
+        ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
         # missing scripts, then on an empty ghostty-next, 2026-12-09). The tree's own copy of this
@@ -1758,8 +1772,22 @@ def window_title(slot: str) -> str:
     return f"cmux warm {slot}"
 
 
+def capture_refusal() -> str | None:
+    """scripts/measure/unattended_capture.py's verdict: on an unattended Mac without the MDM screen-capture bypass,
+    a Computer Use capture leaves macOS's acknowledgement up with nobody to answer it."""
+    import importlib.util
+    gate = Path(__file__).resolve().parents[1] / "measure/unattended_capture.py"
+    spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.capture_refusal()
+
+
 def shot(p, slot: str, out_png: str) -> dict:
     t = time.monotonic()
+    refused = capture_refusal()
+    if refused:
+        return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
     res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
                window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
