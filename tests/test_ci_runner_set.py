@@ -131,8 +131,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'sign', 'publish', 'tip-dmg'}),
     'cmux-tui-build-package.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'attest-npm-packages'}),
-    'cmux-tui-testbox-warmup.yml': ("Blacksmith Testbox broker bound to its environment's approver App",
-     {'cmux-tui-rust'}),
     'coderouter-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'coderouter-publish-pypi.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
