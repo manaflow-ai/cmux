@@ -321,7 +321,7 @@ final class CEFRuntime {
         let loginKeychain = stores.loginKeychain
         let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
             guard !mock, let loginKeychain else { return nil }
-            return CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
+            return CEFKeychainMigration.prepareAfterStoreBackup(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         }
         keychainTask = task
         return task
