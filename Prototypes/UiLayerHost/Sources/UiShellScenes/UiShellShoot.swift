@@ -15,11 +15,11 @@ import UiShellShootKit
 // change never waits on them.
 
 @MainActor
-enum UiShellShoot {
-    nonisolated static var repoThemes: URL { UiShellShooter.repoThemes }
+public enum UiShellShoot {
+    public nonisolated static var repoThemes: URL { UiShellShooter.repoThemes }
 
     /// Every theme file's colors in `folder`, by file name.
-    static func themeColors(in folder: URL) -> [String: ThemeFileColors] {
+    public static func themeColors(in folder: URL) -> [String: ThemeFileColors] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         var colors: [String: ThemeFileColors] = [:]
         for name in names {
@@ -31,7 +31,7 @@ enum UiShellShoot {
     }
 
     /// The scenes, each holding its playground's owner so its window lives until the shot.
-    static func scenes(themes: URL) -> [UiShellScene] {
+    public static func scenes(themes: URL) -> [UiShellScene] {
         let colors = themeColors(in: themes)
         let tabs = TabBarPlaygroundWindow()
         let sidebar = SidebarStatesPlaygroundWindow(design: .shared)
@@ -62,7 +62,7 @@ enum UiShellShoot {
     }
 
     /// Shoots `options.scenes` (every scene when empty) into `options.output` and writes receipt.json there.
-    static func run(_ options: UiShellShootOptions) throws -> UiShellReceipt {
+    public static func run(_ options: UiShellShootOptions) throws -> UiShellReceipt {
         try UiShellShooter.run(options, scenes: scenes(themes: options.themes))
     }
 }

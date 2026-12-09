@@ -337,6 +337,19 @@ def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
 PROOF_COPY_PATTERN = r"/_work/_temp/nightly/[^/]*\.app/Contents/"
 
 
+# The NIGHTLY session's headless owner (`.../cmux NIGHTLY.app/Contents/Resources/bin/cmux --headless --session
+# cmux-app-nightly`, run 48136800878), wherever its bundle lives: /Applications or a runner slot's RUNNER_TEMP.
+SESSION_OWNER_PATTERN = r"/bin/cmux[^ ]* --headless --session cmux-app-nightly( |$)"
+# `daemon stop` waits up to 120 s (the CLI's default) for the owner's restore before it stops it; the proof's old
+# 30 s timeout cut every slow stop short and recorded it as a pass.
+OWNER_STOP_TIMEOUT = 150
+
+
+def stop_session_owner() -> tuple[int, str, str]:
+    """`cmux daemon stop` with the time it needs. Non-zero when the owner did not stop, a timeout included (124)."""
+    return cmux("daemon", "stop", timeout=OWNER_STOP_TIMEOUT)
+
+
 def process_lines(pattern: str) -> list[str]:
     """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
     try:
@@ -1125,8 +1138,18 @@ if launchable_cleanup and SHIPPED_APP:
     # refusal says (`cmux daemon stop`), so an owner started from a binary outside any bundle goes too.
     evidence["owners_before_launch"] = process_lines("cmux-tui")
     stop_bundle(app_path, "stop leftover proof copies of the app", pattern=PROOF_COPY_PATTERN)
-    stop_code, stop_out, stop_err = cmux("daemon", "stop", timeout=30)
-    record("stop the app session's owner", 0, stop_out, stop_err, daemon_stop_exit=stop_code)
+    stop_code, stop_out, stop_err = stop_session_owner()
+    record("stop the app session's owner", stop_code, stop_out, stop_err, daemon_stop_exit=stop_code)
+    if stop_code != 0:
+        # The owner would not stop on its own (run 48136800878: `daemon stop` timed out after 30 s, was recorded
+        # as a pass, and the launch then waited on that owner's stalled restore until "launched app ready" timed
+        # out). Stop the owner's own process, bounded: SIGTERM, then SIGKILL after its grace.
+        killed = stop_bundle(app_path, "stop the stuck session owner's process", grace=10.0,
+                             pattern=SESSION_OWNER_PATTERN)
+        left = bundle_pids(app_path, SESSION_OWNER_PATTERN)
+        record("session owner gone", 1 if left else 0, "", "", pids=killed, left=left)
+        if left:
+            finish("fail: stop the app session's owner")
 if launchable_cleanup:
     try:
         LAUNCH_STARTED = time.time()
@@ -1504,8 +1527,20 @@ if args.model_stub:
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script,
                                                claude_key=CLAUDE_TOKEN if claude_chat(args.agent) else "",
                                                codex_auth="" if claude_chat(args.agent) else CODEX_AUTH)
-    code, said, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in r[1] else None)(
-        v2_exec(machine, install, timeout=120))) or (1, "", "the model stub did not start on the machine in 120 s")
+    # The last attempt's answer is kept: run 48187765568 (prod) failed here with only "did not start in 120 s",
+    # the install's own "stub-down" lines and the exec refusal dropped (hq failure-drops-its-reason.md).
+    stub_tries: list[tuple[int, str, str]] = []
+
+    # One exec may take its whole bound on a new machine; the window holds several tries (each install starts a
+    # fresh stub and points the agent at the newest one), not one 120 s exec inside a 120 s window.
+    def stub_install():
+        result = v2_exec(machine, install, timeout=90)
+        stub_tries.append(result)
+        return result if result[0] == 0 and "stub-ready" in result[1] else None
+    code, said, err = poll(300, 10, stub_install) or (
+        lambda last: (last[0] or 1, last[1], f"the model stub did not start on the machine in 300 s "
+                      f"({len(stub_tries)} tries; the last: exit {last[0]}: {clean((last[2] or last[1])[-600:])})"))(
+        stub_tries[-1] if stub_tries else (1, "", ""))
     record("model stub on the machine", 0 if "stub-ready" in said else 1, clean(said[-400:]), err if code else "",
            guest_home=proof_model_stub.GUEST_HOME)
     if "stub-ready" not in said:

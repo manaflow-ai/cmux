@@ -85,7 +85,7 @@ struct DrawnParkableKeeperTests {
             var launchImageView: NSView?
             var launchImageInvokesResizeCallback = false
             var onLaunchImageCleared: (() -> Void)?
-            func showLaunchImage(_ image: NSImage, limit: Duration) {}
+            func showLaunchImage(_ image: NSImage, at _: CGRect?, limit: Duration) {}
             func clearLaunchImage(ifShowing image: NSView) {}
         }
         let installed = AgentPageDrawnParking.install(page, in: pane, at: pane.bounds, fills: true, cover: Cover())
