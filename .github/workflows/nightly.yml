@@ -8700,46 +8700,81 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-reel-1.md
     permissions:
       contents: write
+    env:
+      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
-      # A .git that borrows the mirror's history: the older-tree step below runs git on this tree.
-      - name: Checkout the scripts and the media action at the build commit (host git mirror)
+      - name: Checkout the scripts and the media action at the workflow commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ github.sha }}
           sparse: |
             scripts
             .github/actions/pr-media-publish
-          keep-git: true
-      - *ci-infra-scripts
-      - name: Checkout the scripts and the media action at the build commit
+      - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
       - *ci-infra-scripts
-      - *wait-through-github-api-rate-l
-
       - *download-artifact-step
-      - *older-tree-step-scripts-plain
+      - name: Enable GitHub API retries for reel publication
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 90
+      - name: Mint a read token for clip discovery
+        id: reel-read-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: read
+      - name: Find the PRs with clips
+        id: clips
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ steps.reel-read-token.outputs.token || github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "0"
+        run: |
+          # Only skip publication after reading the signed notes and a complete clip listing.
+          # If the quick lookup fails, the existing publisher can retry discovery.
+          set -euo pipefail
+          counts=$(python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" \
+            --notes "notes/$NIGHTLY_BUILD.json" --clip-count)
+          python3 - "$counts" <<'PY'
+          import json
+          import os
+          import sys
+
+          report = json.loads(sys.argv[1])
+          count = report["with_clips"]
+          line = f"{report['pull_requests']} pull requests, {count} with clips"
+          print(line)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"found={str(bool(count)).lower()}", file=output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(line, file=summary)
+          PY
       - name: Install ffmpeg
+        if: steps.clips.outputs.found != 'false'
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
         run: bash -e scripts/ci/nightly-steps/reel-install-ffmpeg.sh
       - name: Build and publish the reel
+        if: steps.clips.outputs.found != 'false'
         uses: ./.github/actions/pr-media-publish
-        env:
-          NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
         with:
           private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
           agent-authors: ${{ vars.PR_MEDIA_AGENT_AUTHORS }}
@@ -8749,6 +8784,9 @@ jobs:
             # The notes this run signed and published, checked against the content key.
             python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
+      - name: Summarize the reel
+        if: steps.clips.outputs.found != 'false'
+        run: |
             # The page the reel lists its clips on: raw.githubusercontent.com shows
             # index.html as text, so the summary carries the list itself.
             python3 - "$RUNNER_TEMP/reel/reel.json" "$RUNNER_TEMP/reel.log" >> "$GITHUB_STEP_SUMMARY" <<'PY'
