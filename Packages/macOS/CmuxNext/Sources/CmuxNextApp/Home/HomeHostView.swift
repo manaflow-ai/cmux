@@ -263,10 +263,10 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         // prompt, no chat turn), and the greeting it keeps as the chat's first messages once the person sends one.
         let meetChief = HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in
             guard let services else { return nil }
-            do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil }
+            return try? await services.agentHarnesses.models().daemonValue
         }, health: { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
             guard let services else { return nil }
-            do { return try JSONDecoder().decode([CmuxNextDaemon.JSONValue].self, from: JSONEncoder().encode(try await services.agentHarnesses.health())) } catch { return nil }
+            return try? await services.agentHarnesses.health().map(\.daemonValue)
         }, keep: { [weak service] texts in
             guard let service, !service.isCloudConversation(id), let connection = service.chief.connection else { return }
             intro.markShown(.welcome, for: id)
@@ -277,7 +277,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         })
         meetChief.freshHealth = { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
             guard let services else { return nil }
-            do { return try JSONDecoder().decode([CmuxNextDaemon.JSONValue].self, from: JSONEncoder().encode(try await services.agentHarnesses.health(refresh: true))) } catch { return nil }
+            return try? await services.agentHarnesses.health(refresh: true).map(\.daemonValue)
         }
         chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry,
                                                  chief: meetChief, settings: { [weak services] in

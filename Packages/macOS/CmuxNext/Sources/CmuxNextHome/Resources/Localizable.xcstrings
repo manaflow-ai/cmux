@@ -30463,137 +30463,6 @@
         }
       }
     },
-    "home.chiefOnboarding.about": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I start coding agents like Claude Code, Codex, Antigravity, OpenCode, or pi in their own workspaces, and they report back here. I also organize, rename, and group your workspaces, and change cmux settings."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "أشغّل وكلاء برمجة مثل Claude Code أو Codex أو Antigravity أو OpenCode أو pi، كلٌّ في مساحة عمل خاصة به، ثم يبلغونني بالنتائج هنا. كما أنظّم مساحات العمل لديك وأعيد تسميتها وأجمعها في مجموعات، وأغيّر إعدادات cmux."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pokrećem agente za kodiranje kao što su Claude Code, Codex, Antigravity, OpenCode ili pi u njihovim vlastitim radnim prostorima, a oni mi se javljaju ovdje. Također organizujem, preimenujem i grupišem vaše radne prostore te mijenjam postavke cmuxa."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jeg starter kodeagenter som Claude Code, Codex, Antigravity, OpenCode eller pi i deres egne arbejdsområder, og de melder tilbage her. Jeg organiserer, omdøber og grupperer også dine arbejdsområder og ændrer cmux-indstillinger."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ich starte Coding-Agenten wie Claude Code, Codex, Antigravity, OpenCode oder pi in eigenen Workspaces, und sie melden sich hier zurück. Außerdem ordne ich deine Workspaces, benenne sie um, gruppiere sie und ändere cmux-Einstellungen."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inicio agentes de programación como Claude Code, Codex, Antigravity, OpenCode o pi en sus propios espacios de trabajo, y ellos me informan aquí. También organizo, renombro y agrupo tus espacios de trabajo, y cambio los ajustes de cmux."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Je lance des agents de code comme Claude Code, Codex, Antigravity, OpenCode ou pi dans leurs propres espaces de travail, et ils me rendent compte ici. J’organise, renomme et regroupe aussi vos espaces de travail, et je modifie les réglages de cmux."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Avvio agenti di programmazione come Claude Code, Codex, Antigravity, OpenCode o pi nei loro spazi di lavoro, e loro mi aggiornano qui. Inoltre organizzo, rinomino e raggruppo i tuoi spazi di lavoro e modifico le impostazioni di cmux."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Code、Codex、Antigravity、OpenCode、piなどのコーディングエージェントをそれぞれ専用のワークスペースで起動し、結果はここに報告されます。ワークスペースの整理、名前の変更、グループ化や、cmuxの設定変更も行います。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ខ្ញុំចាប់ផ្ដើមភ្នាក់ងារសរសេរកូដដូចជា Claude Code, Codex, Antigravity, OpenCode ឬ pi នៅក្នុងកន្លែងធ្វើការផ្ទាល់ខ្លួនរបស់ពួកវា ហើយពួកវារាយការណ៍ត្រឡប់មកទីនេះ។ ខ្ញុំក៏រៀបចំ ប្ដូរឈ្មោះ និងដាក់កន្លែងធ្វើការរបស់អ្នកជាក្រុម ហើយផ្លាស់ប្ដូរការកំណត់ cmux ផងដែរ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Code, Codex, Antigravity, OpenCode, pi 같은 코딩 에이전트를 각자의 작업 공간에서 시작하고, 에이전트는 여기로 결과를 알려 줘요. 작업 공간을 정리하고, 이름을 바꾸고, 그룹으로 묶고, cmux 설정도 변경해요."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jeg starter kodeagenter som Claude Code, Codex, Antigravity, OpenCode eller pi i egne arbeidsområder, og de rapporterer tilbake her. Jeg organiserer, gir nytt navn til og grupperer også arbeidsområdene dine, og endrer cmux-innstillinger."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uruchamiam agentów programistycznych, takich jak Claude Code, Codex, Antigravity, OpenCode czy pi, w ich własnych obszarach roboczych, a oni zdają mi tutaj relację. Porządkuję też Twoje obszary robocze, zmieniam ich nazwy i grupuję je, a także zmieniam ustawienia cmux."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eu inicio agentes de código como Claude Code, Codex, Antigravity, OpenCode ou pi em seus próprios espaços de trabalho, e eles me dão retorno aqui. Também organizo, renomeio e agrupo seus espaços de trabalho, e altero os ajustes do cmux."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Я запускаю агентов-программистов, таких как Claude Code, Codex, Antigravity, OpenCode или pi, в отдельных рабочих пространствах, и они отчитываются здесь. Ещё я упорядочиваю, переименовываю и группирую ваши рабочие пространства и меняю настройки cmux."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ฉันเริ่มเอเจนต์เขียนโค้ดอย่าง Claude Code, Codex, Antigravity, OpenCode หรือ pi ในพื้นที่ทำงานของแต่ละตัว แล้วเอเจนต์จะรายงานกลับมาที่นี่ ฉันยังจัดระเบียบ เปลี่ยนชื่อ และจัดกลุ่มพื้นที่ทำงานของคุณ รวมถึงเปลี่ยนการตั้งค่า cmux ด้วย"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Claude Code, Codex, Antigravity, OpenCode veya pi gibi kodlama ajanlarını kendi çalışma alanlarında başlatırım; onlar da buraya rapor verir. Ayrıca çalışma alanlarınızı düzenler, yeniden adlandırır ve gruplarım, cmux ayarlarını da değiştiririm."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Я запускаю агентів-програмістів, як-от Claude Code, Codex, Antigravity, OpenCode чи pi, в окремих робочих просторах, і вони звітують тут. Ще я впорядковую, перейменовую та групую ваші робочі простори й змінюю параметри cmux."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tôi khởi chạy các agent lập trình như Claude Code, Codex, Antigravity, OpenCode hoặc pi trong không gian làm việc riêng của chúng, và chúng báo cáo lại tại đây. Tôi cũng sắp xếp, đổi tên và nhóm các không gian làm việc của bạn, đồng thời thay đổi cài đặt cmux."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我会在各自的工作区中启动 Claude Code、Codex、Antigravity、OpenCode 或 pi 等编程代理，它们会在这里汇报。我还会整理、重命名和分组你的工作区，并更改 cmux 设置。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我會在各自的工作區中啟動 Claude Code、Codex、Antigravity、OpenCode 或 pi 等程式代理，它們會在這裡回報。我還會整理、重新命名和分組你的工作區，並更改 cmux 設定。"
-          }
-        }
-      }
-    },
     "home.chiefOnboarding.account": {
       "extractionState": "manual",
       "localizations": {
@@ -31249,137 +31118,6 @@
         }
       }
     },
-    "home.chiefOnboarding.cleanLine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم أجد بعد تسجيل دخول إلى Claude Code أو Antigravity أو Codex على جهاز Mac هذا. ابدأ فورًا مع Particle-1 (مجاني)، أو اربط وكيل البرمجة الخاص بك:"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Na ovom Macu još nisam pronašao prijavu na Claude Code, Antigravity ili Codex. Počnite odmah uz Particle-1 (besplatno) ili povežite vlastitog agenta za kodiranje:"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jeg har endnu ikke fundet Claude Code, Antigravity eller Codex logget ind på denne Mac. Kom i gang med det samme med Particle-1 (gratis), eller forbind din egen kodeagent:"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ich habe auf diesem Mac noch keine Anmeldung bei Claude Code, Antigravity oder Codex gefunden. Leg sofort mit Particle-1 (kostenlos) los oder verbinde deinen eigenen Coding-Agenten:"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Todavía no he encontrado una sesión iniciada de Claude Code, Antigravity o Codex en este Mac. Empieza ahora mismo con Particle-1 (gratis) o conecta tu propio agente de programación:"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Je n’ai pas encore trouvé de session Claude Code, Antigravity ou Codex ouverte sur ce Mac. Commencez tout de suite avec Particle-1 (gratuit), ou connectez votre propre agent de code :"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Non ho ancora trovato Claude Code, Antigravity o Codex con l’accesso effettuato su questo Mac. Inizia subito con Particle-1 (gratis) oppure collega il tuo agente di programmazione:"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このMacでは、サインイン済みのClaude Code、Antigravity、Codexがまだ見つかりませんでした。Particle-1（無料）ですぐに始めるか、お使いのコーディングエージェントを接続してください："
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ខ្ញុំមិនទាន់រកឃើញ Claude Code, Antigravity ឬ Codex ដែលបានចូលនៅលើ Mac នេះនៅឡើយទេ។ ចាប់ផ្ដើមភ្លាមៗជាមួយ Particle-1 (ឥតគិតថ្លៃ) ឬភ្ជាប់ភ្នាក់ងារសរសេរកូដផ្ទាល់ខ្លួនរបស់អ្នក៖"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 Mac에서 로그인된 Claude Code, Antigravity, Codex를 아직 찾지 못했어요. Particle-1(무료)로 바로 시작하거나 사용 중인 코딩 에이전트를 연결하세요:"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jeg har ikke funnet Claude Code, Antigravity eller Codex pålogget på denne Macen ennå. Kom i gang med en gang med Particle-1 (gratis), eller koble til din egen kodeagent:"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nie znalazłem jeszcze na tym Macu zalogowanego Claude Code, Antigravity ani Codex. Zacznij od razu z Particle-1 (bezpłatnie) albo połącz własnego agenta programistycznego:"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ainda não encontrei Claude Code, Antigravity ou Codex com sessão iniciada neste Mac. Comece agora mesmo com o Particle-1 (grátis) ou conecte seu próprio agente de código:"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Я пока не нашёл на этом Mac выполненного входа в Claude Code, Antigravity или Codex. Начните прямо сейчас с Particle-1 (бесплатно) или подключите своего агента-программиста:"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ฉันยังไม่พบ Claude Code, Antigravity หรือ Codex ที่ลงชื่อเข้าใช้อยู่บน Mac เครื่องนี้ เริ่มได้ทันทีด้วย Particle-1 (ฟรี) หรือเชื่อมต่อเอเจนต์เขียนโค้ดของคุณเอง:"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu Mac’te oturum açılmış bir Claude Code, Antigravity veya Codex henüz bulamadım. Particle-1 (ücretsiz) ile hemen başlayın veya kendi kodlama ajanınızı bağlayın:"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Я поки не знайшов на цьому Mac виконаного входу в Claude Code, Antigravity чи Codex. Почніть просто зараз із Particle-1 (безкоштовно) або підключіть власного агента-програміста:"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tôi chưa tìm thấy Claude Code, Antigravity hay Codex nào đã đăng nhập trên máy Mac này. Hãy bắt đầu ngay với Particle-1 (miễn phí) hoặc kết nối agent lập trình của riêng bạn:"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我在这台 Mac 上还没找到已登录的 Claude Code、Antigravity 或 Codex。你可以立即使用 Particle-1（免费）开始，或连接你自己的编程代理："
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我在這台 Mac 上還沒找到已登入的 Claude Code、Antigravity 或 Codex。你可以立即使用 Particle-1（免費）開始，或連接你自己的程式代理："
-          }
-        }
-      }
-    },
     "home.chiefOnboarding.connect.install": {
       "extractionState": "manual",
       "localizations": {
@@ -31769,268 +31507,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "連接你自己的程式代理"
-          }
-        }
-      }
-    },
-    "home.chiefOnboarding.defaultLine": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "By default, I’m running on %1$@ via %2$@ (%3$@), since that’s what I detected on your Mac."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "افتراضيًا، أعمل على %1$@ عبر %2$@ (%3$@)، لأن هذا ما وجدته على جهاز Mac الخاص بك."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prema zadanim postavkama radim na modelu %1$@ putem %2$@ (%3$@), jer sam to pronašao na vašem Macu."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Som standard kører jeg på %1$@ via %2$@ (%3$@), fordi det er det, jeg fandt på din Mac."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Standardmäßig laufe ich mit %1$@ über %2$@ (%3$@), weil ich das auf deinem Mac gefunden habe."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "De forma predeterminada, funciono con %1$@ a través de %2$@ (%3$@), ya que es lo que he detectado en tu Mac."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Par défaut, je fonctionne avec %1$@ via %2$@ (%3$@), car c’est ce que j’ai détecté sur votre Mac."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Per impostazione predefinita funziono con %1$@ tramite %2$@ (%3$@), perché è ciò che ho rilevato sul tuo Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デフォルトでは、%2$@（%3$@）経由で %1$@ を使って動いています。お使いのMacで検出されたためです。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "តាមលំនាំដើម ខ្ញុំដំណើរការលើ %1$@ តាមរយៈ %2$@ (%3$@) ព្រោះនេះជាអ្វីដែលខ្ញុំរកឃើញនៅលើ Mac របស់អ្នក។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기본적으로 %2$@(%3$@)에서 %1$@ 모델을 사용해요. 이 Mac에서 감지된 구성이기 때문이에요."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Som standard kjører jeg på %1$@ via %2$@ (%3$@), siden det er det jeg fant på Macen din."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Domyślnie działam na modelu %1$@ przez %2$@ (%3$@), bo to właśnie wykryłem na Twoim Macu."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Por padrão, estou rodando com %1$@ via %2$@ (%3$@), pois foi o que detectei no seu Mac."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "По умолчанию я работаю на %1$@ через %2$@ (%3$@), потому что именно это я обнаружил на вашем Mac."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ตามค่าเริ่มต้น ฉันทำงานบน %1$@ ผ่าน %2$@ (%3$@) เพราะเป็นสิ่งที่ฉันตรวจพบบน Mac ของคุณ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Varsayılan olarak %2$@ (%3$@) üzerinden %1$@ ile çalışıyorum, çünkü Mac’inizde bunu buldum."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "За замовчуванням я працюю на %1$@ через %2$@ (%3$@), бо саме це я виявив на вашому Mac."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Theo mặc định, tôi đang chạy trên %1$@ thông qua %2$@ (%3$@), vì đó là những gì tôi phát hiện trên máy Mac của bạn."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我默认通过 %2$@（%3$@）使用 %1$@，因为这是我在你的 Mac 上检测到的。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我預設透過 %2$@（%3$@）使用 %1$@，因為這是我在你的 Mac 上偵測到的。"
-          }
-        }
-      }
-    },
-    "home.chiefOnboarding.defaultLine.plain": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "By default, I’m running on %1$@ via %2$@, since that’s what I detected on your Mac."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "افتراضيًا، أعمل على %1$@ عبر %2$@، لأن هذا ما وجدته على جهاز Mac الخاص بك."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prema zadanim postavkama radim na modelu %1$@ putem %2$@, jer sam to pronašao na vašem Macu."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Som standard kører jeg på %1$@ via %2$@, fordi det er det, jeg fandt på din Mac."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Standardmäßig laufe ich mit %1$@ über %2$@, weil ich das auf deinem Mac gefunden habe."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "De forma predeterminada, funciono con %1$@ a través de %2$@, ya que es lo que he detectado en tu Mac."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Par défaut, je fonctionne avec %1$@ via %2$@, car c’est ce que j’ai détecté sur votre Mac."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Per impostazione predefinita funziono con %1$@ tramite %2$@, perché è ciò che ho rilevato sul tuo Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デフォルトでは、%2$@ 経由で %1$@ を使って動いています。お使いのMacで検出されたためです。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "តាមលំនាំដើម ខ្ញុំដំណើរការលើ %1$@ តាមរយៈ %2$@ ព្រោះនេះជាអ្វីដែលខ្ញុំរកឃើញនៅលើ Mac របស់អ្នក។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "기본적으로 %2$@에서 %1$@ 모델을 사용해요. 이 Mac에서 감지된 구성이기 때문이에요."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Som standard kjører jeg på %1$@ via %2$@, siden det er det jeg fant på Macen din."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Domyślnie działam na modelu %1$@ przez %2$@, bo to właśnie wykryłem na Twoim Macu."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Por padrão, estou rodando com %1$@ via %2$@, pois foi o que detectei no seu Mac."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "По умолчанию я работаю на %1$@ через %2$@, потому что именно это я обнаружил на вашем Mac."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ตามค่าเริ่มต้น ฉันทำงานบน %1$@ ผ่าน %2$@ เพราะเป็นสิ่งที่ฉันตรวจพบบน Mac ของคุณ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Varsayılan olarak %2$@ üzerinden %1$@ ile çalışıyorum, çünkü Mac’inizde bunu buldum."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "За замовчуванням я працюю на %1$@ через %2$@, бо саме це я виявив на вашому Mac."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Theo mặc định, tôi đang chạy trên %1$@ thông qua %2$@, vì đó là những gì tôi phát hiện trên máy Mac của bạn."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我默认通过 %2$@ 使用 %1$@，因为这是我在你的 Mac 上检测到的。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我預設透過 %2$@ 使用 %1$@，因為這是我在你的 Mac 上偵測到的。"
           }
         }
       }
@@ -32559,133 +32035,1050 @@
         }
       }
     },
-    "home.chiefOnboarding.hello": {
+    "home.chiefOnboarding.hello.who": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work just by talking to me."
+            "value": "I’m Chief, your ongoing chat in cmux."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أنا Chief، محادثتك المستمرة في cmux. أتذكّر كل شيء على مدى الأيام والأسابيع، ويمكنك تحديد طريقة عملي بمجرد التحدث إليّ."
+            "value": "أنا Chief، محادثتك المستمرة في cmux."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ja sam Chief, vaš stalni razgovor u cmuxu. Pamtim sve kroz dane i sedmice, a način na koji radim možete oblikovati jednostavno razgovarajući sa mnom."
+            "value": "Ja sam Chief, vaš stalni razgovor u cmuxu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeg er Chief, din løbende chat i cmux. Jeg husker alt på tværs af dage og uger, og du kan forme, hvordan jeg arbejder, bare ved at tale med mig."
+            "value": "Jeg er Chief, din løbende chat i cmux."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ich bin Chief, dein fortlaufender Chat in cmux. Ich merke mir alles über Tage und Wochen hinweg, und du kannst meine Arbeitsweise prägen, indem du einfach mit mir sprichst."
+            "value": "Ich bin Chief, dein fortlaufender Chat in cmux."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Soy Chief, tu chat continuo en cmux. Lo recuerdo todo a lo largo de días y semanas, y puedes dar forma a mi manera de trabajar con solo hablar conmigo."
+            "value": "Soy Chief, tu chat continuo en cmux."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Je suis Chief, votre conversation continue dans cmux. Je me souviens de tout au fil des jours et des semaines, et vous pouvez façonner ma manière de travailler simplement en me parlant."
+            "value": "Je suis Chief, votre conversation continue dans cmux."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sono Chief, la tua chat continua in cmux. Ricordo tutto nel corso di giorni e settimane, e puoi definire il mio modo di lavorare semplicemente parlandomi."
+            "value": "Sono Chief, la tua chat continua in cmux."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chiefです。cmuxでずっと続くチャットです。何日でも何週間でもすべて覚えていて、話しかけるだけで私の働き方を調整できます。"
+            "value": "Chiefです。cmuxでずっと続くチャットです。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ខ្ញុំគឺ Chief ជាការជជែកបន្តរបស់អ្នកនៅក្នុង cmux។ ខ្ញុំចងចាំអ្វីៗទាំងអស់ឆ្លងកាត់ច្រើនថ្ងៃ និងច្រើនសប្ដាហ៍ ហើយអ្នកអាចកំណត់របៀបដែលខ្ញុំធ្វើការបាន ដោយគ្រាន់តែនិយាយជាមួយខ្ញុំ។"
+            "value": "ខ្ញុំគឺ Chief ជាការជជែកបន្តរបស់អ្នកនៅក្នុង cmux។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "저는 Chief예요. cmux에서 계속 이어지는 채팅이에요. 며칠, 몇 주에 걸친 내용을 모두 기억하고, 저와 대화하는 것만으로 제가 일하는 방식을 바꿀 수 있어요."
+            "value": "저는 Chief예요. cmux에서 계속 이어지는 채팅이에요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeg er Chief, den løpende chatten din i cmux. Jeg husker alt på tvers av dager og uker, og du kan forme hvordan jeg jobber, bare ved å snakke med meg."
+            "value": "Jeg er Chief, den løpende chatten din i cmux."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jestem Chief, Twój stały czat w cmux. Pamiętam wszystko przez dni i tygodnie, a sposób mojej pracy możesz kształtować, po prostu ze mną rozmawiając."
+            "value": "Jestem Chief, Twój stały czat w cmux."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eu sou o Chief, sua conversa contínua no cmux. Eu me lembro de tudo ao longo de dias e semanas, e você pode moldar como eu trabalho só conversando comigo."
+            "value": "Eu sou o Chief, sua conversa contínua no cmux."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Я Chief, ваш постоянный чат в cmux. Я помню всё на протяжении дней и недель, а то, как я работаю, вы можете настроить, просто разговаривая со мной."
+            "value": "Я Chief, ваш постоянный чат в cmux."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ฉันคือ Chief แชตต่อเนื่องของคุณใน cmux ฉันจำทุกอย่างได้ข้ามวันข้ามสัปดาห์ และคุณปรับวิธีทำงานของฉันได้เพียงแค่คุยกับฉัน"
+            "value": "ฉันคือ Chief แชตต่อเนื่องของคุณใน cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ben Chief, cmux’taki kesintisiz sohbetinizim. Günler ve haftalar boyunca her şeyi hatırlarım; nasıl çalışacağımı da yalnızca benimle konuşarak şekillendirebilirsiniz."
+            "value": "Ben Chief, cmux’taki kesintisiz sohbetinizim."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Я Chief, ваш постійний чат у cmux. Я пам’ятаю все протягом днів і тижнів, а те, як я працюю, ви можете налаштувати, просто розмовляючи зі мною."
+            "value": "Я Chief, ваш постійний чат у cmux."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tôi là Chief, cuộc trò chuyện liên tục của bạn trong cmux. Tôi ghi nhớ mọi thứ qua nhiều ngày và nhiều tuần, và bạn có thể định hình cách tôi làm việc chỉ bằng cách nói chuyện với tôi."
+            "value": "Tôi là Chief, cuộc trò chuyện liên tục của bạn trong cmux."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "我是 Chief，你在 cmux 中持续进行的对话。我会记住几天、几周以来的所有内容，你只要跟我说话，就能调整我的工作方式。"
+            "value": "我是 Chief，你在 cmux 中持续进行的对话。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "我是 Chief，你在 cmux 中持續進行的對話。我會記住幾天、幾週以來的所有內容，你只要跟我說話，就能調整我的工作方式。"
+            "value": "我是 Chief，你在 cmux 中持續進行的對話。"
+          }
+        }
+      }
+    },
+    "home.chiefOnboarding.hello.memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I remember everything across days and weeks, and you can shape how I work just by talking to me."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أتذكّر كل شيء على مدى الأيام والأسابيع، ويمكنك تحديد طريقة عملي بمجرد التحدث إليّ."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pamtim sve kroz dane i sedmice, a način na koji radim možete oblikovati jednostavno razgovarajući sa mnom."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg husker alt på tværs af dage og uger, og du kan forme, hvordan jeg arbejder, bare ved at tale med mig."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ich merke mir alles über Tage und Wochen hinweg, und du kannst meine Arbeitsweise prägen, indem du einfach mit mir sprichst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lo recuerdo todo a lo largo de días y semanas, y puedes dar forma a mi manera de trabajar con solo hablar conmigo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je me souviens de tout au fil des jours et des semaines, et vous pouvez façonner ma manière de travailler simplement en me parlant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ricordo tutto nel corso di giorni e settimane, e puoi definire il mio modo di lavorare semplicemente parlandomi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何日でも何週間でもすべて覚えていて、話しかけるだけで私の働き方を調整できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខ្ញុំចងចាំអ្វីៗទាំងអស់ឆ្លងកាត់ច្រើនថ្ងៃ និងច្រើនសប្ដាហ៍ ហើយអ្នកអាចកំណត់របៀបដែលខ្ញុំធ្វើការបាន ដោយគ្រាន់តែនិយាយជាមួយខ្ញុំ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "며칠, 몇 주에 걸친 내용을 모두 기억하고, 저와 대화하는 것만으로 제가 일하는 방식을 바꿀 수 있어요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg husker alt på tvers av dager og uker, og du kan forme hvordan jeg jobber, bare ved å snakke med meg."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pamiętam wszystko przez dni i tygodnie, a sposób mojej pracy możesz kształtować, po prostu ze mną rozmawiając."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eu me lembro de tudo ao longo de dias e semanas, e você pode moldar como eu trabalho só conversando comigo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я помню всё на протяжении дней и недель, а то, как я работаю, вы можете настроить, просто разговаривая со мной."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ฉันจำทุกอย่างได้ข้ามวันข้ามสัปดาห์ และคุณปรับวิธีทำงานของฉันได้เพียงแค่คุยกับฉัน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Günler ve haftalar boyunca her şeyi hatırlarım; nasıl çalışacağımı da yalnızca benimle konuşarak şekillendirebilirsiniz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я пам’ятаю все протягом днів і тижнів, а те, як я працюю, ви можете налаштувати, просто розмовляючи зі мною."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tôi ghi nhớ mọi thứ qua nhiều ngày và nhiều tuần, và bạn có thể định hình cách tôi làm việc chỉ bằng cách nói chuyện với tôi."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我会记住几天、几周以来的所有内容，你只要跟我说话，就能调整我的工作方式。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我會記住幾天、幾週以來的所有內容，你只要跟我說話，就能調整我的工作方式。"
+          }
+        }
+      }
+    },
+    "home.chiefOnboarding.about.agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I start coding agents like Claude Code, Codex, Antigravity, OpenCode, or pi in their own workspaces, and they report back here."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أشغّل وكلاء برمجة مثل Claude Code أو Codex أو Antigravity أو OpenCode أو pi، كلٌّ في مساحة عمل خاصة به، ثم يبلغونني بالنتائج هنا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokrećem agente za kodiranje kao što su Claude Code, Codex, Antigravity, OpenCode ili pi u njihovim vlastitim radnim prostorima, a oni mi se javljaju ovdje."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg starter kodeagenter som Claude Code, Codex, Antigravity, OpenCode eller pi i deres egne arbejdsområder, og de melder tilbage her."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ich starte Coding-Agenten wie Claude Code, Codex, Antigravity, OpenCode oder pi in eigenen Workspaces, und sie melden sich hier zurück."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicio agentes de programación como Claude Code, Codex, Antigravity, OpenCode o pi en sus propios espacios de trabajo, y ellos me informan aquí."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je lance des agents de code comme Claude Code, Codex, Antigravity, OpenCode ou pi dans leurs propres espaces de travail, et ils me rendent compte ici."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avvio agenti di programmazione come Claude Code, Codex, Antigravity, OpenCode o pi nei loro spazi di lavoro, e loro mi aggiornano qui."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code、Codex、Antigravity、OpenCode、piなどのコーディングエージェントをそれぞれ専用のワークスペースで起動し、結果はここに報告されます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខ្ញុំចាប់ផ្ដើមភ្នាក់ងារសរសេរកូដដូចជា Claude Code, Codex, Antigravity, OpenCode ឬ pi នៅក្នុងកន្លែងធ្វើការផ្ទាល់ខ្លួនរបស់ពួកវា ហើយពួកវារាយការណ៍ត្រឡប់មកទីនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code, Codex, Antigravity, OpenCode, pi 같은 코딩 에이전트를 각자의 작업 공간에서 시작하고, 에이전트는 여기로 결과를 알려 줘요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg starter kodeagenter som Claude Code, Codex, Antigravity, OpenCode eller pi i egne arbeidsområder, og de rapporterer tilbake her."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uruchamiam agentów programistycznych, takich jak Claude Code, Codex, Antigravity, OpenCode czy pi, w ich własnych obszarach roboczych, a oni zdają mi tutaj relację."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eu inicio agentes de código como Claude Code, Codex, Antigravity, OpenCode ou pi em seus próprios espaços de trabalho, e eles me dão retorno aqui."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я запускаю агентов-программистов, таких как Claude Code, Codex, Antigravity, OpenCode или pi, в отдельных рабочих пространствах, и они отчитываются здесь."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ฉันเริ่มเอเจนต์เขียนโค้ดอย่าง Claude Code, Codex, Antigravity, OpenCode หรือ pi ในพื้นที่ทำงานของแต่ละตัว แล้วเอเจนต์จะรายงานกลับมาที่นี่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code, Codex, Antigravity, OpenCode veya pi gibi kodlama ajanlarını kendi çalışma alanlarında başlatırım; onlar da buraya rapor verir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я запускаю агентів-програмістів, як-от Claude Code, Codex, Antigravity, OpenCode чи pi, в окремих робочих просторах, і вони звітують тут."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tôi khởi chạy các agent lập trình như Claude Code, Codex, Antigravity, OpenCode hoặc pi trong không gian làm việc riêng của chúng, và chúng báo cáo lại tại đây."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我会在各自的工作区中启动 Claude Code、Codex、Antigravity、OpenCode 或 pi 等编程代理，它们会在这里汇报。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我會在各自的工作區中啟動 Claude Code、Codex、Antigravity、OpenCode 或 pi 等程式代理，它們會在這裡回報。"
+          }
+        }
+      }
+    },
+    "home.chiefOnboarding.about.workspaces": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I also organize, rename, and group your workspaces, and change cmux settings."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كما أنظّم مساحات العمل لديك وأعيد تسميتها وأجمعها في مجموعات، وأغيّر إعدادات cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Također organizujem, preimenujem i grupišem vaše radne prostore te mijenjam postavke cmuxa."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg organiserer, omdøber og grupperer også dine arbejdsområder og ændrer cmux-indstillinger."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Außerdem ordne ich deine Workspaces, benenne sie um, gruppiere sie und ändere cmux-Einstellungen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "También organizo, renombro y agrupo tus espacios de trabajo, y cambio los ajustes de cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "J’organise, renomme et regroupe aussi vos espaces de travail, et je modifie les réglages de cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inoltre organizzo, rinomino e raggruppo i tuoi spazi di lavoro e modifico le impostazioni di cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースの整理、名前の変更、グループ化や、cmuxの設定変更も行います。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខ្ញុំក៏រៀបចំ ប្ដូរឈ្មោះ និងដាក់កន្លែងធ្វើការរបស់អ្នកជាក្រុម ហើយផ្លាស់ប្ដូរការកំណត់ cmux ផងដែរ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간을 정리하고, 이름을 바꾸고, 그룹으로 묶고, cmux 설정도 변경해요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg organiserer, gir nytt navn til og grupperer også arbeidsområdene dine, og endrer cmux-innstillinger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Porządkuję też Twoje obszary robocze, zmieniam ich nazwy i grupuję je, a także zmieniam ustawienia cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Também organizo, renomeio e agrupo seus espaços de trabalho, e altero os ajustes do cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ещё я упорядочиваю, переименовываю и группирую ваши рабочие пространства и меняю настройки cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ฉันยังจัดระเบียบ เปลี่ยนชื่อ และจัดกลุ่มพื้นที่ทำงานของคุณ รวมถึงเปลี่ยนการตั้งค่า cmux ด้วย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrıca çalışma alanlarınızı düzenler, yeniden adlandırır ve gruplarım, cmux ayarlarını da değiştiririm."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ще я впорядковую, перейменовую та групую ваші робочі простори й змінюю параметри cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tôi cũng sắp xếp, đổi tên và nhóm các không gian làm việc của bạn, đồng thời thay đổi cài đặt cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我还会整理、重命名和分组你的工作区，并更改 cmux 设置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我還會整理、重新命名和分組你的工作區，並更改 cmux 設定。"
+          }
+        }
+      }
+    },
+    "home.chiefOnboarding.clean.notFound": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac yet."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم أجد بعد تسجيل دخول إلى Claude Code أو Antigravity أو Codex على جهاز Mac هذا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na ovom Macu još nisam pronašao prijavu na Claude Code, Antigravity ili Codex."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg har endnu ikke fundet Claude Code, Antigravity eller Codex logget ind på denne Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ich habe auf diesem Mac noch keine Anmeldung bei Claude Code, Antigravity oder Codex gefunden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todavía no he encontrado una sesión iniciada de Claude Code, Antigravity o Codex en este Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je n’ai pas encore trouvé de session Claude Code, Antigravity ou Codex ouverte sur ce Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non ho ancora trovato Claude Code, Antigravity o Codex con l’accesso effettuato su questo Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacでは、サインイン済みのClaude Code、Antigravity、Codexがまだ見つかりませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខ្ញុំមិនទាន់រកឃើញ Claude Code, Antigravity ឬ Codex ដែលបានចូលនៅលើ Mac នេះនៅឡើយទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에서 로그인된 Claude Code, Antigravity, Codex를 아직 찾지 못했어요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeg har ikke funnet Claude Code, Antigravity eller Codex pålogget på denne Macen ennå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie znalazłem jeszcze na tym Macu zalogowanego Claude Code, Antigravity ani Codex."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não encontrei Claude Code, Antigravity ou Codex com sessão iniciada neste Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я пока не нашёл на этом Mac выполненного входа в Claude Code, Antigravity или Codex."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ฉันยังไม่พบ Claude Code, Antigravity หรือ Codex ที่ลงชื่อเข้าใช้อยู่บน Mac เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac’te oturum açılmış bir Claude Code, Antigravity veya Codex henüz bulamadım."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я поки не знайшов на цьому Mac виконаного входу в Claude Code, Antigravity чи Codex."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tôi chưa tìm thấy Claude Code, Antigravity hay Codex nào đã đăng nhập trên máy Mac này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我在这台 Mac 上还没找到已登录的 Claude Code、Antigravity 或 Codex。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我在這台 Mac 上還沒找到已登入的 Claude Code、Antigravity 或 Codex。"
+          }
+        }
+      }
+    },
+    "home.chiefOnboarding.clean.start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start right away with Particle-1 (Free), or connect your own coding agent:"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ابدأ فورًا مع Particle-1 (مجاني)، أو اربط وكيل البرمجة الخاص بك:"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Počnite odmah uz Particle-1 (besplatno) ili povežite vlastitog agenta za kodiranje:"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kom i gang med det samme med Particle-1 (gratis), eller forbind din egen kodeagent:"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leg sofort mit Particle-1 (kostenlos) los oder verbinde deinen eigenen Coding-Agenten:"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empieza ahora mismo con Particle-1 (gratis) o conecta tu propio agente de programación:"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commencez tout de suite avec Particle-1 (gratuit), ou connectez votre propre agent de code :"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inizia subito con Particle-1 (gratis) oppure collega il tuo agente di programmazione:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1（無料）ですぐに始めるか、お使いのコーディングエージェントを接続してください："
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចាប់ផ្ដើមភ្លាមៗជាមួយ Particle-1 (ឥតគិតថ្លៃ) ឬភ្ជាប់ភ្នាក់ងារសរសេរកូដផ្ទាល់ខ្លួនរបស់អ្នក៖"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1(무료)로 바로 시작하거나 사용 중인 코딩 에이전트를 연결하세요:"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kom i gang med en gang med Particle-1 (gratis), eller koble til din egen kodeagent:"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zacznij od razu z Particle-1 (bezpłatnie) albo połącz własnego agenta programistycznego:"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comece agora mesmo com o Particle-1 (grátis) ou conecte seu próprio agente de código:"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Начните прямо сейчас с Particle-1 (бесплатно) или подключите своего агента-программиста:"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เริ่มได้ทันทีด้วย Particle-1 (ฟรี) หรือเชื่อมต่อเอเจนต์เขียนโค้ดของคุณเอง:"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 (ücretsiz) ile hemen başlayın veya kendi kodlama ajanınızı bağlayın:"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Почніть просто зараз із Particle-1 (безкоштовно) або підключіть власного агента-програміста:"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hãy bắt đầu ngay với Particle-1 (miễn phí) hoặc kết nối agent lập trình của riêng bạn:"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你可以立即使用 Particle-1（免费）开始，或连接你自己的编程代理："
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你可以立即使用 Particle-1（免費）開始，或連接你自己的程式代理："
+          }
+        }
+      }
+    },
+    "home.chiefOnboarding.detected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, I’m running on %1$@ via %2$@ (%3$@), since that’s what I detected on your Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتراضيًا، أعمل على %1$@ عبر %2$@ (%3$@)، لأن هذا ما وجدته على جهاز Mac الخاص بك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prema zadanim postavkama radim na modelu %1$@ putem %2$@ (%3$@), jer sam to pronašao na vašem Macu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Som standard kører jeg på %1$@ via %2$@ (%3$@), fordi det er det, jeg fandt på din Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standardmäßig laufe ich mit %1$@ über %2$@ (%3$@), weil ich das auf deinem Mac gefunden habe."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De forma predeterminada, funciono con %1$@ a través de %2$@ (%3$@), ya que es lo que he detectado en tu Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par défaut, je fonctionne avec %1$@ via %2$@ (%3$@), car c’est ce que j’ai détecté sur votre Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per impostazione predefinita funziono con %1$@ tramite %2$@ (%3$@), perché è ciò che ho rilevato sul tuo Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトでは、%2$@（%3$@）経由で %1$@ を使って動いています。お使いのMacで検出されたためです。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "តាមលំនាំដើម ខ្ញុំដំណើរការលើ %1$@ តាមរយៈ %2$@ (%3$@) ព្រោះនេះជាអ្វីដែលខ្ញុំរកឃើញនៅលើ Mac របស់អ្នក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본적으로 %2$@(%3$@)에서 %1$@ 모델을 사용해요. 이 Mac에서 감지된 구성이기 때문이에요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Som standard kjører jeg på %1$@ via %2$@ (%3$@), siden det er det jeg fant på Macen din."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Domyślnie działam na modelu %1$@ przez %2$@ (%3$@), bo to właśnie wykryłem na Twoim Macu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por padrão, estou rodando com %1$@ via %2$@ (%3$@), pois foi o que detectei no seu Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По умолчанию я работаю на %1$@ через %2$@ (%3$@), потому что именно это я обнаружил на вашем Mac."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตามค่าเริ่มต้น ฉันทำงานบน %1$@ ผ่าน %2$@ (%3$@) เพราะเป็นสิ่งที่ฉันตรวจพบบน Mac ของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsayılan olarak %2$@ (%3$@) üzerinden %1$@ ile çalışıyorum, çünkü Mac’inizde bunu buldum."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "За замовчуванням я працюю на %1$@ через %2$@ (%3$@), бо саме це я виявив на вашому Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theo mặc định, tôi đang chạy trên %1$@ thông qua %2$@ (%3$@), vì đó là những gì tôi phát hiện trên máy Mac của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我默认通过 %2$@（%3$@）使用 %1$@，因为这是我在你的 Mac 上检测到的。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我預設透過 %2$@（%3$@）使用 %1$@，因為這是我在你的 Mac 上偵測到的。"
+          }
+        }
+      }
+    },
+    "home.chiefOnboarding.detected.plain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, I’m running on %1$@ via %2$@, since that’s what I detected on your Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتراضيًا، أعمل على %1$@ عبر %2$@، لأن هذا ما وجدته على جهاز Mac الخاص بك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prema zadanim postavkama radim na modelu %1$@ putem %2$@, jer sam to pronašao na vašem Macu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Som standard kører jeg på %1$@ via %2$@, fordi det er det, jeg fandt på din Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standardmäßig laufe ich mit %1$@ über %2$@, weil ich das auf deinem Mac gefunden habe."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De forma predeterminada, funciono con %1$@ a través de %2$@, ya que es lo que he detectado en tu Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par défaut, je fonctionne avec %1$@ via %2$@, car c’est ce que j’ai détecté sur votre Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per impostazione predefinita funziono con %1$@ tramite %2$@, perché è ciò che ho rilevato sul tuo Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトでは、%2$@ 経由で %1$@ を使って動いています。お使いのMacで検出されたためです。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "តាមលំនាំដើម ខ្ញុំដំណើរការលើ %1$@ តាមរយៈ %2$@ ព្រោះនេះជាអ្វីដែលខ្ញុំរកឃើញនៅលើ Mac របស់អ្នក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본적으로 %2$@에서 %1$@ 모델을 사용해요. 이 Mac에서 감지된 구성이기 때문이에요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Som standard kjører jeg på %1$@ via %2$@, siden det er det jeg fant på Macen din."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Domyślnie działam na modelu %1$@ przez %2$@, bo to właśnie wykryłem na Twoim Macu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por padrão, estou rodando com %1$@ via %2$@, pois foi o que detectei no seu Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По умолчанию я работаю на %1$@ через %2$@, потому что именно это я обнаружил на вашем Mac."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ตามค่าเริ่มต้น ฉันทำงานบน %1$@ ผ่าน %2$@ เพราะเป็นสิ่งที่ฉันตรวจพบบน Mac ของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varsayılan olarak %2$@ üzerinden %1$@ ile çalışıyorum, çünkü Mac’inizde bunu buldum."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "За замовчуванням я працюю на %1$@ через %2$@, бо саме це я виявив на вашому Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theo mặc định, tôi đang chạy trên %1$@ thông qua %2$@, vì đó là những gì tôi phát hiện trên máy Mac của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我默认通过 %2$@ 使用 %1$@，因为这是我在你的 Mac 上检测到的。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我預設透過 %2$@ 使用 %1$@，因為這是我在你的 Mac 上偵測到的。"
           }
         }
       }

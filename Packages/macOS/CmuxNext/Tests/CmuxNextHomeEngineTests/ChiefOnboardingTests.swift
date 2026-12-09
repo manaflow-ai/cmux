@@ -236,6 +236,12 @@ import Testing
     @Test func chiefOpensWithTheAgreedLine() {
         #expect(HomeChiefOnboardingStrings.hello
             == "I\u{2019}m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work just by talking to me.")
+        // Each sentence is its own catalog entry; the paragraph on screen is still the agreed copy.
+        #expect(HomeChiefOnboardingStrings.cleanLine
+            == "I didn\u{2019}t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:")
+        #expect(HomeChiefOnboardingStrings.paragraph("One.", "Two.") == "One. Two.")
+        #expect(HomeChiefOnboardingStrings.paragraph("\u{4E00}\u{3002}", "\u{4E8C}\u{3002}") == "\u{4E00}\u{3002}\u{4E8C}\u{3002}",
+                "a full-width stop takes no space after it")
         let lines = [HomeChiefOnboardingStrings.hello, HomeChiefOnboardingStrings.about, HomeChiefOnboardingStrings.cleanLine,
                      HomeChiefOnboardingStrings.startParticle, HomeChiefOnboardingStrings.particleSubtitle,
                      HomeChiefOnboardingStrings.changeHere, HomeChiefOnboardingStrings.tryAsking] + HomeChiefOnboardingStrings.starters

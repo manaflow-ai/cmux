@@ -169,34 +169,21 @@ final class HomeChiefPickerController {
     }
 
     /// The way out: the card fades and draws back to ``closeScale`` toward the pill, from what is on screen, then
-    /// the panel leaves its window. The fade lasts as long as the closing spring is felt, so the two end together.
+    /// the panel leaves its window. The draw-back is timed with the fade, so the two end together.
     private func animateOut(_ panel: NSWindow, toward pill: NSRect) {
         let finish: @MainActor () -> Void = { [panel] in
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
             panel.resetPopupScale()
         }
-        guard let host = panel.contentView, let layer = host.layer, Motion.canAnimate(in: host) else { return finish() }
-        let moves = Motion.overlays.animatesMovement(in: panel)
-        let duration = moves ? Motion.overlays.duration(.popoverClose) : Motion.overlays.duration(.fadeOut)
-        guard duration > 0 else { return finish() }
-        let shown = Motion.presentationValue(layer, "opacity") ?? layer.opacity
+        guard let host = panel.contentView, let layer = host.layer, Motion.canAnimate(in: host),
+              Motion.overlays.duration(.fadeOut) > 0 else { return finish() }
         CATransaction.begin()
         CATransaction.setCompletionBlock { MainActor.assumeIsolated { finish() } } // main-proof: CATransaction.h: the completion block is called on the main thread
-        if moves {
-            let to = Self.scaled(Self.closeScale, in: layer, about: panel.popupPivot(toward: pill))
-            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: to), spring: .popoverClose)
-        }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = shown
-        fade.toValue = Float(0)
-        fade.duration = duration
-        fade.timingFunction = Motion.fadeCurve
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.opacity = 0
-        CATransaction.commit()
-        layer.add(fade, forKey: "opacity")
+        // The gate leaves the size as it is when movement does not animate (Reduce Motion): only the fade remains.
+        let to = Self.scaled(Self.closeScale, in: layer, about: panel.popupPivot(toward: pill))
+        Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: to), movementFade: .fadeOut)
+        Motion.overlays.set(layer, "opacity", to: Float(0), fade: .fadeOut)
         CATransaction.commit()
     }
 
@@ -239,21 +226,14 @@ final class HomeChiefPickerController {
     }
 
     /// The layout's size changed (the lens opened its browser): the panel takes it, from the edge nearest the pill.
-    /// The window eases out to the new frame on the motion scale's standard step; with Reduce Motion, or motion
-    /// off, at once.
+    /// The window moves to the new frame in the panel spring's time; with Reduce Motion, or motion off, the gate
+    /// applies it at once.
     private func resize(animated: Bool) {
         guard isOpen, let panel, let content, let anchor else { return }
         let frame = PopupStyle.standard.windowFrame(forCard: cardFrame(size: content.preferredSize, pill: Self.screenRect(of: anchor),
                                                                        screen: panel.screen ?? anchor.window?.screen, fresh: false))
         guard frame != panel.frame else { return }
-        guard animated, Motion.canAnimate(in: content), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            return panel.setFrame(frame, display: true)
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.overlays.duration(.scrim)
-            // A strong ease-out: quick off the mark, soft at the end.
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
-            panel.animator().setFrame(frame, display: true)
-        }
+        guard animated else { return panel.setFrame(frame, display: true) }
+        Motion.overlays.animateTimed(.panel, in: content) { panel.animator().setFrame(frame, display: true) }
     }
 }

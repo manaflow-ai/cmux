@@ -9,15 +9,25 @@ enum HomeChiefOnboardingStrings {
 
     // MARK: Chief's messages
 
+    /// Two sentences as one paragraph of Chief's message. Each sentence is its own catalog entry (the UI text
+    /// budget counts words per entry); a sentence that ends in a full-width stop takes no space after it.
+    static func paragraph(_ first: String, _ second: String) -> String {
+        guard let last = first.last else { return second }
+        return "。！？".contains(last) ? first + second : first + " " + second
+    }
+
     static var hello: String {
-        String(localized: "home.chiefOnboarding.hello",
-               defaultValue: "I’m Chief, your ongoing chat in cmux. I remember everything across days and weeks, and you can shape how I work just by talking to me.",
-               bundle: .localizedModule)
+        paragraph(String(localized: "home.chiefOnboarding.hello.who", defaultValue: "I’m Chief, your ongoing chat in cmux.", bundle: .localizedModule),
+                  String(localized: "home.chiefOnboarding.hello.memory",
+                         defaultValue: "I remember everything across days and weeks, and you can shape how I work just by talking to me.",
+                         bundle: .localizedModule))
     }
     static var about: String {
-        String(localized: "home.chiefOnboarding.about",
-               defaultValue: "I start coding agents like Claude Code, Codex, Antigravity, OpenCode, or pi in their own workspaces, and they report back here. I also organize, rename, and group your workspaces, and change cmux settings.",
-               bundle: .localizedModule)
+        paragraph(String(localized: "home.chiefOnboarding.about.agents",
+                         defaultValue: "I start coding agents like Claude Code, Codex, Antigravity, OpenCode, or pi in their own workspaces, and they report back here.",
+                         bundle: .localizedModule),
+                  String(localized: "home.chiefOnboarding.about.workspaces",
+                         defaultValue: "I also organize, rename, and group your workspaces, and change cmux settings.", bundle: .localizedModule))
     }
     static var checking: String {
         String(localized: "home.chiefOnboarding.checking", defaultValue: "Checking your connected models…", bundle: .localizedModule)
@@ -27,11 +37,11 @@ enum HomeChiefOnboardingStrings {
     /// that’s what I detected on your Mac."
     static func defaultLine(model: String, harness: String, receipt: String?) -> String {
         guard let receipt else {
-            return String(format: String(localized: "home.chiefOnboarding.defaultLine.plain",
+            return String(format: String(localized: "home.chiefOnboarding.detected.plain",
                                          defaultValue: "By default, I’m running on %1$@ via %2$@, since that’s what I detected on your Mac.",
                                          bundle: .localizedModule), model, harness)
         }
-        return String(format: String(localized: "home.chiefOnboarding.defaultLine",
+        return String(format: String(localized: "home.chiefOnboarding.detected",
                                      defaultValue: "By default, I’m running on %1$@ via %2$@ (%3$@), since that’s what I detected on your Mac.",
                                      bundle: .localizedModule), model, harness, receipt)
     }
@@ -58,9 +68,10 @@ enum HomeChiefOnboardingStrings {
     /// A Mac with none of Claude, Antigravity and Codex signed in: Chief's line over the Particle-1 option and the
     /// three agents' rows.
     static var cleanLine: String {
-        String(localized: "home.chiefOnboarding.cleanLine",
-               defaultValue: "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:",
-               bundle: .localizedModule)
+        paragraph(String(localized: "home.chiefOnboarding.clean.notFound",
+                         defaultValue: "I didn’t find Claude Code, Antigravity, or Codex signed in on this Mac yet.", bundle: .localizedModule),
+                  String(localized: "home.chiefOnboarding.clean.start",
+                         defaultValue: "Start right away with Particle-1 (Free), or connect your own coding agent:", bundle: .localizedModule))
     }
     static var changeHere: String {
         String(localized: "home.chiefOnboarding.changeHere", defaultValue: "You can change the model here:", bundle: .localizedModule)
