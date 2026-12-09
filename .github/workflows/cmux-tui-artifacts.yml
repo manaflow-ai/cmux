@@ -6005,6 +6005,27 @@ jobs:
           KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
         run: *verify-tree-key
 
+      # TREE_BINARY_SIZES: every binary's bytes against the tree feat-cmux-next names now, and the start time
+      # of the ones this runner runs, in the job summary and in tree/<key>/sizes.json. Nothing else saw a
+      # shipped binary's bytes per merge (acpmux went from 76 to 93 MB in 13 days, 8.7 MB of it in one day,
+      # past a pull request size budget that cannot build a release binary). A binary that grew more than
+      # 1 MB or 1% in this one step, or starts slower than 50 ms, turns this step red: a report, never a
+      # failed publish, and nothing waits on it.
+      - name: Report the tree's binary sizes and start times
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          KEY: ${{ needs.tree-preflight.outputs.key }}
+        run: |
+          python3 scripts/ci/tree_binary_sizes.py --assets-dir assets/tree --key "$KEY" --commit "$GITHUB_SHA" \
+            --channel feat-cmux-next --uploader scripts/ci/upload-r2-object.py \
+            --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries
+
       # cmux-next runs that probed this tree before it was published left a
       # cmux-next-tree-wait-<key> marker and skipped their tree jobs (no runner
       # waited). Start them now: cmux-next.yml same-tree mode.
