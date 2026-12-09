@@ -123,6 +123,7 @@ public final class GlassMenu {
 
     private func present(at anchor: CGRect, in window: NSWindow, preferred: PopupPlacement.Side, trailing: Bool = false,
                          sideBySide: Bool, makeKey: Bool, scope: ThemeScope) -> Bool {
+        menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         let rows = GlassMenuRow.rows(of: menu)
         guard rows.contains(where: { $0.item != nil }) else { return false }
@@ -177,6 +178,7 @@ public final class GlassMenu {
 
     /// Loads the menu's rows without showing it (tests drive the rows and keys directly).
     func loadRows() {
+        menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         list.chromeStyle = chromeStyle
         list.isSubmenu = parentMenu != nil
@@ -209,15 +211,15 @@ public final class GlassMenu {
                 root.deepest.list.highlight(nil)
                 return
             }
-            if let index, let item = menu.list.row(at: index)?.item, item.isEnabled {
+            if let index, let item = menu.list.row(at: index)?.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item) {
                 menu.hovered(index)
             } else if menu.child == nil {
                 menu.list.highlight(nil)
             }
         case .leftMouseUp:
             if let (menu, index) = hit {
-                guard let index, let item = menu.list.row(at: index)?.item, item.isEnabled, item.submenu == nil,
-                      !(item is GlassMenuStepperItem) else { return }
+                guard let index, let item = menu.list.row(at: index)?.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item),
+                      item.submenu == nil, !(item is GlassMenuStepperItem) else { return }
                 root.finish(runs: item)
                 return
             }
@@ -290,7 +292,7 @@ public final class GlassMenu {
     }
 
     private func pick(_ index: Int) {
-        guard let row = list.row(at: index), let item = row.item, item.isEnabled else { return }
+        guard let row = list.row(at: index), let item = row.item, item.isEnabled, !GlassMenuListView.isSectionHeader(item) else { return }
         if item.submenu != nil { return openSubmenu(index, fromKeyboard: true) }
         // A stepper row's buttons run its items; the row itself never closes the menu.
         if item is GlassMenuStepperItem { return }

@@ -5926,6 +5926,11 @@ def part_rows_named(cur, name, p, report, mod, budgets, worker):
     return host_rows(part_rows, worker), r
 
 
+def step_receipt(step_id):
+    """A fleet step id fit to stand as a row's receipt (the controller's 24 hex), else None."""
+    return step_id if isinstance(step_id, str) and re.fullmatch(r"[0-9a-f]{16,40}", step_id) else None
+
+
 def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     """Store a finished tip part's rows now, tagged with the tip's SHA (state['part_rows'], state['part_stored']),
     instead of only when the whole measurement ends: a part that finishes keeps its rows when another part fails, the
@@ -5943,11 +5948,16 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     named, _ = part_rows_named(cur, name, p, report, mod, budgets, p.get("worker"))
     store = state.setdefault("part_rows", {})
     keep = ("p50", "p95", "unit", "refresh_ms", "macos", "measure_version", "part_config")
+    # The fleet step that measured the part is the rows' receipt: a reader's copy (replay-results) has no run URL, and
+    # paired rows (idle GPU and disk) count only a capture whose rows name one run (a step or a run URL); without it a
+    # complete replayed capture read as none.
+    step = step_receipt(p.get("step_id"))
     for row_name, row in named.items():
         if isinstance(row, dict) and isinstance(row.get("p95"), (int, float)):
             store[row_name] = {**{k: v for k, v in row.items() if k in keep},
-                               "sha": cur["sha"], "at": iso(t), "run_url": run_url, "part": name}
-    stored = {"sha": cur["sha"], "at": iso(t), "run_url": run_url, "rows": len(named)}
+                               "sha": cur["sha"], "at": iso(t), "run_url": run_url, "part": name,
+                               **({"step": step} if step else {})}
+    stored = {"sha": cur["sha"], "at": iso(t), "run_url": run_url, "rows": len(named), **({"step": step} if step else {})}
     if report_is_incomplete(PART_BY_NAME[name], report):
         stored["incomplete"] = incomplete_why(report)
     state.setdefault("part_stored", {})[name] = stored
@@ -5994,7 +6004,7 @@ def store_side(state, part, part_dir, run_url, t):
         outcome("failed", "no report artifact")
         print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: no report artifact")
         return True
-    p = {**PART_BY_NAME[part], "worker": LINUX_FLEET_CLASS}
+    p = {**PART_BY_NAME[part], "worker": LINUX_FLEET_CLASS, "step_id": result.get("step_id")}
     try:
         mod, budgets = load_budgets()
         n = store_part_rows(state, shim, part, p, report_value, mod, budgets, run_url, t)

@@ -45140,7 +45140,55 @@
           "machine": "required",
           "session": "required"
         },
-        "fields": {},
+        "fields": {
+          "part": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 64
+            },
+            "description": "With install_id and window_id: answer that record alone, its record holding one page of this list (an array of keys for workspace_keys, else an object) and parts_next, the key to pass as after for the next page or null (window-record-patch-v1). A record over 1 MiB is listed without its lists, with parts_omitted: {part: entries}."
+          },
+          "install_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "window_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "after": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The key of the last entry of the page before; omit for the first page."
+          },
+          "limit": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "uint32",
+              "minimum": 1,
+              "maximum": 1024
+            }
+          }
+        },
         "extra": false
       },
       "result": {
@@ -45194,12 +45242,20 @@
             }
           },
           "record": {
-            "required": true,
+            "required": false,
             "type": {
               "kind": "ref",
               "name": "JsonValue"
             },
-            "description": "A JSON object of at most 1 MiB; replaces the stored record. A larger one is refused with operation.failed, details.extra {reason_code: record_too_large, bytes, limit}, and writes nothing; the same record is refused again."
+            "description": "A JSON object of at most 1 MiB; replaces the stored record. A larger one is refused with operation.failed, details.extra {reason_code: record_too_large, bytes, limit}, and writes nothing; the same record is refused again. One of record and patch."
+          },
+          "patch": {
+            "required": false,
+            "type": {
+              "kind": "ref",
+              "name": "JsonValue"
+            },
+            "description": "What changed (window-record-patch-v1): {set: {field: value}, unset: [field], selected_tabs: {set: {pane: tab}, remove: [pane]}, workspace_keys: {remove: [key], insert: [{key, before: key or null}]}}. At most 64 KiB and 1024 list operations; the record's lists have no size limit. The result's record is the record without its lists."
           },
           "expected_revision": {
             "required": false,

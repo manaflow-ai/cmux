@@ -321,6 +321,60 @@ import Testing
         #expect(closes == 1, "Full Screen button closes the menu")
         #expect(target.ran.last == "Toggle Full Screen")
     }
+
+    @Test func browserMoreSubmenuIsCompactFlushAndRendersSectionHeadersUnindented() throws {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if #available(macOS 14.0, *) {
+            menu.addItem(.sectionHeader(title: "Save"))
+        }
+        let save = menu.addItem(withTitle: "Save Page As…", action: nil, keyEquivalent: "")
+        save.image = NSImage.menuSymbol("square.and.arrow.down")
+
+        let parent = GlassMenu(menu: NSMenu())
+        parent.chromeStyle = .browserMore
+        let sub = GlassMenu(menu: menu)
+        sub.chromeStyle = .browserMore
+        sub.parentMenu = parent
+        sub.loadRows()
+
+        let size = sub.list.fittingMenuSize()
+        #expect(size.width >= GlassMenuListView.browserMoreSubmenuMinWidth)
+        #expect(size.width < GlassMenuListView.browserMoreMinWidth, "narrow submenus hug content instead of stretching to 303 pt")
+
+        if #available(macOS 14.0, *) {
+            let header = try #require(sub.list.view(at: 0) as? PopupRowView)
+            #expect(!header.isInteractive, "section headers are never interactive")
+            #expect(header.rowLayout.leadingColumn == 0, "section headers align flush with the icon column leading edge")
+            #expect(header.rowLayout.fillRadius == 0, "browserMore rows use Helium full-bleed highlights")
+            let actionRow = try #require(sub.list.view(at: 1) as? PopupRowView)
+            #expect(actionRow.rowLayout.leadingColumn == 16)
+            #expect(actionRow.rowLayout.fillRadius == 0)
+            // Keyboard nav skips section headers even when autoenablesItems == false.
+            sub.list.highlightFirst()
+            #expect(sub.list.highlightedIndex == 1)
+        }
+    }
+
+    private final class LazyMenuDelegate: NSObject, NSMenuDelegate {
+        var updates = 0
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            updates += 1
+            menu.removeAllItems()
+            menu.addItem(withTitle: "Dynamic Bookmark", action: nil, keyEquivalent: "")
+        }
+    }
+
+    @Test func glassMenuInvokesMenuNeedsUpdateForLazyDelegateMenus() {
+        let menu = NSMenu()
+        let delegate = LazyMenuDelegate()
+        menu.delegate = delegate
+        let glass = GlassMenu(menu: menu)
+        glass.loadRows()
+        #expect(delegate.updates == 1)
+        #expect(glass.list.rowCount == 1)
+        #expect(glass.list.row(at: 0)?.item?.title == "Dynamic Bookmark")
+    }
 }
 
 /// The type-to-jump rule alone.
