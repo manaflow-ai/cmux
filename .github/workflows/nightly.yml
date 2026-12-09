@@ -400,10 +400,7 @@ jobs:
             else echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; fi
           fi
           fail() { echo "::error::$1"; exit 1; }
-          # OVERLAY_DEADLINE: the step's timeout-minutes (3) killed run 48387601083's resolve job with no word of what hung: its
-          # second overlay sat 193 s in a network git call 6 s after the first had taken 6 s (220 overlay steps of 12 nightlies:
-          # p50 4 s, p99 45 s). Every network call now runs under one deadline that ends before the step's, so a stalled call is
-          # cut by name, its next try still runs, and the log says how long each call took.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-09-overlay-deadline.md
           budget=${CI_INFRA_OVERLAY_BUDGET_S:-160}
           deadline=$((SECONDS + budget))
           bounded() {  # bounded CAP WHAT CMD...: CMD for at most CAP seconds, never past the deadline
@@ -435,7 +432,6 @@ jobs:
           url=https://github.com/manaflow-ai/cmux-infra.git
           sha=$ref
           if [ "$ref" = refs/heads/ci-stable ] && [[ "${CI_INFRA_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
-            # An earlier overlay of this job resolved ci-stable: one sha per job, and no ls-remote to stall (run 48387601083).
             sha=$CI_INFRA_SHA how="ci-stable, as this job's first overlay resolved it"
           elif [ "$ref" = refs/heads/ci-stable ]; then
             # Three tries, 5 s apart: one proxy reset killed nightly-next preflight (run 48300974528).
