@@ -3810,8 +3810,8 @@ jobs:
         name: Cleanup keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete \
-            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
+            || security delete-keychain build.keychain >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
 
   verify-signed-nightly:
@@ -4196,7 +4196,7 @@ jobs:
 
       - name: Delete the stapled-app DMG signing keychain
         if: always()
-        run: ./scripts/ci/signing-keychain.sh delete
+        run: ./scripts/ci/signing-keychain.sh delete --keychain build.keychain
 
       - name: Generate the recovered Sparkle appcast
         if: steps.continue.outputs.accepted == 'true'
@@ -6554,8 +6554,8 @@ jobs:
 
       - name: Cleanup keychain
         if: always()
-        run: ./scripts/ci/signing-keychain.sh delete \
-          || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
+        run: ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
+          || security delete-keychain build.keychain >/dev/null 2>&1 || true
 
   nightly-next-one:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md

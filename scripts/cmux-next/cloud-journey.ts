@@ -143,7 +143,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
-import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2WriteFile } from "./cloud-journey-v2-start.ts";
+import { startV2First, V2_SIZE, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2WriteFile } from "./cloud-journey-v2-start.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
@@ -8115,8 +8115,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const v2Eligible = v2StartAsked && modelStub && provider === "claude" && !reuse && !keep && Boolean(preclaimLoginCmux) && !v1SpareWarm
       && !gatewayAny && !memoryCodeword && !only.has("chat") && !only.has("v2");
     if (v2Eligible) {
-      // As the install's minted token, not the job's Stack session: v2 places the machine with it (v2CallAs).
-      const call = v2CallAs(installApi, api);
+      const call = (m: string, r: string, b?: unknown, t?: number) => api.raw(m, r, b, t);
       const threads: string[] = [];
       let v2Machine: string | null = null;
       v2Cleanup = () => v2Delete(call, threads, v2Machine);

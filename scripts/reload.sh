@@ -2440,10 +2440,8 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
       # patch can repoint every function this build has. Its name carries its contents, so Xcode sees
       # a changed flag and relinks.
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
-      # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
-      # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
-      exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
-        CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+      exec env CMUX_LIVE_CODE_DEV_RELINK=1 CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" \
+        "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
     fi
     printf '%s\n' "$live_code_list_path" > "$LIVE_CODE_DEV_DIR/interposable.path"
   else

@@ -368,7 +368,7 @@ since() { perl -MTime::HiRes=time -e 'printf "%.2f\n", time - $ARGV[0]' "$1"; }
 
 # floor_said OUT: host.sh's Data floor refusal in OUT ("Data N GiB free, under the M GiB floor; ..."), or its disk cap's
 # ("Data N GiB free, under the M GiB a cold slot needs (...); no new cold slot here"), else nothing.
-floor_said() { grep -m 1 -o -E 'Data [0-9]* GiB free, under the [0-9]* GiB .*|signing_only: .*' < <(printf '%s\n' "$1") || true; }
+floor_said() { grep -m 1 -o 'Data [0-9]* GiB free, under the [0-9]* GiB .*' < <(printf '%s\n' "$1") || true; }
 
 # lease take, slot mode: your own slot first (a renewal), then the first free slot on any host.
 slot_take() {
