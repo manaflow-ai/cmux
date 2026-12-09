@@ -215,9 +215,12 @@ struct TabStripMove {
     }
 
     /// Ends every strip move on `root`'s tree at once (a tab dropped back starts where the drop gap is).
-    static func cancel(_ root: CALayer) {
+    /// `keepsScroll`: the scroll parts stay (the strip still slides under it, as under its neighbours).
+    static func cancel(_ root: CALayer, keepsScroll: Bool = false) {
         for old in snapshot(root).layers {
-            for key in old.layer.animationKeys() ?? [] where key.hasPrefix(keyPrefix) { old.layer.removeAnimation(forKey: key) }
+            for key in old.layer.animationKeys() ?? [] where key.hasPrefix(keyPrefix) && !(keepsScroll && key.hasSuffix(scrollSuffix)) {
+                old.layer.removeAnimation(forKey: key)
+            }
         }
     }
 

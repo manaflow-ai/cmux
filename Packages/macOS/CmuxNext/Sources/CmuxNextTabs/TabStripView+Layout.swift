@@ -113,13 +113,16 @@ extension TabStripView {
         // It stands at its place on screen, whole, from its first frame, and the strip slides to it on the same tween;
         // what it covers meanwhile is masked under its pill (`TabOcclusion`). A strip that does not scroll: as before.
         let scrolled = scrollMapping.offset(isPinned: false) - mappingBefore.offset(isPinned: false)
+        var slides: TabID?
         if let move, grows, keepsSelectedInView, abs(scrolled) > 0.5, let id = model.selectedID, id != dropped, starts[id] != nil,
            let place = placed[id], cells[id]?.item.isPinned == false {
             starts[id] = TabPlace(x: place.x - scrolled, width: place.width)
             // The tab that stood there for the scroll before this one (held Cmd-T) joins the slide under the new
             // tab's pill: on the edge of the tab before it, which was still sliding out from under it, and no wider
-            // than the pill hides. Only on one curve (no scroll part of an earlier move left) and only from under the pill.
-            if let stood = standing, stood.id != id, starts[stood.id] == nil, scrollProbe.animationKeys()?.isEmpty != false,
+            // than the pill hides. Its stand ends here: the part that held it against the earlier scroll goes, and
+            // that scroll's part stays on it as it stays on the tab before it, so the two keep one edge while both
+            // slides run. (Left standing, it lay over that tab by what the earlier slide still owed.)
+            if let stood = standing, stood.id != id, starts[stood.id] == nil,
                let cell = cells[stood.id], cell.layer.animation(forKey: stood.key) != nil, let rest = placed[stood.id],
                abs(TabStripMove.shownFrame(cell.layer, at: move.begin).minX - scrollMapping.viewX(place.x, isPinned: false)) < 1,
                let at = result.slots.firstIndex(where: { $0.id == stood.id }) {
@@ -127,7 +130,10 @@ extension TabStripView {
                 let edge = before.flatMap { before in cells[before]?.layer ?? before.chipGroupID.flatMap { groups.chips[$0]?.layer } }
                     .map { mappingBefore.contentX(TabStripMove.shownFrame($0, at: move.begin).maxX, isPinned: false) } ?? rest.x
                 let room = place.maxX - 2 * metrics.tabBackgroundInset - scrolled - edge
-                starts[stood.id] = TabPlace(x: edge, width: min(rest.width, max(0, room)))
+                TabStripMove.cancel(cell.layer, keepsScroll: true)
+                let slid = mappingBefore.contentX(TabStripMove.shownFrame(cell.layer, at: move.begin).minX, isPinned: false) - rest.x
+                starts[stood.id] = TabPlace(x: edge - slid, width: min(rest.width, max(0, room)))
+                slides = stood.id
             }
             standing = (id, "\(TabStripMove.keyPrefix)\(move.generation).position")
         }
@@ -136,7 +142,7 @@ extension TabStripView {
         if move == nil, !keepsClosing { for id in dying { removeTab(id) } }
         TabSeparatorVisibility.apply(to: self)
         // An opening tab first shows where it opens from; the move takes it to its slot.
-        if !starts.isEmpty { place(starts, mapping: mappingBefore) }
+        if !starts.isEmpty { place(starts, mapping: mappingBefore, slides: slides) }
         applyFrames(move: move?.joining(!starts.isEmpty || token == .tabClose || targets.changed(in: self)), scrollFrom: mappingBefore)
         noteNaturalWidth()
     }
@@ -314,14 +320,14 @@ extension TabStripView {
 
     /// Shows the cells and chips of `places` there at once, at `mapping`'s scroll (where a new tab
     /// opens from, or a new chip first shows); `placed` is unchanged.
-    func place(_ places: [TabID: TabPlace], mapping: TabScrollMapping) {
+    func place(_ places: [TabID: TabPlace], mapping: TabScrollMapping, slides: TabID? = nil) {
         framedCells = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (id, place) in places {
             if let cell = cells[id] {
-                // A tab dropped back may still carry its lift's moves.
-                TabStripMove.cancel(cell.layer)
+                // A tab dropped back may still carry its lift's moves. `slides` keeps the scroll part it shares with its neighbours.
+                TabStripMove.cancel(cell.layer, keepsScroll: id == slides)
                 cell.frame = cellFrame(place, isPinned: cell.item.isPinned, mapping: mapping)
                 // Its parts end the path they followed (a resize already laid them out at rest).
                 if cell.innerPath != nil { cell.layoutLayers() }

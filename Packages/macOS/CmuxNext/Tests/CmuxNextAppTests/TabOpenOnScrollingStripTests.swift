@@ -148,6 +148,10 @@ import Testing
     /// of the pill's start (no strip between the two) and, at any width that draws, never past the pill's end
     /// (nothing of it beside the pill). At its slot at the end, as wide as its slot.
     ///
+    /// Two adds with no time between them: the tab before the first still ends past the pill's end at the second add
+    /// (the strip's last two insets, where its own end shows), and the first starts on that edge. Its end is then
+    /// held to that edge, not to the pill's.
+    ///
     /// Not asked: that the tabs do not jump on the second add's first tick. The strip moves while the second sync
     /// runs, so no sample taken before it stands for that tick.
     @Test func ofTwoTabsListedInARowEachStandsWholeAndTheFirstJoinsTheSlide() throws {
@@ -163,6 +167,8 @@ import Testing
             let earlier = try #require(strip.cells[TabID("tab\(Self.count - 2)")], "the tab before the old last one has no cell")
             let place = second.frame, low = strip.scrollMapping.band, high = strip.viewportWidth
             let pillEnd = place.maxX - 2 * strip.metrics.tabBackgroundInset
+            let lastAtAdd = TabCloseMotionTests.shown(last, at: begin)
+            let reach = max(pillEnd, lastAtAdd.x + lastAtAdd.width)
 
             let ticks = try Self.ticks(from: begin)
             var off: [String] = []
@@ -179,7 +185,7 @@ import Testing
                 if joined.x + joined.width < new.x - Self.edge {
                     wrong.append(String(format: "the first new tab ends %.1f pt before the second's start", new.x - (joined.x + joined.width)))
                 }
-                if joined.width > Self.edge, joined.x + joined.width > pillEnd + Self.edge {
+                if joined.width > Self.edge, joined.x + joined.width > reach + Self.edge {
                     wrong.append(String(format: "the first new tab ends %.1f pt past the second's pill", joined.x + joined.width - pillEnd))
                 }
                 if abs(old.x - (older.x + older.width)) > Self.edge {
