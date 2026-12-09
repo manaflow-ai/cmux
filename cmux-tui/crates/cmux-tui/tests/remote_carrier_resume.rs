@@ -218,10 +218,12 @@ impl Remote {
             fs::create_dir_all(&path).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         }
-        // The host's acpmux runs the repo's mock agent as its one harness.
+        // The host's acpmux runs the repo's mock agent as its one harness; a start from
+        // another machine needs a mode that asks first, which "normal" is here.
         let config = json!({
             "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT], "family": "fake"}},
             "defaultHarness": "fake",
+            "webAskingModes": {"fake": ["normal"]},
         });
         fs::write(dir.join("acpmux/config.json"), config.to_string()).unwrap();
         fs::set_permissions(dir.join("acpmux/config.json"), fs::Permissions::from_mode(0o600))
