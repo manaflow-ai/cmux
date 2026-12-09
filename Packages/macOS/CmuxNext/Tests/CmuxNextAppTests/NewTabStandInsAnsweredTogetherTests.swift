@@ -113,6 +113,9 @@ import Testing
         let listed = pane.orderedIDs.map(\.rawValue)
         try #require(listed.contains(first.id) && listed.contains(second.id), "setup: the strip does not list both stand-ins: \(listed)")
         try #require(pane.stripModel.selectedID?.rawValue == second.id, "setup: the newer stand-in is not selected")
+        // A frame shows one new surface (`ContentPresentationScheduler.showNow`): the newer stand-in's content shows at the
+        // next frame, which this test runs here as the pane's presentation of its selection.
+        pane.presentSelection()
         try #require(pane.currentTabKey == second.id, "setup: the pane does not show the newer stand-in")
         if anotherOpenWaits {
             try #require(NewTabSuccession.begin(after: nil, in: model, services: services) != nil, "setup: the other open did not start")

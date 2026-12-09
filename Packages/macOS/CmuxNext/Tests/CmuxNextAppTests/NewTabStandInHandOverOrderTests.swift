@@ -101,6 +101,8 @@ import Testing
         let trace = steps.map { $0.map { $0 == standIn ? "S" : $0 == made.id ? "T" : "." }.joined() }.joined(separator: " → ")
         #expect(steps.allSatisfy { !($0.contains(standIn) && $0.contains(made.id)) }, "the stand-in and the daemon's tab showed together: \(trace)")
         #expect(pane.view.stripView.cells[StripTabID(made.id)] === cell, "the daemon's tab did not take the stand-in's cell: \(trace)")
+        // At every apply the new tab (its stand-in, then the daemon's) is in the slot after the third tab: never at the end first.
+        #expect(steps.allSatisfy { $0.firstIndex { $0 == standIn || $0 == made.id } == 3 }, "the new tab left its slot at an apply: \(trace)")
         let end = pane.orderedIDs.map(\.rawValue)
         #expect(end == [start[0], start[1], start[2], made.id, start[3], start[4]], "the new tab is not in the stand-in's slot: \(trace)")
         print("ORDER \(order.rawValue): \(trace)")
