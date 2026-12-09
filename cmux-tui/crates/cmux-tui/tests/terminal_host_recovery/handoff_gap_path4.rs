@@ -238,7 +238,9 @@ fn handoff_gap_path4_across_owner_replacements_under_load() {
         );
         terminals.push(run["value"]["terminal_id"].as_str().unwrap().to_string());
     }
-    wait_for_host_records(&harness.host_root(), printers);
+    // The terminals, not per-terminal host records: macOS runs terminals on one
+    // holder by default (holder_runtime.rs), which writes no host record.
+    assert!(wait_running(&harness.socket, &terminals, 0), "the printers did not start");
     let watched = terminals[0].clone();
 
     let stop = Arc::new(AtomicBool::new(false));
