@@ -29,9 +29,10 @@ import Testing
 
     @Test func healthRowsBecomeAccountsWithNoSecret() throws {
         let accounts = HomeChiefOnboardingChief.accounts(from: try Self.health(claude: "unknown", antigravity: "expired", codex: nil))
-        #expect(accounts.map(\.id) == ["claude", "antigravity", "codex"])
-        #expect(accounts.map(\.ready) == [true, false, false], "unknown is ready (no Keychain read); expired and missing are not")
-        #expect(accounts.map(\.installed) == [true, true, false])
+        // The picker's order (``HomeChiefOnboardingEngine/offered``), not the waterfall's.
+        #expect(accounts.map(\.id) == ["claude", "codex", "antigravity"])
+        #expect(accounts.map(\.ready) == [true, false, false], "unknown is ready (no Keychain read); missing and expired are not")
+        #expect(accounts.map(\.installed) == [true, false, true])
         #expect(accounts.first?.authSource == "src-claude" && accounts.first?.endpoint == "host-claude")
     }
 
