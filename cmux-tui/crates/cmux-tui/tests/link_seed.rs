@@ -1382,9 +1382,15 @@ fn a_promoted_partial_copy_comes_back_to_a_new_folder_and_resumes_only_after_und
     }
     assert_eq!(cmux_git::sync_barrier::partial(&remote), None);
     let after = files(&remote);
-    for (path, text) in &before {
+    // The sync's own manifest is rewritten by the fill (it gains what landed); the folder's files
+    // are what must stay.
+    for (path, text) in before.iter().filter(|(path, _)| *path != ".cmux-sync.json") {
         assert_eq!(after.get(path), Some(text), "{path} was removed or changed on the machine");
     }
+    assert_eq!(
+        std::fs::read_to_string(remote.join("app/chat.md")).unwrap(),
+        "the chat wrote this\n"
+    );
     assert_eq!(std::fs::read_to_string(remote.join("app/src/c.rs")).unwrap(), "fn c() {}\n");
     assert_eq!(after.len(), 8, "{:?}", after.keys());
     assert_eq!(files(&plain), source, "the resume changed the source");
