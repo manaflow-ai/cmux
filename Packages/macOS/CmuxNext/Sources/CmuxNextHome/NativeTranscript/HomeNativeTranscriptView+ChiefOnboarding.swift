@@ -50,8 +50,9 @@ extension HomeNativeTranscriptView {
             if state.setup.failures != was?.setup.failures { chiefIntro.copied = nil }
             chiefIntro.live = state
         } else if let was {
+            // `heldInField` stays: the held message can go after Meet Chief ended (the greeting is kept first), and
+            // it still goes from the box. `sendChiefOnboardingHeld` and a new showing clear it.
             chiefIntro.live = nil
-            chiefIntro.heldInField = false
             if chiefIntro.sent || homeStore.hasMessagesUnderIntroRows(in: conversationID) {
                 var kept = chiefIntroBuilder(was)
                 kept.keptGreeting = was.greeting
@@ -187,7 +188,7 @@ extension HomeNativeTranscriptView {
     /// - Parameter text: The message.
     public func sendChiefOnboardingHeld(_ text: String) {
         // Held in the box: it goes from there, and nothing is put back.
-        let inField = chiefIntro.heldInField
+        let inField = chiefIntro.heldInField && transcript.draftText == text
         chiefIntro.heldInField = false
         let typed = inField ? "" : transcript.draftText
         sendsChiefOnboardingHeld = true
