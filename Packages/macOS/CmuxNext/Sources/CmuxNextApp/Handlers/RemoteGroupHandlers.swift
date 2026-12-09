@@ -41,7 +41,7 @@ enum RemoteGroupHandlers {
             registry.ask("remote.newGroup", invocation, ActionArgumentAsk(argument: "destination"))
         }
         // The host step lists connected machines, Tailscale peers and ~/.ssh/config aliases (slice E).
-        let hosts = context.services.remoteHostCatalog
+        let hosts = context.services.remoteSpaces.hosts
         let otherSuggestions = registry.argumentSuggestions
         registry.argumentSuggestions = { $0 == ActionSuggestions.remoteHosts ? hosts.choices().map { ActionEnumCase(value: $0.destination, title: $0.title) } : otherSuggestions?($0) ?? [] }
         // Back to rows of the one list; the host stays connected and its workspaces stay.

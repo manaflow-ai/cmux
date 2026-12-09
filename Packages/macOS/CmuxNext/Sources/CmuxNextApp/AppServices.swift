@@ -510,7 +510,6 @@ final class AppServices {
     let terminalTheme = TerminalThemeSetting(backdropScope: .app)
     /// This Mac's layout templates (Save Layout as Template, New Workspace from Template).
     private(set) lazy var layoutTemplates = LayoutTemplateLibrary(repository: LayoutTemplateRepository(fileURL: environment.layoutTemplatesFile))
-    /// Room and workspace themes.
     /// Every daemon answers terminal color queries with the colors terminals are painted with.
     private(set) lazy var terminalColors = TerminalColorSync(machines: machines) {  // first read in init (no IUO)
         GhosttyRuntime.shared.themeColors.map(TerminalDefaultColors.init)
@@ -518,28 +517,7 @@ final class AppServices {
     private(set) lazy var themes: ThemeCoordinator = ThemeCoordinator(services: self)  // first read in init (no IUO)
     /// Browser tabs of remote machines reach that machine's localhost.
     private(set) lazy var remoteLocalhost = machines.makeRemoteLocalhost()  // first read in init (no IUO)
-    /// Shared host catalog (connected SSH, Tailscale peers, `~/.ssh/config`) for Remote Groups and Remote Spaces.
-    private(set) lazy var remoteHostCatalog: RemoteHostCatalog = {
-        let cli = SSHService.bundledCLI, work = work, home = FileManager.default.homeDirectoryForCurrentUser
-        let catalog = RemoteHostCatalog(connected: { [weak self] in self?.machines.ssh.map(\.host.destination.description) ?? [] }, peers: { await cli?.candidates(probe: false).flatMap { try? HostCandidate.parseList($0) } }, aliases: { (try? await work.run(.bestEffort, mayBlock: .files) { SSHConfigHosts.aliases(in: home.appending(path: ".ssh"), home: home) { try? String(blockingContentsOfFile: $0, encoding: .utf8) } }) ?? [] })
-        Task(priority: WorkPriority.bestEffort.taskPriority) { await catalog.reload() }
-        return catalog
-    }()
-    /// Persists and resolves Remote Space ↔ Computer bindings (`default_session_id` + `set-profile-follows`).
-    private(set) lazy var remoteSpaces = RemoteSpaceCoordinator(host: RemoteSpaceCoordinator.Host(
-        localDaemon: { [unowned self] in machines.local },
-        daemonForSession: { [weak self] in self?.machines.daemon(session: $0) },
-        daemonForMachine: { [weak self] in self?.machines.daemon(machine: $0) },
-        machineName: { [weak self] in self?.machines.machineName($0) },
-        machineIDForRecord: { $0.transport.flatMap(SSHService.fields).flatMap(SSHHost.init(transportFields:))?.machineID },
-        connectSSH: { [unowned self] destination, offerInstall in
-            let session = try ssh.connect(destination: destination, session: nil, offerInstall: offerInstall, byPerson: true)
-            return RemoteSpaceCoordinator.ConnectedSSH(machineID: session.machineID, label: session.host.label, daemon: session.daemon, isOffline: { [weak session] in session?.linkStatus == .offline })
-        },
-        reconnectMachine: { [weak self] id in guard let self, let session = machines.sshSession(id) else { return }; ssh.reconnect(session, byPerson: true) },
-        closeTemporaryLocalWorkspace: { [weak self] id in self?.windows.closeTemporaryLocalWorkspace(id) },
-        onSpaceReady: { [weak self] space, daemon, windowID in self?.windows.showRemoteSpaceReady(space: space, daemon: daemon, preferredWindowID: windowID) }
-    ))
+    private(set) lazy var remoteSpaces = RemoteSpaceWiring(services: self)
     private(set) lazy var chatSignIn = ChatMachineSignInTab(
         localhost: remoteLocalhost, chromiumAvailable: { [weak self] in self.map { $0.cache.browserTabs.cefUnavailable() == nil } ?? false },
         approvalProfile: { [weak self] in self?.cache.browserRouting.callbackProfile },

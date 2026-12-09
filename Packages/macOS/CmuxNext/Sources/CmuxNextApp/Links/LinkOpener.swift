@@ -10,7 +10,6 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextLayout
-import CmuxNextRemoteLocalhost
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
@@ -239,11 +238,7 @@ final class LinkOpener {
     @discardableResult
     func openWeb(_ url: URL, from source: PaneController?, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
                  adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
-        let from = source ?? services?.windows.active?.focusedPane
-        let isRemote = from.map { !$0.daemon.isLocal } ?? false
-        let url = isRemote ? LoopbackHost.normalizedRemoteClickURL(url) : url
-        let forcedEngine: String? = (isRemote && page == nil && LoopbackHost(url: url)?.isLoopback == true && services?.cache.browserTabs.cefUnavailable() == nil)
-            ? BrowserEngineTag.cef.rawValue : nil
+        let from = source ?? services?.windows.active?.focusedPane, (url, forcedEngine) = RemoteLoopbackClick.route(url, from: from, adopting: page, services: services)
         // The person's intent: an agent's open in flight (AgentBesidePlacement) yields to it.
         if !background { _ = from?.workspace?.beginFocusIntent() }
         // The same link clicked again (a chat's PR link or card): the pane on the right selects the

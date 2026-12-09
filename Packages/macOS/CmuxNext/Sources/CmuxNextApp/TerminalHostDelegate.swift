@@ -191,15 +191,17 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         let isRemote = request.tab.flatMap { services?.cache.tabModel($0.id) }.map { services?.machines.daemon(forTab: $0).isLocal == false } ?? false
         let url = isRemote ? LoopbackHost.normalizedRemoteClickURL(url) : url
         let isRemoteLoopback = isRemote && LoopbackHost(url: url)?.isLoopback == true
+        // A remote machine's localhost exists only through its forward, in a cmux browser tab.
+        if isRemoteLoopback { return LinkRouter.shared.open(url, in: .cmuxBrowser, source: request.tab?.id) }
         // An app whose opener takes the link (`cmux.opener/1`; the daemon picks it) opens it instead.
-        if !request.option, !isRemoteLoopback, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
+        if !request.option, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
         if let services, url.scheme == "http" || url.scheme == "https", request.option, services.browserProfiles.ordered.count > 1,
            LinkRouter.shared.target(for: url, explicit: true) == .cmuxBrowser {
             services.registry.perform("browserProfile.openLink", invocation: ActionInvocation(
                 target: request.tab, arguments: ["url": .string(url.absoluteString)]))
             return
         }
-        LinkRouter.shared.open(url, otherTarget: request.other, explicit: request.option || isRemoteLoopback, source: request.tab?.id)
+        LinkRouter.shared.open(url, otherTarget: request.other, explicit: request.option, source: request.tab?.id)
     }
 
     /// Every surface's links go through ``LinkRouter`` (cx-ir3z4), wired here once: a Chief

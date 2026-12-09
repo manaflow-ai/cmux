@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextWakeups
 public import Foundation
@@ -39,13 +40,11 @@ public final class RemoteSpaceCoordinator {
         public let machineID: String
         public let label: String
         public let daemon: DaemonService
-        public let isOffline: @MainActor @Sendable () -> Bool
 
-        public init(machineID: String, label: String, daemon: DaemonService, isOffline: @escaping @MainActor @Sendable () -> Bool) {
+        public init(machineID: String, label: String, daemon: DaemonService) {
             self.machineID = machineID
             self.label = label
             self.daemon = daemon
-            self.isOffline = isOffline
         }
     }
 
@@ -116,6 +115,14 @@ public final class RemoteSpaceCoordinator {
         return .connecting(label: label, machineID: machineID)
     }
 
+    /// The daemon `space` spawns on now; nil while its remote computer connects, after starting
+    /// ``waitUntilReady(space:windowID:)`` so the space shows its workspaces once the host is up.
+    public func daemonOrWait(for space: ProfileID, windowID: String?) -> DaemonService? {
+        if let daemon = resolution(for: space).daemon { return daemon }
+        waitUntilReady(space: space, windowID: windowID)
+        return nil
+    }
+
     /// Friendly computer name of a Remote Space; nil for a Local Space (`This Mac`).
     public func computerLabel(for space: ProfileID) -> String? {
         switch resolution(for: space) {
@@ -125,34 +132,41 @@ public final class RemoteSpaceCoordinator {
         }
     }
 
-    /// Connects `destination` over SSH and binds `space` to that computer. Persists `default_session_id`
-    /// and `follows` on the local daemon as soon as the remote daemon reports its session id.
+    /// Connects `destination` over SSH and binds `space` to that computer: once the remote daemon reports its
+    /// session id, saves `default_session_id` and `follows` on this Mac's daemon, and only once its store mirrors
+    /// them clears the in-memory binding and shows the space (``Host/onSpaceReady``, the one path to ready).
+    /// Until then `resolution(for:)` answers from the pending host, so a new workspace never lands on this Mac.
     public func bind(space: ProfileID, destination: String, windowID: String? = nil,
                      temporaryLocalWorkspace: String? = nil, offerInstall: Bool = true) throws {
-        bindTasks[space]?.cancel()
-        waitTasks[space]?.cancel()
+        forget(space: space)
         let connected = try host.connectSSH(destination, offerInstall)
         pending[space] = PendingHost(machineID: connected.machineID, label: connected.label)
-        let daemon = connected.daemon, isOffline = connected.isOffline
-        // task-owner: ends once `space` persists its remote session binding or the connect stops offline.
+        let daemon = connected.daemon, local = host.localDaemon()
+        // task-owner: ends once the binding is saved and mirrored, or `forget` / the next `bind` cancels it.
+        // A host that goes offline keeps it waiting: the binding is kept until the host connects.
         bindTasks[space] = Task { [weak self] in
-            for await (registryID, isConnected, offline) in ObservationStream({
-                (daemon.store.registryID, daemon.connection != nil, isOffline())
-            }) {
-                guard let self, !Task.isCancelled else { return }
-                if let registryID, isConnected {
-                    self.persistBinding(space: space, sessionID: registryID)
-                    self.pending[space] = nil
-                    self.bindTasks[space] = nil
-                    if let temporaryLocalWorkspace { self.host.closeTemporaryLocalWorkspace(temporaryLocalWorkspace) }
-                    self.host.onSpaceReady(space, daemon, windowID)
-                    return
-                }
-                if offline, daemon.startup != .connecting {
-                    self.bindTasks[space] = nil
-                    return
-                }
+            var sessionID: String?
+            for await id in ObservationStream({ daemon.connection != nil ? daemon.store.registryID : nil }) {
+                if Task.isCancelled { return }
+                if let id { sessionID = id; break }
             }
+            guard let sessionID, !Task.isCancelled else { return }
+            local.send("update-profile") { connection in
+                _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .set(sessionID)))
+                _ = try await connection.request(SetProfileFollowsRequest(profile: space, sessionIDs: [sessionID]))
+            }
+            for await saved in ObservationStream({
+                local.store.profile(space)?.defaultSessionID == sessionID && (local.store.personal.follows[space] ?? []).contains(sessionID)
+            }) {
+                if Task.isCancelled { return }
+                if saved { break }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.pending[space] = nil
+            self.bindTasks[space] = nil
+            self.waitTasks.removeValue(forKey: space)?.cancel()
+            if let temporaryLocalWorkspace { self.host.closeTemporaryLocalWorkspace(temporaryLocalWorkspace) }
+            self.host.onSpaceReady(space, daemon, windowID)
         }
     }
 
@@ -164,13 +178,15 @@ public final class RemoteSpaceCoordinator {
         waitTasks[space] = nil
         pending[space] = nil
         host.localDaemon().send("update-profile") { connection in
-            _ = try await connection.updateProfile(space, defaultSessionID: .clear)
-            _ = try await connection.setProfileFollows(space, sessionIDs: [])
+            _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .clear))
+            _ = try await connection.request(SetProfileFollowsRequest(profile: space, sessionIDs: []))
         }
     }
 
-    /// Wakes an offline Remote Space's host and notifies `onSpaceReady` once its daemon connects.
+    /// Wakes an offline Remote Space's host and notifies `onSpaceReady` once its daemon connects. A space
+    /// still binding (`bind`) is shown by its bind, never twice.
     public func waitUntilReady(space: ProfileID, windowID: String?) {
+        guard bindTasks[space] == nil else { return }
         switch resolution(for: space) {
         case .local: return
         case .remote(let daemon):
@@ -207,16 +223,8 @@ public final class RemoteSpaceCoordinator {
 
     // MARK: Private
 
+    /// Only an explicit binding makes a Remote Space: a space that merely follows one remote session stays on this Mac.
     private func targetSessionID(for space: ProfileID, store: DaemonStore, localSession: String?) -> String? {
-        if let explicit = store.profile(space)?.defaultSessionID, !explicit.isEmpty { return explicit }
-        let remoteFollows = (store.personal.follows[space] ?? []).filter { $0 != localSession }
-        return remoteFollows.count == 1 ? remoteFollows.first : nil
-    }
-
-    private func persistBinding(space: ProfileID, sessionID: String) {
-        host.localDaemon().send("update-profile") { connection in
-            _ = try await connection.updateProfile(space, defaultSessionID: .set(sessionID))
-            _ = try await connection.setProfileFollows(space, sessionIDs: [sessionID])
-        }
+        store.profile(space)?.defaultSessionID.flatMap { $0.isEmpty ? nil : $0 }
     }
 }

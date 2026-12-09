@@ -155,7 +155,7 @@ final class SpaceComposerController {
     }
 
     private func computerMenu() -> NSMenu {
-        let choices = services.remoteHostCatalog.choices()
+        let choices = services.remoteSpaces.hosts.choices()
         let selected: String? = if case .host(let destination, _) = computerPick { destination } else { nil }
         return computerMenuOwner.menu(
             isLocal: computerPick == .local,
@@ -167,7 +167,7 @@ final class SpaceComposerController {
     private lazy var computerMenuOwner = SpaceComposerComputerMenu(
         pickLocal: { [weak self] in self?.pickComputer(.local) },
         pickHost: { [weak self] destination in
-            let name = self?.services.remoteHostCatalog.choices().first { $0.destination == destination }?.name ?? destination
+            let name = self?.services.remoteSpaces.hosts.choices().first { $0.destination == destination }?.name ?? destination
             self?.pickComputer(.host(destination: destination, name: name))
         },
         addRemote: { [weak self] in self?.pickComputer(.customRemote) }
@@ -230,7 +230,7 @@ final class SpaceComposerController {
         if let destination {
             let tempWorkspace = bridge?.state?.workspaceID.flatMap { id in id != openedOn ? id : nil }
             do {
-                try services.remoteSpaces.bind(space: space, destination: destination, windowID: bridge?.state?.id,
+                try services.remoteSpaces.coordinator.bind(space: space, destination: destination, windowID: bridge?.state?.id,
                                                temporaryLocalWorkspace: tempWorkspace, offerInstall: true)
             } catch {
                 CloudPresenter.failure(error, in: bridge?.state.flatMap { services.windows.controller(for: $0.id)?.window })
@@ -244,7 +244,7 @@ final class SpaceComposerController {
 
     /// Removes the space this page made and shows the space the window had before.
     private func cancel() {
-        services.remoteSpaces.forget(space: space)
+        services.remoteSpaces.coordinator.forget(space: space)
         let state = bridge?.state, id = space, registry = services.registry
         // The space goes once the page has slid away: removed under the slide, its rows and dots reload mid-motion.
         // Through Delete Space, as a person's delete: it asks while a program runs in the space (work started in

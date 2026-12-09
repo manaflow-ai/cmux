@@ -70,7 +70,7 @@ public actor LoopbackForwardClient {
 
     /// Drops the current transport after a daemon reconnect without permanently closing this client,
     /// so the next `open` dials the daemon's fresh endpoint immediately.
-    public func resetTransport() {
+    func resetTransport() {
         guard !isClosed else { return }
         connecting?.cancel()
         connecting = nil
@@ -93,7 +93,7 @@ public actor LoopbackForwardClient {
 
     func liveTransport() async throws -> LineTransport {
         if isClosed { throw LoopbackForwardError.unavailable("the forwarding connection is closed") }
-        let currentEpoch = if let epoch { await epoch() } else { Int?.none }
+        let currentEpoch: Int? = if let epoch { await epoch() } else { nil }
         if let transport, !transport.isClosed {
             if currentEpoch == nil || currentEpoch == transportEpoch { return transport }
             resetTransport()

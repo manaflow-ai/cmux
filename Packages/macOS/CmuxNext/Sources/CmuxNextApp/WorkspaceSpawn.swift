@@ -20,19 +20,7 @@ extension WindowManager {
     /// the workspace id (`WorkspaceSpawner.start`).
     func startWorkspace(_ spawn: WorkspaceSpawn, on daemon: DaemonService? = nil, into windowID: String? = nil,
                         frame: CGRect? = nil) -> () async throws -> String {
-        let resolved: DaemonService
-        if let daemon {
-            resolved = daemon
-        } else {
-            let room = spawn.profile ?? windowID.flatMap { states[$0]?.profileID } ?? active?.state.profileID ?? .defaultProfile
-            switch services.remoteSpaces.resolution(for: room) {
-            case .local(let d), .remote(let d): resolved = d
-            case .connecting:
-                services.remoteSpaces.waitUntilReady(space: room, windowID: windowID)
-                return { throw DaemonError.notConnected }
-            }
-        }
-        return WorkspaceSpawner(windows: self, spawn: spawn, daemon: resolved, windowID: windowID, frame: frame).start()
+        WorkspaceSpawner(windows: self, spawn: spawn, daemon: daemon ?? services.daemon, windowID: windowID, frame: frame).start()
     }
 }
 

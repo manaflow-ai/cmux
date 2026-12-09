@@ -1103,9 +1103,7 @@
             "theme",
             "index",
             "browser_profile_id",
-            "default_session_id",
-            "defaults",
-            "follows"
+            "defaults"
           ],
           "fields": {
             "profile": {
