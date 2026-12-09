@@ -86,7 +86,8 @@ extension TerminalSurfaceView {
         // A new wanted size is a key press's when its host drew it ahead for it (the host's mark goes after this).
         if frameOwnership.wanted?.size != frame.size { frameOwnership.keyResize = keyPressPlacement }
         frameOwnership.wanted = frame
-        frameOwnership.anchor = anchor
+        // A picture kept for a program's repaint stays on the top edge (``keepAtTopForRepaint()``).
+        frameOwnership.anchor = frameOwnership.keepsForRepaint ? .top : anchor
         guard frameOwnership.inFlight == nil else { return keepOrigin() }
         guard frame.size != bounds.size else {
             if self.frame != frame { self.frame = frame }
@@ -321,6 +322,20 @@ extension TerminalSurfaceView {
         guard let scale = frameOwnership.scale else { return }
         frameOwnership.scale = nil
         layer?.contentsScale = scale
+    }
+
+    /// A zoom keeps this view's last picture for its program's repaint from now
+    /// (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``): the kept frame goes to the top edge of the wanted frame
+    /// and stays on it until its new size shows. A pane's content rides its pane's top leading corner while the pane
+    /// grows, and the picture stood on that corner of its terminal's area before the zoom, so that edge is where it
+    /// stood, for a pane anywhere in its layout. The bottom edge (``motionAnchor(for:)``: a terminal that gets rows
+    /// with its cursor on its last row) is right for a frame that its new size replaces in the same commit. Kept
+    /// through a zoom it put the picture lower than the pane's clip reached at the zoom's begin, and the pane's upper
+    /// part showed the terminal's background with no text (seen on film, 2026-12-08: the upper of two panes, zoomed
+    /// over a program that clears and repaints late, showed its kept picture in its lower half only).
+    func keepAtTopForRepaint() {
+        frameOwnership.anchor = .top
+        if frameOwnership.inFlight != nil { keepOrigin() }
     }
 
     /// While a size waits, the kept frame rides the wanted frame's anchor edge (the host's area moves on).

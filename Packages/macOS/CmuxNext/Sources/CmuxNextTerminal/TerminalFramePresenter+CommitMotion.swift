@@ -35,7 +35,8 @@ extension TerminalFramePresenter {
     /// "the terminal disappears briefly towards the end of the full screen transition"): a zoom over a program that
     /// was seen to clear its primary screen in answer to the grid before this one (``TerminalSurfaceView/gridGoes(_:)``).
     /// Such a program erases its screen when it hears the zoom's grid and repaints it later, and without the keep the
-    /// zoom shows the erased screen in between. With it the terminal keeps its last picture at its old size while the
+    /// zoom shows the erased screen in between. With it the terminal keeps its last picture at its old size, on the top
+    /// leading corner of its area where it stood in its pane (``TerminalSurfaceView/keepAtTopForRepaint()``), while the
     /// pane grows, and its new size shows with the program's whole picture at the new grid
     /// (`GHOSTTY_HOST_FRAME_READY_PROGRAM`), at the zoom's end, or after ``repaintKeepTicks`` refreshes, whichever is
     /// first. The program hears its grid at the zoom's begin either way, and no output is paused.
