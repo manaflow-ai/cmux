@@ -16,6 +16,10 @@
 //!   (`b"conn"`), never served by the old one, which would only refuse it
 //!   (the pending handoff refuses every request); a takeover that is cancelled
 //!   or whose listener could not be sent serves the waiting ones here;
+//! - a connection it accepted before that has sent no request yet is not told
+//!   of the shutdown nor closed: its first request waits for the outcome and
+//!   then goes to the new owner with the bytes already read (`b"read"`), the
+//!   way `restoring.rs` replays what it read while restoring;
 //! - when the old owner has released the session lease it says so
 //!   (`b"free"`), and the new owner opens the session at once instead of
 //!   waiting for the old process to be reaped.
@@ -28,9 +32,9 @@
 //! the other is this user and signed as cmux (`cmux_link::caller::verify`);
 //! the new owner also checks the sender is the pid it fenced.
 
-use std::collections::HashMap;
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::os::fd::{AsRawFd as _, OwnedFd};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +49,18 @@ use crate::platform::transport;
 const LISTENER_TAG: &[u8] = b"unix";
 const CONNECTION_TAG: &[u8] = b"conn";
 const RELEASED_TAG: &[u8] = b"free";
+/// A connection with the bytes the old owner already read from it: the tag
+/// and descriptor, then the byte count (`u32`, big-endian) and the bytes.
+const READ_CONNECTION_TAG: &[u8] = b"read";
 const TAG_LEN: usize = 4;
+
+/// The most a handed-over connection may carry already read: one JSON line
+/// past the daemon's limit is refused there anyway.
+const MAX_HANDED_READ: usize = 16 << 20;
+
+/// How long a connection's first request waits for a pending takeover's
+/// outcome before this owner answers it (its refusal).
+const FIRST_LINE_WITHIN: Duration = Duration::from_secs(5);
 
 /// How long the new owner waits for the old one to send its listener, and
 /// how long either end waits on one side-socket write.
@@ -81,7 +96,13 @@ pub(super) struct ListenerHandover {
     listener: OwnedFd,
     slot: Arc<super::restoring::SessionSlot>,
     phase: Mutex<Phase>,
+    /// Signalled when `phase` leaves `Pending`.
+    changed: Condvar,
     handed: AtomicBool,
+    /// Local connections that have sent no request yet: once the listener
+    /// is handed they are not told of the shutdown or closed; their first
+    /// request goes to the new owner ([`first_line`]). Locked after `phase`.
+    fresh: Mutex<HashSet<u64>>,
 }
 
 enum Phase {
@@ -118,7 +139,9 @@ pub(super) fn register(
         listener,
         slot,
         phase: Mutex::new(Phase::Serving),
+        changed: Condvar::new(),
         handed: AtomicBool::new(false),
+        fresh: Mutex::new(HashSet::new()),
     });
     lock(&HANDOVERS).insert(path.to_owned(), handover.clone());
     Some(handover)
@@ -175,6 +198,7 @@ pub(crate) fn cancelled(mux: &Mux) {
             _ => Vec::new(),
         }
     };
+    handover.changed.notify_all();
     serve_here(&handover, waiting);
 }
 
@@ -210,11 +234,13 @@ pub(super) fn hand_listener(mux: &Mux) -> bool {
             *phase = Phase::Handed { side };
             handover.handed.store(true, Ordering::Release);
             drop(phase);
+            handover.changed.notify_all();
             serve_here(&handover, unsent);
             true
         }
         Err(error) => {
             drop(phase);
+            handover.changed.notify_all();
             eprintln!("cmux-tui: takeover: listener not handed to {}: {error}", target.display());
             serve_here(&handover, waiting);
             false
@@ -244,6 +270,102 @@ fn send_connection(
             Some(stream)
         }
     }
+}
+
+/// A local connection was registered: until its first request it may go to
+/// a new owner. False when no takeover can take this listener.
+pub(super) fn fresh(mux: &Mux, client: u64) -> bool {
+    let Some(path) = mux.bound_socket_path.get() else { return false };
+    let Some(handover) = entry(path) else { return false };
+    lock(&handover.fresh).insert(client);
+    true
+}
+
+/// The connection `client` is gone or served here for good.
+pub(super) fn forget(mux: &Mux, client: u64) {
+    let Some(path) = mux.bound_socket_path.get() else { return };
+    if let Some(handover) = entry(path) {
+        lock(&handover.fresh).remove(&client);
+    }
+}
+
+/// At the shutdown that handed the listener: `client` has sent no request,
+/// so it is neither told of the shutdown nor closed; its first request goes
+/// to the new owner.
+pub(super) fn keeps(mux: &Mux, client: u64) -> bool {
+    let Some(path) = mux.bound_socket_path.get() else { return false };
+    let Some(handover) = entry(path) else { return false };
+    let phase = lock(&handover.phase);
+    matches!(*phase, Phase::Handed { .. }) && lock(&handover.fresh).contains(&client)
+}
+
+/// The first request of the fresh connection `client` (descriptor `fd`,
+/// `read` the bytes read from it so far): while a takeover is pending it
+/// waits for the outcome (bounded); once the listener is handed the
+/// connection and `read` go to the new owner, after `releasing` (this owner
+/// must then never shut the socket down). True when it was handed: this
+/// owner closes its descriptors and answers nothing. False: it is served
+/// here.
+pub(super) fn first_line(
+    mux: &Mux,
+    client: u64,
+    fd: RawFd,
+    read: &[u8],
+    releasing: impl FnOnce(),
+) -> bool {
+    let Some(path) = mux.bound_socket_path.get() else { return false };
+    let Some(handover) = entry(path) else { return false };
+    let deadline = Instant::now() + FIRST_LINE_WITHIN;
+    let mut phase = lock(&handover.phase);
+    while matches!(*phase, Phase::Pending { .. }) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        phase = handover
+            .changed
+            .wait_timeout(phase, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+    }
+    let handed = match &*phase {
+        Phase::Handed { side } if read.len() <= MAX_HANDED_READ => {
+            releasing();
+            match send_read_connection(side, fd, read) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("cmux-tui: takeover: a request not handed over: {error}");
+                    false
+                }
+            }
+        }
+        _ => false,
+    };
+    if !handed {
+        lock(&handover.fresh).remove(&client);
+    }
+    handed
+}
+
+fn send_read_connection(side: &UnixStream, fd: RawFd, read: &[u8]) -> std::io::Result<()> {
+    descriptor::send(side, READ_CONNECTION_TAG, fd)?;
+    let len = u32::try_from(read.len()).map_err(std::io::Error::other)?;
+    let mut writer = side;
+    writer.write_all(&len.to_be_bytes())?;
+    writer.write_all(read)
+}
+
+fn receive_read(side: &UnixStream) -> std::io::Result<Vec<u8>> {
+    let mut reader = side;
+    let mut len = [0u8; 4];
+    reader.read_exact(&mut len)?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > MAX_HANDED_READ {
+        return Err(std::io::Error::other("a handed connection carried too much"));
+    }
+    let mut read = vec![0u8; len];
+    reader.read_exact(&mut read)?;
+    Ok(read)
 }
 
 /// In the accept loop: while a takeover is pending, hold `stream` for its
@@ -311,6 +433,15 @@ pub(super) fn spawn_side_loop(
                 Ok((tag, Some(fd))) if tag == CONNECTION_TAG => {
                     if let Ok(stream) = transport::stream_from_fd(fd)
                         && let Some((session, stream)) = slot.route(stream)
+                    {
+                        session.serve(stream);
+                    }
+                }
+                Ok((tag, Some(fd))) if tag == READ_CONNECTION_TAG => {
+                    let Ok(read) = receive_read(&side) else { break };
+                    if let Ok(stream) = transport::stream_from_fd(fd)
+                        && let Some((session, stream)) =
+                            slot.route(super::restoring::hand_over(stream, read))
                     {
                         session.serve(stream);
                     }

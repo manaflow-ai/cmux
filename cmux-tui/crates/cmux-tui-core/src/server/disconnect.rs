@@ -256,6 +256,12 @@ pub(super) fn complete_daemon_shutdown_after_ack(
         .and_then(|()| writer.flush_control(SHUTDOWN_ACK_FLUSH_TIMEOUT))
         .is_ok();
     for peer in mux.control_clients().client_ids() {
+        // A connection that has sent no request yet: its first request goes
+        // to the new owner (`takeover.rs`), so it hears of no shutdown.
+        #[cfg(unix)]
+        if super::takeover::keeps(mux, peer) {
+            continue;
+        }
         if peer != requesting_client {
             let notice = notice_for(peer);
             disconnect_client_with_notice(

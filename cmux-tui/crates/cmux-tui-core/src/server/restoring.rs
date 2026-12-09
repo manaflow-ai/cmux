@@ -370,7 +370,10 @@ fn restoring_answer(session: &str, line: &[u8]) -> Option<Value> {
 
 /// `stream` for the protocol handler: the bytes read from it so far are
 /// replayed before the socket, and its reads block again.
-fn hand_over(stream: Box<dyn transport::Stream>, read: Vec<u8>) -> Box<dyn transport::Stream> {
+pub(super) fn hand_over(
+    stream: Box<dyn transport::Stream>,
+    read: Vec<u8>,
+) -> Box<dyn transport::Stream> {
     let _ = stream.set_read_timeout(None);
     if read.is_empty() {
         return stream;
