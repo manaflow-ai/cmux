@@ -258,9 +258,21 @@ extension InPlaceTextSelection: @MainActor UIEditMenuInteractionDelegate {
 @MainActor
 final class StandInTextView: UITextView {
     var onResign: (() -> Void)?
+    /// The text view does not keep its own storage alive when it is handed a container.
+    private let storage = NSTextStorage()
 
     init(standingInFor label: UILabel) {
-        super.init(frame: label.frame, textContainer: nil)
+        // A label puts no font leading between its lines (`ChatNativeLayout.measureDrawn`); a text
+        // view's own layout does. Each line then sat a little lower than the label's, and the
+        // last line of a paragraph of five or more fell below the frame and was not drawn while a
+        // selection lived (Aziz, 2026-12-04). So: a layout that adds no leading, as the label's.
+        let manager = NSLayoutManager()
+        manager.usesFontLeading = false
+        let container = NSTextContainer(size: CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        super.init(frame: label.frame, textContainer: container)
         isEditable = false
         isSelectable = true
         isScrollEnabled = false
@@ -270,6 +282,10 @@ final class StandInTextView: UITextView {
         let drawn = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: label.numberOfLines).height
         textContainerInset = UIEdgeInsets(top: max(0, ((label.bounds.height - drawn) / 2 * 3).rounded(.down) / 3), left: 0, bottom: 0, right: 0)
         textContainer.lineFragmentPadding = 0
+        // A container as tall as the view lays out no line that ends a fraction of a point below
+        // it: the whole line goes missing. The label's frame bounds what shows, not the layout.
+        textContainer.heightTracksTextView = false
+        textContainer.size = CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude)
         textContainer.lineBreakMode = label.lineBreakMode == .byClipping ? .byClipping : .byWordWrapping
         linkTextAttributes = [:]
         dataDetectorTypes = []

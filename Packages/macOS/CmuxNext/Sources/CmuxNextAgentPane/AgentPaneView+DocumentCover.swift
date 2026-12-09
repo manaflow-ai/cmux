@@ -133,8 +133,8 @@ extension AgentPaneView {
         if cover.heldPageAway {
             cover.heldPageAway = false
             if holdsPageAway {
-                holdsPageAway = false
                 pageContent.frame = topBar.pageFrame(in: bounds)
+                holdsPageAway = false
                 applyNativeRects()
                 needsLayout = true
                 page?.chromiumWindowMoved()

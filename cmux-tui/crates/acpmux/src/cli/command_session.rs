@@ -214,20 +214,18 @@ pub enum SessionCmd {
     },
     /// Move a chat between Local (this Mac), Cloud (stays in cmux Cloud) and AutoCloud (here
     /// while the Mac is up, in the Cloud while it sleeps), through Auto mode's fenced handoff. The
-    /// person may make any move; a chat's own agent may move it off the Mac only while the
-    /// AutoCloud setting is on, and back to local, also from the Cloud machine it runs on (else
-    /// any other move is asked of the person in cmux: the answer is `asked; approve in cmux (ask
-    /// ID)`). `cmux chat move SESSION --on PLACE` runs this.
+    /// person or any agent on this machine may move any chat; the log names who and the reason.
+    /// `cmux chat move SESSION --on PLACE` runs this.
     Place {
         session: String,
         /// local, cloud or auto (autocloud).
         #[arg(long)]
         on: String,
-        /// Why, for the log and the person's ask.
+        /// Why, for the move's log.
         #[arg(long)]
         reason: Option<String>,
-        /// When the person is asked, wait for their answer instead of returning at once.
-        #[arg(long)]
+        /// Accepted and ignored: a move is never asked of anyone, so there is nothing to wait for.
+        #[arg(long, hide = true)]
         wait: bool,
     },
     /// Export a session bundle.

@@ -11,10 +11,11 @@
 #   ios-live swift                   your Swift edits, live in ~2 s: no build, no relaunch (lease)
 #   ios-live swap                    your whole change (anything): warm rebuild + relaunch (lease)
 #   ios-live up [REF]                rebuild at REF (default origin/feat-cmux-next), no patch (lease)
-#   ios-live test [--ref SHA] [MODE ARG...]  cmux-next-ios-sim.sh MODE (test, shots, build) on your slot's host:
-#                                    warm DerivedData, no fleet queue; evidence to ./artifacts/ios-live-test/ID (lease)
+#   ios-live test [--ref SHA] [--runtime BUILD] [MODE ARG...]  cmux-next-ios-sim.sh MODE (test, shots, build) on your
+#                                    slot's host: warm DerivedData, no fleet queue; evidence to ./artifacts/ios-live-test/ID
+#                                    (lease). --runtime 23F77: on iOS 26.5 instead of the newest runtime
 #   ios-live undo [--all]            take back the newest live Swift patch (or all of them) (lease)
-#   ios-live relaunch [ARG...] | tap X Y | type TEXT | tree | log [N]
+#   ios-live relaunch [ARG...] | tap X Y | tap --label TEXT | tap --id ID | type TEXT | tree | log [N]
 #   ios-live window                  open the Simulator app (Xcode 27: Device Hub) on the live device, in the background
 #   ios-live phone build             the slot's base as a live code build for a real iPhone, built on the slot's Mac
 #                                    and pulled here (lease); nothing builds on this Mac
@@ -36,7 +37,8 @@
 # A host runs at most IOS_LIVE_BUILD_SLOTS builds at once (default a quarter of its cores): an FFI or app build, or a
 # test run's compile, waits for a build slot, says so once, and a test counts the wait in its "waited" time. Every FFI
 # restore and build uses the host's FFI cache (its fleet worker's, else ~/ios-live/cache), read from the fleet's store.
-# `ios-live test` runs on an iPhone 17 Pro unless you pass device=NAME, and prints the device first.
+# `ios-live test` runs on an iPhone 17 Pro unless you pass device=NAME, on the newest runtime that has it unless you pass
+# --runtime BUILD, and prints the device and runtime first.
 #
 # Person slots: one person's own iPhone, which they and their agents share and which nobody else
 # gets. It never lapses and is never reset; a supervisor on its host keeps it booted with the app
@@ -230,7 +232,9 @@ reach_rsh() { printf "env REACH_AUTO_LEASE=0 '%s' %s" "$reach_bin" "$(pool_flag)
 # The lane-gh broker relay a lane VM reaches the slot Macs through takes a command of at most 16384 bytes and carries
 # no stdin. So the command never carries host.sh: it names a commit on origin, and the host reads host.sh at that
 # commit from its own git (cached as bin/SHA/host.sh, so the common case is one round trip and no fetch).
-cmd_max=16384
+# IOS_LIVE_CMD_MAX raises it for a caller whose reach is plain ssh (no relay in between).
+cmd_max="${IOS_LIVE_CMD_MAX:-16384}"
+[[ "$cmd_max" =~ ^[1-9][0-9]{3,6}$ ]] || { echo "ios-live: bad IOS_LIVE_CMD_MAX $cmd_max (bytes)" >&2; exit 1; }
 repo_url="${IOS_LIVE_REPO_URL:-https://github.com/manaflow-ai/cmux.git}"
 
 # host_ref_pick: sets host_ref, a commit on origin whose scripts/ios-live/host.sh is the one beside this script: HEAD
@@ -321,6 +325,8 @@ host_sh() {
   local env=""
   [[ "$slot_mode" == 0 ]] || env="$(host_env "$host")${slot:+IOS_LIVE_SLOT=$slot }${person:+IOS_LIVE_PERSON=$person }"
   [[ -z "${pair:-}" ]] || env="${pair:+IOS_LIVE_PAIR=$pair }"
+  # host_sh_env: more NAME=VALUE words for this one call (test's --runtime), set by the caller as `host_sh_env=... host_sh`.
+  env+="${host_sh_env:-}"
   script="$pre$(host_boot)
 ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
   # bash on the host whatever its login shell; single-quoted, so the command is barely longer than the script.
@@ -344,6 +350,9 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
 make_patch() {
   local out="$1" top base="${2:-}" idx
   top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
+  # IOS_LIVE_BASE: a commit on origin to send the change against instead (a pushed head of a long branch, so the
+  # patch is only what is not pushed yet and fits the command).
+  [[ -n "$base" || -z "${IOS_LIVE_BASE:-}" ]] || base="$(git -C "$top" rev-parse -q --verify "${IOS_LIVE_BASE}^{commit}")" || die "IOS_LIVE_BASE ${IOS_LIVE_BASE} is no commit here"
   [[ -n "$base" ]] || base="$(git -C "$top" merge-base HEAD origin/feat-cmux-next)" || die "no merge base with origin/feat-cmux-next"
   idx="$(mktemp)"
   cp "$(git -C "$top" rev-parse --path-format=absolute --git-path index)" "$idx"
@@ -522,7 +531,7 @@ pair_main() {
     up)  # up [REF]: your change into both apps (phone and Mac, incremental), then they pair again
       pair_need; local tmp base; tmp="$(mktemp)"; base="$(make_patch "$tmp" "${1:-}")"
       host_sh --patch "$tmp" pair-up "$owner" "$base"; local rc=$?; rm -f "$tmp"; exit "$rc" ;;
-    tap) pair_need; host_sh tap "$owner" "${1:?x}" "${2:?y}" ;;
+    tap) pair_need; [[ $# -gt 0 ]] || die "ios-live pair tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
     type) pair_need; host_sh type "$owner" "${1:?text}" ;;
     tree) pair_need; host_sh tree ;;
     video)  # video [SECONDS] [OUT.mp4]: the phone's screen for SECONDS (default 10)
@@ -602,7 +611,20 @@ case "$cmd" in
     # test [--ref SHA] MODE [ARG...]: cmux-next-ios-sim.sh MODE ARGS on your slot's host, warm, no fleet queue.
     # The ref: --ref (exactly that commit), else HEAD when it is pushed plus what is not committed as a patch, else
     # the merge base plus your whole change as a patch.
-    ref=""; [[ "${1:-}" == --ref ]] && { ref="${2:?--ref SHA}"; shift 2; }
+    # --runtime BUILD: the iOS simulator runtime build (simctl buildversion, 23F77 = iOS 26.5) the run boots, sent as
+    # CMUX_CI_IOS_SIM_RUNTIME; a host without it starts no run and names the ones it has. Default: the newest runtime
+    # with the device. Before, the client sent no runtime, so a run got iOS 26.5 only from host.sh called by hand.
+    ref=""; runtime=""
+    while [[ "${1:-}" == --ref || "${1:-}" == --runtime ]]; do
+      case "$1" in
+        --ref) ref="${2:?--ref SHA}" ;;
+        --runtime)
+          runtime="${2:?--runtime BUILD (a simulator runtime build, e.g. 23F77)}"
+          [[ "$runtime" =~ ^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?$ ]] \
+            || die "--runtime wants a simulator runtime build such as 23F77 (xcrun simctl list runtimes), got '$runtime'" ;;
+      esac
+      shift 2
+    done
     [[ $# -gt 0 ]] || set -- test
     t0="$(now)"; tmp=""
     top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
@@ -614,7 +636,7 @@ case "$cmd" in
       fi
       tmp="$(mktemp)"; ref="$(make_patch "$tmp" "$pushed")"; [[ -s "$tmp" ]] || { rm -f "$tmp"; tmp=""; }
     fi
-    rc=0; out="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@")" || rc=$?
+    rc=0; out="$(host_sh_env="${runtime:+CMUX_CI_IOS_SIM_RUNTIME=$runtime }" host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@")" || rc=$?
     rm -f "${tmp:-/nonexistent}"
     # Exit 3: the host is under its Data floor (host.sh says so on stdout); the slot cannot run a test now.
     floor="$(floor_said "$out")"
@@ -655,7 +677,7 @@ case "$cmd" in
     echo "ios-live: test $id exit $trc; waited ${wait_s} s for the slot, ran ${run_s} s; end to end $(since "$t0") s; evidence: $dest"
     exit "$trc" ;;
   undo|relaunch) host_sh "$cmd" "$owner" "$@" ;;
-  tap) host_sh tap "$owner" "${1:?x}" "${2:?y}" ;;
+  tap) [[ $# -gt 0 ]] || die "ios-live tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
   type) host_sh type "$owner" "${1:?text}" ;;
   phone)  # the phone's own Mac runs this: the slot's Mac builds and compiles, this Mac signs, installs and serves
     phone_out="${IOS_LIVE_PHONE_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/phone}"

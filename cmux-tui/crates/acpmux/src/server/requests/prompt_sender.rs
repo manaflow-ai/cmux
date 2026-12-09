@@ -40,7 +40,9 @@ pub(in crate::server) fn person_admitted(conn: &Conn, params: &Value) -> bool {
                     .and_then(Value::as_bool)
                     == Some(true)
         }
-        super::super::Origin::Local | super::super::Origin::LocalApp => false,
+        // A paired phone (`pairing.rs` `origin_of`: LocalApp with its own `phone` credential).
+        super::super::Origin::LocalApp => conn.auth == ConnAuth::Device,
+        super::super::Origin::Local => false,
     }
 }
 

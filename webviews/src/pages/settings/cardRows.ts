@@ -51,6 +51,9 @@ export const COMPUTER_USE_ROWS: ReadonlySet<string> = new Set([
   ...COMPUTER_USE_SWITCHES,
 ]);
 
+/** The schema rows CloudSectionCards draws itself (in its GitHub card). */
+export const CLOUD_SECTION_ROWS: ReadonlySet<string> = new Set(["cloud.useMyGitHubLogin"]);
+
 export const BACKGROUND_KEY = "appearance.background";
 export const BACKGROUND_OPACITY_KEY = "appearance.backgroundOpacity";
 /** `appearance.backgroundBlur`: the window's Material, drawn in the card beside Opacity. */

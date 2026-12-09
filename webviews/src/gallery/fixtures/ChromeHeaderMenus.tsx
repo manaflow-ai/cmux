@@ -59,7 +59,7 @@ export const chromeTitleMenu: readonly ChromeMenuRow[] = [
   row("openIn", "Open in", "open", {
     children: [row("newWindow", "Open in new window", "open"), row("floatingChat", "Open as floating chat", "open")],
   }),
-  row("transcriptView", "Transcript view", "text", {
+  row("transcriptView", "Transcript View", "text", {
     separatorBefore: true,
     children: [
       row("normal", "Normal", "text"),
@@ -111,9 +111,9 @@ export const chromePaneMenu: readonly ChromeMenuRow[] = [
   row("views", "Views & tools", "tools", {
     children: [
       row("terminal", "Terminal", "terminal"),
-      row("newTerminal", "New terminal", "terminal"),
+      row("newTerminal", "New Terminal", "terminal"),
       row("browser", "Browser", "browser"),
-      row("newBrowser", "New browser", "browser"),
+      row("newBrowser", "New Browser", "browser"),
       row("preview", "Preview", "browser"),
       row("sessionInfo", "Session Info", "tools", { separatorBefore: true }),
       row("backgroundTasks", "Background tasks", "tools"),
@@ -131,7 +131,7 @@ export const chromePaneMenu: readonly ChromeMenuRow[] = [
       ...chromeTitleMenu,
       row("pin", "Pin", "pin", { separatorBefore: true, shortcut: "⌥⌘P" }),
       row("markUnread", "Mark as Unread", "unread"),
-      row("sideChat", "New side chat", "agent"),
+      row("sideChat", "New Side Chat", "agent"),
       row("forkTo", "Fork to…", "fork"),
       row("continue", "Hand off to…", "fork", {
         children: [row("codex", "Codex", "agent"), row("claude", "Claude Code", "agent")],
@@ -139,7 +139,7 @@ export const chromePaneMenu: readonly ChromeMenuRow[] = [
       row("copy", "Copy", "copy", {
         separatorBefore: true,
         children: [
-          row("copyLink", "Copy link", "copy"),
+          row("copyLink", "Copy Chat Link", "copy"),
           row("copyResponse", "Copy last response", "copy"),
           row("copyMarkdown", "Copy as Markdown", "copy"),
           row("saveMarkdown", "Save as Markdown…", "copy"),

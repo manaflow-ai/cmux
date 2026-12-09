@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -122,37 +122,32 @@ struct DemoDriver {
             shell.showFeedForDemo()
             FeedStore.shared.actions = nil
             shell.store.isOffline = true
-        case "retry-home-offline":
-            // CMUX-489: Home's Mac is not connected; the rows this phone kept show under the
-            // top bar (no link is dialed: the mock store marks the Mac's link failed).
-            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
-            shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
-            shell.tab = .home
-        case "retry-home-failed":
-            // The link is up, but the last read failed: kept rows, "Couldn't refresh · last known".
-            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
-            MacHomeFeed.shared.setProblemForDemo("Can't reach the Mac right now.")
-            shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .connected
-            shell.tab = .home
-        case "retry-home-unreachable-empty", "retry-home-asleep-empty":
-            // Nothing kept: Workspaces' empty state ("Can't connect to …", or "… is offline").
-            MacHomeFeed.shared.seedStressRows(count: 0, macID: "mac-studio")
-            if name == "retry-home-asleep-empty" {
-                shell.store.teams = shell.store.teams.map { team in
-                    var team = team
-                    team.macs = team.macs.map { mac in
-                        var mac = mac
-                        if mac.id == "mac-studio" { mac.isOnline = false }
-                        return mac
-                    }
-                    return team
+        case "chief-no-mac":
+            // The Chief tab with no Mac in the team: the top toast says to connect one, with Set Up.
+            shell.store.teams = shell.store.teams.map { team in
+                var team = team
+                team.macs = []
+                return team
+            }
+            shell.tab = .chief
+        case "chief-unavailable":
+            // A linked Mac whose Chief is not started: the conversation stays, the top toast says why,
+            // with Try Again (the live app's own words, ``ChiefDaemonBackend/notStarted``).
+            let session = ChiefSources.shared.mac
+            session.use(ChiefOfflineBackend(reason: ChiefDaemonBackend.notStarted))
+            session.reconnect = { [weak session] in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.5))
+                    session?.status = ChiefDaemonBackend.notStarted
                 }
             }
-            shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
-            shell.tab = .home
+            session.status = ChiefDaemonBackend.notStarted
+            shell.tab = .chief
+        case "chief-empty":
+            // A Chief nobody has written to yet (a new account's): the conversation's start line and
+            // the message box, with no keyboard raised over the tab bar.
+            ChiefSources.shared.mac.use(ChiefMockBackend(quiet: true))
+            shell.tab = .chief
         case "tailscale-fallback":
             // Tailscale only with Fall back to WireGuard: Tailscale is off, the Mac still connects.
             shell.settings.transport = .tailscale
@@ -171,14 +166,6 @@ struct DemoDriver {
             await pause(2.5)
             shell.settings.tailscaleFallback = true
             await pause(2)
-        case "home-pull-refresh":
-            // Home's pull to refresh (the user, 2026-11-23): a live list of eight Chiefs, four pinned.
-            // `CMUX_MOBILE_HOME_PULL_ROWS=N`: N rows, none pinned (Aziz's Home of one Chief row).
-            let rows = ProcessInfo.processInfo.environment["CMUX_MOBILE_HOME_PULL_ROWS"].flatMap { Int($0) }
-            MacHomeFeed.shared.seedStressRows(count: rows ?? 8, macID: "mac-studio", pinned: rows == nil ? 4 : 0)
-            shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .connected
-            shell.tab = .home
         case "retry-terminal":
             shell.terminalTabs.mockDataEnabled = false
             shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
@@ -196,29 +183,31 @@ struct DemoDriver {
         case "call-scope": await callScope()
         case "call-scope-home":
             ChiefSources.shared.showDemoCloudChief(named: "Atlas")
-            shell.tab = .home
+            shell.tab = .chief
         case "new-message-forward":
             // A11: Forward from a Chief's select mode opens Home's New Message with the draft
             // (the conversation's own select and Forward paths, driven by its lab verbs).
             ChiefSources.shared.showDemoCloudChief(named: "Atlas", brains: true)
             ChiefSources.shared.mac.macName = "Mac Studio"
             MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID)
-            shell.tab = .home
-            shell.homePath.append(ChiefRoute(place: .cloud))
+            shell.tab = .chief
+            shell.openInChief(.chief(.cloud))
             await pause(2.5)
             _ = ChiefDemoHook.shared.lab("select theirs")
             await pause(0.8)
             _ = ChiefDemoHook.shared.lab("forward")
         case "new-message", "new-message-mac-only", "new-message-many":
-            // Home's New Message (verify/new-message): a Cloud Chief (unless Mac-only), the Mac's Chiefs and
-            // conversations, and the demo team; real touches open the sheet from the compose button.
+            // New Message (verify/new-message): a Cloud Chief (unless Mac-only), the Mac's Chiefs and
+            // conversations, and the demo team; real touches open the sheet from the Chief tab's "…" menu.
             // -many: 26 more Mac Chiefs, so the list scrolls under To: and the message bar.
-            if name == "new-message" { ChiefSources.shared.showDemoCloudChief(named: "Atlas", brains: true) }
+            // The Cloud Chief is the main Chief, the Chief tab's root under the sheet: the Mac's Chief is
+            // then another Chief, whose conversation shows under To: (the main Chief's keeps a blank page).
+            if name != "new-message-mac-only" { ChiefSources.shared.showDemoCloudChief(named: "Atlas", brains: true) }
             ChiefSources.shared.mac.macName = "Mac Studio"
             // The Mac Chief's row is its session's conversation, as on a real Mac's list.
             MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID,
                                                   moreChiefs: name == "new-message-many" ? 26 : 0)
-            shell.tab = .home
+            shell.tab = .chief
         case "chief-list", "chief-list-placed", "chief-list-cloud-only":
             // One Chief list (CmuxChiefList): the Mac's Chiefs and every Cloud Chief, tagged and with Main as the
             // Mac's Home has them. -placed: the Chief on a paired server is the open one (Main · its server).
@@ -231,11 +220,17 @@ struct DemoDriver {
                 ChiefSources.shared.mac.macName = "Mac Studio"
                 MacHomeFeed.shared.seedNewMessageRows(macID: "mac-studio", macChief: ChiefSources.shared.mac.conversationID)
             }
-            shell.tab = .home
+            shell.tab = .chief
         case "chief-open":
-            // Opens Chief and leaves it to real touches (verify/imsg-parity.sh).
-            shell.tab = .home
-            shell.homePath.append(ChiefRoute())
+            // Opens Chief (the Chief tab's root) and leaves it to real touches (verify/imsg-parity.sh).
+            shell.tab = .chief
+        case "chief-videos":
+            // Chief with sample videos in the photo library (ChiefVideoUITests): the app asks for
+            // Photos access (the test answers Full or Limited), then saves its samples once.
+            shell.tab = .chief
+            let status = await DemoVideoSeed.seed()
+            mark("video seed \(status.rawValue)")
+        case "chief-videos-tour": await chiefVideosTour()
         case "ws-terminal": await workspaceTerminal()
         case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
             // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
@@ -328,7 +323,9 @@ struct DemoDriver {
         case "onboarding": break  // driven by CmuxMobileOnboarding's script until the shell appears
         case "live": await live()
         case "live-terminal": await liveTerminal()
+        case "review-terminal": await reviewTerminal()
         case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
+        case _ where Self.closedUnderYouNames.contains(name): await closedUnderYou(name)
         case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case _ where Self.edgeSwipeNames.contains(name): await edgeSwipe(name)
         case "terminal-bench": await terminalBench()
@@ -358,8 +355,8 @@ struct DemoDriver {
                 summary.cwd = "~/project"
                 return DisconnectedAgentSource(summary: summary)
             }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "disclosure-chat":
             // An idle chat with history: a prompt gets the short turn, whose tool group sits at
             // the bottom while the chat follows it (AgentDisclosureUITests).
@@ -368,8 +365,10 @@ struct DemoDriver {
                 summary.status = .idle
                 return MockAgentSession(summary: summary, richFirstTurn: false, history: true)
             }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+        case "short-first-page-chat":
+            shortFirstPageChat()
         case "slow-history-chat":
             // An existing chat whose Mac answers 4 s late (AgentChatLoadingUITests): the chat
             // shows its loading state, never the new-chat screen, until the history lands.
@@ -379,8 +378,8 @@ struct DemoDriver {
                 return DelayedHistorySource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: true),
                                             delay: .seconds(4))
             }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "start-on-send":
             // An agent tab no one sent a message in (I28): the phone's first message starts its
             // chat on a scripted Mac (`CMUX_MOBILE_START_SCRIPT`: bound, home, above-home, offline, fail,
@@ -390,22 +389,22 @@ struct DemoDriver {
             // (AgentPickerEmptyTabUITests); `CMUX_MOBILE_START_TAB=t-codex` opens the Codex tab.
             let script = DemoStartScript(ProcessInfo.processInfo.environment["CMUX_MOBILE_START_SCRIPT"] ?? "bound")
             AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
-            shell.tab = .home
+            shell.tab = .chief
             let codex = ProcessInfo.processInfo.environment["CMUX_MOBILE_START_TAB"] == "t-codex"
-            shell.homePath.append(AgentChatDestination(workspaceID: codex ? "ws-web" : "ws-cmux", tabID: codex ? "t-codex" : "t-claude"))
+            shell.chiefPath.append(AgentChatDestination(workspaceID: codex ? "ws-web" : "ws-cmux", tabID: codex ? "t-codex" : "t-claude"))
         case "harness-switch":
             // What's New clip (2026-12-05-iphone-switch-agent-and-fork): an empty Claude Code tab on a
             // Mac that also offers Codex; its picker's pick of Codex's model makes Codex the chat's agent.
             let script = DemoStartScript("bound", catalog: DemoStartScript.twoAgentCatalog)
             AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
             await pause(3.5)
             let macID = shell.store.workspace(id: "ws-cmux")?.macID ?? ""
             AgentSessionDirectory.shared.existingStore(id: "t-claude", macID: macID)?.setHarness("codex", model: "luna-2")
         case "kbd-chat":
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "kbd-tab":
             shell.store.requestOpen(tabID: "t-claude", in: "ws-cmux")
             shell.tab = .workspaces
@@ -425,8 +424,8 @@ struct DemoDriver {
                 await pause(1.0)
                 if let ws = shell.creator.create(start: .agent("claude")) { shell.workspacesPath.append(ws) }
             } else {
-                shell.tab = .home
-                shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+                shell.tab = .chief
+                shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
             }
         case "kbd-feed":
             shell.showFeedForDemo()
@@ -439,8 +438,8 @@ struct DemoDriver {
                 summary.status = .idle
                 return MockAgentSession(summary: summary, richFirstTurn: false, history: true)
             }
-            shell.tab = .home
-            shell.homePath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "voice-terminal":
             // Codex running in the zsh tab: voice mode is offered only while an agent runs there.
             if let w = shell.store.workspaces.firstIndex(where: { $0.id == "ws-cmux" }),
@@ -458,6 +457,7 @@ struct DemoDriver {
         case "swipe-between-tabs": await swipeBetweenTabs()
         case _ where Self.feedClosedTabsNames.contains(name): await feedClosedTabs(name)
         case _ where Self.pageNoticeNames.contains(name): await pageNotice(name)
+        case _ where Self.linkNoticeNames.contains(name): await linkNotice(name)
         case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
         case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
@@ -863,6 +863,38 @@ struct DemoDriver {
         step("plan done")
     }
 
+    /// The App Review demo's website terminal (`CMUX_MOBILE_REVIEW_DEMO=1`), sent each command of
+    /// `CMUX_MOBILE_DEMO_TERMINAL_COMMANDS` (separated by `;;`) through its composer's own send,
+    /// `CMUX_MOBILE_DEMO_TERMINAL_PAUSE` seconds apart (default 3): recordings of the demo shell's
+    /// answers on a simulator that takes no taps.
+    private func reviewTerminal() async {
+        let env = ProcessInfo.processInfo.environment
+        let commands = (env["CMUX_MOBILE_DEMO_TERMINAL_COMMANDS"] ?? "pwd")
+            .components(separatedBy: ";;")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let pace = env["CMUX_MOBILE_DEMO_TERMINAL_PAUSE"].flatMap(Double.init) ?? 3
+        let tabID = "review-t-web-zsh"
+        step("review-terminal start")
+        shell.tab = .workspaces
+        guard await until(30, { shell.store.workspace(id: "review-ws-web") != nil }),
+              let ws = shell.store.workspace(id: "review-ws-web") else { return step("review-terminal no workspace") }
+        shell.store.requestOpen(tabID: tabID, in: ws.id)
+        shell.workspacesPath = [ws]
+        await pause(1.5)
+        WorkspaceDemoDirector.shared.post(.activate(tabID))
+        guard await until(20, { shell.terminalTabs.model(forTabID: tabID) != nil }),
+              let model = shell.terminalTabs.model(forTabID: tabID) else { return step("review-terminal no model") }
+        await pause(pace)
+        for command in commands {
+            model.composerText = command
+            model.send()
+            step("review-terminal sent \(command)")
+            await pause(pace)
+        }
+        step("review-terminal done")
+    }
+
     /// Live end to end (real Mac): the paired Mac's first terminal, with its colors printed in it,
     /// so a capture shows the terminal in that Mac's terminal theme (`cmux_next_pair_e2e.py --theme`).
     private func liveTerminal() async {
@@ -1048,14 +1080,12 @@ struct DemoDriver {
         await pause(2.0)
     }
 
-    /// Home list, open Chief, send (receipt, Chief's tapback, typing, reply),
-    /// tapback Chief's reply, send again, scroll, back to the list.
+    /// The Chief tab (its root is the conversation), send (receipt, Chief's tapback, typing,
+    /// reply), tapback Chief's reply, send again, scroll.
     private func chief() async {
         let hook = ChiefDemoHook.shared
-        shell.tab = .home
+        shell.tab = .chief
         await pause(2.4)
-        shell.homePath.append(ChiefRoute())
-        await pause(2.6)
         hook.lab("send thanks! what's the status?")
         await pause(6.5)
         // The tapback bar has no lab verb upstream; react through the store.
@@ -1066,8 +1096,6 @@ struct DemoDriver {
         hook.scroll(toTop: true)
         await pause(2.2)
         hook.scroll(toTop: false)
-        await pause(1.8)
-        if !shell.homePath.isEmpty { shell.homePath.removeLast() }
         await pause(2.5)
     }
 
@@ -1082,9 +1110,7 @@ struct DemoDriver {
     private func chiefSettings() async {
         let hook = ChiefDemoHook.shared
         let session = ChiefSession.shared
-        shell.tab = .home
-        await pause(1.5)
-        shell.homePath.append(ChiefRoute())
+        shell.tab = .chief
         await pause(2.0)
         mark("header taken over: \(hook.headerTakenOver)")
         hook.openSettings()
@@ -1103,9 +1129,9 @@ struct DemoDriver {
     /// The UI test taps Call (CMUX_MOBILE_CALL_DEMO=1: the scripted call link).
     private func callScope() async {
         ChiefSources.shared.showDemoCloudChief(named: "Atlas")
-        shell.tab = .home
+        shell.tab = .chief
         await pause(1.5)
-        shell.homePath.append(ChiefRoute(place: .mac))
+        shell.openInChief(.chief(.mac))
         await pause(2.0)
         ChiefDemoHook.shared.openSettings()
         mark("mac chief info")
@@ -1113,12 +1139,12 @@ struct DemoDriver {
 
     private func chiefParity() async {
         let hook = ChiefDemoHook.shared
-        shell.tab = .home
+        shell.tab = .chief
         mark("home")
         await pause(2.5)
-        // Home's compose opens Chief with the keyboard up (SPEC 1.4).
+        // Message Chief: the root conversation with the keyboard up (SPEC 1.4).
         mark("compose chief")
-        shell.homePath.append(ChiefRoute(focusesComposer: true))
+        shell.openInChief(.chiefComposing(ChiefSources.shared.primaryPlace))
         await pause(2.0)
         mark("compose chief send")
         hook.lab("send what's the status?")
@@ -1133,8 +1159,38 @@ struct DemoDriver {
         hook.photoLab("close")
         await pause(2.0)
         mark("back")
-        if !shell.homePath.isEmpty { shell.homePath.removeLast() }
+        if !shell.chiefPath.isEmpty { shell.chiefPath.removeLast() }
         await pause(2.5)
+        mark("end")
+    }
+
+    /// Chief videos with no touches and no Photos access (the What's New clip,
+    /// release-notes/next/clips/2026-12-06-iphone-chief-videos.json): a sample video attached as
+    /// Files hands one over, its card prepared, sent, answered by the demo Chief and played.
+    private func chiefVideosTour() async {
+        let hook = ChiefDemoHook.shared
+        shell.tab = .chief
+        let sample = DemoVideoSeed.samples[0]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(sample.name)
+        try? FileManager.default.removeItem(at: url)
+        do {
+            try await Task.detached(priority: .userInitiated) { try await DemoVideoSeed.write(sample, to: url) }.value
+        } catch {
+            mark("video tour: no sample (\(error))")
+            return
+        }
+        await pause(1.5)
+        mark("video attach \(hook.photoLab("video \(url.path)"))")
+        // Send once the card is ready (Send is held while it prepares).
+        for _ in 0..<40 {
+            await pause(0.5)
+            if hook.photoLab("send") == "ok" { break }
+        }
+        mark("video sent")
+        await pause(5.0)
+        mark("video play \(hook.photoLab("play"))")
+        await pause(4.0)
+        hook.photoLab("close")
         mark("end")
     }
 
@@ -1290,16 +1346,15 @@ struct DemoDriver {
         let tabs = WorkspaceDemoDirector.shared
         store.requestOpen(tabID: "t-claude", in: "ws-cmux")
         mark("home")
-        shell.tab = .home
+        shell.tab = .chief
         await pause(2.4)
         mark("chief")
-        shell.homePath.append(ChiefRoute())
         await pause(2.4)
         mark("chief send")
         _ = ChiefDemoHook.shared.lab("send thanks! what's the status?")
         await pause(6.0)
         mark("home back")
-        if !shell.homePath.isEmpty { shell.homePath.removeLast() }
+        if !shell.chiefPath.isEmpty { shell.chiefPath.removeLast() }
         await pause(2.0)
         mark("workspaces")
         shell.tab = .workspaces
@@ -1511,13 +1566,15 @@ final class DemoStartScript {
         AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
                            models: [AgentModelChoice(id: "opus-9", name: "Opus 9", efforts: ["low", "medium", "high"], defaultEffort: "high"),
                                     AgentModelChoice(id: "sonnet-9", name: "Sonnet 9", efforts: ["low", "medium", "high"], defaultEffort: "medium")],
-                           defaultModel: "opus-9", askingModes: ["default", "plan"], startEffort: "high",
-                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "plan", name: "Plan")]),
+                           defaultModel: "opus-9", startEffort: "high",
+                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "plan", name: "Plan"),
+                                           AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions")]),
         AgentHarnessChoice(id: "codex", name: "Codex", family: "codex",
                            models: [AgentModelChoice(id: "luna-2", name: "Luna 2", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
                                     AgentModelChoice(id: "sol-2", name: "Sol 2", efforts: ["low", "medium", "high"], defaultEffort: "high")],
-                           defaultModel: "sol-2", askingModes: ["ask"], startEffort: "medium",
-                           reportedModes: [AgentSettingChoice(id: "ask", name: "Ask")]),
+                           defaultModel: "sol-2", startEffort: "medium",
+                           reportedModes: [AgentSettingChoice(id: "ask", name: "Ask"),
+                                           AgentSettingChoice(id: "agent-full-access", name: "Agent (full access)")]),
     ])
 
     init(_ script: String, catalog shown: AgentCatalog? = nil) {

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserProxy, type Tunnel, loopbackAuthority } from "../apps/cmux-bridge/src/browser.ts";
+import { BrowserProxy, type Tunnel, dialFailure, loopbackAuthority } from "../apps/cmux-bridge/src/browser.ts";
 import { selfCommand, terminalCommand, terminalLauncher } from "../apps/cmux-bridge/src/config.ts";
 
 const hmac = (secret: string, message: string) => createHmac("sha256", secret).update(message).digest("hex");
@@ -126,4 +126,26 @@ test("a compiled bridge is its own CLI; a fixed token gets a launcher file, neve
   expect(text).toContain(`export CMUX_CLOUD_V2_TOKEN='to'\\''ken'`);
   expect(text).toContain(`export CMUX_CLOUD_V2_URL='http://127.0.0.1:1'`);
   expect(text).toContain(`exec '/Apps/bridge-real' term --clear "$@"`);
+});
+
+test("a tunnel that does not open says why: nothing listens on the port, or the machine did not answer", async () => {
+  expect(dialFailure(new Error("connect ECONNREFUSED 127.0.0.1:3999"))).toBe("refused");
+  expect(dialFailure(new Error("machine m_one is not connected"))).toBe("unreachable");
+  expect(dialFailure("timeout")).toBe("unreachable");
+
+  const proxy = new BrowserProxy(async (_machine, port) => {
+    throw new Error(port === 3999 ? "connect ECONNREFUSED 127.0.0.1:3999" : "no such machine");
+  });
+  const route = await proxy.route("m_one");
+  const nonce = "cd".repeat(32);
+  const head = (authority: string) => connectHead(authority, `CMUX ${route.username}:${nonce}:${hmac(route.password, `cmux-client-v1\n${nonce}\n${authority}`)}`);
+  const refused = await ask(route.port, head("localhost:3999"));
+  expect(refused.startsWith("HTTP/1.1 502 ")).toBe(true);
+  expect(refused).toContain("\r\nX-Cmux-Reason: refused\r\n");
+  const gone = await ask(route.port, head("localhost:3000"));
+  expect(gone.startsWith("HTTP/1.1 502 ")).toBe(true);
+  expect(gone).toContain("\r\nX-Cmux-Reason: unreachable\r\n");
+  // A refusal of the proxy's own (no proof) names no reason.
+  expect(await ask(route.port, connectHead("localhost:3000"))).not.toContain("X-Cmux-Reason");
+  proxy.close();
 });

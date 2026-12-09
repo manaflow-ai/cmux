@@ -226,6 +226,12 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
     /// One button beside the text (Retry). A toast with one stays up longer and a tap on its
     /// text doesn't dismiss it.
     public let action: Action?
+    /// It holds something the person would lose (unsent text): it stays until they act on it or
+    /// dismiss it, instead of going after `lifetime`.
+    public let staysUntilDismissed: Bool
+    /// How long it stays, when its caller knows better than the default (`lifetime`): a line that
+    /// says why the screen moved stays long enough to read it.
+    public let shownFor: Duration?
 
     public struct Action: Sendable, Hashable {
         public let title: String
@@ -241,15 +247,21 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
         public func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
-    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil) {
+    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil,
+                staysUntilDismissed: Bool = false, shownFor: Duration? = nil) {
         self.symbol = symbol
         self.text = text
         self.detail = detail
         self.action = action
+        self.staysUntilDismissed = staysUntilDismissed
+        self.shownFor = shownFor
     }
 
     /// How long it stays up: long enough to read a reason and reach its button.
-    public var lifetime: Duration { action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3) }
+    public var lifetime: Duration {
+        if let shownFor { return shownFor }
+        return action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3)
+    }
 }
 
 extension View {
@@ -261,8 +273,9 @@ extension View {
     /// SwiftUI content gets the room as a safe-area inset. A UIKit list that runs under the bars
     /// (`ignoresSafeArea`, the Workspaces list) ignores that inset too; it reads the slot's height
     /// from `\.cmuxMobileBannerInset` and carries it with ``BannerContentInset``.
-    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil) -> some View {
-        modifier(BannerSlot(state: state, retry: retry))
+    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil,
+                                 onDismiss: (() -> Void)? = nil) -> some View {
+        modifier(BannerSlot(state: state, retry: retry, onDismiss: onDismiss))
     }
 
     /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
@@ -343,6 +356,7 @@ private struct ToastHost: View {
                     .transition(.opacity.combined(with: .offset(y: -12)))
                     .id(value.id)
                     .task(id: value.id) {
+                        guard !value.staysUntilDismissed else { return }
                         try? await Task.sleep(for: value.lifetime)
                         if toast?.id == value.id { toast = nil }
                     }
@@ -361,7 +375,7 @@ private struct ToastHost: View {
     @ViewBuilder private func card(_ value: CmuxMobileToast) -> some View {
         if value.detail == nil, value.action == nil {
             HStack(spacing: 8) {
-                if let symbol = value.symbol { Image(systemName: symbol) }
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
                 Text(value.text)
             }
             .font(theme.type.meta.weight(.semibold))
@@ -372,7 +386,7 @@ private struct ToastHost: View {
             .glassEffect(.regular, in: .capsule)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let symbol = value.symbol { Image(systemName: symbol) }
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(value.text)
                     if let detail = value.detail {

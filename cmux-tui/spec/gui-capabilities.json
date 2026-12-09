@@ -325,6 +325,11 @@
       "`move-tab-to-column` `pane_id`: the new column's pane takes the",
       "client-minted public id, so the dock shows in the input's turn."
     ]},
+    {"case": "tabSplitClientPane", "wire": "tab-split-client-pane-v1", "tier": "optional", "doc": [
+      "`move-tab-to-split` `pane_id`: the new pane takes the client-minted",
+      "public id, so Move Tab to New Split shows its pane in the input's",
+      "turn. Without it the split shows at the daemon's reply."
+    ]},
     {"case": "tabRestart", "wire": "tab-restart-v1", "tier": "optional", "doc": [
       "`restart-tab`: a terminal tab whose shell ended restarts under the",
       "same terminal id (Unix daemons)."
@@ -831,6 +836,11 @@
     {"case": "layoutRevisionFence", "wire": "layout-revision-fence-v1", "tier": "optional", "doc": [
       "Screens report monotonic `layout_revision`, and layout size writes accept",
       "`expected_layout_revision`, rejecting stale writes with `stale-layout-revision`."
+    ]},
+    {"case": "daemonTakeover", "wire": "daemon-takeover-v1", "tier": "optional", "doc": [
+      "`server ensure --take-over-from PID:GENERATION`: a new bundled owner takes the running owner's",
+      "listener and session warm (RFD 0082 path 4), so a version handoff loses no output",
+      "(DaemonVersionHandoff.takeOverCapability); an owner without it is stopped and restarted."
     ]}
   ]
 }

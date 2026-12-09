@@ -223,8 +223,20 @@ export class ChiefHost {
     return (listed.chiefs ?? []).map(chiefRecord);
   }
 
+  /** The Chief records and whether creating additional Chiefs is enabled (`can_create`). */
+  async listWithPolicy(): Promise<{ chiefs: HomeChief[]; canCreate: boolean }> {
+    const listed = await this.host.call<{ chiefs?: Record<string, unknown>[]; can_create?: boolean }>(
+      "cmux.chief.profile.list",
+      SELECTORS,
+    );
+    return {
+      chiefs: (listed.chiefs ?? []).map(chiefRecord),
+      canCreate: listed.can_create !== false,
+    };
+  }
+
   /** The raw list (the Home page checks the relay reaches its own owner). */
-  rawList(): Promise<{ chiefs?: Record<string, unknown>[] }> {
+  rawList(): Promise<{ chiefs?: Record<string, unknown>[]; can_create?: boolean }> {
     return this.host.call("cmux.chief.profile.list", SELECTORS);
   }
 

@@ -258,7 +258,10 @@ const cmuxButton = (id: string, title: string, destructive = false) => ({
 export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", AccountsCmux> = {
   signedIn: {
     title: "cmux Account",
+    name: "Sam Okafor",
     detail: "sam@example.com",
+    avatar: null,
+    initials: "SO",
     status: "Signed in",
     statusKind: "success",
     busy: false,
@@ -268,7 +271,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signedOut: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signed out",
     statusKind: "quiet",
     busy: false,
@@ -279,7 +285,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signingIn: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signing in…",
     statusKind: "neutral",
     busy: true,
@@ -314,13 +323,14 @@ export type MockExtensionApp = {
   stored: Record<string, unknown>;
 };
 
-/** A project of the mock session host: its repository's recipe files and the saved override. */
+/** A project of the mock session host: its repository's recipe files, optional git repo metadata, and saved override. */
 export type MockWorktreeProject = {
   path: string;
   name: string;
   repository: WorktreeRecipe;
   saved?: WorktreeRecipe;
   files: string[];
+  repo?: { root: string; top: string; name: string; branch?: string; github?: string };
 };
 
 /** One change in the mock's durable settings history (cmux-config `HistoryEntry`). */
@@ -930,16 +940,54 @@ export class MockSettingsProvider {
       },
       "cmux.settings.extensions.set": (params) =>
         this.setExtensionSettings(params as { app: string; values: Record<string, unknown> }),
-      // Settings > Agents > Worktree Setup: the session host's ops through the page relay.
-      "cmux.settings.worktree.list": () => ({
-        projects: this.worktreeProjects.map((project) => ({
-          path: project.path,
-          name: project.name,
-          state: "present",
-          overlay: project.saved ? { worktree: project.saved } : {},
-        })),
-        sources: [],
-      }),
+      // Settings > Agents > Worktree Setup & Environments: the session host's ops through the page relay.
+      "cmux.settings.worktree.list": () => {
+        const repos: Record<string, { root: string; top: string; name: string; branch?: string; github?: string }> = {};
+        for (const project of this.worktreeProjects) {
+          if (project.repo) repos[project.path] = project.repo;
+        }
+        return {
+          projects: this.worktreeProjects.map((project) => ({
+            path: project.path,
+            name: project.name,
+            state: "present",
+            overlay: project.saved ? { worktree: project.saved } : {},
+          })),
+          ...(Object.keys(repos).length > 0 ? { repos } : {}),
+          sources: [],
+        };
+      },
+      "cmux.settings.worktree.icon": (params) => {
+        const { path, repo } = (params ?? {}) as { path?: string; repo?: string };
+        if (path && this.worktreeIcons.has(path)) return this.worktreeIcons.get(path)!;
+        if (repo && this.worktreeIcons.has(repo)) return this.worktreeIcons.get(repo)!;
+        const owner = repo?.split("/")[0]?.toLowerCase();
+        if (owner && this.worktreeIcons.has(`owner:${owner}`)) return this.worktreeIcons.get(`owner:${owner}`)!;
+        return {};
+      },
+      "cmux.settings.worktree.pick_folder": () => {
+        if (!this.pickedWorktreeFolder) return {};
+        const picked = this.pickedWorktreeFolder;
+        return {
+          path: picked.path,
+          name: picked.name,
+          ...(picked.repo ? { repo: picked.repo } : {}),
+        };
+      },
+      "cmux.settings.worktree.github_repos": (params) => {
+        const query =
+          typeof (params as { query?: unknown })?.query === "string"
+            ? (params as { query: string }).query.trim().toLowerCase()
+            : "";
+        const filtered = query
+          ? this.worktreeGitHubRepos.filter((repo) => repo.full_name.toLowerCase().includes(query))
+          : this.worktreeGitHubRepos;
+        return {
+          repos: filtered,
+          truncated: false,
+          connected: this.worktreeGitHubConnected,
+        };
+      },
       "cmux.settings.worktree.save": (params) => {
         const { path, worktree } = params as { path: string; worktree: WorktreeRecipe | null };
         this.worktreeProjects = this.worktreeProjects.map((project) => {
@@ -1484,7 +1532,7 @@ export class MockSettingsProvider {
   /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
    * host without the part (the switch off, signed out, or a failed read). */
   billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
-  /** Settings > Cloud > Included models; null: this host has no such part (the section is hidden). */
+  /** Settings > Models > Included models; null: this host has no such part (the section is hidden). */
   inference: InferenceTiers | null = null;
   inferenceRefuses = false;
 
@@ -1789,6 +1837,17 @@ export class MockSettingsProvider {
 
   /** While set, `cmux.settings.worktree.read` answers only once it resolves (a slow host). */
   worktreeReadHold: Promise<void> | null = null;
+  /** Optional icons keyed by folder path, `owner/repo`, or `owner:<login>` for `cmux.settings.worktree.icon`. */
+  worktreeIcons = new Map<string, { src?: string; glyph?: string }>();
+  /** Optional folder returned by `cmux.settings.worktree.pick_folder` in tests. */
+  pickedWorktreeFolder: {
+    path: string;
+    name: string;
+    repo?: { root: string; top: string; name: string; branch?: string; github?: string };
+  } | null = null;
+  /** Connected GitHub repos returned by `cmux.settings.worktree.github_repos` in tests. */
+  worktreeGitHubRepos: Array<{ full_name: string; private: boolean; default_branch?: string }> = [];
+  worktreeGitHubConnected = false;
   /** Settings > Agents > Worktree Setup: the session host's projects and each one's recipe files. */
   worktreeProjects: MockWorktreeProject[] = [
     {
@@ -2720,8 +2779,8 @@ export class MockSettingsProvider {
       { name: "orange", swatch: "#B07A45", fill: "#E0C3A3" },
     ],
     theme: {
-      levels: ["room", "workspace", "terminal"],
-      current: { room: null, workspace: "Dracula", terminal: null },
+      levels: ["room", "workspace"],
+      current: { room: null, workspace: "Dracula" },
       config: { ...mockThemeColors.find((theme) => theme.name === "Apple System Colors")!, name: "" },
     },
     terminal: { ghostty_config: "~/.config/ghostty/config", shell_integration: "zsh" },

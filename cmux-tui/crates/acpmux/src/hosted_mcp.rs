@@ -358,33 +358,10 @@ async fn mint(cmux: &std::ffi::OsStr, origin: Option<&str>) -> Result<Minted, St
 /// The reply to request `id` in a hosted server's answer, a JSON body (one message or a batch)
 /// or a `text/event-stream`.
 pub fn reply_for(content_type: &str, body: &str, id: &Value) -> Option<Value> {
-    let messages: Vec<Value> = if content_type.to_ascii_lowercase().starts_with("text/event-stream")
-    {
-        let mut out = Vec::new();
-        let mut data = String::new();
-        for line in body.lines().chain(std::iter::once("")) {
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            if line.is_empty() {
-                if let Ok(value) = serde_json::from_str::<Value>(&data) {
-                    out.push(value);
-                }
-                data.clear();
-            } else if let Some(rest) = line.strip_prefix("data:") {
-                if !data.is_empty() {
-                    data.push('\n');
-                }
-                data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
-            }
-        }
-        out
-    } else {
-        match serde_json::from_str::<Value>(body) {
-            Ok(Value::Array(items)) => items,
-            Ok(one) => vec![one],
-            Err(_) => return None,
-        }
-    };
-    messages.into_iter().find(|m| m.get("id") == Some(id) && m.get("method").is_none())
+    cmux_mcp_connect::wire::response_messages(content_type, body)
+        .ok()?
+        .into_iter()
+        .find(|m| m.get("id") == Some(id) && m.get("method").is_none())
 }
 
 enum Sent {

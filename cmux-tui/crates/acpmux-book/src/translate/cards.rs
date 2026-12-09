@@ -30,7 +30,6 @@ const PEER: (&str, usize) = ("peer", 256);
 const PEER_NAME: (&str, usize) = ("peerName", 256);
 const PAIR_ERROR: (&str, usize) = ("error", 1024);
 const FILE: (&str, usize) = ("file", 512);
-const COACH_ID: (&str, usize) = ("coachId", 64);
 const PRESET: (&str, usize) = ("preset", 128);
 
 /// An agent pair's pause reasons, as the view reads them; any other reads as the first.
@@ -52,7 +51,6 @@ const UNDECIDED: u8 = 0;
 pub(super) enum CardKind {
     AgentPair,
     Memory,
-    Coach,
     Preset,
     Offers,
     PlanBuild,
@@ -63,7 +61,6 @@ impl CardKind {
         match self {
             CardKind::AgentPair => "agentPair",
             CardKind::Memory => "memoryOffer",
-            CardKind::Coach => "promptCoach",
             CardKind::Preset => "presetApproval",
             CardKind::Offers => "sessionOffer",
             CardKind::PlanBuild => "plan_build",
@@ -74,7 +71,7 @@ impl CardKind {
         match self {
             CardKind::AgentPair | CardKind::PlanBuild => 4,
             CardKind::Memory | CardKind::Preset => 16,
-            CardKind::Coach | CardKind::Offers => 8,
+            CardKind::Offers => 8,
         }
     }
 }
@@ -106,10 +103,6 @@ enum Facts {
         accepted: u8,
         dismissed: u8,
         created: bool,
-    },
-    /// `None` while offered, the rewrite's corrections once it came.
-    Coach {
-        corrections: Option<u32>,
     },
     Preset {
         requests: u32,
@@ -325,7 +318,6 @@ impl State {
                 &[(PEER, base), (PEER_NAME, base), (PAIR_ERROR, if *error { base } else { None })]
             }
             Facts::Memory { .. } => &[(FILE, base)],
-            Facts::Coach { .. } => &[(COACH_ID, card.listed.first().map(|listed| listed.line))],
             Facts::Preset { .. } => &[(PRESET, newest)],
             Facts::Offers { .. } | Facts::PlanBuild { .. } => &[],
         };
@@ -378,11 +370,6 @@ fn card_row(card: &Card) -> OwnedRow {
             put("dismissed", bits(*dismissed));
             if *created {
                 put("created", Value::Bool(true));
-            }
-        }
-        Facts::Coach { corrections } => {
-            if let Some(corrections) = corrections {
-                put("corrections", Value::from(*corrections));
             }
         }
         Facts::Preset { requests, outcome } => {
@@ -455,8 +442,6 @@ pub(super) fn record(
         "agent_pair_resumed" => resumed(state, &msg, at, out)?,
         "memory_offer" => memory_offer(state, &msg, at, out)?,
         "memory_resolved" => memory_resolved(state, &msg, at, out)?,
-        "coach_offer" => coach_offer(state, &msg, at, out)?,
-        "coach" => coach(state, &msg, at, out)?,
         "preset_approval_request" => preset_request(state, &msg, at, out)?,
         "preset_approval_decision" => preset_decision(state, &msg, at, out)?,
         "session_offer" => session_offer(state, &msg, at, out)?,
@@ -716,55 +701,6 @@ fn memory_resolved(
     let done = usize::try_from(settled).is_ok_and(|settled| settled >= all);
     state.patch_card(index, done, out);
     Ok(())
-}
-
-/// `coach_offer`: the card in its offered state; the page asks for the rewrite once, under its
-/// own settings, and draws nothing until `coach` patches it (decision 253, a).
-fn coach_offer(
-    state: &mut State,
-    msg: &Map<String, Value>,
-    at: At<'_>,
-    out: &mut input::Output<'_>,
-) -> Result<(), Error> {
-    let Some(coach) = str_of(msg, "coachId") else {
-        state.refused();
-        return Ok(());
-    };
-    let key = key(CardKind::Coach, coach);
-    if state.card_at(key).is_some() {
-        return Ok(());
-    }
-    state.cut_once(msg, COACH_ID);
-    let facts = Facts::Coach { corrections: None };
-    state.open_card(CardKind::Coach, key, facts, vec![listed(key, at, BASE)], false, out)
-}
-/// `coach`: the rewrite, onto its offered card, or a card of its own whole.
-fn coach(
-    state: &mut State,
-    msg: &Map<String, Value>,
-    at: At<'_>,
-    out: &mut input::Output<'_>,
-) -> Result<(), Error> {
-    let coach = str_of(msg, "coachId");
-    let rewrite =
-        msg.get("rewrite").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty());
-    let (Some(coach), true) = (coach, rewrite) else {
-        state.refused();
-        return Ok(());
-    };
-    let corrections = count(msg, "corrections").map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX));
-    let key = key(CardKind::Coach, coach);
-    if let Some(index) = state.card_at(key)
-        && let Some(card) = state.cards.get_mut(index)
-    {
-        card.facts = Facts::Coach { corrections: Some(corrections) };
-        card.listed.push(listed(key, at, DECISION));
-        state.patch_card(index, true, out);
-        return Ok(());
-    }
-    state.cut_once(msg, COACH_ID);
-    let facts = Facts::Coach { corrections: Some(corrections) };
-    state.open_card(CardKind::Coach, key, facts, vec![listed(key, at, BASE)], true, out)
 }
 
 /// The preset approval's key, `[preset, digest]`, by the `text()` rule.

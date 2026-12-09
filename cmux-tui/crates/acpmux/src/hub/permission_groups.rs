@@ -548,7 +548,9 @@ impl Hub {
         if !matches!(choice.as_str(), "allow_once" | "allow_chat" | "deny") {
             return Err(RpcError::invalid_params("unknown decision"));
         }
-        // A Web answer allows once or denies: it never grants the chat.
+        // A Web answer allows once or denies: it never grants the chat. Nor does the owner's
+        // phone's (T45): a group allow counts only as an enrolled Mac's signed one-time allow of
+        // every member (`mac_approvers.rs`), and no signature grants a chat.
         if control == Control::Web && choice == "allow_chat" {
             return Err(super::web_control::lasting_grant_refused("allow_chat"));
         }

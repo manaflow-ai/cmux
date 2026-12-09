@@ -1,4 +1,4 @@
-import { isCloudChatFolder } from "./folderlessCloud";
+import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
 import {
   githubFolder,
   githubFolderRepo,
@@ -9,7 +9,7 @@ import {
 } from "./githubRepos";
 import { githubRepository } from "./githubRepository";
 import type { StringKey } from "./i18n";
-import { isAgentHome, projectLabel } from "./sessionList";
+import { activityTime, isAgentHome, projectLabel } from "./sessionList";
 
 type GitHubAction = "connect" | "refresh" | "retry";
 
@@ -53,10 +53,11 @@ export function githubSource(state: GitHubPickerState): {
   return { status: "composer.envConnected" };
 }
 
-/// Add project's GitHub row, on its right: the status's words, and the connected account's name once the
-/// repositories are read (Cloud v2 answers the account of this Mac's gh login, cloudV2GitHub.ts).
-export function githubRowStatus(state: GitHubPickerState, t: (key: StringKey) => string): string {
-  const status = githubSource(state).status;
+/// Add project's GitHub row, on its right: the words of its status (`githubSource`'s, which the row reads itself:
+/// the row opens the GitHub page, and that page carries the status's action, Retry or Refresh), and the connected
+/// account's name once the repositories are read (Cloud v2 answers the account of this Mac's gh login,
+/// cloudV2GitHub.ts).
+export function githubRowStatus(state: GitHubPickerState, status: StringKey, t: (key: StringKey) => string): string {
   const account = status === "composer.envConnected" ? state.status?.account : undefined;
   return account ? `${t(status)} · ${account}` : t(status);
 }
@@ -83,6 +84,8 @@ export type CloudFolder = {
   home?: true;
   /// What tells this machine from another beside its name: the chat it ran last.
   note?: string;
+  /// When a chat last worked in it (its newest chat's activity), for the folder menu's recent list.
+  at?: number;
 };
 
 /// The Cloud folders the folder menu itself lists, under their machines' names: the folders chats worked in. A
@@ -92,8 +95,28 @@ export function menuCloudFolders(folders: readonly CloudFolder[]): CloudFolder[]
   return folders.filter((folder) => !folder.home);
 }
 
+/// A chat whose start failed before any turn completed: its folder is no place a chat worked (cmux#76192).
+/// `turnCount` counts dispatched turns, so a start whose first prompt went out and failed has 1; more means an
+/// earlier turn ran there.
+function neverStarted(session: { lane?: string; turnCount?: number; worked?: boolean }): boolean {
+  return (session.lane === "failed" || session.lane === "lost") && !session.worked && (session.turnCount ?? 0) <= 1;
+}
+
+/// The folders chats worked in on Cloud machines, grouped by machine. Never a chat's private folder
+/// (`~/chats/<chat>`), a folder of this Mac held for one chat (`~/chats/folders/<session>/<name>`), nor the folder
+/// of a chat that never started: a failed start leaves no project and no machine section behind (cmux#76192).
 export function cloudSourceFolders(
-  sessions: readonly { peer?: string; cwd?: string; host?: string }[],
+  sessions: readonly {
+    peer?: string;
+    where?: "cloud" | "device";
+    cwd?: string;
+    host?: string;
+    lane?: string;
+    turnCount?: number;
+    worked?: boolean;
+    activityAt?: number;
+    updatedAt?: number;
+  }[],
   machines: readonly { id: string; label: string; kind: string; detail?: string; disabled?: boolean }[],
   peerKinds: Readonly<Record<string, string>>,
 ): CloudFolder[] {
@@ -101,11 +124,15 @@ export function cloudSourceFolders(
   const groups = new Map<string, Map<string, CloudFolder>>();
   for (const session of sessions) {
     const peer = session.peer;
-    if (!peer || peerKinds[peer] !== "cloud") continue;
+    if (!peer || session.where === "device" || peerKinds[peer] !== "cloud") continue;
     const path = session.cwd?.replace(/\/+$/, "");
-    if (!path?.startsWith("/") || isCloudChatFolder(path) || isAgentHome(path)) continue;
+    if (!path?.startsWith("/") || isCloudChatFolder(path) || isCloudMirrorFolder(path) || isAgentHome(path)) continue;
+    if (neverStarted(session)) continue;
     const machine = byPeer.get(peer);
     const group = groups.get(peer) ?? new Map<string, CloudFolder>();
+    const used = activityTime(session);
+    const known = group.get(path);
+    if (known && used !== undefined && (known.at === undefined || used > known.at)) known.at = used;
     if (!group.has(path))
       group.set(path, {
         id: path,
@@ -114,6 +141,7 @@ export function cloudSourceFolders(
         machine: machine?.label === peer ? (session.host ?? peer) : (machine?.label ?? session.host ?? peer),
         stage: machine?.detail,
         ...(machine?.disabled ? { disabled: true } : {}),
+        ...(used !== undefined ? { at: used } : {}),
       });
     groups.set(peer, group);
   }

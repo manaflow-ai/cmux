@@ -327,7 +327,7 @@ import Testing
         #expect(start == CGRect(x: 0, y: header.y, width: 200, height: row.height))
     }
 
-    /// The group's line runs along the one row, at the header bar's left edge, in the group's color.
+    /// The group's line runs along the one row, inside its pill edge (where a header bar's would be), in the group's color.
     @Test func theOneRowCarriesTheGroupsLine() throws {
         let group = SidebarGroup(id: GroupID("g-coord"), name: "release-coord", color: .purple, workspaces: [ws("w-coord", "release-coord")])
         let layout = layout([.group(group)])
@@ -339,7 +339,7 @@ import Testing
         #expect(line.group == group.id)
         #expect(line.frame.minY == frame.minY)
         #expect(line.frame.maxY == frame.maxY)
-        #expect(line.frame.minX == SidebarStyle.groupBarX(membersMinX: frame.minX) + SidebarStyle.groupRailInset)
+        #expect(line.frame.minX == frame.minX + SidebarStyle.groupRailOffset())
         #expect(line.frame.width == SidebarStyle.groupBarWidth)
     }
 }

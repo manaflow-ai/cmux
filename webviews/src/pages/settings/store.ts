@@ -4,6 +4,7 @@
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
+import { PROJECT_GLYPHS, type ProjectGlyphName, type ProjectIcon } from "../../agent-session/acpmux/projectIcon";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -65,14 +66,13 @@ import {
   type AllotmentSet,
   type AllotmentView,
   type BillingSummary,
-  type CloudInferenceChange,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
   type AppUpdateAction,
+  type ChannelsState,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
-  type ChannelsState,
   type LibraryListing,
   type LibraryRun,
   type SharesState,
@@ -140,25 +140,58 @@ import {
   type DeveloperTokensRun,
   type DeveloperTokensState,
   type CloudPlanLimits,
+  type CloudInferenceChange,
   type VaultRun,
   type VaultRunReply,
   type VaultState,
   type CloudEnvironmentMethod,
 } from "./ops";
 
-/** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
-export type WorktreeProject = { path: string; name: string; saved?: WorktreeRecipe };
+/** Git repository metadata for a local project folder (matching the composer folder picker's `repos`). */
+export type WorktreeProjectRepo = { root: string; top?: string; name: string; branch?: string; github?: string };
 
-/** `project.list`'s projects still on disk. */
+/** One GitHub repository reachable through the cmux GitHub App (`cmux.settings.worktree.github_repos`). */
+export type ConnectedGitHubRepo = { fullName: string; isPrivate: boolean; defaultBranch?: string };
+
+/** One Settings > Agents > Worktree Setup / Environments project: folder, name, saved recipe, optional git repo. */
+export type WorktreeProject = { path: string; name: string; saved?: WorktreeRecipe; repo?: WorktreeProjectRepo };
+
+function readWorktreeProjectRepo(raw: unknown): WorktreeProjectRepo | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as { root?: unknown; top?: unknown; name?: unknown; branch?: unknown; github?: unknown };
+  if (typeof record.root !== "string" || !record.root || typeof record.name !== "string" || !record.name) {
+    return undefined;
+  }
+  return {
+    root: record.root,
+    top: typeof record.top === "string" && record.top ? record.top : record.root,
+    name: record.name,
+    ...(typeof record.branch === "string" && record.branch ? { branch: record.branch } : {}),
+    ...(typeof record.github === "string" && record.github ? { github: record.github } : {}),
+  };
+}
+
+/** `project.list`'s projects still on disk, paired with any git repository info the host attached. */
 export function readWorktreeProjects(value: unknown): WorktreeProject[] {
-  const list = (value as { projects?: unknown } | null)?.projects;
+  const payload = value as { projects?: unknown; repos?: unknown } | null;
+  const list = payload?.projects;
+  const repos =
+    payload?.repos && typeof payload.repos === "object" ? (payload.repos as Record<string, unknown>) : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((item): WorktreeProject[] => {
     const project = item as { path?: unknown; name?: unknown; state?: unknown; overlay?: { worktree?: unknown } };
     if (typeof project.path !== "string" || !project.path || project.state === "missing") return [];
     const name = typeof project.name === "string" && project.name ? project.name : project.path;
     const saved = project.overlay?.worktree;
-    return [{ path: project.path, name, ...(saved && typeof saved === "object" ? { saved: readRecipe(saved) } : {}) }];
+    const repo = repos ? readWorktreeProjectRepo(repos[project.path]) : undefined;
+    return [
+      {
+        path: project.path,
+        name,
+        ...(saved && typeof saved === "object" ? { saved: readRecipe(saved) } : {}),
+        ...(repo ? { repo } : {}),
+      },
+    ];
   });
 }
 
@@ -327,6 +360,9 @@ export class SettingsStore {
   private durableWanted = false;
   /** The newest read started; an older read finishing later is dropped. */
   private durableReads = 0;
+  /** Each card's last host answer, by the card's fixed name (`useCardMemory`): a section drawn
+   * again shows it in its first frame while the card's mount read runs. One entry per card. */
+  private readonly cardMemory = new Map<string, { account: string | null; value: unknown }>();
 
   constructor(
     private readonly client: SettingsClient,
@@ -385,19 +421,23 @@ export class SettingsStore {
     // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
-      this.listen("cmux.settings.accounts.changed", (accounts) =>
-        this.queryClient.setQueryData(settingsKeys.accounts, accounts),
-      ),
+      this.listen("cmux.settings.accounts.changed", (accounts) => {
+        const prev = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+        this.queryClient.setQueryData(settingsKeys.accounts, accounts);
+        const scopeOf = (state: AccountsState | undefined) =>
+          `${state?.cmux.detail ?? ""}\0${state?.teams?.options.find((option) => option.active)?.id ?? ""}`;
+        if (prev === undefined || scopeOf(prev) !== scopeOf(accounts)) {
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "cloudInference"] });
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
+        }
+      }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) =>
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
       ),
       this.listen("cmux.settings.devices.changed", (devices) =>
         this.queryClient.setQueryData(settingsKeys.devices, devices),
       ),
-      this.listen("cmux.settings.models.changed", (models) => {
-        if (models.personal.available) this.modelsRead(true);
-        this.queryClient.setQueryData(settingsKeys.models, models);
-      }),
+      this.listen("cmux.settings.models.changed", (models) => this.modelsPushed(models)),
       // Extension installed, removed or saved (hot reload): Extensions re-reads.
       this.listen("cmux.settings.extensions.changed", () => {
         for (const listener of this.extensionListeners) listener();
@@ -915,6 +955,13 @@ export class SettingsStore {
     call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
   };
 
+  /** Settings > Cloud's live Cloud ops (`cmux.cloud.*`, `cmux.app.action.run` for confirmed ops). */
+  readonly cloudCalls = {
+    call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
+    subscribe: <E>(stream: string, onEvent: (event: E) => void): Promise<() => void> =>
+      this.client.subscribe<E>(stream, onEvent),
+  };
+
   /** Settings > Updates' channels, with the way back to `ring` (the Channel row's value); null
    * when the host has no updater. */
   async channelsState(ring?: string): Promise<ChannelsState | null> {
@@ -1194,6 +1241,61 @@ export class SettingsStore {
     return { projects: readWorktreeProjects(reply.value), error: null, unavailable: false };
   }
 
+  /** Project favicon / GitHub owner avatar / framework glyph for a folder or GitHub `owner/repo`. */
+  async projectIcon(params: { path?: string; repo?: string }): Promise<ProjectIcon> {
+    if (!params.path && !params.repo) return {};
+    const reply = await this.request("cmux.settings.worktree.icon", params);
+    if (!reply.ok || !reply.value || typeof reply.value !== "object") return {};
+    const { src, glyph } = reply.value as { src?: unknown; glyph?: unknown };
+    return {
+      ...(typeof src === "string" && src.startsWith("data:image/") ? { src } : {}),
+      ...(PROJECT_GLYPHS.includes(glyph as ProjectGlyphName) ? { glyph: glyph as ProjectGlyphName } : {}),
+    };
+  }
+
+  /** Native macOS folder picker for Settings > Environments (`Add folder…`). */
+  async pickWorktreeFolder(): Promise<{ project: WorktreeProject | null; unsupported: boolean }> {
+    const reply = await this.request("cmux.settings.worktree.pick_folder", {});
+    if (!reply.ok) return { project: null, unsupported: isUnsupported(reply.error) };
+    const value = reply.value as { path?: unknown; name?: unknown; repo?: unknown } | null;
+    if (!value || typeof value.path !== "string" || !value.path) return { project: null, unsupported: false };
+    const name = typeof value.name === "string" && value.name ? value.name : value.path;
+    const repo = readWorktreeProjectRepo(value.repo);
+    return { project: { path: value.path, name, ...(repo ? { repo } : {}) }, unsupported: false };
+  }
+
+  /** Connected GitHub repositories reachable through the cmux GitHub App for Settings > Environments. */
+  async worktreeGitHubRepos(
+    query?: string,
+  ): Promise<{ repos: ConnectedGitHubRepo[]; truncated: boolean; connected: boolean; unsupported: boolean }> {
+    const reply = await this.request("cmux.settings.worktree.github_repos", query ? { query } : {});
+    if (!reply.ok) {
+      return { repos: [], truncated: false, connected: false, unsupported: isUnsupported(reply.error) };
+    }
+    const value = reply.value as { repos?: unknown; truncated?: unknown; connected?: unknown } | null;
+    const raw = Array.isArray(value?.repos) ? value.repos : [];
+    const repos: ConnectedGitHubRepo[] = raw.flatMap((entry) => {
+      if (!entry || typeof entry !== "object") return [];
+      const row = entry as { full_name?: unknown; private?: unknown; default_branch?: unknown };
+      if (typeof row.full_name !== "string" || !row.full_name.includes("/")) return [];
+      return [
+        {
+          fullName: row.full_name,
+          isPrivate: row.private !== false,
+          ...(typeof row.default_branch === "string" && row.default_branch
+            ? { defaultBranch: row.default_branch }
+            : {}),
+        },
+      ];
+    });
+    return {
+      repos,
+      truncated: value?.truncated === true,
+      connected: value?.connected === true,
+      unsupported: false,
+    };
+  }
+
   /** The recipe a new worktree of the project at `path` gets, and what each source says. */
   async worktreeRecipe(path: string): Promise<{ recipe: ResolvedWorktreeRecipe | null; error: string | null }> {
     const reply = await this.request("cmux.settings.worktree.read", { path });
@@ -1281,7 +1383,7 @@ export class SettingsStore {
     return this.request("cmux.settings.billing.summary", {});
   }
 
-  /** Settings > Cloud > Included models: the backend's inference status; the refusal where the host has none. */
+  /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
   async cloudInference(): Promise<Reply<InferenceTiers>> {
     return this.request("cmux.settings.cloud.inference.get", {});
   }
@@ -1499,8 +1601,38 @@ export class SettingsStore {
     return reply;
   }
 
+  /** Who the page's account is: its name, its address and its active team, null before the host
+   * sent its accounts. A card stamps what it remembers with the account it was drawn for. */
+  cardAccount(): string | null {
+    const accounts = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+    if (!accounts) return null;
+    const team = accounts.teams?.options.find((option) => option.active)?.id ?? null;
+    return JSON.stringify([accounts.cmux.name ?? null, accounts.cmux.detail, team]);
+  }
+
+  /** The card's last host answer (`useCardMemory`), undefined before its first. An answer kept for
+   * another account (a sign-out, a sign-in or a team switch since) is someone else's: it is dropped,
+   * and the card waits for its own read, as on a first visit. */
+  recallCard<T>(card: string): T | undefined {
+    this.forgetOtherAccounts(this.cardAccount());
+    return this.cardMemory.get(card)?.value as T | undefined;
+  }
+
+  /** Keeps `value` for `card`, stamped with `account`: the account the card was drawn for, so an
+   * answer that lands after a switch is never kept as the new account's. */
+  rememberCard(card: string, account: string | null, value: unknown): void {
+    const now = this.cardAccount();
+    this.forgetOtherAccounts(now);
+    if (account === now) this.cardMemory.set(card, { account, value });
+  }
+
+  private forgetOtherAccounts(account: string | null): void {
+    for (const [card, kept] of this.cardMemory) if (kept.account !== account) this.cardMemory.delete(card);
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.cardMemory.clear();
     clearTimeout(this.graceTimer);
     clearTimeout(this.modelsRetryTimer);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
@@ -2096,6 +2228,26 @@ export class SettingsStore {
     }
   }
 
+  /** A pushed Models state. The host pushes the card's state on any change of it (a Cloud runner's
+   * link, the team's keys), and before the card's first acpmux read that state says unavailable
+   * without having asked (cmux#74437). Such a push never stands in for a read: seeded into the
+   * cache, it made the section's `ensureQueryData` skip the read, so the card showed its error until
+   * Try again. A later unavailable push re-reads quietly, as an unavailable read does. */
+  private modelsPushed(models: ModelsState): void {
+    if (models.personal.available) {
+      this.modelsRead(true);
+      this.queryClient.setQueryData(settingsKeys.models, models);
+      return;
+    }
+    const state = this.queryClient.getQueryState<ModelsData>(settingsKeys.models);
+    // Never read: the section's own read asks the host when it opens.
+    if (state?.data === undefined) return;
+    // A read in flight or a re-read already scheduled answers for this push. The re-read is scheduled
+    // before the write, so the page the write redraws already draws it as loading, not as the error.
+    if (state.fetchStatus !== "fetching" && this.modelsRetryTimer === undefined) this.modelsRead(false);
+    this.queryClient.setQueryData(settingsKeys.models, models);
+  }
+
   /** One Models read's outcome: an available one ends the re-reads; an unavailable one schedules
    * the next (quietly for the first few, then backing off to ``MODELS_RETRY_MAX_MS``). */
   private modelsRead(available: boolean): void {
@@ -2181,7 +2333,13 @@ export function managedOf(state: SettingsState, key: string): ManagedInfo | null
 
 /** The current value of a row, falling back to the schema default before the first list. */
 export function valueOf(state: SettingsState, key: string): unknown {
-  const row = state.rows.get(key);
+  return valueOfRows(state.rows, key);
+}
+
+/** `valueOf` from the rows alone: the owner's value, else the schema's default. The search reads it,
+ * so its prepared text and its scoring read the same values. */
+export function valueOfRows(rows: SettingsState["rows"], key: string): unknown {
+  const row = rows.get(key);
   return row ? row.value : rowsByKey.get(key)?.default;
 }
 

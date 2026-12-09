@@ -54,20 +54,6 @@ class TreeResult(unittest.TestCase):
         self.assertEqual(tree_result.main(["said", "--dir", str(self.dir), "--job", "x", "--key", "k"]), 1)
 
 
-class Seen(unittest.TestCase):
-    def test_every_job_needs_its_exact_record_under_a_ref_read(self):
-        entries = {"refs/heads/feat-cmux-next": [{"key": "tree-result-api-workerd-1-aa", "created_at": "t1"}],
-                   "refs/heads/main": [{"key": "tree-result-api-workerd-2-bb", "created_at": "t2"}]}
-        found = tree_result.seen({"api-workerd-1": "aa", "api-workerd-2": "bb"}, entries)
-        self.assertEqual(found["api-workerd-1"]["ref"], "refs/heads/feat-cmux-next")
-        self.assertEqual(found["api-workerd-2"]["ref"], "refs/heads/main")
-        self.assertIsNone(tree_result.seen({"api-workerd-1": "a"}, entries)["api-workerd-1"])  # a prefix is no hit
-        self.assertIsNone(tree_result.seen({"api-workerd-3": "aa"}, entries)["api-workerd-3"])
-
-    def test_an_empty_key_is_no_hit(self):
-        self.assertEqual(tree_result.main(["seen", "--prefix", "tree-result-x-", "--ref", "r", "x-1="]), 1)
-
-
 class TheAction(unittest.TestCase):
     """.github/actions/tree-result: a pull request reuses, a push only where the caller opts in, and only a passed
     job saves."""

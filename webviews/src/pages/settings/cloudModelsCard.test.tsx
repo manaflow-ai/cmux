@@ -42,22 +42,36 @@ const pick = async (rendered: Rendered, id: string) => {
 };
 const ids = (rendered: Rendered) =>
   [...card(rendered).querySelectorAll<HTMLElement>("[data-connection]")].map((row) => row.dataset.connection);
+/** The store's next change (its cache or UI state), or now when `done()` already holds. */
+const storeChange = (rendered: Rendered, done: () => boolean) =>
+  new Promise<void>((resolve) => {
+    if (done()) {
+      resolve();
+      return;
+    }
+    const stop = rendered.store.subscribe(() => {
+      stop();
+      resolve();
+    });
+  });
 
-test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to Projects & Setup", async () => {
+test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup and legacy Environment vault removed", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
+  expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
-  expect(rendered.container.textContent).toContain("Cloud Workspaces");
+  expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
+  expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
 
 test.each([
   ["claude", "Shared Claude key"],
   ["codex", "Shared Codex key"],
-] as const)("Cloud Models shows a member's shared %s key without a personal connection", async (agent, label) => {
+] as const)("Cloud Models excludes team shared %s key", async (agent, label) => {
   const models: ModelsState = {
     ...mockModels.empty,
     organization: {
@@ -67,15 +81,6 @@ test.each([
     },
   };
   const rendered = await render(models);
-  expect(card(rendered).textContent).toContain(label);
-  expect(card(rendered).textContent).not.toContain("No connections yet");
-
-  await act(async () =>
-    rendered.provider.setModels({
-      ...models,
-      organization: { ...models.organization, keys: [{ agent, set: false, last4: null }] },
-    }),
-  );
   expect(card(rendered).textContent).not.toContain(label);
   expect(card(rendered).textContent).toContain("No connections yet");
 });
@@ -758,7 +763,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
     "claude",
     "copilot",
     "deepseek",
-    "gemini",
     "google",
     "grok",
     "kimi-code",
@@ -769,6 +773,8 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   ]) {
     expect(all).toContain(id);
   }
+  // Antigravity covers the Google models: no Gemini plan here either (listedInConnectPicker).
+  expect(all).not.toContain("gemini");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [
@@ -1020,7 +1026,7 @@ test.each(["claude", "chatgpt", "openai"])("an explicit Models add focus opens %
 });
 
 test.each(["deepseek", "openrouter"])("Cloud Add links open the Cloud %s form", async (provider) => {
-  const rendered = await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
+  await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 
@@ -1079,9 +1085,12 @@ test("a first Cloud models read before acpmux is ready re-reads quietly until th
   expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
 
   rendered.provider.models = structuredClone({ cloudHarnesses: ["claude"], ...mockModels.claudeForCloud });
-  for (let i = 0; i < 200 && ids(rendered).length === 0; i++) {
+  // Only the store's own timer reads again here. Each change it makes (a read starting, a read
+  // landing) draws in its own act, and no drawn state shows the error before the rows come.
+  const loaded = () => rendered.store.cacheView().models?.personal.available === true;
+  for (let i = 0; i < 50 && ids(rendered).length === 0; i++) {
     expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 10)));
+    await act(() => storeChange(rendered, loaded));
   }
   expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
   expect(card(rendered).querySelector("[data-models-connections-loading]")).toBeNull();
@@ -1107,5 +1116,46 @@ test("Cloud models shows its error only after the quiet re-reads, and a later re
   await act(async () => void (await rendered.store.refreshModels()));
   await settle();
   expect(alert()).toBeNull();
+  expect(ids(rendered)).toEqual(["claude-token"]);
+});
+
+for (const [path, cardId] of [
+  ["/settings/cloud", "cloudModels"],
+  ["/settings/models", "models"],
+] as const) {
+  test(`a Models push before the first read never stands in for it (${cardId})`, async () => {
+    // cmux#74437: the host pushes the card's state on any change, and before its first acpmux read
+    // that state says unavailable. Seeded into the cache, it made the section's read skip the host,
+    // so the card showed "Couldn't load model connections." on first open until Try again.
+    const loaded = structuredClone({ cloudHarnesses: ["claude"], ...mockModels.claudeForCloud });
+    const rendered = await render(loaded, "/settings/general");
+    const before = ops(rendered.provider, "cmux.settings.models.state").length;
+    const unread = structuredClone(mockModels.empty);
+    unread.personal.available = false;
+    await act(async () => rendered.provider.setModels(unread));
+    // What the host's read answers: acpmux's connections.
+    rendered.provider.models = loaded;
+    await act(async () => rendered.history.push(path));
+    await settle();
+    const shown = rendered.container.querySelector<HTMLElement>(`[data-card="${cardId}"]`)!;
+    expect(shown.querySelector('[role="alert"]')).toBeNull();
+    expect(shown.querySelectorAll("[data-connection]").length).toBeGreaterThan(0);
+    expect(ops(rendered.provider, "cmux.settings.models.state").length).toBeGreaterThan(before);
+  });
+}
+
+test("an unavailable Models push after a read re-reads quietly instead of showing the error", async () => {
+  const loaded = structuredClone({ cloudHarnesses: ["claude"], ...mockModels.claudeForCloud });
+  const rendered = await render(loaded, "/settings/cloud", { delayMs: 20, quietReads: 1_000 });
+  expect(ids(rendered)).toEqual(["claude-token"]);
+  const unavailable = structuredClone(mockModels.empty);
+  unavailable.personal.available = false;
+  await act(async () => rendered.provider.setModels(unavailable));
+  rendered.provider.models = loaded;
+  expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
+  for (let i = 0; i < 200 && ids(rendered).length === 0; i++) {
+    expect(card(rendered).querySelector('[role="alert"]')).toBeNull();
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 10)));
+  }
   expect(ids(rendered)).toEqual(["claude-token"]);
 });

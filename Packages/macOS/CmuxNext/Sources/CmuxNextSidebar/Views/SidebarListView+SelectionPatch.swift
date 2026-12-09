@@ -83,7 +83,7 @@ extension SidebarListViewComponents {
     func revealSelectionNow() {
         guard drag == nil, let clip = enclosingScrollView?.contentView, case let height = clip.bounds.height, height > 0,
               let item = selectionReveal(in: displayed, height: height) else { return }
-        let viewport = ListViewport(items: [item], viewport: height, content: max(displayed.totalHeight, height))
+        let viewport = ListViewport(items: [item], viewport: height, content: max(displayed.totalHeight + coveredEnds.bottom, height))
         let offset = clip.bounds.minY
         guard !viewport.isFullyVisible(item, at: offset, padding: 0) else { return }
         let target = viewport.reveal(item, from: offset, padding: SidebarLayout.revealPadding)

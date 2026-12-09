@@ -39,9 +39,10 @@ import Testing
             // One right edge: the bar's and every member's.
             for member in members {
                 #expect(member.frame.maxX == header.frame.maxX, "\(c): member ends at \(member.frame.maxX), header at \(header.frame.maxX)")
-                // The rail never touches a member's fill: the other half of its lane stays.
-                #expect(line.maxX + SidebarStyle.groupRailInset <= member.frame.minX,
-                        "\(c): rail ends at \(line.maxX), member fill starts at \(member.frame.minX)")
+                // One left edge too: the rail sits inside it and draws over the member's fill (Lawrence 2026-12-06).
+                #expect(member.frame.minX == header.frame.minX, "\(c): member starts at \(member.frame.minX), header at \(header.frame.minX)")
+                #expect(line.minX == member.frame.minX + SidebarStyle.groupRailOffset(),
+                        "\(c): rail starts at \(line.minX), member fill at \(member.frame.minX)")
             }
             // The rail spans its members: it starts at the first member's top, never part way down it.
             let first = try #require(members.first), last = try #require(members.last)

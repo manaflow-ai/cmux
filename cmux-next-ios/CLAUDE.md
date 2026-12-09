@@ -203,8 +203,9 @@ What it needs:
   `mobile.allowIPhoneConnections`). The setting lives in the shared `~/.config/cmux-next/cmux-next.json`
   that every build reads, so a fresh tag starts with the person's choice. Only the person turns it
   on; when it is off, `review.sh` reports that as the blocker.
-- The `personal` profile in `~/.secrets/cmuxterm-dev.env` and `~/.config/cmux-next/dev-account` naming
-  it, so the tagged Mac signs in to the same account as the phone (`scripts/setup-team-dev.sh`).
+- The `personal` profile in `~/.secrets/cmuxterm-dev.env` (`scripts/setup-team-dev.sh`). `review.sh` names
+  its account to the tagged Mac at launch (`CMUX_DEV_AUTH_ACCOUNT`), so the Mac signs in to the same
+  account as the phone; no `~/.config/cmux-next/dev-account` file is needed.
 - A development profile on this Mac for each bundle (the app and its two notification
   extensions) that names each phone; the team wildcard profile covers all three. A phone no
   profile names gets a `BLOCKED: signing failed` line: register it in the team first. The phone

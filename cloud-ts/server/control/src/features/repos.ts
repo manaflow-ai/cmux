@@ -170,6 +170,32 @@ export function publicGitText(text: string): string {
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "(token)");
 }
 
+/**
+ * Why a clone failed, as the start card says it: where the repository is (github.com/owner/name), and which of the
+ * things a person can act on it was. GitHub answers "not found" for a repository that does not exist and for a
+ * private one the login cannot read alike, so both are said, with whether a GitHub login went with the clone.
+ * git's own last lines follow, for whatever this does not name.
+ */
+export function cloneFailureText(repo: { url: string; owner: string; name: string }, raw: string, o: { credential: boolean; timeoutMs?: number }): string {
+  const text = publicGitText(raw);
+  // A deployment that clones through a cache of its own names a loopback address: the repository is GitHub's.
+  const named = /^(?:\w+:\/\/)?(?:[^@/\s]+@)?(\[[^\]]+\]|[A-Za-z0-9.-]+)/.exec(repo.url.replace(/^(\w+:\/\/)[^/@]+@/, "$1"))?.[1];
+  const host = !named || /^(127\.0\.0\.1|localhost|\[::1\])$/.test(named) ? "github.com" : named;
+  const where = `${host}/${repo.owner ? `${repo.owner}/` : ""}${repo.name}`;
+  const login = o.credential
+    ? "the GitHub account connected to cmux Cloud cannot read it. Check the name, or give that account access to the repository"
+    : "it is private and no GitHub account went with this chat. Check the name, or connect GitHub in Settings > Cloud";
+  if (/the machine did not connect$/.test(raw.trim())) return `${where} was not cloned: the Cloud machine stopped answering before the clone began. Send again to retry.`;
+  if (/timed out$/.test(raw.trim()) || /\[timed out/.test(raw))
+    return `${where} did not finish cloning within ${Math.round((o.timeoutMs ?? CLONE_TIMEOUT_MS) / 60_000)} minutes: the machine could not reach ${host}, or the repository is very large. Send again to retry.`;
+  if (/repository .* not found|Repository not found|returned error: 404/i.test(text)) return `${where} was not found: it does not exist, or ${login}.\n${text}`;
+  if (/Authentication failed|could not read Username|could not read Password|terminal prompts disabled|returned error: 40[13]|Permission denied/i.test(text))
+    return `${where} refused the clone: ${o.credential ? "the GitHub account connected to cmux Cloud has no access to it, or its login ran out. Connect GitHub again in Settings > Cloud, or give that account access" : "it needs a GitHub login and none went with this chat. Connect GitHub in Settings > Cloud"}.\n${text}`;
+  if (/Could not resolve host|Failed to connect|Connection timed out|Connection refused|returned error: 5\d\d|early EOF|RPC failed|low speed/i.test(text))
+    return `${where} could not be reached from the machine (the network, or ${host} itself). Send again to retry.\n${text}`;
+  return text.includes(where) || text.includes(`${repo.owner}/${repo.name}`) ? text : `${where}: ${text}`;
+}
+
 /** Extra session env for a thread that moves to another folder (environments add theirs here). */
 export const sessionEnvHooks: ((thread: ThreadInfo, ctx: FeatureCtx) => Record<string, string> | undefined)[] = [];
 
@@ -194,15 +220,17 @@ export const repos: Feature = {
     try {
       res = await ensureOnMachine(ctx, machine.id, repo, { cred });
     } catch (e) {
-      const why = publicGitText((e as Error).message);
+      // A refusal has its own words (the machine was deleted, a plan's limit); anything else is the clone's.
+      const why = e instanceof Refused ? publicGitText(e.message) : cloneFailureText(repo, (e as Error).message, { credential: !!cred });
       note(ctx, thread.id, noteId, `Clone ${label}`, "failed", why);
-      // The start ends here, in the code the start card has a state for (its words, Retry): git's own last lines say why.
+      // The start ends here, in the code the start card has a state for (its words, Retry): where the repository is and why it did not come.
       if (e instanceof Refused) throw e;
-      throw new Refused("cloud_start_failed", `${label}: ${why}`, { retryable: true, reason: "repo_clone_failed", repo: label }, 502);
+      throw new Refused("cloud_start_failed", why, { retryable: true, reason: "repo_clone_failed", repo: label }, 502);
     }
     note(ctx, thread.id, noteId, `${res.reused ? "Use" : "Clone"} ${label}`, "done", `${res.dir} at ${res.head.slice(0, 12)}`);
     ctx.control.updateThread(thread.id, { repo: threadRepo(repo, res) });
-    return { cwd: res.cwd, env: r.gitToken ? { GIT_TOKEN: r.gitToken } : undefined };
+    // NEVER inject raw gitToken into long-lived agent session env; ensureOnMachine already used it transiently for the clone.
+    return { cwd: res.cwd };
   },
 
   routes(ctx) {
@@ -231,7 +259,7 @@ export const repos: Feature = {
           await ctx.requestMachine<RepoDetachResult>(machineId, REPO_NS, "detach", { sessionId: t.sessionId });
           let env: Record<string, string> = {};
           for (const h of sessionEnvHooks) env = { ...env, ...h(t, ctx) };
-          if (b.gitToken) env.GIT_TOKEN = b.gitToken;
+          // NEVER inject raw gitToken into long-lived agent session env; ensureOnMachine already used it transiently for checkout.
           const thread = control.updateThread(t.id, { cwd: checkout.cwd, repo: threadRepo(repo, checkout) });
           note(ctx, t.id, `cd-${newId("n")}`, `cd ${repo.owner ? `${repo.owner}/` : ""}${repo.name}`, "done", `${checkout.dir} at ${checkout.head.slice(0, 12)}`);
           if (b.prompt) control.append(t.id, { t: "user", text: b.prompt });

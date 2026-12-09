@@ -18,13 +18,18 @@ public import CmuxNextDesignTokens
     private var reservedHeight: (@MainActor () -> CGFloat)?
     /// Focus Location Bar (Cmd-L) on the page while the bar shows: the bar's field takes the keyboard.
     private var focusField: (@MainActor () -> Void)?
+    /// Called when the bar hides (e.g. a New Tab becomes a chat) so an open omnibar edit or suggestion card closes.
+    /// Passes `resignKeyboard == false` when focus is immediately moving to the chat in the same call.
+    private var onHideBar: (@MainActor (_ resignKeyboard: Bool) -> Void)?
 
     init(pane: AgentPaneView) { self.pane = pane }
 
     /// Puts `bar` (nil: none) over the page while the page is a New Tab page; `height` is read at
     /// each layout, so a density change resizes the row. `focus`: Cmd-L on the page focuses the bar's field.
-    public func set(_ bar: NSView?, height: @escaping @MainActor () -> CGFloat, focus: (@MainActor () -> Void)? = nil) {
+    public func set(_ bar: NSView?, height: @escaping @MainActor () -> CGFloat, focus: (@MainActor () -> Void)? = nil,
+                    onHide: (@MainActor (_ resignKeyboard: Bool) -> Void)? = nil) {
         focusField = focus
+        onHideBar = onHide
         guard let pane else { return }
         if view !== bar { view?.removeFromSuperview() }
         view = bar
@@ -48,12 +53,15 @@ public import CmuxNextDesignTokens
         pane?.needsLayout = true
     }
 
-    /// Whether the bar shows now: there is one and the page is a New Tab page.
-    var shows: Bool { view != nil && pane?.model.newTab != nil }
+    /// The page draws its New Tab view: it is a New Tab page, and no start took the view for a chat that has no session yet.
+    private var drawsNewTab: Bool { pane.map { $0.model.newTab != nil && !$0.model.newTabViewLeft } ?? false }
+
+    /// Whether the bar shows now: there is one and the page draws its New Tab view.
+    var shows: Bool { view != nil && drawsNewTab }
 
     private var shownHeight: CGFloat {
         if shows { return max(0, height()) }
-        guard pane?.model.newTab != nil, let reservedHeight else { return 0 }
+        guard drawsNewTab, let reservedHeight else { return 0 }
         return max(0, reservedHeight())
     }
 
@@ -116,8 +124,12 @@ public import CmuxNextDesignTokens
     /// with the keyboard gives it to the page. The pane's tab row learns the row came or went.
     func update() {
         guard let pane, view != nil else { return }
-        if !shows, let bar = view, let window = pane.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: bar) {
-            pane.focusChat()
+        if !shows {
+            let hadFocus = view.flatMap { bar in
+                (pane.window?.firstResponder as? NSView)?.isDescendant(of: bar)
+            } == true
+            if view?.isHidden == false || hadFocus { onHideBar?(!hadFocus) }
+            if hadFocus { pane.focusChat() }
         }
         place()
         pane.needsLayout = true

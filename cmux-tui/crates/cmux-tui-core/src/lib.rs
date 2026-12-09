@@ -55,6 +55,7 @@ pub(crate) mod workspace_delta;
 pub use cmux_tui_cloud_conversations as cloud_conversations;
 mod chat_mark_error;
 pub mod chief_brains;
+pub mod chief_policy;
 mod chief_registry;
 mod client_public_id;
 mod clients_port;

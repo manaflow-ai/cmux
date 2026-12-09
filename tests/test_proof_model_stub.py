@@ -183,7 +183,8 @@ class StubShape(unittest.TestCase):
                            capture_output=True)
             env = json.loads(Path(home, ".claude/settings.json").read_text())["env"]
             self.assertEqual(env, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4242",
-                                   "ANTHROPIC_API_KEY": "sk-ant-oat01-proofstubabc"})
+                                   "ANTHROPIC_API_KEY": "sk-ant-oat01-proofstubabc",
+                           "ANTHROPIC_AUTH_TOKEN": "sk-ant-oat01-proofstubabc"})
             self.assertEqual(Path(home, ".config/cmux/agent-auth/claude").read_text(), "own\n")
             # No key (a caller with no made-up login): only the base URL, and no choice is recorded.
             Path(home, ".claude/settings.json").unlink()
@@ -199,6 +200,17 @@ class StubShape(unittest.TestCase):
         self.assertEqual(proof_model_stub.CLAUDE_CHOICE_DIR, "/home/cmux/" + rel)
         journey = (ROOT / "scripts/cmux-next/cloud-journey.ts").read_text(encoding="utf-8")
         self.assertIn(f'export const GUEST_AGENT_AUTH_DIR = "{proof_model_stub.CLAUDE_CHOICE_DIR}";', journey)
+
+    def test_ci_model_stub_marker_is_acpmux_and_install_writes_it(self):
+        # The app sends the team route itself for a team account, so the machine's daemon sets it and the delivered
+        # login aside only while this marker names the loopback stub (key_check.rs CI_MODEL_STUB_FILE).
+        rs = proof_model_stub.ACPMUX_KEY_CHECK_RS.read_text(encoding="utf-8")
+        self.assertIn(f'pub const CI_MODEL_STUB_FILE: &str = "{proof_model_stub.CI_MODEL_STUB_FILE}";', rs)
+        cmd = proof_model_stub.install_command(True, "nonce", {"version": 1, "steps": []})
+        self.assertIn(proof_model_stub.ci_marker_command("$port"), cmd)
+        self.assertLess(cmd.index(proof_model_stub.CI_MODEL_STUB_FILE), cmd.index("stub-ready"))
+        self.assertIn(f"{proof_model_stub.CLAUDE_CHOICE_DIR}/{proof_model_stub.CI_MODEL_STUB_FILE}",
+                      proof_model_stub.ci_marker_command("4243"))
 
     def test_check_stub_starts_and_answers(self):
         import tempfile

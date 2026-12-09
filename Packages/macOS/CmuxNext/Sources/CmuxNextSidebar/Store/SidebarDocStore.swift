@@ -74,7 +74,7 @@ public final class SidebarDocStore {
         storedDocPhase = next
         if shownDiff { shownChanges &+= 1 }
         withMutation(keyPath: \.docPhase) {}
-        if activeDiff { withMutation(keyPath: \.isActive) {} }
+        if activeDiff { withMutation(keyPath: \.isActive) {}; placements.reset(drawnRefs) } // the document came or went
         if provDiff { withMutation(keyPath: \.isProvisional) {} }
         if shownDiff { withMutation(keyPath: \.shown) {} }
     }
@@ -172,10 +172,10 @@ public final class SidebarDocStore {
     @ObservationIgnored private var foldRefusals: [String: @MainActor () -> Void] = [:]
     @ObservationIgnored private var pendingRecords = SidebarDocPendingRecords() // optimistic record writes (#26382)
     public var shownRecords: SidebarDocRecords { pendingRecords.isEmpty ? records : pendingRecords.applied(to: records) }
+    @ObservationIgnored let placements = SidebarDocPlacements() // `placesItem(with:)`: keyed, asked only when a change may move it
     @ObservationIgnored var pendingChief: [(key: String, add: SidebarPendingChief)] = []
     @ObservationIgnored var answeredChief: [String: UInt64] = [:] // revision holding each answered Chief add
     @ObservationIgnored var answeredKeys: [String: UInt64] = [:] // revision holding each answered intent awaiting echo
-
     /// The records of the document while the sidebar draws it; nil on the older path.
     public var activeRecords: SidebarDocRecords? { shown != nil ? records : nil }
 
@@ -240,9 +240,9 @@ public final class SidebarDocStore {
             self.records = records
             self.groupFolds = records.items.compactMapValues(\.body.groupCollapsed)
             if case .live = self.storedDocPhase {} else { self.transitionDoc(.live(self.storedDocPhase.shown)) }
-            self.bump()
+            self.bump(); self.placements.settle(done.union(held), touched: true, ask: self.drawnRefs)
             let early = self.earlyBatches; self.earlyBatches = []
-            for batch in early { self.applyReceived(batch: batch) }
+            for batch in early { self.placingReceived(batch: batch) }
         }
     }
 
@@ -252,10 +252,10 @@ public final class SidebarDocStore {
             if earlyBatches.count < 512 { earlyBatches.append(data) }
             else { queueRefetchIfLoading() } // A fresh snapshot recovers the tail we could not retain.
         }
-        applyReceived(batch: data)
+        placingReceived(batch: data)
     }
 
-    private func applyReceived(batch data: Data) {
+    func applyReceived(batch data: Data) {
         // The launch snapshot's document is not the chain a batch extends: batches wait for the first load.
         guard case .live = storedDocPhase else { return }
         // The mirror drops the pending intent with the batch's key in every case: so do its record writes.
@@ -483,9 +483,9 @@ public final class SidebarDocStore {
         let changeOrigin = changeOrigin
         if let chief = SidebarPendingChief(ops: intent.ops) { pendingChief.append((intent.idempotencyKey, chief)) }
         let key = intent.idempotencyKey
-        // A rename, recolor or new group draws from its records: they show with the rows, not at the echo (#26382).
-        pendingRecords.add(key: key, ops: stamped ?? intent.ops, records: shownRecords)
-        if redraws { bump() }
+        if pendingRecords.add(key: key, ops: stamped ?? intent.ops, records: shownRecords), redraws, var current = shown,
+           current.applyGroupUpdates(pendingRecords.groupUpdates(for: key, in: shownRecords)) { shown = current }
+        if redraws { bump() }; placements.intent(key, ops: stamped ?? intent.ops, records: records, ask: drawnRefs)
         // An undo's or redo's inverse fills the step the undo put; a user's change puts its own step now (cx-kpicb).
         let origin = undoOrigin ?? (undoable ? onUndoPending(title) : nil)
         inFlight += 1
@@ -570,7 +570,7 @@ public final class SidebarDocStore {
     private func drop(_ key: String, redraws: Bool = true) {
         let dropped = Set(mirror.reject(key)).union([key])
         settlePendingChief(dropped)
-        if dropped.reduce(false, { pendingRecords.remove($1) || $0 }) || redraws { bump() }
+        if dropped.reduce(false, { pendingRecords.remove($1) || $0 }) || redraws { bump() }; placements.settle(dropped, ask: drawnRefs)
     }
 
     private func bump() { version &+= 1 }

@@ -125,6 +125,16 @@ test("a v2 chat's picker lists its own agent's models only", () => {
     "claude/claude-fable-5-2",
   ]);
   expect(cloudV2OwnModels(listed, "codex").map((model) => model.id)).toEqual(["codex/default"]);
+  // An agent Cloud v2 starts no chat on is still another agent ("Gemini CLI default" in a Claude chat, 2026-12-06).
+  const others = [
+    ...listed,
+    { id: "gemini/default", name: "Gemini CLI default" },
+    { id: "pi/default", name: "Pi default" },
+  ];
+  expect(cloudV2OwnModels(others, "claude").map((model) => model.id)).toEqual([
+    "claude/claude-opus-5-5",
+    "claude/claude-fable-5-2",
+  ]);
   // No agent known, or a list of bare ids (a configured list): as given.
   expect(cloudV2OwnModels(listed, undefined)).toBe(listed);
   const bare = [{ id: "opus" }, { id: "sonnet" }];
@@ -241,6 +251,43 @@ test("the model chip and picker name a v2 model as its agent's, with the agent's
   ]);
   // The agent's own row lends its levels and short name; the id stays the bridge's.
   expect(models[0]).toMatchObject({ shortName: "Opus", efforts: ["low", "medium", "high"], defaultEffort: "medium" });
+  // The person's screenshot (2026-12-06): "Opus 5.5 claude/opus" and "Opus 5.5 claude/claude-opus-5-5" in one
+  // list. The machine listed the short id, the bridge added the chat's own release id: one model, one row, and
+  // the chat's own id is the one kept so its row is the checked one.
+  const twice = {
+    ...catalog,
+    harnesses: [
+      {
+        ...catalog.harnesses[0]!,
+        // The agent's own list: the short id's row (it says its release) and the release's own row.
+        models: [
+          row("opus", "Opus 5.5", { release: "claude-opus-5-5" }),
+          row("sonnet", "Sonnet 5.5"),
+          row("claude-opus-5-5", "Opus 5.5"),
+        ],
+      },
+      {
+        ...catalog.harnesses[1]!,
+        models: [
+          row("claude/opus", "Opus"),
+          row("claude/sonnet", "Sonnet"),
+          row("claude/claude-opus-5-5", "claude-opus-5-5"),
+        ],
+      },
+    ],
+  };
+  const namedTwice = (current?: string) =>
+    cloudV2PickerCatalog(twice, (bare) => modelIdName(bare, say), "claude", current).harnesses[1]!.models.map(
+      (model) => [model.id, model.name],
+    );
+  expect(namedTwice("claude/claude-opus-5-5")).toEqual([
+    ["claude/sonnet", "Sonnet 5.5"],
+    ["claude/claude-opus-5-5", "Opus 5.5"],
+  ]);
+  expect(namedTwice("claude/sonnet")).toEqual([
+    ["claude/opus", "Opus 5.5"],
+    ["claude/sonnet", "Sonnet 5.5"],
+  ]);
   // The other harnesses are the same objects; a catalog with no bridge is the same catalog.
   expect(shown.harnesses[0]).toBe(catalog.harnesses[0]);
   const plain = { provisional: false, harnesses: [catalog.harnesses[0]!] };

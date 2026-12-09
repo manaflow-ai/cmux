@@ -5,7 +5,8 @@ import XCTest
 /// pull to refresh spinner overlays over the first list row a bit towards the end in both chiefs and
 /// workspaces lists."
 ///
-/// Each test pulls Home's Chiefs list or the Workspaces list all the way while the list rig's read takes
+/// Each test pulls the Workspaces list all the way (Home's Chiefs list went with Home, 2026-12-06: the
+/// Chief tab is the main Chief's conversation) while the list rig's read takes
 /// `fetch` seconds (6 by default), then checks what Mail does:
 /// - while the wheel turns, the rows rest a 60 pt slot lower than before the pull, under the wheel;
 /// - frame by frame (the app's DEBUG ledger, read from the drawn layers), the wheel never drew over the
@@ -22,18 +23,6 @@ final class PullToRefreshSlotUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    // MARK: Home's Chiefs list
-
-    @MainActor func testHomeLight() { home(mode: "light") }
-    @MainActor func testHomeDark() { home(mode: "dark") }
-    /// Aziz's Home: one Chief row.
-    @MainActor func testHomeOneRowLight() { home(mode: "light", rows: 1) }
-    @MainActor func testHomeOneRowDark() { home(mode: "dark", rows: 1) }
-    /// The Mac's link down (kept rows under "Can't reach"): the pull reconnects, the toast it had stays.
-    @MainActor func testHomeLinkDownDark() { home(mode: "dark", demo: "retry-home-offline") }
-    /// A read that never answers: the wheel goes 2 s after the lift.
-    @MainActor func testHomeReadNeverAnswersLight() { home(mode: "light", rows: 1, fetch: 600) }
-
     // MARK: Workspaces
 
     @MainActor func testWorkspacesLight() { workspaces(mode: "light") }
@@ -47,25 +36,25 @@ final class PullToRefreshSlotUITests: XCTestCase {
     /// A read that never answers (Aziz's iPhone, 2026-12-05): the wheel goes 2 s after the lift.
     @MainActor func testWorkspacesReadNeverAnswersDark() { workspaces(mode: "dark", fetch: 600) }
 
-    // MARK: The screens
+    // MARK: One Mac asleep
 
-    @MainActor
-    private func home(mode: String, rows: Int? = nil, demo: String = "home-pull-refresh", fetch: Double = 6) {
-        let app = XCUIApplication()
-        app.launchArguments += ["-cmuxMobile.settings.appearance", mode]
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        if let rows { app.launchEnvironment["CMUX_MOBILE_HOME_PULL_ROWS"] = "\(rows)" }
-        prepare(app, fetch: fetch)
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", demo]
-        app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 5) { app.buttons.element(boundBy: 0).tap() }
-        defer { app.terminate() }
-        let row = app.buttons[rows == nil ? "home.row.stress-4" : "home.row.stress-0"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "Home's rows\n\(app.debugDescription)")
-        let name = "home\(rows.map { "-\($0)row" } ?? "")\(demo == "home-pull-refresh" ? "" : "-linkdown")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
-        pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.33, dy: 0.25))
+    /// Two Macs, MacBook Pro asleep with its link still open, so its read never answers: the wheel goes at
+    /// the 2 s deadline, Mac Studio's rows and the asleep Mac's own rows and line still on screen.
+    @MainActor func testWorkspacesOneMacAsleepLight() { workspaces(mode: "light", demo: Self.asleep, fetch: 600) }
+    @MainActor func testWorkspacesOneMacAsleepDark() { workspaces(mode: "dark", demo: Self.asleep, fetch: 600) }
+
+    private static let asleep = "pull-one-mac-asleep"
+
+    /// The case's word in its frames' names.
+    private func variant(_ demo: String?) -> String {
+        switch demo {
+        case nil: ""
+        case Self.asleep?: "-one-asleep"
+        default: "-linkdown"
+        }
     }
+
+    // MARK: The screens
 
     @MainActor
     private func workspaces(mode: String, demo: String? = nil, largeType: Bool = false, fetch: Double = 6) {
@@ -81,8 +70,17 @@ final class PullToRefreshSlotUITests: XCTestCase {
         defer { app.terminate() }
         let row = app.buttons["workspace.row.ws-cmux"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the Workspaces rows\n\(app.debugDescription)")
-        let name = "workspaces\(demo == nil ? "" : "-linkdown")\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
+        let name = "workspaces\(variant(demo))\(largeType ? "-largetype" : "")\(fetch == 0 ? "-instant" : "")\(fetch > 60 ? "-noanswer" : "")-\(mode)"
         pull(app, row: row, name: name, fetch: fetch, start: CGVector(dx: 0.5, dy: 0.3))
+        if demo == Self.asleep {
+            // The awake Mac's rows, and the asleep Mac's line with its three kept rows folded under it.
+            XCTAssertTrue(row.exists, "\(name): Mac Studio's rows went\n\(app.debugDescription)")
+            let asleep = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "MacBook Pro · Asleep · Last seen 2m ago, 3")).firstMatch
+            XCTAssertTrue(asleep.waitForExistence(timeout: 3),
+                          "\(name): no line says the MacBook Pro is asleep with its three rows kept\n\(app.debugDescription)")
+            attach(app, "\(name)-4-after-the-wheel")
+        }
     }
 
     /// The list rig's read (`fetch` seconds) and the refresh ledger.
@@ -109,6 +107,15 @@ final class PullToRefreshSlotUITests: XCTestCase {
         XCTAssertLessThan(rest - top, 140, "\(name): a short pull refreshed (the rows stayed \(rest - top) pt down)")
         let before = ledger(app)
         XCTAssertEqual(before.began, 0, "\(name): a short pull refreshed; \(before)")
+        // The top toast's room at rest (a dropped link's "Offline"), to tell its room from the slot later.
+        let roomAtRest = bannerRoom(app)
+        // How far the rows are from where they rest, the toast's room counted: 0 at rest, under a toast that
+        // came (or without one that went) too. The slot's 60 pt never reads as the toast's room (52 pt).
+        let offRest = { () -> CGFloat in
+            let moved = row.frame.minY - rest
+            let room = self.bannerRoom(app) - roomAtRest
+            return abs(moved - room) < abs(moved) ? moved - room : moved
+        }
 
         // Top of the list to the bottom of the screen. A read that answers at once is pulled fast, so the
         // finger lifts before the refresh's own minimum (as a person's does) and Mail's hold shows.
@@ -120,11 +127,16 @@ final class PullToRefreshSlotUITests: XCTestCase {
         // before the pull, never back up under the wheel. The pull arms about 3 s before the finger
         // lifts (the slow drag goes on to the bottom of the screen), so the read's `fetch` seconds
         // end about `fetch - 3` s after the lift: 1.5 s of samples are all inside it.
+        // Only reads that came back within 1.9 s of the lift count: before the 2 s deadline can close the
+        // slot. On a loaded host one read of the row takes most of a second (aws-m4pro-8, 2026-12-06: two
+        // reads in 1.5 s, the second back after the close had begun).
         var during: [CGFloat] = []
         if fetch > 0 {
             while Date().timeIntervalSince(lifted) < 1.5 {
-                during.append(row.frame.minY - rest)
-                if during.count == 2 { attach(app, "\(name)-2-refreshing") }
+                let moved = row.frame.minY - rest
+                guard Date().timeIntervalSince(lifted) < 1.9 else { break }
+                during.append(moved)
+                if during.count == 1 { attach(app, "\(name)-2-refreshing") }
             }
         } else {
             attach(app, "\(name)-2-refreshing")
@@ -132,11 +144,11 @@ final class PullToRefreshSlotUITests: XCTestCase {
         // Never past the deadline, 2 s after the lift, whatever the read does. The wheel's own end (its
         // trace's `E`), not the read's: a read that never answers never counts as ended.
         let ended = waitUntil(timeout: 8) { self.ledger(app).liftToEndMs >= 0 }
-        let back = waitUntil(timeout: 5) { abs(row.frame.minY - rest) < 2 }
+        let back = waitUntil(timeout: 5) { abs(offRest()) < 2 }
         // At rest it stays: the slot never opens again without a new pull (a 2 s watch).
         var afterwards: [CGFloat] = []
         let watched = Date()
-        while Date().timeIntervalSince(watched) < 2 { afterwards.append(row.frame.minY - rest) }
+        while Date().timeIntervalSince(watched) < 2 { afterwards.append(offRest()) }
         let after = ledger(app)
         attach(app, "\(name)-3-done")
         // The record first, so a failing run keeps the wheel's trace.
@@ -146,7 +158,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         add(record)
 
         if fetch > 0 {
-            XCTAssertGreaterThanOrEqual(during.count, 2, "\(name): no frame read while the refresh ran")
+            XCTAssertGreaterThanOrEqual(during.count, 1, "\(name): no frame read while the refresh ran")
             for (index, moved) in during.enumerated() {
                 XCTAssertGreaterThan(moved, 45, "\(name): sample \(index), the rows were \(moved) pt under where they rest, "
                     + "not a slot lower: they sprang back under the wheel (or the search field went); samples \(during); \(after)")
@@ -162,10 +174,18 @@ final class PullToRefreshSlotUITests: XCTestCase {
         XCTAssertEqual(after.overlapFrames, 0, "\(name): the wheel drew over the first row in \(after.overlapFrames) frames "
             + "(closest \(after.minClearance) pt); \(after)")
         XCTAssertGreaterThanOrEqual(after.minClearance, 0, "\(name): the wheel reached \(-after.minClearance) pt over the first row; \(after)")
-        // From the lift (the trace's last `L` before its `E`): Mail's 0.7 s hold at least, the 2 s deadline at most.
+        // From the lift (the trace's last `L` before its `E`): Mail's 0.7 s hold at least. A read longer than
+        // the deadline (every case but the instant read: its `fetch` seconds end about `fetch - 1.5` s after
+        // the lift) is ended by the deadline (the trace's `D`), not by the read. The bound allows the deadline
+        // 1.5 s late: the UI test's own reads of the app hold its main actor on a loaded host (2.93 s on
+        // aws-m4pro-8 on 2026-12-06; 2.0 to 2.1 s on an idle one); #75220's control ended a 6 s read 4.98 s
+        // after the lift, and never ended one that never answers.
         let liftToEnd = after.liftToEndMs
         XCTAssertGreaterThanOrEqual(liftToEnd, 650, "\(name): the refresh ended \(liftToEnd) ms after the lift, before Mail's hold; \(after)")
-        XCTAssertLessThanOrEqual(liftToEnd, 2_400, "\(name): the wheel turned \(liftToEnd) ms after the lift, past the 2 s deadline; \(after)")
+        XCTAssertLessThanOrEqual(liftToEnd, 3_500, "\(name): the wheel turned \(liftToEnd) ms after the lift, past the 2 s deadline; \(after)")
+        if fetch > 3 {
+            XCTAssertTrue(after.endedByDeadline, "\(name): a \(fetch) s read ended the refresh, not the 2 s deadline; \(after)")
+        }
         if fetch == 0 {
             // Mail's hold: the finger lifts at least 0.25 s after the arm, then 0.7 s at rest.
             XCTAssertGreaterThanOrEqual(after.lastTurnMs, 900, "\(name): an instant read flicked the wheel (\(after.lastTurnMs) ms); \(after)")
@@ -173,7 +193,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
         if fetch > 60 {
             XCTAssertLessThan(after.lastTurnMs, 10_000, "\(name): the wheel waited for a read that never answered; \(after)")
         }
-        XCTAssertLessThan(abs(row.frame.minY - rest), 2, "\(name): the rows did not go back where they rest")
+        XCTAssertLessThan(abs(offRest()), 2, "\(name): the rows did not go back where they rest")
         for (index, moved) in afterwards.enumerated() where abs(moved) >= 2 {
             XCTFail("\(name): after the refresh, sample \(index) had the rows \(moved) pt from where they rest: the slot opened "
                 + "again with no pull; samples \(afterwards); \(after)")
@@ -208,6 +228,12 @@ final class PullToRefreshSlotUITests: XCTestCase {
             return -1
         }
 
+        /// The trace has the deadline's step (`D`): the refresh ended at ``ListPullToRefresh/longestHoldAfterLift``.
+        var endedByDeadline: Bool {
+            guard let trace = raw.components(separatedBy: " trace=").last?.components(separatedBy: " | ").first else { return false }
+            return trace.split(separator: ";").contains { $0.split(separator: ",").first == "D" }
+        }
+
         init(_ raw: String) {
             self.raw = raw
             for part in raw.split(separator: " ") {
@@ -221,6 +247,14 @@ final class PullToRefreshSlotUITests: XCTestCase {
     private func ledger(_ app: XCUIApplication) -> Ledger {
         let element = app.descendants(matching: .any)["refresh.ledger"]
         return Ledger(element.exists ? (element.value as? String ?? "") : "")
+    }
+
+    /// The room the top connection toast takes above the rows now: its capsule and 8 pt above and below
+    /// (`BannerHost`), none without one.
+    @MainActor
+    private func bannerRoom(_ app: XCUIApplication) -> CGFloat {
+        let banner = app.descendants(matching: .any).matching(identifier: "connection.banner").firstMatch
+        return banner.exists ? banner.frame.height + 16 : 0
     }
 
     @MainActor

@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextAccounts
 import CmuxNextActions
+import CmuxNextAgentIntegrations
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextIcons
@@ -52,6 +54,8 @@ final class SettingsWindowService: InternalPageProvider {
         guard let services, let settings = services.settings else { return nil }
         return ContextMenusSettingsPage(registry: services.registry, settings: settings)
     }
+    /// Shared Billing summary provider so its in-memory stale-while-revalidate cache survives reopens.
+    private(set) lazy var billingUsage = SettingsBillingUsage(cli: { [weak services] in await services?.bundledCLI.resolve() }, planName: { BillingStrings.planName($0) }, accountUsage: { [weak services] in guard let c = services?.cloud, c.isSignedIn else { return nil }; return await c.includedInference.accountUsage() }, cacheKey: { [weak services] in services?.cloud.auth.accountKey })
     var isWaiting: Bool { waiting != nil }
 
     /// Shows Settings on `section`, or on `setting` (a cmux.json key path, card or button
@@ -65,6 +69,7 @@ final class SettingsWindowService: InternalPageProvider {
         Task { [devices = services.devices] in await devices.refresh() }
         // task-owner: one read of this Mac's join status per opening (its consent switches)
         Task { [join = services.joinConsent] in await join.refresh() }
+        if services.cloud.isSignedIn { billingUsage.prewarm() }
         let modelRoute = setting.flatMap { DeepLink.modelSettingsRoute(focus: $0) }
         let place = setting.flatMap(SettingsPageAnchor.init(key:))
         let anchor = modelRoute == nil && place == nil ? setting.flatMap(SettingsAnchor.init(key:)) : nil
@@ -166,11 +171,7 @@ final class SettingsWindowService: InternalPageProvider {
             SettingsListRow.machine(id: session.machineID, title: session.host.label, subtitle: session.host.destination.description,
                                     icon: icon(session.machineID), symbol: "server.rack", isActive: Self.isConnected(session.daemon.store.connectionState))
         }
-        let cloud = machines.cloud.map { session in
-            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: icon(session.machineID),
-                                    symbol: "cloud", isActive: Self.isConnected(session.daemon.store.connectionState))
-        }
-        return ssh + cloud
+        return ssh
     }
 
     private static func isConnected(_ state: DaemonConnectionState) -> Bool {

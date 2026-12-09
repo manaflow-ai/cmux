@@ -3508,6 +3508,63 @@ public func FfiConverterTypeClassicCleanupPlan_lower(_ value: ClassicCleanupPlan
 
 
 /**
+ * One tab as the phone lists it: its id and its Mac pane's id (None: not known, e.g. an older Mac).
+ */
+public struct ClosedTabPlace: Equatable, Hashable {
+    public var id: String
+    public var pane: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, pane: String?) {
+        self.id = id
+        self.pane = pane
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ClosedTabPlace: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeClosedTabPlace: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ClosedTabPlace {
+        return
+            try ClosedTabPlace(
+                id: FfiConverterString.read(from: &buf), 
+                pane: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ClosedTabPlace, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.pane, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClosedTabPlace_lift(_ buf: RustBuffer) throws -> ClosedTabPlace {
+    return try FfiConverterTypeClosedTabPlace.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClosedTabPlace_lower(_ value: ClosedTabPlace) -> RustBuffer {
+    return FfiConverterTypeClosedTabPlace.lower(value)
+}
+
+
+/**
  * Dial options beyond the transport. Every field has a default, so
  * `ConnectOptions()` in Swift is the plain dial.
  */
@@ -7981,6 +8038,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeClosedTabPlace: FfiConverterRustBuffer {
+    typealias SwiftType = [ClosedTabPlace]
+
+    public static func write(_ value: [ClosedTabPlace], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeClosedTabPlace.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ClosedTabPlace] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ClosedTabPlace]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeClosedTabPlace.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeKeychainDelete: FfiConverterRustBuffer {
     typealias SwiftType = [KeychainDelete]
 
@@ -8600,6 +8682,27 @@ public func classicCleanupVersion() -> Int64  {
 })
 }
 /**
+ * The tab the phone shows after the tab it showed (`closed`) closed under it: the Mac's own
+ * close-focus rule (cmux_focus_core::close_focus::tab, no opener relations: the phone keeps none)
+ * over the closed tab's pane first (old pane order -> its surviving tabs), as the Mac's pane picks its
+ * active tab; when no tab of that pane survives (or its pane is unknown), the same rule over the
+ * workspace's whole list as the phone showed it. None when nothing survives.
+ *
+ * `before` is the workspace's tabs as the phone showed them, `closed` included; `after` the
+ * surviving tabs in their new order. A tab's pane is read from the list it is in, so a tab that
+ * moved to another pane does not count as staying in the closed tab's pane. A `closed` tab that
+ * is still in `after` did not close, and stays.
+ */
+public func closeLandingTab(closed: String, before: [ClosedTabPlace], after: [ClosedTabPlace]) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_close_landing_tab(
+        FfiConverterString.lower(closed),
+        FfiConverterSequenceTypeClosedTabPlace.lower(before),
+        FfiConverterSequenceTypeClosedTabPlace.lower(after),$0
+    )
+})
+}
+/**
  * Which device opens `url`, a link the person opened on the phone.
  */
 public func linkOpenSide(url: String) -> LinkOpenSide  {
@@ -8774,6 +8877,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_version() != 33020) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_close_landing_tab() != 18399) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_link_open_side() != 2441) {

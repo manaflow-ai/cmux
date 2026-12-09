@@ -67,6 +67,7 @@ class SidebarItemRowView: NSView {
 
     private(set) var info = SidebarItemInfo(title: "", symbol: "circle")
     private(set) var style = Style.builtIn
+    var lastBusyUnreadMark = SidebarBusyUnreadMark.dotInSpinner
     /// The row's fill (internal so tests can read its frame and radius).
     let pill = CALayer()
     let chip = CALayer()
@@ -188,7 +189,9 @@ class SidebarItemRowView: NSView {
     }
 
     func configure(_ info: SidebarItemInfo, style: Style) {
-        guard info != self.info || style != self.style else { return }
+        let busyUnread = SidebarBusyUnreadMark.tunable.value
+        guard info != self.info || style != self.style || busyUnread != lastBusyUnreadMark else { return }
+        lastBusyUnreadMark = busyUnread
         // A selection change paints at once (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
         if info.isActive != self.info.isActive || info.isSecondarySelected != self.info.isSecondarySelected { fadesNextFill = false }
         self.info = info
@@ -197,11 +200,8 @@ class SidebarItemRowView: NSView {
         title.isHidden = style.isIconOnly || isRenaming
         pin.image = info.leadingPin ? NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid) : nil
         title.alignment = style == .favorite ? .center : .natural
-        let trailingDot = info.unreadDot && !style.isIconOnly && style != .favorite
-        rowBadge.configure(trailingDot ? [.success] : [], look: .plain)
-        badge.notificationDot = info.unreadDot
-        badge.configure(trailingDot ? .none : unreadState)
-        activity.configure(info.activity, style: info.activityStyle)
+        SidebarBusyUnreadMark.applyBandItem(info, style: style, unreadState: unreadState,
+                                            rowBadge: rowBadge, badge: badge, activity: activity, mark: busyUnread)
         // VoiceOver hears the count even where no badge draws (icons).
         let unread = info.unreadDot ? Strings.unreadDot : info.badge.map { String($0) }
         setAccessibilityValue(unread)

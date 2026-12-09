@@ -5,10 +5,10 @@ import WebKit
 /// The Mac's `site-data` frame (PROTOCOL.md, hq RFD 0089 "Shared sessions"): the cookies and
 /// local storage of one browser tab's site, which the person let this iPhone bring over (the
 /// page's alert, or Always Allow for that Mac). hostd decides what is in it (the site only, never
-/// incognito or the Agents profile, expiry capped at 24 hours, size caps); the phone checks the
-/// same bounds again before it sets anything (``bounded(pageURL:now:)``) and puts it in the Mac's
-/// own data store (`MacSignIns.dataStore(for:)`) before the page's first load. Nothing goes back to
-/// the Mac. No value is ever printed: its descriptions and mirror say only counts.
+/// incognito, each cookie with its own expiry, one frame of at most 2 MiB of names and values);
+/// the phone checks the same bounds again before it sets anything (``bounded(pageURL:now:)``) and
+/// puts it in the Mac's own data store (`MacSignIns.dataStore(for:)`) before the page's first load.
+/// Nothing goes back to the Mac. No value is ever printed: its descriptions and mirror say only counts.
 struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     struct Cookie: Decodable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
         var name: String
@@ -79,11 +79,9 @@ struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDeb
         Mirror(self, children: ["site": site, "cookies": cookies.count, "origins": localStorage.count], displayStyle: .struct)
     }
 
-    /// The longest a handed-over cookie lives on this iPhone (hostd caps it too).
-    static let maxLifetime: TimeInterval = 24 * 60 * 60
-    /// hostd's caps (`site_data.rs`): more than this is not a hand-off.
-    static let maxCookies = 300
-    static let maxStorageItems = 1_000
+    /// hostd's one limit (`site_data.rs` `MAX_BYTES`): the names and values of one hand-off fit
+    /// one frame. No count of cookies or storage items and no shorter life than the Mac's: a paired
+    /// phone has the Mac's own reach (T45, Aziz: "Everything should be allowed by default").
     static let maxBytes = 2 * 1024 * 1024
 
     static func decode(_ data: Data) -> SiteDataHandOff? {
@@ -101,39 +99,33 @@ struct SiteDataHandOff: Decodable, Equatable, CustomStringConvertible, CustomDeb
         return !host.isEmpty && !site.isEmpty && (host == site || host.hasSuffix("." + site))
     }
 
-    /// What this iPhone sets, checked again here: nothing unless the page `pageURL` is on the
-    /// handed site; only cookies whose Domain is that site or below it, unexpired, expiring at the
-    /// latest 24 hours from `now` (a session cookie stays a session cookie), and only storage of
-    /// http(s) origins on it. Nil when nothing is left or it is over hostd's caps.
+    /// What this iPhone sets, checked again here as hostd checks it: nothing unless the page
+    /// `pageURL` is on the handed site; only cookies whose Domain is that site or below it and that
+    /// have not expired, each keeping the Mac's expiry (a session cookie stays a session cookie),
+    /// and only storage of http(s) origins on it. Nil when nothing is left or its names and values
+    /// are over hostd's one frame (``maxBytes``).
     func bounded(pageURL: URL, now: Date = Date()) -> SiteDataHandOff? {
         guard v == 1, let scheme = pageURL.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = pageURL.host(percentEncoded: false), Self.on(host, site: site),
-              cookies.count <= Self.maxCookies else { return nil }
+              let host = pageURL.host(percentEncoded: false), Self.on(host, site: site) else { return nil }
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        let capMs = nowMs + Int64(Self.maxLifetime * 1000)
         var kept: [Cookie] = []
         var bytes = 0
-        for var cookie in cookies where !cookie.name.isEmpty && Self.on(cookie.domain, site: site) {
-            if let expires = cookie.expiresMs {
-                guard expires > nowMs else { continue }
-                cookie.expiresMs = min(expires, capMs)
-            }
+        for cookie in cookies where !cookie.name.isEmpty && Self.on(cookie.domain, site: site) {
+            if let expires = cookie.expiresMs, expires <= nowMs { continue }
             bytes += cookie.name.utf8.count + cookie.value.utf8.count + cookie.domain.utf8.count + cookie.path.utf8.count
             kept.append(cookie)
         }
         var areas: [StorageArea] = []
-        var items = 0
         for area in localStorage {
             guard let origin = URL(string: area.origin), let originScheme = origin.scheme?.lowercased(),
                   ["http", "https"].contains(originScheme),
                   let originHost = origin.host(percentEncoded: false), Self.on(originHost, site: site) else { continue }
             let pairs = area.items.filter { $0.count == 2 }
             guard !pairs.isEmpty else { continue }
-            items += pairs.count
             bytes += pairs.reduce(0) { $0 + $1[0].utf8.count + $1[1].utf8.count }
             areas.append(StorageArea(origin: area.origin, items: pairs))
         }
-        guard items <= Self.maxStorageItems, bytes <= Self.maxBytes, !(kept.isEmpty && areas.isEmpty) else { return nil }
+        guard bytes <= Self.maxBytes, !(kept.isEmpty && areas.isEmpty) else { return nil }
         return SiteDataHandOff(v: v, site: site, cookies: kept, localStorage: areas)
     }
 

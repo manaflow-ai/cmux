@@ -6,6 +6,8 @@ import { focusRoute } from "../../ui/focusRoute";
 import { Input } from "../../ui/Input";
 import { Popover } from "../../ui/Popover";
 import { MenuFolderIcon, PlusIcon, SearchIcon } from "./ComposerPickers";
+import { GitHubCloudSetupCard } from "./GitHubCloudSetupCard";
+import { githubCloudSetupStateFromStatus, shouldShowGitHubCloudSetup } from "./githubCloudSetup";
 import { GitHubGlyph, LockIcon } from "./GitHubIcons";
 import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
 import { useT, type StringKey } from "./i18n";
@@ -135,9 +137,18 @@ export function SourcePicker({
       id: "github",
       label: t("project.github"),
       // Its label alone; only a click the host refused says why (#46018).
-      status: github.state.connectError ?? githubRowStatus(github.state, t),
+      status: github.state.connectError ?? githubRowStatus(github.state, githubSource(github.state).status, t),
       icon: "github",
       onAction: () => goTo("github"),
+    });
+  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, ranked ahead of Cloud machine folders.
+  if (onBrowse)
+    sources.push({
+      id: "browse",
+      label: t("source.folders"),
+      status: t("source.choose"),
+      icon: "folder",
+      onAction: () => finish(onBrowse),
     });
   if (cloudFolders)
     sources.push({
@@ -147,17 +158,8 @@ export function SourcePicker({
       icon: "folder",
       onAction: () => goTo("machines"),
     });
-  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, so the panel chooses one here too.
-  if (cloudFolders && onBrowse)
-    sources.push({
-      id: "browse",
-      label: t("source.folders"),
-      status: t("source.choose"),
-      icon: "folder",
-      onAction: () => finish(onBrowse),
-    });
   // Cloud: a pasted GitHub URL is the chat's repository, cloned on the machine (cloudGitURLFolder).
-  if (cloudFolders)
+  if (cloudFolders || onClone)
     sources.push({
       id: "url",
       label: t("project.gitURL"),
@@ -165,24 +167,6 @@ export function SourcePicker({
       icon: "link",
       onAction: () => goTo("url"),
     });
-  else {
-    if (onBrowse)
-      sources.push({
-        id: "browse",
-        label: t("source.folders"),
-        status: t("source.choose"),
-        icon: "folder",
-        onAction: () => finish(onBrowse),
-      });
-    if (onClone)
-      sources.push({
-        id: "url",
-        label: t("project.gitURL"),
-        status: t("source.clone"),
-        icon: "link",
-        onAction: () => goTo("url"),
-      });
-  }
   if (onEmpty)
     sources.push({
       id: "empty",
@@ -295,6 +279,9 @@ export function SourcePicker({
       <PaletteScope {...step.scope} onBack={back} />
     </>
   );
+  const githubSetup = page === "github" && github ? githubCloudSetupStateFromStatus(github.state.status) : undefined;
+  const showGitHubOnboarding = githubSetup !== undefined && shouldShowGitHubCloudSetup(githubSetup);
+  const githubWant = github ? (githubFullName(typed) ?? githubFolderRepo(current) ?? github.state.missing) : undefined;
 
   return (
     <Popover
@@ -328,6 +315,21 @@ export function SourcePicker({
             onSubmit={() => clone.run(query)}
             onBack={back}
           />
+        ) : showGitHubOnboarding && github ? (
+          <>
+            <div className="acpmux-add-project-search">{scope}</div>
+            <GitHubCloudSetupCard
+              compact
+              {...(githubSetup.localAccount ? { localAccount: githubSetup.localAccount } : {})}
+              {...(github.state.connectError ? { error: github.state.connectError } : {})}
+              onChooseApp={() => {
+                if (github.onSetAuthMode) github.onSetAuthMode("app", githubWant);
+                else github.onConnect(githubWant);
+              }}
+              onChooseLocal={() => github.onSetAuthMode?.("local")}
+              onSkip={() => github.onSetAuthMode?.("none")}
+            />
+          </>
         ) : (
           <SourceList
             rows={step.rows}

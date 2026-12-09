@@ -112,12 +112,16 @@ public extension UIScrollView {
     /// Runs the vertical scroll indicator from `chromeBottom` to `composerTop` (this scroll view's
     /// superview's coordinates), and nothing else: the safe area UIKit would add on its own is off,
     /// its sides kept by hand (landscape's sensor housing). Set in every layout pass beside the
-    /// content insets, so the thumb moves in the same animation as the composer.
-    func runVerticalIndicator(chromeBottom: CGFloat, composerTop: CGFloat) {
+    /// content insets, so the thumb moves in the same animation as the composer. `sides`: the left
+    /// and right insets when the scroll view's safe area does not carry them (a workspace tab's
+    /// side insets, iPhone Duo's vertical bar); nil keeps the safe area's.
+    func runVerticalIndicator(chromeBottom: CGFloat, composerTop: CGFloat,
+                              sides: (left: CGFloat, right: CGFloat)? = nil) {
         if automaticallyAdjustsScrollIndicatorInsets { automaticallyAdjustsScrollIndicatorInsets = false }
         let edges = ScrollIndicatorEdges.insets(scrollMinY: frame.minY, scrollMaxY: frame.maxY,
                                                 chromeBottom: chromeBottom, composerTop: composerTop)
-        let insets = UIEdgeInsets(top: edges.top, left: safeAreaInsets.left, bottom: edges.bottom, right: safeAreaInsets.right)
+        let insets = UIEdgeInsets(top: edges.top, left: sides?.left ?? safeAreaInsets.left, bottom: edges.bottom,
+                                  right: sides?.right ?? safeAreaInsets.right)
         if verticalScrollIndicatorInsets != insets { verticalScrollIndicatorInsets = insets }
     }
 }

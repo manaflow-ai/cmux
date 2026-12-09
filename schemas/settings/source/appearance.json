@@ -137,6 +137,13 @@
           },
           "keywords": [
             "theme",
+            "default",
+            "global",
+            "change",
+            "switch",
+            "choose",
+            "pick",
+            "select",
             "color",
             "colors",
             "color scheme",
@@ -2947,11 +2954,11 @@
           },
           "help": {
             "key": "settings.appearance.chromeStyle.help",
-            "text": "Whether panes sit in one rounded card, and where lines are drawn."
+            "text": "Flat keeps panes edge to edge with dividers and a sidebar line. Shell wraps rounded content cards in a recessed frame with floating tabs. Connected Tab Sheet joins the active tab into the rounded card."
           },
           "summary": {
             "key": "settings.appearance.chromeStyle.summary",
-            "text": "Card, lines and sidebar background"
+            "text": "Flat, Shell or Connected Tab Sheet"
           },
           "kind": "choice",
           "swift_owner": "ChromeStyleSetting",
@@ -2967,21 +2974,17 @@
             "window",
             "style",
             "chrome",
-            "card",
             "flat",
-            "border",
-            "borders",
-            "lines",
-            "divider",
-            "outline",
-            "seam",
-            "sidebar",
-            "two-tone",
-            "minimal",
-            "bare",
-            "floating",
-            "gaps",
-            "blocks"
+            "shell",
+            "connected",
+            "tab",
+            "sheet",
+            "card",
+            "rounded",
+            "frame",
+            "dividers",
+            "tabs",
+            "layout"
           ]
         },
         {

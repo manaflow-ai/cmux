@@ -11,12 +11,13 @@ import Observation
 final class SidebarTunablesWatch {
     static let shared = SidebarTunablesWatch()
 
-    typealias Values = (agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap, workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant,
+    typealias Values = (agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap, busyUnreadMark: SidebarBusyUnreadMark, workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant,
                          rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool, agentSignature: Bool, agentBadges: AgentBadgesExperiment)
 
     /// Every tunable a listed row draws or lays out from, read together so one pass can tell whether any changed.
     private struct Snapshot: Equatable {
         var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap
+        var busyUnreadMark: SidebarBusyUnreadMark
         var workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant
         var rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool
         /// `appearance.agentSignature` (DesignSettings): the rows' dot glyphs.
@@ -30,6 +31,7 @@ final class SidebarTunablesWatch {
             Snapshot(agentMark: SidebarTunables.agentMark.value, presenceDots: SidebarTunables.presenceDots.value,
                      driveIndicator: SidebarTunables.driveIndicator.value,
                      rowBadge: SidebarRowBadgeStyle.tunable.value, stackCap: SidebarRowBadgeStackCap.tunable.value,
+                     busyUnreadMark: SidebarBusyUnreadMark.tunable.value,
                      workspaceTitleMotion: SidebarTunables.workspaceTitleMotion.value,
                      rowTitle: SidebarTunables.rowTitle.value, rowTitleSingleChat: SidebarTunables.rowTitleSingleChat.value,
                      agentSignature: DesignSettings.shared.agentSignature,
@@ -38,7 +40,7 @@ final class SidebarTunablesWatch {
         }
 
         var values: Values {
-            (agentMark, presenceDots, driveIndicator, rowBadge, stackCap, workspaceTitleMotion, rowTitle, rowTitleSingleChat, agentSignature, agentBadges)
+            (agentMark, presenceDots, driveIndicator, rowBadge, stackCap, busyUnreadMark, workspaceTitleMotion, rowTitle, rowTitleSingleChat, agentSignature, agentBadges)
         }
     }
 

@@ -49,7 +49,8 @@ FAKE_SIM = r'''#!/usr/bin/env bash
 set -euo pipefail
 key="$CMUX_CI_STEP_KEY"
 { echo "CMUX_CI_CACHE_DIR=${CMUX_CI_CACHE_DIR:-}"; echo "CI_JOB_DIR=${CI_JOB_DIR:-}"
-  echo "CMUX_CI_JOB_ID=${CMUX_CI_JOB_ID:-}"; echo "PATH0=${PATH%%:*}"; echo "ARGS=$*"; } >"$FAKE_OUT/$key.env"
+  echo "CMUX_CI_JOB_ID=${CMUX_CI_JOB_ID:-}"; echo "PATH0=${PATH%%:*}"; echo "ARGS=$*"
+  echo "CMUX_CI_IOS_SIM_RUNTIME=${CMUX_CI_IOS_SIM_RUNTIME:-}"; } >"$FAKE_OUT/$key.env"
 action="$(cat "$FAKE_OUT/$key.action" 2>/dev/null || echo build-for-testing)"
 xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -quiet "$action"
 # FAKE_OUT/KEY.say: lines the step prints (its log), FAKE_OUT/KEY.rc: its exit with a given summary.
@@ -91,6 +92,23 @@ FAKE_KEY=phone "$FAKE_REAL_BIN/xcodebuild" live-code
 mkdir -p "$2" && echo "$2/CmuxMobileApp.app" >"$2/app-path"
 '''
 
+# xcrun simctl list -j runtimes devicetypes for device_say: one available iOS runtime per FAKE_RUNTIMES word
+# (BUILD=VERSION), each with an iPhone 17 Pro.
+FAKE_XCRUN = r'''#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:4] != ["simctl", "list", "-j"]:
+    sys.exit(1)
+phone = [{"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", "name": "iPhone 17 Pro",
+          "productFamily": "iPhone"}]
+runtimes = []
+for word in os.environ.get("FAKE_RUNTIMES", "").split():
+    build, version = word.split("=")
+    runtimes.append({"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-" + version.replace(".", "-"),
+                     "name": "iOS " + version, "version": version, "buildversion": build, "platform": "iOS",
+                     "isAvailable": True, "supportedDeviceTypes": phone})
+print(json.dumps({"runtimes": runtimes, "devicetypes": phone}))
+'''
+
 
 def wait_for(pred, what: str, timeout: float = 30.0):
     end = time.time() + timeout
@@ -125,6 +143,10 @@ class IosLiveBuildSlots(unittest.TestCase):
         (repo / "scripts" / "live-code").mkdir(parents=True)
         (repo / "scripts" / "ci" / "cmux-next-ios-sim.sh").write_text(FAKE_SIM)
         (repo / "scripts" / "live-code" / "ios-sim.sh").write_text(FAKE_LIVE)
+        # The iPhone app's live code watcher, which has_live_code also looks for (#74190): without it phone-build
+        # refuses with "this base has no live code".
+        (repo / "cmux-next-ios" / "App").mkdir(parents=True)
+        (repo / "cmux-next-ios" / "App" / "LiveCode.swift").write_text("enum LiveCodeRedraw {}\n")
         genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                     GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         mirror = self.tmp / "fleet-git" / "cmux.git"
@@ -414,6 +436,59 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertEqual((self.out / "live.log").read_text().count("live build"), 1)
         self.assertTrue((inter / "SwiftExplicitPrecompiledModules").is_dir())
 
+    def runtime_host(self, slot: int, runtimes: str) -> dict:
+        """The slot's app checkout has ios_sim_runtime.py (device_say reads it) and simctl lists RUNTIMES."""
+        ci = self.root / "slots" / str(slot) / "src" / "scripts" / "ci"
+        ci.mkdir(parents=True)
+        shutil.copy(ROOT / "scripts" / "ci" / "ios_sim_runtime.py", ci / "ios_sim_runtime.py")
+        xbin = self.tmp / "xcrun-bin"
+        xbin.mkdir(exist_ok=True)
+        (xbin / "xcrun").write_text(FAKE_XCRUN)
+        (xbin / "xcrun").chmod(0o755)
+        return {"PATH": f"{xbin}{os.pathsep}{self.env['PATH']}", "FAKE_RUNTIMES": runtimes}
+
+    def test_runtime_asked_for_reaches_the_step_and_the_device_line(self) -> None:
+        # 2026-12-06: host.sh test-start with CMUX_CI_IOS_SIM_RUNTIME=23F77 booted iOS 26.5, and its device line said
+        # "iOS 27.2 (24B8117)": device_say named the newest runtime whatever the run asked for.
+        (self.out / "release").touch()
+        env = self.runtime_host(1, "24B8117=27.2 23F77=26.5")
+        self.assertEqual(self.host(1, "lease", "take", "agent-1", **env).returncode, 0)
+        r = self.host(1, "test-start", "agent-1", self.sha, "test", CMUX_CI_IOS_SIM_RUNTIME="23F77", **env)
+        self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+        self.assertEqual(lines[0], "device: iPhone 17 Pro, iOS 26.5 (23F77) (the default; device=NAME for another)"
+                                   " (runtime 23F77, as asked)")
+        tdir = self.root / "slots" / "1" / "tests" / lines[-1]
+        self.assertEqual((tdir / "runtime").read_text().strip(), "23F77")
+        self.done(tdir)
+        self.assertEqual(self.run_env(1)["CMUX_CI_IOS_SIM_RUNTIME"], "23F77")
+
+    def test_no_runtime_asked_is_the_newest_and_the_step_gets_none(self) -> None:
+        (self.out / "release").touch()
+        env = self.runtime_host(1, "24B8117=27.2 23F77=26.5")
+        self.assertEqual(self.host(1, "lease", "take", "agent-1", **env).returncode, 0)
+        r = self.host(1, "test-start", "agent-1", self.sha, "test", **env)
+        self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+        self.assertEqual(lines[0], "device: iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)")
+        tdir = self.root / "slots" / "1" / "tests" / lines[-1]
+        self.assertFalse((tdir / "runtime").exists())
+        self.done(tdir)
+        self.assertEqual(self.run_env(1)["CMUX_CI_IOS_SIM_RUNTIME"], "")
+
+    def test_a_host_without_the_runtime_starts_no_run(self) -> None:
+        env = self.runtime_host(1, "24B8117=27.2")
+        self.assertEqual(self.host(1, "lease", "take", "agent-1", **env).returncode, 0)
+        r = self.host(1, "test-start", "agent-1", self.sha, "test", CMUX_CI_IOS_SIM_RUNTIME="23F77", **env)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("ios-live: no test run here: iOS runtime 23F77 is not on this host; it has iOS 27.2 (24B8117)",
+                      r.stderr)
+        self.assertFalse((self.root / "slots" / "1" / "tests").exists() and
+                         any((self.root / "slots" / "1" / "tests").iterdir()))
+        bad = self.host(1, "test-start", "agent-1", self.sha, "test", CMUX_CI_IOS_SIM_RUNTIME="23F77;x", **env)
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertIn("CMUX_CI_IOS_SIM_RUNTIME wants simulator runtime builds such as 23F77, got '23F77;x'", bad.stderr)
+
     def test_a_full_disk_says_so_in_the_summary(self) -> None:
         # cmux12s-mac-mini, 2026-12-04, run 20261204T165817Z-70282: "No space left on device" in step.log, and SUMMARY.md
         # said only "exit status: 1".
@@ -469,6 +544,9 @@ class IosLiveDiskCap(unittest.TestCase):
         # The supervisor starts a trim under the mark at most every 10 min (logs/trim.stamp): none here, but in the trim
         # tests, so a background trim never races the others (it would take a free slot's test-dd).
         (self.root / "logs" / "trim.stamp").touch()
+        # Four slots whatever the machine running the test has: slot_cap otherwise clamps the count to one per 4 cores
+        # and 12 GiB, and a small Linux CI runner held only slot 1.
+        (self.root / "host.own.conf").write_text("slots=4\n")
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
         for name, text in (("df", FAKE_DF), ("lsof", FAKE_LSOF), ("launchctl", FAKE_LAUNCHCTL)):
@@ -655,6 +733,25 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertIn("slot 2: removed test-dd", out)
         self.assertNotIn("recent", out.replace(str(recent), ""))  # under 2 h old: not even looked at
 
+    def test_trim_empties_a_slot_the_cap_has_held_a_day(self) -> None:
+        # 2026-12-08: slots the cap held for days kept their checkouts and DerivedData.
+        free = self.tmp / "free"
+        free.write_text("50\n")
+        day = int(time.time()) - 25 * 3600
+        self.hold(3, "ios-live-disk-cap", since=day)  # parked: held over a day
+        self.hold(4, "ios-live-disk-cap")  # held just now: its checkout stays
+        self.hold(2, "agent-b", since=day)  # an agent's: never the trim's
+        for n in (2, 3, 4):
+            for rel in ("dd/Build", "test-src/cmux-next-ios", "src/cmux-next-ios"):
+                (self.slot(n) / rel).mkdir(parents=True)
+        out = self.trim(free)
+        for rel in ("dd", "test-src", "src"):
+            self.assertFalse((self.slot(3) / rel).exists(), f"parked slot 3 kept {rel}:\n{out}")
+            self.assertTrue((self.slot(2) / rel).exists(), f"agent slot 2 lost {rel}:\n{out}")
+        self.assertTrue((self.slot(4) / "src").exists(), out)
+        self.assertTrue((self.slot(4) / "test-src").exists(), out)
+        self.assertIn("slot 3: removed src (parked 25 h)", out)
+
     def test_trim_stops_once_back_over_the_mark(self) -> None:
         # The fake df answers from a file the fake rm can't change, so the stop is shown by the volume being over the
         # mark from the start: nothing goes, not even an old finished run.
@@ -696,6 +793,104 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertGreaterEqual(version[0], 7)
 
 
+
+
+class IosLiveWarmYield(unittest.TestCase):
+    """Warm prep builds give way to real ones (build_slot_py, supervisor_version 10). cmux13s-mac-mini (1 build slot),
+    2026-12-06: the warm keeper's test tree build (_warm-one, xcodebuild pid 53034 from 14:13Z) held the only build slot
+    for about 65 min, its test-start leg at nice 0, while a pair swap and another agent's build-for-testing waited. Now a
+    warm build (IOS_LIVE_WARM=1) runs at nice 10 or more in its own process group, takes no slot while a real build
+    waits, and a real build that finds every slot held stops the warm build holding one and takes its slot."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ios-live-warm-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        text = HOST_SH.read_text()
+        start = text.index("build_slot_py='\n") + len("build_slot_py='\n")
+        self.script = self.tmp / "build-slot.py"
+        self.script.write_text(text[start:text.index("\n'\n", start)])
+        self.locks = self.tmp / "logs"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("IOS_LIVE_")}
+        self.env.update(IOS_LIVE_BUILD_POLL="0.1", IOS_LIVE_PREEMPT_KILL_S="5")
+        self.procs: list[subprocess.Popen] = []
+        self.addCleanup(self.stop_all)
+
+    def stop_all(self) -> None:
+        (self.tmp / "release").touch()
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.communicate(timeout=10)
+
+    def build(self, name: str, cmd: str, warm: bool = False) -> subprocess.Popen:
+        """build_slot_py run with one build slot; CMD runs in self.tmp holding it."""
+        env = dict(self.env, IOS_LIVE_WARM="1") if warm else self.env
+        p = subprocess.Popen([sys.executable, "-I", str(self.script), "run", str(self.locks), "1",
+                              str(self.tmp / f"{name}.wait.ms"), f"{name} build", "-", "bash", "-c", cmd],
+                             cwd=self.tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.procs.append(p)
+        return p
+
+    HOLD = 'echo $$ >{n}.pid; ps -o nice= -p $$ >{n}.nice; while [ ! -e release ]; do sleep 0.05; done; echo done >{n}.out'
+
+    def test_a_real_build_stops_the_warm_build_holding_the_only_slot(self) -> None:
+        warm = self.build("warm", self.HOLD.format(n="warm"), warm=True)
+        wait_for(lambda: (self.tmp / "warm.nice").exists() and (self.tmp / "warm.nice").read_text().strip(), "the warm build")
+        self.assertGreaterEqual(int((self.tmp / "warm.nice").read_text()), 10, "the warm build is not niced")
+        pid = int((self.tmp / "warm.pid").read_text())
+        self.assertEqual(os.getpgid(pid), pid, "the warm build does not lead its own process group")
+        holder = json.loads((self.locks / "build.1.holder").read_text())
+        self.assertEqual((holder["pid"], holder["warm"]), (pid, True))
+        real = self.build("real", "echo ran >real.out")
+        _, err = real.communicate(timeout=30)
+        self.assertEqual(real.returncode, 0, err)
+        self.assertEqual((self.tmp / "real.out").read_text().strip(), "ran")
+        self.assertIn(f"ios-live: stopped the warm prep build holding build slot 1 (pid {pid}: warm build): "
+                      "a real build comes first; real build", err)
+        warm.communicate(timeout=30)
+        self.assertNotEqual(warm.returncode, 0)
+        self.assertFalse((self.tmp / "warm.out").exists(), "the warm build ran to its end")
+        self.assertEqual(int((self.tmp / "real.wait.ms").read_text().split()[0]) > 0, True)
+        self.assertFalse(list(self.locks.glob("build.want.*")), "the real build left its want file")
+
+    def test_a_real_build_holding_the_slot_is_never_stopped(self) -> None:
+        real = self.build("real", self.HOLD.format(n="real"))
+        wait_for(lambda: (self.tmp / "real.pid").exists(), "the real build")
+        self.assertLess(int(wait_for(lambda: (self.tmp / "real.nice").read_text().strip(), "nice")), 10)
+        other = self.build("other", "echo ran >other.out")
+        wait_for(lambda: list(self.tmp.glob("other.wait.ms.waiting.*")), "the second real build to wait")
+        time.sleep(1)
+        self.assertIsNone(real.poll(), "a real build stopped another real build")
+        (self.tmp / "release").touch()
+        self.assertEqual(real.wait(timeout=30), 0)
+        self.assertEqual(other.wait(timeout=30), 0)
+
+    def test_a_warm_build_lets_a_waiting_real_build_go_first(self) -> None:
+        self.locks.mkdir()
+        fd = os.open(self.locks / "build.1.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the slot held by someone with no holder record
+        real = self.build("real", self.HOLD.format(n="real"))
+        wait_for(lambda: list(self.locks.glob("build.want.*")), "the real build to wait")
+        warm = self.build("warm", "echo ran >warm.out", warm=True)
+        wait_for(lambda: list(self.tmp.glob("warm.wait.ms.waiting.*")), "the warm build to wait")
+        os.close(fd)
+        wait_for(lambda: (self.tmp / "real.pid").exists(), "the real build to take the slot")
+        time.sleep(1)
+        self.assertFalse((self.tmp / "warm.out").exists(), "the warm build took the slot from a waiting real build")
+        (self.tmp / "release").touch()
+        self.assertEqual(real.wait(timeout=30), 0)
+        _, err = warm.communicate(timeout=30)
+        self.assertEqual(warm.returncode, 0, err)
+        self.assertIn("and a warm build lets a real one go first", err)
+        self.assertTrue((self.tmp / "warm.out").exists())
+
+    def test_the_warm_keeper_runs_both_legs_as_warm_builds_at_nice_10(self) -> None:
+        text = HOST_SH.read_text()
+        leg = text[text.index("  _warm-one)"):text.index("  _fill-one)")]
+        self.assertIn('IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" IOS_LIVE_APP_CACHE=publish nice -n 10 bash "$self" up', leg)
+        self.assertIn('IOS_LIVE_WARM=1 IOS_LIVE_SLOT="$n" IOS_LIVE_PERSON="" nice -n 10 bash "$self" test-start', leg)
+        run = text[text.index("  _test-run)"):text.index("  test-status)")]
+        self.assertIn('if [[ "${IOS_LIVE_WARM:-}" == 1 ]]; then', run)  # a GUI-session run starts at launchd's nice 0
 
 
 class IosLiveSimLoadGuards(unittest.TestCase):

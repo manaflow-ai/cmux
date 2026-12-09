@@ -6,5 +6,6 @@
   "author": "switch-chat-terminal lane (claude fable 5.2)",
   "owner": "switch-chat-terminal lane",
   "receipt": "Review (claude fable subagent a8aa88ff2438caa31): SHIP at 39af92a2a85649553423a9ea2ed4266cd6d77d5d",
-  "expiry": "2026-12-18"
+  "expiry": "2026-12-18",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

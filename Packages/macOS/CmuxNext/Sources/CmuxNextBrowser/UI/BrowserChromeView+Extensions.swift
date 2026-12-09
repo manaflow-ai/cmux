@@ -141,6 +141,8 @@ extension BrowserChromeView {
         if window == nil { extensionToolbar.hidePopups() }
         // A tab shown again repaints: overrides may have changed while it was out (R55).
         else {
+            reparentToolbarScope()
+            syncToolbarChromeTheme(animated: false)
             updateColors()
             renderPrompt()
             if frame.size != .zero, toolbar.frame.size == .zero { layoutSubtreeIfNeeded() } // sized before it had a window
@@ -164,6 +166,7 @@ extension BrowserChromeView {
         // Shown during its pane's key hold (a tab switch): it follows the pane from this frame (FRAME OWNER S3).
         (superview as? PaneContentAreaView)?.followerDidShow()
         guard window != nil else { return }
+        syncToolbarChromeTheme(animated: false)
         updateColors()
         renderPrompt()
         syncPageOverlays()

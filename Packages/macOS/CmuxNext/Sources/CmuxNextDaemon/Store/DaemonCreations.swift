@@ -176,6 +176,7 @@ extension CancelledCreation {
     /// pane, and the restore shows the cancelled overlay (nothing, or the daemon's object hidden).
     static func cancel(_ transaction: ClientTransactionID, in store: DaemonStore) {
         guard !store.intentLog.wasCancelled(transaction), store.intentLog.markCloseWhenCreated(transaction) else { return }
+        store.index.noteTabOrderChanged()
         store.withOverlayLifted(writer: "creation cancelled") {}
         requestCloses(in: store)
     }

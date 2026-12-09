@@ -54,6 +54,10 @@ public final class BrowserChromeView: NSView {
 
     /// The arrow over the whole row (`OmnibarPointer`).
     let toolbar = ArrowCursorView()
+    /// Fired when ``activeSiteChromeARGB`` changes; stays nil while adaptive site coloring is disabled.
+    public var onSiteChromeARGBChange: ((UInt32?) -> Void)?
+    /// Always nil: the toolbar keeps the theme's card ground instead of adopting website colors.
+    public var activeSiteChromeARGB: UInt32? { nil }
     let separator = NSView()
     /// Holds an optional bar under the toolbar (the bookmarks bar); zero high when empty.
     let accessoryBar = NSView()
@@ -328,8 +332,12 @@ public final class BrowserChromeView: NSView {
 
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // No line between the omnibar and the page (Lawrence 2026-10-16): the separator is only an anchor.
-            separator.heightAnchor.constraint(equalToConstant: 0),
+            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands whenever it sits in its own row below the tabs.
+            density.bind(separator.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in
+                guard let self, !hosted.rowField.isNewTabRow, !hosted.rowField.inRow, !isToolbarHidden,
+                      CornerFlush.isShellActive else { return 0 }
+                return Metrics.lineWidth(1 / max(scale(), 1))
+            },
 
             progressLine.leadingAnchor.constraint(equalTo: leadingAnchor),
             progressLine.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -340,7 +348,12 @@ public final class BrowserChromeView: NSView {
         ])
         pageBars.onCloseFind = { [weak self] in self?.hideFindBar() }
         // Re-read when an observed token changes (the flush corner's value among them).
-        density.update { [weak self] in self?.updateColors() }
+        density.update { [weak self] in
+            guard let self else { return }
+            updateColors()
+            // A New Tab page places its hosted omnibar row from `toolbarRowHeight`, so ask it to re-lay out on density changes.
+            (superview as? NewTabOmnibarRow)?.superview?.needsLayout = true
+        }
         density.start()
     }
 
@@ -355,8 +368,7 @@ public final class BrowserChromeView: NSView {
         addressBar.onAnnotatePage = { [weak self] in self?.toolbarButtons.onPress?(.designMode) }
         toolbarButtons.onFacts = { [weak self] facts in
             guard let self else { return }
-            let scheme = tab.state.url?.scheme?.lowercased()
-            addressBar.setAnnotatePage(available: ["http", "https", "file"].contains(scheme ?? ""), on: facts.designMode)
+            BrowserWakingAddress.syncAnnotatePage(on: self, tab: toolbarButtons.tab ?? tab, designMode: facts.designMode)
         }
         addressBar.onEvent = { [weak self] event in self?.omnibarEvent(event) }
         addressBar.pageTitle = { [weak self] in self?.tab.state.title ?? self?.wakingAddress?.title }
@@ -371,13 +383,13 @@ public final class BrowserChromeView: NSView {
         if let onOmnibarEvent { return onOmnibarEvent(event) }
         switch event {
         case .didEndEditing(.commit), .didEndEditing(.open), .didEndEditing(.cancel), .didEndEditing(.keyword): returnFocusToPage()
-        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab): break
+        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab), .didOpenInBackground, .didEnterKeywordInBackground: break
         }
     }
 
-    @objc private func goBack() { tab.goBack() }
-    @objc private func goForward() { tab.goForward() }
-    @objc private func reloadOrStop() { showsStop ? tab.stop() : tab.reload() }
+    @objc private func goBack() { addressBar.revert(); tab.goBack() }
+    @objc private func goForward() { addressBar.revert(); tab.goForward() }
+    @objc private func reloadOrStop() { if showsStop { tab.stop() } else { addressBar.revert(); tab.reload() } }
 
     // MARK: Tab binding
 
@@ -428,18 +440,18 @@ public final class BrowserChromeView: NSView {
         promptDialogs.render(suggested ? nil : first, in: contentContainer, shownBar: pageBars.promptBarIfMade) { [pageBars] in pageBars.promptBar }
     }
 
-    private func render() {
-        let state = tab.state
-        backButton.isEnabled = state.canGoBack
-        forwardButton.isEnabled = state.canGoForward
+    func render() {
+        guard !isAwaitingTab else { return }; let state = tab.state
+        backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
+        reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 
         let loading = state.showsLoad
         if loading != showsStop {
             showsStop = loading
             reloadButton.setIcon(loading ? .browserToolbarStop : .browserToolbarReload, label: loading ? Strings.stop : Strings.reload)
         }
-        updateAddress(for: state)
-        updateMachineBadge()
+        let shown = updateAddress(for: state)
+        BrowserWakingAddress.syncTrailingControls(on: self, shown: shown)
         // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
         progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 
@@ -501,6 +513,9 @@ public final class BrowserChromeView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
 
+    func reparentToolbarScope() {}
+    func syncToolbarChromeTheme(animated: Bool) { _ = animated }
+
     /// Surface token in an opaque window, clear over a see-through one (windows.md);
     /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).
     func updateColors() {
@@ -509,12 +524,10 @@ public final class BrowserChromeView: NSView {
             let paints = WindowBackdrop.current(themeTokens).panesPaintBackground
             let surface = paints ? Palette.surfaceBackground.cgColor : nil
             layer?.backgroundColor = surface
-            // The flush corner (`chrome.cornerFlush`): the card's own color, the selected tab's, so the tab,
-            // the toolbar and the page read as one surface.
-            let card = paints && CornerFlush.current.isOn ? Palette.windowBackground.cgColor : surface
-            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? card
+            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? surface
             // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
             accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
+            separator.layer?.backgroundColor = themeTokens.textPrimary.withAlpha(0.08).cgColor
             contentContainer.layer?.borderColor = Palette.separator.cgColor
         }
     }

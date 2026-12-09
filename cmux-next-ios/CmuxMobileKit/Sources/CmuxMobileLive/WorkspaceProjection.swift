@@ -113,9 +113,10 @@ public actor WorkspaceProjection {
         raw = WorkspaceRawRows()
     }
 
-    /// `rawLimit` raw rows stay in memory and the rest go to a file in `rawDirectory` (tests).
-    init(rawLimit: Int, rawDirectory: URL?) {
-        raw = WorkspaceRawRows(limit: rawLimit, directory: rawDirectory, busySeconds: 0)
+    /// `rawLimit` raw rows stay in memory and the rest go to a file in `rawDirectory`, kept by `rawDisk` (nil:
+    /// what the developer switch says) (tests).
+    init(rawLimit: Int, rawDirectory: URL?, rawDisk: WorkspaceRowDisk.Kind? = nil) {
+        raw = WorkspaceRawRows(limit: rawLimit, directory: rawDirectory, busySeconds: 0, disk: rawDisk)
     }
 
     /// The Mac's rows in memory and on disk (tests).

@@ -16,8 +16,17 @@ import UIKit
 /// Serialized: most cases run on real frames and time real holds (0.7 s after the lift, a 3 s wait for
 /// the close), and run side by side on the main actor they starved each other's frames (the iPhone 16e
 /// run of 2026-12-06: a 0.7 s hold read as 4.8 s).
+///
+/// Serialized is not enough beside the other `@MainActor` suites of CmuxMobileWorkspacesTests, which share the main
+/// thread: in five whole-kit runs (T54) six different cases failed one run or another (the wheel still turning when a
+/// 3 s wait ran out, "the refresh ended 186.0 s after the lift", "ended 5.12 s after the lift" against 0.6 s), and
+/// cases that pass alone in under a second took 15 s, each 3 s wait running out. So the suite runs only in a run of
+/// its own (`CMUX_KIT_MEASURED_ALONE=1`: each simulator run of the kit runs it after the rest, through
+/// scripts/ci/ios_kit_measured_alone.py). No bound or wait changes.
 @MainActor
-@Suite(.serialized) struct WorkspacesPullToRefreshTests {
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                             "times real holds and frames on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+struct WorkspacesPullToRefreshTests {
     /// A refresh that runs until the test lets it finish.
     @MainActor
     final class Gate {

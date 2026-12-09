@@ -220,9 +220,12 @@ impl Mux {
         let surfaces =
             unique_surface_runtimes(&self.state.lock().unwrap_or_else(PoisonError::into_inner));
         let terminal_reader_deadline = Instant::now() + TERMINAL_READER_SHUTDOWN_TIMEOUT;
+        let for_successor = crate::server::listener_handed(self);
         let mut terminal_gaps = surfaces
             .iter()
-            .filter_map(|surface| surface.shutdown_for_daemon(terminal_reader_deadline))
+            .filter_map(|surface| {
+                surface.shutdown_for_daemon(terminal_reader_deadline, for_successor)
+            })
             .collect::<Vec<_>>();
         lap("shutdown.surfaces_disconnect");
         for surface in surfaces {

@@ -4,8 +4,12 @@ public import Foundation
 /// and where a sign-in in progress stands. The App reads it from Cloud auth.
 public struct CmuxAccountState: Equatable, Sendable {
     public var signedIn: Bool
+    /// The signed-in account's display name (e.g. "Austin Wang"), if set.
+    public var name: String?
     /// The signed-in account's email address (or display name when no email is present).
     public var label: String?
+    /// The signed-in account's profile picture as a compact `data:image/png;base64,...` URL, once loaded.
+    public var avatar: String?
     /// A sign-in is in progress (its popup or browser page is open).
     public var signingIn: Bool
     /// The sign-in waits in the default browser (it opened there, or the
@@ -23,12 +27,15 @@ public struct CmuxAccountState: Equatable, Sendable {
     /// the line under the signed-out row's Sign In; nil shows none.
     public var signInBackend: String?
 
-    public init(signedIn: Bool, label: String? = nil, signingIn: Bool = false, waitingForBrowser: Bool = false, failed: Bool = false,
+    public init(signedIn: Bool, name: String? = nil, label: String? = nil, avatar: String? = nil,
+                signingIn: Bool = false, waitingForBrowser: Bool = false, failed: Bool = false,
                 backend: String? = nil, signInBackend: String? = nil) {
         self.backend = backend
         self.signInBackend = signInBackend
         self.signedIn = signedIn
+        self.name = name
         self.label = label
+        self.avatar = avatar
         self.signingIn = signingIn
         self.waitingForBrowser = waitingForBrowser
         self.failed = failed

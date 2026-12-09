@@ -117,10 +117,7 @@ final class TabHistoryDemoFixture {
         self.then = then
         self.steps = min(max(0, steps), Self.pages.count - 1)
         self.back = max(0, back)
-        let suite = "tab-history-demo"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        let native = NativeBrowserTabs(defaults: defaults)
+        let native = NativeBrowserTabs.unsaved()
         native.preference = { .phone }
         native.seedWindow = .zero
         let url = URL(string: Self.pages[0])

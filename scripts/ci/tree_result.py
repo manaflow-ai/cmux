@@ -3,7 +3,6 @@
 
     tree_result.py mark --dir D --job ID --key K    # write this run's green record (the job's last step)
     tree_result.py said --dir D --job ID --key K    # check a restored record and say whose it is; exit 1 if not ours
-    tree_result.py seen --prefix P --ref R [--ref R2] JOB=KEY ...  # are all these records in the cache under R?
 
 scripts/ci/affected_jobs.py gives each routed job a key (`<job>_tree` output): a hash of the object id of every
 input of the job at the tested commit, its workflow file and the router's own files (result_key). Two commits with
@@ -34,8 +33,6 @@ import json
 import os
 import sys
 import time
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 RECORD = "record.json"
@@ -72,33 +69,7 @@ def said(directory: Path, job: str, key: str, event: str = "") -> tuple[bool, st
                   f"green in {record.get('run', '')}: {job} reuses that result for input tree {key[:16]}.")
 
 
-def cache_entries(repo: str, token: str, prefix: str, ref: str, api: str = "https://api.github.com") -> list[dict]:
-    """The newest 100 GitHub cache entries of REPO saved under REF whose key starts with PREFIX."""
-    query = urllib.parse.urlencode({"key": prefix, "ref": ref, "per_page": 100, "sort": "created_at",
-                                    "direction": "desc"})
-    request = urllib.request.Request(f"{api}/repos/{repo}/actions/caches?{query}", headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.load(response).get("actions_caches", [])
-
-
-def seen(wanted: dict[str, str], entries_by_ref: dict[str, list[dict]]) -> dict[str, dict | None]:
-    """For each JOB=KEY, the cache entry `tree-result-JOB-KEY` saved under one of the refs read, or None. The refs
-    are the caller's: exactly the ones GitHub would let this run restore from, so a hit here is a hit there."""
-    out: dict[str, dict | None] = {}
-    for job, key in wanted.items():
-        name = f"tree-result-{job}-{key}"
-        out[job] = next((dict(e, ref=ref) for ref, entries in entries_by_ref.items() for e in entries
-                         if e.get("key") == name), None)
-    return out
-
-
 def main(argv: list[str] | None = None) -> int:
-    if argv is None:
-        argv = sys.argv[1:]
-    if argv[:1] == ["seen"]:
-        return main_seen(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("mark", "said"))
     parser.add_argument("--dir", type=Path, required=True)
@@ -117,40 +88,6 @@ def main(argv: list[str] | None = None) -> int:
         with open(summary, "a", encoding="utf-8") as out:
             out.write(f"### Result reused for the same input tree\n\n{line}\n")
     return 0 if ok else 1
-
-
-def main_seen(argv: list[str]) -> int:
-    """Exit 0 and print `all=true` when every JOB=KEY has a green record under one of the --ref refs; any miss, an
-    empty key or an API error prints `all=false` (the jobs start and decide one by one)."""
-    parser = argparse.ArgumentParser(prog="tree_result.py seen")
-    parser.add_argument("--prefix", required=True)
-    parser.add_argument("--ref", action="append", required=True)
-    parser.add_argument("pairs", nargs="+")
-    args = parser.parse_args(argv)
-    wanted = dict(p.split("=", 1) for p in args.pairs)
-    if not all(wanted.values()):
-        print("all=false")
-        print("tree_result seen: a job has no key: every job starts", file=sys.stderr)
-        return 1
-    try:
-        entries = {ref: cache_entries(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"], args.prefix, ref)
-                   for ref in dict.fromkeys(args.ref)}
-    except Exception as error:  # noqa: BLE001 - any failure to read means: decide per job
-        print("all=false")
-        print(f"tree_result seen: could not read the cache list ({error}): every job starts", file=sys.stderr)
-        return 1
-    found = seen(wanted, entries)
-    lines = [f"{job}: input tree {wanted[job][:16]} " + (
-        f"green, recorded on {e['ref']} at {e.get('created_at', '?')}" if e else "has no green record: it runs")
-        for job, e in found.items()]
-    print("\n".join(lines), file=sys.stderr)
-    every = all(found.values())
-    print(f"all={'true' if every else 'false'}")
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary and every:
-        with open(summary, "a", encoding="utf-8") as out:
-            out.write("### Every job's input tree already passed: none starts\n\n" + "\n".join(f"- {l}" for l in lines) + "\n")
-    return 0 if every else 1
 
 
 if __name__ == "__main__":

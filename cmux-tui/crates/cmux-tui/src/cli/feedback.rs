@@ -59,8 +59,8 @@ fn parse(rest: &[String], cwd: &Path) -> Result<Plan, String> {
     let messages = &crate::localization::catalog().feedback;
     let (mut email, mut body, mut images) = (None, None, Vec::new());
     let mut index = 0;
-    while index < rest.len() {
-        let word = rest[index].as_str();
+    while let Some(word) = rest.get(index) {
+        let word = word.as_str();
         index += 1;
         if word == "--" {
             continue;

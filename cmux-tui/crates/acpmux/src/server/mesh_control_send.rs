@@ -178,7 +178,8 @@ fn local_only(hub: &Hub, conn: &Conn) -> Result<(), RpcError> {
 pub(super) fn hub_start_admits(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     match origin {
         Origin::Local => auth == ConnAuth::LocalSocket && !super::trust_gate::gated(origin, params),
-        Origin::LocalApp => auth == ConnAuth::LocalApp,
+        // The app's pane, or a paired phone with Full access on (`pairing.rs` `origin_of`).
+        Origin::LocalApp => matches!(auth, ConnAuth::LocalApp | ConnAuth::Device),
         Origin::Web | Origin::Peer => false,
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/ci/paths_tree_key.py: the input-tree key of a job whose inputs are its workflow's pull_request.paths."""
+"""scripts/ci/paths_tree_key.py: the input-tree key of a job (its workflow's pull_request.paths, an also-file, a Vitest shard)."""
 from __future__ import annotations
 
 import subprocess
@@ -141,6 +141,37 @@ class KeyTest(unittest.TestCase):
             self.write("ci/also.txt", line + "\n")
             self.assertIsNone(K.key(".github/workflows/w.yml", "t-1", self.commit(), cwd=str(self.repo),
                                     also_file="ci/also.txt"), line)
+
+    def shard_key(self, commit: str, shard: str) -> str | None:
+        return K.key(".github/workflows/w.yml", "t", commit, cwd=str(self.repo), vitest_root="backend/api",
+                     vitest_shard=shard)
+
+    def test_a_test_file_change_reruns_only_its_shard(self):
+        for n in range(9):
+            self.write(f"backend/api/test/t{n}.test.ts", f"test {n}")
+        self.write("backend/api/test/helper.ts", "h")
+        first = self.commit()
+        before = {i: self.shard_key(first, f"{i}/3") for i in (1, 2, 3)}
+        self.assertEqual(len(set(before.values())), 3)
+        tests = [f"backend/api/test/t{n}.test.ts" for n in range(9)]
+        target = K.vitest_shard_files(tests, "backend/api", 2, 3)[0]
+        self.write(target, "changed")
+        second = self.commit()
+        after = {i: self.shard_key(second, f"{i}/3") for i in (1, 2, 3)}
+        self.assertEqual([before[i] == after[i] for i in (1, 2, 3)], [True, False, True])
+        self.write("backend/api/test/helper.ts", "h2")  # a shared helper is every shard's input
+        third = self.commit()
+        self.assertTrue(all(self.shard_key(third, f"{i}/3") != after[i] for i in (1, 2, 3)))
+
+    def test_the_split_matches_vitest(self):
+        # Vitest 4 BaseSequencer.calculateShardRange: 10 files in 4 shards are 3, 3, 2, 2, in sha1 order.
+        tests = [f"r/test/f{n}.test.ts" for n in range(10)]
+        parts = [K.vitest_shard_files(tests, "r", i, 4) for i in (1, 2, 3, 4)]
+        self.assertEqual([len(p) for p in parts], [3, 3, 2, 2])
+        self.assertEqual(sorted(sum(parts, [])), sorted(tests))
+        import hashlib
+        order = sorted(tests, key=lambda p: hashlib.sha1(("/" + p[2:]).encode()).hexdigest())
+        self.assertEqual(sum(parts, []), order)
 
     def test_an_unknown_commit_gives_no_key(self):
         self.assertIsNone(self.key("0" * 40))

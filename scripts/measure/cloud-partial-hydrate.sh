@@ -2,13 +2,19 @@
 # Cloud checkout timing: how soon a chat can read files when the checkout downloads in the
 # background (cmux-tui-core git_seed `play_while_filling`), against today's whole checkout.
 # Leo (ask-ef35ebdc1d): "play partially as it downloads in the background".
-#   scripts/measure/cloud-partial-hydrate.sh full|play|kill     (one JSON line per step)
+#   scripts/measure/cloud-partial-hydrate.sh full|play|kill|worktree     (one JSON line per step)
 # full: blobless clone, then the whole checkout (every tool waits for it today).
 # play: clone, head (head_patterns), hot files (what HEAD's last 50 commits changed), then
 #   WORK's missing blobs fetched in chunks in the background while one want (docs/cloud/)
 #   is served by its own reapply, then the whole tree from local objects.
 # kill: as play, the download SIGKILLed after KILL_AFTER s (default 15), then started again:
 #   it fetches only what is still missing.
+# worktree (RFD 0206, "worktree creation is a signal"): an agent's `git worktree add` of WT_REF
+#   (default HEAD~400) in the seeded clone, made while the seed is at its head (wt_mid_fill: does
+#   the new checkout inherit the head-only sparse patterns?), once the clone is whole (wt_whole:
+#   its blob fetches, one batch or one per file), and head first (wt_head, then wt_rest).
+#   Each wt step's "files" is the new worktree's checked-out files of its "tree" files, and
+#   "fetches" the git fetch children it started.
 # Network-bound, against GitHub (URL, REF); run it on the machine you want numbers for.
 set -euo pipefail
 MODE=${1:?mode}
@@ -25,7 +31,7 @@ step() {
   local end; end=$(now)
   printf '{"mode":"%s","step":"%s","s":%.3f,"since_start_s":%.3f,"objects_bytes":%s,"files":%s,"missing":%s}\n' \
     "$MODE" "$1" "$(echo "$end - $2" | bc)" "$(echo "$end - $T0" | bc)" \
-    "$(du -sb "$DIR/.git/objects" | cut -f1)" \
+    "$(( $(du -sk "$DIR/.git/objects" | cut -f1) * 1024 ))" \
     "$(git -C "$DIR" ls-files -t 2>/dev/null | grep -c '^H ' || true)" "$(missing | wc -l)"
 }
 missing() {
@@ -62,6 +68,25 @@ while read -r f; do [ -n "$f" ] && P+="/$f"$'\n'; done < <(git log -n 50 --name-
 pat "$P"
 s=$(now); git sparse-checkout reapply; step hot "$s"
 
+wt() { # wt STEP START DIR: one JSON line for a new worktree
+  local end; end=$(now)
+  printf '{"mode":"%s","step":"%s","s":%.3f,"files":%s,"tree":%s,"fetches":%s}\n' "$MODE" "$1" \
+    "$(echo "$end - $2" | bc)" "$(git -C "$3" ls-files -t | grep -c '^H ' || true)" \
+    "$(git -C "$3" ls-tree -r HEAD | wc -l | tr -d ' ')" "$(grep -c '"child_start".*"fetch"' "$3.trace" || true)"
+}
+if [ "$MODE" = worktree ]; then
+  WT_REF=$(git rev-parse "${WT_REF:-HEAD~400}")
+  s=$(now); GIT_TRACE2_EVENT="$DIR-mid.trace" git worktree add -q --detach "$DIR-mid" "$WT_REF"; wt wt_mid_fill "$s" "$DIR-mid"
+  s=$(now); fetch_rest; step fetch_rest "$s"
+  pat $'/*\n'; git sparse-checkout reapply; git sparse-checkout disable
+  s=$(now); GIT_TRACE2_EVENT="$DIR-whole.trace" git worktree add -q --detach "$DIR-whole" "$WT_REF"; wt wt_whole "$s" "$DIR-whole"
+  WT_REF=$(git rev-parse "$WT_REF~400")
+  s=$(now); git worktree add -q --no-checkout --detach "$DIR-head" "$WT_REF"
+  git -C "$DIR-head" sparse-checkout set --no-cone '/*' '!/*/' '/.claude/' '/.agents/' '/.github/' >/dev/null
+  GIT_TRACE2_EVENT="$DIR-head.trace" git -C "$DIR-head" checkout -q --detach "$WT_REF"; wt wt_head "$s" "$DIR-head"
+  s=$(now); GIT_TRACE2_EVENT="$DIR-head.trace" git -C "$DIR-head" sparse-checkout disable; wt wt_rest "$s" "$DIR-head"
+  exit 0
+fi
 s=$(now)
 if [ "$MODE" = kill ]; then
   export -f missing fetch_rest; export DIR CHUNK

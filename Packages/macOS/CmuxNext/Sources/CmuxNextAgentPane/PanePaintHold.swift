@@ -55,9 +55,9 @@ public final class PanePaintHold {
         .nanoseconds(Int64(count) * 1_000_000_000 / Int64(max(1, framesPerSecond)))
     }
 
-    /// How often `view`'s screen draws: its window's screen, else the main one, else 60 Hz.
+    /// How often `view`'s screen draws: its window's screen, else the key window's, else the first screen's, else 60 Hz.
     public static func framesPerSecond(of view: NSView) -> Int {
-        let rate = view.window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
+        let rate = view.window?.screen?.maximumFramesPerSecond ?? WindowlessScreen { $0.maximumFramesPerSecond }.value ?? 60
         return rate > 0 ? rate : 60
     }
 
@@ -198,6 +198,10 @@ public final class PanePaintHold {
 
     /// The view this hold keeps on screen, while it holds.
     public var kept: NSView? { holding ? outgoing : nil }
+    /// Retires any visible `eligible` subview in `host` other than `content` and `kept` (prevents dead text overlap).
+    public func retireOrphans(in host: NSView, keeping content: NSView?, eligible: (NSView) -> Bool, retire: (NSView) -> Void) {
+        for subview in host.subviews where !subview.isHidden && eligible(subview) && subview !== content && subview !== kept { retire(subview) }
+    }
 
     /// Runs `body` when `view`, which this hold keeps on screen, stops showing (the incoming view showed); false when
     /// this hold keeps no such view and the caller goes on now. A kept workspace closed meanwhile is torn down then,

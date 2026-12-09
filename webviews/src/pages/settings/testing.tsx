@@ -8,8 +8,13 @@ import { SettingsPage } from "./components/SettingsPage";
 import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
+import { preparedSearchOptions } from "./preparedSearch";
 import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
+
+// A page drawn here rehearses no search after its text is ready (SearchRehearsal): a test that is
+// not about it would see its rows come and go. searchRehearsal.test turns it on.
+preparedSearchOptions.rehearse = false;
 
 // React DOM decides once, when its module first evaluates, whether it runs in a DOM (native
 // `input` events drive onChange). bun runs all test files in one process with one module
@@ -50,6 +55,8 @@ export async function renderPage(
     closedMore?: boolean;
     /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
     drawBeforeStart?: boolean;
+    /** Wraps the page (a React Profiler that counts its commits). */
+    wrap?: (page: ReactNode) => ReactNode;
     /** The store's Models re-reads (default: the app's). */
     modelsRetry?: ModelsRetry;
   } = {},
@@ -71,7 +78,8 @@ export async function renderPage(
   let root: Root | null = null;
   await act(async () => {
     root = createRoot(container);
-    root.render(<SettingsPage store={store} history={history} />);
+    const settings = <SettingsPage store={store} history={history} />;
+    root.render(options.wrap ? options.wrap(settings) : settings);
   });
   await settle();
   if (!options.closedMore) await openMoreOptions(container);

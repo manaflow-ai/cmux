@@ -307,6 +307,21 @@
   text-overflow: ellipsis;
 }
 
+/* Import: standalone 640x520 Command Palette window uses BrowserImportView's centered fanned-icon
+   header and scrollable modern profile list; compact scaffold margins keep the footer visible with
+   no clipping regardless of profile count. */
+.onb-scaffold[data-step="importData"] {
+  padding-inline: var(--ds-space-6);
+  padding-top: var(--ds-space-4);
+}
+.onb-scaffold[data-step="importData"] .onb-body {
+  margin-top: 0;
+  margin-bottom: var(--ds-space-3);
+}
+.onb-scaffold[data-step="importData"] .onb-footer {
+  margin-bottom: var(--ds-space-4);
+}
+
 /* Import */
 .onb-import {
   display: flex;

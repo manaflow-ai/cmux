@@ -74,7 +74,6 @@ fn early_reveal_restores_only_a_refused_shown_landing() {
         has_revealed_from: true,
         shows_landed: true,
         from_exists: true,
-        ..Default::default()
     };
     assert!(restores_early_reveal(all));
     assert!(!restores_early_reveal(EarlyReveal { ok: true, ..all }));

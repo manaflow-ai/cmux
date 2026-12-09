@@ -22,6 +22,32 @@
 //!   ([`StateChanges::unchanged`]): it answers the stored snapshot at its
 //!   revision. `expected_revision` is still checked first.
 //!
+//! # What a put names
+//!
+//! The record holds the selected tab of each pane the window showed
+//! (`selected_tabs`, 98 tabs in a window of 1,449 workspaces), and a put
+//! changes one or two of them. The journal record of a put names as subjects
+//! the ids that the put changed: each public id that it put at a place of
+//! the record or took out of one ([`changed_public_ids`]: the pane that gets
+//! the focus and the pane that loses it), with its pane, screen and
+//! workspace. A first put names each id of its record, and so does the put
+//! that adopts a placeholder record: no journal record named the
+//! placeholder's ids. A put that changes no id (`order`, `open`) names the
+//! session. A tab that the record only keeps is no subject: when each id of
+//! the record was one, a put had 190 to 300 subjects, each a row of
+//! `journal_subject_index` and an entry of its by-subject index on a page of
+//! its own, about 340 pages of the write-ahead log for one put, and a stream
+//! that follows one tab got each put of the window ([`DocumentSubjects`]).
+//!
+//! # What a put refuses
+//!
+//! A record past [`MAX_RECORD_BYTES`] (1 MiB, about 23,000 workspaces in one
+//! window) is refused whole and nothing is written: `operation.failed` with
+//! `details.extra.reason_code` `record_too_large` and the record's `bytes`
+//! and the `limit`, and a line on the daemon's log. The refusal is not
+//! retryable: the app keeps the record it refused and does not put it again
+//! until it changes (`WindowRecordMirror`).
+//!
 //! Rows of an older daemon stay readable: a retry of a put it committed has
 //! the old fingerprint (the whole record) and a whole snapshot as its stored
 //! result, and gets that result ([`legacy_put_fingerprint`]).
@@ -39,6 +65,7 @@ use crate::state::window_record_store::{
 };
 use crate::workspace_registry::canonical_json;
 use crate::workspace_registry::resource_store::query_resource_event_changes_at;
+use crate::workspace_registry::session_journal::subjects::{DocumentSubjects, changed_public_ids};
 
 /// Whether a window record says its window is open (`open`, default true).
 fn is_open(record: &Value) -> bool {
@@ -164,10 +191,16 @@ impl Mux {
                 );
                 anyhow::ensure!(record.is_object(), "bad request: record must be an object");
                 let json = serde_json::to_string(record)?;
-                anyhow::ensure!(
-                    json.len() <= MAX_RECORD_BYTES,
-                    "bad request: record exceeds {MAX_RECORD_BYTES} bytes"
-                );
+                if json.len() > MAX_RECORD_BYTES {
+                    // Loud: the stored record stays as it was until the
+                    // window's record fits again.
+                    eprintln!(
+                        "cmux-tui: {operation} refused: the record of window {window_id} has {} \
+                         bytes; the limit is {MAX_RECORD_BYTES}",
+                        json.len()
+                    );
+                    return Err(anyhow::Error::new(store::record_too_large(operation, json.len())));
+                }
                 Some(json)
             }
             WindowRecordChange::Delete => None,
@@ -230,6 +263,14 @@ impl Mux {
                             // revision, no journal record.
                             return Ok(StateChanges::unchanged(current.snapshot.clone()));
                         }
+                        // The subjects of the put: what it changes in the
+                        // record of this install (module docs). A
+                        // placeholder it adopts is no such record.
+                        let replaced =
+                            current.as_ref().and_then(|stored| stored.snapshot.get("record"));
+                        let changed = put_record
+                            .map(|record| changed_public_ids(replaced, record))
+                            .unwrap_or_default();
                         let mut changes = Vec::new();
                         if adopted.is_some() {
                             store::delete_record(transaction, PLACEHOLDER_INSTALL_ID, window_id)?;
@@ -257,7 +298,8 @@ impl Mux {
                         // change above: the committed result names it.
                         let result = json!({"id": id, "revision": snapshot.get("revision")});
                         written.set(Some(snapshot));
-                        Ok(StateChanges::new(result, changes))
+                        Ok(StateChanges::new(result, changes)
+                            .naming(DocumentSubjects { resource: RESOURCE, changed }))
                     }
                     None => {
                         let Some(current) = current else {

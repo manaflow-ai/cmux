@@ -59,12 +59,12 @@
   ],
   "section_actions": {
     "general": ["palette.makeDefaultTerminal", "palette.makeDefaultBrowser", "palette.checkForUpdates", "liveWeb.start", "liveWeb.stop", "palette.clearSearchHistory"],
-    "appearance": ["space.setTheme", "workspace.setTheme", "terminal.setTheme", "palette.openGhosttySettings"],
+    "appearance": ["space.setTheme", "workspace.setTheme", "palette.openGhosttySettings"],
     "terminal": ["palette.openGhosttySettings", "reloadConfiguration"],
     "editor": ["fileEditor.importEditorSettings"],
     "browser": ["importFromBrowser", "browser.extensions.manage", "browser.extensions.webStore", "browser.extensions.loadUnpacked"],
     "home": ["diagnostics.viewHangReport"],
-    "keyboard": ["keybindings.open", "palette.searchShortcuts"],
+    "keyboard": ["keybindings.open"],
     "notifications": ["toasts.showHidden"],
     "accounts": ["accounts.refresh"],
     "rooms": ["space.new", "space.switch", "space.rename", "space.setTheme", "space.clearTheme", "palette.openCmuxSettingsFile"],
@@ -237,8 +237,8 @@
             ]},
             {"group": "settings.group.columns"},
             {"title": {"key": "settings.pageGroup.newPanes", "text": "New Panes"}, "keys": [
-              "layout.newPanePlacement", "layout.tileBrowsers", "layout.linkPlacement"
-            ]},
+              "layout.newPanePlacement", "layout.tileBrowsers", "layout.linkPlacement", "appearance.borders"
+            ], "note": "Borders sits with the pane settings (user 2026-12-08, \"move Borders to the Panes and Splits area\"); the web page draws this card inside Panes and Splits (phase1Layout.json)."},
             {"title": {"key": "settings.pageGroup.dockedColumns", "text": "Docked Columns"}, "keys": [
               "layout.dockColumnEdge", "layout.dockColumnMode", "layout.frameOrientation"
             ]},
@@ -348,7 +348,6 @@
               "agentPane.display.width", "agentPane.display.fullWidth", "agentPane.zoom", "agentPane.display.minimap",
               "experiments.chat_render_pipeline", "agentPane.display.vscodeMinimap", "agentPane.display.chatListStatusPills", "agentPane.display.trayTucked",
               "agentPane.display.trayHandle", "agentPane.display.headerBreadcrumb", "agentPane.display.subagentOf",
-              "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
               "agentPane.display.changesPill",
@@ -369,8 +368,7 @@
               "agentPane.showContextUsage", "agentPane.composerRing", "agentPane.showDictation", "agentPane.dictationSource", "agentPane.dictationShortcut", "agentPane.spellChecking",
               "agentPane.composerVimKeys",
               "agentPane.composerLook", "agentPane.emptyChatComposerPosition", "agentPane.composerPlaceholder",
-              "agentPane.attachmentView", "agentPane.scrollToBottomOnSend", "agentPane.followUpMode", "agentPane.display.ownHarnessUpdatesOnly", "agentPane.display.queueing",
-              "agentPane.display.promptCoach"
+              "agentPane.attachmentView", "agentPane.scrollToBottomOnSend", "agentPane.followUpMode", "agentPane.display.ownHarnessUpdatesOnly", "agentPane.display.queueing"
             ]},
             {"title": {"key": "settings.pageGroup.modelPicker", "text": "Model Picker"}, "note": "Out of Message Box so it stays under max_rows_per_card.", "keys": [
               "agentPane.display.harnessPlacement", "agentPane.display.modelChipIcon", "agentPane.display.modelPickerStyle", "agentPane.display.modelMenu.searchField", "agentPane.display.modelMenu.accountRow"

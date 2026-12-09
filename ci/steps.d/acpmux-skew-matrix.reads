@@ -103,10 +103,6 @@ cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/database_url.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/generated_edit.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/no_correction.jsonl
 cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/pnpm_correction.jsonl
-cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/still_correcting.jsonl
-cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/three_corrections.jsonl
-cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/two_corrections.jsonl
-cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/went_fine.jsonl
 cmux-tui/crates/acpmux/tests/support/held_turn.rs
 cmux-tui/crates/acpmux/web/**
 cmux-tui/crates/cmux-action-catalog/Cargo.toml
@@ -406,6 +402,7 @@ cmux-tui/crates/cmux-signed-bundle/Cargo.toml
 cmux-tui/crates/cmux-signed-bundle/src/**
 cmux-tui/crates/cmux-signed-envelope/Cargo.toml
 cmux-tui/crates/cmux-signed-envelope/src/**
+cmux-tui/crates/cmux-signed-envelope/tests/fixtures/production_ml_dsa_87_partner.json
 cmux-tui/crates/cmux-stack-auth/BrowserSignIn.md
 cmux-tui/crates/cmux-stack-auth/Cargo.toml
 cmux-tui/crates/cmux-stack-auth/src/**

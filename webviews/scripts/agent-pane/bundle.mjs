@@ -72,15 +72,18 @@ if (frameSitesFile && !split) {
 }
 const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src");
 
-const mode = reactCompilerMode();
+const mode = cssInputsOnly ? null : reactCompilerMode();
 const bailouts = [];
 const compiled = new Set();
-const reactCompiler = reactCompilerPlugin({
-  mode,
-  srcRoot,
-  onCompiled: (id) => compiled.add(id),
-  onDiagnostic: (diagnostic) => bailouts.push(diagnostic),
-});
+const reactCompiler =
+  mode === null
+    ? null
+    : reactCompilerPlugin({
+        mode,
+        srcRoot,
+        onCompiled: (id) => compiled.add(id),
+        onDiagnostic: (diagnostic) => bailouts.push(diagnostic),
+      });
 
 /** Vite's `import.meta.env` as a production page sees it. */
 const PRODUCTION_ENV = JSON.stringify({ DEV: false, PROD: true, MODE: "production", SSR: false });

@@ -127,7 +127,7 @@ enum BrowserHandlers {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
                 // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249).
-                if let pane = context.daemonPane(invocation), CloudFrontedChats.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
+                if let pane = context.daemonPane(invocation), CloudChatFocus.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
                 return try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
                                  context: context)
             })

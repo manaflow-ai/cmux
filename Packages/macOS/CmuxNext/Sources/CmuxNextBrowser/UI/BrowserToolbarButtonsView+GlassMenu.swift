@@ -15,13 +15,16 @@ extension BrowserToolbarButtonsView {
         MainRunLoopBlock.perform { [weak self] in self?.openGlass(menu, from: button) }
     }
 
-    /// The More menu's zoom row from `parts`, Zoom Out, Zoom In and Actual Size: Zoom, then −, this
-    /// toolbar's page zoom, + and reset, which run their items with the menu open. Nil unless there
-    /// are three.
+    /// The More menu's zoom row from `parts`, Zoom Out, Zoom In, Actual Size, and optionally Toggle Full
+    /// Screen: Zoom, then `[ − ]`, this toolbar's page zoom (clickable to reset), `[ + ]`, a vertical
+    /// divider, and `[ ⛶ ]` (or `[ ↺ ]` when no 4th item is given). Nil unless at least three items are provided.
     public func zoomRow(_ parts: [NSMenuItem]) -> NSMenuItem? {
-        guard parts.count == 3 else { return nil }
+        guard parts.count >= 3 else { return nil }
         let row = GlassMenuStepperItem(title: BrowserToolbarButton.zoomRowTitle, decrement: parts[0], increment: parts[1],
-                                       reset: parts[2]) { [weak self] in "\(BrowserZoom.percent(self?.tab?.state.zoom ?? 1))%" }
+                                       reset: parts[2], trailingAction: parts.count > 3 ? parts[3] : nil) { [weak self] in
+            "\(BrowserZoom.percent(self?.tab?.state.zoom ?? 1))%"
+        }
+        row.image = NSImage.menuSymbol("plus.magnifyingglass")
         row.identifier = NSUserInterfaceItemIdentifier("cmux.browser.more.zoom")
         return row
     }
@@ -31,26 +34,59 @@ extension BrowserToolbarButtonsView {
 
     /// ``presentGlass(_:from:)``'s open, at once (tests).
     func openGlass(_ menu: NSMenu, from button: BrowserToolbarButton) {
+        let nextAnchor = anchor(for: button)
+        var sharedAnchorSwitched = false
         if let open = openGlassMenu, open.isShown {
+            let same = openGlassButton == button
+            if !same, let oldButton = openGlassButton, let nextAnchor, anchor(for: oldButton) === nextAnchor {
+                open.detachAnchorControl()
+                sharedAnchorSwitched = true
+            }
             open.close()
+            if same { return }
+        }
+        guard let anchor = nextAnchor, let window = anchor.window else {
+            if sharedAnchorSwitched, let pressed = nextAnchor as? ChromeIconButton {
+                pressed.pressTracker = nil
+                pressed.isMenuOpen = false
+            }
             return
         }
-        guard let anchor = anchor(for: button), let window = anchor.window else { return }
         let glass = GlassMenu(menu: menu)
+        if button == .overflow { glass.chromeStyle = .browserMore }
         let pressed = anchor as? ChromeIconButton
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass] in
-            pressed?.isMenuOpen = false
-            pressed?.pressTracker = nil
-            if let self, self.openGlassMenu === glass { self.openGlassMenu = nil }
+            if let self {
+                if let glass, self.openGlassMenu === glass {
+                    self.openGlassMenu = nil
+                    self.openGlassButton = nil
+                }
+                let activeAnchor = self.openGlassButton.flatMap { self.anchor(for: $0) }
+                if activeAnchor !== pressed {
+                    pressed?.pressTracker = nil
+                    pressed?.isMenuOpen = false
+                }
+                guard self.openGlassMenu == nil else { return }
+            } else {
+                pressed?.pressTracker = nil
+                pressed?.isMenuOpen = false
+            }
             guard let window, let focused, window.firstResponder !== focused else { return }
             if let view = focused as? NSView, view.window !== window { return }
-            FocusRoute(.person, "the More menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
+            FocusRoute(.person, "the toolbar menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
         }
-        guard showGlassMenu(glass, anchor) else { return }
+        guard showGlassMenu(glass, anchor) else {
+            if sharedAnchorSwitched {
+                pressed?.pressTracker = nil
+                pressed?.isMenuOpen = false
+            }
+            return
+        }
         pressed?.isMenuOpen = true
         // Opened by a press still held: its drag and its release pick a row, as on an NSMenu.
         if let pressed, pressed.holdsPress { pressed.pressTracker = { [weak glass] in glass?.trackPress($0) } }
         openGlassMenu = glass
+        openGlassButton = button
     }
 }

@@ -99,6 +99,7 @@
     "CmuxNextBrowser/UI/PageUnresponsiveView.swift": "native-overlay",
     "CmuxNextBrowser/UI/PromptBarView.swift": "native-overlay",
     "CmuxNextBrowser/UI/VerificationSuggestionPanel.swift": "native-overlay",
+    "CmuxNextCloudUI/CloudPricingSheet.swift": "web-host",
     "CmuxNextComputerUsePreview/ComputerUseFloatingPreview.swift": "native-overlay",
     "CmuxNextCookieImport/CookieImportConsentPanel.swift": "native-overlay",
     "CmuxNextDesign/Dialog/CmuxDialogCardSurface.swift": "native-overlay",
@@ -153,6 +154,7 @@
     "CmuxNextRemoteView/Pane/RemoteUpstreamIndicator.swift": "native-overlay",
     "CmuxNextRemoteView/Tab/RemoteViewUnavailableView.swift": "native-overlay",
     "CmuxNextServer/AddDevice/AddDeviceCardPanel.swift": "native-overlay",
+    "CmuxNextServer/AddDevice/AddDeviceSheet.swift": "web-host",
     "CmuxNextSidebar/Views/DragLiftView.swift": "native-overlay",
     "CmuxNextSidebar/Views/GroupEditor/GroupEditorService.swift": "native-overlay",
     "CmuxNextSidebar/Views/SidebarContainerView.swift": "window-chrome",
@@ -170,6 +172,7 @@
     "CmuxNextTerminal/TerminalConnectedDevicesPopover.swift": "native-overlay",
     "CmuxNextTerminal/TerminalDictationPreview.swift": "native-overlay",
     "CmuxNextTerminal/TerminalFindBarView.swift": "native-overlay",
+    "CmuxNextTerminal/TerminalSizedForChip.swift": "native-overlay",
     "CmuxNextTerminalComments/TerminalCommentsPopup.swift": "native-overlay",
     "CmuxNextUpdater/Share/ShareCmuxView.swift": "native-overlay",
     "CmuxNextUpdater/UpdateSheetController.swift": "native-overlay"

@@ -77,6 +77,7 @@ mod lone_dock;
 mod matrix;
 mod new_terminal_folder_delta;
 mod notifications;
+mod notifications_program_finish;
 mod output_read_window;
 mod pane_close;
 mod project_observe_at_rest;
@@ -113,6 +114,8 @@ mod unreadable_exit_sidecar;
 mod view_close_replay;
 mod viewport_columns;
 mod window_record_put_cost;
+#[cfg(unix)]
+mod window_record_put_subjects;
 #[cfg(unix)]
 pub(crate) mod workspace_close_cost;
 #[cfg(unix)]

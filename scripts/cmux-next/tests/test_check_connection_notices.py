@@ -1145,7 +1145,7 @@ class ActionStems(unittest.TestCase):
 
 
 class SharedBound(unittest.TestCase):
-    def tree_with_copies(self, web: str, mac: str, ios: str) -> Tree:
+    def tree_with_copies(self, web: str, mac: str, ios: str, retry: str = "10_000") -> Tree:
         tree = Tree(self)
         tree.write("schemas/notice-timing/notice-timing.json", json.dumps({"connectionQuietMs": 10000}))
         tree.write("webviews/src/ui/lasting.ts", f"export const CONNECTION_QUIET_MS = {web};\n")
@@ -1153,6 +1153,8 @@ class SharedBound(unittest.TestCase):
                    f"public enum NoticeTiming {{ public static let connectionQuiet: Duration = .milliseconds({mac}) }}\n")
         tree.write("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
                    f"public static let threshold: Duration = .seconds({ios})\n")
+        tree.write("Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationRetry.swift",
+                   f"public static let bound: Duration = .milliseconds({retry})\n")
         return tree
 
     def test_every_copy_says_the_schemas_bound(self):
@@ -1163,6 +1165,11 @@ class SharedBound(unittest.TestCase):
         code, out = self.tree_with_copies("1_500", "10_000", "10").check()
         self.assertEqual(code, 1, out)
         self.assertIn("webviews/src/ui/lasting.ts: the connection bound is 1500 ms", out)
+
+    def test_the_conversation_retry_bound_is_a_copy(self):
+        code, out = self.tree_with_copies("10_000", "10_000", "10", retry="30_000").check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("ConversationRetry.swift: the connection bound is 30000 ms", out)
 
     def test_the_repository_copies_agree(self):
         """The real schema and its copies, read from this checkout."""

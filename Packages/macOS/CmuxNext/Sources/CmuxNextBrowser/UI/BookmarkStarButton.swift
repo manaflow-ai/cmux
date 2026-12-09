@@ -66,6 +66,7 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
             // Read the size even while hidden, so the loop keeps following it.
             let size = OmnibarStyle.starIconSize
             if state != .hidden { applyImage(size: size) }
+            needsDisplay = true
         }
         density.start()
     }
@@ -130,6 +131,11 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
     var shownTint: NSColor? { image.contentTintColor }
 
     nonisolated override var wantsUpdateLayer: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     override func updateLayer() {
         // A redraw during a hover fade leaves the fade running.

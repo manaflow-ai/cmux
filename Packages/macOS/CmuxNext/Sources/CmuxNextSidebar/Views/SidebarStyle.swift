@@ -332,22 +332,21 @@ enum SidebarStyle {
     /// pill width (Leo 2026-10-21: "THE STUPID INDENT, IS THAT CHROME???? WHY IS THERE INDENT ON
     /// THIS INDENT"). Only a nested group's rows step in, one gutter per level below the first.
     static func groupOffset(depth: Int) -> CGFloat { SidebarIndent(step: groupGutter).offset(level: depth, width: .greatestFiniteMagnitude) }
-    /// The members' line sits just left of their rows, in the list's leading inset for a
-    /// top-level group, so no hover or selection fill covers it (cx-q5jw) and the rows keep
-    /// the ungrouped rows' left edge.
-    static func groupLineX(membersMinX: CGFloat) -> CGFloat { max(0, membersMinX - groupRailReach) }
-    /// A group header bar's left edge over members at `membersMinX`: the rail's x less the line layout's overhang,
-    /// never past the list's edge padding nor right of the members (`SidebarListView.railReach(for:)`). `inside` uses
-    /// Chrome's corner geometry all the way to the list edge: the general header padding would clamp that overhang and
-    /// put the line back under a member row.
-    static func groupBarX(membersMinX: CGFloat) -> CGFloat {
-        let edgePadding = groupLineLayout == .inside ? 0 : groupEdgePadding
-        return min(membersMinX, max(max(0, groupLineX(membersMinX: membersMinX) - groupHeaderOverhang), edgePadding))
+    /// How far right of its header's left edge a group's members' rail sits. The header and its members share one pill
+    /// edge (`SidebarListView.frame(for:)`, Lawrence 2026-12-06: "76203 is not left aligned with priority"), so the
+    /// rail runs inside that edge, over the members' fills (`SidebarGroupLineViews.place`), and its left edge stays the
+    /// bar's own (Lawrence 2026-10-23: "the bar, left side, should be aligned with the header part left side"):
+    /// `edge` a little in (``groupRailInset``, Lawrence 2026-11-17: "have slight padding on left as well"), `inside`
+    /// under the bar's rounded corner (``groupLineCornerInset``, Chrome's), `joined` on the edge itself.
+    static func groupRailOffset(_ layout: SidebarGroupLineLayout = groupLineLayout) -> CGFloat {
+        switch layout {
+        case .edge: groupRailInset
+        case .inside: groupLineCornerInset
+        case .joined: 0
+        }
     }
-    /// How far left of its members' x a group's rail starts: its width and the gap to the rows. A group
-    /// header's bar reaches left by the same amount, so the rail's left edge is the bar's left edge at
-    /// every level and density (Lawrence 2026-10-23: "the bar, left side, should be aligned with the
-    /// header part left side"), while the header's name keeps the rows' text column.
+    /// A group's rail lane: its width and a gap. A card (`SidebarGroupBackgroundStyle.drawsCard`) wraps its rows with
+    /// this margin, and an `edge` rail sits half its gap in from the bar's left edge (``groupRailInset``).
     static var groupRailReach: CGFloat { Metrics.space1 + groupBarWidth }
     /// How far right of its header bar's left edge an `edge` rail sits: half the gap between the rail and its members,
     /// so the rail is centred in its lane, with the same room on each side (Lawrence 2026-11-17: "have slight padding
@@ -356,12 +355,6 @@ enum SidebarStyle {
     static var groupRailInset: CGFloat {
         SidebarGroupHeaderStyle.tunable.value == .band ? (groupRailReach - groupBarWidth) / 2 : 0
     }
-    /// The least room a group header's bar and rail keep from the list's left edge (Lawrence 2026-10-25: "groups
-    /// headers and rails need more left padding"): they sat flush at 0 and 2 pt. The rows' inset less the rail and
-    /// its gap (`groupRailReach`; 2 pt compact, 4 pt comfortable), so the padding never eats the rail's gap: at
-    /// `horizontalInset - groupBarWidth` the rail sat flush against its members' fills (Lawrence 2026-10-30, "alignment
-    /// here is bad").
-    static var groupEdgePadding: CGFloat { max(0, horizontalInset - groupRailReach) }
     /// The cut between a header's bar and its members' line: Chrome's (Leo 2026-10-19: "chrome has a neat little
     /// cut line"). A `joined` line has none.
     static var groupLineCut: CGFloat { Metrics.space3 }
@@ -370,9 +363,6 @@ enum SidebarStyle {
     /// How far inside a header's left edge Chrome sets its line (Leo 2026-10-19: about 4 to 5 pt): the line's right
     /// edge meets the end of the app's item corner arc (the row fill's own corner is rounder since 2026-11-02).
     static var groupLineCornerInset: CGFloat { max(0, Metrics.itemCornerRadius - groupBarWidth) }
-    /// How much further left than its rail a group header's bar reaches: `inside`, the corner inset, so the line sits
-    /// under the bar's rounded corner (never past the list's edge, `SidebarListView.railReach(for:)`).
-    static var groupHeaderOverhang: CGFloat { groupLineLayout == .inside ? groupLineCornerInset : 0 }
     /// The quiet group headers' color dot, in the header's leading corner (cx-25az).
     static var groupDotSize: CGFloat { max(6, (Metrics.sidebarRowHeight * 0.28).rounded()) }
     /// A section or list header ("Pinned", "Projects", "Recents", a computer's name): the Codex sidebar's quiet

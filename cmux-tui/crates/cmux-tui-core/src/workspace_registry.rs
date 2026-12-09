@@ -2522,6 +2522,9 @@ mod receipt_env_tests;
 mod open_cost_tests;
 
 #[cfg(test)]
+mod notification_ack_cost_tests;
+
+#[cfg(test)]
 mod open_invariants_tests;
 
 #[cfg(test)]

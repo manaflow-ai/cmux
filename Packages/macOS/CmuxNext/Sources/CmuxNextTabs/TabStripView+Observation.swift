@@ -32,7 +32,16 @@ extension TabStripView {
                 for chip in self.groups.chips.values { chip.look = snapshot.groupLook }
                 if snapshot.cellLooks != self.cellLooks {
                     // The cells resolve these looks as they draw; their metrics are unchanged, so redraw them here.
+                    let layoutChanged = snapshot.cellLooks.tabLayout != self.cellLooks.tabLayout
+                        || snapshot.cellLooks.chromeStyle != self.cellLooks.chromeStyle
+                        || snapshot.cellLooks.cornerFlush != self.cellLooks.cornerFlush
+                        || snapshot.cellLooks.sidebarBorderWidth != self.cellLooks.sidebarBorderWidth
+                        || snapshot.cellLooks.sidebarSide != self.cellLooks.sidebarSide
                     self.cellLooks = snapshot.cellLooks
+                    if layoutChanged {
+                        self.reportedCornerFlush = false
+                        self.needsLayout = true
+                    }
                     for cell in self.cells.values {
                         cell.layoutLayers()
                         cell.updateColors(animated: false)

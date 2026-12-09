@@ -1,4 +1,4 @@
-// Settings > Cloud > Included models: the section in each state the backend can answer
+// Settings > Models > Included models: the section in each state the backend can answer
 // (cloud-ts protocol ext/model-route.ts `InferenceStatus`).
 import { componentEntry } from "../../../gallery/format";
 import type { InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";

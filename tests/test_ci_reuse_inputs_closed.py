@@ -57,12 +57,17 @@ class Outside(unittest.TestCase):
         self.write("scripts/journey.ts", 'import "./other.ts"\n')
         self.assertEqual(self.leaks(["scripts/journey.ts"], skip=["scripts/journey.ts"]), [])
 
+    def test_a_test_file_read_by_another_file_is_a_leak(self):
+        self.write("api/test/a.test.ts", 'import { x } from "./b.test.ts"\n')
+        self.write("api/test/b.test.ts", "export const x = 1\n")
+        self.assertEqual(len(self.leaks(["api"])), 1)
+
     def test_a_path_out_of_the_repository_is_a_leak(self):
         self.write("a/x.ts", 'import "../../../y.ts"\n')
         self.assertEqual(len(self.leaks(["a"])), 1)
 
 
-class BackendKeyIsClosed(unittest.TestCase):
+class BackendKeyIsClosed(unittest.TestCase):  # the real tree, not a fixture
     """The detector for backend.yml's reused jobs: on this tree its key holds every path its keyed files read."""
 
     def test_backend_reuse_inputs_are_closed(self):
@@ -74,8 +79,10 @@ class BackendKeyIsClosed(unittest.TestCase):
 
     def test_the_reused_jobs_opt_in_and_a_retry_saves_nothing(self):
         text = (ROOT / ".github/workflows/backend.yml").read_text(encoding="utf-8")
-        self.assertEqual(text.count('reuse-on-push: "true"'), 3)  # api-workerd shards, test, and the scope naming the run
+        self.assertEqual(text.count('reuse-on-push: "true"'), 2)  # api-workerd shards and test
+        self.assertEqual(text.count("tree_result.py said --dir \".tree-result-$n\""), 1)  # the scope's all-twelve check
         self.assertIn("steps.first-try.outputs.clean == 'true'", text)
+        self.assertEqual(text.count("--vitest-root backend/apps/api --vitest-shard"), 3)  # key, check, scope
         self.assertIn("API_WORKERD_RETRIED_FILE", (ROOT / "scripts/ci/api-workerd-shard.sh").read_text(encoding="utf-8"))
 
 

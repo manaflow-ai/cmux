@@ -9,17 +9,49 @@
 set -euo pipefail
 log="${1:?usage: nightly-golden-compile.sh LOG}"
 cd "$(git rev-parse --show-toplevel)"
+
+# Use the runner's core grant as the Cargo and Xcode job limit.
+xcode_jobs=()
+if [[ "${CMUX_SCHED_GRANT_CORES:-}" =~ ^[1-9][0-9]?$ ]]; then
+  export CARGO_BUILD_JOBS="$CMUX_SCHED_GRANT_CORES"
+  xcode_jobs=(-jobs "$CMUX_SCHED_GRANT_CORES")
+  printf 'golden compile parallelism: %s scheduler cores\n' "$CMUX_SCHED_GRANT_CORES"
+fi
+derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
+mkdir -p "$derived"
+derived="$(cd "$derived" && pwd)"
+source_packages="$derived/SourcePackages"
+# Dispatches from other branches can run alongside the production golden compile.
+if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" != refs/heads/feat-cmux-next ]]; then
+  source_packages="${RUNNER_TEMP:?}/golden-source-packages"
+fi
+package_cache="$source_packages/.package-cache"
 # The app-ffi-op-pin check, as the nightly runs it first: a lagging pin is moved in this tree to the published
 # release of HEAD's FFI sources, and the check runs again.
 {
   if [[ "${CMUX_SKIP_APP_FFI_OP_PIN:-0}" != 1 && -f scripts/cmux-next/check_app_ffi_ops.py ]]; then
     if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
-      bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
+      CMUX_SWIFTPM_ARTIFACT_CACHE="$package_cache/artifacts" bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
       python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
     fi
   fi
+  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py \
+    --prepare-app-ffi Packages/macOS/CmuxNext "$source_packages"
 } 2>&1 | tee "$log"
 [[ "${PIPESTATUS[0]}" -eq 0 ]] || exit 1
+# SwiftPM's artifact cache is keyed by URL, not checksum. A tip pin that built CCmuxAppFFI from source put that zip
+# under the release URL; once the release was published with other bytes, every resolve on that host read the stale
+# zip and stopped: "checksum of downloaded artifact of binary target 'CCmuxAppFFI' (345655...) does not match
+# checksum specified by the manifest (616d93...)". No golden compile passed for a day, so the NIGHTLY NEXT tick
+# promoted nothing (golden jobs 147262632372 and 147265664867, 2026-12-07). The nightly's own build seeds its cache
+# the same way (nightly-steps/app-build-release.sh). Seeding links each artifact of the pinned graph from the
+# host's checksum-keyed store, downloading what the store lacks, and replaces any cache entry whose bytes are not
+# the pinned checksum. It never fails the step: the resolve fetches whatever it missed.
+if [[ "$(uname -s)" == Darwin && "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 && -d Packages/macOS/CmuxNext ]]; then
+  echo "==> Seeding SwiftPM's artifact cache with the pinned binary artifacts" | tee -a "$log"
+  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext 2>&1 \
+    | tee -a "$log" || true
+fi
 # The nightly's Swift defines and its size-optimization settings (the same two libraries).
 # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
 source scripts/cmux-next/lib/nightly-swift-defines.sh
@@ -28,6 +60,9 @@ source scripts/cmux-next/lib/swift-size-opt.sh
 size_opt_args=()
 while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
 # The managed fleet compilation cache, as the nightly's first build uses it; a host without it builds uncached.
+# fleet-compilation-cache.sh maps this DerivedData to /^dd in the cache keys, so it must be exported before the
+# script runs: a DerivedData outside the checkout otherwise keeps its absolute path in every key and never hits.
+export CMUX_FLEET_CAS_DERIVED_DATA="$derived"
 cache_settings=()
 while IFS= read -r setting; do cache_settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh 2>/dev/null || true)
 # fleet-compilation-cache.sh names the cache store and plugin but does not turn caching on; the nightly's
@@ -39,8 +74,6 @@ while IFS= read -r setting; do cache_settings+=("$setting"); done < <(bash scrip
 if ((${#cache_settings[@]})) && [[ "${CMUX_CI_DISABLE_COMPILATION_CACHE:-}" != 1 ]]; then
   cache_settings+=(COMPILATION_CACHE_ENABLE_CACHING=YES)
 fi
-derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
-mkdir -p "$derived"
 # Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there). No web
 # bundles are built here, so the "Verify web bundles" phase is told so (CMUX_WEB_BUNDLES_OPTIONAL=1, the project's
 # knob for compile-only builds); without it run 47474858747 compiled for 51 min, then failed on that phase alone.
@@ -49,6 +82,8 @@ env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=
   ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
   xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \
     -destination 'generic/platform=macOS' \
+    ${xcode_jobs[@]+"${xcode_jobs[@]}"} \
+    -clonedSourcePackagesDirPath "$source_packages" -packageCachePath "$package_cache" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
     "OTHER_SWIFT_FLAGS=\$(inherited) $CMUX_NIGHTLY_NEXT_SWIFT_DEFINES" \
     ${cache_settings[@]+"${cache_settings[@]}"} \

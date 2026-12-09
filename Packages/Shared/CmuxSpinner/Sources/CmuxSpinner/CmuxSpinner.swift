@@ -85,7 +85,8 @@ public struct CmuxSpinner: View {
 extension EnvironmentValues {
     /// The view is drawn once into a still picture (`ImageRenderer`): a spinner draws its arc at
     /// rest in SwiftUI, not its UIKit or AppKit view, which the picture would show as the system's
-    /// cannot-draw mark. Set with the rest of a still picture's environment (`drawnAsStillPicture`).
+    /// cannot-draw mark. Set with the rest of a still picture's environment (the iPhone app's
+    /// `View.stillDrawing(containerWidth:)`).
     @Entry public var cmuxSpinnerDrawsStill = false
 }
 

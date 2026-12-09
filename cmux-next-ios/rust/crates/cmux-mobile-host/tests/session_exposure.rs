@@ -79,6 +79,13 @@ async fn fake_acpmux() -> (String, mpsc::UnboundedReceiver<Value>) {
                         let _ = sink.send(Message::Text(answer.to_string().into())).await;
                         continue;
                     }
+                    if request["method"] == "_acpmux/briefs" {
+                        let answer = json!({"jsonrpc":"2.0","id":request["id"],"result":{
+                            "briefs":[{"briefId":"brief-1","sessionId":SESSION,"status":"running"}]
+                        }});
+                        let _ = sink.send(Message::Text(answer.to_string().into())).await;
+                        continue;
+                    }
                     if request["method"] == "_acpmux/handoff_get" {
                         let answer = json!({"jsonrpc":"2.0","id":request["id"],"result":{
                             "source":{"sessionId":OTHER_SESSION},"target":{"sessionId":SESSION}
@@ -322,4 +329,68 @@ async fn handoff_cannot_use_a_blocked_source_capsule() {
         .unwrap();
     let _ = recv_close(&mut channel).await;
     assert!(timeout(Duration::from_millis(200), fixture.backend.recv()).await.is_err());
+}
+
+fn steer(params: Value) -> Bytes {
+    Bytes::from(json!({"jsonrpc":"2.0","id":"steer-1","method":"_acpmux/steer","params":params}).to_string())
+}
+
+/// T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing something
+/// on the mac"): a request that names no chat was refused `remote_control.session_required`.
+/// With every chat exposed (the default, and a configured list that hides none) it reaches
+/// acpmux as it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn t45_a_request_naming_no_chat_reaches_acpmux_when_every_chat_is_exposed() {
+    for initial in [SessionExposure::default(), state(&[])] {
+        let mut exposed = fixture(initial).await;
+        let connected = connect(&exposed).await;
+        let channel = connected.link.open("acpmux", json!({})).await.unwrap();
+        channel.send(steer(json!({"briefId":"brief-1","text":"continue"}))).await.unwrap();
+        let forwarded = timeout(Duration::from_secs(10), exposed.backend.recv()).await.unwrap().unwrap();
+        assert_eq!(forwarded["method"], "_acpmux/steer");
+        assert_eq!(forwarded["params"], json!({"briefId":"brief-1","text":"continue"}));
+        channel
+            .send(Bytes::from(
+                json!({"jsonrpc":"2.0","id":"status","method":"_acpmux/defaults","params":{}}).to_string(),
+            ))
+            .await
+            .unwrap();
+        let forwarded = timeout(Duration::from_secs(10), exposed.backend.recv()).await.unwrap().unwrap();
+        assert_eq!(forwarded["method"], "_acpmux/defaults");
+    }
+}
+
+/// T45: when the person hid chats, a request naming no chat is held to the chat it reaches
+/// (resolved from acpmux's brief ledger), not refused blind: a steer into a shown chat passes,
+/// one into the hidden chat does not reach acpmux.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn t45_hidden_chats_still_hold_a_request_naming_no_chat_to_the_chat_it_reaches() {
+    let mut shown = fixture(state(&[OTHER_SESSION])).await;
+    let connected = connect(&shown).await;
+    let channel = connected.link.open("acpmux", json!({})).await.unwrap();
+    channel.send(steer(json!({"briefId":"brief-1","text":"continue"}))).await.unwrap();
+    let forwarded = timeout(Duration::from_secs(10), shown.backend.recv()).await.unwrap().unwrap();
+    assert_eq!(forwarded["method"], "_acpmux/steer");
+
+    let mut hidden = fixture(state(&[SESSION])).await;
+    let connected = connect(&hidden).await;
+    let mut channel = connected.link.open("acpmux", json!({})).await.unwrap();
+    channel.send(steer(json!({"briefId":"brief-1","text":"continue"}))).await.unwrap();
+    let _ = recv_close(&mut channel).await;
+    assert!(timeout(Duration::from_millis(200), hidden.backend.recv()).await.is_err());
+
+    let mut nested = fixture(state(&[SESSION])).await;
+    let connected = connect(&nested).await;
+    let mut channel = connected.link.open("acpmux", json!({})).await.unwrap();
+    channel
+        .send(Bytes::from(
+            json!({"jsonrpc":"2.0","id":"queue","method":"_acpmux/send_queue",
+                   "params":{"request":{"sessionId":SESSION,"prompt":[]}}})
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let refusal = recv_json(&mut channel).await;
+    assert_eq!(refusal["error"]["data"]["reason"], "remote_control.session_not_exposed");
+    assert!(timeout(Duration::from_millis(200), nested.backend.recv()).await.is_err());
 }

@@ -14,8 +14,8 @@ pub enum Edge {
     Trailing,
 }
 
-/// `Metrics.space1` at interface scale 1: `PopupAnchor`'s default gap.
-pub const DEFAULT_GAP: f64 = crate::tokens::metrics::SPACE_BASES[0];
+/// `PopupPlacement.defaultGap`: `PopupAnchor`'s default gap.
+pub const DEFAULT_GAP: f64 = super::placement::GAP;
 /// `Metrics.space2` at interface scale 1: `PopupAnchor`'s default margin.
 pub const DEFAULT_MARGIN: f64 = crate::tokens::metrics::SPACE_BASES[1];
 /// `CmuxPopoverAnchor.defaultGap`.

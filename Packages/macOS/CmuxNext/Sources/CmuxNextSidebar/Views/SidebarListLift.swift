@@ -18,7 +18,7 @@ import AppKit
     }
 
     /// The frame that holds `rows` (list coordinates), and a lifted group's members' line: the line
-    /// runs just left of the rows (`SidebarStyle.groupLineX`), so the card reaches over it and the
+    /// runs inside the rows' pill edge (`SidebarStyle.groupRailOffset`), so the card holds it and the
     /// line and rows stay where they were in the list when the group lifts.
     static func blockFrame(_ list: SidebarListView, _ rows: [SidebarRow]) -> NSRect? {
         guard let first = rows.first, let last = rows.last else { return nil }
@@ -46,18 +46,20 @@ import AppKit
     static func content(_ list: SidebarListView, _ rows: [SidebarRow], in block: NSRect) -> NSView? {
         guard rows.count > 1 else { return rows.first.map { rowView(list, $0) } }
         let container = SidebarLiftBlockView(frame: NSRect(origin: .zero, size: block.size))
-        // The group's members' line rides under the rows on the card, as in the list (cx-qno.17): the list's own
-        // line view, the same shape and color, painted in the scope the card lands in.
-        for line in lines(list, rows) {
+        // The group's members' line rides on the card as in the list (cx-qno.17): the list's own line view, the same
+        // shape and color, painted in the scope the card lands in. A block goes under the rows, a rail (a block's too) over
+        // their fills, inside the pill edge they share with the header (`SidebarGroupLine.drawsOverRows`).
+        let shown = lines(list, rows).flatMap { [$0] + ($0.blockRailLine.map { [$0] } ?? []) }
+        let lineViews = shown.map { line in
             let view = GroupLineView()
             view.frame = line.frame.offsetBy(dx: -block.minX, dy: -block.minY)
             view.isBlock = line.isBlock
-            view.rail = line.localRail
             view.color = line.color
             view.background = line.background
             view.strength = SidebarGroupLine.opacity(level: line.level)
-            container.addSubview(view)
+            return (view, line.drawsOverRows)
         }
+        for (view, over) in lineViews where !over { container.addSubview(view) }
         for row in rows {
             let view = rowView(list, row)
             let rowFrame = list.frame(for: row)
@@ -65,6 +67,7 @@ import AppKit
             view.autoresizingMask = [.width]
             container.addSubview(view)
         }
+        for (view, over) in lineViews where over { container.addSubview(view) }
         return container
     }
 

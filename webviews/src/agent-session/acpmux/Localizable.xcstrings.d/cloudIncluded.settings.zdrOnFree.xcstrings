@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.settings.zdrOnFree" : {
+      "comment" : "Settings > Models > Included models: the zero data retention switch's note, on, where shared-data mode is free",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オン。モデルプロバイダーはプロンプトや出力を保存せず、利用分はプランまたはクレジットから使われます。オフにすると {provider} を無料で使えます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "On. Model providers do not keep your prompts or outputs, and usage comes from your plan or credits. Turn this off to use {provider} free."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

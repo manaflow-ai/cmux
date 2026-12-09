@@ -176,6 +176,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The document's own background, 0xAARRGGBB, once read (nil: Chromium's
     /// white); counts for resize gaps (`CEFTab+ResizeBackdrop`).
     @ObservationIgnored var pageBackdropARGB: UInt32?
+    /// The website's top chrome/theme color, 0xAARRGGBB, observable by `BrowserChromeView` so the omnibar matches the page.
+    public internal(set) var pageChromeARGB: UInt32?
+    /// True once the current committed document has been sampled with a laid-out viewport (width >= 60).
+    @ObservationIgnored var pageChromeSampledWhileVisible = false
+    /// Prevents duplicate in-flight visibility re-samples before the first async evaluate answers.
+    @ObservationIgnored var pageChromeSamplingInFlight = false
     /// The last read found no background of the document's own and a dark color scheme: Blink paints its dark canvas
     /// (over a white page base), which the resize gap and a closing pane show.
     @ObservationIgnored var pageCanvasDark = false
@@ -267,8 +273,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// entry). Renderer debug URLs (chrome://crash) never commit.
     @ObservationIgnored var committedURL: URL?
     @ObservationIgnored var firstCommittedURL: URL?
-    /// An adopted page's one commit check (`CEFPaneHost.adoptPlaceholder`): its deadline, which the first commit cancels.
-    @ObservationIgnored var adoptedCommitCheck: DemandTimer?
+    /// An adopted page's commit check and deferred post-thaw URL (`CEFPaneHost.adoptPlaceholder`).
+    @ObservationIgnored var adoptedCommitCheck: DemandTimer?; @ObservationIgnored var placeholderThaw: (waiting: Bool, url: String?) = (false, nil)
     /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
     @ObservationIgnored var adoptedAddress: URL?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
@@ -747,7 +753,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         navigation = id
         machine.apply(.started(id, url: url))
         if let browserID {
-            runtime.shim?.loadURL(browserID, url.absoluteString)
+            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { runtime.shim?.loadURL(browserID, url.absoluteString) }
         } else {
             pendingURL = url
             // Creation already read the URL: `attach` loads this one.
@@ -817,7 +823,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     public func stop() {
-        clearTitleBeforeCommit()
+        clearTitleBeforeCommit(); placeholderThaw.url = nil
         browserID.map { runtime.shim?.stop($0) }
         machine.apply(.stopped)
     }
@@ -852,7 +858,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     var isShown: Bool {
         guard host.visibleTab === self, !isOccluded, let window = container.window,
               window.identifier != .agentRenderWindow else { return false }
-        return !sequence(first: container as NSView, next: \.superview).contains { $0.isHidden }
+        return !sequence(first: container as NSView, next: \.superview).contains { $0.isHidden || ($0 as? any ParkingContainer)?.isParkedOffScreen == true }
     }
 
     /// Grants focus asked for while this page could not take it, once it shows: its view entered a
@@ -888,7 +894,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // A page view syncs its visibility when it is parked or taken back (`PageWebView.setChromiumVisibility`): its
         // page window leaves the window while the view lies outside it (`CEFLayerHosting.isParkedAway`).
         if host.visibleTab === self { host.hostView.layerHosting.placementChanged() }
-        guard visible == isOccluded else { return }
+        if visible, !isOccluded, pastFirstRealPage, documentSettled, !pageChromeSampledWhileVisible, !pageChromeSamplingInFlight {
+            samplePageBackdrop()
+        }
+        guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
         isOccluded = !visible
         // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim),
         // and its renderer's garbage is collected once hides and closes stop (CEFPageRendererGC).
@@ -901,12 +910,13 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // Show at once; a hide waits for the end of the turn (CEFPaneHost.setNeedsHostVisibility). A page whose view
         // appeared earlier in this turn (a tab switch binds it, then reveals it) takes its first-frame hold here.
         if host.visibleTab === self {
-            if visible { host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self) } else { host.setNeedsHostVisibility() }
-        }
+            if visible { let wasHidden = host.hostView.isHidden; host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self); if wasHidden, !awaitsWindowMove { host.showBrowser(of: self, activate: false); if committedURL == nil, !placeholderThaw.waiting, let browserID, runtime.devToolsFreezes[browserID, default: 0] == 0 { runtime.readPageVisibility(browserID, freezesAtThaw: 0) } } } else { host.setNeedsHostVisibility() }
+        } else if visible { ensurePresentedIfContainerVisible() }
         // A DevTools that cmux closed stays hidden until Chromium reports it closed (`closeInThisTurn`).
         devToolsController.views?.host.isHidden = !visible || devToolsController.closing
         if visible { grantPendingFocusIfShown() }
         if visible, host.visibleTab === self { reloadOwedAfterExit() }
+        if visible, pastFirstRealPage, documentSettled, !pageChromeSampledWhileVisible, !pageChromeSamplingInFlight { samplePageBackdrop() }
         hiddenHangChanged()
     }
 

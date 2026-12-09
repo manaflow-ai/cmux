@@ -1,0 +1,312 @@
+# iPhone observability
+
+Goal: know remotely, from data, how the iPhone app behaves for the people who run it: whether its link to a Mac is
+flaky, where the latency is, and what crashes, hangs or exhausts the phone. Decided 2026-12-04 (Aziz).
+
+- Connectivity, latency, usage and resource metrics go to **Axiom** through the mobile API. Crashes and hangs go to
+  **Sentry**. MetricKit feeds the metrics Sentry does not see (exit reasons, CPU and disk-write exceptions, the OS's
+  own daily aggregates) into Axiom; its crash and hang reports are ignored.
+- No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
+- **Who sends:** cmux team accounts and TestFlight (cmux INTERNAL) builds always; App Store builds by default, with
+  Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records carry no name, email or account id, but they are not anonymous: a random
+  per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives, and may keep under its own retention, the address of the connection that delivers a crash report, and derives an approximate location (country, region, city) from it that it keeps with the report: for now the Sentry project does not turn on "Prevent Storing of IP Addresses" (a decision of 2026-12-05), and the privacy policy, `docs/privacy.md` and the App Store label (Coarse Location) say so. Axiom deletes the records 30 days after they arrive (dataset retention, set 2026-12-08). The service decides the audience from the verified
+  token; the phone never claims it. Turning the App Store default on waits for the privacy-policy decision
+  (PrivacyInfo.xcprivacy, App Store Connect label, review note), so it ships default-off until that lands.
+
+## Principles
+
+1. **Record inputs, derive verdicts.** A window carries the evidence and a `classifier_version`, so a wrong rule is
+   fixed by recomputing, not by guessing.
+2. **Denominators.** Healthy time is recorded, so "flaky" is a rate.
+3. **Histograms, not averages.** `LogHistogram` (Packages/Shared/CmuxTelemetryUplink) merges across windows and devices.
+4. **Fixed vocabulary.** Codes (one snake_case word, at most 40 characters), numbers, flags, histograms. No free text.
+5. **Quiet.** No timers in the background, no new background modes, nothing sent on Low Data Mode or Low Power Mode
+   unless the outbox is large, low priority, a few KB an hour.
+6. **App channel is not backend environment.** Datasets follow the backend (`cmux-ios-telemetry-prod`,
+   `cmux-ios-telemetry-preview`); `client_channel` and `build` are fields. The dev Worker serves production builds
+   too, so those land in `-preview`; read both datasets (see the `cmux-cloud-observability` skill).
+
+## Pieces and owners
+
+| Piece | Where | PR |
+|---|---|---|
+| Record types, `LogHistogram`, `TelemetryUplink.submit` | `Packages/Shared/CmuxTelemetryUplink` | contract (this) |
+| Field catalogs, one per kind | `cmux-next-ios/contract/telemetry/<kind>.json` | contract; each lane edits its own kind only |
+| Uplink body: disk outbox, batching, upload, kill switch, Share switch | `CmuxTelemetryUplink` | uplink |
+| `POST /v1/diagnostics/telemetry`, validation from the catalogs, Axiom export | `cmux-next-ios/backend/src/telemetry.ts` | backend |
+| Connection ledger and cause classifier | `CmuxMobileLive` | ledger |
+| Sentry (crashes, hangs, OOM) with scrubbing and breadcrumbs | `CmuxSentryTelemetry`, app | sentry |
+| MetricKit subscriber, resource sampler, unclean-exit sentinel | `CmuxMobileModel` / app | resources |
+| Latency windows (link, RPC, terminal, streams) and usage counters | per surface | latency |
+| Settings → Help → Diagnostics (Copy Logs, Share diagnostics, diagnostic id) | `CmuxMobileSettings` | settings |
+
+## Wire
+
+`POST {mobile-api}/v1/diagnostics/telemetry`, JSON, at most 64 KB and 100 records.
+
+```json
+{"version":1,
+ "client":{"install_id":"<uuid>","session_id":"<uuid, per launch>","channel":"dev|nightly|production",
+           "app_version":"1.2.0","build":"450","config":"AppStore|TestFlight|Production|Debug",
+           "simulator":false,"model":"iPhone17,4","os":"27.2"},
+ "records":[{"id":"<uuid>","kind":"connection_window","at":"<iso>","window_ms":900000,
+             "fields":{"up_ms":812000,"transport":{"code":"wireguard"},"ttu_ms":{"histogram":{"version":1,"counts":[...],"max":0}}}}]}
+```
+
+- `fields` encode exactly as `TelemetryRecord.Field` does: a bare number or flag, `{"code": "..."}`, `{"histogram": {...}}`.
+- Authentication: the Stack bearer when signed in (the service derives the audience and attaches the account for the
+  team only). A signed-out or pre-sign-in phone (a crash before sign-in) may send a small anonymous batch, rate
+  limited per install id and per IP; the backend PR chooses the proof (App Attest is in `CmuxAppAttest`).
+- Response: `202 {accepted, rejected:[{id,reason}]}`. A refused record is not retried; `429`/`5xx` are, with the
+  outbox backoff (5 s, 30 s, 2 min, 10 min, then 30 min). `/v1/health` advertises `telemetry-v1` and a
+  `telemetry` object `{enabled, sample_every}` that is the remote kill switch and sample-rate dial.
+- Server-added fields: `received_at`, `colo`, `audience`, `user_id` (team only), `api_version`, `environment`.
+- Time: durations are monotonic on the phone; `at` is the phone clock, `received_at` the timeline to trust.
+
+## Uplink
+
+`TelemetryUplink` (Packages/Shared/CmuxTelemetryUplink) is the one door: `submit(_:)` from any thread returns at once.
+
+- **Outbox:** `telemetry-outbox.json` in Application Support, at most 1 MB (oldest dropped first), nothing older than 7
+  days, kept across kills. Written a few seconds after records arrive and when the app leaves the front.
+- **Sends:** batches of at most 100 records and 64 KB. When the app comes to the front, 3 s after records arrive while it
+  is in front, when it enters the background (one short background task, no new background mode), and at once when the
+  outbox passes 32 KB or 100 records. The backoff wait and the 3 s wait are timers only in the foreground. Low Data Mode
+  and Low Power Mode defer a send (never collection) until the outbox passes 256 KB.
+- **Who:** `TelemetryEnablement`: TestFlight always; App Store and Production builds for the cmux team or when
+  `TelemetryPreference.appStoreShares()` (the Share diagnostics choice, else the App Store default); Debug builds only
+  with `CMUX_TELEMETRY_UPLINK=1` or Settings → Developer → Switches → Telemetry uplink. Off drops records at once and
+  deletes the outbox and its file.
+- **Kill switch:** `/v1/health` `telemetry: {enabled, sample_every}`, read once per foreground and at most every 15
+  minutes. `enabled: false` stops collection and clears the outbox (the dial is still read, so it can come back on);
+  `sample_every: N` keeps one in N non-failure `link_event` records and multiplies their `sample_rate` by N.
+- **Link events:** `ConnectivityTelemetry` kept records become `link_event`s (`LinkEventTelemetry`): fixed-vocabulary keys
+  from the catalog only, never a text field or `detail`.
+- **Auth:** the Stack bearer when signed in (refreshed once on a 401), no `Authorization` header otherwise, through the
+  app's own `LiveAPI` base URL, build space and token provider.
+
+## Connection ledger (the flakiness question)
+
+Per Mac link, while the app is in the foreground, every millisecond is exactly one of:
+
+| Bucket | Field | Counts against us |
+|---|---|---|
+| Connected | `up_ms` | – |
+| Service unreachable (internet answers, `/v1/health` does not) | `down_service_ms` | yes |
+| Dial failed (a Rust error code, transport, path flags) | `down_dial_failed_ms` | yes |
+| Dropped while the phone network and Mac were fine | `down_dropped_ms` | yes (the one to alert on) |
+| None of the above | `down_unknown_ms` | yes, and reviewed |
+| Phone network down, captive portal, or path unusable | `excused_phone_network_ms` | no |
+| Mac asleep (hub ping gap) | `excused_mac_asleep_ms` | no |
+| Mac offline (presence) | `excused_mac_offline_ms` | no |
+| Within 10 s of foreground, a network change or a roam | `excused_grace_ms` | no, tracked |
+
+`foreground_ms = up_ms + Σdown_* + Σexcused_*`, `expected_up_ms = up_ms + Σdown_*`,
+availability = `up_ms / expected_up_ms`. The excused rules are the incident detector's (PROTOCOL.md
+"Connectivity incidents"); the ledger reuses its inputs, not a second copy of them.
+
+**Rules, `classifier_version` 1** (`ConnectionLedger`, `CmuxMobileLive`; any change to them bumps the version).
+A link's time while the app is in front is `up` when connected. Not connected, the first match wins: no phone
+network, or the reachability check finds no internet → `excused_phone_network`; the Mac offline (presence, or the
+hub's verdict) → `excused_mac_offline`; the hub's verdict that the Mac was asleep → `excused_mac_asleep`; within
+10 s of the app coming to the front or the network changing (the detector's settle period; a roam always follows
+a network change) → `excused_grace`; the check finds internet but not the service → `down_service`; a dial error
+code in the stretch → `down_dial_failed`; the stretch began with a drop → `down_dropped`; else `down_unknown`.
+Background time is never counted: the window closes when the app leaves the front, when the link closes and at
+sign-out, and otherwise every 15 minutes of foreground time.
+
+- **Re-judged, not final.** A window keeps its stretches (runs of not-connected time) and the evidence (the check's
+  answer, the hub's verdict), and picks buckets only when it closes. An answer covers its stretch back to the
+  previous answer, so a late one moves the stretch's time; a window already sent is never changed. A stretch
+  that crosses a window keeps its evidence in the next one.
+- **The check** (captive.apple.com and `/v1/health`, the incident reporter's) is asked only for a stretch that has
+  tried with a network for 10 s, again after 30 s while it stays down (15 s after finding the phone offline), and
+  never while the link is healthy.
+- `reconnects`: connects after the first in a link session. `drops`: the detector's drops (app in front, a
+  network, outside the settle period). `ttu_ms`: per connect, the time spent trying with a network. A stretch
+  restarts when the app comes to the front or the network changes.
+- `longest_expected_down_ms` and its cause: the longest stretch's `down_*` time in the window and the bucket that
+  held most of it. `dial_error_code` is the last dial's Rust error code if it is one short word, else `other`.
+  `link_id` is random per link session; the Mac's id and name are never in a window.
+- Time is `ContinuousClock`; the one 5 s foreground tick of the incident reporter drives it (no second timer).
+  It runs for everyone the uplink enables, not only the team.
+- **The hub's verdict** (`mac_asleep`) comes from the service in presence: `awake` in `hello`, `presence` and the Mac
+  lists (API 0.21.0, PROTOCOL.md "Mac liveness"), by the incident desk's own rule (`macVerdict`: a ping within 45 s).
+  `MacLivenessTracker` turns it into `ConnectionLedger.macLiveness`: `false` is `asleep` (`excused_mac_asleep_ms`);
+  `true`, `null` and a missing field (an older service, a host that never pinged) are no excuse, counted as before.
+  A ledger verdict covers a stretch back to the previous one and holds forward only until the next, so a held
+  `asleep` is said again at the incident reporter's tick (no timer of its own) until the service says otherwise or it
+  goes stale 120 s after the service last said it, when it ends with one `unknown`. An offline Mac stays presence
+  (`excused_mac_offline_ms`), and nothing is fed while the link is up. A verdict covers its stretch back to the
+  stretch's start, so a drop up to 45 s before the Mac's last ping may be excused with the sleep that followed it.
+
+## Sentry
+
+Crashes, app hangs, watchdog and out-of-memory terminations, release health. Off: screenshots, view hierarchy, replay,
+UI and network auto-tracing, request breadcrumbs, `sendDefaultPii`, user context, free text. The terminal and chat are
+end-to-end encrypted, so nothing that can capture the screen or the wire is on. Breadcrumbs are the connectivity records
+(`ConnectivityTelemetry` sink, `ConnectivityRecord.breadcrumb`): fixed vocabulary for everyone; the team's carry the detail the
+record has. Scrubbing: `CmuxSentryScrubbing` first (the Mac's scrubber), then `MobileSentryEventGate`, which keeps only an
+allowlist and drops the rest (message, `extra`, user, request, other contexts and tags, free-text exception values, source
+lines and variables, any breadcrumb that is not the app's). Same audience gate and Share switch as the uplink.
+
+What a crash report holds (read from a test crash, `CMUX-NEXT-IOS-1`, 2026-12-08): the exception (`SIGSEGV`), its threads and
+debug images; the `app` context (version, build, bundle id, `app_id`, and `device_app_hash`, a hashed identifier for the app on the
+device that sentry-cocoa adds); the `device` context (model, architecture, memory sizes, `locale`, low-power mode); the `os`
+context (version, build, kernel version); the tags `cmux.config` and `cmux.audience`; `user.id`, `email`, `username` and
+`ip_address` all empty, no request, no breadcrumbs on a fresh launch. So a crash report is an install-level record (the hash),
+carries neither the diagnostic code nor an account id, and is declared linked on the label. Sentry itself adds `user.geo`
+(country, region, city) from the connection address even with `user.ip_address` empty; with "Prevent Storing of IP Addresses" off
+it also keeps the address. Not done, for the owner to decide: a Sentry Advanced Data Scrubbing rule on `$user.geo.**` (reports
+say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location; dropping `app.device_app_hash` and `app_id` in
+`MobileSentryEventGate` removes the install-level hash. Either would let the policy and label shrink.
+
+- **Code:** `MobileSentryOptions` / `MobileSentryEventGate` / `MobileSentryRuntime` (`CmuxSentryReporting`, static
+  sentry-cocoa on iOS); the start policy and controller `IOSSentry` (`CmuxMobileSentry`); the app calls
+  `IOSSentry.shared.launch` first in `CmuxMobileApp.init`. `release` is `cmux-ios@<version>+<build>`, `dist` the build,
+  `environment` `dev` (Debug, Demo, Production), `nightly` (TestFlight, cmux INTERNAL) or `production` (App Store); the
+  tags `cmux.config` and `cmux.audience` tell builds and audiences apart.
+- **DSN:** Info.plist `CmuxSentryDSN`, from the build setting `CMUX_SENTRY_DSN` (project.yml; empty by default). No DSN,
+  no Sentry: the SDK is linked and never started. The DSN is never in the repository; the INTERNAL and App Store archive
+  workflows read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
+- **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
+  only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
+  (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
+  (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
+  Leaving the team forgets the team's breadcrumbs.
+- **dSYMs:** `testflight-build.sh` uploads the archive's dSYMs with `sentry-cli debug-files upload` right after the archive
+  (in `ios-internal-nightly.yml` and `ios-cmux-testflight.yml`'s archive step), when `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
+  `SENTRY_PROJECT` are set and `sentry-cli` is on the PATH; otherwise it logs "skipped". A failed upload warns and does not
+  fail the build. By hand: `sentry-cli debug-files upload --org ORG --project PROJECT <archive>/dSYMs`. The token lives in
+  1Password and the workflow secret, never in the repository.
+- **Privacy:** `App/PrivacyInfo.xcprivacy` declares `CrashData`, `PerformanceData` and `OtherDiagnosticData` (not linked,
+  no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
+  the same three types before `appStoreDefaultOn` is turned on (App Store reports are off until the person shares).
+
+## Resources
+
+`CmuxMobileResources` (`CmuxMobileKit`) emits three kinds, started once from `CmuxMobileApp.init`. Nothing runs in the
+background: no timer, no background mode, no signal handler.
+
+- **`resource_window`**: a sampler that exists only while the app is in the foreground (`didBecomeActive` to
+  `didEnterBackground`; a `Task` loop cancelled on leaving). Every 30 s it reads `phys_footprint` (`TASK_VM_INFO`),
+  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min) and
+  `getrusage` CPU time, and folds them into one record per 5 minutes of foreground time and one on background entry
+  (skipped under 10 s of foreground unless a memory warning arrived; the window then carries into the next foreground).
+  `footprint_mb_max/p50` and `avail_mb_min` come from the window's samples (MiB), `thermal_worst` is the worst state seen,
+  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading, `mem_warnings` is the
+  `MemoryPressure.warnings` delta since the last record (warnings that arrive in the background land in the next one),
+  `cpu_pct_avg` is CPU time over foreground time (cores add up, so 100 is one busy core), `foreground_ms` is the
+  foreground time the window holds. **`hangs` and `hang_ms_max` are not sent**: a main-queue ping on a 30 s tick sees a hang
+  only if it straddles the tick, so it measures nothing; hangs are Sentry's, and MetricKit's hang histogram arrives in `hang_ms`.
+  Free disk space is skipped in App Store builds: the manifest's `DiskSpace` reason E174.1 covers a check before a
+  write, not telemetry.
+- **`app_exit`, `source: sentinel`**: a file written at launch and refreshed on each foreground tick and each
+  transition (`launch-sentinel.json`, Application Support, not backed up). The next launch reads it and reports
+  `reason`, `was_foreground`, `runtime_s` (launch to the last beat) and `prev_build`/`prev_version`.
+  `clean` is only `applicationWillTerminate`; `app_update` and `os_update` when the build, version or OS build changed;
+  everything else is `unknown_unclean`. **iOS rarely says it is ending**: it kills a suspended app for memory, and the
+  person's swipe-up, with no callback. `unknown_unclean` with `was_foreground: false` is therefore the common, expected
+  case and not a crash; read crashes and out-of-memory kills from `was_foreground: true` and from Sentry.
+  Residual false positives: a foreground kill the system makes for a reason the app cannot see (a watchdog, a
+  thermal shutdown) is also `unknown_unclean`/`was_foreground: true`, and a force-quit from the app switcher while the app
+  is on screen looks the same. MetricKit's own record, below, names the reason a day later.
+- **`metrickit_daily` and `app_exit`, `source: metrickit`**: an `MXMetricManagerSubscriber` added at launch. A metric
+  payload becomes one `metrickit_daily` record (CPU time, disk writes, peak and suspended memory in MiB, launch and hang
+  histograms, hitch ratio, cellular and Wi-Fi bytes, foreground and background seconds, exit counts by reason as
+  `exits_*`) and one `app_exit` per exit reason that happened, with a `count`. A diagnostic payload with CPU or
+  disk-write exceptions becomes a `metrickit_daily` record carrying only `cpu_exceptions` and `disk_write_exceptions`
+  (sum the field over records; a record without it had none). `MXCrashDiagnostic`, `MXHangDiagnostic`, call stack
+  trees and the raw JSON are never read. MetricKit redelivers: payloads are identified by source and time range and the
+  last 64 are remembered across launches. Histograms put each MetricKit bucket's count at its upper edge, so a quantile
+  is an upper estimate. MetricKit delivers on a real device only, about once a day.
+
+The pure parts (`MetricKitMapper`, the sentinel's classification, `ResourceWindowAggregator`) take plain structs and an
+injected clock; only `SystemResourceProbe`, `MetricKitSubscriber` and `ResourceObservability` touch the system, behind
+`#if os(iOS)`.
+
+## LatencyRecorder
+
+One in-memory recorder turns latency samples into `latency_window` records, so a surface never builds one itself.
+It lives in `CmuxTelemetryUplink` (`Packages/Shared/CmuxTelemetryUplink/.../Latency/`), the one module every lane
+already imports, so Terminal and Transport can call it without a dependency on the model.
+
+```swift
+LatencyRecorder.shared.record(surface: .rpc, op: "list_workspaces", ms: 42, outcome: .ok,
+                              context: .init(transport: .wireguard, path: .direct))
+LatencyRecorder.shared.record(surface: .rpc, op: "list_workspaces", since: start)   // start = LatencyRecorder.shared.now()
+```
+
+- **Key:** surface, `op` (one snake_case word; anything else is sent as `other`), and the context: transport, path,
+  network, population (`ttu` only), stream kind. A nil `network` is filled from the phone's current network. One
+  `latency_window` per key per window.
+- **Outcome:** `ok`, `fail` or `timeout`, counted into `ok_count`, `fail_count`, `timeout_count` (`count` is their sum).
+  Only `ok` durations enter the `latency_ms` histogram, so its percentiles say how long it takes when it works, and
+  the counts say how often it does not. A failure's duration is not recorded.
+- **Hot path:** a lock, one counter bump in an array that already exists for the key. No I/O, no timer, no allocation
+  after a key's first sample (a test checks it).
+- **Windows:** closed after 15 minutes of foreground time, checked by the next sample (nothing runs on a timer), and
+  when the app enters the background. A key with no samples sends nothing.
+- **Suspension:** time is measured on a monotonic clock that keeps counting while the app is suspended, so a duration
+  that began before the app last came to the front (or ended after it left) is dropped, never recorded. One measured
+  wholly in the background is kept under `app_foreground = false`, never mixed into the foreground histogram.
+  `ForegroundClock` knows which; `TelemetryLifecycle.start()` feeds it from UIKit.
+- **Counters** (`LatencyRecorder.Counters`: `bytes`, `freeze_*`, `dropped_frames`, `decoded_fps_p50`,
+  `bitrate_kbps_p50`, `input_count`, `output_count`, `dropped_bytes`, `max_queue_bytes`) ride in the same window as a
+  key's samples, through `record(surface:op:context:counters:)`: counts add, the p50s keep the newest, the maximum keeps
+  the largest. `timeoutCount` adds operations that timed out with no duration (a key that never got output) to
+  `timeout_count`. A key with only counters (`stream_quality`) sends no `latency_ms` or counts. Counters are dropped while
+  the app is in the background.
+- **Wall-clock durations:** `recordAcrossSuspension` keeps a duration that is meaningful over a suspension (a push's
+  delivery to its opening: the app is usually suspended when the person taps), tagged with the state the app is in now.
+
+What the link lane feeds it:
+
+| Surface | Op | Source |
+|---|---|---|
+| `link_rtt` | `connect`, `probe` | the round trip a connect measured, and each heartbeat or foreground probe that answered by pong |
+| `dial` | the step's name (`signaling_open`, `answer_received`, ...), `total`, `roam_<step>` | the Rust link's step timings, the whole dial (outcome ok, fail or timeout), a network roam's steps |
+| `ttu` | `cached_rows`, `link_connected`, `usable`; `link` for a reconnect | `ConnectTimeline` steps measured from the attempt's start; a link that dropped under the phone and came back |
+
+`ttu` populations: `cold` (a launch with no saved workspace list), `warm` (a launch with one), `foreground` (a return
+to the front of a running app), `reconnect` (a drop, not a launch). Usable is the first live workspace row on screen
+at launch; on a foreground it is also the live tree arriving or the link answering. Never merge populations.
+
+`launch` has one record per attempt: when it reaches usable (`reached_usable`, `ttu_ms`), or when it ends without (the
+next attempt begins, or the app leaves the front). `paired_macs` is the Macs the account's team lists; `prev_exit` is
+omitted: the previous launch's exit is the resources section's `app_exit` record, and the launch record does not copy it yet.
+
+`usage_window` comes from `FeatureUsage`: surfaces call `begin`/`end` (or `.tracksFeatureUsage(.files)` on a view),
+calls nest and overlap, seconds accrue on foreground time only, and a session is one appearance. Terminal, chat,
+browser and gui follow the workspace screen's tab in front (a terminal tab showing its chat face is chat; Screen
+Sharing and a phone tab are gui); the Chief and Mac conversation screens are chat too; files are the artifacts browser and previews; voice is the Chief call, its pill and
+the agent voice bar. A window closes after 15 minutes of foreground time (at the next `begin` or `end`) and when the
+app enters the background, and one with under a second and no session sends nothing.
+
+## Feature surfaces
+
+`CmuxSurfaceLatency` (`Packages/Shared/CmuxSurfaceLatency`) times what a person waits for in the app and hands every
+sample to `LatencyRecorder.shared`; it keeps no window, histogram, clock or suspension rule of its own. What is specific
+to a surface lives there: which requests are timed, sampling, correlation and freeze detection.
+
+| Surface | Op | What is measured |
+|---|---|---|
+| `rpc` | `daemon_*`, `acpmux_*`, `other` | a request to the Mac to its reply, by method from a fixed table (`RPCCatalog`): a method not in it is `other`, `session/prompt` (a whole agent turn) is not timed, and `daemon_send` is timed one call in eight |
+| `terminal_echo` | `keystroke` | a key typed to the next output within 1 s (a burst is one sample, the oldest key); counters `input_count`, `output_count`, `dropped_bytes`, `max_queue_bytes`, and a key that got no output counts as a timeout |
+| `terminal_visible` | `keystroke` | the same key to the frame presented after the engine parsed a batch that began after the echo arrived |
+| `terminal_render` | `keystroke` | one output batch handed to the engine to parsed, one batch in four |
+| `stream_start`, `stream_frame_age` | the stream kind | a stream asked for to its first decoded frame; host capture to decoded where the host stamps frames |
+| `stream_quality` | the stream kind | counters only: `decoded_fps_p50`, `freeze_count` and `freeze_ms` (a gap over 300 ms between frames, or an answer to input slower than the page's), `dropped_frames`, `bitrate_kbps_p50` |
+| `upload`, `download` | `attachment`, `file_preview` | a real transfer's duration and `bytes` |
+| `push_open` | `notification` | a push's delivery (`UNNotification.date`) to its opening: wall clock, kept in any app state (`recordAcrossSuspension`), 0 to one hour, and it includes the time the person took to tap |
+
+A request that ends because the person left (a cancellation) records nothing. The link's transport and path tag each
+sample (`PhoneSurfaceLatency`, read from the link at most every 5 s); the network is the recorder's. The pure parts
+(`RPCLedger`, `TerminalLatencyMeter`, `StreamQualityTracker`) take an injected clock and a reporter over a recorder the
+test scripts.
+
+## Adding a field
+
+Edit the kind's catalog (`contract/telemetry/<kind>.json`) and emit it; the backend refuses a key the catalog does not
+list. Nothing else in the contract changes.

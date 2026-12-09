@@ -77,6 +77,8 @@ public struct SessionStateMirror: Sendable, Hashable {
     public var terminalPromptSinceMs: [ResourceID: UInt64] = [:]
     /// When each terminal last printed.
     public var terminalLastOutputMs: [ResourceID: UInt64] = [:]
+    /// When each terminal's interactive command (`in_use`: htop, vim) started; absent otherwise.
+    public var terminalInUseSinceMs: [ResourceID: UInt64] = [:]
 
     /// The daemon keeps the newest 50 closed items.
     public static let closedLimit = 50
@@ -135,10 +137,11 @@ public struct SessionStateMirror: Sendable, Hashable {
             guard tabs[id] != record else { return }
             tabs[id] = record
             touched.insert(.tab(id))
-        case .terminal(let id, let progress, let programStatus, let busySinceMs, let promptSinceMs, let lastOutputMs):
+        case .terminal(let id, let progress, let programStatus, let busySinceMs, let promptSinceMs, let lastOutputMs, let inUseSinceMs):
             let status = programStatus.isEmpty ? nil : programStatus
             guard terminalProgress[id] != progress || terminalProgramStatus[id] != status || terminalBusySinceMs[id] != busySinceMs
-                || terminalPromptSinceMs[id] != promptSinceMs || terminalLastOutputMs[id] != lastOutputMs else {
+                || terminalPromptSinceMs[id] != promptSinceMs || terminalLastOutputMs[id] != lastOutputMs
+                || terminalInUseSinceMs[id] != inUseSinceMs else {
                 return
             }
             terminalProgress[id] = progress
@@ -146,6 +149,7 @@ public struct SessionStateMirror: Sendable, Hashable {
             terminalBusySinceMs[id] = busySinceMs
             terminalPromptSinceMs[id] = promptSinceMs
             terminalLastOutputMs[id] = lastOutputMs
+            terminalInUseSinceMs[id] = inUseSinceMs
             touched.insert(.terminal(id))
         case .closed(let item):
             let before = closed

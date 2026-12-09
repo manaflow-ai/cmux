@@ -107,6 +107,7 @@ const EVENT_PARAMS: &[&str] = &[
     "recordMaxBytes",
     "match",
     "promptIndex",
+    "includeReplies",
     "subagent",
     "waitLogs",
 ];

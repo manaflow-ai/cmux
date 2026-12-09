@@ -212,7 +212,11 @@ nonisolated extension SidebarLayoutOptions {
 
     /// What `ws`'s row draws under these options.
     func rowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
-        var content = baseRowContent(ws, machine: machine)
+        rowContent(ws, machine: machine, cached: true)
+    }
+
+    private func rowContent(_ ws: SidebarWorkspace, machine: String?, cached: Bool) -> WorkspaceRowContent {
+        var content = baseRowContent(ws, machine: machine, cached: cached)
         content.detailedStatus = detailedStatus
         content.statusLeads = workspaceRow.statusPlacement == .leading
         content.machine = cloudMachines.contains(ws.machineID) ? nil : machines[ws.machineID].map(SidebarMachineMark.init)
@@ -251,13 +255,21 @@ nonisolated extension SidebarLayoutOptions {
         return content
     }
 
-    private func baseRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
+    /// `rowContent` for the one row a splice adds (`SidebarLayout.insertLoose`), made from the row and not looked up:
+    /// the cache's key is the whole workspace value, and one row's change must not hash one (`RowContentCache`).
+    func splicedRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
+        rowContent(ws, machine: machine, cached: false)
+    }
+
+    private func baseRowContent(_ ws: SidebarWorkspace, machine: String?, cached: Bool) -> WorkspaceRowContent {
+        guard cached else { return makeBaseRowContent(ws, machine: machine) }
         let key = RowContentCache.Key(workspace: ws, machine: machine, asTabs: workspacesAsTabs, preferences: workspaceRow,
                                       expanded: expanded, now: now, relative: relativeTimes)
         return rowContents.content(key) { makeBaseRowContent(ws, machine: machine) }
     }
 
     private func makeBaseRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
+        SidebarPerfCounters.add(.rowContentsMade)
         // Workspaces as tabs: one line at any density; attention states (the needs-you mark) still show.
         if workspacesAsTabs {
             var content = WorkspaceRowContent(ws, preferences: Self.tabRow, now: now, ages: ages, relative: relativeTimes)

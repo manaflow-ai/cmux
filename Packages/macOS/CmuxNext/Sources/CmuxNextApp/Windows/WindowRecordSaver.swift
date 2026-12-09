@@ -79,11 +79,11 @@ final class WindowRecordSaver {
     }
 
     /// A frame change: save once it has settled for 500 ms.
-    func geometryDidChange(_ state: WindowState) {
+    func geometryDidChange(_ state: WindowState, moved: Bool = true) {
         guard let manager = owner else { return }
+        if moved, !manager.restored, state.id == manager.launchWindowID { manager.launchFrameGuard.noteGeometryChanged() }
         guard manager.restored, !manager.isTerminating else { return }
-        layoutCache.note()
-        geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
+        layoutCache.note(); geometryTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.requestSave() }
     }
 
     func scheduleSave() {
@@ -182,6 +182,7 @@ final class WindowRecordSaver {
         DebugPaneFocus.noteMainWork("record_saves")
         manager.captureGeometry()
         let records = currentRecords()
+        let instances = manager.spaceInstances.bySpace
         // The front open window's place, kept once its record is pruned (`WindowStateDocument.lastFrame`).
         let front = records.filter { !$0.isClosed && $0.frame != nil }.min { $0.order < $1.order }
         // Keys on every machine, plus those whose machine has not loaded yet
@@ -191,6 +192,7 @@ final class WindowRecordSaver {
         do {
             try await windowState.update { document in
                 document.windows = records
+                document.spaceInstances = instances
                 document.prune(liveWorkspaces: live)
                 if let front {
                     document.lastFrame = front.frame
@@ -268,11 +270,13 @@ extension AppServices {
         get async { await daemon.connection?.endpoint?.socketPath }
     }
 
+    private func orderedNormalControllers() -> [WindowController] {
+        let recency = Dictionary(windows.registry.value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return windows.controllers.filter { !windows.isIncognito(window: $0.state.id) }.sorted { (recency[$0.state.id] ?? recency.count) < (recency[$1.state.id] ?? recency.count) }
+    }
+
     func launchRecordSnapshot(images: [String: LaunchRecordImage], socketPath: String) -> LaunchRecordSnapshot {
-        let manager = windows
-        let front = manager.active
-        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
-        let ordered = controllers.filter { $0 === front } + controllers.filter { $0 !== front }
+        let ordered = orderedNormalControllers()
         let shown = Set(ordered.flatMap { $0.mountedContents.filter { !$0.isParked }.map { $0.workspace.id } })
         var seen = Set<String>()
         let sidebars = ordered.flatMap { controller in
@@ -295,9 +299,7 @@ extension AppServices {
     /// The layout cache for every window but incognito ones, front first (LayoutCacheWriter): gathered on main, encoded off it.
     /// TODO: each pane's kind, scroll, terminal grid and chat anchor; the sidebar's scroll; pictures.
     func layoutCacheJSON() -> (@Sendable () -> String?)? {
-        let manager = windows, front = manager.active
-        let controllers = manager.controllers.filter { !manager.isIncognito(window: $0.state.id) }
-        let layouts = (controllers.filter { $0 === front } + controllers.filter { $0 !== front }).compactMap { controller -> LayoutCacheWindow? in
+        let layouts = orderedNormalControllers().compactMap { controller -> LayoutCacheWindow? in
             guard let window = controller.window else { return nil }
             let color = controller.themeScope.tokens.surfaceBackground, content = controller.content
             let panes = content?.layoutModel.layoutCacheNode { id in

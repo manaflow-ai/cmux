@@ -538,7 +538,13 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' < <(printf '%s\n' "$head_runs"))" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
-  if (( age >= hold_min && (failed > 0 || running == 0) )); then
+  # A head with checks still queued or running keeps them past hold_min until hold_running_max, failed check or not: the
+  # move cancels every check still waiting for a runner, and a re-pin head's required checks (pr pipeline / linux, the
+  # fleet compile) queue for an hour on a saturated cmux-linux pool. 2026-12-06: #75338 was moved at 90 min (9d79a2a2),
+  # then again at fa89eec2 and f684eff7 while its linux jobs sat queued, each move sent its CI to the back of a 791-job
+  # queue, and the app FFI pin fell 955 min behind (goal fix-running-ffi-pin, bound 120).
+  hold_running_max="${REPIN_HOLD_RUNNING_MAX_MIN:-120}"
+  if (( age >= hold_min && (running == 0 || (failed > 0 && age >= hold_running_max)) )); then
     echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min), $failed failed, $running running: moving it" >&2
     return 1
   fi
