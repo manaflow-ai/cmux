@@ -145,7 +145,7 @@ SIGNING_MATERIAL_UNPICKED = {
     "build-sign-notarize-nightly": "the dispatch-only split pipeline's signer, on the signer's label as a literal "
                                    "with no pick (pick-nightly-sign-runner retired: nightly-next-one signs nightly-next)",
     "verify-signed-nightly": "a secret-free verify after build-sign-notarize-nightly on the owned nightly chain, no pick",
-    "sign-nightly-deltas": "signs the deltas on the signer's label as a literal with no pick",
+    "generate-nightly-deltas": "signs the deltas on the signer's label as a literal with no pick",
     "nightly-next-pkg": "signs the pkg on the signer's label as a literal with no pick",
     "sign-live-code-variant": "signs nightly-next-one's live code variant after it on the same signer label, a literal "
                               "with no pick (docs: live-code-nightly design section 1)",

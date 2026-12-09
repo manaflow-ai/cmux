@@ -43,9 +43,8 @@ A job that holds a Sparkle private key (SPARKLE_KEY) is a signing job too: the k
 serves, so on a shared mini any other job could read it from the environment. It makes no keychain, so only rule 4
 does not apply to it. A signing job whose runs-on has no ephemeral route (owned_only: no blacksmith-* or ubuntu-*
 label and no EPHEMERAL_RUNNER_VARIABLES variable, which nightlies never use) runs on an owned Mac however it reaches
-it, so rules 1 to 4 apply to it even when it reads no owned pick. The nightly-only delta preparation jobs use the
-shared nightly build route and do not hold a whole-Mac claim; Finish signing jobs keep their Sparkle and Installer
-keys behind the whole-Mac claim gate.
+it, so rules 1 to 4 apply to it even when it reads no owned pick. The nightly-only delta jobs are explicitly outside
+this exclusive signing class: they use the shared nightly build route and do not hold a whole-Mac claim.
 
 The claim script and the drained-mini pick are tested here too.
 """
