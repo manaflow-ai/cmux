@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "build": "4820558327901",
+  "notes": "notes/4820558327901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77768,
+      "title": "cmux next: meet chief in the chat, chief settings in cards, the palette scrolls under its field",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    }
+  ]
+}
