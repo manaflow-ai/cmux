@@ -538,7 +538,12 @@ final class HomeProjection: @preconcurrency ChatIntents {
             // A reply still streaming stays one bubble, the newest row, below this send: the owner posts it
             // after the send, so it lands in the bubble's place (HomeProjection+Draft, send order).
             if let shownDraft { controller.dispatch(.setDraft(shownDraft)) }
+            // The local bubble's id is the key's, the id every other pane names the message by (HomeMapping.id): one
+            // message, one id in every pane (a long text's fold is one per id). A per-pane local id ("local-N")
+            // differed from the other panes' and could name two messages in two panes.
+            store.nextSendID = HomeMapping.rowSafe(key.rawValue)
             controller.dispatch(.send)
+            store.nextSendID = nil
             // The local bubble morphs into HomeStore's item; without it the item shows on its own.
             _ = core.recordSend(key, in: store.state)
         } else {

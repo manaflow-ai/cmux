@@ -237,6 +237,12 @@ final class HostView: NSView {
 
     // MARK: Display scale
 
+    /// cmux: moved under another view in its window (a tab into a shown pane): the work it skipped while not shown.
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        controller?.demo?.paneShown()
+    }
+
     /// cmux: the controller follows the window the pane is in.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -248,6 +254,7 @@ final class HostView: NSView {
         windowLiveResize = window?.inLiveResize == true
         if window == nil { paneLiveResize = false }
         syncLiveResize()
+        if window != nil { controller?.demo?.paneShown() }  // the work it skipped out of a window
     }
 
     // MARK: Live resize (MessagesLab c483761 resize-drops, Host.swift)
@@ -347,7 +354,11 @@ final class HostView: NSView {
     }
 
     /// A tab shown again (it or a container was hidden): it may have missed a scale change while hidden.
-    override func viewDidUnhide() { super.viewDidUnhide(); controller?.followWindowScale() }
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        controller?.followWindowScale()
+        controller?.demo?.paneShown()  // the work it skipped while hidden
+    }
 
     // MARK: Events outside the transcript (the header and compose bar)
 
@@ -612,6 +623,11 @@ final class ChatController: NSObject, NSTextViewDelegate {
         self.demo = demo
         demo.clock = { [weak self] in self?.clock ?? 0 }
         demo.requestWake = { [weak self] t in self?.requestViewWake(t) }
+        // A pane out of its window or hidden (a tab behind another) shows nothing: work only a person sees waits.
+        demo.paneHidden = { [weak self] in
+            guard let host = self?.host else { return true }
+            return host.window == nil || host.isHiddenOrHasHiddenAncestor
+        }
         demo.drawsChrome = false
         // A stream's final message takes its rows' keys: a selection in them goes along (TranscriptSelection.renameRows).
         demo.onRowsRenamed = { [weak self] map in self?.selection.renameRows(map) }
