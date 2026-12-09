@@ -589,3 +589,7 @@ fn with_provider_workspace_authority<T>(
     zeroize_string(&mut authority);
     result
 }
+
+#[cfg(test)]
+#[path = "create_place_tests.rs"]
+mod create_place_tests;
