@@ -4328,6 +4328,798 @@
         }
       }
     },
+    "mobile.agentChat.refused.pendingOn %@": {
+      "comment": "Agent chat: why the Mac didn't start this iPhone's chat yet. The Mac has not finished setting up this iPhone's access (the seconds after pairing); the chat start was already asked again quietly. %@ is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال %@ يُعِدّ وصول هذا الـ iPhone؛ حاول مرة أخرى بعد لحظات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ još podešava pristup ovog iPhonea; pokušajte ponovo za trenutak."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ er stadig ved at konfigurere denne iPhones adgang; prøv igen om et øjeblik."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ richtet den Zugriff dieses iPhones noch ein; versuche es gleich noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is still setting up this iPhone's access; try again in a moment."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ todavía está configurando el acceso de este iPhone; inténtalo de nuevo en un momento."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ configure encore l’accès de cet iPhone ; réessayez dans un instant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ sta ancora configurando l’accesso di questo iPhone; riprova tra un momento."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ はこの iPhone のアクセスをまだ設定中です。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ នៅតែកំពុងរៀបចំសិទ្ធិចូលរបស់ iPhone នេះ សូមព្យាយាមម្ដងទៀតបន្តិចទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 아직 이 iPhone의 접근 권한을 설정하는 중입니다. 잠시 후 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ holder fortsatt på å sette opp tilgangen til denne iPhonen; prøv igjen om et øyeblikk."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wciąż konfiguruje dostęp tego iPhone’a; spróbuj ponownie za chwilę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ainda está configurando o acesso deste iPhone; tente novamente em instantes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ещё настраивает доступ этого iPhone; попробуйте ещё раз чуть позже."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ยังตั้งค่าการเข้าถึงของ iPhone เครื่องนี้อยู่ โปรดลองอีกครั้งในอีกสักครู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bu iPhone'un erişimini hâlâ ayarlıyor; birazdan tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ще налаштовує доступ цього iPhone; спробуйте ще раз трохи згодом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vẫn đang thiết lập quyền truy cập cho iPhone này; hãy thử lại sau giây lát."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 仍在设置这台 iPhone 的访问权限，请稍后再试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 仍在設定這部 iPhone 的存取權限，請稍後再試。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.pending": {
+      "comment": "Agent chat: why the Mac didn't start this iPhone's chat yet, when the phone knows no name for the Mac. The Mac has not finished setting up this iPhone's access (the seconds after pairing); the chat start was already asked again quietly.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يزال الـ Mac يُعِدّ وصول هذا الـ iPhone؛ حاول مرة أخرى بعد لحظات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac još podešava pristup ovog iPhonea; pokušajte ponovo za trenutak."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac'en er stadig ved at konfigurere denne iPhones adgang; prøv igen om et øjeblik."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Mac richtet den Zugriff dieses iPhones noch ein; versuche es gleich noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac is still setting up this iPhone's access; try again in a moment."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El Mac todavía está configurando el acceso de este iPhone; inténtalo de nuevo en un momento."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le Mac configure encore l’accès de cet iPhone ; réessayez dans un instant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il Mac sta ancora configurando l’accesso di questo iPhone; riprova tra un momento."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac はこの iPhone のアクセスをまだ設定中です。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac នៅតែកំពុងរៀបចំសិទ្ធិចូលរបស់ iPhone នេះ សូមព្យាយាមម្ដងទៀតបន្តិចទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서 아직 이 iPhone의 접근 권한을 설정하는 중입니다. 잠시 후 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macen holder fortsatt på å sette opp tilgangen til denne iPhonen; prøv igjen om et øyeblikk."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac wciąż konfiguruje dostęp tego iPhone’a; spróbuj ponownie za chwilę."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Mac ainda está configurando o acesso deste iPhone; tente novamente em instantes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac ещё настраивает доступ этого iPhone; попробуйте ещё раз чуть позже."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac ยังตั้งค่าการเข้าถึงของ iPhone เครื่องนี้อยู่ โปรดลองอีกครั้งในอีกสักครู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac bu iPhone'un erişimini hâlâ ayarlıyor; birazdan tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac ще налаштовує доступ цього iPhone; спробуйте ще раз трохи згодом."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac vẫn đang thiết lập quyền truy cập cho iPhone này; hãy thử lại sau giây lát."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 仍在设置这台 iPhone 的访问权限，请稍后再试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 仍在設定這部 iPhone 的存取權限，請稍後再試。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.chiefSeparateOn %@": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat with Chief. Chief (the product's assistant, keep the name) runs on a separate agent service on that Mac, which serves this iPhone's chats only while its Full access (the Mac's per-device setting, Settings > Devices) is on. %@ is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل Chief على %@ عبر خدمة وكلاء منفصلة، لذا لا يستقبل محادثات هذا الـ iPhone إلا أثناء تشغيل الوصول الكامل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na %@ radi na zasebnoj usluzi agenata, pa prima razgovore ovog iPhonea samo dok je puni pristup uključen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief på %@ kører på en separat agenttjeneste, så den tager kun imod denne iPhones chats, mens fuld adgang er slået til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief auf %@ läuft auf einem separaten Agent-Dienst und nimmt Chats dieses iPhones daher nur an, solange Vollzugriff aktiviert ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief on %@ runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief en %@ se ejecuta en un servicio de agentes independiente, así que solo acepta los chats de este iPhone mientras el acceso total esté activado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief sur %@ fonctionne sur un service d’agents distinct : il ne prend donc les discussions de cet iPhone que lorsque l’accès complet est activé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief su %@ funziona su un servizio agenti separato, quindi accetta le chat di questo iPhone solo mentre l’accesso completo è attivo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の Chief は別のエージェントサービスで動作しているため、フルアクセスがオンの間だけこの iPhone のチャットを受け付けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief នៅលើ %@ ដំណើរការលើសេវាភ្នាក់ងារដាច់ដោយឡែក ដូច្នេះវាទទួលការជជែករបស់ iPhone នេះតែនៅពេលសិទ្ធិចូលពេញលេញបើកប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 Chief는 별도의 에이전트 서비스에서 실행되므로 전체 접근이 켜져 있는 동안에만 이 iPhone의 채팅을 받습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief på %@ kjører på en egen agenttjeneste, så den tar bare imot denne iPhonens chatter mens full tilgang er på."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na %@ działa w osobnej usłudze agentów, więc przyjmuje czaty z tego iPhone’a tylko wtedy, gdy pełny dostęp jest włączony."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Chief em %@ roda em um serviço de agentes separado, então só aceita as conversas deste iPhone enquanto o acesso total estiver ativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на %@ работает в отдельной службе агентов, поэтому принимает чаты этого iPhone, только пока включён полный доступ."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief บน %@ ทำงานบนบริการเอเจนต์แยกต่างหาก จึงรับแชทของ iPhone เครื่องนี้เฉพาะเมื่อเปิดการเข้าถึงเต็มรูปแบบอยู่เท่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerindeki Chief ayrı bir ajan hizmetinde çalışıyor, bu yüzden bu iPhone'un sohbetlerini yalnızca tam erişim açıkken alıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на %@ працює в окремій службі агентів, тому приймає чати цього iPhone, лише поки ввімкнено повний доступ."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief trên %@ chạy trên một dịch vụ tác tử riêng, nên chỉ nhận các cuộc trò chuyện của iPhone này khi toàn quyền đang bật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的 Chief 运行在单独的代理服务上，因此只在完全访问开启时接收这台 iPhone 的聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的 Chief 在獨立的代理程式服務上執行，因此只在完整存取開啟時接收這部 iPhone 的聊天。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.chiefSeparate": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat with Chief, when the phone knows no name for the Mac. Chief (the product's assistant, keep the name) runs on a separate agent service on that Mac, which serves this iPhone's chats only while its Full access (the Mac's per-device setting, Settings > Devices) is on.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل Chief على الـ Mac عبر خدمة وكلاء منفصلة، لذا لا يستقبل محادثات هذا الـ iPhone إلا أثناء تشغيل الوصول الكامل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na Macu radi na zasebnoj usluzi agenata, pa prima razgovore ovog iPhonea samo dok je puni pristup uključen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief på Mac'en kører på en separat agenttjeneste, så den tager kun imod denne iPhones chats, mens fuld adgang er slået til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief auf dem Mac läuft auf einem separaten Agent-Dienst und nimmt Chats dieses iPhones daher nur an, solange Vollzugriff aktiviert ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief on the Mac runs on a separate agent service, so it takes this iPhone's chats only while Full access is on."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief en el Mac se ejecuta en un servicio de agentes independiente, así que solo acepta los chats de este iPhone mientras el acceso total esté activado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief sur le Mac fonctionne sur un service d’agents distinct : il ne prend donc les discussions de cet iPhone que lorsque l’accès complet est activé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief sul Mac funziona su un servizio agenti separato, quindi accetta le chat di questo iPhone solo mentre l’accesso completo è attivo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac の Chief は別のエージェントサービスで動作しているため、フルアクセスがオンの間だけこの iPhone のチャットを受け付けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief នៅលើ Mac ដំណើរការលើសេវាភ្នាក់ងារដាច់ដោយឡែក ដូច្នេះវាទទួលការជជែករបស់ iPhone នេះតែនៅពេលសិទ្ធិចូលពេញលេញបើកប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac의 Chief는 별도의 에이전트 서비스에서 실행되므로 전체 접근이 켜져 있는 동안에만 이 iPhone의 채팅을 받습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief på Macen kjører på en egen agenttjeneste, så den tar bare imot denne iPhonens chatter mens full tilgang er på."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na Macu działa w osobnej usłudze agentów, więc przyjmuje czaty z tego iPhone’a tylko wtedy, gdy pełny dostęp jest włączony."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Chief no Mac roda em um serviço de agentes separado, então só aceita as conversas deste iPhone enquanto o acesso total estiver ativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на Mac работает в отдельной службе агентов, поэтому принимает чаты этого iPhone, только пока включён полный доступ."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief บน Mac ทำงานบนบริการเอเจนต์แยกต่างหาก จึงรับแชทของ iPhone เครื่องนี้เฉพาะเมื่อเปิดการเข้าถึงเต็มรูปแบบอยู่เท่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac'teki Chief ayrı bir ajan hizmetinde çalışıyor, bu yüzden bu iPhone'un sohbetlerini yalnızca tam erişim açıkken alıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на Mac працює в окремій службі агентів, тому приймає чати цього iPhone, лише поки ввімкнено повний доступ."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief trên máy Mac chạy trên một dịch vụ tác tử riêng, nên chỉ nhận các cuộc trò chuyện của iPhone này khi toàn quyền đang bật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的 Chief 运行在单独的代理服务上，因此只在完全访问开启时接收这台 iPhone 的聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的 Chief 在獨立的代理程式服務上執行，因此只在完整存取開啟時接收這部 iPhone 的聊天。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.chiefOwnerOutdatedOn %@": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat with Chief. An older version of cmux runs Chief (the product's assistant, keep the name) on that Mac, and it serves this iPhone's chats only while its Full access (the Mac's per-device setting, Settings > Devices) is on. %@ is the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل Chief على %@ بإصدار أقدم من cmux، لذا لا يستقبل محادثات هذا الـ iPhone إلا أثناء تشغيل الوصول الكامل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na %@ pokreće starija verzija cmuxa, pa prima razgovore ovog iPhonea samo dok je puni pristup uključen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ældre cmux kører Chief på %@, så den tager kun imod denne iPhones chats, mens fuld adgang er slået til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine ältere cmux-Version führt Chief auf %@ aus, daher nimmt Chief Chats dieses iPhones nur an, solange Vollzugriff aktiviert ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An older cmux runs Chief on %@, so it takes this iPhone's chats only while Full access is on."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una versión anterior de cmux ejecuta Chief en %@, así que solo acepta los chats de este iPhone mientras el acceso total esté activado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une ancienne version de cmux exécute Chief sur %@ : il ne prend donc les discussions de cet iPhone que lorsque l’accès complet est activé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una versione precedente di cmux esegue Chief su %@, quindi accetta le chat di questo iPhone solo mentre l’accesso completo è attivo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ では古い cmux が Chief を実行しているため、フルアクセスがオンの間だけこの iPhone のチャットを受け付けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux កំណែចាស់ដំណើរការ Chief នៅលើ %@ ដូច្នេះវាទទួលការជជែករបស់ iPhone នេះតែនៅពេលសិទ្ធិចូលពេញលេញបើកប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서는 이전 버전의 cmux가 Chief를 실행하므로 전체 접근이 켜져 있는 동안에만 이 iPhone의 채팅을 받습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En eldre cmux kjører Chief på %@, så den tar bare imot denne iPhonens chatter mens full tilgang er på."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na %@ działa w starszej wersji cmux, więc przyjmuje czaty z tego iPhone’a tylko wtedy, gdy pełny dostęp jest włączony."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma versão mais antiga do cmux executa o Chief em %@, então ele só aceita as conversas deste iPhone enquanto o acesso total estiver ativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на %@ запущен в более старой версии cmux, поэтому принимает чаты этого iPhone, только пока включён полный доступ."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux เวอร์ชันเก่ากำลังเรียกใช้ Chief บน %@ จึงรับแชทของ iPhone เครื่องนี้เฉพาะเมื่อเปิดการเข้าถึงเต็มรูปแบบอยู่เท่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerinde Chief'i daha eski bir cmux çalıştırıyor, bu yüzden bu iPhone'un sohbetlerini yalnızca tam erişim açıkken alıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на %@ запущено в старішій версії cmux, тому він приймає чати цього iPhone, лише поки ввімкнено повний доступ."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Một phiên bản cmux cũ hơn đang chạy Chief trên %@, nên Chief chỉ nhận các cuộc trò chuyện của iPhone này khi toàn quyền đang bật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的 Chief 由较旧版本的 cmux 运行，因此只在完全访问开启时接收这台 iPhone 的聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的 Chief 由較舊版本的 cmux 執行，因此只在完整存取開啟時接收這部 iPhone 的聊天。"
+          }
+        }
+      }
+    },
+    "mobile.agentChat.refused.chiefOwnerOutdated": {
+      "comment": "Agent chat: why the Mac refused this iPhone's chat with Chief, when the phone knows no name for the Mac. An older version of cmux runs Chief (the product's assistant, keep the name) on that Mac, and it serves this iPhone's chats only while its Full access (the Mac's per-device setting, Settings > Devices) is on.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل Chief على الـ Mac بإصدار أقدم من cmux، لذا لا يستقبل محادثات هذا الـ iPhone إلا أثناء تشغيل الوصول الكامل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na Macu pokreće starija verzija cmuxa, pa prima razgovore ovog iPhonea samo dok je puni pristup uključen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ældre cmux kører Chief på Mac'en, så den tager kun imod denne iPhones chats, mens fuld adgang er slået til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine ältere cmux-Version führt Chief auf dem Mac aus, daher nimmt Chief Chats dieses iPhones nur an, solange Vollzugriff aktiviert ist."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An older cmux runs Chief on the Mac, so it takes this iPhone's chats only while Full access is on."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una versión anterior de cmux ejecuta Chief en el Mac, así que solo acepta los chats de este iPhone mientras el acceso total esté activado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une ancienne version de cmux exécute Chief sur le Mac : il ne prend donc les discussions de cet iPhone que lorsque l’accès complet est activé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una versione precedente di cmux esegue Chief sul Mac, quindi accetta le chat di questo iPhone solo mentre l’accesso completo è attivo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac では古い cmux が Chief を実行しているため、フルアクセスがオンの間だけこの iPhone のチャットを受け付けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux កំណែចាស់ដំណើរការ Chief នៅលើ Mac ដូច្នេះវាទទួលការជជែករបស់ iPhone នេះតែនៅពេលសិទ្ធិចូលពេញលេញបើកប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac에서는 이전 버전의 cmux가 Chief를 실행하므로 전체 접근이 켜져 있는 동안에만 이 iPhone의 채팅을 받습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En eldre cmux kjører Chief på Macen, så den tar bare imot denne iPhonens chatter mens full tilgang er på."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief na Macu działa w starszej wersji cmux, więc przyjmuje czaty z tego iPhone’a tylko wtedy, gdy pełny dostęp jest włączony."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma versão mais antiga do cmux executa o Chief no Mac, então ele só aceita as conversas deste iPhone enquanto o acesso total estiver ativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на Mac запущен в более старой версии cmux, поэтому принимает чаты этого iPhone, только пока включён полный доступ."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux เวอร์ชันเก่ากำลังเรียกใช้ Chief บน Mac จึงรับแชทของ iPhone เครื่องนี้เฉพาะเมื่อเปิดการเข้าถึงเต็มรูปแบบอยู่เท่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac'te Chief'i daha eski bir cmux çalıştırıyor, bu yüzden bu iPhone'un sohbetlerini yalnızca tam erişim açıkken alıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief на Mac запущено в старішій версії cmux, тому він приймає чати цього iPhone, лише поки ввімкнено повний доступ."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Một phiên bản cmux cũ hơn đang chạy Chief trên máy Mac, nên Chief chỉ nhận các cuộc trò chuyện của iPhone này khi toàn quyền đang bật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的 Chief 由较旧版本的 cmux 运行，因此只在完全访问开启时接收这台 iPhone 的聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 上的 Chief 由較舊版本的 cmux 執行，因此只在完整存取開啟時接收這部 iPhone 的聊天。"
+          }
+        }
+      }
+    },
     "mobile.agentChat.tool.image": {
       "extractionState": "manual",
       "localizations": {

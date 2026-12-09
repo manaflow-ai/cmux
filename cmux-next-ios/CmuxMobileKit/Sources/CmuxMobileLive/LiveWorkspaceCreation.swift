@@ -1654,12 +1654,15 @@ extension LiveWorkspaceCreationBackend {
         // said in the Mac's English: an older daemon there (`daemon.outdated`) reads as a Mac to
         // update; one still finishing an update after the quiet tries (its daemon,
         // `daemon.updating`, or its agent service, `acpmux.outdated`: ``askedWhilePending``) says to
-        // try again in a moment; a phone the person removed from the Mac (`device.revoked`) says so.
+        // try again in a moment; a phone the person removed from the Mac (`device.revoked`) says so;
+        // Chief's lane, which takes this iPhone's chats only with Full access on
+        // (`chief.separate_agent_service`, `chief.owner_outdated`), says why, asked once.
         if let reason = data?["reason"] as? String {
             if AgentStartCopy.outdatedReasons.contains(reason) { return .unsupported }
-            // Still no pairing record for this iPhone after the quiet tries (``askedWhilePending``).
+            // Still no pairing record for this iPhone after the quiet tries (``askedWhilePending``):
+            // the Mac is still setting up its access, said in the phone's words.
             if reason == AgentStartCopy.pendingReason {
-                throw WorkspaceCreationError("The Mac didn't start the chat", isForPerson: true)
+                throw WorkspaceCreationError(AgentStartCopy.pending(mac), isForPerson: true)
             }
             if let refused = AgentStartCopy.refusal(reason, mac: mac) {
                 throw WorkspaceCreationError(refused, isForPerson: true)

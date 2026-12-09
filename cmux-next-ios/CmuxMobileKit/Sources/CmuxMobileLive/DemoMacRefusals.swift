@@ -15,15 +15,24 @@ public enum DemoMacRefusals {
         case "device.replaced": "this phone's credential on this Mac was replaced by a newer one: connect again"
         case "device.full_access_changed": "this phone's access on this Mac changed: connect again"
         case "daemon.outdated": "this Mac's cmux daemon is from an older cmux and takes this phone's chats once it updates"
+        case "device.pending": "this Mac is still setting up this phone's access; try again in a moment"
+        case "chief.separate_agent_service":
+            "Chief on this Mac runs on a separate agent service and takes this phone's agent chats only while its Full access is on"
+        case "chief.owner_outdated": "an older cmux runs Chief on this Mac and takes this phone's agent chats only while its Full access is on"
         default: "the Mac refused this phone's chat"
         }
     }
 
+    /// The mobile host's own reasons, refused with its `not_trusted`; acpmux's come through the
+    /// daemon's `agent_session.not_trusted`.
+    nonisolated static let hostReasons: Set<String> = ["daemon.updating", "daemon.outdated", "chief.separate_agent_service",
+                                                       "chief.owner_outdated"]
+
     /// The Mac's answer to `agent-session-start` refused with `reason`: the mobile host's
-    /// `not_trusted` for its own reasons (`daemon.updating`, `daemon.outdated`), the daemon's
+    /// `not_trusted` for its own reasons (``hostReasons``), the daemon's
     /// `agent_session.not_trusted` for acpmux's.
     nonisolated public static func startReply(_ reason: String) -> Data {
-        let code = ["daemon.updating", "daemon.outdated"].contains(reason) ? "not_trusted" : "agent_session.not_trusted"
+        let code = hostReasons.contains(reason) ? "not_trusted" : "agent_session.not_trusted"
         let retryable = ["daemon.updating", "acpmux.outdated", "device.pending"].contains(reason)
         let object: [String: Any] = ["id": "1", "ok": false, "error": english(reason), "error_code": code,
                                      "data": ["reason": reason, "retryable": retryable]]
