@@ -15,15 +15,15 @@ Run: python3 tests/test_cmux_tui_branch_on_request.py
 from __future__ import annotations
 
 import importlib.util
+import sys
 import os
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("sup", ROOT / "scripts/ci/cmux_tui_superseded_push.py")
-sup = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sup)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import cmux_tui_superseded_push as sup  # noqa: E402
 
 SHA = "a" * 40
 REF = "refs/heads/fix/some-pr"

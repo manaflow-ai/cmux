@@ -236,9 +236,8 @@ if "--base" not in proc.stdout:
     failures.append("nightly_release_notes.py must take --base (the published commit read from the feed)")
 
 # The record the dispatched tail reads (PR comments, signed notes) takes the same published commit.
-spec = importlib.util.spec_from_file_location("nightly_published_build", ROOT / "scripts/ci/nightly_published_build.py")
-published = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(published)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_published_build as published  # noqa: E402
 needs = {"decide": {"result": "success", "outputs": {"track": "nightly-next", "published_sha": "a" * 40}},
          "nightly-next-one": {"result": "success", "outputs": {"build_sha": "c" * 40, "published_sha": "b" * 40}}}
 rec = published.record(needs, "1", "1", "c" * 40)

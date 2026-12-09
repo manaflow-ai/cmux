@@ -106,7 +106,7 @@ if [ "$NIGHTLY_TRACK" = nightly-next ] && [ -n "$span_since" ] && [ "$span_since
   # The changelog gate (2026-10-20, Lawrence: "the change log needs to be better at all
   # times"): before any asset uploads, the span's What's New digest must validate, so a
   # malformed entry fails here. A span with nothing user-facing publishes the generic
-  # "Fixes and improvements" entry with a warning (claude-sr2, 2026-10-27: that failure
+  # "Fixes and improvements" entry with a warning (a coordinator, 2026-10-27: that failure
   # threw away 9 of 79 notarized builds); sign-release-notes builds the same notes later.
   gate_dir="$(mktemp -d)"
   next_base="$(python3 "$PUBLISH_TOOLING/ci/nightly_version.py" next-base --root .)"

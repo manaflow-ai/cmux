@@ -4738,7 +4738,7 @@ def validate_run_rollup(name: str, children: list[dict], repo: str = HOME_REPO, 
     """
     if rollup is not None and refused_at_setup(rollup):
         # A runner that refused the rollup itself (a pool job hook, run 44690650796) is not "no failed job under its
-        # needs": that sent readers hunting for a missing child (claude-sr2-coord, 2026-11-20).
+        # needs": that sent readers hunting for a missing child (the coordinator, 2026-11-20).
         raise Refused(f"'{name}' was refused at setup: re-run")
     under = rollups(repo)["run"][name]["under"]
     if rollup_has_failed_need(name, children, repo):
@@ -4870,10 +4870,27 @@ CHECKING_STEP = re.compile(r"\b(?:vet|tests?|build|compile|clippy|check)\b", re.
 RUNNER_OWN_STEP = re.compile(r"^(?:Set up job|Set up runner|Complete job|Complete runner|Post )")
 
 
-def format_red_hid_steps(name: str, job: dict, log: str | None = None) -> str | None:
+# A step that runs after a red is not hidden by one (2026-12-09, cmux-infra#2998 at db6b2351, run 48243548298): its
+# 'tests' job failed 'ws-check lint and ratchet sweeps' and went on (ci.yml gives every later step `if: ${{
+# !cancelled() ... }}`), and two 'Run the changed Rust crate's tests' steps were skipped by their own condition (no crate
+# changed). Those skips were read as hidden by the red, and the refusal blamed two steps that had no reason to run.
+# A skipped step whose workflow `if:` holds always(), !cancelled() or failure() would have run after the red: its
+# skip is its own condition's. Detector: cmux/tests/test_base_red_fast_gates.py StepsThatRunAfterARed.
+RUNS_AFTER_A_RED = re.compile(r"\b(?:always|failure)\(\)|!\s*cancelled\(\)")
+
+
+def runs_after_a_red(spec) -> bool:
+    """Whether workflow step SPEC (a dict, or None when unread) runs after an earlier step failed: its `if:` names
+    always(), !cancelled() or failure(). None and a step with no `if:` (success() by default) do not."""
+    return isinstance(spec, dict) and bool(RUNS_AFTER_A_RED.search(str(spec.get("if") or "")))
+
+
+def format_red_hid_steps(name: str, job: dict, log: str | None = None, specs: dict | None = None) -> str | None:
     """The refusal for a failed job whose first red step is a format or lint step that skipped a later vet, test,
     build or compile step (FORMAT_STEP, CHECKING_STEP); None for any other job. LOG, the job's log when read, adds
-    what the red step itself already compared with the merge base (merge_base_own_said)."""
+    what the red step itself already compared with the merge base (merge_base_own_said). SPECS, {step number: its
+    workflow step} (StepNames.specs) when read: a skipped step whose `if:` runs after a red (RUNS_AFTER_A_RED) was
+    skipped by its own condition, not hidden by the red."""
     if job.get("conclusion") != "failure":
         return None
     steps = [step for step in job.get("steps") or [] if not RUNNER_OWN_STEP.match(step.get("name") or "")]  # step-name: classify
@@ -4881,7 +4898,8 @@ def format_red_hid_steps(name: str, job: dict, log: str | None = None) -> str | 
     if first is None or not FORMAT_STEP.search(steps[first].get("name") or ""):  # step-name: classify
         return None
     hidden = [step.get("name") or "" for step in steps[first + 1:]  # step-name: display
-              if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")]  # step-name: classify
+              if step.get("conclusion") == "skipped" and CHECKING_STEP.search(step.get("name") or "")  # step-name: classify
+              and not runs_after_a_red((specs or {}).get(step.get("number")))]
     if not hidden:
         return None
     where = f" (run {job['run_id']})" if job.get("run_id") else ""
@@ -9492,7 +9510,7 @@ def web_test_verdict(repo: str, base: str, name: str, job: dict, head_log: str, 
 
 # A head shard GitHub cancelled or timed out mid-run is judged per file (test_reds.classify_web_cut_short): cmux#39676's
 # `web / react-apps-check (1)` was cancelled after 31 min (jobs 129249378930 and 129359593602) while every file it
-# failed fails on feat-cmux-next too, and every merge was refused as "no verdict" (claude-sr2-coord, 2026-11-09: "a
+# failed fails on feat-cmux-next too, and every merge was refused as "no verdict" (the coordinator, 2026-11-09: "a
 # timed-out/cancelled shard whose failing files also fail the same way on base is classified as base red, not 'no
 # verdict'"). Only a head shard (a replay's cancel leaves no charged-test verdict), only when the one step cut short is
 # its test step, and only when its log names a red file: a shard cancelled while green, in setup or in another step
@@ -10534,8 +10552,14 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     pass
             raise Refused(own)
         if (hidden := format_red_hid_steps(name, job)) is not None:
+            try:  # the workflow's `if:`s: a step that runs after a red was skipped by its own condition (unread: as before)
+                specs = getattr(job_step_names(repo, job, github, run_reads), "specs", None)
+            except Exception:  # noqa: BLE001  unread, every skipped step is judged as before
+                specs = None
+            hidden = format_red_hid_steps(name, job, specs=specs)
+        if hidden is not None:
             try:  # its log may name the red step's own red; unread (quota, a lost log), the refusal stands without it
-                hidden = format_red_hid_steps(name, job, lost_runner_log(repo, name, job, github))
+                hidden = format_red_hid_steps(name, job, lost_runner_log(repo, name, job, github), specs)
             except Exception:  # noqa: BLE001  the refusal is the same either way; only its detail is lost
                 pass
             raise Refused(hidden)

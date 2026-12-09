@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fail a nightly in minutes when a runner label it is about to wait on has no online runner.
 
-2026-11-10: someone set CI_NIGHTLY_MINI=cmux-lawrence-2-light, CI_NIGHTLY_MINI_BUILDER=cmux-lawrence-2 and
-CI_NIGHTLY_SIGN_RUNNER=cmux-lawrence-2 at about 21:31Z. That host is not in the fleet registry; its runners went
+2026-11-10: someone set CI_NIGHTLY_MINI=<host>-light, CI_NIGHTLY_MINI_BUILDER=<host> and
+CI_NIGHTLY_SIGN_RUNNER=<host> at about 21:31Z. That host is not in the fleet registry; its runners went
 offline at 00:45Z, and every nightly job then sat queued on a label no online runner carried, for over 3 h, while
 the dedicated nightly Macs (two minis, label glaeda-nightly-only-m4pro) stood idle. GitHub keeps a
 queued job for up to 24 h and never says why, and the run holds its concurrency group the whole time.

@@ -22,16 +22,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly_next_signer_pick.py"
-spec = importlib.util.spec_from_file_location("nightly_next_signer_pick", SCRIPT)
-pick_mod = importlib.util.module_from_spec(spec)
-sys.modules["nightly_next_signer_pick"] = pick_mod
+sys.path.insert(0, str(SCRIPT.parent))
 # The signer hosts are configuration the script reads (NIGHTLY_NEXT_SIGNER_ORDER), never code: its DEFAULT_HOSTS is
 # empty. The tests set that variable to neutral placeholder hosts, so this public copy names no fleet host, and give
 # host_order the same placeholders as its fallback list.
 PLACEHOLDER_HOSTS = ("first-mac", "second-mac")
 with mock.patch.dict(os.environ, {"NIGHTLY_NEXT_SIGNER_ORDER": ",".join(PLACEHOLDER_HOSTS)}):
     os.environ.pop("NIGHTLY_NEXT_SIGNER_EXCLUDE", None)
-    spec.loader.exec_module(pick_mod)
+    import nightly_next_signer_pick as pick_mod  # noqa: E402
 assert pick_mod.HOSTS == PLACEHOLDER_HOSTS and pick_mod.DEFAULT_HOSTS == (), (pick_mod.HOSTS, pick_mod.DEFAULT_HOSTS)
 pick_mod.DEFAULT_HOSTS = PLACEHOLDER_HOSTS
 
@@ -353,11 +351,11 @@ class EvaluateTests(unittest.TestCase):
         claim; the same build pinned to an online runner still is one."""
         gone = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}signer-x-{POOL}-1"))
         self.assertTrue(pick_mod.dead_pin(gone, fleet()))
-        live = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}ultra1-{POOL}"))
+        live = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}{SIGNER_A}-{POOL}"))
         self.assertFalse(pick_mod.dead_pin(live, fleet()))
-        self.assertFalse(pick_mod.dead_pin(one("in_progress", runner_name=f"ultra1-{POOL}"), fleet()))
+        self.assertFalse(pick_mod.dead_pin(one("in_progress", runner_name=f"{SIGNER_A}-{POOL}"), fleet()))
         self.assertFalse(pick_mod.dead_pin(one("queued"), fleet()))
-        offline = fleet(ultra1_pool=runner(f"ultra1-{POOL}", status="offline"))
+        offline = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"))
         self.assertTrue(pick_mod.dead_pin(live, offline))
 
     def test_live_sibling_job_overrides_an_idle_census(self):

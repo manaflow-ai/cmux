@@ -124,7 +124,7 @@ _EDGE = r"(?<![a-z0-9_])"
 GENERIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (name, re.compile(_EDGE + pattern)) for name, pattern in (
         ("mini-name", r"cmux\d*'?s[- ]mac[- ]mini(?:-\d+)?(?![a-z0-9])"),
-        ("mini-host", r"cmux-mac-mini(?:-cua)?(?:-\d+)?(?![a-z0-9])"),
+        ("mini-host", r"cmux-?mac-mini(?:-cua)?(?:-\d+)?(?![a-z0-9])"),
         ("mini-host", r"cmux-austin-mini(?:-\d+)?(?![a-z0-9])"),
         ("fleet-host", r"cmux\d{1,2}(?![a-z0-9_])"),
         ("shell-prompt", r"cmux@[\w.-]+"),
