@@ -126,6 +126,7 @@ extension SidebarDocProjection {
             }
         }
         let request = Op.MarksRequest(rows: rows, archived: projection.archived.sorted(), pinned: projection.pinnedInGroup.sorted())
+        SidebarPerfCounters.add(.docMarkRows, rows.count)
         let reply = RustSidebarClient.call(Op.op, request, as: Op.MarksReply.self)?.marks
         // When the op does not answer, no row draws archived or pinned in its group.
         var marks = (reply?.count == rows.count ? reply ?? [] : []).makeIterator()
