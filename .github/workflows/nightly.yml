@@ -2012,9 +2012,7 @@ jobs:
           read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
           python3 "$check" "${peers[@]}"
 
-      # The golden shadow below reads GitHub (a run list and an artifact download) on the cmux-bot App's own hourly
-      # budget first: the repository's GITHUB_TOKEN hour runs dry on busy days. Minted before the Release build so
-      # nothing stands between that build and the helper bundle step (tests/test_nightly_helpers_beside_release_build.py).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-golden-shadow-read-token.md
       - name: Mint the golden shadow's read token
         id: golden-shadow-token
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != ''
@@ -6520,11 +6518,7 @@ jobs:
 
       - *wipe-owned-credentials
 
-  # Pushes and retry dispatches can resolve the same source while different signers are free.
-  # Newest wins (Leo, 2026-12-09: "we can always do it if it's proven useless builds"): this nightly-next build
-  # cancels each older nightly-next push run or loop retry that is still queued (no job started, so no runner held and
-  # nothing signed) and whose commit this run's commit contains (GitHub compare). Proof per cancel in the log;
-  # scripts/ci/nightly_next_supersede_queued.py. vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED: off or dry.
+  # Why: docs/ci/nightly-workflow-notes/2026-12-09-supersede-queued-nightly-next.md
   supersede-queued-nightly-next:
     needs: [decide]
     if: >-
@@ -6596,9 +6590,7 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           set -euo pipefail
-          # A forced build waits its turn; any other run whose source another live run is building is a
-          # duplicate: that run publishes this source, so this one ends now instead of holding a runner and
-          # the feed alarm until it can find the source published. published=true skips the build and retry.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-09-forced-build-waits.md
           # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
           duplicate=''
           [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
