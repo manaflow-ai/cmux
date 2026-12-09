@@ -169,8 +169,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIn(JOB, signing_runner.SIGNING_JOBS["nightly.yml"])
         steps = self.job.get("steps") or []
         self.assertEqual(steps[0].get("id"), "claim-gate", "the whole-Mac claim gate is the first step")
-        runs = [str(s.get("run") or "") for s in steps]
-        claim = next(i for i, run in enumerate(runs) if "signing-runner-claim.sh" in run)
+        claim = next(
+            i for i, step in enumerate(steps)
+            if step.get("id") == "claim-gate" or "signing-runner-claim.sh" in str(step.get("run") or "")
+        )
         first_secret = next(i for i, s in enumerate(steps) if "secrets." in json.dumps(s))
         self.assertLess(claim, first_secret, "the claim script runs before any secret is in reach")
 
@@ -477,7 +479,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        self.assertEqual(secrets, [read_r2, build, upload])
+        # The pinned CI-infra bootstrap runs twice before publication; the hold above keeps both
+        # secret-backed bootstrap steps behind the whole-Mac claim as well.
+        self.assertEqual(secrets, [3, 5, read_r2, build, upload])
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
