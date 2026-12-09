@@ -143,10 +143,6 @@ extension SidebarListViewComponents {
             drag.lastY = point.y
         }
         SidebarEmptyZones.update(self, drag, at: point)
-        // A tall group's card still shrinks to its cut: the rows it carries past the list's window show as they enter it.
-        if let block = drag.liftBlock, block.hasWaitingRows, started < drag.liftedAt + SidebarListDrag.liftSettles {
-            SidebarListLift.showRows(self, of: block, at: drag.lift.frame.origin)
-        }
         if drag.group != nil { return updateGroupDrag(drag) }
         if drag.docItems != nil { return updateDocDrag(drag, point: point) }
         let (base, rules) = dragBase(drag)

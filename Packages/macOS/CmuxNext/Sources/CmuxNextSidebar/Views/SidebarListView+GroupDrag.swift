@@ -9,7 +9,7 @@ import AppKit
 // (u9772): it never drops into another group.
 extension SidebarListViewComponents {
     /// Freezes the drag of a lifted group (`lifted`: its rows, `card`: the lifted card's frame) and cuts the card
-    /// to its header and three rows on the move spring. Call with the drag set and its acceptance table taken.
+    /// to its header and three rows, at once (`DragLiftView.cap`). Call with the drag set and its acceptance table taken.
     func beginGroupDrag(_ drag: Drag, lifted rows: [SidebarRow], card: NSRect) {
         let first = rows.first?.y ?? card.minY, last = rows.last?.maxY ?? card.maxY
         let cut = SidebarGroupDragPlan.cardHeight(rows: rows.map { $0.y...$0.maxY }, top: first, full: last - first)
