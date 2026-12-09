@@ -146,4 +146,79 @@ import Testing
         #expect((rig.services.cache.presenter(of: key) as? PaneController) === target, "\(dropped): the tab's view is not the new pane's in the frame that first places it")
         #expect(source.currentTabKey != key, "\(dropped): the pane the tab left still holds it")
     }
+
+    /// The pane a tab is dropped out of keeps another tab that is ready to show. From the drop to the frame that first
+    /// places the drop's new pane it shows what it showed at the drop: the dropped tab's view, and its tab row. That
+    /// frame shows its other tab, and the new pane with the dropped tab. The reads between the drop and that frame in
+    /// which the old pane shows something else: none.
+    ///
+    /// Red before: the old pane showed its other tab, and a tab row without the dropped tab, from the drop's own turn,
+    /// while the new pane was not placed yet: the dropped tab's content was in no pane on screen for those frames.
+    @Test(arguments: [Dropped.terminal, .chromiumPage])
+    func aPaneThatKeepsAnotherTabShowsTheDroppedOneUntilTheFrameThatPlacesItsNewPane(_ dropped: Dropped) throws {
+        let rig = try PaneDropRig(dropped, .edgeSplit)
+        defer { rig.close() }
+        let key = rig.movedKey, moved = PaneDropRig.movedTab(dropped)
+        let source = try #require(rig.content.panes.values.first { $0.pane.handle == PaneDropRig.pane(1) }, "SETUP: the source pane is not mounted")
+        func settle() -> Bool {
+            var settling = 0
+            while settling < 240, rig.step() || settling < 3 {
+                rig.commit()
+                settling += 1
+            }
+            rig.commit()
+            return settling < 240
+        }
+        rig.store.apply(snapshot: Self.tree(after: false, stays: true, moved: moved))
+        rig.content.applyCurrent()
+        try #require(settle(), "SETUP: the pane's second tab did not settle")
+        let staysKey = try #require(rig.store.tab(surface: Self.staysSurface)?.id, "SETUP: the store has no second tab")
+        // The second tab shows once, so its content is made; then the tab to drop shows again.
+        source.applySelection(StripTabID(staysKey))
+        try #require(settle() && source.currentTabKey == staysKey && source.view.hostsContent, "SETUP: the source pane's second tab did not show")
+        source.view.endPaintHold() // a switch still waiting for a frame that this rig never draws
+        source.applySelection(StripTabID(key))
+        try #require(settle() && source.currentTabKey == key && source.view.hostsContent, "SETUP: the source pane does not show the tab to drop: \(source.currentTabKey ?? "nothing")")
+        source.view.endPaintHold()
+        source.view.stripView.syncFromModel()
+        let droppedView = try #require(source.currentContent?.view, "SETUP: the tab to drop has no view")
+        let staysView = try #require(source.existingContent(for: staysKey)?.view, "SETUP: the second tab's content is not made")
+        let strip = source.view.stripView
+        let rowAtDrop = Set(strip.cells.keys)
+        try #require(rowAtDrop == [StripTabID(key), StripTabID(staysKey)], "SETUP: the source pane's tab row does not show its two tabs: \(rowAtDrop.map(\.rawValue).sorted())")
+        let screen = try #require(rig.root.screenViews.values.first { !$0.isHidden }, "SETUP: no screen shows")
+
+        rig.store.apply(snapshot: Self.tree(after: true, stays: true, moved: moved))
+        rig.content.applyCurrent()
+        strip.syncFromModel() // the row hears its model, as its observation does
+        let target = try #require(rig.target, "SETUP: the pane the drop makes is not mounted")
+        try #require(screen.frameInput.changeIsUnshown, "SETUP: the drop's layout showed in its own turn: the new pane is placed already")
+        var differs: [String] = []
+        func read(_ when: String) {
+            let shown = droppedView.superview === source.view.contentHost && !droppedView.isHidden && droppedView.alphaValue > 0
+            if !shown { differs.append("\(when): the dropped tab's view does not show in the pane it left") }
+            if staysView.superview === source.view.contentHost, !staysView.isHidden, staysView.alphaValue > 0 { differs.append("\(when): the pane's other tab shows already") }
+            if Set(strip.cells.keys) != rowAtDrop { differs.append("\(when): the tab row changed to \(strip.cells.keys.map(\.rawValue).sorted())") }
+        }
+        read("the drop's turn")
+        rig.commit()
+        var frame = 0
+        while screen.frameInput.changeIsUnshown, frame < 12 {
+            frame += 1
+            rig.step()
+            strip.syncFromModel()
+            if screen.frameInput.changeIsUnshown { read("frame \(frame)") }
+            rig.commit()
+        }
+        try #require(!screen.frameInput.changeIsUnshown, "the drop's layout did not show in 12 frames")
+        #expect(differs.isEmpty, "\(dropped): the old pane changed before the frame that places the new one, in \(differs.count) reads: \(differs.prefix(4))")
+        // The frame that first places the new pane: both panes changed in it.
+        #expect(source.currentTabKey == staysKey && staysView.superview === source.view.contentHost && !staysView.isHidden && staysView.alphaValue == 1,
+                "\(dropped): frame \(frame) places the new pane and the old one does not show its other tab: it shows \(source.currentTabKey ?? "nothing")")
+        #expect(source.view.paintHold.kept == nil, "\(dropped): the old pane's hold outlived the pass")
+        #expect(Set(strip.cells.keys) == [StripTabID(staysKey)], "\(dropped): the old pane's tab row still shows \(strip.cells.keys.map(\.rawValue).sorted()) in the frame that places the new pane")
+        #expect(target.currentTabKey == key && target.surfaceStatus.contentInstalled && droppedView.superview === target.view.contentHost && !droppedView.isHidden,
+                "\(dropped): frame \(frame) first places the new pane without the dropped tab's content: it shows \(target.currentTabKey ?? "nothing")")
+        #expect((rig.services.cache.presenter(of: key) as? PaneController) === target, "\(dropped): the tab's view is not the new pane's in the frame that first places it")
+    }
 }
