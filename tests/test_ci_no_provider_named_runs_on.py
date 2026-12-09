@@ -28,8 +28,6 @@ LIST_ITEM = re.compile(r"^\s*-\s+")
 KEPT = {
     ".github/workflows/cla.yml": "CLA policy pin: moves in a reviewed CLA policy PR",
     ".github/workflows/cla-policy-guard.yml": "CLA policy pin: moves in a reviewed CLA policy PR",
-    # A trusted policy file: the web complexity gate refuses any change to it outside its own reviewed update.
-    ".github/workflows/web-complexity-trusted.yml": "web complexity trusted policy: moves in its own reviewed update",
 }
 
 
