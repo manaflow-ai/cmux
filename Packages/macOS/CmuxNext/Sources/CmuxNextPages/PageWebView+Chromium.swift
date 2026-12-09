@@ -14,7 +14,7 @@ import os
 extension PageWebView {
     var chromiumZoomScript: String {
         PageChromiumDocumentScripts.pageZoomScript(
-            backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
+            backingScale: Double(window?.backingScaleFactor ?? WindowlessScale.current ?? 1))
     }
 
     /// Re-syncs every Chromium page in a view subtree with its AppKit state.
@@ -88,9 +88,13 @@ extension PageWebView {
     ///   - descriptor: The page.
     ///   - options: Its engine options.
     ///   - hosting: The Chromium host (the app's ``chromiumHosting`` by default).
+    ///   - devServer: The launch's dev server (``PageDevServer/current``, `CMUX_NEXT_PAGES_DEV_URL`;
+    ///     nil in Release). Only ``PageSchemeHandler`` serves it, so a page shows on WebKit while it
+    ///     is set: on Chromium a tagged DEV build's page kept its bundled files and never hot reloaded.
     /// - Returns: Chromium, or WebKit and why.
     public static func engineDecision(for descriptor: PageDescriptor, options: PageEngineOptions,
-                                      hosting: (any PageChromiumHosting)? = PageWebView.chromiumHosting) -> PageEngineDecision {
+                                      hosting: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
+                                      devServer: PageDevServer? = PageDevServer.current) -> PageEngineDecision {
         guard let hosting else {
             // No Chromium host (a build or test without one): a page that could not run there keeps
             // its own reason, any other one is on WebKit because Chromium is missing.
@@ -105,7 +109,8 @@ extension PageWebView {
         return PageEnginePolicy(preference: hosting.preference, chromiumAvailable: hosting.isAvailable,
                                 chromiumServes: hosting.serves(descriptor),
                                 // A projection window still serves through WebKit (``WebProjection``).
-                                liveWebOverride: (live && !chromiumLive) || WebProjection.shared.isActive).decide(for: descriptor, options: options)
+                                liveWebOverride: (live && !chromiumLive) || devServer != nil || WebProjection.shared.isActive)
+            .decide(for: descriptor, options: options)
     }
 
     /// The view that takes the keyboard when the page is focused: Chromium's view or the WebKit view.
@@ -247,7 +252,7 @@ extension PageWebView {
         if descriptor.isAgentPage {
             let descriptor = descriptor
             let channel = ChromiumQuestionKeyChannel(page: page, owns: descriptor.owns)
-            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelInvalidated?() }
+            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelChanged?() }
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
@@ -303,7 +308,13 @@ extension PageWebView {
             return
         }
         guard chromiumStart?.isCancelled == false, chromiumSession === session else { return }
-        if let questionKeys { session.questionKeys = questionKeys }
+        if let questionKeys {
+            session.questionKeys = questionKeys
+            // The owner may have tried to bind while the setup ran (a page built again with a question
+            // already waiting) and found no channel; no later question change tells it to try again,
+            // so Return in the typed answer reached the page as a plain key and was refused.
+            onQuestionKeyChannelChanged?()
+        }
         chatLaunchMark("setup_done")
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.setupDone)
@@ -580,6 +591,9 @@ extension PageWebView {
     /// `bundledOnly` keeps imports beside a document served directly by the shim, outside the live loop.
     public static func liveChromiumResource(_ url: URL, range: String?, page: PageDescriptor, root: URL,
                                            bundledOnly: Bool = false) async -> PageChromiumResponse {
+        if PageArtifactFrame.parentIDs.contains(page.id.lowercased()), PageArtifactFrame.isFrame(url) {
+            return PageSchemeHandler.chromiumResponse(PageSchemeHandler.artifactReply(url: url))
+        }
         guard PageSchemeHandler.dynamicRequest(for: url, page: page) == nil else { return .notFound }
         if bundledOnly {
             guard let file = PageSchemeHandler.fileURL(for: url, page: page, root: root),

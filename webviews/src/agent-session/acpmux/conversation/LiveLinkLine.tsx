@@ -6,6 +6,7 @@
 // been down the shared bound (reconnectingLine.ts `useLiveReconnectingLabel`, `liveLinkShows`).
 import { useContext } from "react";
 import { usePageNow } from "../../../ui/pageClock";
+import { Tooltip } from "../../../ui/Tooltip";
 import { LiveShimmer } from "./LiveShimmer";
 import { LiveLinkProgressContext } from "./reconnectingLine";
 import { formatDuration } from "./turns";
@@ -17,22 +18,26 @@ export function LiveLinkLine({ label, className }: { label: string; className: s
   const retryWords = failed ? progress?.retryWords : undefined;
   const since = failed ? undefined : progress?.since;
   const now = usePageNow(retryAt !== undefined || since !== undefined);
-  if (failed) {
-    const left = retryAt === undefined ? undefined : Math.max(0, retryAt - now);
-    return (
-      // tooltip-allow: why the link ended, in the app's words, beside the line that says it cannot reach the machine
-      <output className={className} data-link-failed="" title={progress?.detail}>
-        <span className="cv-worked__label cv-link-line__words selectable">{label}</span>
-        {left !== undefined && retryWords && <span className="cv-worked__time">{retryWords(left)}</span>}
-      </output>
-    );
-  }
+  const left = retryAt === undefined ? undefined : Math.max(0, retryAt - now);
+  // Why an ended link ended, in the app's words, is the line's ui/Tooltip; a link on its way has none. One
+  // Tooltip around both lines, so the line stays the same element as the link ends.
+  const detail = failed ? progress?.detail : undefined;
   return (
-    <output className={`${className} is-shimmer`} data-reconnecting="">
-      <span className="cv-shimmer__row">
-        <LiveShimmer label={label} />
-      </span>
-      {since !== undefined && <span className="cv-worked__time">{formatDuration(Math.max(0, now - since))}</span>}
-    </output>
+    // tooltip-allow: why the link ended, in the app's words, beside the line that says it cannot reach the machine
+    <Tooltip label={detail} disabled={!detail}>
+      {failed ? (
+        <output className={className} data-link-failed="">
+          <span className="cv-worked__label cv-link-line__words selectable">{label}</span>
+          {left !== undefined && retryWords && <span className="cv-worked__time">{retryWords(left)}</span>}
+        </output>
+      ) : (
+        <output className={`${className} is-shimmer`} data-reconnecting="">
+          <span className="cv-shimmer__row">
+            <LiveShimmer label={label} />
+          </span>
+          {since !== undefined && <span className="cv-worked__time">{formatDuration(Math.max(0, now - since))}</span>}
+        </output>
+      )}
+    </Tooltip>
   );
 }

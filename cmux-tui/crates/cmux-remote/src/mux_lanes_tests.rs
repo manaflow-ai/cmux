@@ -256,3 +256,98 @@ fn snapshot_and_digest_share_the_output_lane() {
     tracker.observe_request(attach, lane);
     assert_eq!(tracker.classify_server_line(br#"{"id":3,"ok":true}"#), output);
 }
+
+fn measure_allocations<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    ALLOCATION_COUNT.with(|count| count.set(0));
+    COUNT_ALLOCATIONS.with(|enabled| enabled.set(true));
+    let value = f();
+    COUNT_ALLOCATIONS.with(|enabled| enabled.set(false));
+    let count = ALLOCATION_COUNT.with(Cell::get);
+    (value, count)
+}
+
+#[test]
+fn prepare_client_line_strips_non_line_capabilities_without_allocating_on_hot_path() {
+    // Hot-path non-`set-client-info` line: single parse, zero heap allocations, borrowed output.
+    let send = br#"{"id":7,"cmd":"send","surface":1,"bytes":"YQ=="}"#;
+    let ((prepared, lane), allocs) = measure_allocations(|| prepare_client_line(send));
+    assert_eq!(lane, Lane::Interactive);
+    assert!(matches!(prepared, Cow::Borrowed(_)));
+    assert_eq!(allocs, 0, "hot-path send must not allocate");
+
+    // `set-client-info` without `attach-frames-v1` is returned borrowed unchanged.
+    let clean_info =
+        b"{\"id\":1,\"cmd\":\"set-client-info\",\"capabilities\":[\"view-attachment-lease-v1\"]}\n";
+    let (prepared, lane) = prepare_client_line(clean_info);
+    assert_eq!(lane, Lane::Control);
+    assert!(matches!(prepared, Cow::Borrowed(_)));
+
+    // Only `attach-frames-v1` -> becomes `[]`, preserves fields, handles escaped cmd/capability,
+    // non-string `id`, `\r\n`, and EOF-terminated lines.
+    let escaped = concat!(
+        r#"{"id":true,"cmd":"\u0073et-client-info","kind":"frontend","remote":true,"#,
+        r#""api_revision":9,"capabilities":["attach-frames-v1","\u0061ttach-frames-v1"]}"#,
+        "\r\n",
+    );
+    let (prepared, lane) = prepare_client_line(escaped.as_bytes());
+    assert_eq!(lane, Lane::Control);
+    assert!(prepared.ends_with(b"\n"));
+    let parsed: serde_json::Value = serde_json::from_slice(&prepared).unwrap();
+    assert_eq!(parsed["id"], true);
+    assert_eq!(parsed["kind"], "frontend");
+    assert_eq!(parsed["remote"], true);
+    assert_eq!(parsed["api_revision"], 9);
+    assert_eq!(parsed["capabilities"], serde_json::json!([]));
+
+    let eof_line = br#"{"id":2,"cmd":"set-client-info","capabilities":["attach-frames-v1"]}"#;
+    let (prepared, _) = prepare_client_line(eof_line);
+    assert!(!prepared.ends_with(b"\n"));
+    let parsed: serde_json::Value = serde_json::from_slice(&prepared).unwrap();
+    assert_eq!(parsed["capabilities"], serde_json::json!([]));
+
+    // Empty, null, non-array, or non-string capability entries are left untouched safely.
+    for untouched in [
+        &br#"{"id":3,"cmd":"set-client-info","capabilities":[]}"#[..],
+        br#"{"id":3,"cmd":"set-client-info","capabilities":null}"#,
+        br#"{"id":3,"cmd":"set-client-info","capabilities":"attach-frames-v1"}"#,
+        br#"{"id":3,"cmd":"set-client-info","capabilities":[42,"view-attachment-lease-v1"]}"#,
+    ] {
+        let (prepared, _) = prepare_client_line(untouched);
+        assert!(matches!(prepared, Cow::Borrowed(_)), "{}", String::from_utf8_lossy(untouched));
+    }
+
+    // v2 `cmux.protocol/2` `client.metadata.update` strips `params.capabilities` even when
+    // `"cmd"` is non-string or names another command.
+    for v2 in [
+        r#"{"protocol":"cmux.protocol/2","type":"request","id":"r1","cmd":123,"operation":"client.metadata.update","params":{"machine":"current","session":"current","client":"current","capabilities":["conversation-tabs-v1","attach-frames-v1"]}}"#,
+        r#"{"protocol":"cmux.protocol/2","type":"request","id":"r2","cmd":"ping","operation":"client.metadata.update","params":{"machine":"current","session":"current","client":"current","capabilities":["conversation-tabs-v1","\u0061ttach-frames-v1"]}}"#,
+    ] {
+        let (prepared, _) = prepare_client_line(v2.as_bytes());
+        let parsed: serde_json::Value = serde_json::from_slice(&prepared).unwrap();
+        assert_eq!(
+            parsed["params"]["capabilities"],
+            serde_json::json!(["conversation-tabs-v1"]),
+            "{v2}"
+        );
+    }
+
+    // Embedded `\n` in a single `CMXL` server payload strips the second line and tracks both ids.
+    let tracker = MuxLaneTracker::default();
+    let multi = concat!(
+        r#"{"id":10,"cmd":"ping"}"#,
+        "\n",
+        r#"{"id":11,"cmd":"set-client-info","capabilities":["attach-frames-v1","view-attachment-lease-v1"]}"#,
+        "\n",
+    );
+    let prepared = tracker.prepare_and_observe_request(multi.as_bytes(), Lane::Control);
+    let lines: Vec<serde_json::Value> = std::str::from_utf8(&prepared)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["cmd"], "ping");
+    assert_eq!(lines[1]["capabilities"], serde_json::json!(["view-attachment-lease-v1"]));
+    assert_eq!(tracker.classify_server_line(br#"{"id":10,"ok":true}"#), Some(Lane::Control));
+    assert_eq!(tracker.classify_server_line(br#"{"id":11,"ok":true}"#), Some(Lane::Control));
+}

@@ -1,3 +1,4 @@
+import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/CloudGitHubRows";
 import { DEFAULT_MACHINE_SIZE_KEY } from "./defaultMachineSize";
 import type { EditorProps } from "./types";
 
@@ -13,8 +14,14 @@ export const LIQUID_GLASS_KEY = "appearance.liquidGlass";
  * which draws itself.
  */
 export function editorFace(row: EditorProps["row"]): "switch" | "menu" | null {
-  if (row.kind === "toggle") return row.key === LIQUID_GLASS_KEY ? null : "switch";
+  if (row.kind === "toggle")
+    return row.key === LIQUID_GLASS_KEY || row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY ? null : "switch";
   if (row.kind === "choice")
-    return row.key === ACCENT_KEY || row.key === MODE_KEY || row.key === DEFAULT_MACHINE_SIZE_KEY ? null : "menu";
+    return row.key === ACCENT_KEY ||
+      row.key === MODE_KEY ||
+      row.key === DEFAULT_MACHINE_SIZE_KEY ||
+      row.key === CLOUD_GITHUB_AUTH_MODE_KEY
+      ? null
+      : "menu";
   return null;
 }

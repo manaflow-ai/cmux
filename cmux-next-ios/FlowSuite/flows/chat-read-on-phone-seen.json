@@ -1,0 +1,18 @@
+{
+  "id": "chat-read-on-phone-seen",
+  "title": "A chat read on the phone (on screen, the app active, at its newest row) tells the Mac it was seen (_acpmux/seen through the newest record), so the Mac draws no \"new since\" line for it; a hidden chat face, a neighbour tab page, the tab grid, a scrolled-up view or the app in the background never counts as reading",
+  "source": [
+    "pr:76177"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/ChatReadOnPhoneTests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ChatReadOnPhoneTests.swift"
+  ]
+}

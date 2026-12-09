@@ -69,7 +69,7 @@ extension CEFTab {
             paintAsk = nil
             if !hasDocument { host.lifecycleTrace.record(id, "cef-commit real=\(PageBackground.isRealPage(committedURL)) painted=\(documentPainted)") }
             pageInfoDocumentCommitted(URL(string: url))
-            resetPageBackdrop()
+            resetPageBackdrop(for: committedURL, clearsChrome: !PageBackground.isRealPage(committedURL))
             // The document that just committed is the only one that can hear
             // `prefers-color-scheme`, and after a renderer restart it never did
             // (`rendererTerminated` forgets what the dead one was told). Costs
@@ -97,6 +97,7 @@ extension CEFTab {
             documentMayTakeKeys()
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
+            if !error.isBenignInterruption, !error.engineShowsPage { pageChromeSampling.clear(); if pageChromeARGB != nil { pageChromeARGB = nil } }
             if !error.isBenignInterruption, let failing = error.failingURL, PageBackground.isRealPage(failing) {
                 // The failed address is the tab's document now (Chrome's
                 // omnibox shows it), even when Chromium sends no address
@@ -114,7 +115,10 @@ extension CEFTab {
                 if error.engineShowsPage { reachedFirstRealPage() }
             }
         case .address(_, let url):
-            machine.apply(.urlChanged(URL(string: url)))
+            let next = URL(string: url)
+            let changed = next != state.url
+            machine.apply(.urlChanged(next))
+            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop(); PageChromeSamplingState.schedule(for: self, delay: .milliseconds(180)) }
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }

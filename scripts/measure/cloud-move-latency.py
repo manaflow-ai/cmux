@@ -167,7 +167,7 @@ def machines(cli: str, env: dict) -> tuple[list, dict]:
 def chat_machine(cli: str, env: dict, session: str) -> str | None:
     """The Cloud machine the app shows SESSION's chat on, else None: `cmux move SESSION --to here --dry-run` routes a
     chat on a Cloud machine to Bring Back Local and names that machine (agent_move_cloud.rs describe)."""
-    code, so, _ = run(cli, env, ["move", session, "--to", "here", "--dry-run", "--json"], 60)
+    code, so, _ = run(cli, env, ["--json", "move", session, "--to", "here", "--dry-run"], 60)
     moves = body_of(parsed(so)).get("moves") if code == 0 else None
     for m in moves if isinstance(moves, list) else []:
         if isinstance(m, dict) and m.get("path") == "bring_back" and isinstance(m.get("machine_id"), str):
@@ -175,12 +175,53 @@ def chat_machine(cli: str, env: dict, session: str) -> str | None:
     return None
 
 
+def bring_back(cli: str, env: dict, session: str, out: Path, tag: str) -> str:
+    """Puts SESSION's chat back on this Mac when a Cloud machine still has it: what it did, in a word."""
+    on = chat_machine(cli, env, session)
+    if not on:
+        return "here"
+    code, so, se = run(cli, env, ["--json", "move", session, "--to", "here"], MOVE_S)
+    (out / f"move-{tag}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
+    return "brought back" if code == 0 and not chat_machine(cli, env, session) else f"still on {on} (exit {code})"
+
+
+def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, tag: str) -> str:
+    """A new chat here, in `folder`, its first turn waited for: its session, or "" after three tries."""
+    session, so, se = "", "", ""
+    for attempt in range(1, 4):
+        mode = os.environ.get("CML_MODE", "bypassPermissions")
+        words = ["chat", "--on", "here", "--cwd", folder, "--name", f"move-latency-{os.getpid()}-{tag}-{attempt}",
+                 *(["--mode", mode] if mode else []), "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s", "--json"]
+        if receipt.get("harness"):
+            words += ["--harness", receipt["harness"]]
+        t0 = time.monotonic()
+        code, so, se = run(cli, env, words, SEND_S + 60)
+        (out / f"start-{tag}-{attempt}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
+        ans = body_of(parsed(so))
+        session = ans.get("session_id") or ans.get("chat") or ""
+        if not session and code != 0:
+            det = (error_of(so) or error_of(se)).get("details")
+            if isinstance(det, dict):
+                session = det.get("session_id") or ""
+        receipt.setdefault("start", {"attempt": attempt, "exit": code, "ms": round((time.monotonic() - t0) * 1000),
+                                     "turn_ms": ans.get("turn_ms")})
+        if session:
+            return session
+        if "no harnesses configured" in (so + se):
+            receipt["harness"] = "chief"
+            print("CML start: no Claude/Codex on this Mac; the chat runs on Chief", flush=True)
+        time.sleep(3)
+    print(f"CML FAIL start: no chat here ({(so or se)[-300:]})")
+    return ""
+
+
 def one_move(cli: str, env: dict, sock: str, session: str, to: str, out: Path, tag: str, machine: str | None) -> dict:
     """One move and the first reply after it: the row with total_ms and phases."""
     direction = "to_cloud" if to != "here" else "to_local"
     row: dict = {"direction": direction, "target": to, "session": session}
     t0 = time.monotonic()
-    code, so, se = run(cli, env, ["move", session, "--to", to, "--timings", "--json"], MOVE_S)
+    # `--json` first: a cmux before cmux#73999 gave a trailing one to `--timings` ("unknown option --json").
+    code, so, se = run(cli, env, ["--json", "move", session, "--to", to, "--timings"], MOVE_S)
     move_ms = round((time.monotonic() - t0) * 1000)
     (out / f"move-{tag}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
     answer = body_of(parsed(so))
@@ -283,6 +324,9 @@ def main() -> int:
     app = Path(args.app)
     began = time.monotonic()
     receipt: dict = {"runs": [], "prompt": PROMPT}
+    # CML_HARNESS: the harness its chats start on (codex, claude), with the Mac account's own login.
+    if os.environ.get("CML_HARNESS"):
+        receipt["harness"] = os.environ["CML_HARNESS"]
     with open(app / "Contents" / "Info.plist", "rb") as fh:
         info = plistlib.load(fh)
     receipt.update(build=info.get("CFBundleVersion"), commit=info.get("CMUXCommit"), bundle=info.get("CFBundleIdentifier"))
@@ -298,37 +342,15 @@ def main() -> int:
     sel = parsed(so) if code == 0 else {}
     receipt["backend"] = {k: sel.get(k) for k in ("name", "api_origin", "stack_project_id", "backend_override")}
     print(f"CML backend {receipt['backend']}", flush=True)
-    signed, note = cmv.wait_signed_in(out)
+    # CML_SIGNED_IN: the app is already signed in (a Mac's own NIGHTLY, not a prepared side copy).
+    signed, note = (True, "app already signed in") if os.environ.get("CML_SIGNED_IN") else cmv.wait_signed_in(out)
     receipt["signed_in"] = {"ok": signed, "note": note}
     if not signed:
         print(f"CML FAIL sign-in: {note}")
         return finish(receipt, out, 3 if note.startswith("no token-store-path") else 1)
     # The chat: one here, in the folder, its first turn waited for.
-    session = ""
-    for attempt in range(1, 4):
-        words = ["chat", "--on", "here", "--cwd", args.folder, "--name", f"move-latency-{attempt}", "--mode",
-                 "bypassPermissions", "--prompt", PROMPT, "--wait", "--timeout", f"{SEND_S}s", "--json"]
-        if receipt.get("harness"):
-            words += ["--harness", receipt["harness"]]
-        t0 = time.monotonic()
-        code, so, se = run(cli, env, words, SEND_S + 60)
-        (out / f"start-{attempt}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
-        ans = body_of(parsed(so))
-        session = ans.get("session_id") or ans.get("chat") or ""
-        if not session and code != 0:
-            det = (error_of(so) or error_of(se)).get("details")
-            if isinstance(det, dict):
-                session = det.get("session_id") or ""
-        receipt["start"] = {"attempt": attempt, "exit": code, "ms": round((time.monotonic() - t0) * 1000),
-                            "turn_ms": ans.get("turn_ms")}
-        if session:
-            break
-        if "no harnesses configured" in (so + se):
-            receipt["harness"] = "chief"
-            print("CML start: no Claude/Codex on this Mac; the chat runs on Chief", flush=True)
-        time.sleep(3)
+    session = start_chat(cli, env, args.folder, out, receipt, "1")
     if not session:
-        print(f"CML FAIL start: no chat here ({(so or se)[-300:]})")
         return finish(receipt, out, 1)
     receipt["session"] = session
     print(f"CML chat {session} started here in {receipt['start']['ms']} ms", flush=True)
@@ -346,11 +368,17 @@ def main() -> int:
         receipt["machine_choice"] = "reused"
     else:
         t0 = time.monotonic()
-        code, so, se = run(cli, env, ["cloud", "new-machine", "--name", f"move-latency-{os.getpid()}", "--json"], 900)
+        # MOVE_TRIAL_RUN_ID (scripts/measure/move-trial.sh): the machine carries the run's id in its name and its id
+        # goes to MOVE_TRIAL_LEDGER at once, so the run's cleanup (or a later reaper) deletes it whatever ends the run.
+        prefix = f"{os.environ['MOVE_TRIAL_RUN_ID']}-" if os.environ.get("MOVE_TRIAL_RUN_ID") else "move-latency-"
+        code, so, se = run(cli, env, ["cloud", "new-machine", "--name", f"{prefix}{os.getpid()}", "--json"], 900)
         (out / "new-machine.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
         said = body_of(parsed(so))
         made = said.get("machine_id") or said.get("id")
         receipt["new_machine"] = {"exit": code, "ms": round((time.monotonic() - t0) * 1000), "machine": made}
+        if made and os.environ.get("MOVE_TRIAL_LEDGER"):
+            with open(os.environ["MOVE_TRIAL_LEDGER"], "a") as ledger:
+                ledger.write(f"{made}\n")
         if not made:
             err = error_of(so) or error_of(se)
             print(f"CML FAIL new-machine: exit {code}: {(err.get('message') or se or so)[-300:]}")
@@ -384,8 +412,20 @@ def main() -> int:
                 else:
                     failed += 1
                     print(f"CML FAIL {n:02d} {label} at {row.get('step')}: {row.get('why')}", flush=True)
-                    if row["direction"] == "to_cloud":
-                        break  # nothing to bring back this round
+                    # A failed leg can still leave the chat on the machine (the move landed, its first reply failed),
+                    # or here after a failed bring-back: the next round starts with it here, or every later L->C
+                    # refuses move.already_cloud (2026-12-03: 3 of 4 rounds lost that way).
+                    row["recovered"] = bring_back(cli, env, session, out, f"{n:02d}-r")
+                    print(f"CML recover {n:02d}: {row['recovered']}", flush=True)
+                    # A chat that stayed on the machine would fail every later round at its move ("already runs
+                    # on Cloud machine"): the next round starts from a new chat here, so one failure fails one round.
+                    if row["recovered"] not in ("here", "brought back"):
+                        fresh = start_chat(cli, env, args.folder, out, receipt, f"{n + 1:02d}")
+                        if fresh:
+                            receipt.setdefault("restarts", []).append({"round": n, "left": session, "new": fresh})
+                            session = fresh
+                            print(f"CML reset {n:02d}: next round on new chat {fresh}", flush=True)
+                    break
             (out / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
             if failed >= 4:
                 print("CML stop: 4 failed moves", flush=True)
@@ -393,7 +433,7 @@ def main() -> int:
     finally:
         # The chat ends here, whatever happened: a chat left on the machine keeps it busy.
         if chat_machine(cli, env, session):
-            run(cli, env, ["move", session, "--to", "here", "--json"], 900)
+            run(cli, env, ["--json", "move", session, "--to", "here"], 900)
         if made:
             code, so, se = run(cli, env, ["cloud", "kill-machine", "--target", f"machine:{made}", "--yes", "--json"], 300)
             if code != 0:
