@@ -438,26 +438,20 @@ fn enrich_retry(result: &mut Value, session: &str, repo: &str, reference: Option
 mod tests {
     use super::*;
 
+    /// Cloud v1's removal (#76577) retired this_folder: it answers that, and never reaches the CLI.
     #[tokio::test]
     async fn this_folder_answers_from_the_machine_without_the_cli() {
-        let folder = std::env::temp_dir();
-        let result = call_for_caller(
-            Some("own-chat"),
-            "own-chat",
-            &json!({"name": "this_folder", "arguments": {"path": folder}}),
-            |_, _| async { panic!("this_folder reached the CLI") },
-        )
-        .await;
-        assert_eq!(result["isError"], false, "{result}");
-        assert_eq!(result["structuredContent"]["projected"], false, "{result}");
-        let relative = call_for_caller(
-            Some("own-chat"),
-            "own-chat",
-            &json!({"name": "this_folder", "arguments": {"path": "work"}}),
-            |_, _| async { panic!("this_folder reached the CLI") },
-        )
-        .await;
-        assert_eq!(relative["isError"], true, "{relative}");
+        for path in [json!(std::env::temp_dir()), json!("work")] {
+            let result = call_for_caller(
+                Some("own-chat"),
+                "own-chat",
+                &json!({"name": "this_folder", "arguments": {"path": path}}),
+                |_, _| async { panic!("this_folder reached the CLI") },
+            )
+            .await;
+            assert_eq!(result["isError"], true, "{result}");
+            assert_eq!(result["content"][0]["text"], "this_folder is retired", "{result}");
+        }
     }
 
     /// Leo, 2026-11-25: an empty folder's Cloud chat told him nothing comes back to the Mac.
