@@ -304,6 +304,26 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
          asserts it), yet the protocol registry (protocol/mod.rs) still lists it",
     ),
     (
+        "method:_acpmux/auto_session/set",
+        "retired with Cloud v1 (#76577): server/requests.rs answers -32601 on every connection, \
+         yet initialize's EXTENSIONS and the protocol registry still list it",
+    ),
+    ("method:_acpmux/auto_session/move", "retired with Cloud v1, as _acpmux/auto_session/set"),
+    ("method:_acpmux/auto_session/leftover", "retired with Cloud v1, as _acpmux/auto_session/set"),
+    ("method:_acpmux/auto_session/wake", "retired with Cloud v1, as _acpmux/auto_session/set"),
+    (
+        "method:_acpmux/auto_session/transcript",
+        "retired with Cloud v1, as _acpmux/auto_session/set",
+    ),
+    ("method:_acpmux/chat_move", "retired with Cloud v1, as _acpmux/auto_session/set"),
+    (
+        "method:_acpmux/autocloud_enroll",
+        "retired with Cloud v1 (#76577 deleted server/autocloud_enroll.rs), yet the protocol \
+         registry (protocol/mod.rs) still lists it",
+    ),
+    ("method:_acpmux/chat_place", "retired with Cloud v1, as _acpmux/autocloud_enroll"),
+    ("method:_acpmux/chat_place_set", "retired with Cloud v1, as _acpmux/autocloud_enroll"),
+    (
         "field:_meta.acpmux#personVerified",
         "stamped on a forwarded prompt (server/remote_guard.rs:418, :437) but not declared in \
          AcpmuxRequestMeta (protocol registry)",

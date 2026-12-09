@@ -225,6 +225,8 @@ const HANDOFF_WAIT_STEPS: Record<string, { where: string; step: string }> = {
   passwordCSV: { where: "your browser", step: "Export your passwords, then choose the file." },
   passwordAuthorization: { where: "the password prompt", step: "Confirm with Touch ID or your Mac’s password." },
   agentSignIn: { where: "the sign-in window", step: "Finish signing in, then come back here." },
+  cmuxSignIn: { where: "your browser", step: "Sign in to cmux, then come back here." },
+  checkout: { where: "your browser", step: "Finish on cmux.com, then come back here." },
   externalLink: { where: "another app", step: "Come back here when you’re done." },
 };
 
@@ -1453,7 +1455,9 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
+              <span>
+                {classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}
+              </span>
               {!isImporting && !classicImporting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
@@ -2194,7 +2198,8 @@ function CloudStage({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
           <h1 className="imm-card-title">cmux Cloud</h1>
           <p className="imm-card-sub">
-            Run agents on remote Linux machines, sync sessions across devices, and keep work going while your Mac sleeps.
+            Run agents on remote Linux machines, sync sessions across devices, and keep work going while your Mac
+            sleeps.
           </p>
         </div>
 
