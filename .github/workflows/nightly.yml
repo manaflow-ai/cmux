@@ -6120,8 +6120,6 @@ jobs:
       matrix:
         variant: ${{ fromJSON(needs.published-build.outputs.variants) }}
     timeout-minutes: 80
-    outputs:
-      skip: ${{ steps.deltas-yield.outputs.skip }}
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
       NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
@@ -6141,7 +6139,6 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
-      - *ci-infra-scripts
       - *wait-through-github-api-rate-l-2
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
@@ -6154,7 +6151,7 @@ jobs:
         timeout-minutes: 10
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ github.token }}
           SOURCE_RUN: ${{ needs.published-build.outputs.source_run || github.run_id }}
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out "$RUNNER_TEMP/nightly-delta/input" --connections 32
 
@@ -6204,26 +6201,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1  # retention-class: handoff
           overwrite: true
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-yield-the-signer-mac-to-the-nightly-nex.md
-      - name: Yield the signer Mac to the nightly-next build loop
-        id: deltas-yield
-        if: needs.published-build.outputs.track == 'nightly-next'
-        continue-on-error: true
-        timeout-minutes: 42
-        env:
-          NIGHTLY_NEXT_SIGNERS: ${{ vars.NIGHTLY_NEXT_SIGNERS || '2' }}
-        run: python3 .publish-tooling/scripts/ci/nightly_deltas_yield.py --repo "$GITHUB_REPOSITORY" --build "$NIGHTLY_BUILD" --feed "$NIGHTLY_NEXT_FEED_BASE/appcast-arm64.xml" --signers "$NIGHTLY_NEXT_SIGNERS"
-
   generate-nightly-deltas:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-1.md
     environment: ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
     needs: [published-build, build-nightly-deltas]
-    if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
+    if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
     permissions:
       contents: read
       actions: read
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-3.md
-    runs-on: *shared-runs-on-13
+    runs-on: *shared-runs-on-10
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -6242,8 +6229,6 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-6.md
       SPARKLE_CHANNEL: ${{ needs.published-build.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
     steps:
-      - *hold-the-whole-mac
-
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-2.md
       - &forget-kept-sparse-mode
         name: Forget the kept clone's sparse-checkout mode
@@ -6293,9 +6278,7 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-28-generate-nightly-deltas-comments.md
       - *ci-infra-scripts
-      - *claim-publication-mac
 
       - *gh-app-token-read
 
@@ -6393,8 +6376,6 @@ jobs:
       NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
       CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
     steps:
-      # Why: docs/ci/nightly-workflow-notes/2026-11-28-republish-nightly-deltas-comments.md
-      - *hold-the-whole-mac
       - *clean-owned-workdir
       - *forget-kept-sparse-mode
       - *github-token-for-git
@@ -6421,12 +6402,9 @@ jobs:
             scripts/ci/nightly-steps/republish-deltas-and-appcasts.sh
             scripts/ci/nightly-steps/republish-deltas-upload-appcasts.sh
             scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh
-            scripts/ci/signing-runner-claim.sh
             .gitmodules
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
-
-      - *claim-publication-mac
 
       - *gh-app-token-write
 
@@ -7830,7 +7808,7 @@ jobs:
     if: "!cancelled() && needs.nightly-next-one.outputs.deltas == 'true' && needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.left != 'true'"
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    runs-on: *shared-runs-on-10
     timeout-minutes: 45
     permissions:
       contents: read
@@ -7852,7 +7830,6 @@ jobs:
       SPARKLE_MINIMUM_SYSTEM_VERSION: ${{ needs.nightly-next-one.outputs.deltas_min_system }}
       PUBLISH_TOOLING: ${{ github.workspace }}/.nightly-next-deltas/.publish-tooling/scripts
     steps:
-      - *hold-the-whole-mac
       - *github-token-for-git
       - name: Checkout the build ref's scripts
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -7876,8 +7853,6 @@ jobs:
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
       - *select-xcode-sdk
-      - name: Claim the whole Mac for signing
-        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Point the deltas job at the keyless prebuild
         run: |
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"

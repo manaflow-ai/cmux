@@ -103,9 +103,8 @@ ENABLED_VALUE = "1"
 # gives it the whole mini like nightly-next-one and the cap counts the mini it holds.
 SIGNING_JOBS = {
     "nightly.yml": ("build-sign-notarize-nightly", "recover-nightly-next-notarization",
-                    "generate-nightly-deltas", "publish-nightly",
-                    "republish-nightly-deltas", "nightly-next-one",
-                    "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas",
+                    "publish-nightly", "nightly-next-one",
+                    "nightly-next-pkg", "sign-live-code-variant",
                     "nightly-next-hedge"),
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),
