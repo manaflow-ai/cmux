@@ -599,6 +599,10 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
         run: |
           set -euo pipefail
+          # The Chief's inspector page is build output (RFD 0048), made before the background build.
+          inspector_dir="$RUNNER_TEMP/cmux-next-optchat-inspector"
+          scripts/cmux-next/build-optchat-inspector-web.sh --out "$inspector_dir"
+          export CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE="$inspector_dir/index.html"
           bash scripts/ci/nightly-steps/chief-build.sh
           bash scripts/ci/nightly-steps/app-build-mobile-host.sh
 

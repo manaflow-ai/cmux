@@ -13,7 +13,7 @@ set -euo pipefail
 chief_bin="$RUNNER_TEMP/cmux-next-optchat-chief/optchat-chief"
 # A trusted NEXT worker keeps Chief binaries keyed by their inputs
 # (optchat-chief-input-key.py: the path-dependency closure, the
-# inspector page's sources, toolchain, SDK and cargo settings), so
+# committed inspector page, toolchain, SDK and cargo settings), so
 # a push that changes none of them skips cargo. The step took 90-114 s
 # on every build (runs 39349353760 to 39374887542); about 6 in 10
 # consecutive promotions on 2026-10-19/20 left these inputs unchanged.
@@ -37,12 +37,6 @@ source scripts/lib/rust-targets.sh
 ensure_rust_toolchain "$toolchain" --profile minimal >/dev/null
 ensure_rust_targets --toolchain "$toolchain" aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 (cd cmux-next-ios/rust && ensure_rust_targets aarch64-apple-darwin x86_64-apple-darwin >/dev/null)
-# The memory inspector page the Chief compiles in is build output (RFD 0048).
-# Generate it here, in the foreground, so its `bun install` in webviews never
-# runs beside the web bundle step's; the background build reads this copy.
-inspector_dir="$RUNNER_TEMP/cmux-next-optchat-inspector"
-scripts/cmux-next/build-optchat-inspector-web.sh --out "$inspector_dir"
-export CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE="$inspector_dir/index.html"
 python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" optchat-chief -- \
   nice -n 10 env CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="$NIGHTLY_COMPILE_ARCHS" scripts/cmux-next/build-optchat-chief.sh --output "$chief_bin"
 echo "CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN=$chief_bin" >> "$GITHUB_ENV"

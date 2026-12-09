@@ -4,18 +4,21 @@
 # The page is build output, ignored by git (RFD 0048): build-optchat-chief.sh
 # generates it for every Chief build and build-web-bundles.sh writes it with the
 # other bundles. With no argument it writes the checkout's ignored copy.
-# Usage: build-optchat-inspector-web.sh [--out DIR]
+# --check (the CI copy's web bundle matrix) builds the page and writes nothing.
+# Usage: build-optchat-inspector-web.sh [--out DIR | --check]
 set -eu
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 OUT="$ROOT/Native/OptChat/optchat-chief/inspector/index.html"
 REPORT_DIR="${CMUX_BUNDLE_REPORT_DIR:-}"
+MODE=write
 if [ "$#" -gt 0 ]; then
   case "$1" in
     --out)
       [ "$#" -ge 2 ] || { echo "error: --out needs a directory" >&2; exit 2; }
       case "$2" in /*) OUT="$2/index.html" ;; *) OUT="$PWD/$2/index.html" ;; esac
       ;;
-    *) echo "usage: $0 [--out DIR]" >&2; exit 2 ;;
+    --check) MODE=check ;;
+    *) echo "usage: $0 [--out DIR | --check]" >&2; exit 2 ;;
   esac
 fi
 command -v bun >/dev/null 2>&1 || { echo "error: bun is required" >&2; exit 1; }
@@ -39,6 +42,9 @@ CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; 
   perl -0pe 's{</script}{<\\/script}ig; s{<!--}{<\\!--}g' "$WORK/app.js"
   printf '\n</script>\n</body>\n</html>\n'
 } > "$WORK/index.html"
+if [ "$MODE" = check ]; then
+  echo "memory inspector page builds ($(wc -c < "$WORK/index.html" | tr -d ' ') bytes)"; exit 0
+fi
 mkdir -p "$(dirname "$OUT")"
 # A rename, so a concurrent reader (a Chief build beside a bundle build) never
 # sees a half-written page.

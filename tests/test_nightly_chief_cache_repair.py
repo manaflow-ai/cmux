@@ -105,9 +105,9 @@ class ChiefCacheRepairTests(unittest.TestCase):
         # background Chief build starts.
         self.assertLess(self.names.index("Set up Bun (cmux-next web bundles)"),
                         self.names.index("Build the OptChat Chief (cmux-next)"))
-        chief_step = (ROOT / "scripts" / "ci" / "nightly-steps" / "chief-build.sh").read_text(encoding="utf-8")
+        chief_step = self.step("Build the OptChat Chief (cmux-next)")["run"]
         self.assertLess(chief_step.index("build-optchat-inspector-web.sh --out"),
-                        chief_step.index("background_build.py start"))
+                        chief_step.index("nightly-steps/chief-build.sh"))
         self.assertIn("export CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE=", chief_step)
         # build-web-bundles.sh writes the page with the other bundles and never compares it.
         bundles = BUNDLES.read_text(encoding="utf-8")

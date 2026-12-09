@@ -14,7 +14,7 @@
 # say a bundle will not build or will not load:
 #   bundle:agent-pane, bundle:pages, bundle:agent-activity, bundle:webviews-app   the four esbuild/Vite builds,
 #                       react-compiler plugin (a compile error fails the build) and CSS/asset resolution included
-#   inspector           the Chief memory inspector page builds (build output, RFD 0048)
+#   inspector           the committed Chief memory inspector page equals a fresh build
 #   typecheck           the type errors that redeclare a name in shipped code (scripts/ci/web_bundle_typecheck.py, from `vp check`);
 #                       the rest stays `bun run typecheck`'s
 #   lint-redeclare      oxlint no-redeclare on src/ (webviews/scripts/lint/bundle-breakers.json)
@@ -55,7 +55,7 @@ JOB_CMDS=(
   "$W vp lint --config scripts/lint/bundle-breakers.json src"
   "$W node scripts/verify-tanstack-router-security.mjs"
   '[ ! -f scripts/cmux-next/sync-app-runtime.sh ] || scripts/cmux-next/sync-app-runtime.sh --store'
-  'scripts/cmux-next/build-optchat-inspector-web.sh --out "$OUT/bundles/inspector"'
+  'scripts/cmux-next/build-optchat-inspector-web.sh --check'
   "$W python3 -I ../scripts/ci/web_bundle_typecheck.py"
   'scripts/cmux-next/build-agent-pane-web.sh --out "$OUT/bundles/agent-pane"'
   'scripts/cmux-next/build-pages-web.sh --out "$OUT/bundles/pages"'
