@@ -151,10 +151,11 @@ await requireBrowserLane("chat-row-first-frame.test.ts", async () => {
     try {
       // The running turn's "Working for" clock (WorkingFor.tsx) ticks each second, and its label is as wide
       // as its text by design: "2m" to "2m 1s", "9s" to "10s" and "59s" to "3m" move the label's width.
-      // With a real clock a run passed or failed by the second it started, so the page's
-      // wall clock holds still, ahead of every record this test sends; timers and frames still run.
-      const wall = Date.now() + 60_000;
-      page = await pane.open({ width, height: 700 }, (page) => page.clock.setFixedTime(wall));
+      // With a real clock a run passed or failed by the second it started, so once the chat is up the
+      // page's wall clock holds still, ahead of every record this test sends; timers and frames still
+      // run. Held from the first load, the page sometimes never drew the chat (120 s ready timeout).
+      page = await pane.open({ width, height: 700 });
+      await page.clock.setFixedTime(Date.now() + 60_000);
       await paintedFor(page, 1500);
       await startFirstFrameRects(page, TRANSCRIPT_ROW, MOVES_BY_DESIGN);
       for (const [gapMs, name, [dir, kind, msg]] of steps) {
