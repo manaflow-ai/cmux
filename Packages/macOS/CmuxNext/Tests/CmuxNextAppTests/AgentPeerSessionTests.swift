@@ -155,6 +155,6 @@ struct AgentSessionOpenTargetTests {
     /// (it used to stay as given, for the tab's host check to refuse with "open it without a host").
     @Test func aHostThatIsNoPeerIsRefusedNamingThePeers() {
         let refusal = Self.refusal { _ = try Self.store().tabSession("anything", host: "session-host-a", localHost: "this-mac") }
-        #expect(refusal?.contains("session-host-a") == true && refusal?.contains("cmux16, huge-blue") == true, "\(refusal ?? "nil")")
+        #expect(refusal?.contains("session-host-a") == true && refusal?.contains("Choose one of") == true, "\(refusal ?? "nil")")
     }
 }

@@ -8,14 +8,14 @@
 //! to the peer. So a machine name in `--host` (or a `host/id` id) is a way to say which chat,
 //! never where the tab goes:
 //!
-//! - a Chief home's host (`chief:<id>`) and the Chief's own host stay as given;
+//! - a home agent's host (`chief:<id>`) and the home agent's own host stay as given;
 //! - this Mac's host, or none: this Mac's chat by acpmux's id, its harness's id or its name;
 //!   a plain id no chat here has, but one peer's live chat has, is that chat;
 //! - a peer's name: that peer's live chat by id, `<peer>/<id>` or `<peer>/<name>`; an id whose
 //!   chat moved (its copy there is closed, a live copy runs elsewhere) is the live copy;
 //! - one id live on more than one machine is refused with the machines to choose from, and the
 //!   chosen one binds by its machine-qualified id (`<peer>/<id>`), which this Mac's acpmux routes;
-//! - a host that is no peer, no Chief and not this Mac is refused, naming the peers;
+//! - a host that is no peer, no home agent and not this Mac is refused, naming the peers;
 //! - while the lane watch has not listed every session (`lanesLive` false), nothing can be
 //!   checked: a peer's chat binds by its qualified id, and the chat pane says what it finds.
 
@@ -49,7 +49,7 @@ pub struct SessionTargetFacts {
     pub host: Option<String>,
     /// This Mac's acpmux host.
     pub local_host: Option<String>,
-    /// The Chief's own host.
+    /// The home agent's own host.
     pub chief_host: Option<String>,
     /// The lane watch has listed every session (`AgentLaneStore.live`).
     pub lanes_live: bool,
