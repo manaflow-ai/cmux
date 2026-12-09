@@ -11133,6 +11133,9 @@ export class AcpmuxDirectClient {
         // A Stop before this turn never judges it.
         this.stopAnswered(event);
         this.rows.set("typing", { id: "typing", version: 1, at: event.at, kind: "typing" });
+        // A summary that said "running" before this record made the typing row with no event, above the
+        // prompt; the end then deleted it from above and every row over it moved (64 px live, a Stop at Normal).
+        this.rows.placeAfterCurrent("typing");
         this.rows.delete(TURN_RETRY);
       } else if (event.kind === "message_superseded") {
         const oldMessageId = typeof msg.oldMessageId === "string" ? msg.oldMessageId : undefined;

@@ -389,6 +389,13 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       live: [agentPrompt, stoppedTurn("in_progress")],
       end: [agentPrompt, stoppedTurn("in_progress"), summary("cancelled")],
     },
+    // The live app's Stop mid-call as it is drawn: the typing row (the turn's "Thinking" dots) under the
+    // prompt the whole turn, gone at the end. direct.ts keeps it under its prompt (typingBelowPrompt.test.ts);
+    // above it, the end moved every row over it (64 px live, Normal).
+    "stop-mid-call-typing": {
+      live: [prompt, typing, stoppedTurn("in_progress")],
+      end: [prompt, stoppedTurn("in_progress"), summary("cancelled")],
+    },
     interrupt: {
       live: [prompt, c1, reply(CUT, true)],
       end: [prompt, c1, reply(CUT, false), summary("cancelled")],
