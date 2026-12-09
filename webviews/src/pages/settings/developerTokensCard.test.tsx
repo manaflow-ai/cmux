@@ -8,7 +8,8 @@ import { installDom } from "./testDom";
 const restore = installDom();
 afterAll(() => restore());
 const { renderCard, settle } = await import("./testing");
-const { DeveloperTokensCard, tokensReadBound } = await import("./components/DeveloperTokensCard");
+const { DeveloperTokensCard } = await import("./components/DeveloperTokensCard");
+const { tokensReadBound } = await import("./components/developerTokensRead");
 
 type Page = Awaited<ReturnType<typeof renderCard>>;
 const checking = (page: Page) => page.container.querySelector("[data-tokens-checking]");

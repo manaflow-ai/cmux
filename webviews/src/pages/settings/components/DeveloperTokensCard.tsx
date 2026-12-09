@@ -22,6 +22,7 @@ import type {
   TokenScope,
 } from "../ops";
 import { locale, t } from "../strings";
+import { tokensReadBound, tokensReadFailure } from "./developerTokensRead";
 import {
   branchOf,
   capText,
@@ -630,28 +631,6 @@ function isSignInError(error: DeveloperTokensState["listError"]): boolean {
   if (!error) return false;
   if (error.code === "unauthenticated" || error.code === "sign_in_required") return true;
   return /sign.?in|cmux login|exit status:\s*3/i.test(error.message ?? "");
-}
-
-/** How long the card says "Checking your tokens…" before it says the read did not finish, with Retry.
- * The host's read runs the CLI (`cmux token list`, 30 s per request, the process bounded at 60 s);
- * an answer that lands later still replaces the error. `againMs`: the first wait before a failed read
- * reads again by itself (doubling, at most a minute). An object so a test can shorten them. */
-export const tokensReadBound = { ms: 20_000, againMs: 3_000 };
-
-/** The card's state when the read gave none: the host did not answer in time, threw, or has no
- * state. Always a problem, so the card ends in an error with Retry, never "Checking". */
-export function tokensReadFailure(code: "timeout" | "error", message: string): DeveloperTokensState {
-  return {
-    loading: false,
-    problem: "failed",
-    listError: { code: `tokens.read.${code}`, message },
-    platform: null,
-    team: null,
-    tokens: [],
-    canManageTeamTokens: false,
-    githubRules: null,
-    error: null,
-  };
 }
 
 export function DeveloperTokensCard() {
