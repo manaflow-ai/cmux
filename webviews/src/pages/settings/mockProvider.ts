@@ -368,6 +368,8 @@ export class MockSettingsProvider {
   private readonly chatFolders: ListRow["folders"];
   private actionRan: boolean;
   private readonly failing: Partial<Record<string, string>>;
+  /** Ops a test answers itself (`override`), in place of the mock's own handler. */
+  private readonly overrides = new Map<string, (params: Params) => unknown>();
   private readonly refusals: NonNullable<MockOptions["refusals"]>;
   private readonly values = new Map<string, unknown>();
   private readonly managed: Map<string, { value: unknown } & ManagedInfo>;
@@ -1506,7 +1508,7 @@ export class MockSettingsProvider {
         }
         const failure = this.failing[op];
         if (failure) throw new ProtocolError(failure, `${op} failed`);
-        return handler((params ?? {}) as Params);
+        return (this.overrides.get(op) ?? handler)((params ?? {}) as Params);
       });
     }
     provide("cmux.settings.changed", (ctx) => this.track(this.changed, ctx));
@@ -1553,6 +1555,11 @@ export class MockSettingsProvider {
   private readonly modelsChanged = new Set<EventSourceContext>();
 
   /** Replaces Settings > Models and tells the page, like the app's acpmux change push. */
+  /** Answers `op` with `handler` from now on, in place of the mock's own (a host that answers differently). */
+  override(op: string, handler: (params: Params) => unknown): void {
+    this.overrides.set(op, handler);
+  }
+
   setModels(models: ModelsState): void {
     this.models = models;
     for (const ctx of this.modelsChanged) ctx.emit(models);
