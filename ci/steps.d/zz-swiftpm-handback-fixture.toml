@@ -10,7 +10,8 @@ run = '''
 host="$(hostname)"
 echo "fixture: running on $host (FIXTURE_FAIL_ON=${FIXTURE_FAIL_ON:-unset})"
 mkdir -p .build/repositories .build/manifests
-if [ "$host" = "${FIXTURE_FAIL_ON:-}" ]; then
+case "$host" in cmux8s-*) fail=1;; *) fail=0;; esac
+if [ "$fail" = 1 ]; then
   echo "error: no versions of 'sparkle' match the requirement 2.9.6..<3.0.0" >&2
   echo "error: binary target 'CCmuxAppFFI' could not be mapped" >&2
   exit 1
