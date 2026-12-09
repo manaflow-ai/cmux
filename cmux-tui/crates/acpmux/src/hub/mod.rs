@@ -1751,6 +1751,9 @@ impl Hub {
     }
 
     pub fn new(config: Config, store: Box<dyn Store>) -> Arc<Self> {
+        // Tests start many fake agents in one process; a shell's default of 256 files is too few.
+        #[cfg(all(test, unix))]
+        crate::daemon::open_file_limit::raise_for_tests();
         Self::new_with_mailbox(config, store, Mailbox::memory())
     }
 
