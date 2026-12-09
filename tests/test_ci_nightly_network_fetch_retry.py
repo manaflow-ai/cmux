@@ -76,7 +76,10 @@ NO_RETRY_NEEDED = {
     (".github/workflows/nightly.yml", "npm ci --prefix scripts/ci/attest-offline"):
         "npm retries each registry fetch itself (fetch-retries), and the step is continue-on-error",
     ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", '"$published" >/dev/null 2>&1 || true'):
-        "best effort, bounded at 60 s: a miss only skips the shadow digest comparison",
+        "best effort, bounded at 30 s inside the script's budget: a miss only skips the shadow digest comparison",
+    ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", "origin --stdin >/dev/null 2>&1 || true"):
+        "best effort, one batched fetch of the CI blobs inside the script's budget: a miss leaves git's own "
+        "on-demand reads, still bounded (tests/test_ci_shadow_digest_budget.py)",
     ("scripts/ci/nightly-steps/newer-push-waiting.sh", 'timeout.sh" 30 git -c protocol.version=2 ls-remote --heads --refs'):
         "one bounded read on purpose: an unknown answer keeps the job's tail, as before",
     ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "cmux-ci-fleet-compile-result/1"):
