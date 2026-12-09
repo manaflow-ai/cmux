@@ -152,29 +152,19 @@ public final class CmuxDialogPresentation {
     /// Runs `key` against this dialog; true when the dialog used it.
     @discardableResult
     public func handle(_ key: CmuxDialogKeys.Key, modifiers: CmuxDialogKeys.Modifiers) -> Bool {
-        if let action = CmuxDialogKeys.action(for: key, modifiers: modifiers, in: spec) {
-            switch action {
-            case .press(let id): press(id)
-            case .focusNext: renderer?.dialogMoveFocus(self, backward: false)
-            case .focusPrevious: renderer?.dialogMoveFocus(self, backward: true)
-            }
-            return true
+        guard let action = CmuxDialogKeys.action(for: key, modifiers: modifiers, in: spec) else { return false }
+        switch action {
+        case .press(let id): press(id)
+        case .focusNext: renderer?.dialogMoveFocus(self, backward: false)
+        case .focusPrevious: renderer?.dialogMoveFocus(self, backward: true)
         }
-        if key == .return, modifiers.isDisjoint(with: [.option, .control]),
-           let button = spec.returnButton {
-            press(button.id)
-            return true
-        }
-        return false
+        return true
     }
 
     /// The key that presses `button`, as the card shows it (`dialog.shownHint`); nil when none does or the layout draws no
     /// key glyphs.
     public func hint(for button: CmuxDialogButton) -> CmuxDialogKeyHint? {
-        if let hint = DialogWireButtonInSpec(button, spec).hint("dialog.shownHint") { return hint }
-        guard spec.layout != .safeDefault else { return nil }
-        if spec.returnButton?.id == button.id { return .return }
-        return nil
+        DialogWireButtonInSpec(button, spec).hint("dialog.shownHint")
     }
 
     static func key(_ event: NSEvent) -> CmuxDialogKeys.Key? {

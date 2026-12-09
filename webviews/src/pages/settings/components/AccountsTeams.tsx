@@ -153,11 +153,11 @@ function TeamRow({ row }: { row: AccountsTeamRow }) {
 
 function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetails }) {
   const store = useStore();
-  const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
+  const confirmBoxRef = useRef<HTMLDivElement | null>(null);
   const confirmOpen = Boolean(detail.confirm);
   useEffect(() => {
     if (confirmOpen) {
-      focusRoute(confirmButtonRef.current, "person", "team delete confirmation opened", { preventScroll: true });
+      focusRoute(confirmBoxRef.current, "person", "team delete confirmation opened", { preventScroll: true });
     }
   }, [confirmOpen]);
   const run = (action: string) => void store.runAccounts({ action, team });
@@ -217,6 +217,7 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
       {detail.confirm && (
         <div
           className="accounts-form"
+          ref={confirmBoxRef}
           data-team-confirm={team}
           role="alertdialog"
           aria-label={detail.confirm.confirm}
@@ -249,7 +250,6 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
           )}
           <div className="accounts-buttons">
             <Button
-              ref={confirmButtonRef}
               danger
               type="button"
               className="button danger"

@@ -601,7 +601,6 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <Button
               variant="solid"
               size="md"
-              aria-keyshortcuts="Enter"
               disabled={busy || !invite.canApprove}
               onClick={() => void confirmPair()}
             >

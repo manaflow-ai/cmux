@@ -36,11 +36,12 @@ export interface DialogProps {
 }
 
 function findPrimaryDialogButton(popup: HTMLElement): HTMLButtonElement | null {
-  return (
-    popup.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="Enter"]:not(:disabled)') ??
-    popup.querySelector<HTMLButtonElement>('button[type="submit"]:not(:disabled)') ??
-    popup.querySelector<HTMLButtonElement>('button[data-role="default"]:not(:disabled)')
-  );
+  // The first marked button decides: a disabled one (busy) means Return presses nothing, never the next match.
+  const marked =
+    popup.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="Enter"]') ??
+    popup.querySelector<HTMLButtonElement>('button[type="submit"]') ??
+    popup.querySelector<HTMLButtonElement>('button[data-role="default"]');
+  return marked && !marked.disabled ? marked : null;
 }
 
 function targetOwnsReturn(target: EventTarget | null, popup: HTMLElement): boolean {
@@ -51,7 +52,7 @@ function targetOwnsReturn(target: EventTarget | null, popup: HTMLElement): boole
   if (tag === "input" && ["button", "submit", "reset", "file"].includes((target as HTMLInputElement).type)) return true;
   return Boolean(
     target.closest(
-      'button, a[href], [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="combobox"], [role="treeitem"], [role="tab"], [aria-haspopup][aria-expanded="true"]',
+      'button, a[href], [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="combobox"], [role="treeitem"], [role="tab"], [role="switch"], [role="checkbox"], [role="slider"], [role="radio"], select, [aria-haspopup][aria-expanded="true"]',
     ),
   );
 }
@@ -73,6 +74,8 @@ function handleDialogReturn(event: ReactKeyboardEvent<HTMLElement>): void {
 
   const popup = event.currentTarget;
   const target = event.target;
+  // React bubbles keys through portals: a nested popover's Return is not this dialog's.
+  if (!(target instanceof Node) || !popup.contains(target)) return;
   if (!chordSubmit && targetOwnsReturn(target, popup)) return;
 
   if (target instanceof HTMLInputElement && target.form) {

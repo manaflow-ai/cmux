@@ -157,7 +157,6 @@ export function CloudLimitActions({
     // Once, for the limit this card was drawn with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const leadRef = useRef<HTMLButtonElement | null>(null);
   const close = () => {
     seen.add(seenKey);
     setOpen(false);
@@ -207,7 +206,6 @@ export function CloudLimitActions({
         onOpenChange={(next) => {
           if (!next) close();
         }}
-        initialFocus={leadRef}
         className="ui-glass ui-glass-floats acpmux-inference-consent acpmux-cloud-limit-sheet"
       >
         <Button
@@ -247,7 +245,7 @@ export function CloudLimitActions({
             const look = {
               variant: (action === lead ? "solid" : "subtle") as "solid" | "subtle",
               size: "md" as const,
-              ...(action === lead ? { "data-role": "default", "aria-keyshortcuts": "Enter", ref: leadRef } : {}),
+              ...(action === lead ? { "data-role": "default" } : {}),
             };
             if (action === "upgrade")
               return (

@@ -442,15 +442,16 @@ function UndoConfirm({
   t: Translate;
 }) {
   const language = usePaneLanguage();
-  const primaryRef = useRef<HTMLButtonElement | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    focusRoute(primaryRef.current, "person", "undo confirmation dialog opened", { preventScroll: true });
+    focusRoute(boxRef.current, "person", "undo confirmation dialog opened", { preventScroll: true });
   }, []);
   // Named from their shared directory, as the card's rows are: a/x.ts and b/x.ts, not x.ts twice.
   const base = commonDirectory([...kept]).length;
   const names = kept.map((path) => path.slice(base));
   return (
     <div
+      ref={boxRef}
       className="acpmux-edited-confirm"
       role="alertdialog"
       aria-label={t("edited.undo")}
@@ -510,7 +511,6 @@ function UndoConfirm({
       </div>
       <button
         type="button"
-        ref={summary.undo === 0 ? primaryRef : undefined}
         className="acpmux-edited-cancel"
         onClick={onCancel}
       >
@@ -519,7 +519,6 @@ function UndoConfirm({
       {summary.undo > 0 && (
         <button
           type="button"
-          ref={primaryRef}
           className="acpmux-edited-undo acpmux-edited-undo-confirm"
           aria-keyshortcuts="Enter"
           onClick={onUndo}

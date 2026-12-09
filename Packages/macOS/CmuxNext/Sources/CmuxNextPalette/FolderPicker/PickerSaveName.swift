@@ -78,8 +78,8 @@ public struct PalettePageOverwriteConfirmation: PickerOverwriteConfirming {
                                    symbol: "exclamationmark.triangle",
                                    providers: [StaticPaletteProvider(id: "picker.confirm", items: [question, cancelRow, replaceRow])],
                                    keepsSectionOrder: true, onCancel: cancel.onCancel)
-        // Return confirms Replace; Escape cancels and returns to the save page.
-        page.emptyQuerySelectionID = "confirm.replace"
+        // Return on the page as it opens keeps the file: Cancel is selected.
+        page.emptyQuerySelectionID = "confirm.cancel"
         return .replace(page)
     }
 }

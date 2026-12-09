@@ -169,3 +169,28 @@ test("Sheet forwards Enter confirmation to primary DialogButton", async () => {
   await act(async () => fireEnter(body));
   expect(savedCount).toBe(1);
 });
+
+test("a disabled Return button makes Enter press nothing, never the next marked button", async () => {
+  let saved = 0;
+  let other = 0;
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <Dialog open onOpenChange={() => undefined} label="Busy">
+        <div data-testid="busy-body" tabIndex={-1}>
+          Saving
+        </div>
+        <DialogButton dialogKey="return" disabled onClick={() => saved++}>
+          Save
+        </DialogButton>
+        <button type="submit" onClick={() => other++}>
+          Other
+        </button>
+      </Dialog>,
+    ),
+  );
+  const body = dom.window.document.querySelector('[data-testid="busy-body"]')!;
+  await act(async () => fireEnter(body));
+  expect(saved).toBe(0);
+  expect(other).toBe(0);
+});

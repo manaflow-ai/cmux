@@ -88,14 +88,6 @@ public nonisolated struct CmuxDialogSpec: Equatable, Sendable {
     /// The button Return presses (`dialog.keyButtons`): the first `.default`, else none. A person-only button is never
     /// pressed by a key.
     public var defaultButton: CmuxDialogButton? { button(keyButtons.defaultButton) }
-    /// The button Return confirms: ``defaultButton``, else the first enabled `.destructive` button when no
-    /// `.default` button exists in the spec. A person-only button is never pressed by a key: only the person's
-    /// own click answers a consent (``CmuxDialogPersonClick``).
-    public var returnButton: CmuxDialogButton? {
-        if let button = defaultButton { return button }
-        guard !buttons.contains(where: { $0.role == .default }) else { return nil }
-        return buttons.first { $0.role == .destructive && !$0.personOnly && $0.isEnabled }
-    }
     /// The button Escape presses (`dialog.keyButtons`): the first `.cancel`, else the only button (never a person-only one).
     public var cancelButton: CmuxDialogButton? { button(keyButtons.cancelButton) }
 

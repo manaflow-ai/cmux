@@ -286,7 +286,7 @@ function TokenTuner({
           >
             {t("settingsPage.theme.edit.reset")}
           </Button>
-          <Button variant="solid" type="submit" className="button button-primary">
+          <Button variant="solid" type="button" className="button button-primary" aria-keyshortcuts="Enter" onClick={keep}>
             {t("settingsPage.theme.edit.done")}
           </Button>
         </div>

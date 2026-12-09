@@ -86,20 +86,6 @@ import Testing
         #expect(CmuxDialogKeyHint.command("d").spokenName == "Command-D")
     }
 
-    /// Destructive confirmations without a separate `.default` button confirm on Return and show the Return hint.
-    @Test func destructiveDialogConfirmsOnReturnAndShowsHint() {
-        let spec = CmuxDialogSpec(title: "Delete worktree?", buttons: [
-            .cancel(),
-            CmuxDialogButton(id: "delete", title: "Delete", role: .destructive),
-        ])
-        let dialog = CmuxDialogPresentation(id: 2, spec: spec, activeLook: nil)
-        #expect(dialog.hint(for: spec.buttons[1]) == .return)
-        var pressed: [String] = []
-        dialog.onPress = { pressed.append($0) }
-        #expect(dialog.handle(.return, modifiers: []))
-        #expect(pressed == ["delete"])
-    }
-
     /// Leo 2026-11-22: "this command palette's icons are really bad and not even properly depicting the keys".
     /// A keycap prints a named key as the Mac keyboard does, keeps modifiers and other keys as they are, and a
     /// chord splits into its strokes.
