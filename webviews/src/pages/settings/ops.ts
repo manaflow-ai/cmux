@@ -243,6 +243,8 @@ export type HostLists = {
   harness_placement?: string;
   /** App is a DEV build: shows the Development category. */
   dev_build?: boolean;
+  /** Settings is presented as a full-window top page (`window.settingsPresentation: "page"` or fallback). */
+  full_window?: boolean;
   rooms: HostListRow[] | null;
   machines: HostListRow[];
   browser_profiles: BrowserProfile[];
@@ -2864,6 +2866,8 @@ export type SettingsOps = {
   "cmux.settings.reset_keys": [Mutation<{ keys: string[] }>, HistoryMutationResult];
   /** Native: spaces, machines and browser profiles from the app's live stores. */
   "cmux.settings.host.lists": [Record<string, never>, HostLists];
+  /** Native: closes Full Window Settings and restores the workspace underneath. */
+  "cmux.settings.close": [Record<string, never>, { closed: boolean }];
   /** Native: each channel's recent builds, read on demand (Settings > Updates). */
   "cmux.settings.channels.state": [{ ring?: string }, ChannelsState];
   /** Native: Go Back: restarts once into a kept slower-channel build (person's gesture only). */

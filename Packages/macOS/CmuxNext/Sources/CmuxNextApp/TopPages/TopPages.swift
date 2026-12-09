@@ -43,6 +43,7 @@ enum TopPages {
         services.registry.install(ActionTopPageRules(isShowing: { [weak services] in services?.windows.active?.shownTopPage != nil },
                                                      canLeave: { [weak services] in services?.windows.active?.leavingShowsWorkspace == true },
                                                      leave: { [weak services] in _ = services?.windows.active?.leaveTopPage() },
+                                                     canClose: { [weak services] in services?.windows.active?.shownTopPage == .page(.settings) },
                                                      noTabs: { RefusalStrings.topPageHasNoTabs }, noPanes: { RefusalStrings.topPageHasNoPanes }))
     }
 

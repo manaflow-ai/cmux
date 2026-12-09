@@ -41,6 +41,7 @@ final class SettingsWindowService: InternalPageProvider {
 
     private var webPage: PageWebView?
     private var transientPages: [String: PageWebView] = [:]
+    private let presentationSignal = SettingsPresentationSignal()
     /// Customize Menu… opens so far (``showMenus(_:)``).
     private var menusOpens = 0
     /// The route the next page view opens on.
@@ -96,9 +97,16 @@ final class SettingsWindowService: InternalPageProvider {
             if case let windows = services.windows, windows.restored, windows.controllers.isEmpty { windows.reopenOrCreateWindow() }
             return
         }
+        // Switching `window.settingsPresentation` back to `tab` while Settings is shown as a top page leaves the top page
+        // and detaches its cached view so the tab in the workspace reuses it cleanly.
+        if focus, !asPage, window.shownTopPage == .page(.settings) {
+            _ = closeTopPage(in: window)
+            window.topPages.close(.page(.settings))
+        }
         waiting = nil
         pendingRoute = route
         let view = services.pages.show(.settings, in: window, focus: focus)
+        presentationSignal.revision &+= 1
         if let route, let page = view?.content as? PageWebView { page.reopen(route: route) }
     }
 
@@ -117,7 +125,49 @@ final class SettingsWindowService: InternalPageProvider {
     /// Whether a Settings tab in `window` would be seen: the window shows (or can leave its top
     /// page for) a workspace with a pane, and Home does not stand for that workspace.
     private static func holdsTab(_ window: WindowController, _ services: AppServices) -> Bool {
-        window.shownTopPage != .page(.settings) && window.holdsVisiblePageTab
+        window.holdsVisiblePageTab
+    }
+
+    /// Closes Full Window Settings when a person runs untargeted `closeTab` (Cmd-W) over it.
+    func closeTopPageIfApplicable(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> Bool {
+        guard invocation.target?.kind != .tab, invocation["tab"]?.targetValue == nil,
+              invocation.origin == .user, ActionRunScope.viewChangeAllowed(),
+              let window = ctx.activeWindow, isShowingTopPage(in: window) else { return false }
+        return closeTopPage(in: window)
+    }
+
+    /// Whether `window` currently displays Settings as its Full Window top page.
+    func isShowingTopPage(in window: WindowController) -> Bool { window.shownTopPage == .page(.settings) }
+    /// The top-page view currently hosting Settings in `window`, if any.
+    func topPageView(in window: WindowController) -> InternalPageView? { window.topPages.views[.page(.settings)] as? InternalPageView }
+
+    /// Whether `page` (or any window when `page` is nil) is currently presented as a Full Window top page.
+    func isTopPage(_ page: PageWebView?) -> Bool {
+        _ = presentationSignal.revision
+        var anyTopPage = false
+        for controller in services.windows.controllers {
+            let showing = controller.state.page == .page(.settings)
+            if let page, (controller.topPages.views[.page(.settings)] as? InternalPageView)?.content === page { return showing }
+            if showing { anyTopPage = true }
+        }
+        return page == nil && anyTopPage
+    }
+
+    /// Closes Full Window Settings in `window` (else the active window), ending any live preview and restoring the parked workspace.
+    @discardableResult
+    func closeTopPage(in window: WindowController? = nil) -> Bool {
+        guard let target = window ?? services.windows.active,
+              target.shownTopPage == .page(.settings) || target.state.page == .page(.settings) else { return false }
+        services.settings?.endPreview()
+        let left = target.leaveTopPage()
+        if left { presentationSignal.revision &+= 1 }
+        return left
+    }
+
+    /// Closes Full Window Settings in the window hosting `page` (falling back to the active window).
+    @discardableResult
+    func closeTopPage(for page: PageWebView?) -> Bool {
+        closeTopPage(in: page.flatMap { target in services.windows.controllers.first { ($0.topPages.views[.page(.settings)] as? InternalPageView)?.content === target } })
     }
 
     /// Settings as `window`'s top page (one view per window, shown again on a repeat), on `route`.
@@ -125,6 +175,7 @@ final class SettingsWindowService: InternalPageProvider {
         let pageRoute = TopPageRoute.page(.settings)
         if window.topPages.views[pageRoute] == nil { pendingRoute = route }
         TopPages.show(pageRoute, services: services, in: window.state)
+        presentationSignal.revision &+= 1
         if let route, let page = (window.topPages.views[pageRoute] as? InternalPageView)?.content as? PageWebView { page.reopen(route: route) }
     }
 

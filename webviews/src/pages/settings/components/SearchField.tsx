@@ -17,6 +17,7 @@ export function SearchField({
   onSubmit,
   onStep,
   onRest,
+  onClose,
 }: {
   query: string;
   onQuery: (query: string) => void;
@@ -25,6 +26,8 @@ export function SearchField({
   onStep?: (delta: -1 | 1) => boolean;
   /** The field lost focus: the page keeps the search in its URL. */
   onRest?: () => void;
+  /** Closes Full Window Settings when Escape is pressed on an empty query; absent in tab mode. */
+  onClose?: () => void;
 }) {
   const searchId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -77,6 +80,7 @@ export function SearchField({
             if (event.key === "Escape") {
               event.preventDefault();
               if (query) onQuery("");
+              else if (onClose) onClose();
               else {
                 const current = event.currentTarget.ownerDocument.querySelector<HTMLElement>(
                   ".section-list .section-link[aria-current]",

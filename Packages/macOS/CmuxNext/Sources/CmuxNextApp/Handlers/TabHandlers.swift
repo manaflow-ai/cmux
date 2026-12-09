@@ -46,7 +46,7 @@ enum TabHandlers {
         registry.bind("openBrowser.chromium", unavailable: chromiumReason, invoke: { TabLifecycle.newBrowser(ctx, $0, engine: .cef) })
         registry.bind("browser.openInChromium", unavailable: chromiumReason, invoke: { TabLifecycle.reopen(ctx, $0, on: .cef) })
         registry.bind("browser.openInWebKit", invoke: { TabLifecycle.reopen(ctx, $0, on: .webkit) })
-        registry.bind("closeTab", invoke: { TabLifecycle.close(ctx, $0) })
+        registry.bind("closeTab", invoke: { if !ctx.services.settingsWindow.closeTopPageIfApplicable(ctx, $0) { TabLifecycle.close(ctx, $0) } })
         // Close Other Tabs keeps every selected tab when the menu is on one of several (Chrome).
         // Each close names what it closes; with nothing to close the row is disabled with the reason. The tab it starts from stays and is selected (cmux-ad i7).
         let closes: [(ActionID, String, @MainActor (AppActionContext, ActionInvocation, PaneController, StripTabID) -> [StripTabID])] = [

@@ -24,7 +24,7 @@ extension SettingsWindowService {
 
     /// The host lists by section, each filling its own keys (hq#20297): the page's watch observes each
     /// on its own (``SettingsHostSection/watch(_:onEvent:)``), so a change rebuilds only its section.
-    func pageHostSections() -> [SettingsHostSection] {
+    func pageHostSections(isFullWindow: (@MainActor @Sendable () -> Bool)? = nil) -> [SettingsHostSection] {
         func section(_ name: String, _ build: @escaping @MainActor @Sendable (SettingsWindowService) -> [String: JSONValue]) -> SettingsHostSection {
             SettingsHostSection(name: name) { [weak self] in self.map(build) ?? [:] }
         }
@@ -32,6 +32,8 @@ extension SettingsWindowService {
             // dev_build: the Development category (dev_only) shows in DEV and NIGHTLY builds; Devices in every build.
             // harness_placement: raw legacy preference; the web shares its fallback policy with the model picker.
             section("build") { _ in ["dev_build": .bool(DevTools.isEnabled), "harness_placement": .string(AgentPaneTunables.harnessPlacement.value.rawValue)] },
+            // Full Window presentation (`window.settingsPresentation: "page"` or fallback top page): drives the Back/Close UI and Esc dismiss.
+            section("presentation") { ["full_window": .bool(isFullWindow?() ?? $0.isTopPage(nil))] },
             section("rooms") { $0.rooms.map { ["rooms": .array($0.map(\.hostJSON))] } ?? ["rooms": .null] },
             section("machines") { window in
                 ["machines": .array(window.machines.map(\.machineHostJSON))]

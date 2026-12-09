@@ -21,6 +21,8 @@ import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
 import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
+import { Icon } from "../icons";
+import { t } from "../strings";
 
 /// The doctor's banner lives in ./DoctorNotice, its own chunk read when drawn, so the page's startup
 /// script carries no card (lazyCards.test.ts).
@@ -181,6 +183,10 @@ export function SettingsApp() {
     },
     [go],
   );
+  const fullWindow = state.host?.full_window === true;
+  const closeFullWindow = useCallback(() => {
+    void store.closeFullWindow();
+  }, [store]);
   const keyboardRef = useCallback(
     (root: HTMLDivElement | null) => {
       if (!root) return;
@@ -198,6 +204,7 @@ export function SettingsApp() {
           const current = store.getSnapshot();
           if (current.rows.get(key)?.customized && !managedOf(current, key)) void store.reset(key);
         },
+        close: fullWindow ? closeFullWindow : undefined,
       };
       const removeKeys = installKeyboard(root, actions);
       const removeCommands = store.onCommand((command) => runPageCommand(root.ownerDocument, command, actions));
@@ -206,7 +213,7 @@ export function SettingsApp() {
         removeCommands();
       };
     },
-    [router, store, reveal, keepSearch],
+    [router, store, reveal, keepSearch, fullWindow, closeFullWindow],
   );
   const section = shownSection(location.section, devBuild);
   const [pageShown, setPageShown] = useState(false);
@@ -284,7 +291,28 @@ export function SettingsApp() {
       {/* The search's mark sits on the sidebar, not on the page's root: a root attribute restyles the
           whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
       <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
-        <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
+        {fullWindow && (
+          <div className="full-window-nav">
+            <button
+              type="button"
+              className="full-window-back"
+              data-settings-close="back"
+              aria-keyshortcuts="Escape"
+              onClick={closeFullWindow}
+            >
+              <Icon name="chevron.backward" />
+              <span>{t("settingsWindow.models.sheet.back")}</span>
+            </button>
+          </div>
+        )}
+        <SearchField
+          query={query}
+          onQuery={setQuery}
+          onSubmit={submit}
+          onStep={handleStep}
+          onRest={keepSearch}
+          onClose={fullWindow ? closeFullWindow : undefined}
+        />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
           {searching && (
             <SidebarSearchResults
@@ -316,6 +344,19 @@ export function SettingsApp() {
           </div>
         </div>
       </main>
+      {fullWindow && (
+        <button
+          type="button"
+          className="full-window-close"
+          data-settings-close="button"
+          aria-label={t("settingsPage.chiefContact.close")}
+          aria-keyshortcuts="Escape"
+          title={t("settingsPage.chiefContact.close")}
+          onClick={closeFullWindow}
+        >
+          <Icon name="xmark" />
+        </button>
+      )}
     </div>
   );
 }
