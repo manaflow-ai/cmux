@@ -1,0 +1,600 @@
+diff --git a/cmux-tui/crates/acpmux/src/caller_stats.rs b/cmux-tui/crates/acpmux/src/caller_stats.rs
+index 21bbee27bbc7..14f16258d7f1 100644
+--- a/cmux-tui/crates/acpmux/src/caller_stats.rs
++++ b/cmux-tui/crates/acpmux/src/caller_stats.rs
+@@ -86,6 +86,14 @@ struct Bucket {
+     wall_us: u64,
+     /// The longest single handler wall time in this bucket, microseconds.
+     max_us: u64,
++    /// Of `busy_us`, the microseconds the polling thread was on a CPU (Linux, [`HandlerTime`]):
++    /// the rest of a poll the thread waited, on the run queue or in a lock or I/O.
++    cpu_us: u64,
++    /// Of `busy_us`, the microseconds the polling thread was runnable but waited for a CPU
++    /// (Linux schedstat): the preempted share. The rest off a CPU slept in a lock or sync I/O.
++    queued_us: u64,
++    /// Times a poll gave up its CPU of its own (a lock, a sync read or write) (Linux).
++    blocked: u64,
+ }
+ 
+ struct Entry {
+@@ -126,6 +134,9 @@ impl Entry {
+             sum.busy_us += b.busy_us;
+             sum.wall_us += b.wall_us;
+             sum.max_us = sum.max_us.max(b.max_us);
++            sum.cpu_us += b.cpu_us;
++            sum.queued_us += b.queued_us;
++            sum.blocked += b.blocked;
+         }
+         sum
+     }
+@@ -139,6 +150,9 @@ struct Sum {
+     busy_us: u64,
+     wall_us: u64,
+     max_us: u64,
++    cpu_us: u64,
++    queued_us: u64,
++    blocked: u64,
+ }
+ 
+ impl Sum {
+@@ -149,6 +163,9 @@ impl Sum {
+         self.busy_us += other.busy_us;
+         self.wall_us += other.wall_us;
+         self.max_us = self.max_us.max(other.max_us);
++        self.cpu_us += other.cpu_us;
++        self.queued_us += other.queued_us;
++        self.blocked += other.blocked;
+     }
+ 
+     fn json(self, window: u64) -> Map<String, Value> {
+@@ -159,6 +176,16 @@ impl Sum {
+         row.insert("busyMs".into(), json!(ms(self.busy_us)));
+         row.insert("wallMs".into(), json!(ms(self.wall_us)));
+         row.insert("maxMs".into(), json!(ms(self.max_us)));
++        // Where a slow handler's polls went (RFD 0124 R3, R6): on a CPU (`cpuMs`), runnable
++        // on the run queue (`runQueueMs`: preempted, a starved host), or asleep inside the poll
++        // (`sleptMs`, over `blockedWaits` sleeps: a held lock or sync I/O on a worker).
++        if THREAD_USAGE {
++            let slept = self.busy_us.saturating_sub(self.cpu_us).saturating_sub(self.queued_us);
++            row.insert("cpuMs".into(), json!(ms(self.cpu_us)));
++            row.insert("runQueueMs".into(), json!(ms(self.queued_us)));
++            row.insert("sleptMs".into(), json!(ms(slept)));
++            row.insert("blockedWaits".into(), json!(self.blocked));
++        }
+         row.insert(
+             "perMinute".into(),
+             json!((self.requests as f64 * 60.0 / window.max(1) as f64 * 10.0).round() / 10.0),
+@@ -219,20 +246,44 @@ impl CallerStats {
+         wall: Duration,
+         secs: u64,
+     ) {
++        let time = HandlerTime::default();
++        time.busy_us.store(micros(busy), std::sync::atomic::Ordering::Relaxed);
++        self.observe_time_at(caller, method, &time, wall, secs);
++    }
++
++    /// `caller`'s `method` handler spent `time` inside polls and `wall` start to end, at `secs`.
++    pub fn observe_time_at(
++        &self,
++        caller: &Caller,
++        method: &str,
++        time: &HandlerTime,
++        wall: Duration,
++        secs: u64,
++    ) {
++        let load = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Relaxed);
+         self.with(|state| {
+             let entry = entry(state, caller, method);
+             entry.last_secs = secs;
+             let bucket = entry.bucket(secs);
+             let wall = micros(wall);
+-            bucket.busy_us = bucket.busy_us.saturating_add(micros(busy));
++            bucket.busy_us = bucket.busy_us.saturating_add(load(&time.busy_us));
++            bucket.cpu_us = bucket.cpu_us.saturating_add(load(&time.cpu_us));
++            bucket.queued_us = bucket.queued_us.saturating_add(load(&time.queued_us));
++            bucket.blocked = bucket.blocked.saturating_add(load(&time.blocked));
+             bucket.wall_us = bucket.wall_us.saturating_add(wall);
+             bucket.max_us = bucket.max_us.max(wall);
+         });
+     }
+ 
+-    /// [`Self::observe_handler_at`] now.
+-    pub fn observe_handler(&self, caller: &Caller, method: &str, busy: Duration, wall: Duration) {
+-        self.observe_handler_at(caller, method, busy, wall, now_secs());
++    /// [`Self::observe_time_at`] now.
++    pub fn observe_handler(
++        &self,
++        caller: &Caller,
++        method: &str,
++        time: &HandlerTime,
++        wall: Duration,
++    ) {
++        self.observe_time_at(caller, method, time, wall, now_secs());
+     }
+ 
+     /// [`Self::observe_request_at`] now.
+@@ -387,16 +438,84 @@ fn runtime_json() -> Value {
+     })
+ }
+ 
+-/// Polls `fut`, adding the time spent inside each poll to `busy` (microseconds).
+-pub async fn polled<F: std::future::Future>(
+-    fut: F,
+-    busy: &std::sync::atomic::AtomicU64,
+-) -> F::Output {
++/// Whether [`thread_usage`] reads this thread's CPU time, run-queue wait and sleeps (Linux's
++/// schedstat and `RUSAGE_THREAD`); elsewhere a handler's polls count wall time only.
++pub const THREAD_USAGE: bool = cfg!(target_os = "linux");
++
++/// A handler's time inside its polls: wall, on a CPU, waiting for one, and the times it slept.
++/// The duress bigchat leg's slow `ls` was all off-CPU inside polls; this says whether a
++/// starved host preempted it (run queue) or it slept on a lock or sync I/O.
++#[derive(Default)]
++pub struct HandlerTime {
++    pub busy_us: std::sync::atomic::AtomicU64,
++    pub cpu_us: std::sync::atomic::AtomicU64,
++    pub queued_us: std::sync::atomic::AtomicU64,
++    pub blocked: std::sync::atomic::AtomicU64,
++}
++
++/// One thread's counters so far: CPU and run-queue microseconds, voluntary switches.
++#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
++pub struct ThreadUsage {
++    pub cpu_us: u64,
++    pub queued_us: u64,
++    pub switches: u64,
++}
++
++/// `/proc/<tid>/schedstat`'s line: nanoseconds on a CPU, nanoseconds runnable and waiting, then
++/// time slices. `None` when it does not read.
++pub fn parse_schedstat(line: &str) -> Option<(u64, u64)> {
++    let mut f = line.split_ascii_whitespace().map(str::parse::<u64>);
++    Some((f.next()?.ok()? / 1000, f.next()?.ok()? / 1000))
++}
++
++/// This thread's [`ThreadUsage`]; zeros where [`THREAD_USAGE`] is false or a read fails.
++/// schedstat is kept open per thread and read with one `pread` (procfs, no disk).
++pub fn thread_usage() -> ThreadUsage {
++    #[cfg(target_os = "linux")]
++    {
++        use std::os::unix::fs::FileExt;
++        thread_local! {
++            static SCHEDSTAT: Option<std::fs::File> =
++                std::fs::File::open("/proc/thread-self/schedstat").ok();
++        }
++        let mut out = ThreadUsage::default();
++        SCHEDSTAT.with(|file| {
++            let mut buf = [0u8; 96];
++            if let Some(n) = file.as_ref().and_then(|f| f.read_at(&mut buf, 0).ok())
++                && let Some((cpu, queued)) =
++                    std::str::from_utf8(&buf[..n]).ok().and_then(parse_schedstat)
++            {
++                out.cpu_us = cpu;
++                out.queued_us = queued;
++            }
++        });
++        // SAFETY: an all-zero rusage is valid, and getrusage writes only into it.
++        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
++        // SAFETY: `usage` is a live, writable rusage for the call.
++        if unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut usage) } == 0 {
++            out.switches = u64::try_from(usage.ru_nvcsw).unwrap_or(0);
++        }
++        return out;
++    }
++    #[allow(unreachable_code)]
++    ThreadUsage::default()
++}
++
++/// Polls `fut`, adding each poll's wall time, CPU time, run-queue wait and sleeps to `time`.
++pub async fn polled<F: std::future::Future>(fut: F, time: &HandlerTime) -> F::Output {
+     let mut fut = std::pin::pin!(fut);
+     std::future::poll_fn(|cx| {
+         let from = Instant::now();
++        let usage = THREAD_USAGE.then(thread_usage);
+         let out = fut.as_mut().poll(cx);
+-        busy.fetch_add(micros(from.elapsed()), std::sync::atomic::Ordering::Relaxed);
++        let relaxed = std::sync::atomic::Ordering::Relaxed;
++        time.busy_us.fetch_add(micros(from.elapsed()), relaxed);
++        if let Some(was) = usage {
++            let now = thread_usage();
++            time.cpu_us.fetch_add(now.cpu_us.saturating_sub(was.cpu_us), relaxed);
++            time.queued_us.fetch_add(now.queued_us.saturating_sub(was.queued_us), relaxed);
++            time.blocked.fetch_add(now.switches.saturating_sub(was.switches), relaxed);
++        }
+         out
+     })
+     .await
+diff --git a/cmux-tui/crates/acpmux/src/caller_stats_tests.rs b/cmux-tui/crates/acpmux/src/caller_stats_tests.rs
+index cbe31b3b9c6f..e0d25a51eb2a 100644
+--- a/cmux-tui/crates/acpmux/src/caller_stats_tests.rs
++++ b/cmux-tui/crates/acpmux/src/caller_stats_tests.rs
+@@ -177,17 +177,23 @@ fn handler_time_is_summed_per_method_with_its_longest_and_sorts_by_busy() {
+ 
+ #[tokio::test]
+ async fn polled_counts_time_inside_polls_not_waits() {
+-    let busy = std::sync::atomic::AtomicU64::new(0);
++    let time = HandlerTime::default();
+     polled(
+         async {
+             std::thread::sleep(Duration::from_millis(20));
+             tokio::time::sleep(Duration::from_millis(50)).await;
+         },
+-        &busy,
++        &time,
+     )
+     .await;
+-    let us = busy.load(std::sync::atomic::Ordering::Relaxed);
++    let relaxed = std::sync::atomic::Ordering::Relaxed;
++    let us = time.busy_us.load(relaxed);
+     assert!((20_000..45_000).contains(&us), "{us}");
++    if THREAD_USAGE {
++        // A sync sleep inside a poll is a block: off a CPU by the thread's own choice.
++        assert!(time.blocked.load(relaxed) >= 1);
++        assert!(time.cpu_us.load(relaxed) < 15_000, "{}", time.cpu_us.load(relaxed));
++    }
+ }
+ 
+ #[tokio::test]
+@@ -236,3 +242,60 @@ fn a_declared_peer_machine_is_kept_only_when_plain() {
+     assert_eq!(peer_machine(&hello(json!(7))), None);
+     assert_eq!(peer_machine(&json!({})), None);
+ }
++
++#[test]
++fn a_handler_s_polls_split_into_cpu_and_off_cpu_with_its_blocks() {
++    let stats = CallerStats::new();
++    let c = caller("x", 1);
++    let relaxed = std::sync::atomic::Ordering::Relaxed;
++    let time = HandlerTime::default();
++    time.busy_us.store(90_000, relaxed);
++    time.cpu_us.store(20_000, relaxed);
++    time.queued_us.store(50_000, relaxed);
++    time.blocked.store(3, relaxed);
++    stats.observe_request_at(&c, "_acpmux/sessions", 10, 50);
++    stats.observe_time_at(&c, "_acpmux/sessions", &time, Duration::from_millis(95), 50);
++    let report = stats.report_sorted_at(59, 60, 10, true);
++    let row = &report["methods"][0];
++    assert_eq!(row["busyMs"], 90.0);
++    if THREAD_USAGE {
++        assert_eq!(row["cpuMs"], 20.0);
++        assert_eq!(row["runQueueMs"], 50.0);
++        assert_eq!(row["sleptMs"], 20.0);
++        assert_eq!(row["blockedWaits"], 3);
++    } else {
++        assert!(row.get("cpuMs").is_none());
++    }
++}
++
++#[test]
++fn polled_reads_the_thread_s_cpu_time_where_it_can() {
++    let time = HandlerTime::default();
++    let spin = async {
++        let from = std::time::Instant::now();
++        let mut x = 0u64;
++        while from.elapsed() < Duration::from_millis(30) {
++            x = std::hint::black_box(x.wrapping_add(1));
++        }
++        x
++    };
++    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
++    rt.block_on(polled(spin, &time));
++    let relaxed = std::sync::atomic::Ordering::Relaxed;
++    let busy = time.busy_us.load(relaxed);
++    let cpu = time.cpu_us.load(relaxed);
++    assert!(busy >= 30_000, "busy {busy}");
++    if THREAD_USAGE {
++        // A spin is on a CPU nearly all its poll; the kernel's tick may round a few ms off.
++        assert!(cpu > 0 && cpu <= busy + 10_000, "cpu {cpu} of busy {busy}");
++    } else {
++        assert_eq!(cpu, 0);
++    }
++}
++
++#[test]
++fn schedstat_reads_cpu_and_run_queue_wait_in_microseconds() {
++    assert_eq!(parse_schedstat("2500000 7000000 12\n"), Some((2500, 7000)));
++    assert_eq!(parse_schedstat(""), None);
++    assert_eq!(parse_schedstat("x 1 2"), None);
++}
+diff --git a/cmux-tui/crates/acpmux/src/cli/entry.rs b/cmux-tui/crates/acpmux/src/cli/entry.rs
+index 8d25549f94ea..df803031f729 100644
+--- a/cmux-tui/crates/acpmux/src/cli/entry.rs
++++ b/cmux-tui/crates/acpmux/src/cli/entry.rs
+@@ -53,6 +53,8 @@ impl Default for Invocation {
+ /// Call it first in `main`, while no other thread runs: it removes variables
+ /// from the process environment.
+ pub unsafe fn process_main() -> Result<()> {
++    // A call's interactive deadline counts from here (`client_deadline::interactive_left`).
++    crate::client_deadline::mark_start();
+     // A terminal's launch credential names that one terminal: this process
+     // and everything it starts serve many, so it is dropped before any thread
+     // exists (plans/cmux-next/identity.md section 2).
+diff --git a/cmux-tui/crates/acpmux/src/cli/run/send_async.rs b/cmux-tui/crates/acpmux/src/cli/run/send_async.rs
+index 775f8ae0369a..8c225a7de3da 100644
+--- a/cmux-tui/crates/acpmux/src/cli/run/send_async.rs
++++ b/cmux-tui/crates/acpmux/src/cli/run/send_async.rs
+@@ -4,11 +4,25 @@
+ 
+ use super::*;
+ use cmux_json::JsonSet as _;
++use std::time::Duration;
+ 
+ /// How long `--no-wait` gives a target that takes the message at once (a session here) to say
+-/// whether it steered in, before it prints the delivery id alone.
++/// whether it steered in, before it prints the delivery id alone: at most this, and never past
++/// the call's interactive deadline ([`quick_wait`]).
+ const QUICK_WAIT_MS: u64 = 500;
+ 
++/// What the status reply's trip back keeps of the interactive deadline.
++const REPLY_RESERVE: Duration = Duration::from_millis(50);
++
++/// How long the quick wait asks the daemon for, given what is left of the call's interactive
++/// deadline (RFD 0124 R2): `None` when nothing is, so the command prints the queued delivery at
++/// once. A refusal the target gives within the wait still prints as a direct send's would
++/// (#23880); one later shows in `send --status ID`, as past the full wait before.
++pub(super) fn quick_wait(left: Duration) -> Option<Duration> {
++    let wait = left.saturating_sub(REPLY_RESERVE).min(Duration::from_millis(QUICK_WAIT_MS));
++    (!wait.is_zero()).then_some(wait)
++}
++
+ #[allow(clippy::too_many_arguments)]
+ pub(super) async fn queue(
+     client: &std::sync::Arc<crate::client::Client>,
+@@ -126,13 +140,21 @@ async fn queue_once(
+     };
+     let id = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
+     *delivery_id = (!id.is_empty()).then(|| id.clone());
+-    let status = client
+-        .request(
+-            method::MUX_SEND_STATUS,
+-            json!({"deliveryId": id, "waitMs": QUICK_WAIT_MS, "firstAttempt": true}),
+-        )
+-        .await
+-        .unwrap_or_else(|_| queued.clone());
++    // The send is in the outbox: the call answers within its interactive deadline from here on,
++    // however starved the daemon or this process (RFD 0124 R2).
++    let status = match quick_wait(crate::client_deadline::interactive_left()) {
++        None => queued.clone(),
++        Some(wait) => {
++            let ask = client.request(
++                method::MUX_SEND_STATUS,
++                json!({"deliveryId": id, "waitMs": wait.as_millis() as u64, "firstAttempt": true}),
++            );
++            match tokio::time::timeout(wait + REPLY_RESERVE, ask).await {
++                Ok(Ok(status)) => status,
++                Ok(Err(_)) | Err(_) => queued.clone(),
++            }
++        }
++    };
+     let handoff = handed_off(&key, &queued, &status)?;
+     if json_out {
+         print_json(&handoff_json(&handoff, &key, &id, &prompt_id.id, &status, superseding));
+diff --git a/cmux-tui/crates/acpmux/src/cli/run/send_async_tests.rs b/cmux-tui/crates/acpmux/src/cli/run/send_async_tests.rs
+index 220e212f5ab6..41d63188add4 100644
+--- a/cmux-tui/crates/acpmux/src/cli/run/send_async_tests.rs
++++ b/cmux-tui/crates/acpmux/src/cli/run/send_async_tests.rs
+@@ -125,3 +125,23 @@ fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
+         ]
+     );
+ }
++
++/// `--no-wait`'s quick wait never runs a call past its interactive deadline (RFD 0124 R2): the
++/// full 500 ms on a fresh call, what is left less the reply's trip on a late one, and no wait at
++/// all (the queued delivery prints at once) once the deadline has passed. A starved daemon took
++/// `send` p99 to 738 ms on the bigchat duress leg, run 48146206105.
++#[test]
++fn quick_wait_keeps_the_send_inside_its_interactive_deadline() {
++    let ms = Duration::from_millis;
++    let left = crate::client_deadline::left_of;
++    assert_eq!(quick_wait(left(None)), Some(ms(450)));
++    assert_eq!(quick_wait(ms(2_000)), Some(ms(QUICK_WAIT_MS)));
++    assert_eq!(quick_wait(left(Some(ms(100)))), Some(ms(350)));
++    assert_eq!(quick_wait(left(Some(ms(450)))), None);
++    assert_eq!(quick_wait(left(Some(ms(3_000)))), None);
++    for spent in (0..600).step_by(25) {
++        if let Some(wait) = quick_wait(left(Some(ms(spent)))) {
++            assert!(ms(spent) + wait + REPLY_RESERVE <= crate::client_deadline::INTERACTIVE);
++        }
++    }
++}
+diff --git a/cmux-tui/crates/acpmux/src/client_deadline.rs b/cmux-tui/crates/acpmux/src/client_deadline.rs
+index 3c665e3485fc..8c12a82dc236 100644
+--- a/cmux-tui/crates/acpmux/src/client_deadline.rs
++++ b/cmux-tui/crates/acpmux/src/client_deadline.rs
+@@ -13,8 +13,9 @@
+ //! `ACPMUX_CLIENT_TIMEOUT_MS` sets the bound; the default is the serving stall bound, the time a
+ //! busy daemon at high load still answers inside.
+ 
++use std::sync::OnceLock;
+ use std::sync::atomic::{AtomicU8, Ordering};
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ /// The env var that sets [`bound`], in milliseconds.
+ pub(crate) const ENV: &str = "ACPMUX_CLIENT_TIMEOUT_MS";
+@@ -34,6 +35,28 @@ pub(crate) enum Kind {
+ 
+ static ARMED: AtomicU8 = AtomicU8::new(0);
+ 
++/// The interactive deadline of one local call (RFD 0124 R2): a person's `ls` or `send` answers
++/// within it at 10x cores load, counted from the process's start.
++pub(crate) const INTERACTIVE: Duration = Duration::from_millis(500);
++
++static STARTED: OnceLock<Instant> = OnceLock::new();
++
++/// Marks this process's start, the moment [`interactive_left`] counts from (`cli/entry.rs`, first
++/// thing in `process_main`).
++pub(crate) fn mark_start() {
++    let _ = STARTED.set(Instant::now());
++}
++
++/// What is left of [`INTERACTIVE`] for this call: all of it when [`mark_start`] never ran (a
++/// library caller or a test), none once it has passed.
++pub(crate) fn interactive_left() -> Duration {
++    left_of(STARTED.get().map(Instant::elapsed))
++}
++
++pub(crate) fn left_of(elapsed: Option<Duration>) -> Duration {
++    INTERACTIVE.saturating_sub(elapsed.unwrap_or_default())
++}
++
+ /// Marks this process as a one-shot call of `kind` (`cli/entry.rs`).
+ pub(crate) fn arm(kind: Kind) {
+     ARMED.store(
+diff --git a/cmux-tui/crates/acpmux/src/daemon/running.rs b/cmux-tui/crates/acpmux/src/daemon/running.rs
+index 37800dc1be61..c0f283c05eed 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/running.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/running.rs
+@@ -18,18 +18,34 @@ use std::time::Duration;
+ pub async fn connect_running() -> Result<Arc<Client>> {
+     let path = socket_path();
+     let lock = home().join("daemon.lock");
++    // The first try is the call's connection when it answers: a second connect and hello for
++    // the same call doubled what a starved daemon had to schedule before `ls` (RFD 0124 R3: a
++    // CLI does the least it can; the duress bigchat leg counted two hellos per `ls`).
++    let first = Client::connect(&path).await;
+     // This home's daemon serves another socket: no wait makes it serve this one.
+     #[cfg(unix)]
+-    if Client::connect(&path).await.is_err()
++    if first.is_err()
+         && lock_has_live_holder(&lock)
+         && let Some(other) = super::holder_elsewhere(&path).await
+     {
+         return Err(super::serves_elsewhere(&path, &other));
+     }
+-    connect_running_with(&path, || lock_has_live_holder(&lock), || Client::connect(&path)).await
++    connect_running_with(
++        &path,
++        Some(first),
++        || lock_has_live_holder(&lock),
++        || Client::connect(&path),
++    )
++    .await
+ }
+ 
+-async fn connect_running_with<T, H, F, Fut>(path: &Path, held: H, connect: F) -> Result<T>
++/// [`connect_running`]'s wait, its first try `first` when the caller already made it.
++async fn connect_running_with<T, H, F, Fut>(
++    path: &Path,
++    mut first: Option<Result<T>>,
++    held: H,
++    connect: F,
++) -> Result<T>
+ where
+     H: Fn() -> bool,
+     F: Fn() -> Fut,
+@@ -38,7 +54,11 @@ where
+     loop {
+         // A closed socket makes connect return immediately. An open socket is
+         // allowed to remain slow as long as its daemon lock holder lives.
+-        if let Ok(value) = connect().await {
++        let tried = match first.take() {
++            Some(tried) => tried,
++            None => connect().await,
++        };
++        if let Ok(value) = tried {
+             return Ok(value);
+         }
+         if !held() {
+diff --git a/cmux-tui/crates/acpmux/src/daemon/running_tests.rs b/cmux-tui/crates/acpmux/src/daemon/running_tests.rs
+index 2c2f1f2f314b..d9b99da0e82b 100644
+--- a/cmux-tui/crates/acpmux/src/daemon/running_tests.rs
++++ b/cmux-tui/crates/acpmux/src/daemon/running_tests.rs
+@@ -11,6 +11,7 @@ async fn no_daemon_is_an_error_at_once_and_nothing_is_started() {
+     let started = std::time::Instant::now();
+     let got = connect_running_with(
+         Path::new("/x/acpmux.sock"),
++        None,
+         || false,
+         || {
+             tries.fetch_add(1, Ordering::SeqCst);
+@@ -30,6 +31,7 @@ async fn a_daemon_in_its_handover_is_waited_for() {
+     let tries = AtomicUsize::new(0);
+     let got = connect_running_with(
+         Path::new("/x/s"),
++        None,
+         || true,
+         || {
+             let n = tries.fetch_add(1, Ordering::SeqCst);
+@@ -44,6 +46,7 @@ async fn a_daemon_in_its_handover_is_waited_for() {
+ async fn a_slow_but_alive_daemon_is_not_cut_off_by_the_old_budget() {
+     let task = tokio::spawn(connect_running_with(
+         Path::new("/x/s"),
++        None,
+         || true,
+         || async {
+             tokio::time::sleep(Duration::from_secs(31)).await;
+@@ -59,6 +62,7 @@ async fn a_slow_but_alive_daemon_is_not_cut_off_by_the_old_budget() {
+ async fn a_closed_socket_fails_fast_even_when_the_connect_future_is_slow() {
+     let got = connect_running_with(
+         Path::new("/x/s"),
++        None,
+         || false,
+         || async { Err::<(), _>(anyhow::anyhow!("connection refused")) },
+     )
+@@ -91,3 +95,41 @@ fn the_lock_probe_requires_the_kernel_lock_not_just_a_pid_file() {
+     std::fs::write(&lock, "999999999\n").unwrap();
+     assert!(!lock_has_live_holder(&lock));
+ }
++
++/// The call's own first connect is its connection: no second connect and hello when it answered
++/// (RFD 0124 R3; the duress bigchat leg counted two hellos per `acpmux ls`).
++#[tokio::test]
++async fn a_first_try_that_answered_is_the_connection() {
++    let tries = AtomicUsize::new(0);
++    let got = connect_running_with(
++        Path::new("/x/s"),
++        Some(Ok(7)),
++        || true,
++        || {
++            tries.fetch_add(1, Ordering::SeqCst);
++            async { Ok(9) }
++        },
++    )
++    .await;
++    assert_eq!(got.unwrap(), 7);
++    assert_eq!(tries.load(Ordering::SeqCst), 0, "no second connect");
++}
++
++/// A first try that failed counts as the first try: with no live holder the call fails at once,
++/// without connecting again.
++#[tokio::test]
++async fn a_first_try_that_failed_is_not_repeated_without_a_holder() {
++    let tries = AtomicUsize::new(0);
++    let got = connect_running_with(
++        Path::new("/x/acpmux.sock"),
++        Some(Err::<(), _>(anyhow::anyhow!("refused"))),
++        || false,
++        || {
++            tries.fetch_add(1, Ordering::SeqCst);
++            async { Ok(()) }
++        },
++    )
++    .await;
++    assert_eq!(detail(&got.unwrap_err()), "no_daemon");
++    assert_eq!(tries.load(Ordering::SeqCst), 0);
++}
+diff --git a/cmux-tui/crates/acpmux/src/server/connection_loop.rs b/cmux-tui/crates/acpmux/src/server/connection_loop.rs
+index d7cc49d1f651..12f32a9bea12 100644
+--- a/cmux-tui/crates/acpmux/src/server/connection_loop.rs
++++ b/cmux-tui/crates/acpmux/src/server/connection_loop.rs
+@@ -410,7 +410,7 @@ pub(super) async fn serve_connection_from(
+                     let serve = tracing::Instrument::instrument(serve, rpc_span);
+                     let serve = crate::gauges::PROMPT_READ.scope(prompt_read, serve);
+                     // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
+-                    let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
++                    let busy = std::sync::Arc::new(crate::caller_stats::HandlerTime::default());
+                     let serve = crate::caller_stats::polled(serve, &busy);
+                     // Named while polled: a stalled runtime's watch names the request a worker
+                     // is stuck inside (`cmux_scope::polling`, `daemon/runtime_stall.rs`).
+@@ -423,9 +423,7 @@ pub(super) async fn serve_connection_from(
+                     crate::caller_stats::global().observe_handler(
+                         &conn.stats_caller(),
+                         &m,
+-                        std::time::Duration::from_micros(
+-                            busy.load(std::sync::atomic::Ordering::Relaxed),
+-                        ),
++                        &busy,
+                         handler_from.elapsed(),
+                     );
+                     // Cancelled: the cancel answered it, and a copy sent on another path gets
