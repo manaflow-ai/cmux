@@ -29314,6 +29314,7 @@ struct CMUXCLI {
         let result = CLIProcessRunner.runProcess(
             executablePath: executablePath,
             arguments: ["--version"],
+            stdinText: "",
             timeout: 5,
             boundsOutputCollection: true
         )
@@ -29615,10 +29616,13 @@ struct CMUXCLI {
         // subagent sessions to tmux panes. OpenCode 1 starts it from `--port`,
         // on the historic default port when it is available, otherwise a free
         // loopback port. OpenCode 2 has no such flag and exits with help.
+        let majorVersion = OpenCodeOMOLaunchArguments.requestsPort(commandArgs)
+            ? nil
+            : omoOpenCodeMajorVersion(executablePath: launchPath)
         let effectiveArgs = OpenCodeOMOLaunchArguments.arguments(
             userArguments: commandArgs,
             openCodePort: openCodePort,
-            majorVersion: omoOpenCodeMajorVersion(executablePath: launchPath)
+            majorVersion: majorVersion
         )
         exportAgentLaunchCommandEnvironment(
             launcher: "omo",

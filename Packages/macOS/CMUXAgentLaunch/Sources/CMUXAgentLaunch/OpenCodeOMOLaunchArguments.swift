@@ -18,8 +18,10 @@ public enum OpenCodeOMOLaunchArguments {
             let trimmed = word.hasPrefix("v") || word.hasPrefix("V") ? word.dropFirst() : word[...]
             let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
             guard parts.count >= 2,
+                  !parts[0].isEmpty,
+                  parts[0].allSatisfy({ $0.isASCII && $0.isNumber }),
                   let major = Int(parts[0]),
-                  parts[1].first?.isNumber == true else { continue }
+                  parts[1].first.map({ $0.isASCII && $0.isNumber }) == true else { continue }
             return major
         }
         return nil

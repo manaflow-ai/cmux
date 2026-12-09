@@ -6,6 +6,8 @@ struct OpenCodeOMOLaunchArgumentsTests {
     @Test(arguments: [
         ("2.4.4", 2),
         ("2.4.4\n", 2),
+        ("2.4.4-canary.1", 2),
+        ("2.4.4\u{FFFD}", 2),
         ("opencode 1.14.20", 1),
         ("v2.0.27", 2),
         ("0.15.31", 0),
@@ -14,7 +16,7 @@ struct OpenCodeOMOLaunchArgumentsTests {
         #expect(OpenCodeOMOLaunchArguments.majorVersion(fromVersionOutput: output) == major)
     }
 
-    @Test(arguments: ["", "local", "opencode", "error: not found"])
+    @Test(arguments: ["", "local", "opencode", "error: not found", "-2.4.4", "+2.4.4"])
     func outputWithoutAVersionHasNoMajor(output: String) {
         #expect(OpenCodeOMOLaunchArguments.majorVersion(fromVersionOutput: output) == nil)
     }

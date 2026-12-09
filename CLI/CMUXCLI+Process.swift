@@ -284,11 +284,12 @@ private final class CLIProcessOutputBuffer: @unchecked Sendable {
     /// Reads `handle` to EOF, appending each chunk as it arrives so a caller
     /// that stops waiting early still sees what was already written.
     func appendToEndOfFile(from handle: FileHandle) {
+        let fileDescriptor = handle.fileDescriptor
         var chunk = [UInt8](repeating: 0, count: FileHandle.processPipeReadChunkSize)
         while true {
             let count = chunk.withUnsafeMutableBytes { pointer -> Int in
                 guard let baseAddress = pointer.baseAddress else { return 0 }
-                return Darwin.read(handle.fileDescriptor, baseAddress, pointer.count)
+                return Darwin.read(fileDescriptor, baseAddress, pointer.count)
             }
             if count > 0 {
                 append(Data(chunk[0..<count]))
@@ -396,7 +397,8 @@ enum CLIProcessRunner {
             timedOut = false
         }
 
-        if timedOut || (boundsOutputCollection && timeout != nil) {
+        let isBoundedOutputCollection = timedOut || (boundsOutputCollection && timeout != nil)
+        if isBoundedOutputCollection {
             // A descendant can outlive the launcher and keep the pipes open,
             // which would hold the readers off EOF forever. Give them a short
             // grace period and return whatever was read by then.
@@ -408,8 +410,14 @@ enum CLIProcessRunner {
             stderrFinished.wait()
         }
 
-        let stdout = String(data: stdoutBuffer.get(), encoding: .utf8) ?? ""
-        var stderr = String(data: stderrBuffer.get(), encoding: .utf8) ?? ""
+        let stdoutData = stdoutBuffer.get()
+        let stderrData = stderrBuffer.get()
+        let stdout = isBoundedOutputCollection
+            ? String(decoding: stdoutData, as: UTF8.self)
+            : (String(data: stdoutData, encoding: .utf8) ?? "")
+        var stderr = isBoundedOutputCollection
+            ? String(decoding: stderrData, as: UTF8.self)
+            : (String(data: stderrData, encoding: .utf8) ?? "")
         if timedOut {
             let timeoutMessage = "process timed out"
             if stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
