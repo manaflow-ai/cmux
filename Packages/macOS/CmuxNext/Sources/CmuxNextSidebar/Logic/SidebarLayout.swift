@@ -170,8 +170,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         // first one keeps its empty placeholder, a drop target).
         let listsAnyMachineRow = sections.contains { $0.machine != nil && !$0.nodes.isEmpty }
         var previousWasMachine = false
-        // After a document section with no groups, what the next section adds: the row spacing under its block, or
-        // nothing under its drop zone (or the drop's gap there), whose row already ends with it. nil: a section gap.
+        // After a document section, what the next section adds: the row spacing under its block, or nothing under its
+        // drop zone (or the drop's gap there), a run or a group's rows, which already end with it. nil: a section gap.
         var afterBlock: CGFloat?
         var shownEmptyMachine = false
 
@@ -455,11 +455,11 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                     Self.appendFold(index, fold, count: depth, parent: nil, color: nil, last: false, options: o, to: &rows, y: &y, metrics: m)
                 }
                 if foldedGap == Self.gapAtEnd, let gap = o.gap { openGapIfNeeded(section: section.id, group: nil, index: gap.index) }
-                if !runs.isEmpty {
-                    placeRuns(before: nodes.count)
-                    // A band that ends in a run: the rows after it follow by the row spacing, as under any block.
-                    if case let .block(key)? = rows.last?.key, placedRuns.contains(key) { afterBlock = 0 }
-                }
+                if !runs.isEmpty { placeRuns(before: nodes.count) }
+                // A band ends one way whatever its last row is, a run's or a group's: the rows after it follow by the
+                // row spacing, as under its block. Ended in a group's rows it stood a section gap off (user 2026-12-08:
+                // "a weird extra gap when a pinned group is the at the end of the pinned range and the first row after").
+                if isDocSection { afterBlock = 0 }
                 openGapIfNeeded(section: section.id, group: nil, index: nodes.count)
                 continue
             }
