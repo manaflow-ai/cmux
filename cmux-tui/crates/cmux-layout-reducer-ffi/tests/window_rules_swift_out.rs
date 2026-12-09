@@ -61,3 +61,24 @@ fn the_swap_scroll_and_show_answer_over_the_channel() {
     );
     assert_eq!((code, reply), (OK, serde_json::json!({"show": "turn", "index": 0})));
 }
+
+/// The app sends an interactive command (htop, vim: the daemon's `in_use`) as `inUseSinceMs`: a
+/// closing tab that runs one is known to ask, so it stays in place through the read. Pins the key.
+#[test]
+fn an_interactive_command_is_known_to_ask_over_the_channel() {
+    let request = |tab: Value| {
+        let reads = serde_json::json!({"agents": [], "others": [0]});
+        serde_json::json!({"reads": reads, "tabs": [tab], "warnTab": true, "warnAgent": true})
+    };
+    let htop =
+        serde_json::json!({"inUseSinceMs": 5, "promptSinceMs": null, "programStatus": false});
+    assert_eq!(
+        call("window_close_known_to_ask", &request(htop)),
+        (OK, serde_json::json!({"ask": true}))
+    );
+    let shell = serde_json::json!({"promptSinceMs": 9, "programStatus": false});
+    assert_eq!(
+        call("window_close_known_to_ask", &request(shell)),
+        (OK, serde_json::json!({"ask": false}))
+    );
+}
