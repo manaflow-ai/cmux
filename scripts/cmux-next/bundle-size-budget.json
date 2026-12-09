@@ -20,6 +20,7 @@
       },
       "forbidden": [
         "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/v8_context_snapshot.x86_64.bin",
+        "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/webui_code_cache.*.pak",
         "**/*.map",
         "**/node_modules",
         "**/*.dSYM",
