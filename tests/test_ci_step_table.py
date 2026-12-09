@@ -44,6 +44,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
+import gh_expressions  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -2626,8 +2627,12 @@ class PipelineTest(unittest.TestCase):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
                 self.assertIn("pull_request", wf.get("on", wf.get(True)))
                 # An agent gate (#67787) may wrap it: `${{ (<agent author>) && (<the condition>) }}`.
-                cond = re.sub(r"^\$\{\{ \(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(",
-                              "${{ ", wf["jobs"][job]["if"])
+                expression = gh_expressions.STRIPPED.fullmatch(wf["jobs"][job]["if"])
+                self.assertIsNotNone(expression, wf["jobs"][job]["if"])
+                inner = expression.group(1)
+                inner = re.sub(r"^\(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(",
+                               "", inner)
+                cond = "${{ " + inner + " }}"
                 self.assertTrue(cond.startswith(
                     "${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && "),
                     wf["jobs"][job]["if"])

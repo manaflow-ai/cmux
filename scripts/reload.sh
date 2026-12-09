@@ -1706,7 +1706,7 @@ if [[ "$LIVE_WEB" == 1 && "$LAUNCH" -eq 1 && -n "${TAG_SLUG:-}" && "$BUILD_CONFI
       && -x "$PWD/scripts/cmux-next/dev-live-web.sh" ]] && command -v bun >/dev/null 2>&1; then
   if LIVE_WEB_PORT="$("$PWD/scripts/cmux-next/dev-live-web.sh" port 2>/dev/null)"; then
     LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
-    LIVE_WEB_LOG="$(mktemp "${TMPDIR:-/tmp}/cmux-dev-live-web-${TAG_SLUG}.XXXXXX.log")" || exit 1
+    LIVE_WEB_LOG="$(mktemp "${TMPDIR:-/tmp}/cmux-dev-live-web.XXXXXX.log")" || exit 1
     echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
     nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
   fi
