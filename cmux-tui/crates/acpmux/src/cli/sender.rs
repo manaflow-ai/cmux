@@ -19,7 +19,7 @@
 //! shows that agent's mark; both are claims.
 
 /// Names the sender of every `acpmux send` run with it set and no `--from`.
-pub const FROM_ENV: &str = "ACPMUX_FROM";
+pub use crate::sender_env::FROM_ENV;
 
 pub(crate) use crate::sender_env::japanese;
 pub use crate::sender_env::{SUBAGENT_ENV, subagent_word};

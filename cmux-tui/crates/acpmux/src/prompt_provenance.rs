@@ -258,7 +258,7 @@ pub fn subagent_gets_reply(mut provenance: Value) -> Value {
 pub fn subagent_of(params: &Value) -> Option<Value> {
     let sub = params.pointer("/_meta/acpmux/callerSubagent")?;
     let word = |key: &str| {
-        sub.get(key).and_then(Value::as_str).filter(|w| crate::cli::sender::subagent_word(w))
+        sub.get(key).and_then(Value::as_str).filter(|w| crate::sender_env::subagent_word(w))
     };
     let (id, kind) = (word("id")?, word("type")?);
     Some(json!({"id": id, "type": kind}))

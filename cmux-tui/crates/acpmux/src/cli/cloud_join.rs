@@ -146,32 +146,7 @@ pub fn parse_token_text(text: &str) -> Result<String> {
     Ok(token.to_owned())
 }
 
-fn origin(value: Option<String>) -> Result<String> {
-    let named = value.or_else(cmux_cloud_client::backend::platform_origin_env);
-    let value = named.clone().unwrap_or_else(|| DEFAULT_HUB.to_owned());
-    let parsed =
-        reqwest::Url::parse(value.trim()).map_err(|_| anyhow!("hub origin is malformed"))?;
-    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    anyhow::ensure!(
-        parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback),
-        "hub origin must use https"
-    );
-    anyhow::ensure!(
-        parsed.path() == "/"
-            && parsed.username().is_empty()
-            && parsed.password().is_none()
-            && parsed.query().is_none()
-            && parsed.fragment().is_none(),
-        "hub origin must contain only scheme, host and port"
-    );
-    let origin = parsed.origin().ascii_serialization();
-    if named.is_some() {
-        // The person named this host (the join's hub input or env); a redirect off it is still
-        // checked.
-        cmux_egress::allow_named(&origin);
-    }
-    Ok(origin)
-}
+use crate::hub_origin::origin;
 
 fn local_name(name: Option<String>) -> String {
     name.unwrap_or_else(crate::pairing::host_label)
@@ -506,9 +481,7 @@ pub(crate) fn identity() -> Result<Option<MachineIdentity>> {
 }
 
 /// A stored hub origin, checked as `host join` checks it.
-pub(crate) fn hub_origin(value: &str) -> Result<String> {
-    origin(Some(value.to_owned()))
-}
+pub(crate) use crate::hub_origin::checked as hub_origin;
 
 /// The person a cmux access token acts for (its `sub` claim, unverified: the hub checks the
 /// token itself), as a safe id, for `host enroll-self --user-id` (`cmux device add` joins the Mac
@@ -518,9 +491,7 @@ pub fn access_token_user(token: &str) -> Option<String> {
 }
 
 /// `value`, else `CMUX_PLATFORM_ORIGIN`, else production, checked as `host join` checks it.
-pub(crate) fn hub_origin_or_default(value: Option<String>) -> Result<String> {
-    origin(value)
-}
+pub(crate) use crate::hub_origin::origin as hub_origin_or_default;
 
 /// The relay client reads the joined bearer in-process from the owner-only store.
 /// It never receives a command, URL or environment value containing the credential.
@@ -980,15 +951,7 @@ pub(crate) fn hub_client(hub: &str, bearer: Option<&str>) -> Result<cmux_cloud_c
     .context("build hub client")
 }
 
-pub(crate) fn http_client() -> Result<reqwest::Client> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    crate::happy_dial::http_client()
-        .default_headers(cmux_build_space::headers()?)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .context("build hub client")
-}
+pub(crate) use crate::hub_origin::http_client;
 
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "cloud_join_tests.rs"]

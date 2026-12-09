@@ -45,14 +45,14 @@ pub mod harness_folder;
 pub mod harness_login;
 pub mod harness_registry;
 pub mod harness_run;
-pub mod harness_secret;
+pub use crate::harness_secret;
 pub(crate) mod help_examples;
 pub(crate) mod hold_line;
 pub mod hook_register;
 pub mod host_agents;
 pub mod host_approvals;
 #[cfg(unix)]
-pub mod host_broker_forward;
+pub use crate::host_broker_forward;
 pub mod host_budget;
 pub mod host_candidates;
 pub mod host_enroll;
@@ -63,24 +63,24 @@ pub mod host_pipe;
 pub(crate) mod host_sandbox;
 pub mod host_ssh_key;
 pub mod host_steps;
-pub mod host_vault;
-pub mod hosts;
+pub use crate::host_vault;
+pub use crate::hosts;
 pub(crate) mod hub_reply;
 pub(crate) mod icon_fit;
 pub(crate) mod icon_input;
 pub mod join_input;
 pub(crate) mod last_reply;
 pub mod ledger;
-pub(crate) mod list_read;
+pub(crate) use crate::list_read;
 pub(crate) mod ls_far;
 pub(crate) mod ls_ssh;
 pub mod ls_table;
 pub mod mac_read_grants;
-pub mod machine_auth;
+pub use crate::machine_auth;
 pub mod machine_logout;
 pub mod memory;
 pub(crate) mod one_shot;
-pub(crate) mod owned_child;
+pub(crate) use crate::owned_child;
 pub mod scorecard;
 pub mod standing_grant;
 pub mod watchdog_hold;
@@ -100,19 +100,16 @@ pub mod orchestrate;
 pub mod output;
 pub mod pairing;
 pub mod peer_status;
-pub mod place;
+pub use crate::place;
 pub(crate) mod plain_attach;
 pub mod pr_wait;
 pub mod process;
 #[cfg(unix)]
 pub mod process_census;
 #[cfg(unix)]
-pub mod process_owner;
+pub use crate::process_owner;
 
-/// Whether `argv` runs `daemon run` (the acpmux daemon). Every OS: the vault egress proxy asks.
-pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
-    argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
-}
+pub(crate) use crate::is_daemon_run;
 pub mod fork_merge;
 pub mod race;
 pub(crate) mod register;

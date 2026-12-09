@@ -5,10 +5,10 @@
 
 use super::*;
 use crate::cli::harness::{DoctorOptions, DoctorReport, Step, StepStatus, doctor};
-use crate::cli::harness_secret::StoreCommand;
 use crate::config::profiles::{self, ProfileMeta, ProfileSources};
 use crate::config::{Config, HarnessKind, HarnessProfile, ProfileSource};
 use crate::harness_admin::{self as admin, AddParams, AdminError};
+use crate::harness_secret::StoreCommand;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1481,7 +1481,7 @@ fn byo_endpoint_a_key_that_cannot_be_deleted_is_reported_never_claimed_gone() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         StoreCommand { argv: vec![path.display().to_string()], stdin: Default::default() }
     };
-    use crate::cli::harness_secret::run_delete;
+    use crate::harness_secret::run_delete;
     run_delete(&script("security", 44)).unwrap();
     run_delete(&script("security", 0)).unwrap();
     let failed = run_delete(&script("security", 51)).unwrap_err().to_string();

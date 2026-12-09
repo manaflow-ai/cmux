@@ -196,7 +196,7 @@ mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
-pub mod peer_auth;
+pub use crate::peer_auth;
 mod peer_demand_wait;
 mod peer_forward;
 mod peer_presence;

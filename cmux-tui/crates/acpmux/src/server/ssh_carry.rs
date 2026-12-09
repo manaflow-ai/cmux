@@ -352,7 +352,7 @@ fn run(argv: Vec<String>, text: Vec<u8>) -> Carry {
     let (program, lead) = crate::agent_host::scope::low_weight(std::ffi::OsStr::new("ssh"));
     let mut cmd = cmux_process::Command::new(program);
     cmd.args(lead).args(argv);
-    match crate::cli::owned_child::owned(&mut cmd, Some(text), CARRY_DEADLINE, "the ssh carry") {
+    match crate::owned_child::owned(&mut cmd, Some(text), CARRY_DEADLINE, "the ssh carry") {
         Ok(done) => outcome(
             done.status.code(),
             &String::from_utf8_lossy(&done.stdout),

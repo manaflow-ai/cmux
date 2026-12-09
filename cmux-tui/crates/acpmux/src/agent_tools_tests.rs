@@ -951,7 +951,10 @@ fn the_cmux_server_goes_unless_the_person_turned_it_off() {
     for json in [Some(r#"{"agents": {"cmuxMcp": "off"}}"#), Some(r#"{"agents.cmuxMcp": "off"}"#)] {
         let names = names(json, &none);
         assert!(!names.contains(&"cmux".to_owned()), "{json:?}: {names:?}");
-        assert!(names.contains(&crate::acpmux_mcp::SERVER_NAME.to_owned()), "{json:?}: {names:?}");
+        assert!(
+            names.contains(&crate::acpmux_mcp_names::SERVER_NAME.to_owned()),
+            "{json:?}: {names:?}"
+        );
         let chief = std::collections::BTreeMap::from([(
             super::MCP_TOOLS_ENV.to_owned(),
             super::CHIEF_TURN_TOOLS.to_owned(),
@@ -1029,7 +1032,7 @@ fn a_codex_chat_beside_an_http_cmux_entry_gets_no_cmux_server() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };
@@ -1120,7 +1123,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };

@@ -348,7 +348,7 @@ fn fail(step: Step, detail: impl Into<String>, fix: impl Into<String>) -> StepRe
 
 /// Why `ssh -o BatchMode=yes HOST true` failed, from its stderr.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SshFailure {
+pub(crate) enum SshFailure {
     NoRoute,
     SshOff,
     KeyRejected,

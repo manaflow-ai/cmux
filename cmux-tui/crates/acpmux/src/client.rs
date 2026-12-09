@@ -481,7 +481,7 @@ impl Client {
         }
         // A peer may return the same raw id as a local session. Keep the owner
         // namespace on the tag request just like prompts and lifecycle calls.
-        let Some(id) = crate::cli::resolve::routed_id(reply).ok() else { return };
+        let Some(id) = crate::session_identity::routed_id(reply).ok() else { return };
         let set = json!({ crate::meta_fields::SPAWNED_BY_TAG: parent });
         let _ = self.send_request(method::MUX_TAG, json!({"sessionId": id, "set": set})).await;
     }
