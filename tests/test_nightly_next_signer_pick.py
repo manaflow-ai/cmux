@@ -380,14 +380,15 @@ class EvaluateTests(unittest.TestCase):
             return dict(one("completed", runner_name), conclusion="failure", completed_at=at)
         def passed(runner_name, at):
             return dict(one("completed", runner_name), conclusion="success", completed_at=at)
+        first = fleet()[0]["name"]  # the first signer runner of the preferred host
         runs = [loop_run(8), loop_run(7, status="completed")]
-        api = Api(runs, {8: [failed("cmux15-glaeda", "2026-11-21T00:10:00Z")],
-                         7: [passed("cmux15-glaeda", "2026-11-21T00:01:00Z")]})
+        api = Api(runs, {8: [failed(first, "2026-11-21T00:10:00Z")],
+                         7: [passed(first, "2026-11-21T00:01:00Z")]})
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "ultra1", why)
         # the newest outcome still wins: a later green build in a finished run clears the open run's older failure
-        api = Api(runs, {8: [failed("cmux15-glaeda", "2026-11-21T00:01:00Z")],
-                         7: [passed("cmux15-glaeda", "2026-11-21T00:10:00Z")]})
+        api = Api(runs, {8: [failed(first, "2026-11-21T00:01:00Z")],
+                         7: [passed(first, "2026-11-21T00:10:00Z")]})
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "cmux15", why)
 
