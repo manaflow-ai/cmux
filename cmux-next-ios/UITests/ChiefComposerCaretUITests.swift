@@ -21,12 +21,33 @@ final class ChiefComposerCaretUITests: XCTestCase {
     /// Aziz's draft: at xLarge text on a 440 pt iPhone it fills the line to within a few points.
     static let azizDraft = "the states of several menus get reset"
 
+    /// The simulator's keyboard settings after setUp put them back to the stock set: what tearDown's
+    /// reading must equal.
+    private var keyboardsAtSetUp: [String] = []
+
+    /// A simulator runs every later suite (and other agents' runs) after this one, so its keyboard
+    /// settings go back to the stock set before each test and after it: QuickType on and only the
+    /// stock keyboards. Not a `defer` in the test: an XCUITest error ends a test without running its
+    /// defers, and setUp also undoes what an earlier run that ended early left behind.
     override func setUp() {
         continueAfterFailure = true
+        keyboardsAtSetUp = MainActor.assumeIsolated { () -> [String] in
+            let keyboards = SystemKeyboardSettings()
+            let now = keyboards.resetToStock()
+            print("T58 NOTE setUp keyboards: \(keyboards.log.joined(separator: "; "))")
+            return now
+        }
     }
 
     override func tearDown() {
         XCUIDevice.shared.appearance = .light
+        let after = MainActor.assumeIsolated { () -> [String] in
+            let keyboards = SystemKeyboardSettings()
+            let after = keyboards.resetToStock()
+            print("T58 NOTE tearDown keyboards: \(keyboards.log.joined(separator: "; "))")
+            return after
+        }
+        XCTAssertEqual(after, keyboardsAtSetUp, "the simulator's keyboard settings after the test are the ones before it")
         super.tearDown()
     }
 
@@ -170,7 +191,8 @@ final class ChiefComposerCaretUITests: XCTestCase {
     /// The rest of what was on screen: two lines, the first ending at the field's edge, then the
     /// trailing newline's empty line; the caret at the start; the field not scrolled; the keyboard
     /// up and still for seconds; no send, paste, rotation or emoji keyboard just before. This test
-    /// turns QuickType off and adds a second keyboard in Settings, then puts the draft in that state
+    /// turns QuickType off and adds a second keyboard in Settings (tearDown puts both back and checks
+    /// them against setUp's reading), then puts the draft in that state
     /// and around it each condition that could differ: the keyboard still moving, after a send,
     /// after a paste, after a rotation, after the emoji keyboard, scrolled to the top and partway,
     /// a finger above the caret's line or sliding up from it, and his second jump's lead-up.
@@ -182,7 +204,6 @@ final class ChiefComposerCaretUITests: XCTestCase {
         let keyboards = SystemKeyboardSettings()
         keyboards.setPredictive(false)
         keyboards.addKeyboard(searching: "Arabic")
-        defer { keyboards.setPredictive(true) }
         let run = Run(test: self, look: "dark-his-kb", appearance: .dark, size: "UICTContentSizeCategoryXL")
         print("T58 NOTE dark-his-kb | settings: \(keyboards.log.joined(separator: "; "))")
         run.focus()
@@ -1095,7 +1116,8 @@ private struct Reading {
 
 /// The simulator's keyboard settings, changed in the Settings app (General > Keyboard), as on
 /// Aziz's phone: no QuickType bar and a second language keyboard (a globe key). Best effort: what
-/// happened is in `log`, printed by the test.
+/// happened is in `log`, printed by the test. The suite's setUp and tearDown put both back
+/// (`resetToStock()`), so no later suite on the simulator inherits them.
 @MainActor
 private final class SystemKeyboardSettings {
     let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -1115,20 +1137,26 @@ private final class SystemKeyboardSettings {
         return true
     }
 
-    func setPredictive(_ on: Bool) {
-        guard openKeyboardPage() else { return }
+    /// Sets the Predictive (QuickType) switch. Returns it as it is after: "Predictive on" or "off",
+    /// or "Predictive -" when Settings showed no switch.
+    @discardableResult
+    func setPredictive(_ on: Bool) -> String {
+        guard openKeyboardPage() else { return "Predictive -" }
         let predictive = NSPredicate(format: "label CONTAINS[c] 'Predictive' AND NOT (label CONTAINS[c] 'Inline')")
         let toggle = settings.switches.matching(predictive).firstMatch
         var tries = 0
         while !(toggle.exists && toggle.isHittable), tries < 5 { settings.swipeUp(); tries += 1 }
         guard toggle.exists else {
             log.append("no Predictive switch; switches: \(settings.switches.allElementsBoundByIndex.map(\.label))")
-            return
+            settings.terminate()
+            return "Predictive -"
         }
         let isOn = (toggle.value as? String) == "1"
         if isOn != on { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-        log.append("\(toggle.label) \(isOn ? "on" : "off") -> \((toggle.value as? String) == "1" ? "on" : "off")")
+        let after = (toggle.value as? String) == "1" ? "on" : "off"
+        log.append("\(toggle.label) \(isOn ? "on" : "off") -> \(after)")
         settings.terminate()
+        return "Predictive \(after)"
     }
 
     func addKeyboard(searching language: String) {
@@ -1154,6 +1182,68 @@ private final class SystemKeyboardSettings {
         }
         log.append("added \(language): \(settings.staticTexts[language].exists || settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists)")
         settings.terminate()
+    }
+
+    /// The keyboards a stock simulator lists. Any other one was added, by this suite or by a run
+    /// that ended before it could take it out, and `resetToStock()` removes it.
+    static let stockKeyboards = ["English", "Emoji"]
+
+    private func openKeyboardsList() -> Bool {
+        guard openKeyboardPage() else { return false }
+        settings.staticTexts["Keyboards"].firstMatch.tap()
+        let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
+        guard add.waitForExistence(timeout: 5) else { log.append("no Add New Keyboard row"); settings.terminate(); return false }
+        return true
+    }
+
+    /// The rows of General > Keyboard > Keyboards, in order, without "Add New Keyboard…". The list
+    /// page must be open.
+    private func keyboardRows() -> [String] {
+        settings.cells.allElementsBoundByIndex.compactMap { cell -> String? in
+            let text = cell.staticTexts.firstMatch
+            let label = cell.label.isEmpty ? (text.exists ? text.label : "") : cell.label
+            return label.isEmpty || label.hasPrefix("Add New Keyboard") ? nil : label
+        }
+    }
+
+    /// Removes one keyboard row from the open list: a swipe to its Delete button, or Edit and its
+    /// delete control when the swipe shows none.
+    private func remove(_ name: String) {
+        let row = settings.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        let cell = row.exists ? row : settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        guard cell.exists else { log.append("no \(name) row to remove"); return }
+        cell.swipeLeft()
+        let delete = settings.buttons["Delete"]
+        if delete.waitForExistence(timeout: 3) {
+            delete.tap()
+        } else {
+            let edit = settings.navigationBars.buttons["Edit"]
+            guard edit.waitForExistence(timeout: 3) else { log.append("no Delete or Edit for \(name)"); return }
+            edit.tap()
+            let control = settings.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete' AND label CONTAINS %@", name)).firstMatch
+            if control.waitForExistence(timeout: 3) { control.tap() }
+            if delete.waitForExistence(timeout: 3) { delete.tap() }
+            let done = settings.navigationBars.buttons["Done"]
+            if done.waitForExistence(timeout: 3) { done.tap() }
+        }
+        _ = cell.waitForNonExistence(timeout: 3)
+        log.append("removed \(name): \(!cell.exists)")
+    }
+
+    /// QuickType on and only the stock keyboards. Returns the settings as they are after: the
+    /// Predictive switch, then the keyboards in order, for the before-and-after check.
+    @discardableResult
+    func resetToStock() -> [String] {
+        let predictive = setPredictive(true)
+        guard openKeyboardsList() else { return [predictive, "no Keyboards list"] }
+        let found = keyboardRows()
+        for name in found where !Self.stockKeyboards.contains(where: { name.hasPrefix($0) }) {
+            remove(name)
+        }
+        let rows = keyboardRows()
+        log.append("keyboards \(found) -> \(rows)")
+        settings.terminate()
+        return [predictive] + rows
     }
 }
 
