@@ -382,6 +382,9 @@ def parse(doc: dict) -> Table:
 def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
     """The table's document with each `steps.d/NAME.toml` text (ENTRIES) merged in as its step NAME."""
     steps = dict(doc.get("step") or {})
+    entry_before = doc.get("entry_before") or {}
+    if not isinstance(entry_before, dict):
+        raise TableError("entry_before is a map of step-file names to existing step names")
     for name, text in sorted(entries.items()):
         where = f"ci/{ENTRIES}/{name}.toml"
         if not ENTRY_NAME.fullmatch(name):
@@ -394,7 +397,18 @@ def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
             raise TableError(f"{where}: holds the one table [step.{name}] and nothing else")
         if name in steps:
             raise TableError(f"step {name}: in both ci/steps.toml and {where}")
-        steps[name] = raw["step"][name]
+        before = entry_before.get(name)
+        if before is None:
+            steps[name] = raw["step"][name]
+            continue
+        if not isinstance(before, str) or before not in steps:
+            raise TableError(f"entry_before[{name!r}] names no existing step {before!r}")
+        ordered = {}
+        for key, value in steps.items():
+            if key == before:
+                ordered[name] = raw["step"][name]
+            ordered[key] = value
+        steps = ordered
     return {**doc, "step": steps}
 
 

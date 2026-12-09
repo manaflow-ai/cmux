@@ -28,6 +28,9 @@
 # each add a step add two files and never conflict). scripts/ci/ci_steps.py merges them into this table; a change to
 # one routes that step alone. This file takes no new step (tests/test_ci_step_table.py STEPS_TOML_MAX_STEPS).
 
+# Step files append by default. These four preserve the old Python-reader position before persisted-formats.
+entry_before = {"python-tests-reading-changes-1" = "persisted-formats", "python-tests-reading-changes-2" = "persisted-formats", "python-tests-reading-changes-3" = "persisted-formats", "python-tests-reading-changes-4" = "persisted-formats"}
+
 # The PR pipeline's jobs (the design's table). A step names one of these; there is no ninth.
 [jobs]
 linux = "one warm Linux VM: route, guards, lints, Rust and web unit tests, the compile check"
