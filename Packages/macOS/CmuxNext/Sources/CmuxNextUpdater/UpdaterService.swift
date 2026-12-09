@@ -56,6 +56,12 @@ public final class UpdaterService {
     /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again
     /// (``InstalledBuildRelaunch``); tests replace it.
     @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = { _ = InstalledBuildRelaunch.relaunch(bundle: Bundle.main.bundleURL) }
+    /// Starts `cmux app relaunch`'s helper when the command is accepted (``InstalledBuildRelaunch/startForCommand(bundle:)``):
+    /// it ends the relaunch even when the app's own quit never starts. Answers the helper's stop, or nil (the relaunch then
+    /// starts its helper with its quit, ``relaunchInstalledBuild``); tests replace it.
+    @ObservationIgnored var startCommandRelaunchHelper: (() -> (@MainActor @Sendable () -> Void)?)? = { InstalledBuildRelaunch.startForCommand(bundle: Bundle.main.bundleURL) }
+    /// The quit of a relaunch whose helper already runs; tests replace it.
+    @ObservationIgnored var quitForRelaunch: () -> Void = { InstalledBuildRelaunch.quit() }
     /// Reads the build in this app's bundle on disk (replaced by tests).
     @ObservationIgnored var readInstalledBuild: () -> InstalledBuild? = { InstalledBuildWatch.read(bundleURL: Bundle.main.bundleURL) }
     /// The R114 install gate over ``indicatorPhase``.

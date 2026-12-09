@@ -20,13 +20,17 @@ extension UpdaterService {
             return Task { .refused("the installed build \(installed.build) is not newer than the running build \(running)") }
         }
         log.append("relaunch: running \(running), installed \(installed.build); quitting with Keep Sessions")
+        // The helper starts now, not with the quit below: on a Mac under load the quit may never start (ask-eb1048cc7e,
+        // 2026-12-04: accepted, then nothing for a minute), and the helper then asks with SIGTERM and opens the bundle.
+        let stopHelper = startCommandRelaunchHelper?()
+        if stopHelper == nil, startCommandRelaunchHelper != nil { log.append("relaunch: the helper did not start; the quit starts it") }
         relaunchTimer.schedule(after: Self.relaunchAnswerLead) { @MainActor [weak self] in
-            guard let self, let relaunch = self.relaunchInstalledBuild else { return }
+            guard let self, let relaunch = self.relaunchInstalledBuild else { stopHelper?(); return }
             self.automaticInstallInFlight = false
             self.installingBuild = installed.build
-            self.onNextQuitRefused? { [weak self] in self?.abandonInstall() }
+            self.onNextQuitRefused? { [weak self] in stopHelper?(); self?.abandonInstall() }
             self.updaterWillRelaunchApplication()
-            relaunch()
+            if stopHelper != nil { self.quitForRelaunch() } else { relaunch() }
         }
         let fields: [String: UpdateAnswerField] = [
             "relaunching": .bool(true), "running_build": .string(running),
