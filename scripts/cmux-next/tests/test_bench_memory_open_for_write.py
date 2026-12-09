@@ -151,5 +151,24 @@ class DarwinUserDirs(unittest.TestCase):
             self.assertEqual(bm.darwin_user_dirs(), [])
 
 
+class FsUsageTests(unittest.TestCase):
+    def test_a_mapped_files_page_outs_count_as_device_writes(self):
+        trace = "\n".join([
+            "16:40:01.000  PgOut[A]  D=0x00000001  B=0x10000  /dev/disk3s5  /Users/x/.cmux/state.db  0.000100 W cmux.19487",
+            "16:40:02.000  WrData[A]  D=0x00000002  B=0x2000  /dev/disk3s5  /Users/x/.cmux/log  0.000100 W cmux.19487",
+            "16:40:03.000  write  F=5  B=0x100  0.000010  cmux.19487",
+        ]) + "\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(trace)
+        done = mock.MagicMock()
+        with mock.patch.object(bm.subprocess, "run"):
+            got = bm.FsUsage(done, f.name).finish(3600)
+        by_call = {row["call"]: row for row in got["device"]}
+        self.assertEqual(by_call["PgOut"]["bytes"], 0x10000)
+        self.assertEqual(by_call["PgOut"]["process"], "cmux")
+        self.assertIn("state.db", by_call["PgOut"]["path"])
+        self.assertEqual(by_call["WrData"]["bytes"], 0x2000)
+
+
 if __name__ == "__main__":
     unittest.main()

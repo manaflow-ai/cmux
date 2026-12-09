@@ -424,6 +424,11 @@ def launch_gates(env_args: list[str]) -> dict:
     return values
 
 
+def bench_env(environ) -> dict:
+    """The bench's environment: this one, with the per-window writer trace on unless the caller set it."""
+    return {**environ, "CMUX_BENCH_FS_USAGE": environ.get("CMUX_BENCH_FS_USAGE", "1")}
+
+
 def bench_cmd(args: argparse.Namespace, raw: str) -> list[str]:
     """bench_memory.py's command for this part (pure). The empty app process's own split (--app-vm) is on unless
     --no-app-vm: the app process is the largest kind of the empty app (ram-baseline, CMUX-571), and only a stored
@@ -512,7 +517,10 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError:
         pass
     cmd = bench_cmd(args, raw)
-    status = subprocess.run(cmd, cwd=ROOT).returncode
+    # fs_usage over each measured window (bench_memory FsUsage; it records why when the host denies `sudo -n`): the
+    # settled windows' disk is the goal's number, and a write whose file moves no mtime (unlinked, mapped, a page-out)
+    # left files_written empty while the app wrote 35 MB/h over 600 s (step 844cc0d9).
+    status = subprocess.run(cmd, cwd=ROOT, env=bench_env(os.environ)).returncode
     try:
         with open(raw) as f:
             report = json.load(f)

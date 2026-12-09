@@ -189,9 +189,10 @@ class SettledPhaseTests(unittest.TestCase):
         import json
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, env=None):
                 raw = cmd[cmd.index("--out") + 1]
                 self.assertEqual(cmd[cmd.index("--settled-at") + 1], "150")
+                self.assertEqual(env["CMUX_BENCH_FS_USAGE"], "1")
                 with open(raw, "w") as f:
                     json.dump({"samples": [EMPTY, SETTLED_EMPTY, TEN, SETTLED_TEN]}, f)
                 return mock.Mock(returncode=0)
@@ -213,7 +214,7 @@ class SettledPhaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             report_path = os.path.join(folder, "memory-agents.json")
 
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 raw = cmd[cmd.index("--out") + 1]
                 self.assertEqual(raw, os.path.join(folder, "memory-agents.raw.json"))
                 with open(raw, "w") as f:
@@ -263,7 +264,7 @@ class ChatCountTests(unittest.TestCase):
         import tempfile
         short = dict(TEN, workspaces=7, pane_failures=3)
         with tempfile.TemporaryDirectory() as folder:
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump({"samples": [EMPTY, short]}, f)
                 return mock.Mock(returncode=0)
@@ -292,7 +293,7 @@ class GateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             calls = []
 
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 calls.append(cmd)
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump(report, f)
@@ -377,7 +378,7 @@ class AppVmTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             raw = {"samples": [dict(EMPTY, app_vm={"vmmap": {"rc": 0, "lines": ["MALLOC_SMALL 40M"]}}), TEN]}
 
-            def fake_run(cmd, cwd=None):
+            def fake_run(cmd, cwd=None, **_):
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump(raw, f)
                 return mock.Mock(returncode=0)
@@ -647,7 +648,7 @@ class EngineTests(unittest.TestCase):
         import json
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump({"samples": [self.WEBKIT_EMPTY, self.WEBKIT_TEN]}, f)
                 return mock.Mock(returncode=0)
@@ -672,6 +673,13 @@ class IdleFilesWrittenTests(unittest.TestCase):
     def test_none_without_a_census(self):
         s = {"label": "idle-launch", "measure_s": 30, "workspaces": 1, "kinds": {"app": {"disk_write_mb_per_h": 1.0}}}
         self.assertIsNone(cron.idle_files_written({"samples": [s]}))
+
+
+class WriterTraceTests(unittest.TestCase):
+    def test_the_bench_traces_each_windows_writers_unless_told_not_to(self):
+        self.assertEqual(cron.bench_env({"PATH": "/bin"})["CMUX_BENCH_FS_USAGE"], "1")
+        self.assertEqual(cron.bench_env({"PATH": "/bin"})["PATH"], "/bin")
+        self.assertEqual(cron.bench_env({"CMUX_BENCH_FS_USAGE": "0"})["CMUX_BENCH_FS_USAGE"], "0")
 
 
 if __name__ == "__main__":
