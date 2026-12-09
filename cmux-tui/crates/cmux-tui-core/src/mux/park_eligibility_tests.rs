@@ -101,6 +101,25 @@ fn a_running_command_parks_only_under_relaunch() {
 }
 
 #[test]
+fn an_interactive_command_never_parks_even_under_relaunch() {
+    let vim = ParkFacts {
+        command_running: true,
+        interactive_command: true,
+        children: Some(true),
+        prompt_since_ms: None,
+        ..idle_shell()
+    };
+    let relaunch = ParkRules { running_commands: true, ..PARK_TABS };
+    for rules in [relaunch, PARK_TABS, ParkRules::PRESSURE] {
+        assert_eq!(
+            park_refusal(&vim, rules),
+            Some(ParkRefusal::CommandRunning),
+            "relaunching an idle vim loses its buffer, under {rules:?}"
+        );
+    }
+}
+
+#[test]
 fn an_unused_starting_shell_parks_only_through_park_tabs() {
     let starting = ParkFacts { prompt_since_ms: None, used: false, ..idle_shell() };
     assert_eq!(park_refusal(&starting, PARK_TABS), None);

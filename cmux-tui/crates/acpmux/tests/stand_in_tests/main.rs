@@ -91,6 +91,7 @@ mod no_keychain;
 mod one_command;
 mod opencode_policy;
 mod opencode_task_subagents;
+mod owner_phone_deferred;
 mod owner_phone_is_the_app;
 mod pairing;
 mod peer_briefs_origin;
