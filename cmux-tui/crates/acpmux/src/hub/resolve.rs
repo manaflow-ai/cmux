@@ -97,7 +97,7 @@ impl Hub {
         // (`admit_remote_profile`): what the session's start records (`Resolved::launch_digest`).
         let launch_digest = profile.launch_digest();
         if remote {
-            admit_remote_profile(cfg, &resolved, &mut profile, &d.env)?;
+            admit_remote_profile(cfg, &resolved, &mut profile, &d.env, cwd)?;
         }
         Ok(Resolved {
             agent: resolved,
@@ -171,10 +171,25 @@ pub(super) fn remote_executable(program: &str) -> Result<String, RpcError> {
 pub(super) fn refuse_remote_cwd_executable(program: &str, cwd: &Path) -> Result<(), RpcError> {
     let program = Path::new(program);
     let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    if program.starts_with(cwd) {
-        return Err(remote_executable_refused(&program.to_string_lossy()));
+    if program.starts_with(&cwd) {
+        return Err(remote_cwd_executable_refused(&program.to_string_lossy(), &cwd));
     }
     Ok(())
+}
+
+/// A remote start whose program lies in the chat's folder: the same refusal and reason as
+/// [`remote_executable_refused`], naming the folder and the way out. cmux16, 2026-12-09: a lane
+/// in `/Users/cmux` whose Codex wrapper lives under the home folder was admitted, then refused at
+/// every start, and read as an agent that "died" twice after its restart.
+fn remote_cwd_executable_refused(program: &str, cwd: &Path) -> RpcError {
+    RpcError::invalid_params(format!(
+        "this harness's program {program:?} cannot start for a remote connection: it lies in the chat's folder {cwd:?}; start the chat in a project folder that does not hold its program (not the home folder)"
+    ))
+    .with_data(json!({
+        "reason": "remote.executable_refused",
+        "program": program,
+        "cwd": cwd.to_string_lossy(),
+    }))
 }
 
 /// A remote start whose program cannot be fixed to one canonical executable outside the chat's
@@ -229,6 +244,7 @@ pub(super) fn admit_remote_profile(
     name: &str,
     profile: &mut HarnessProfile,
     defaults_env: &std::collections::BTreeMap<String, String>,
+    cwd: Option<&Path>,
 ) -> Result<(), RpcError> {
     refuse_remote_launch_shape(
         profile.argv.iter().chain(profile.env.values()).chain(defaults_env.values()),
@@ -239,10 +255,17 @@ pub(super) fn admit_remote_profile(
     .then(|| profile.env.get("CODEX_PATH").or_else(|| defaults_env.get("CODEX_PATH")))
     .flatten()
     .filter(|program| !program.is_empty());
-    if let Some(program) = effective_codex {
-        remote_executable(program)?;
+    // The spawn's own check (`spawn.rs`, `refuse_remote_cwd_executable`) runs here too, with the
+    // chat's folder, so a start the spawn would refuse every time is refused when the chat is
+    // asked for, not admitted and then failing at each start.
+    let program = if let Some(program) = effective_codex {
+        remote_executable(program)?
     } else {
         fix_remote_executable(profile)?;
+        profile.argv[0].clone()
+    };
+    if let Some(cwd) = cwd {
+        refuse_remote_cwd_executable(&program, cwd)?;
     }
     crate::web_modes::remote_start_for_config(cfg, name, profile).map(|_| ()).map_err(|_| {
         RpcError::invalid_params(
@@ -542,7 +565,75 @@ mod tests {
             policy: None,
         };
         let cfg = crate::config::Config::default();
-        admit_remote_profile(&cfg, "codex-sr2", &mut profile, &Default::default()).unwrap();
+        admit_remote_profile(&cfg, "codex-sr2", &mut profile, &Default::default(), None).unwrap();
         assert_eq!(profile.argv[0], std::fs::canonicalize(&sr2).unwrap().to_string_lossy());
+    }
+
+    fn acp_profile(program: &Path) -> HarnessProfile {
+        HarnessProfile {
+            kind: HarnessKind::Acp,
+            argv: vec![program.to_string_lossy().into_owned(), "app-server".into()],
+            env: Default::default(),
+            description: None,
+            fallback: None,
+            family: None,
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        }
+    }
+
+    /// Admission and spawn agree: a program in the chat's folder (cmux16, 2026-12-09: a lane in
+    /// the home folder whose wrapper lives under it) is refused when the chat is asked for, with
+    /// the spawn's reason and the way out, and one outside the folder passes both.
+    #[test]
+    fn admission_refuses_what_the_spawn_refuses() {
+        let home = tempfile::tempdir().unwrap();
+        let program = home.path().join(".local/share/ws-sync/releases/r1/tools/codex-coord-cap");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "").unwrap();
+        let cfg = crate::config::Config::default();
+        let at_spawn = |program: &str, cwd: &Path| {
+            let program = remote_executable(program)?;
+            refuse_remote_cwd_executable(&program, cwd)
+        };
+        let spawn = at_spawn(program.to_str().unwrap(), home.path()).unwrap_err();
+        let mut profile = acp_profile(&program);
+        let admit = admit_remote_profile(
+            &cfg,
+            "codex",
+            &mut profile,
+            &Default::default(),
+            Some(home.path()),
+        )
+        .unwrap_err();
+        assert_eq!(admit.message, spawn.message);
+        assert_eq!(admit.data.as_ref().unwrap()["reason"], "remote.executable_refused");
+        let message = &admit.message;
+        assert!(message.contains("cannot start for a remote connection"), "{message}");
+        assert!(message.contains("project folder"), "{message}");
+
+        // The same refusal through CODEX_PATH, which a Codex app-server launch runs instead.
+        let mut codex = acp_profile(&program);
+        codex.env.insert("CODEX_PATH".into(), program.to_string_lossy().into_owned());
+        let refused = admit_remote_profile(
+            &cfg,
+            "codex",
+            &mut codex,
+            &Default::default(),
+            Some(home.path()),
+        );
+        if crate::codex_app_server::is_profile_launch(&codex.argv) {
+            assert_eq!(refused.unwrap_err().message, spawn.message);
+        }
+
+        // A project folder that does not hold the program: neither point refuses.
+        let project = home.path().join("Projects/repo");
+        std::fs::create_dir_all(&project).unwrap();
+        at_spawn(program.to_str().unwrap(), &project).unwrap();
+        let mut ok = acp_profile(&program);
+        let _ = admit_remote_profile(&cfg, "codex", &mut ok, &Default::default(), Some(&project))
+            .map_err(|e| assert!(!e.message.contains("chat's folder"), "{}", e.message));
     }
 }
