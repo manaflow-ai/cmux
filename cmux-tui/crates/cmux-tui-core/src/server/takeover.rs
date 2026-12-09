@@ -119,6 +119,10 @@ pub(super) struct ListenerHandover {
     /// shutdown tells them only after that answer ([`wait_answered`]).
     asking: Mutex<HashSet<u64>>,
     answered: Condvar,
+    /// Accepted while serving, not yet registered as `fresh`: by descriptor,
+    /// with the accept time (a refused one is never removed, so only the
+    /// young ones count).
+    arriving: Mutex<HashMap<RawFd, Instant>>,
 }
 
 enum Phase {
@@ -137,6 +141,16 @@ static HANDOVERS: LazyLock<Mutex<HashMap<PathBuf, Arc<ListenerHandover>>>> =
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl ListenerHandover {
+    /// Whether a connection accepted while serving is not yet registered
+    /// (those older than `ASKED_WITHIN` never will be, and are dropped).
+    fn arriving(&self) -> bool {
+        let mut arriving = lock(&self.arriving);
+        arriving.retain(|_, since| since.elapsed() < ASKED_WITHIN);
+        !arriving.is_empty()
+    }
 }
 
 fn entry(path: &Path) -> Option<Arc<ListenerHandover>> {
@@ -160,6 +174,7 @@ pub(super) fn register(
         fresh: Mutex::new(HashSet::new()),
         asking: Mutex::new(HashSet::new()),
         answered: Condvar::new(),
+        arriving: Mutex::new(HashMap::new()),
     });
     lock(&HANDOVERS).insert(path.to_owned(), handover.clone());
     Some(handover)
@@ -286,10 +301,13 @@ fn send_connection(
 
 /// A local connection was registered: until its first request it may go to
 /// a new owner. False when no takeover can take this listener.
-pub(super) fn fresh(mux: &Mux, client: u64) -> bool {
+pub(super) fn fresh(mux: &Mux, client: u64, fd: Option<RawFd>) -> bool {
     let Some(path) = mux.bound_socket_path.get() else { return false };
     let Some(handover) = entry(path) else { return false };
     lock(&handover.fresh).insert(client);
+    if let Some(fd) = fd {
+        lock(&handover.arriving).remove(&fd);
+    }
     true
 }
 
@@ -427,7 +445,12 @@ pub(super) fn forward(
 ) -> Option<Box<dyn transport::Stream>> {
     let Some(handover) = handover else { return Some(stream) };
     match &mut *lock(&handover.phase) {
-        Phase::Serving => Some(stream),
+        Phase::Serving => {
+            if let Some(fd) = stream.raw_fd() {
+                lock(&handover.arriving).insert(fd, Instant::now());
+            }
+            Some(stream)
+        }
         Phase::Pending { waiting, .. } => {
             waiting.push(stream);
             None

@@ -11,7 +11,7 @@
 //! answer before the reservation starts, so the reservation never meets it.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{ASKED_WITHIN, Phase, entry, lock};
 use crate::mux::Mux;
@@ -33,6 +33,12 @@ pub(in crate::server) fn reserve(mux: &Mux, requesting_client: u64, target: Opti
             return false;
         }
         *phase = Phase::Pending { target, waiting: Vec::new() };
+    }
+    // Connections this owner accepted while serving and has not yet
+    // registered would be closed with the process: let them register.
+    let deadline = Instant::now() + ASKED_WITHIN;
+    while handover.arriving() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
     }
     // First requests that saw `Serving` are being answered by this owner:
     // let them finish before the reservation refuses messages.
