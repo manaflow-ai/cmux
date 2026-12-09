@@ -4654,7 +4654,12 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # No picker (2026-12-05-fast-tier-grant-label.md): the frozen mac-gateway label, which the controller places.
-    CLIENT_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}"
+    # #77729: a fork's pull request takes hosted Ubuntu before mac-gateway. The pre-#77729 expression stays accepted
+    # (CLIENT_RUNS_ON_BEFORE_77729) so this file is green on either side of that merge; drop it once #77729 is in.
+    CLIENT_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                      "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+                      "github.repository && 'ubuntu-24.04' || 'mac-gateway' }}")
+    CLIENT_RUNS_ON_BEFORE_77729 = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}"
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
     # action, the stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
     SETUP_USES = ("actions/checkout", "./.github/actions/fleet-client")
@@ -4689,7 +4694,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
     def test_a_client_job_runs_nothing_but_the_client(self):
         for name, job in self.client_jobs().items():
             with self.subTest(job=name):
-                self.assertEqual(workflow_jobs.runs_on_cells(job), [self.CLIENT_RUNS_ON])
+                self.assertIn(workflow_jobs.runs_on_cells(job), ([self.CLIENT_RUNS_ON], [self.CLIENT_RUNS_ON_BEFORE_77729]))
                 # The Linux waiter's sparse checkout of the fleet-client action reads contents (#67656): no write, no secret.
                 self.assertIn(job.get("permissions"), ({}, {"contents": "read"}), "no write token on the gateway")
                 for key in ("container", "services", "environment", "uses", "secrets", "env", "defaults"):
