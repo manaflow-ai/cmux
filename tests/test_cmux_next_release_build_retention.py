@@ -63,7 +63,10 @@ touch "$1/compiled.o"
             "package": ("release-compile", "Release compile", "release-compile-fleet-cas.sh"),
             "dev": ("cmux-scheme-compile", "Compile the cmux NEXT DEV Release app", "compile-dev-release.sh"),
         }[lane]
-        step = next(s for s in WORKFLOW["jobs"][job]["steps"] if s.get("name") == step)
+        # A compile step may end its name with its cache receipt: "... Release app (${{ ... }} compile cache)",
+        # as tests/test_cmux_scheme_compile_fleet.py's step() reads it.
+        step = next(s for s in WORKFLOW["jobs"][job]["steps"]
+                    if s.get("name") == step or str(s.get("name") or "").startswith(step + " ("))
         # Run through the compiler invocation; packaging has its own tests.
         lines = []
         for line in step["run"].splitlines():
@@ -95,7 +98,7 @@ touch "$1/compiled.o"
         }
         env.update(overrides)
         result = subprocess.run(["/bin/bash", "-eu", "-c", "\n".join(lines)], cwd=self.workspace,
-                                env=env, text=True, capture_output=True)
+                                env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return Path((self.root / "path").read_text().strip()), (self.root / "mode").read_text().strip()
 

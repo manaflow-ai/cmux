@@ -2096,7 +2096,7 @@ stop_profiler() {
     sleep 1
   done
   if kill -0 "$pid" 2>/dev/null; then
-    echo "cmux-next-ios-sim.sh: xctrace did not save within $limit s of SIGINT; stopping it" >&2
+    ( trap '' PIPE; echo "cmux-next-ios-sim.sh: xctrace did not save within $limit s of SIGINT; stopping it" >&2 ) || true
     kill -TERM "$pid" 2>/dev/null || true
     for ((i = 0; i < 30; i++)); do
       kill -0 "$pid" 2>/dev/null || break
@@ -3086,7 +3086,7 @@ if [[ "$mode" == energy ]]; then
         pid="$(env "${envs[@]}" xcrun simctl --set "$sims" launch --terminate-running-process "$udid" "$bundle_id" \
           -cmuxMobile.setupComplete YES -cmux-mobile-no-restore | awk -F': ' '{ print $NF }' | tr -dc '0-9')"
         if [[ -z "$pid" ]]; then
-          echo "$run: no PID from simctl launch"; energy_status=1
+          ( trap '' PIPE; echo "$run: no PID from simctl launch" ) || true; energy_status=1
           kill "$log_pid" 2>/dev/null || true; wait "$log_pid" 2>/dev/null || true
           continue
         fi
@@ -3095,7 +3095,7 @@ if [[ "$mode" == energy ]]; then
           sleep 1
         done
         if ! grep -qF -- "$ready" "$logf"; then
-          echo "$run: no '$ready' within 180 s of launch; not sampled"; energy_status=1
+          ( trap '' PIPE; echo "$run: no '$ready' within 180 s of launch; not sampled" ) || true; energy_status=1
           kill "$log_pid" 2>/dev/null || true; wait "$log_pid" 2>/dev/null || true
           simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
           continue

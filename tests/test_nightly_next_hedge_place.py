@@ -190,12 +190,20 @@ class Wiring(unittest.TestCase):
         verdict = text[text.index("\n  nightly-next-hedge-verdict:\n"):]
         self.assertIn("needs.nightly-next-hedge.result != 'skipped'", verdict.split("steps:", 1)[0])
 
-    def test_the_pick_runs_beside_resolve(self):
+    def test_the_pick_waits_for_the_source_reservation(self):
+        # The pick ran beside resolve from cmux#74089 until cmux#76932 ("Serialize automatic Nightly Next signing by
+        # resolved source"): two runs of one source chose different signers before either wrote its appcast, so the
+        # pick now comes after admit-nightly-next-source reserves the resolved build SHA, and skips a source already
+        # published or superseded instead of holding a signer for it.
         text = WORKFLOW.read_text()
         job = text[text.index("\n  pick-nightly-next-signer:\n"):]
         job = job[:job.index("\n  nightly-next-pkg:\n")]
         needs = job.split("needs:", 1)[1].split("\n", 1)[0]
-        self.assertNotIn("resolve-nightly-cmux-tui-client", needs)
+        self.assertIn("admit-nightly-next-source", needs)
+        condition = job.split("if:", 1)[1].split("\n    runs-on:", 1)[0]
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true'", condition)
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", condition)
+        self.assertIn("needs.admit-nightly-next-source.outputs.published != 'true'", condition)
         one = text[text.index("\n  nightly-next-one:\n"):]
         one = one[:one.index("\n    runs-on:")]
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", one)

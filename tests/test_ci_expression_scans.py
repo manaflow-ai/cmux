@@ -138,7 +138,7 @@ class GuardScripts(unittest.TestCase):
 
 
     def test_fork_routing_names_a_line_whose_expression_does_not_end(self) -> None:
-        routing = importlib.import_module("test_ci_fork_runner_routing")
+        routing = importlib.import_module("fork_runner_routing")
         line = "    runs-on: ${{ format('{0}}}', matrix.pr_runner) }}"
         self.assertIsNotNone(routing.fork_pull_request_gate_error(line))
         self.assertIsNotNone(routing.fork_pull_request_gate_error("    runs-on: ${{ matrix.pr_runner ||"))
