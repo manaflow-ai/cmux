@@ -185,7 +185,7 @@
     "cmux-tui/crates/acpmux/src/hub/admission_scale_up_tests.rs": {"count": 4, "reason": "safe: sample machine name in the moved unit test of a placement reply; nothing depends on the host"},
     "cmux-tui/crates/acpmux/src/hub_carrier_key_lock_tests.rs": {"count": 2, "reason": "safe: sample machine name in a unit test fixture; nothing connects to it or depends on the host (a case-folded machine-name lookup)"},
     "Native/OptChat/optchat-chief/tests/agent_memory.rs": {"count": 1, "reason": "safe: sample memory text in a test assertion; nothing depends on the host"},
-    "scripts/cmux-next/agent-conn-chaos/suite.py": {"count": 3, "reason": "safe: refuses to run when the host is big-red (or one of Leo's Macs) by name; nothing depends on that machine, the names are the refusal list"},
-    "scripts/measure/agent-conn-chaos.sh": {"count": 2, "reason": "safe: refuses to run when the host is big-red (or one of Leo's Macs) by name before building; nothing depends on that machine, the names are the refusal list"}
+    "scripts/cmux-next/agent-conn-chaos/suite.py": {"count": 3, "reason": "safe: refuses to run on the owner's own Macs, matched by host name; nothing depends on that machine, the names are the refusal list"},
+    "scripts/measure/agent-conn-chaos.sh": {"count": 2, "reason": "safe: refuses to run on the owner's own Macs, matched by host name before building; nothing depends on that machine, the names are the refusal list"}
   }
 }
