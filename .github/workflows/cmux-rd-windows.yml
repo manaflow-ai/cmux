@@ -54,7 +54,7 @@ jobs:
   host:
     name: Windows capture and encode selftest${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
     if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'workflow_dispatch' || inputs.jobs != 'build') && ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 35
     # A runs-on expression hides the OS from actionlint; the steps are PowerShell, the Windows default.
     defaults:
@@ -227,7 +227,7 @@ jobs:
     # and sets TS_RD_WINDOWS_OIDC_CLIENT_ID and TS_RD_WINDOWS_OIDC_AUDIENCE
     # (tests/test_ci_tailnet_oidc_identity_scope.py).
     if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'workflow_dispatch' || inputs.jobs != 'build') && ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && vars.RD_WINDOWS_PR_TAILNET == 'true')) && vars.TS_RD_WINDOWS_OIDC_CLIENT_ID != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 15
     defaults:
       run:

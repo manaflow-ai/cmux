@@ -293,8 +293,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
           fi
 
       - name: Cache Zig package downloads

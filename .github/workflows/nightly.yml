@@ -2008,6 +2008,20 @@ jobs:
           read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
           python3 "$check" "${peers[@]}"
 
+      # The golden shadow below reads GitHub (a run list and an artifact download) on the cmux-bot App's own hourly
+      # budget first: the repository's GITHUB_TOKEN hour runs dry on busy days. Minted before the Release build so
+      # nothing stands between that build and the helper bundle step (tests/test_nightly_helpers_beside_release_build.py).
+      - name: Mint the golden shadow's read token
+        id: golden-shadow-token
+        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: read
+
       - name: Build nightly app (Release)
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         env:
@@ -2025,7 +2039,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.golden-shadow-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/shadow-compare-golden.sh
 
       - &x34

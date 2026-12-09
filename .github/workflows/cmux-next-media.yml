@@ -351,7 +351,7 @@ jobs:
     name: Tour the app
     needs: route
     if: ${{ needs.route.outputs.runs_on != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.route.outputs.runs_on }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.route.outputs.runs_on }}
     # Cold, a tour builds base and head from scratch: the base alone took
     # 35 min to reach its web bundles (job 115856352658). A tour builds in the
     # slot it claims on the Mac, so it reuses that slot's warm DerivedData
