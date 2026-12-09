@@ -62,6 +62,9 @@ import urllib.request
 # down. Feed read failures warn; GitHub failures mark health unavailable.
 TRANSPORT = (OSError, http.client.HTTPException)
 
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+import github_api  # noqa: E402
+
 # Exit status is part of the workflow's durable health signal.  A stale feed
 # is an expected alarm (1); an API outage means this run could not assess
 # release health at all (3), so the scheduled job is visibly degraded.
@@ -417,13 +420,9 @@ class GitHub:
         if self.dry_run and method != "GET":
             print(f"dry run: {method} {path} {json.dumps(body)[:200] if body else ''}")
             return {}
-        request = urllib.request.Request(
-            self.base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-            headers={"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-                     "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            data = response.read()
-        return json.loads(data) if data else None
+        return github_api.request_json(
+            self.base + path, self.token, method=method, body=body,
+            user_agent="cmux-nightly-next-feed-watch")
 
     def runs_page(self, workflow: str, branch: str, created: str | None = None, per_page: int = 100, page: int = 1, **extra) -> dict:
         query = {"branch": branch, "event": "push", "per_page": per_page, "page": page, **extra}
