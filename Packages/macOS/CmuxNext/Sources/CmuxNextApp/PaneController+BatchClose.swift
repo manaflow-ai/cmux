@@ -24,15 +24,15 @@ extension PaneController {
     /// one closed group, one Reopen Closed step. A close that waited for its
     /// pages (`PageDecidedCloses`) prepares its tabs at two moments and
     /// sends them here together. `userClose`: a refused close shows
-    /// `RefusedCloseNotice`.
-    static func send(_ prepared: [PreparedTabClose], from first: PaneController, userClose: Bool) {
+    /// `RefusedCloseNotice`. `keys`: the tabs of `first` among them (a pane's own close).
+    static func send(_ prepared: [PreparedTabClose], from first: PaneController, userClose: Bool, closing keys: [String] = []) {
         guard !prepared.isEmpty else { return }
         let daemon = first.daemon
         let runs = daemon.closeRuns(surfaces: prepared.flatMap(\.surfaces), commands: prepared.flatMap(\.commands), closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: first.workspace?.layoutModel))
-        let services = first.services, window = first.view.window, coordinator = services.machines.reopenCoordinator
-        let closeToken = coordinator.beginClose(on: daemon)
+        let services = first.services, window = first.view.window, coordinator = services.machines.reopenCoordinator, (left, leave) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let closeToken = coordinator.beginClose(on: daemon); if !keys.contains(where: { first.keepsClosed($0, then: { leave.finish() }) }) { leave.finish() } // `first` still shows a tab of `keys` (its next tab has no frame yet): the daemon half, whose reply frees the tabs' content, waits for that frame (`keepsClosed`)
         services.registry.track(Task { [services, weak window] in
-            let outcome = await daemon.runReportingOutcomes(runs)
+            for await _ in left {}; let outcome = await daemon.runReportingOutcomes(runs)
             if outcome.failed, userClose { RefusedCloseNotice(services: services).show(codes: outcome.codes, in: window) }
             for part in prepared { await part.finish(outcome.failed, outcome.unknown) }
             await coordinator.endClose(closeToken, on: daemon, succeeded: !outcome.failed)
