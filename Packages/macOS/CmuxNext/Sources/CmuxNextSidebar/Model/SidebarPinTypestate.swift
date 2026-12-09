@@ -90,7 +90,8 @@ public nonisolated enum WorkspacePinPresentation: Hashable, Sendable {
 }
 
 /// Single source of truth for sidebar pinning presentation rules.
-public nonisolated enum SidebarPinnedState {
+public nonisolated struct SidebarPinnedState {
+    public nonisolated init() {}
     /// How workspace items in `sectionID` render when the sidebar document is active (`usesDocument`).
     public static func workspaceRenderMode(for sectionID: LayoutSectionID, usesDocument: Bool) -> TopSectionWorkspaceRenderMode {
         if usesDocument && sectionID.rawValue == SidebarDocStore.pinnedSection {
