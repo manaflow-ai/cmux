@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 /// Tabs Chromium creates itself (target=_blank, window.open,
@@ -12,7 +13,13 @@ final class CEFOrphanTabs {
     var ledger = CEFAdoptionLedger()
     /// Tabs Chromium created in no window or in a window cmux does not host,
     /// waiting for the fork to insert them into a pane window (fork API 8).
-    var unplaced: [Int32: CEFCreatedBy] = [:]
+    private(set) var unplaced: [Int32: CEFCreatedBy] = [:]
+    /// Elapsed-time reader on `runtime.clock` per unplaced browser, so browsers the fork never inserts
+    /// into a pane window are closed after ``unplacedTTL`` instead of leaking an orphan renderer forever.
+    private var unplacedAt: [Int32: () -> Duration] = [:]
+    private let unplacedReaper: DemandTimer
+    /// Maximum time an unplaced Chromium browser may wait for fork insertion before reaping.
+    static let unplacedTTL: Duration = .seconds(10)
     /// The display events (load, address, title, favicon, progress) of browsers Chromium created
     /// that no tab owns yet, in order. Chromium starts the new tab's load at once, while its
     /// adoption waits for the fork's insertion and a main-actor turn: dropped, the tab showed no
@@ -24,6 +31,7 @@ final class CEFOrphanTabs {
 
     init(runtime: CEFRuntime) {
         self.runtime = runtime
+        unplacedReaper = DemandTimer(owner: "CEFOrphanTabs.unplacedReaper", clock: runtime.clock)
     }
 
     /// A browser Chromium created itself in `window`. When that window is
@@ -49,7 +57,7 @@ final class CEFOrphanTabs {
             return
         }
         if runtime.forkAPIVersion >= 8 {
-            unplaced[browser] = created
+            trackUnplaced(browser, created: created)
             return
         }
         // The opener's pane (a popup, a link); else the last shown pane.
@@ -61,7 +69,7 @@ final class CEFOrphanTabs {
     func placeUnplaced(browser: Int32, window: Int32) {
         guard let created = unplaced[browser], runtime.tabsByBrowser[browser] == nil,
               let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) else { return }
-        unplaced[browser] = nil
+        dropUnplaced(browser, keepEarlyEvents: true)
         guard let disposition = linkDisposition(browser: browser, created: created) else { return }
         let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
         // The event arrives inside Chromium's tab strip notification, which
@@ -128,7 +136,7 @@ final class CEFOrphanTabs {
             } else if runtime.forkAPIVersion >= 8 {
                 var created = CEFCreatedBy.none
                 created.url = orphan.url
-                unplaced[orphan.browser] = created
+                trackUnplaced(orphan.browser, created: created)
             } else {
                 moveIntoShownPane(browser: orphan.browser, disposition: .foregroundTab, url: orphan.url)
             }
@@ -139,8 +147,66 @@ final class CEFOrphanTabs {
     /// be adopted.
     func closedUnregistered(_ browser: Int32) {
         ledger.closedUnregistered(browser)
+        dropUnplaced(browser)
+    }
+
+    /// Removes `browser` from `unplaced`, clears its reaper deadline (and `earlyEvents` unless the
+    /// caller is about to hand them to an adopting tab), and reschedules `unplacedReaper`.
+    func dropUnplaced(_ browser: Int32, keepEarlyEvents: Bool = false) {
         unplaced[browser] = nil
-        earlyEvents[browser] = nil
+        unplacedAt[browser] = nil
+        if !keepEarlyEvents { earlyEvents[browser] = nil }
+        rescheduleUnplacedReaper()
+    }
+
+    /// Stops any pending orphan reaper deadline (called during CEF shutdown and test teardown).
+    func cancelReaper() {
+        unplacedReaper.cancel()
+    }
+
+    private func trackUnplaced(_ browser: Int32, created: CEFCreatedBy) {
+        unplaced[browser] = created
+        unplacedAt[browser] = clockMark()
+        rescheduleUnplacedReaper()
+    }
+
+    private func clockMark() -> () -> Duration {
+        func capture<C: Clock>(_ clock: C) -> () -> Duration where C.Duration == Duration {
+            let start = clock.now
+            return { start.duration(to: clock.now) }
+        }
+        return capture(runtime.clock)
+    }
+
+    private func rescheduleUnplacedReaper() {
+        guard runtime.acceptsNewBrowsers, !unplacedAt.isEmpty else {
+            unplacedReaper.cancel()
+            return
+        }
+        let maxElapsed = unplacedAt.values.map { $0() }.max() ?? .zero
+        let wait = maxElapsed < Self.unplacedTTL ? Self.unplacedTTL - maxElapsed : .zero
+        unplacedReaper.schedule(after: wait) { @MainActor [weak self] in self?.reapExpiredUnplaced() }
+    }
+
+    func reapExpiredUnplaced() {
+        guard runtime.acceptsNewBrowsers else {
+            unplacedReaper.cancel()
+            return
+        }
+        var expired: [Int32] = []
+        for (browser, elapsed) in unplacedAt where elapsed() >= Self.unplacedTTL {
+            expired.append(browser)
+        }
+        for browser in expired {
+            unplaced[browser] = nil
+            unplacedAt[browser] = nil
+            earlyEvents[browser] = nil
+            if runtime.tabsByBrowser[browser] == nil, !ledger.isClosed(browser) {
+                runtime.logger.notice("reaping unplaced orphan CEF browser \(browser, privacy: .public) after \(Self.unplacedTTL, privacy: .public)")
+                runtime.shim?.close(browser)
+            }
+        }
+        rescheduleUnplacedReaper()
     }
 
     /// Keeps `event` of `browser` for its tab when that browser waits for adoption; false

@@ -122,7 +122,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         self.state = state
         isSuspended = workspace?.drawsNothing == true // a pane made in a parked workspace starts suspended
         let views = spare ?? Spare(services: services)
-        (stripModel, view) = (views.stripModel, views.view)
+        (stripModel, view) = (views.stripModel, views.view); if isSuspended { view.setChromeTokensPaused(true) }
         stripModel.intentHandler = { [weak self] intent in self?.handle(intent) }
         stripModel.closeSuccessor = { [weak state] in state?.selection.closeRule.successor(of: $0, old: $1, surviving: $2, shown: $3, groups: $4) } // the window's one close rule
         view.stripView.contextMenuProvider = { [weak self] target in self?.contextMenu(for: target) }
@@ -209,7 +209,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         syncGuestTerminal()
         NewTabPage.suspendOmnibars(in: self); stoppedDrawing(currentTabKey)
         observation?.cancel(); observation = nil
-        tabItems.cancelAll() // a title or busy-dot change in a parked workspace maps no tab item
+        tabItems.cancelAll(); view.setChromeTokensPaused(true) // a title or busy-dot change in a parked workspace maps no tab item
         services.presentation.cancel(self)
     }
 
@@ -217,7 +217,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     /// shows the selection as it is now, with no page or surface made for a selection it passed.
     func resume() {
         guard isSuspended else { return }
-        isSuspended = false
+        isSuspended = false; view.setChromeTokensPaused(false)
         syncGuestTerminal()
         observe()
     }

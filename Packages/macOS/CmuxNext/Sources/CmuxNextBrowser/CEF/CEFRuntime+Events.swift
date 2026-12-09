@@ -371,7 +371,7 @@ extension CEFRuntime {
     /// `stopsEngine` false (an update's relaunch, ask-ad4a68e740): the pages close and the cookies reach disk as on any
     /// quit, then the process ends without CefShutdown (the path a timed-out close already takes), not 1 to 3.4 s later.
     func shutdown(timeout: Duration, stopsEngine: Bool = true, beforeEngineStop: @MainActor () async -> Void) async {
-        if state == .loading {
+        orphans.cancelReaper(); if state == .loading {
             // The library is still mapping: never initialize after quit began.
             state = .shutDown
             return

@@ -491,11 +491,10 @@ public final class AgentPaneView: NSView {
         }.owned()
     }
 
-    func observeMotion() {
+    private var hiddenDefer = HiddenChromeDeferral(); func observeMotion() {
         motionObservation = Task { [weak self] in
             for await _ in ObservationStream({ (Motion.speed, Motion.web.isEnabled, Motion.indicators.isEnabled, DesignSettings.shared.statusIndicator.animation, DesignSettings.shared.focusRing.enabled, DesignSettings.shared.homeCardStyle) }) {
-                guard let self else { return }
-                self.applyTheme()
+                if let self { self.hiddenDefer.runOrDefer(in: self, bit: 1) { self.applyTheme() } }
             }
         }.owned()
         // Reduce Motion is not observable through Observation.
@@ -512,8 +511,7 @@ public final class AgentPaneView: NSView {
         applyZoom()
         uiScaleObservation = Task { [weak self] in
             for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale, DesignSettings.shared.pageMetrics) }) {
-                guard let self else { return }
-                self.applyZoom()
+                if let self { self.hiddenDefer.runOrDefer(in: self, bit: 2) { self.applyZoom() } }
             }
         }.owned()
     }
@@ -721,7 +719,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); if superview != nil { applyTheme() }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
+        themeFollower.rebind(); if superview != nil { applyTheme(); hiddenDefer.clear(bit: 1); if !isHiddenOrHasHiddenAncestor { hiddenDefer.flush(bit: 2) { applyZoom() } } }; redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked or back in a pane, in the same window (no window move tells the probe or the page): the socket hears whether anyone sees it
@@ -732,7 +730,7 @@ public final class AgentPaneView: NSView {
 
     /// Shown again, itself or a hidden ancestor (a workspace switch): toasts avoid its composer again.
     public override func viewDidUnhide() {
-        super.viewDidUnhide()
+        super.viewDidUnhide(); if !isHiddenOrHasHiddenAncestor { hiddenDefer.flush(bit: 1) { applyTheme() }; hiddenDefer.flush(bit: 2) { applyZoom() } }
         toastAvoidanceMoved()
     }
 
@@ -756,7 +754,7 @@ public final class AgentPaneView: NSView {
             // Chats outside the focused pane wait for that region (`AgentTabStore.deferAtLaunch`); `cmux app launch-times`, CMUX-119.
             if model.newTab == nil, !LaunchReveal.shared.isReady(.pane) { AgentPaneLaunchTimings.shared.mark(LaunchPriorChat.frontMark) }
         }
-        applyTheme()
+        applyTheme(); hiddenDefer.clear(bit: 1); if window != nil, !isHiddenOrHasHiddenAncestor { hiddenDefer.flush(bit: 2) { applyZoom() } }
     }
 
     /// Low Power Mode turning on cancels a sidebar hover the page still waits on (`forwardHover`);

@@ -30,7 +30,7 @@ enum BrowserLinkClickPreference {
         BrowserManagedPolicyPreference.follow(settings, webKit: webKit, cef: cef)
         Task { [weak settings, weak webKit, weak cef] in
             guard let settings else { return }
-            for await setting in ObservationStream({ settings.snapshot.browserLinkClicks }) {
+            for await setting in ObservationStream({ settings.loaded(\.browserLinkClicks) }) {
                 let mapping = BrowserLinkClickMapping(setting)
                 webKit?.linkClicks = mapping
                 cef?.linkClicks = mapping

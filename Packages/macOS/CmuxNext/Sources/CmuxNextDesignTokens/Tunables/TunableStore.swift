@@ -87,6 +87,9 @@ public nonisolated final class TunableStore: Observable, Sendable {
         return state.withLock { $0.revision }
     }
 
+    /// Current write revision without registering an Observation dependency (used by `ChromeTokenPauseGate`).
+    public var untrackedRevision: Int { state.withLock { $0.revision } }
+
     // MARK: Lifecycle
 
     /// Whether overrides apply (DEV and NIGHTLY after launch; a bench build after `debug.tunables activate`).

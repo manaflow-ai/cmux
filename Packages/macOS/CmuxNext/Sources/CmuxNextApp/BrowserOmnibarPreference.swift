@@ -38,7 +38,7 @@ enum BrowserOmnibarPreference {
         Task { [weak settings, weak cache] in
             guard let settings else { return }
             var reported: BrowserOmnibarSetting?
-            for await setting in ObservationStream({ settings.snapshot.browserOmnibar }) {
+            for await setting in ObservationStream({ settings.loaded(\.browserOmnibar) }) {
                 guard let cache else { return }
                 let resolved = OmniboxConfiguration.resolve(setting)
                 if resolved.invalidCustomEngine, reported != setting {

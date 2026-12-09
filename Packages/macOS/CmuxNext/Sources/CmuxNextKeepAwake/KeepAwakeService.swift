@@ -53,13 +53,13 @@ public final class KeepAwakeService {
         observation = Task { [weak self] in
             await settings.waitForLoad(atLeast: 1)
             let totals = KeepAwakeWorkTotals()
-            let work = Self.work(of: store, commands: { settings.snapshot.sessions.keepAwakeForCommands }, totals: totals)
+            let work = Self.work(of: store, commands: { settings.loaded(\.sessions.keepAwakeForCommands) }, totals: totals)
             self?.work = work
             work.start()
             // Four cells: the settings, the acpmux sessions (a chat with no tab showing it) and the workspaces' totals
             // (whether one works, and a count that moves when their commands change).
             for await (sessions, chatWorks, tabsWork, _) in ObservationStream({
-                (settings.snapshot.sessions, AgentTurnStateStore.shared.hasWorkingSession, totals.agentsWorking, totals.commandsRevision)
+                (settings.loaded(\.sessions), AgentTurnStateStore.shared.hasWorkingSession, totals.agentsWorking, totals.commandsRevision)
             }) {
                 guard let self else { return }
                 self.commands = totals.commands

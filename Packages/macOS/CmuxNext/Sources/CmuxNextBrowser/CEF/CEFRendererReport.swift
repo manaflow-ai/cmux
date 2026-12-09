@@ -53,12 +53,29 @@ public nonisolated struct CEFRendererReport: Sendable, Encodable {
     public var intervalMs: Int
     public var pages: [Page]
     public var helpers: [Helper]
+    /// Diagnostic parity counters: shim-reported live CEF browsers vs Swift-tracked `tabsByBrowser`,
+    /// waiting unplaced orphan browsers, and whether the spare page is currently allocated.
+    public var shimLiveBrowsers: Int?
+    public var tabsByBrowser: Int = 0
+    public var unplacedOrphans: Int = 0
+    public var hasSparePage: Bool = false
 
     /// The wire form: snake_case keys.
     public static func encoded(_ report: CEFRendererReport) throws -> Data {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         return try encoder.encode(report)
+    }
+
+    @MainActor
+    static func withParity(intervalMs: Int, pages: [Page], helpers: [Helper], runtime: CEFRuntime = .shared) -> CEFRendererReport {
+        CEFRendererReport(
+            intervalMs: intervalMs, pages: pages, helpers: helpers,
+            shimLiveBrowsers: runtime.shim.map { Int($0.liveBrowserCount()) },
+            tabsByBrowser: runtime.tabsByBrowser.count,
+            unplacedOrphans: runtime.orphans.unplaced.count,
+            hasSparePage: runtime.spareWindow.page != nil
+        )
     }
 }
 
@@ -84,7 +101,7 @@ extension CEFEngine {
             if let before = sampled.usage, let after { out.cpuPercent = (after.cpuShare(since: before) * 1000).rounded() / 10 }
             return out
         }
-        return CEFRendererReport(intervalMs: intervalMs, pages: pages, helpers: helpers)
+        return CEFRendererReport.withParity(intervalMs: intervalMs, pages: pages, helpers: helpers)
     }
 
     /// This app's renderer helpers (or just `pids` again, for the second sample) and their counters.

@@ -119,7 +119,7 @@ extension BookmarkService {
     func follow(_ settings: SettingsController) {
         // task-owner: lives as long as the service; event-driven (Observation)
         barObservation = Task { [weak self] in
-            for await shown in ObservationStream({ settings.snapshot.browserShowBookmarksBar }) {
+            for await shown in ObservationStream({ settings.loaded(\.browserShowBookmarksBar) }) {
                 self?.setBarShown(shown)
             }
         }

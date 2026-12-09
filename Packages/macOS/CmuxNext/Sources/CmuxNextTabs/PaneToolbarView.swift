@@ -101,7 +101,7 @@ public final class PaneToolbarView: NSView {
     private var corner: NSTrackingArea?
     /// The layout screen whose one tracking area tells the corner the pointer (``PanePointerRegion``); nil: its own area.
     private weak var cornerArea: (any PanePointerArea)?
-    private var restObservation: Task<Void, Never>?
+    private let restGate = ChromeTokenPauseGate()
     private weak var cornerHost: NSView?
 
     override public init(frame: NSRect) {
@@ -122,14 +122,14 @@ public final class PaneToolbarView: NSView {
         _ = reveal.add(groupPill)
         // Hidden at rest by default (Lawrence 2026-10-20; Leo's muted look is a value above 0); a Debug
         // Settings change applies at once. task-owner: this view (cancelled in deinit); event-driven.
-        applyRest()
-        restObservation = Task { [weak self] in
-            for await _ in ObservationStream({
-                (TabTunables.restingControlOpacity.value, TabTunables.crowdedControls.value, TabTunables.crowdedControlOpacity.value,
-                 DesignSettings.shared.sidebarSections.hidesControlsUntilHover, DesignSettings.shared.toolbarButtonStyle)
-            }) { self?.applyRest() }
-        }
+        applyRest(); restGate.start { [weak self] in self.map { [$0.makeRestObservation()] } ?? [] }
     }
+
+    private func makeRestObservation() -> OwnedTask {
+        ChromeTokenPauseGate.watch({ (TabTunables.restingControlOpacity.value, TabTunables.crowdedControls.value, TabTunables.crowdedControlOpacity.value, DesignSettings.shared.sidebarSections.hidesControlsUntilHover, DesignSettings.shared.toolbarButtonStyle) }) { [weak self] _ in self?.applyRest() }
+    }
+
+    public func setRestObservationPaused(_ paused: Bool) { restGate.setPaused(paused) { applyRest() } }
 
     /// Hidden at rest while the tabs leave room; muted once they fill the bar (Leo 2026-10-20: no
     /// reservation of hidden icons, and no push or overlay that takes the rightmost tabs away).
@@ -141,11 +141,7 @@ public final class PaneToolbarView: NSView {
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated { restObservation?.cancel() }
-    }
+    nonisolated deinit {}
 
     override public var isFlipped: Bool { true }
     override public var mouseDownCanMoveWindow: Bool { false }
