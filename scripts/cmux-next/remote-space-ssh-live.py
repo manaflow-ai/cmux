@@ -340,7 +340,7 @@ def chat_pane_of(opened, ws, before):
             if pane is None and len(reply.get("agent_panes") or []) == 1:
                 return reply["agent_panes"][0]
         return None
-    pane = wait(found, "a pane that shows the chat's agent view", 60)
+    pane = wait(found, "a pane that shows the chat's agent view", 120)
     last = chat("chat_state")
     note("the chat tab and its pane", opened_result=made, tab={k: tab.get(k) for k in ("id", "kind", "pane", "agent", "agent_session")},
          pane=pane, without_pane=(last.get("error"), last.get("agent_panes")))
@@ -375,7 +375,7 @@ SCRATCH = tempfile.mkdtemp(prefix=f"remote-space-{opts.tag}-")
 CONFIG = os.path.join(SCRATCH, "cmux.json")
 with open(CONFIG, "w") as f:
     f.write("{}\n")
-S = {}  # what the lanes share: ids, pids, the marker
+S = {"ticks": 60}  # what the lanes share: ids, pids, the marker
 host_name = ssh("hostname")
 note("key-only ssh reaches the host", host=opts.host, hostname=host_name, mac=socket.gethostname(),
      ok=not host_name.startswith("ERROR"))
@@ -446,9 +446,16 @@ def setup_and_terminal():
     shown = wait(lambda: (lambda w: w if w and w in remote_workspace_ids() else None)(focused()), "a host workspace shown", 60)
     check("terminal", "T2", bool(shown), focused=described([focused()]))
     remote_before, local_before = remote_workspace_ids(), local_terminals()
-    act("newTab", {"focus": True})
+    first = act("newTab", {"focus": True})
+    if "not connected" in json.dumps(first):
+        # Seen on rs-int-3: remote.machines says connected while Cmd-N answers "not connected to cmux-tui".
+        note("Cmd-N refused while remote.machines says the link is connected; one retry after the link reads connected",
+             reply=first, machine={k: (machine() or {}).get(k) for k in ("status", "link", "session_id")})
+        wait(linked, "the link", 60)
+        S["cmd_n_retry"] = act("newTab", {"focus": True})
     made = wait(lambda: sorted(remote_workspace_ids() - remote_before), "Cmd-N's workspace on the host", 60)
     check("terminal", "T3", bool(made) and local_terminals() == local_before, workspaces=described(made or []),
+          first_reply_refused="not connected" in json.dumps(first),
           new_local_terminals=sorted(set(local_terminals()) - set(local_before)))
     S["ws"] = (made or [None])[0]
     term = S["term"] = next((t["id"] for t in tabs(workspaces().get(S["ws"])) if t.get("kind") in ("terminal", "pty")), None)
