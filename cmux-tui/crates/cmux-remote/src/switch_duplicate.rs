@@ -151,6 +151,10 @@ impl FrameLink for PumpedLink {
         self.inner.frame_version()
     }
 
+    fn inbound_frames(&self) -> Option<watch::Receiver<u64>> {
+        self.inner.inbound_frames()
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         self.inner.send(frame).await
     }
@@ -272,6 +276,10 @@ impl FrameLink for DuplicatingLink {
 
     fn frame_version(&self) -> u8 {
         self.primary.frame_version()
+    }
+
+    fn inbound_frames(&self) -> Option<watch::Receiver<u64>> {
+        self.primary.inbound_frames()
     }
 
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
