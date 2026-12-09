@@ -75,6 +75,11 @@ case $0 in
   "${RUNNER_TEMP:-/nonexistent}"/????????-????-????-????-????????????.sh) _api_call_log_step=1 ;;
   *) _api_call_log_step="" ;;
 esac
+# A runner step can export its wrappers when a child script inherits the environment. Remove those inherited
+# functions in non-step shells so `command -v python3/curl` still resolves to the executable on PATH.
+if [ -n "${API_CALL_LOG_STEP_ACTIVE:-}" ] && [ -z "$_api_call_log_step" ]; then
+  unset -f python3 python curl 2>/dev/null || true
+fi
 # BASH_ENV is sourced before bash assigns the runner script to $0. Defer the step-only wrappers until the first
 # command, when the runner script is visible, and mark this shell so a nested bash does not install them again.
 if [ -z "$_api_call_log_step" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -f "$API_CALL_LOG_DIR/py/isolated.py" ] &&

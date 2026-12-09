@@ -282,7 +282,9 @@ class BlindSpots(unittest.TestCase):
                           "for c in python3 curl; do printf '%s %s\\n' \"$c\" \"$(command -v $c)\"; done\n"
                           "type -t python3 curl\n")
         nested.chmod(0o755)
-        done = self.step(f"{nested}; bash -c 'command -v python3'")
+        # Exporting the step wrappers models a runner that carries shell functions into a child shell. The child
+        # must clear those wrappers before sourcing BASH_ENV, otherwise command -v reports the function name.
+        done = self.step(f"export -f python3 curl; {nested}; bash -c 'command -v python3'")
         self.assertEqual(done.returncode, 0, done.stderr)
         out = done.stdout.splitlines()
         self.assertEqual(out[0], f"python3 {shutil.which('python3', path=f'{self.bin}:{os.environ['PATH']}')}")
