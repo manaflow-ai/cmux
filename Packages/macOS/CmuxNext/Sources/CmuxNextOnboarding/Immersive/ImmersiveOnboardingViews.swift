@@ -17,7 +17,7 @@ import QuartzCore
 /// per-element font-smoothing mode WebKit uses (`shouldSmoothFonts = false` for `-webkit-font-smoothing:
 /// antialiased` HTML pill text, `shouldSmoothFonts = true` for HTML5 `<canvas>` prompt glyphs) so
 /// font weight, glyph shape, and sRGB color match `.imm-bb-intro-terminal` identically on handoff.
-private final class SplashOpeningTerminalContentView: NSView {
+private final class SplashOpeningTerminalContentView: NSView, FontSmoothingRefreshable {
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 

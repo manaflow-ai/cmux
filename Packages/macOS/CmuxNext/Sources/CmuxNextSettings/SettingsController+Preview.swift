@@ -56,6 +56,9 @@ extension SettingsController {
                                                  validMetrics: SettingsApplier.validMetrics,
                                                  configDirectory: file.url.deletingLastPathComponent())
         previewed.themeDensity = themeDensity
+        if appliesFontSmoothing {
+            ProcessFontSmoothing.previewLive(previewed.fontSmoothing)
+        }
         applier.apply(previewed)
         previewingKey = first.0.id
         previewSnapshot = previewed
@@ -74,6 +77,9 @@ extension SettingsController {
         guard previewingKey != nil else { return }
         previewingKey = nil
         previewSnapshot = nil
+        if appliesFontSmoothing {
+            ProcessFontSmoothing.endPreview()
+        }
         applier.apply(snapshot)
     }
 
@@ -90,7 +96,10 @@ extension SettingsController {
         previewingKey = nil
         await reload()
         // A preview that started while the write reloaded keeps showing.
-        if previewingKey == nil { previewSnapshot = nil }
+        if previewingKey == nil {
+            previewSnapshot = nil
+            if appliesFontSmoothing { ProcessFontSmoothing.endPreview() }
+        }
     }
 
     /// `root` with `path` set to `value` (nil removes it), creating objects

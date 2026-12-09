@@ -161,4 +161,118 @@ import Testing
             if Self.coreGraphicsSmooths { #expect(Double(smoothed) > Double(thin) * 1.05, "smoothed \(smoothed), thin \(thin)") }
         }
     }
+
+    /// Previewing `appearance.fontSmoothing` (from Settings or Cmd+Shift+P) updates `ProcessFontSmoothing.chrome`
+    /// and redraws chrome labels and `FontSmoothingRefreshable` views live without mutating `UserDefaults`,
+    /// and `endPreview()` restores the saved smoothing.
+    @Test func previewLiveAndEndPreviewRefreshChromeWithoutWritingDefaults() {
+        withChrome(.subpixel) {
+            final class CustomTextView: NSView, FontSmoothingRefreshable {
+                var refreshes = 0
+                func fontSmoothingDidChange() {
+                    refreshes += 1
+                    needsDisplay = true
+                }
+            }
+            let label = ChromeLabel(labelWithString: Self.text)
+            label.wantsLayer = true
+            label.font = .systemFont(ofSize: TypeScale.Base.body)
+            label.textColor = Self.ink
+            label.frame = NSRect(x: 8, y: 40, width: 380, height: 20)
+            let custom = CustomTextView(frame: NSRect(x: 8, y: 10, width: 120, height: 20))
+            // Intentionally non-layer-backed so ChromeTextRefresh must reach it via the NSView tree.
+            custom.wantsLayer = false
+            let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 80))
+            container.addSubview(label)
+            container.addSubview(custom)
+            let window = window(with: container)
+            defer {
+                ProcessFontSmoothing.endPreview()
+                window.close()
+            }
+            show(window)
+            display(label)
+            let savedBefore = UserDefaults.standard.integer(forKey: ProcessFontSmoothing.defaultsKey)
+
+            ProcessFontSmoothing.previewLive(.antialiased)
+            #expect(ProcessFontSmoothing.chrome == Self.off)
+            #expect(UserDefaults.standard.integer(forKey: ProcessFontSmoothing.defaultsKey) == savedBefore,
+                    "preview must not write UserDefaults")
+            #expect(label.needsDisplay, "preview marks chrome labels for redraw")
+            #expect(custom.refreshes == 1, "preview notifies FontSmoothingRefreshable views")
+            #expect(custom.needsDisplay)
+
+            show(window)
+            display(label)
+
+            ProcessFontSmoothing.endPreview()
+            #expect(ProcessFontSmoothing.chrome == Self.on)
+            #expect(label.needsDisplay, "endPreview restores and marks chrome labels for redraw")
+            #expect(custom.refreshes == 2, "endPreview notifies FontSmoothingRefreshable views")
+        }
+    }
+
+    /// Attributed strings with per-run colors (command palette search highlights, omnibar suggestions,
+    /// sidebar status lines) redraw live when smoothing changes while preserving each run's color.
+    @Test func chromeLabelWithPerRunColorsRedrawsOnLiveSmoothingChange() throws {
+        try withChrome(.subpixel) {
+            let text = NSMutableAttributedString(string: "Toggle ", attributes: [
+                .font: NSFont.systemFont(ofSize: TypeScale.Base.body),
+                .foregroundColor: NSColor(srgbRed: 0.95, green: 0.25, blue: 0.25, alpha: 1),
+            ])
+            text.append(NSAttributedString(string: "Smoothing", attributes: [
+                .font: NSFont.systemFont(ofSize: TypeScale.Base.body),
+                .foregroundColor: NSColor(srgbRed: 0.25, green: 0.55, blue: 0.98, alpha: 1),
+            ]))
+            let label = ChromeLabel(labelWithAttributedString: text)
+            label.wantsLayer = true
+            label.frame = NSRect(x: 8, y: 30, width: 380, height: 22)
+            let window = window(with: label)
+            defer {
+                ProcessFontSmoothing.endPreview()
+                window.close()
+            }
+            show(window)
+            display(label)
+            let glyphs = try #require(label.fill.sublayers?.first)
+            let smoothed = Self.coverage(glyphs.contents)
+            let draws = label.glyphDraws
+            #expect(smoothed > 0)
+
+            ProcessFontSmoothing.previewLive(.antialiased)
+            #expect(label.needsDisplay)
+            show(window)
+            display(label)
+            let thin = Self.coverage(glyphs.contents)
+            #expect(label.glyphDraws == draws + 1)
+            #expect(thin > 0)
+            if Self.coreGraphicsSmooths { #expect(Double(smoothed) > Double(thin) * 1.05, "smoothed \(smoothed), thin \(thin)") }
+        }
+    }
+
+    /// A chrome label or text layer detached from its window while smoothing changed (for example in
+    /// another workspace or a closed popover) refreshes when it returns to a window or lays out again.
+    @Test func detachedChromeLabelAndTextLayerRefreshWhenShownAgain() throws {
+        try withChrome(.subpixel) {
+            let label = ChromeLabel(labelWithString: Self.text)
+            label.wantsLayer = true
+            label.font = .systemFont(ofSize: TypeScale.Base.body)
+            label.textColor = Self.ink
+            label.frame = NSRect(x: 8, y: 30, width: 380, height: 20)
+            let window = window(with: label)
+            defer { window.close() }
+            show(window)
+            display(label)
+            let drawsBefore = label.glyphDraws
+
+            let host = try #require(label.superview)
+            label.removeFromSuperview()
+            ProcessFontSmoothing.applyLive(.antialiased)
+            host.addSubview(label)
+            #expect(label.needsDisplay, "returning to a window after a smoothing change marks the label for redraw")
+            show(window)
+            display(label)
+            #expect(label.glyphDraws == drawsBefore + 1)
+        }
+    }
 }

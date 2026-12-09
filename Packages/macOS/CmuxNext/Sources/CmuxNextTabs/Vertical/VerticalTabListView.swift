@@ -1,6 +1,6 @@
 public import AppKit
 import CmuxNextCompat
-import CmuxNextDesign
+public import CmuxNextDesign
 import CmuxNextWakeups
 
 /// A pane's tabs as a vertical list beside its content (Edge's and Chrome's vertical tabs; Leo
@@ -12,7 +12,7 @@ import CmuxNextWakeups
 /// (`VerticalTabListLayout`) and scrolls itself. Collapsed (Collapse Tabs) it shows icons only; with
 /// `expandsOnHover` a pointer resting on it widens it over the pane's content
 /// (`onHoverExpansionChange`), as Chrome's auto-expanding tabs do.
-public final class VerticalTabListView: NSView {
+public final class VerticalTabListView: NSView, FontSmoothingRefreshable {
     public let model: TabStripModel
     /// Builds right-click menus: a row gives `.tab(id, selection:)`, a group header `.group(id)`, New
     /// Tab `.newTabButton`, empty space `.emptyStrip`.

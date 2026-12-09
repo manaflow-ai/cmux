@@ -128,7 +128,7 @@ public final class HomeChiefComputerSection: NSStackView {
     static let screenCorner: CGFloat = 10
     let screen = HomeChiefComputerScreenView()
     /// Light on the dark card in both themes.
-    let message = NSTextField(labelWithString: "")
+    let message = ChromeLabel(labelWithString: "")
     let sleepFace = HomeChiefComputerSleepFace()
     let caption = ThemedLabel(labelWithString: "")
 

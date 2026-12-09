@@ -26,7 +26,7 @@ public final class ThemedTableRowView: NSTableRowView {
 /// too). Disabled, both dim and the title holds 3:1. AppKit's own pick over its tinted push bezel fell
 /// to 2.8:1 on Hot Dog Stand, its faded disabled label under 2:1, and the theme's ink on its bezel over a
 /// see-through window to 1.86:1 (NativeControlContrastAuditTests).
-public class ThemedBezelButton: ClickableButton {
+public class ThemedBezelButton: ClickableButton, FontSmoothingRefreshable {
     /// The bezel color AppKit is given; runs inside `performWithTheme`. theme-scoped
     var themeBezel: NSColor { Palette.selectionFill }
 

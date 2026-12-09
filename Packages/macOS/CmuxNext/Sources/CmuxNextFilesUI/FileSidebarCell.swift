@@ -7,7 +7,7 @@ import CmuxNextFiles
 final class FileSidebarCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("FileSidebarCell")
     private let symbol = NSImageView()
-    private let label = NSTextField(labelWithString: "")
+    private let label = ChromeLabel(labelWithString: "")
     private let ejectButton = NSButton()
     private var onEject: (() -> Void)?
 
@@ -31,7 +31,6 @@ final class FileSidebarCell: NSTableCellView {
             symbol.widthAnchor.constraint(equalToConstant: 16),
         ])
         imageView = symbol
-        textField = label
     }
 
     @available(*, unavailable)

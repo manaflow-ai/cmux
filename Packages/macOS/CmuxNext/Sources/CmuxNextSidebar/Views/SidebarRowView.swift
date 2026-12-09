@@ -313,14 +313,9 @@ class SidebarRowView: NSView {
         ChromeLabel(font: font)
     }
 
-    /// A one-line AppKit label for attributed text with its own run colors.
-    static func attributedLabel(font: NSFont) -> NSTextField {
-        let field = NSTextField(labelWithString: "")
-        field.font = font
-        field.lineBreakMode = .byTruncatingTail
-        field.maximumNumberOfLines = 1
-        field.cell?.truncatesLastVisibleLine = true
-        return field
+    /// A one-line chrome label for attributed text with its own run colors.
+    static func attributedLabel(font: NSFont) -> ChromeLabel {
+        ChromeLabel(font: font)
     }
 }
 

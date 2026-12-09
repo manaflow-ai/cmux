@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextAgentPane
+import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
@@ -126,7 +127,7 @@ struct NativeNewTabViewTests {
             let row = try #require(host.page.rows.first { !$0.isHidden && ($0.content?.title.count ?? 0) > 100 })
             let title = row.titleField
             #expect(title.frame.width < ceil(title.attributedStringValue.size().width), "the title is cut at \(width) pt")
-            let hint = row.subviews.compactMap { $0 as? NSTextField }.first { $0 !== title && $0 !== row.detailField }
+            let hint = row.subviews.compactMap { $0 as? ChromeLabel }.first { $0 !== title && $0 !== row.detailField }
             let end = (hint?.isHidden == false) ? (hint?.frame.minX ?? row.bounds.maxX) : row.bounds.maxX
             #expect(end - title.frame.maxX <= 24, "\(end - title.frame.maxX) pt left after the title at \(width) pt")
         }

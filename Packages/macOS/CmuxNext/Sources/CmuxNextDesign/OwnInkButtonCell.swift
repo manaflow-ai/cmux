@@ -7,6 +7,10 @@ import AppKit
 /// #F6F7F7 in NativeControlContrastAuditTests). A button using this cell picks its disabled ink itself.
 class OwnInkButtonCell: NSButtonCell {
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         guard !isEnabled, title.length == attributedTitle.length else { return super.drawTitle(title, withFrame: frame, in: controlView) }
         // The title as AppKit laid it out (centered), in the button's own inks.
         let own = NSMutableAttributedString(attributedString: title)

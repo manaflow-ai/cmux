@@ -35,10 +35,10 @@ final class HomeAgentPillCard {
         self.title = title
         self.status = status
         self.start = start
-        let name = NSTextField(labelWithString: title)
+        let name = ChromeLabel(labelWithString: title)
         name.font = Typography.bodyEmphasized
         name.lineBreakMode = .byTruncatingTail
-        let line = NSTextField(labelWithString: status)
+        let line = ChromeLabel(labelWithString: status)
         line.font = Typography.caption
         line.textColor = .secondaryLabelColor
         var rows: [NSView] = [name, line]

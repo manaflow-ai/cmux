@@ -85,7 +85,7 @@ extension WhichKeyOverlay: ThemeResponsive {
 /// The overlay's body, drawn directly: the leader's keycaps and the cancel
 /// hint on top, then one row per key (monospace keycap, action title) in
 /// as many columns as fit. Theme tokens only, read inside `performWithTheme`.
-final class WhichKeyView: NSView {
+final class WhichKeyView: NSView, FontSmoothingRefreshable {
     private var prefixCaps: [String] = []
     private var rows: [WhichKeyRow] = []
     private var columns = 1
@@ -142,6 +142,10 @@ final class WhichKeyView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         performWithTheme {
+            let context = NSGraphicsContext.current?.cgContext
+            context?.saveGState()
+            defer { context?.restoreGState() }
+            if let context { ProcessFontSmoothing.apply(to: context) }
             let fill = Palette.hoverFill, primary = Palette.textPrimary, dimmed = Palette.textTertiary
             var x = inset
             for cap in prefixCaps { x += drawCap(cap, at: NSPoint(x: x, y: inset), fill: fill, color: primary) + Metrics.space1 }

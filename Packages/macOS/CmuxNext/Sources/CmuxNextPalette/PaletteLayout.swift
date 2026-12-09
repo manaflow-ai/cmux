@@ -275,18 +275,23 @@ enum PaletteText {
         field.tone = tone
         field.lineBreakMode = .byTruncatingTail
         field.maximumNumberOfLines = 1
-        field.cell?.truncatesLastVisibleLine = true
+        field.truncatesLastVisibleLine = true
         return field
     }
 
-    /// A text field's height for a frame set from `layout()`: its cell's height without bounds,
+    /// A label's height for a frame set from `layout()`: its natural height without bounds,
     /// up to whole backing pixels. Not `intrinsicContentSize`, which for a truncating label
     /// depends on the field's current frame: at some scales a row set 14 points, read back 13,
     /// set 13, read 14, and each change asked for another pass until AppKit threw "more Layout
     /// Window passes than there are views in the window" (cx-wcej).
+    static func height(_ field: ChromeLabel) -> CGFloat {
+        let natural = field.naturalSize.height
+        let scale = field.window?.backingScaleFactor ?? WindowlessScale.current ?? 2
+        return ceil(natural * scale) / scale
+    }
+
     static func height(_ field: NSTextField) -> CGFloat {
-        let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        let natural = field.cell?.cellSize(forBounds: unbounded).height ?? field.intrinsicContentSize.height
+        let natural = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).height ?? field.intrinsicContentSize.height
         let scale = field.window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         return ceil(natural * scale) / scale
     }
@@ -297,28 +302,25 @@ enum PaletteText {
     /// differ, and by a different amount at each size, so the footer's 13 pt "Run Command" sat lower
     /// than its 11 pt "Search" and "Actions" (#48512). The baseline comes from the field itself
     /// (`firstBaselineOffsetFromTop`, at `height`), so it holds for any font the label draws in.
-    static func capCenteredY(_ field: NSTextField, height: CGFloat, midY: CGFloat) -> CGFloat {
+    static func capCenteredY(_ field: ChromeLabel, height: CGFloat, midY: CGFloat) -> CGFloat {
         guard let font = field.font else { return midY - height / 2 }
         if field.frame.height != height { field.setFrameSize(NSSize(width: field.frame.width, height: height)) }
         return midY - font.capHeight / 2 - (height - field.firstBaselineOffsetFromTop)
     }
 
     /// Width that shows the whole string. `intrinsicContentSize` of a
-    /// truncating label is unreliable after its value changes. At least the cell's own width
+    /// truncating label is unreliable after its value changes. At least the label's own natural width
     /// without bounds, which adds its text padding: `space2` alone is less than that padding at
     /// Ultra-compact, and "Search", "Open" and "Actions" truncated there (#26606).
-    static func fittingWidth(_ field: NSTextField) -> CGFloat {
-        let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        let cell = ceil(field.cell?.cellSize(forBounds: unbounded).width ?? 0)
-        return max(cell, ceil(field.attributedStringValue.size().width) + Metrics.space2)
+    static func fittingWidth(_ field: ChromeLabel) -> CGFloat {
+        let natural = ceil(field.naturalSize.width)
+        return max(natural, ceil(field.attributedStringValue.size().width) + Metrics.space2)
     }
 
-    /// How far a label's cell draws its text in from the frame's side: the frame of a right-aligned
-    /// label ends that far past the text's right end.
-    static func textInset(_ field: NSTextField) -> CGFloat {
-        let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        let cell = field.cell?.cellSize(forBounds: unbounded).width ?? 0
-        return max(0, (cell - field.attributedStringValue.size().width) / 2)
+    /// How far a label draws its text in from the frame's side: the frame of a right-aligned
+    /// label ends that far past the text's right end (`ChromeLabel`'s line fragment padding).
+    static func textInset(_ field: ChromeLabel) -> CGFloat {
+        field.alignmentRectInsets.right
     }
 
     /// Configured SF Symbol images, made once per name and size: rows are

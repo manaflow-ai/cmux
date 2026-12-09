@@ -11,6 +11,10 @@ final class ThemedPopUpButtonCell: NSPopUpButtonCell {
     var fill: NSColor?
 
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         guard let ink, title.length > 0 else { return super.drawTitle(title, withFrame: frame, in: controlView) }
         let inked = NSMutableAttributedString(attributedString: title)
         inked.addAttribute(.foregroundColor, value: ink, range: NSRange(location: 0, length: inked.length))

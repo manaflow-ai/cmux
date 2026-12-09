@@ -38,7 +38,7 @@ public final class TitlebarBandButton: ClickableButton {
     public var roundsAsTabBarControl = false {
         didSet { if roundsAsTabBarControl != oldValue { needsLayout = true } }
     }
-    private let badgeLabel = NSTextField(labelWithString: "")
+    private let badgeLabel = ChromeLabel(labelWithString: "")
     private var renderedIconSize: CGFloat = 0
     public private(set) lazy var hover = ChromeHover(self, behindContent: true)
     /// Set once `hover` follows the pointer (not during NSButton's init).
@@ -61,9 +61,7 @@ public final class TitlebarBandButton: ClickableButton {
         applyInk()
         badgeLabel.font = Typography.caption
         badgeLabel.alignment = .center
-        badgeLabel.isBezeled = false
         badgeLabel.drawsBackground = false
-        badgeLabel.isEditable = false
         badgeLabel.isSelectable = false
         badgeLabel.isHidden = true
         addSubview(badgeLabel)

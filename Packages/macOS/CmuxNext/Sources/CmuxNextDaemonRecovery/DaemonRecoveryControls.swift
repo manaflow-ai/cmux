@@ -69,7 +69,7 @@ enum DaemonRestart {
 /// ill click this."" The window becoming key (the person came to look) tries at once instead.
 final class DaemonRecoveryControls: NSStackView {
     private let recovery: DaemonRecovery
-    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private let statusLabel = ChromeLabel(wrappingLabelWithString: "")
     private let restartButton = ThemedBezelButton(title: "", target: nil, action: nil)
     private var observation: Task<Void, Never>?
     private weak var followedWindow: NSWindow?
@@ -85,7 +85,6 @@ final class DaemonRecoveryControls: NSStackView {
         statusLabel.font = Typography.caption
         statusLabel.alignment = .center
         statusLabel.isSelectable = true
-        statusLabel.focusRingType = .none
         statusLabel.setAccessibilityIdentifier("daemon.recoveryStatus")
         Self.configure(restartButton, title: DaemonRecoveryStrings.restart, identifier: "daemon.restart", target: self, action: #selector(restart))
         // retry-prompt-ok: Restart stops the stuck owner and starts a new one (a side effect), not a retry of the connect.

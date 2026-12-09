@@ -138,7 +138,7 @@ public final class BackdropAdjustOverlay: NSView {
         bar.layer?.cornerRadius = 10
         bar.layer?.masksToBounds = true
         bar.translatesAutoresizingMaskIntoConstraints = false
-        let hint = NSTextField(labelWithString: Self.text(.hint))
+        let hint = ChromeLabel(labelWithString: Self.text(.hint))
         hint.textColor = NSColor.white.withAlphaComponent(0.8)
         hint.font = Typography.caption
         var views: [NSView] = [hint]

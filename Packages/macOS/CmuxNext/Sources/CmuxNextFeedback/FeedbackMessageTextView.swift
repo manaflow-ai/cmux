@@ -11,7 +11,7 @@ enum FeedbackPastedImage: Sendable {
 /// The message box: plain text with a placeholder while empty. Escape closes the composer instead of
 /// completing a word; Tab and Shift-Tab leave it (the overlay's Tab cycle holds controls); Command-Return sends.
 /// Pasting image data or image/video file URLs attaches them instead of pasting raw paths.
-final class FeedbackMessageTextView: NSTextView {
+final class FeedbackMessageTextView: NSTextView, FontSmoothingRefreshable {
     var onEdit: (() -> Void)?
     var onCancel: (() -> Void)?
     var onSubmit: (() -> Void)?
@@ -78,6 +78,10 @@ final class FeedbackMessageTextView: NSTextView {
         let origin = NSPoint(x: textContainerInset.width + padding, y: textContainerInset.height)
         let width = bounds.width - origin.x * 2
         let attributes: [NSAttributedString.Key: Any] = [.font: font ?? Typography.body, .foregroundColor: placeholderColor]
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         (placeholder as NSString).draw(with: NSRect(x: origin.x, y: origin.y, width: max(width, 1), height: bounds.height),
                                        options: [.usesLineFragmentOrigin], attributes: attributes)
     }

@@ -3,8 +3,8 @@ package import CmuxNextDesign
 
 /// One Find result: the matching line, and the file and line number under it.
 package final class FindResultCell: NSTableCellView {
-    private let preview = NSTextField(labelWithString: "")
-    private let location = NSTextField(labelWithString: "")
+    private let preview = ChromeLabel(labelWithString: "")
+    private let location = ChromeLabel(labelWithString: "")
 
     package init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -26,7 +26,6 @@ package final class FindResultCell: NSTableCellView {
             location.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Metrics.space2),
             location.topAnchor.constraint(equalTo: preview.bottomAnchor),
         ])
-        textField = preview
     }
 
     @available(*, unavailable)

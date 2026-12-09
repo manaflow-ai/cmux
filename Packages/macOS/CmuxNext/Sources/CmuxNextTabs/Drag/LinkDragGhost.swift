@@ -10,7 +10,7 @@ package final class LinkDragGhost {
     private static let maxWidth: CGFloat = 320
 
     package init(title: String) {
-        let label = NSTextField(labelWithString: title)
+        let label = ChromeLabel(labelWithString: title)
         label.font = .systemFont(ofSize: TypeScale.body, weight: TypeScale.emphasis)
         label.textColor = .labelColor
         label.lineBreakMode = .byTruncatingMiddle

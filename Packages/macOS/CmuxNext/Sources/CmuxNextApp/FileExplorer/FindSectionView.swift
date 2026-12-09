@@ -13,7 +13,7 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
     private let rootFolder: @MainActor () -> URL
     private let effects: any FileExplorerEffects
     let field = NSSearchField() // text-focus-allow: no rounded control owns this sidebar field; its ring is the only focus cue (accessibility).
-    private let status = NSTextField(labelWithString: "")
+    private let status = ChromeLabel(labelWithString: "")
     let table = FindResultsTableView()
     private let scroll = OverlayScrollView()
     let results = TableRows<RipgrepMatch, RipgrepMatch.ID>(id: \.id)

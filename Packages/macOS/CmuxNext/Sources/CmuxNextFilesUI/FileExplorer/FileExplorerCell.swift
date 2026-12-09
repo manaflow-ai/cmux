@@ -8,7 +8,7 @@ package final class FileExplorerCell: NSTableCellView {
     private let arrow = NSImageView()
     private let icon = NSImageView()
     private let name = NSTextField(labelWithString: "")
-    private let badge = NSTextField(labelWithString: "")
+    private let badge = ChromeLabel(labelWithString: "")
     private var indent: NSLayoutConstraint?
 
     package init(identifier: NSUserInterfaceItemIdentifier) {

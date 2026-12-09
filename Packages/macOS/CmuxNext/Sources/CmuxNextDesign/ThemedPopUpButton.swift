@@ -7,7 +7,7 @@ import CmuxNextDesignTokens
 /// follows the window's light or dark appearance, not the theme: on a mid-tone theme's selection fill it
 /// read at 3.57:1 (Blue Dolphin), its disabled label under 2:1, and on its bezel over a see-through
 /// window 1.94:1 (NativeControlContrastAuditTests).
-public final class ThemedPopUpButton: NSPopUpButton {
+public final class ThemedPopUpButton: NSPopUpButton, FontSmoothingRefreshable {
     public override init(frame buttonFrame: NSRect, pullsDown flag: Bool) {
         super.init(frame: buttonFrame, pullsDown: flag)
         applyTheme()

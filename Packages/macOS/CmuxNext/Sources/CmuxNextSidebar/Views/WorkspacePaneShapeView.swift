@@ -11,7 +11,7 @@ import CmuxNextWakeups
 ///
 /// While the card shows, its pictures refresh every ``SidebarTabThumbnails/refreshInterval``; a tile keeps its picture until a newer one
 /// lands, so it never flashes back to the mark.
-final class WorkspacePaneShapeView: NSView {
+final class WorkspacePaneShapeView: NSView, FontSmoothingRefreshable {
     /// The miniature's height; its width is the card's text column.
     static let height: CGFloat = 64
     static let gap: CGFloat = 3
@@ -181,6 +181,7 @@ final class WorkspacePaneShapeView: NSView {
         let textX = frame.minX + inset + Self.markSize + 4
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
+        if let context = NSGraphicsContext.current?.cgContext { ProcessFontSmoothing.apply(to: context) }
         (label.title as NSString).draw(with: CGRect(x: textX, y: firstY, width: max(0, frame.maxX - inset - textX), height: line),
                                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                        attributes: [.font: font, .foregroundColor: Palette.textPrimary, .paragraphStyle: style])

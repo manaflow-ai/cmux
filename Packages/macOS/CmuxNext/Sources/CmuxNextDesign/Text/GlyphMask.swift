@@ -70,6 +70,29 @@ nonisolated enum GlyphMask {
         return ctx.makeImage()
     }
 
+    /// Draws multicolor attributed text in a top-down point space with `smoothing` (by default
+    /// ``ProcessFontSmoothing/chrome``), returning an image at the exact pixel dimensions ``place`` expects.
+    static func coloredImage(size: CGSize, scale: CGFloat, smoothing: ProcessFontSmoothing = .chrome,
+                             draw: (CGContext) -> Void) -> CGImage? {
+        let scale = max(scale, 1)
+        let (width, height) = pixels(size, scale: scale)
+        guard width > 0, height > 0,
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: scale, y: -scale)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(smoothing.smoothsStems)
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        draw(ctx)
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.makeImage()
+    }
+
     /// Sizes `glyphs` (the mask of `fill`) to the image ``image(size:scale:ink:draw:)`` makes for
     /// `fill`'s bounds, its top edge on `fill`'s top edge: the image shows at its own pixel size,
     /// never resampled. `width`, when given, is the width the image was drawn at instead of `fill`'s.

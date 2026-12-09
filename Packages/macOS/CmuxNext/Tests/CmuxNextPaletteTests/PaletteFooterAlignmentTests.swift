@@ -105,7 +105,7 @@ struct PaletteFooterAlignmentTests {
         let tolerance = Self.tolerance(window)
         var measured: [String] = []
 
-        for text in descendants(of: footer).compactMap({ $0 as? NSTextField })
+        for text in descendants(of: footer).compactMap({ $0 as? ChromeLabel })
         where !text.isHiddenOrHasHiddenAncestor && !text.stringValue.isEmpty {
             let font = try #require(text.font, "\(label)")
             let frame = footer.convert(text.bounds, from: text)

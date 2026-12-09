@@ -184,6 +184,9 @@ nonisolated public final class ChromeTextLayer: CALayer {
     override public func layoutSublayers() {
         super.layoutSublayers()
         layoutFill()
+        if drawnWeight != nil, drawnWeight != GlyphMask.weight(of: foregroundColor) {
+            applyColor()
+        }
     }
 
     private func layoutFill() {

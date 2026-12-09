@@ -11,7 +11,7 @@ import CmuxNextDesign
 /// (`PageFloatingOverlays`), clipped to its own page area, and never takes a
 /// click. A long address is cut in the middle, at most half the page wide.
 final class LinkStatusBubbleView: NSView {
-    private let label = NSTextField(labelWithString: "")
+    private let label = ChromeLabel(labelWithString: "")
     private var maxWidth: NSLayoutConstraint?
     private let density = DensityBinding()
 

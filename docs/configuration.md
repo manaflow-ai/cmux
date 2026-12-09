@@ -120,7 +120,7 @@ How text draws in cmux's own controls (tab titles, the sidebar, the command pale
 
 `"system"`, the earlier name, still reads as `"auto"`.
 
-Web pages, tab titles and the sidebar change at once. Other native controls change after cmux restarts: macOS fixes an app's text weight when the app first draws text. Terminal text is not changed; it keeps Ghostty's `font-thicken`. Change it in **Settings > Appearance > Density and Motion** or with `cmux settings set appearance.fontSmoothing subpixel`.
+Web pages, tabs, the sidebar, the command palette, menus, popovers, dialogs and other cmux-drawn controls change at once (including while previewing in Settings or the command palette). Stock AppKit text controls change after cmux restarts: macOS fixes an app's system text weight when the app first draws text. Terminal text is not changed; it keeps Ghostty's `font-thicken`. Change it in **Settings > Appearance > Density and Motion** or with `cmux settings set appearance.fontSmoothing subpixel`.
 
 ## `app.windowTitleTemplate`
 

@@ -126,6 +126,10 @@ extension BrowserProfileBadge {
         let x = rect.midX - bounds.midX
         let baseline = rect.midY - font.capHeight / 2
         let y = baseline + font.descender
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         (letter as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attributes)
     }
 
