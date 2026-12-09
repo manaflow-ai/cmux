@@ -18,9 +18,16 @@ public import CmuxNextDaemon
 /// listed, as before. The daemon reopens a browser tab with no title and no icon; the tab keeps the closed tab's
 /// until its page reports its own (``DaemonStore/carry(_:to:)``).
 ///
-/// Stood in for: a terminal tab and an app-rendered browser tab that this app closed and that was not pinned.
-/// Not stood in for, shown when the daemon lists them as before: a pinned tab (its slot is among the pinned
-/// tabs), a page tab, an agent chat, a remote terminal, and any tab with no kept record.
+/// A file page tab's stand-in (a Markdown file, a file in the editor) shows the closed tab's page and route: the
+/// app makes its page from the route in the key's turn, as it does for the daemon's tab, so the pane shows the
+/// tab's own address row at once, and the daemon's tab takes that page over when it is listed
+/// (`DaemonCreations.standIn(replacedBy:)`). Without it the reopened tab arrived a round trip later with a page
+/// that had not drawn, and the pane kept the tab before it, address row included, until that page's first frame.
+///
+/// Stood in for: a terminal tab, an app-rendered browser tab and a file page tab of this Mac's daemon that this
+/// app closed and that was not pinned. Not stood in for, shown when the daemon lists them as before: a pinned tab
+/// (its slot is among the pinned tabs), any other page tab (Settings, an app's page), an agent chat, a remote
+/// terminal, and any tab with no kept record.
 public struct ReopenedTabCommand {
     /// The pane the item names, where its tab comes back.
     public let pane: PaneModel
@@ -33,19 +40,28 @@ public struct ReopenedTabCommand {
     ///   - item: the closed item being reopened.
     ///   - daemon: the daemon that holds it.
     @MainActor public init?(reopening item: ClosedItem, on daemon: DaemonService) {
-        guard let look = daemon.store.closedLook(of: item), Self.standsIn(for: look.snapshot),
+        guard let look = daemon.store.closedLook(of: item), Self.standsIn(for: look.snapshot, local: daemon.isLocal),
               let pane = item.paneID.flatMap({ daemon.store.pane(idOrResource: $0.rawValue) }) else { return nil }
         self.pane = pane
         self.anchor = pane.tabs.prefix(max(item.index, 0)).last?.id
         self.look = look
     }
 
-    /// Whether a stand-in can show closed tab `closed`.
-    static func standsIn(for closed: TabSnapshot) -> Bool {
+    /// Whether a stand-in can show closed tab `closed`. `local`: its daemon is this Mac's; a file page's route names
+    /// a file for this Mac to read only then (as when the daemon lists the reopened tab).
+    static func standsIn(for closed: TabSnapshot, local: Bool) -> Bool {
         guard closed.pinned != true else { return false }
         if closed.kind == .pty { return true }
+        if closed.kind == .conversation {
+            guard local, let page = closed.conversation?.page else { return false }
+            return filePages.contains(page) && closed.conversation?.route?.hasPrefix("/") == true
+        }
         return closed.kind == .browser && closed.browserRenderer == "frontend" && closed.url != nil
     }
+
+    /// The page tabs a stand-in shows: the file pages (a Markdown file, a file in the editor), whose route is the
+    /// file's path. Any other page tab shows when the daemon lists it.
+    static let filePages: Set<String> = ["markdown", "editor"]
 
     /// The stand-in tab, and what ends it.
     public struct Pending {
@@ -65,9 +81,14 @@ public struct ReopenedTabCommand {
     @MainActor public func intendNow(on daemon: DaemonService) -> Pending {
         let provisional = ProvisionalTab(), transaction = ClientTransactionID.generate(), store = daemon.store, look = look
         let closed = look.snapshot
-        var standIn = closed.kind == .pty
-            ? provisional.terminal(TerminalID.generate(), cwd: closed.cwd)
-            : provisional.browser(closed.url ?? "about:blank")
+        var standIn: TabSnapshot
+        if closed.kind == .pty {
+            standIn = provisional.terminal(TerminalID.generate(), cwd: closed.cwd)
+        } else if closed.kind == .conversation, let shown = closed.conversation {
+            standIn = provisional.conversation(shown) // a file page: the same page and route
+        } else {
+            standIn = provisional.browser(closed.url ?? "about:blank")
+        }
         if !closed.title.isEmpty { standIn.title = closed.title }
         standIn.titleActivity = closed.titleActivity
         standIn.name = closed.name
