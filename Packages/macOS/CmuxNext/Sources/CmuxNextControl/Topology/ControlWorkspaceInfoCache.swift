@@ -59,9 +59,7 @@ public final class ControlWorkspaceInfoCache {
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
     /// Search Tabs' agent chat titles, kept per workspace like the entries; a stale one schedules a publish.
-    public private(set) lazy var tabTitles = ControlTabTitleCache(hop: staleHop)
-    /// The one pending hop to `onStale` for every entry, memo and title mark fired before it runs.
-    private nonisolated let staleHop = ControlStaleHop()
+    public private(set) lazy var tabTitles = ControlTabTitleCache { [weak self] in self?.onStale() }
     /// Workspaces a topology pass looked up, rebuilt or applied app facts
     /// to, since the cache was made (tests read the per-publish delta).
     private(set) var workspaceVisits = 0
@@ -71,9 +69,7 @@ public final class ControlWorkspaceInfoCache {
     /// Memo values built (not reused) since the cache was made (tests read the per-publish delta).
     private(set) var memoBuilds = 0
 
-    public init() {
-        staleHop.bind { [weak self] in self?.onStale() }
-    }
+    public init() {}
 
     /// The control value of `model` and its pane slots, from the cache when
     /// nothing their build read changed.
@@ -113,8 +109,9 @@ public final class ControlWorkspaceInfoCache {
     /// inside the mutation that fired the tracking.
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
-        // Runs synchronously inside the mutation; publish after it lands, once for every mark before the hop.
-        staleHop.fire()
+        // Runs synchronously inside the mutation; publish after it lands.
+        // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
+        Task { @MainActor [weak self] in self?.onStale() }
     }
 
     private func forgetEntry(_ entry: Entry) {
@@ -327,7 +324,8 @@ public final class ControlWorkspaceInfoCache {
                 state.stale.insert(generation)
                 return true
             }
-            if live { self.staleHop.fire() }
+            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
+            if live { Task { @MainActor [weak self] in self?.onStale() } }
         }
         memos[slot] = Memo(key: key, value: value, generation: generation)
         return value
