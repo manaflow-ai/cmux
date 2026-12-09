@@ -35,9 +35,12 @@ Optional inputs:
   pushed commit's message: every push to `rc/**` also starts the Mac nightly (`nightly.yml`), which publishes the
   branch to the Mac RC channel. Dispatch still runs a `[skip ci]` commit.
 - `what_to_test`: the note testers see. Empty lists the changes since the last cmux β build (the Changelog lines of
-  the pull requests merged since then). The note's first line always names the RC and its commit,
-  e.g. `cmux β 1.0.0 RC 1, feat-cmux-next 0123456789ab.`
-- `base`: for the default note, the commit to list changes from instead of the last cmux β build's.
+  the pull requests merged since then). Tester-facing notes contain testing instructions and changes, without
+  RC numbers, branch names or commit hashes. Release details remain in the workflow summary and archive job name.
+- `base`: for the default note, the commit to list changes from instead of the last cmux β build's. The default
+  reads legacy notes or the exact build number in the latest 20 beta workflow runs' archive job names; supply
+  `base` when that history is unavailable, including the first cut after promoting an older build whose legacy
+  header was removed (its archive job predates the source record).
 
 The run:
 
@@ -71,8 +74,8 @@ Once the team has checked the build, promote the same build. Nothing is rebuilt:
 gh workflow run ios-beta-promote.yml --ref rc/cnx-ios-builder -f build_number=<the RC's build number>
 ```
 
-Optional: `what_to_test` replaces the build's note for public testers (its first line, naming the RC and its
-commit, stays).
+Optional: `what_to_test` replaces the build's note for public testers. Promotion also removes the old generated
+RC/commit header and baseline hash from existing notes.
 
 Before it changes anything, the run refuses unless the build:
 

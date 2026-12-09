@@ -144,7 +144,7 @@ class Workflows(unittest.TestCase):
                         self.assertFalse({"owner", "repositories"} & set(step["with"]), "this repository only")
                     if "ios_beta_testflight.py" not in str(step.get("run", "")):
                         continue
-                    if not any(f"ios_beta_testflight.py {cmd}" in step["run"] for cmd in ("guard", "people", "notes")):
+                    if not any(f"ios_beta_testflight.py {cmd}" in step["run"] for cmd in ("guard", "people", "notes", "stamp")):
                         self.assertNotIn("GH_TOKEN", step.get("env", {}), f"{path.name}:{name}:{step['name']}")
                         continue
                     self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.app.outputs.token }}", f"{path.name}:{name}")
