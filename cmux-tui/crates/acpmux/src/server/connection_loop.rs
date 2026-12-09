@@ -410,7 +410,7 @@ pub(super) async fn serve_connection_from(
                     let serve = tracing::Instrument::instrument(serve, rpc_span);
                     let serve = crate::gauges::PROMPT_READ.scope(prompt_read, serve);
                     // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
-                    let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let busy = std::sync::Arc::new(crate::caller_stats::HandlerTime::default());
                     let serve = crate::caller_stats::polled(serve, &busy);
                     // Named while polled: a stalled runtime's watch names the request a worker
                     // is stuck inside (`cmux_scope::polling`, `daemon/runtime_stall.rs`).
@@ -423,9 +423,7 @@ pub(super) async fn serve_connection_from(
                     crate::caller_stats::global().observe_handler(
                         &conn.stats_caller(),
                         &m,
-                        std::time::Duration::from_micros(
-                            busy.load(std::sync::atomic::Ordering::Relaxed),
-                        ),
+                        &busy,
                         handler_from.elapsed(),
                     );
                     // Cancelled: the cancel answered it, and a copy sent on another path gets

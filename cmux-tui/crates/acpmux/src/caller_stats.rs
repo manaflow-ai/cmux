@@ -86,6 +86,11 @@ struct Bucket {
     wall_us: u64,
     /// The longest single handler wall time in this bucket, microseconds.
     max_us: u64,
+    /// Of `busy_us`, the microseconds the polling thread was on a CPU (Linux, [`HandlerTime`]):
+    /// the rest of a poll the thread waited, on the run queue or in a lock or I/O.
+    cpu_us: u64,
+    /// Times a poll gave up its CPU of its own (a lock, a sync read or write) (Linux).
+    blocked: u64,
 }
 
 struct Entry {
@@ -126,6 +131,8 @@ impl Entry {
             sum.busy_us += b.busy_us;
             sum.wall_us += b.wall_us;
             sum.max_us = sum.max_us.max(b.max_us);
+            sum.cpu_us += b.cpu_us;
+            sum.blocked += b.blocked;
         }
         sum
     }
@@ -139,6 +146,8 @@ struct Sum {
     busy_us: u64,
     wall_us: u64,
     max_us: u64,
+    cpu_us: u64,
+    blocked: u64,
 }
 
 impl Sum {
@@ -149,6 +158,8 @@ impl Sum {
         self.busy_us += other.busy_us;
         self.wall_us += other.wall_us;
         self.max_us = self.max_us.max(other.max_us);
+        self.cpu_us += other.cpu_us;
+        self.blocked += other.blocked;
     }
 
     fn json(self, window: u64) -> Map<String, Value> {
@@ -159,6 +170,13 @@ impl Sum {
         row.insert("busyMs".into(), json!(ms(self.busy_us)));
         row.insert("wallMs".into(), json!(ms(self.wall_us)));
         row.insert("maxMs".into(), json!(ms(self.max_us)));
+        // Where a slow handler's polls went (RFD 0124 R3): on a CPU, or off it inside a poll,
+        // blocked (`blockedWaits` > 0: a lock or sync I/O) or preempted (none: a starved host).
+        if THREAD_USAGE {
+            row.insert("cpuMs".into(), json!(ms(self.cpu_us)));
+            row.insert("offCpuMs".into(), json!(ms(self.busy_us.saturating_sub(self.cpu_us))));
+            row.insert("blockedWaits".into(), json!(self.blocked));
+        }
         row.insert(
             "perMinute".into(),
             json!((self.requests as f64 * 60.0 / window.max(1) as f64 * 10.0).round() / 10.0),
@@ -219,20 +237,37 @@ impl CallerStats {
         wall: Duration,
         secs: u64,
     ) {
+        let time = HandlerTime::default();
+        time.busy_us.store(micros(busy), std::sync::atomic::Ordering::Relaxed);
+        self.observe_time_at(caller, method, &time, wall, secs);
+    }
+
+    /// `caller`'s `method` handler spent `time` inside polls and `wall` start to end, at `secs`.
+    pub fn observe_time_at(
+        &self,
+        caller: &Caller,
+        method: &str,
+        time: &HandlerTime,
+        wall: Duration,
+        secs: u64,
+    ) {
+        let load = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Relaxed);
         self.with(|state| {
             let entry = entry(state, caller, method);
             entry.last_secs = secs;
             let bucket = entry.bucket(secs);
             let wall = micros(wall);
-            bucket.busy_us = bucket.busy_us.saturating_add(micros(busy));
+            bucket.busy_us = bucket.busy_us.saturating_add(load(&time.busy_us));
+            bucket.cpu_us = bucket.cpu_us.saturating_add(load(&time.cpu_us));
+            bucket.blocked = bucket.blocked.saturating_add(load(&time.blocked));
             bucket.wall_us = bucket.wall_us.saturating_add(wall);
             bucket.max_us = bucket.max_us.max(wall);
         });
     }
 
-    /// [`Self::observe_handler_at`] now.
-    pub fn observe_handler(&self, caller: &Caller, method: &str, busy: Duration, wall: Duration) {
-        self.observe_handler_at(caller, method, busy, wall, now_secs());
+    /// [`Self::observe_time_at`] now.
+    pub fn observe_handler(&self, caller: &Caller, method: &str, time: &HandlerTime, wall: Duration) {
+        self.observe_time_at(caller, method, time, wall, now_secs());
     }
 
     /// [`Self::observe_request_at`] now.
@@ -387,16 +422,56 @@ fn runtime_json() -> Value {
     })
 }
 
-/// Polls `fut`, adding the time spent inside each poll to `busy` (microseconds).
-pub async fn polled<F: std::future::Future>(
-    fut: F,
-    busy: &std::sync::atomic::AtomicU64,
-) -> F::Output {
+/// Whether [`thread_usage`] reads this thread's CPU time and switches (Linux's
+/// `RUSAGE_THREAD`); elsewhere a handler's polls count wall time only.
+pub const THREAD_USAGE: bool = cfg!(target_os = "linux");
+
+/// A handler's time inside its polls: wall, on a CPU, and the times it blocked. A poll as long as
+/// its CPU time ran; one longer, with no block, sat preempted on the run queue (the starved
+/// daemon of the duress bigchat leg); one with blocks waited on a lock or sync I/O.
+#[derive(Default)]
+pub struct HandlerTime {
+    pub busy_us: std::sync::atomic::AtomicU64,
+    pub cpu_us: std::sync::atomic::AtomicU64,
+    pub blocked: std::sync::atomic::AtomicU64,
+}
+
+/// This thread's CPU time (microseconds) and voluntary context switches so far; zeros where
+/// [`THREAD_USAGE`] is false or the read fails.
+pub fn thread_usage() -> (u64, u64) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: an all-zero rusage is valid, and getrusage writes only into it.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: `usage` is a live, writable rusage for the call.
+        if unsafe { libc::getrusage(libc::RUSAGE_THREAD, &mut usage) } == 0 {
+            let us = |t: libc::timeval| {
+                u64::try_from(t.tv_sec).unwrap_or(0) * 1_000_000
+                    + u64::try_from(t.tv_usec).unwrap_or(0)
+            };
+            return (
+                us(usage.ru_utime) + us(usage.ru_stime),
+                u64::try_from(usage.ru_nvcsw).unwrap_or(0),
+            );
+        }
+    }
+    (0, 0)
+}
+
+/// Polls `fut`, adding each poll's wall time, CPU time and blocks to `time`.
+pub async fn polled<F: std::future::Future>(fut: F, time: &HandlerTime) -> F::Output {
     let mut fut = std::pin::pin!(fut);
     std::future::poll_fn(|cx| {
         let from = Instant::now();
+        let usage = THREAD_USAGE.then(thread_usage);
         let out = fut.as_mut().poll(cx);
-        busy.fetch_add(micros(from.elapsed()), std::sync::atomic::Ordering::Relaxed);
+        let relaxed = std::sync::atomic::Ordering::Relaxed;
+        time.busy_us.fetch_add(micros(from.elapsed()), relaxed);
+        if let Some((cpu, switches)) = usage {
+            let (cpu_now, switches_now) = thread_usage();
+            time.cpu_us.fetch_add(cpu_now.saturating_sub(cpu), relaxed);
+            time.blocked.fetch_add(switches_now.saturating_sub(switches), relaxed);
+        }
         out
     })
     .await
