@@ -25,8 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTIONS = ROOT / ".github" / "actions"
 
-# Any Mac overflow switch: CI_OVERFLOW_MAC today, a CI_OVERFLOW_MAC_* or *_MAC_OVERFLOW variant tomorrow.
-OVERFLOW_MAC = re.compile(r"vars\.(?:CI_OVERFLOW_MAC\w*|\w*MAC\w*OVERFLOW\w*)\b")
+# The Mac overflow switch, which holds a vendor label when on: CI_OVERFLOW_MAC or a CI_OVERFLOW_MAC_* split of it.
+# (CI_PAID_MACOS_OVERFLOW is a '1' flag between two macOS 15 labels whose pin row is 26.3; not this class.)
+OVERFLOW_MAC = re.compile(r"vars\.CI_OVERFLOW_MAC\w*\b")
 XCODE_PIN = re.compile(r"select-ci-xcode\.sh|xcode-pins\.txt|xcode-select\s+(?:-s|--switch)\b|\bDEVELOPER_DIR\s*[:=]")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", re.M)
 LOCAL_ACTION = re.compile(r"uses:\s*\./(\.github/actions/[A-Za-z0-9_./-]+)")
@@ -115,6 +116,7 @@ class OverflowMacXcodePinTest(unittest.TestCase):
         self.assertFalse(pinned(unpinned))
         self.assertFalse(OVERFLOW_MAC.search(runs_on(owned)))
         self.assertFalse(OVERFLOW_MAC.search(runs_on("    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}\n")))
+        self.assertFalse(OVERFLOW_MAC.search(runs_on("    runs-on: ${{ vars.CI_PAID_MACOS_OVERFLOW == '1' && 'x' || 'y' }}\n")))
 
 
 if __name__ == "__main__":
