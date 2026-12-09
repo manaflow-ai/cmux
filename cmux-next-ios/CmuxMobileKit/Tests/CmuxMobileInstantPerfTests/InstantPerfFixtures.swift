@@ -181,6 +181,15 @@ enum AgentChatFixture {
     static let small = generate(Spec(records: 40, seed: 0x4348_4154_0040, images: 1, subagentDepth: 1, subagentEvery: 6))
     /// A short chat a little over one open page (400 records), so a scroll up has a page to read.
     static let smallPaged = generate(Spec(records: 450, seed: 0x4348_4154_0450, images: 2))
+    /// A short chat whose newest records are made like god's: a 2 MB tool output just before the
+    /// open page, an image every couple of hundred records, subagents 5 deep. Its first older page
+    /// is a full one (``AcpmuxHub/olderBytes``), as god's is, so `chat_older_page` compares one
+    /// full page read at 1,500 records with one at 50,000: growth with the chat's length alone.
+    /// (``smallPaged`` reaches its start within its first older page: a partial page of about
+    /// two thirds the bytes, which made that ratio a measure of page bytes.)
+    static let smallFullPage = generate(Spec(
+        records: 1_500, seed: 0x4348_4154_C350, bigOutputs: [2_048 * 1024],
+        images: 6, subagentDepth: 5, subagentEvery: 150))
     /// 50,000 records over six months: tool outputs up to 2 MB, subagents 5 deep, 200 images.
     static let god = generate(Spec(
         records: 50_000, seed: 0x4348_4154_C350,
