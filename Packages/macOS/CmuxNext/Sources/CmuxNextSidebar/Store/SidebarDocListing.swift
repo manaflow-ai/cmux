@@ -128,7 +128,7 @@ extension SidebarDocProjection {
         }
         // When the op does not answer for a row, it draws neither archived nor pinned in its group.
         var marks = RustSidebarDocMarks.marks(of: rows, archived: projection.archived, pinned: projection.pinnedInGroup,
-                                              kept: drag.document?.marks).makeIterator()
+                                              kept: drag.document?.mirror.marks).makeIterator()
         func next() -> Op.MarksReply.Mark { marks.next() ?? .init(archived: false, pinned_in_group: false) }
         // A row whose marks stand is passed on as it is (nil here): a written workspace row gets storage of its own,
         // and the set that follows then knows no row as a copy of the one it shows (`SidebarWorkspace.isSameCopy`)

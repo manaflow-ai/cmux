@@ -1,7 +1,7 @@
 import Foundation
 
-/// The `marks` op's answers (`RustSidebarDocListing.MarksRequest`), kept by the document store while the document's
-/// archived items and in-group pins stay the same (`SidebarDocStore.marks`).
+/// The `marks` op's answers (`RustSidebarDocListing.MarksRequest`), kept with the document's mirror while the
+/// document's archived items and in-group pins stay the same (`SidebarMirror.marks`).
 ///
 /// The op answers each row from the row alone (its item, whether it is a group's member) and the two sets, so an
 /// answer stands for that row until a set changes. An arrange asked about every listed row on every set; this asks
@@ -23,7 +23,7 @@ import Foundation
     nonisolated init() {}
 
     /// Each row's marks, in `rows`' order. A row the op gives no answer for draws neither archived nor pinned.
-    /// `kept`: the document store's answers; with none (a list no document store arranges) every row is asked about.
+    /// `kept`: the answers the document's mirror holds; with none (a list no document store arranges) every row is asked about.
     static func marks(of rows: [Row], archived: Set<String>, pinned: Set<String>, kept: RustSidebarDocMarks?) -> [Mark] {
         if isOn, let kept { return kept.marks(of: rows, archived: archived, pinned: pinned) }
         return ask(rows, archived.sorted(), pinned.sorted()) ?? Array(repeating: Mark(archived: false, pinned_in_group: false), count: rows.count)
