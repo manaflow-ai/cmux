@@ -374,7 +374,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIn("needs.nightly-next-one.outputs.left != 'true'", one_line(job.get("if")))
         self.assertIs(job.get("continue-on-error"), True)
         self.assertNotIn("concurrency", job, "never cancelled")
-        self.assertIn("'glaeda-trusted-next-signing'", str(job.get("runs-on")))
+        runs_on = str(job.get("runs-on"))
+        self.assertIn("vars.CI_NIGHTLY_ONLY_RUNNER", runs_on)
+        self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
         env = job.get("env") or {}
         self.assertEqual(env.get("CMUX_CI_XCODE_APP"), "${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}")
         # The SDK major follows the pinned Xcode, so a 27.2 pin requires SDK 27.
@@ -401,7 +403,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        self.assertEqual(secrets, [read_r2, build, upload])
+        # The pinned CI-infra bootstrap runs twice before publication; the hold above keeps both
+        # secret-backed bootstrap steps behind the whole-Mac claim as well.
+        self.assertEqual(secrets, [3, 5, read_r2, build, upload])
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
