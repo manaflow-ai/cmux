@@ -311,7 +311,10 @@ import Testing
     func aClosedBrowserTabItsPaneKeepsStaysWithItsPageUntilTheNextTabPaints() async throws {
         let rig = try Rig()
         defer { rig.close() }
+        // Both limits on clocks that never move: the hold's short limit is a few frames of real time, which a loaded
+        // run passed before the next tab painted here, so the hold ended by its limit and the work ran early.
         rig.pane.closedKeeps.clock = ManualClock()
+        rig.pane.view.paintHold.clock = ManualClock()
         let browser = rig.browserTab("closing")
         let notes = try rig.coldPageTab()
         rig.select(browser.key)
