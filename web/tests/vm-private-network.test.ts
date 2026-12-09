@@ -1020,16 +1020,29 @@ describe("team tunnel reconciliation", () => {
     expect(result.networks.map((network) => network.id)).toEqual([NETWORK.id, TEAM_NETWORK.id, TEAM_2.id]);
   });
 
-  test("a partial team list (selected team only) attaches but never detaches other team networks", async () => {
+  test.each(["enroll", "read"] as const)("%s only returns already attached team networks when membership is incomplete", async (operation) => {
     const calls = newGatewayCalls();
     const live = providerTunnel({ attachments: [
       { networkId: NETWORK.id, addressV4: "10.40.0.2", addressV6: "fd00:40::2" },
       { networkId: TEAM_2.id, addressV4: "10.60.0.2", addressV6: "fd60::2" },
+      { networkId: "vpc-unlisted", addressV4: "10.70.0.2", addressV6: null },
     ] });
-    const result = await enroll(["team-1"], testRepo({ network: networkRow(), tunnel: tunnelRow() }), testGateway({ calls, getTunnel: live, teamNetworks: [TEAM_NETWORK, TEAM_2] }), false);
-    expect(calls.attachTunnelNetwork).toEqual([TEAM_NETWORK.id]);
+    const repo = testRepo({ network: networkRow(), tunnel: tunnelRow() });
+    const gateway = testGateway({ calls, getTunnel: live, teamNetworks: [TEAM_NETWORK, TEAM_2] });
+    const teamIds = ["team-1", "team-2"];
+    const result = operation === "enroll"
+      ? await enroll(teamIds, repo, gateway, false)
+      : await Effect.runPromise(readVmTunnel({
+        userId: "user-1",
+        provider: "freestyle",
+        deviceFingerprint: "device-1",
+        tunnelPurpose: "browser",
+        teamIds,
+        teamIdsComplete: false,
+      }).pipe(Effect.provide(layerFor(repo, gateway))));
+    expect(calls.attachTunnelNetwork).toEqual([]);
     expect(calls.detachTunnelNetwork).toEqual([]);
-    expect(result.networks.map((network) => network.id)).toEqual([NETWORK.id, TEAM_NETWORK.id]);
+    expect(result.networks.map((network) => network.id)).toEqual([NETWORK.id, TEAM_2.id]);
   });
 
   test("a team network lookup failure attaches the rest but keeps every existing attachment", async () => {
@@ -1084,6 +1097,7 @@ describe("team tunnel reconciliation", () => {
       deviceFingerprint: "device-1",
       tunnelPurpose: "browser",
       teamIds: ["team-1"],
+      teamIdsComplete: true,
     }).pipe(Effect.provide(layerFor(testRepo({ network: networkRow(), tunnel: tunnelRow() }), testGateway({ calls, teamNetworks: [TEAM_NETWORK] })))));
     expect(calls.attachTunnelNetwork).toEqual([TEAM_NETWORK.id]);
     expect(result.networks.map((network) => network.id)).toEqual([NETWORK.id, TEAM_NETWORK.id]);
