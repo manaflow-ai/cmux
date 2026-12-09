@@ -1344,6 +1344,10 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
     }
     if waits_on_harness(spec) {
         meta["waitStart"] = json!(true);
+        // A Chief turn is the person's own reply, so a saturated host's hold must not refuse it: 2026-12-08 22:30 PT
+        // to 12-09 07:40 PT every Chief turn failed "new session refused: cosmic-gray ... past its cap of 16, and is
+        // saturated" (38 in a row). Subagents and peers stay subject to the hold.
+        meta[FORCE_ADMIT] = json!(true);
     }
     if is_compactor(spec) {
         meta["throwaway"] = json!(true);
