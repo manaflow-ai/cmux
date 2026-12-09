@@ -1248,8 +1248,19 @@ private final class SystemKeyboardSettings {
             } else if settings.cells.count > 0 {
                 settings.cells.element(boundBy: 0).tap()
             }
+            // On iOS 27.2, "Add New Keyboard" then shows a Layout section ("Arabic – Standard", ...)
+            // and Done stays disabled until a layout is picked: take the first.
+            let layout = settings.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "\(language) ")).firstMatch
+            if layout.waitForExistence(timeout: 2), layout.isHittable {
+                layout.tap()
+                log.append("layout \(layout.label)")
+            }
             // A choice that adds at once goes back to the list itself.
-            if done.exists { done.tap() }
+            if done.exists {
+                let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: done)
+                if XCTWaiter.wait(for: [enabled], timeout: 3) != .completed { log.append("Done stayed disabled") }
+                if done.exists { done.tap() }
+            }
         }
         // Back on the Keyboards list: the add sheet gone (its search page and the language's page, which
         // list the language too), then the list's title and its "Add New Keyboard" row.
