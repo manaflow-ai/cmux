@@ -208,12 +208,51 @@ def all_slots(hosts: list[str]) -> list[dict]:
     return slots
 
 
+def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
+    """The one answer to "is this slot free?", read by status, lease and pick alike (2026-12-09: status printed
+    `free` for a slot still in setup and lease then refused it with a bare "no free slot"). Returns (phase, detail),
+    phase one of: none, leased, unhealthy, setup, busy, down, free. `setup` covers a first setup and the move back to
+    the base branch after a release. `free` (and `down`, whose app a lease starts) are leasable; so is a slot only
+    keep-warm is building on, which a lease preempts (detail says so)."""
+    now = time.time() if now is None else now
+    if not s.get("slot"):
+        return "none", str(s.get("error") or "no slot set up")
+    lease = s.get("lease")
+    if lease and not lease.get("lapsed") and (lease.get("expires_at") or 0) > now:
+        return "leased", f"{lease.get('holder')} ({lease.get('id')}, {int((lease.get('expires_at') or 0) - now)} s left)"
+    unmet = s.get("unhealthy")
+    if unmet or s.get("state") == "unhealthy":
+        return "unhealthy", "; ".join(unmet) if isinstance(unmet, list) else str(unmet or "unhealthy")
+    owner = str(s.get("owner") or "")
+    since = s.get("busy_since")
+    age = f"{int(now - since)} s in" if s.get("busy") and since else None
+    if not s.get("ready"):
+        if s.get("busy") and owner == KEEP_WARM_OWNER:
+            what = f"moving back to {BASE_BRANCH}"
+        elif s.get("busy"):
+            what = owner or "setup running"
+        else:
+            what = "not set up yet; `loop setup HOST --slot NAME`"
+        return "setup", ", ".join(x for x in (what, age) if x)
+    if s.get("busy"):
+        if owner == KEEP_WARM_OWNER:
+            return "free", "keep-warm is building here; a lease preempts it"
+        return "busy", ", ".join(x for x in (owner, age) if x)
+    if s.get("running") is False or s.get("state") == "down":
+        return "down", "app not running; a lease starts it"
+    return "free", ""
+
+
+def slot_is_free(s: dict, now: float | None = None) -> bool:
+    return slot_phase(s, now)[0] in ("free", "down")
+
+
 def choose(slots: list[dict], branch: str | None) -> dict | None:
-    ready = [s for s in slots if s.get("slot") and s.get("ready")]
+    ready = [s for s in slots if slot_phase(s)[0] in ("free", "down", "busy")]
     if not ready:
         return None
     def key(s):
-        return (s.get("busy", False), s.get("branch") != branch, (s.get("load") or [99])[0])
+        return (slot_phase(s)[0] == "busy", s.get("branch") != branch, (s.get("load") or [99])[0])
     return sorted(ready, key=key)[0]
 
 
@@ -340,11 +379,10 @@ def cmd_status(args) -> int:
             print(f"{s['host']}: no slot ({s.get('error') or 'none set up'})")
             continue
         last = s.get("last") or {}
-        lease = s.get("lease") or {}
-        held = (f"LEASED {lease.get('holder')} ({lease.get('id')}, {int(lease.get('expires_at', 0) - time.time())} s left)"
-                if lease and not lease.get("lapsed") else None)
-        unhealthy = "UNHEALTHY " + "; ".join(s["unhealthy"]) if s.get("unhealthy") else None
-        print(f"{s['host']}/{s['slot']}  {held or ('BUSY ' + str(s.get('owner')) if s.get('busy') else unhealthy or 'free')}  "
+        phase, detail = slot_phase(s)
+        word = {"free": "free", "down": "free (app down)"}.get(phase, phase.upper())
+        verdict = f"{word} {detail}".strip() if phase not in ("free", "down") else (f"{word} ({detail})" if detail else word)
+        print(f"{s['host']}/{s['slot']}  {verdict}  "
               f"{s.get('branch')} @ {str(s.get('sha'))[:12]} (built {str(s.get('built_sha'))[:12]})  "
               f"last: {last.get('rung')} {last.get('total_s')} s  load {s.get('load')}")
     return 0
@@ -396,9 +434,25 @@ def split_lease(lease_id: str) -> tuple[str, str, str]:
 
 
 def lease_free(s: dict, now: float) -> bool:
-    lease = s.get("lease")
-    return (bool(s.get("slot") and s.get("ready")) and s.get("state") != "unhealthy" and not s.get("unhealthy")
-            and (not lease or (lease.get("expires_at") or 0) <= now))
+    return slot_is_free(s, now)
+
+
+def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
+    """Why lease found nothing, in the slots' own words (the same phases `status` prints)."""
+    rows = [s for s in slots if not want_slot or s.get("slot") == want_slot]
+    if not rows:
+        return f"no slot {want_slot} set up on the asked host(s)" if want_slot else "no slot set up; `loop setup HOST`"
+    parts = []
+    for s in rows:
+        phase, detail = slot_phase(s, now)
+        who = f"{s.get('host')}/{s.get('slot')}" if s.get("slot") else str(s.get("host"))
+        if phase == "setup":
+            parts.append(f"slot {who} is setting up ({detail}); retry in a minute or lease another slot")
+        elif phase == "none":
+            parts.append(f"{who}: {detail}")
+        else:
+            parts.append(f"slot {who} is {phase} ({detail})" if detail else f"slot {who} is {phase}")
+    return "no free slot: " + "; ".join(parts)
 
 
 def cmd_lease(args) -> int:
@@ -410,12 +464,15 @@ def cmd_lease(args) -> int:
     slots = all_slots(hosts)
     now = time.time()
     free = [s for s in slots if lease_free(s, now) and (not args.slot or s.get("slot") == args.slot)]
+    for s in slots:
+        s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
     free.sort(key=lambda s: (s.get("state") == "busy" and s.get("owner") != KEEP_WARM_OWNER,
                              s.get("branch") != args.branch, (s.get("load") or [99])[0]))
     target = ["--sha", args.sha] if args.sha else ["--pr", str(args.pr)] if args.pr else ["--branch", args.branch]
-    last = {"ok": False, "error": "no free slot", "slots": [
-        {"host": s.get("host"), "slot": s.get("slot"), "state": s.get("state"), "lease": s.get("lease")} for s in slots]}
+    last = {"ok": False, "error": no_free_error(slots, args.slot, now), "slots": [
+        {"host": s.get("host"), "slot": s.get("slot"), "state": s.get("phase"), "detail": s.get("phase_detail"),
+         "lease": s.get("lease")} for s in slots]}
     for s in free:
         host, slot = s["host"], s["slot"]
         lease_id = f"{host}:{slot}:{secrets.token_hex(4)}"
@@ -458,7 +515,8 @@ def cmd_lease(args) -> int:
         out["release"] = f"{here} release --lease {lease_id}"
         print(json.dumps(out) if args.json else json.dumps(out, indent=2))
         return 0 if out.get("ok") else 1
-    print(json.dumps(last) if args.json else f"loop lease: {last.get('error')}")
+    # Exit 4 always prints its JSON, with or without --json: a caller that parses it must not get a bare line.
+    print(json.dumps(last))
     return EXIT_NONE_FREE
 
 
@@ -1994,7 +2052,8 @@ def _remote_lease(args) -> int:
     state = load_state(p)
     out: dict = {"ok": False, "slot": args.slot, "side": side_name(args.slot), "window": window_title(args.slot)}
     if not state.get("ready"):
-        out["error"] = f"slot-{args.slot} is not set up"
+        phase, detail = slot_phase({**state, "slot": args.slot})
+        out["error"] = f"slot {args.slot} is setting up ({detail})" if phase == "setup" else f"slot-{args.slot} is not set up"
         print(json.dumps(out))
         return EXIT_NONE_FREE
     unmet = slot_unmet(p, state)
