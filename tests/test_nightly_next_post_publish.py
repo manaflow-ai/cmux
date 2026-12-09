@@ -161,9 +161,12 @@ if sorted(runnable) != sorted(POST_PUBLISH_JOBS):
 
 reel = job("publish-nightly-reel")
 discovery = reel.index("name: Find the PRs with clips")
+wrapper = reel.find("name: Enable GitHub API retries for reel publication")
+if not 0 <= wrapper < discovery:
+    failures.append("the GitHub API wrapper must be installed before reel discovery")
 if 'GH_BUDGET_WAIT_MAX_SECONDS: "0"' not in reel or "--clip-count" not in reel:
     failures.append("reel discovery must be read-only and never wait for quota to reset")
-for name in ("Enable GitHub API retries for reel publication", "Install ffmpeg", "Build and publish the reel"):
+for name in ("Install ffmpeg", "Build and publish the reel"):
     step = re.search(rf"^      - name: {re.escape(name)}\n(.*)$", reel, re.MULTILINE)
     if not step or step.start() <= discovery or step.group(1).strip() != "if: steps.clips.outputs.found != 'false'":
         failures.append(f"the reel must skip {name!r} when discovery finds no clips")
