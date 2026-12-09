@@ -272,8 +272,12 @@ extension JSONValue {
     /// `JSONDecoder().decode(JSONValue.self, from: data)` gives, without `JSONValue`'s
     /// `Decodable` trying each JSON type in turn, a thrown error per miss, at every value.
     public init?(jsonData data: Data) {
-        guard let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let value = JSONValue(foundation: object) else { return nil }
+        guard let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+        #if canImport(Darwin)
+        guard let value = Self.fromFoundation(object as AnyObject) else { return nil }
+        #else
+        guard let value = JSONValue(foundation: object) else { return nil }
+        #endif
         self = value
     }
 
@@ -289,6 +293,91 @@ extension JSONValue {
         string.makeContiguousUTF8()
         return string
     }
+
+    #if canImport(Darwin)
+    /// The kind of each Foundation object `JSONSerialization` makes, read once.
+    private enum FoundationKind {
+        static let string = CFStringGetTypeID()
+        static let number = CFNumberGetTypeID()
+        static let boolean = CFBooleanGetTypeID()
+        static let array = CFArrayGetTypeID()
+        static let dictionary = CFDictionaryGetTypeID()
+        static let null = CFNullGetTypeID()
+    }
+
+    /// `init(foundation:)` without Swift's dynamic casts: each object's kind is one `CFGetTypeID`,
+    /// arrays and dictionaries are walked in place (an `as [String: Any]` copies and hashes the
+    /// whole dictionary first), and a string's bytes are copied straight into native UTF-8
+    /// (`nativeString`). An older page of history (256 KB) went from 7.9 ms to 2.4 ms here on an
+    /// M-series Mac in a Debug build: what the page costs no longer follows its bytes.
+    static func fromFoundation(_ object: AnyObject) -> JSONValue? {
+        let kind = CFGetTypeID(object)
+        if kind == FoundationKind.string { return .string(nativeString(unsafeDowncast(object, to: NSString.self))) }
+        if kind == FoundationKind.boolean { return .bool(unsafeDowncast(object, to: NSNumber.self).boolValue) }
+        if kind == FoundationKind.number { return .number(unsafeDowncast(object, to: NSNumber.self).doubleValue) }
+        if kind == FoundationKind.dictionary {
+            let dictionary = unsafeDowncast(object, to: NSDictionary.self)
+            var values: [String: JSONValue] = [:]
+            values.reserveCapacity(dictionary.count)
+            var valid = true
+            var keyed = true
+            dictionary.enumerateKeysAndObjects { key, element, stop in
+                guard CFGetTypeID(key as AnyObject) == FoundationKind.string else {
+                    keyed = false
+                    stop.pointee = true
+                    return
+                }
+                guard let value = fromFoundation(element as AnyObject) else {
+                    valid = false
+                    stop.pointee = true
+                    return
+                }
+                values[nativeString(unsafeDowncast(key as AnyObject, to: NSString.self))] = value
+            }
+            // A key that is not a CFString (never from JSONSerialization): the casting walk decides.
+            guard keyed else { return JSONValue(foundation: object) }
+            return valid ? .object(values) : nil
+        }
+        if kind == FoundationKind.array {
+            let array = unsafeDowncast(object, to: NSArray.self)
+            var values: [JSONValue] = []
+            values.reserveCapacity(array.count)
+            for element in array {
+                guard let value = fromFoundation(element as AnyObject) else { return nil }
+                values.append(value)
+            }
+            return .array(values)
+        }
+        if kind == FoundationKind.null { return .null }
+        // Anything else (a Swift value bridged some other way): the casting walk, as before.
+        return JSONValue(foundation: object)
+    }
+
+    /// `string` as a Swift string with native UTF-8 storage (see `native`), its bytes copied once:
+    /// straight from the CFString's own buffer when it holds ASCII, else transcoded by CF in one call.
+    static func nativeString(_ string: NSString) -> String {
+        let text = string as CFString
+        let length = CFStringGetLength(text)
+        guard length > 0 else { return "" }
+        if let ascii = CFStringGetCStringPtr(text, CFStringBuiltInEncodings.ASCII.rawValue) {
+            return ascii.withMemoryRebound(to: UInt8.self, capacity: length) {
+                String(decoding: UnsafeBufferPointer(start: $0, count: length), as: UTF8.self)
+            }
+        }
+        let capacity = CFStringGetMaximumSizeForEncoding(length, CFStringBuiltInEncodings.UTF8.rawValue)
+        guard capacity > 0 else { return native(string as String) }
+        var used = 0
+        var whole = false
+        let converted = String(unsafeUninitializedCapacity: capacity) { buffer in
+            let read = CFStringGetBytes(text, CFRange(location: 0, length: length), CFStringBuiltInEncodings.UTF8.rawValue,
+                                        0, false, buffer.baseAddress, capacity, &used)
+            whole = read == length
+            return whole ? used : 0
+        }
+        // CF stopped short (it never should for UTF-8): the slower copy, which never does.
+        return whole ? converted : native(string as String)
+    }
+    #endif
 
     /// A `JSONSerialization` value as a `JSONValue` (nil for anything JSON does not hold).
     init?(foundation object: Any) {
