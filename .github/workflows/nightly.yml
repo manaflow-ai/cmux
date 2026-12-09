@@ -319,7 +319,7 @@ jobs:
       contents: read
     if: *nightly-decision
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-decide-comments.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 50
     outputs:
       should_build: ${{ steps.decide.outputs.should_build }}
@@ -8589,6 +8589,8 @@ jobs:
             scripts
             .github/actions/pr-media-publish
       - *download-artifact-step
+      - name: Enable GitHub API retries for reel publication
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 90
       - name: Find the PRs with clips
         id: clips
         continue-on-error: true
@@ -8616,9 +8618,6 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               print(line, file=summary)
           PY
-      - name: Enable GitHub API retries for reel publication
-        if: steps.clips.outputs.found != 'false'
-        run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Install ffmpeg
         if: steps.clips.outputs.found != 'false'
         timeout-minutes: 10
