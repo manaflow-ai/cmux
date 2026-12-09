@@ -937,7 +937,6 @@ impl Chat {
                     .then_some(())
             })
             .is_some();
-        let live = self.live_records();
         let closed: Vec<Value> = {
             let inbox = self.conn.inbox.0.lock().unwrap();
             inbox.chat.iter().filter(|e| e["event"] == "agent-session-closed").cloned().collect()
@@ -960,6 +959,20 @@ impl Chat {
         let seqs = |records: &[Value]| -> Vec<u64> {
             records.iter().filter_map(|record| record["seq"].as_u64()).collect()
         };
+        // Records written after the turn end (its usage, the state) can reach the log before
+        // they reach the attachment: wait for the live stream to reach the log's last one.
+        let last = seqs(&logged).last().copied().unwrap_or(0);
+        let _ = self.conn.wait(WAIT, |inbox| {
+            inbox
+                .chat
+                .iter()
+                .any(|event| {
+                    event["event"] == "agent-session-record"
+                        && event["record"]["seq"].as_u64().is_some_and(|seq| seq >= last)
+                })
+                .then_some(())
+        });
+        let live = self.live_records();
         let (live_seqs, logged_seqs) = (seqs(&live), seqs(&logged));
         let ordered = live_seqs.windows(2).all(|pair| pair[0] < pair[1]);
         let words = ticks_in(&live);
