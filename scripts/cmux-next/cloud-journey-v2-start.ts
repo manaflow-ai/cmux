@@ -21,6 +21,21 @@ export type V2Call = (method: string, route: string, body?: unknown, timeoutMs?:
 export type V2Marks = Partial<Record<"received" | "machine_claimed" | "machine_ready" | "session_sent" | "session_ready" | "prompt_sent" | "first_text" | "turn_end", number>> & { path?: string };
 export type V2Thread = { id: string; machineId: string | null; status: string; marks: V2Marks };
 
+/** A caller of the platform API (the journey's Api): its raw call and the bearer it sends. */
+export type V2Api = { raw: (method: string, route: string, body?: unknown, timeoutMs?: number) => Promise<V2Answer>; bearer?: string | null };
+
+/**
+ * Who a v2 start calls as: the install's minted cmux access token (it carries a team claim), as the cmux app's own v2
+ * calls do. v2 makes a chat's machine through the platform's chat-machine route with the caller's own bearer, and
+ * that route refuses a Stack session such as the CI job's OIDC sign-in ("machine.unauthorized: a cmux access token
+ * with a team claim is required", run 48221338832, 2026-12-09), so every production stub run fell back to the cold v1
+ * create. With no minted token the session is used, and v2's refusal names why in "start via".
+ */
+export function v2CallAs(install: V2Api, session: V2Api): V2Call {
+  const api = install.bearer ? install : session;
+  return (method, route, body, timeoutMs) => api.raw(method, route, body, timeoutMs);
+}
+
 /** v2 said no, or is not there: the reason, for the step's detail and the fallback. */
 export class V2Refused extends Error {}
 
