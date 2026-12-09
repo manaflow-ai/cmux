@@ -1,15 +1,12 @@
 # Remote Spaces: a Space has a default computer; workspaces may be mixed
 
-Status: design, 2026-12-09. Builds on https://github.com/manaflow-ai/cmux/pull/78366 (a Space
+Status: design, 2026-12-09, revision 2. Builds on https://github.com/manaflow-ai/cmux/pull/78366 (a Space
 has a Computer: This Mac or an SSH host; Cmd-N there makes the workspace on the host; a
 loopback link from a remote pane opens in a cmux Chromium split).
 
-Builds on, and does not replace: `data-model.md` 1 and 3 (sessions, the three layers of
-ownership, a space's `default_session_id` and `defaults.cwd`), `remote-localhost.md` (the
-loopback forward and the per-machine browser store), `workspace-proxy-DESIGN.md` (port
-discovery), `remote-groups-DESIGN.md` (a machine as a sidebar section, health states),
-`add-machine-DESIGN.md` (enroll and doctor), `remote-state-ownership.md` (who owns what state
-for a workspace on another machine).
+This design is made from first principles (Lawrence, 2026-12-09: no older plan is a basis).
+Evidence is the scenarios below, the code, and measurements. Where an older plan file says
+something else, this file wins.
 
 ## 0. Decisions (Lawrence, 2026-12-09)
 
@@ -24,10 +21,14 @@ for a workspace on another machine).
 | D7 | An agent chat on an SSH host uses **the host's own sign-in**. Nothing is copied from this Mac. With no sign-in on the host, the chat offers Sign In, which runs the login on the host. This is the rule for now; a better one comes later. |
 | D8 | Moving a workspace to a Space with another default computer **moves the row only**. No process moves. The row shows a computer mark while it is not on the Space's default. |
 | D9 | Build and prove the full flow on an **SSH host first**. Cloud follows on the same code path. |
+| D10 | Hosts are **macOS, Linux and Windows**. Each is proved on a real machine. |
+| D11 | **One transport.** No peer-to-peer library with third-party relays in the daemon; the existing one is removed. The design must fit locked-down company networks (section 4). |
+| D12 | Enrollment: **SSH once, then device keys.** A host with no SSH server shows a one-time code. |
+| D13 | A browser tab's `localhost` requests enter the session **inside the browser engine**. No listening port on this Mac. |
 
 ## 1. The model in five rules
 
-1. **A terminal and a chat run where they were made** and stay there (`data-model.md` 1.2a).
+1. **A terminal and a chat run where they were made** and stay there.
    Only a person's explicit "Re-create on…" starts a new process on another computer.
 2. **A workspace's layout has one home** (its home session). A tab of another computer in it
    is a reference (`remote terminal`), drawn by this Mac's app. This is what "mixed" means.
@@ -139,71 +140,173 @@ Each scenario names the expected result. Section 5 maps them to slices.
   its selected workspace. A Space whose computer is offline still opens at once.
 - S28. Space dots show the computer kind when the Space has no icon of its own, and a state
   dot only when the computer needs attention (offline, sign-in needed).
-- S29. Every action here has a palette entry, a CLI verb and an MCP action
-  (`spaces-overhaul-DESIGN.md`).
+- S29. Every action here has a palette entry, a CLI verb and an MCP action.
 
-## 3. What exists, what is missing
+## 3. Constraints from where people work
 
-| Piece | State |
+A design that works only on a home network is not adoptable. The limits that decide it:
+
+| Where | What is true there |
 | --- | --- |
-| Space default computer (SSH), remote Cmd-N, loopback link split, ask before install | #78366; no proof yet against a real host |
-| Loopback forward, per-machine browser store, computer mark on the tab (Chromium) | built (`remote-localhost.md`) |
-| `terminal-ports` daemon command | built; no app UI uses it |
-| Machine sections, health states, reconnect | built (`remote-groups-DESIGN.md`) |
-| Change or clear a Space's computer after creation (S8) | missing |
-| Space folder on a remote computer, with a folder browser (S5) | `defaults.cwd` exists; no remote picker in Space settings |
-| Focused-pane inheritance across computers (S13), "New Terminal on…" (S12) | to check; fill gaps |
-| Link computer = printing terminal's computer in a mixed workspace (S14, S15) | #78366 covers remote panes of a remote workspace; mixed case to check |
-| Port mark (S4) | missing |
-| Host-side open-in-browser helper and Sign In callback (S9, S10) | missing |
-| Row computer mark when not on the Space default (S19) | missing |
-| Cloud as a Space computer, machine per workspace (S20 to S26) | missing |
-| Behavior proof of S2, S3, S6, S7 on a real SSH host | missing |
+| Company laptop to company server | The approved path is SSH, often through a bastion, with short-lived certificates or hardware keys. Outbound UDP is blocked. New listening ports on a server need a change request. Traffic to a third party's relay breaks data rules. |
+| Company laptop on a web proxy | Only HTTPS on port 443 leaves, through a proxy that may inspect TLS. |
+| Managed devices | An administrator must be able to turn remote access off, or limit how it connects, in a way a user cannot override. Security tools flag unknown listeners and unknown long-lived processes. |
+| Home, laptop to a desktop or a mini | Both behind NAT, no SSH from outside, often a private mesh network. |
+| Cloud machine | No inbound route at all; only the machine's outbound connection to the service. |
+| Windows host | Often no SSH server. No Unix sockets in old builds, different service model. |
+| Any | Laptops sleep and change networks many times a day. A terminal must not die and a dev-server page must not hang because of it. |
 
-## 4. Rules for the hard cases
+So: no dependence on UDP, on hole punching, on a relay someone else runs, on an account, on
+an inbound port, or on a specific private-network product. Each of those may make a path
+faster; none may be required.
+
+## 4. Transport: one session, any carrier
+
+### 4.1 The split
+
+Two layers with one job each.
+
+- **Session** (ours, one implementation in Rust, same on macOS, Linux, Windows): an
+  end-to-end encrypted, authenticated, multiplexed, resumable connection between one client
+  device key and one host device key.
+- **Carrier**: any ordered byte pipe. It adds reach. It is never trusted: a carrier sees only
+  ciphertext and cannot read, change or inject session data.
+
+Because trust is in the session, the same host can be reached by a company-approved path
+and by a relay with exactly the same rights and the same audit record.
+
+### 4.2 Session
+
+| Property | Rule |
+| --- | --- |
+| Keys | Each install has one device key pair, made on the device and never exported (in the platform key store where one exists). A host keeps a list of client keys it admits; a client keeps the host key it enrolled. |
+| Handshake | Mutual authentication of the two static keys with forward secrecy (a standard Noise pattern; the workspace already carries a Noise library). The host answers nothing but a fixed refusal to an unknown key. |
+| Streams | Typed, flow-controlled binary streams: control, one per terminal, one per forwarded TCP connection, file transfer. Interactive streams (keys, terminal output) are scheduled before bulk streams. No text encoding of payload bytes. |
+| Resume | The session outlives its carrier. Each side numbers and acknowledges stream data and keeps what is not acknowledged, within a byte budget. After a carrier drop the client connects on any carrier, proves the same key, and both sides continue from the acknowledged point. A terminal attach, a running command, and an open forwarded connection survive a sleep or a network change. When the budget is exceeded or the host restarted, the session reports a clean reset and streams reattach from host state. |
+| Liveness | Driven by carrier events and operating system network-change and wake notifications. No polling timer. |
+| Versions | Capabilities are exchanged in the handshake; each side keeps working with an older peer for the capabilities both have. |
+
+### 4.3 Carriers
+
+| Carrier | For | Needs | Notes |
+| --- | --- | --- | --- |
+| **SSH** | company servers, any machine you can `ssh` to | the person's own `ssh` and its config (bastions, certificates, hardware keys) | no new port, no listener, nothing new for a firewall to allow. The remote end is the host's cmux started by the SSH login. Always available; the enrollment path. |
+| **Direct** | same LAN, VPN, private mesh network | the host listens on TCP on addresses the person named | off by default; bound to named interfaces only, never to all; one TCP port; works where UDP is blocked. |
+| **Relay** | NAT both sides, Cloud machines, web proxies | both ends make an outbound HTTPS WebSocket on port 443 to a relay | passes web proxies and TLS inspection because the session inside is end-to-end. A company may run its own relay; the relay is one small stateless program. No relay is used unless configured. |
+
+The client keeps an ordered list of routes per host and uses the first that answers; a
+better route found later takes over at a resume point with no visible change. A route is
+data (kind and address), so an administrator can pin it.
+
+Removed over time, because the session over these three carriers covers them: the
+peer-to-peer library and its relays, the userspace WireGuard overlay as a transport, the
+separate private-mesh host listener protocol, text-framed stream forwarding, and any path
+that needs UDP. Each removal is its own change after the session carries its traffic.
+
+### 4.4 Enrollment (D12)
+
+1. **By SSH.** The first connect runs over the person's SSH login. After the one consent
+   (D6) cmux installs itself on the host for that user, and the two sides exchange device
+   public keys inside the SSH channel. SSH has already proved who the person is on that
+   host. From then on any carrier works by key.
+2. **By code.** For a host with no SSH server: the person runs one command on the host; it
+   shows a short one-time code that expires in minutes; the person types it on the client.
+   The code authenticates the key exchange and is useless afterwards.
+3. **Cloud machines** are enrolled by the service that created them, for the account that
+   owns them.
+
+Removing a host or a client deletes its key on the other side at once. A host lists its
+admitted client keys with their last use.
+
+### 4.5 Private mesh networks (for example Tailscale)
+
+What a mesh network gives is reach and names; we use both and require neither.
+
+- **A path.** A host on a mesh network may listen for the Direct carrier on its mesh address
+  only. Reach then needs no SSH server and survives a move between networks.
+- **A machine list.** The Computer row offers the person's own mesh machines, and marks the
+  ones that already run cmux.
+- **Enrollment proof, opt-in on the host.** A host may accept "the mesh network says this
+  caller is the machine's owner" as the proof for step 4.4, in place of the SSH login or the
+  code. Default: owner only, never a tagged or shared-in device, never anyone else on the
+  network without an explicit allow. After enrollment trust is the device key; the mesh
+  identity is checked in addition on that carrier, not instead.
+- **No anonymous listener.** There is no flag that admits a caller with no key.
+- **No embedded mesh node in the daemon.** It would bring a second toolchain and a second
+  key store into every build for a case SSH and the relay already cover. A machine without
+  the mesh client installed uses SSH or the relay.
+- A bare host name tries its routes in a fixed order and remembers the one that worked.
+
+### 4.6 Administrator policy
+
+One policy file per machine, readable by all and writable only by the administrator, plus
+the platform's managed-settings channel (configuration profile on macOS, policy registry on
+Windows). Keys: remote access on or off; carriers allowed; relay addresses allowed;
+enrollment by code and by mesh identity on or off; minimum version. Where several sources
+set a key, the strictest value wins. An unreadable or wrongly owned policy turns every
+controlled feature off. A refusal names the feature and who manages the device. No flag,
+environment variable or user setting can point cmux at another policy. A status command
+prints each feature as allowed or locked and why.
+
+### 4.7 What runs on a host
+
+One user-level program, started on demand by the first connect and kept by the user's
+service manager (launchd agent, systemd user unit, a per-user task on Windows). No root, no
+system service, no kernel part, no open port unless the Direct carrier is turned on. It
+keeps terminals alive across its own update and restart on every host operating system;
+where an operating system cannot do that yet, the Space says so before the person relies on
+it.
+
+## 5. Browser path (D13)
+
+- cmux's Chromium build asks the app, per tab, where a loopback request goes. For a tab of a
+  remote computer the request body and response ride a session stream to the host, which
+  connects to its own loopback. No proxy port, no listener, nothing another local process
+  can reach, and the first request of a new store cannot miss the route.
+- The rule that picks the computer is D4. A page cannot choose or change it.
+- Only literal loopback names route to the computer. A public name that resolves to a
+  loopback address is refused on both ends. A remote computer's page cannot reach this Mac's
+  loopback or private networks.
+- One cookie and storage partition per (browser profile, computer).
+- The host learns which ports listen for a terminal from the operating system for that
+  terminal's own process group where the platform allows it, and from the URL the program
+  printed for the exact address to open.
+- Until the engine change ships, the existing in-app loopback proxy stays as the path. It is
+  removed in the same release that ships the engine change.
+- A tab on the system web engine cannot do this today; a loopback link from a remote
+  terminal opens in the Chromium engine.
+
+## 6. Rules for the hard cases
 
 - **Which computer a thing is on is stored with the thing**, never derived from the Space at
-  read time. Changing a Space's computer therefore changes nothing that exists.
-- **Offline is a state of a pane, a row and a Space**, each from the same link state
-  (`MachineRegistry`). No timer polls; reconnect runs on wake, network change, app
-  activation and a capped backoff.
-- **Install consent (D6)** is saved per host key fingerprint on this Mac. A changed host key
-  asks again. An update of an already approved host is silent and shows in Check Machine.
-- **Host-requested browser opens (S10)** go app-ward over the control connection as a
-  request the app may refuse. The app accepts it only for a URL whose host is a loopback
-  name (the page then goes through the forward) or for an http(s) URL from a terminal the
-  person typed into in the last minutes; all others wait for a click on the tab's mark. The
-  request can never name a computer: the app uses the sender's.
+  read time. Changing a Space's computer changes nothing that exists.
+- **Offline is a state of a pane, a row and a Space**, each from the session state.
+- **Install consent (D6)** is saved per host key. A changed host key asks again.
+- **Host-requested browser opens (S10)** are a request from host to client that the client
+  may refuse. It can never name a computer: the client uses the sender's. It opens at once
+  only for a loopback URL, or for an http(s) URL from a terminal the person is attending;
+  everything else waits for a click on the tab's mark.
 - **Cloud machine life cycle (D5)** belongs to the workspace that created the machine. A pane
-  from another workspace on that machine is a guest and never pauses or deletes it. Closing
-  the last pane of the owner workspace does not delete the machine; only the workspace's
-  archive (pause) and delete (delete, after confirm) do.
-- **WebKit tabs** cannot use a remote `localhost` on current macOS
-  (`remote-localhost.md` 7). A loopback link from a remote terminal always opens in Chromium.
+  from another workspace on that machine is a guest and never pauses or deletes it.
 
-## 5. Slices
+## 7. Order of work
 
-Each slice is its own branch from the #78366 branch and joins one integration branch.
-No new unit tests; the proof of a slice is a behavior test at a product boundary (app
-control socket against a real daemon, or the GUI lane).
-
-| Slice | Scenarios | Work |
+| Step | Work | Proof |
 | --- | --- | --- |
-| P. Proof on a real SSH host | S2, S3, S6, S7 | a scripted GUI-lane run of the dev build against an SSH host: make the Space, run a dev server, open the link, check the server saw the host's daemon as the peer, drop and restore the link; fix what fails |
-| A. Space computer and folder | S5, S8, S28, S29 | Space settings: Computer (change, This Mac), Folder with the host folder browser; palette, CLI, MCP for both; dot icon and state |
-| B. Mixed workspaces | S12, S13, S16, S19 | "New Terminal on…", focused-pane inheritance across computers, row computer mark, "Re-create on…" |
-| C. Links and ports | S4, S14, S15, S17 | link computer from the printing terminal; port mark from `terminal-ports`; omnibar computer menu |
-| H. Host-side opens and Sign In | S9, S10 | `BROWSER` helper on the host, the app-ward open request and its acceptance rule; chat Sign In on the host |
-| K. Cloud Space | S20 to S26 | cmux Cloud in the Computer row, machine per workspace, pause on archive, resume, delete with confirm |
+| 0 | Measure today's paths on real macOS, Linux and Windows hosts: reconnect time, survival of a 60 s cut, forward throughput | numbers per host operating system |
+| 1 | Session layer over the SSH carrier, behind a capability; terminals and forwarded connections on native streams; resume | a terminal and a streaming download survive a carrier kill with no visible break, on all three host operating systems |
+| 2 | Enrollment by SSH and by code; device keys; host key list | a second client is refused until enrolled; removal takes effect at once |
+| 3 | Relay carrier (outbound 443) and Direct carrier; route list | the same session moves SSH to relay to direct with no visible break; works with UDP blocked and through a web proxy |
+| 4 | Administrator policy | each locked feature is refused with its reason on each operating system |
+| 5 | Browser engine routing; remove the in-app proxy | no listening port on the client during S3 |
+| 6 | Remove the transports of 4.3's last paragraph, one at a time | their traffic already rides the session |
+| U | Product slices, independent of the carrier: Space computer and folder, mixed workspaces, links and port mark, host-requested opens and Sign In, Cloud Space | scenarios of section 2 |
 
-Order: P first and alone on the GUI lane, the others in parallel; one integrate and verify
-phase at the end.
-
-## 6. Open points
+## 8. Open points
 
 1. The better rule for agent sign-in on a person's own hosts (D7 is "for now").
-2. Auto-open the browser split when a dev server starts (today: the mark only, a click opens).
-3. A Cloud Space's idle rule: how long a machine of an open workspace stays up with no
-   attached client and no running agent.
-4. A direct route (not SSH) for a host that is on the person's private network, so the link
-   survives sleep and network change without a new SSH session.
+2. Auto-open the browser split when a dev server starts (today: the mark only).
+3. A Cloud Space's idle rule for a machine with no attached client and no running agent.
+4. Who runs the default relay for people with no company relay, and whether a person with no
+   account may use it.
+5. Whether mesh-identity enrollment (4.5) is on by default on a personal machine.
