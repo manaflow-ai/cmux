@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "build": "4821239610801",
+  "notes": "notes/4821239610801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77745,
+      "title": "iOS: Share diagnostics is on until the person turns it off",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77761,
+      "title": "nightly-next: compile on the nightly build pool, the signer Macs only sign",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77802,
+      "title": "cloud-move-matrix: per-step timings on the Cloud v2 bridge",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77769,
+      "title": "cloud journey: start through the v2 standby claim first",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77849,
+      "title": "[group-chevron/turn-with-rows] a group's arrow goes to the screen with its fold's rows, never a frame ahead",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77004,
+      "title": "fix(cmux-next): an idle vim or htop counts as a running command everywhere",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77004/hv-3f3e5d3e52ea-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77060,
+      "title": "Measure native workspace open and CPU while chats stream",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77838,
+      "title": "cmux next: palette thumb at the first header, raycast's knob and pill rim, tab never opens actions",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77312,
+      "title": "perf cut 3: less work on every sidebar scroll tick, new tabs that stay cheap in a large session, terminals that resize in their pane's frame, a far workspace switch that jumps",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77832,
+      "title": "fix(changelog): show no pictures, clips or before/after pairs",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77827,
+      "title": "cmux next: usage leaves the account menu",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 49715,
+      "title": "perf cron relaunch part: a terminal restore row",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71260,
+      "title": "acpmux: one daemon restart at a time across processes (daemon_skew)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71260/hv-b04af32f71d1-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77770,
+      "title": "tests: Chief tests turn on Multiple Chiefs; selector and tab-lookup reviewed lists caught up",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77469,
+      "title": "UI gallery: cmux NEXT's UI alone, every scene and state in one app (cmux-ui-gallery)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77760,
+      "title": "live-code seed: a seed from another DerivedData path is a miss",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74164,
+      "title": "ios-e2e: the Mac build's same-tree cmux-tui wait reads run state with a token and is bounded",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77184,
+      "title": "try-pr: a PR that needs a build takes the warm slot first; reload.sh and side-instance through the door",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77751,
+      "title": "iOS: the terminal composer keeps its one-line look over every dark theme",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77720,
+      "title": "ci: reject edge hash path substring collisions",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77699,
+      "title": "acpmux census: activeOnly reads the chats a census counts, not every idle chat (11.4 MB → ~0.4 MB a read)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77807,
+      "title": "sidebar: a workspace group's arrow points right or down, never up",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77546,
+      "title": "ci(pr-router): the land tier status carries the router's reason and names its starter",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77732,
+      "title": "ci: stop running the fork runner routing guard; its readers' importers take their new home",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77738,
+      "title": "ci: cmux side of the head-compile deadline and closed-pipe guard reds",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77571,
+      "title": "ci: include CARGO_HOME in the cargo cache key",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77768,
+      "title": "cmux next: meet chief in the chat, chief settings in cards, the palette scrolls under its field",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    }
+  ]
+}
