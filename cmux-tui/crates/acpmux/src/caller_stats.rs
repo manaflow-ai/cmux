@@ -266,7 +266,13 @@ impl CallerStats {
     }
 
     /// [`Self::observe_time_at`] now.
-    pub fn observe_handler(&self, caller: &Caller, method: &str, time: &HandlerTime, wall: Duration) {
+    pub fn observe_handler(
+        &self,
+        caller: &Caller,
+        method: &str,
+        time: &HandlerTime,
+        wall: Duration,
+    ) {
         self.observe_time_at(caller, method, time, wall, now_secs());
     }
 

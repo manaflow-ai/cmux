@@ -30,9 +30,12 @@ pub async fn connect_running() -> Result<Arc<Client>> {
     {
         return Err(super::serves_elsewhere(&path, &other));
     }
-    connect_running_with(&path, Some(first), || lock_has_live_holder(&lock), || {
-        Client::connect(&path)
-    })
+    connect_running_with(
+        &path,
+        Some(first),
+        || lock_has_live_holder(&lock),
+        || Client::connect(&path),
+    )
     .await
 }
 

@@ -177,17 +177,23 @@ fn handler_time_is_summed_per_method_with_its_longest_and_sorts_by_busy() {
 
 #[tokio::test]
 async fn polled_counts_time_inside_polls_not_waits() {
-    let busy = std::sync::atomic::AtomicU64::new(0);
+    let time = HandlerTime::default();
     polled(
         async {
             std::thread::sleep(Duration::from_millis(20));
             tokio::time::sleep(Duration::from_millis(50)).await;
         },
-        &busy,
+        &time,
     )
     .await;
-    let us = busy.load(std::sync::atomic::Ordering::Relaxed);
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let us = time.busy_us.load(relaxed);
     assert!((20_000..45_000).contains(&us), "{us}");
+    if THREAD_USAGE {
+        // A sync sleep inside a poll is a block: off a CPU by the thread's own choice.
+        assert!(time.blocked.load(relaxed) >= 1);
+        assert!(time.cpu_us.load(relaxed) < 15_000, "{}", time.cpu_us.load(relaxed));
+    }
 }
 
 #[tokio::test]
@@ -235,4 +241,52 @@ fn a_declared_peer_machine_is_kept_only_when_plain() {
     assert_eq!(peer_machine(&hello(json!("x".repeat(65)))), None);
     assert_eq!(peer_machine(&hello(json!(7))), None);
     assert_eq!(peer_machine(&json!({})), None);
+}
+
+#[test]
+fn a_handler_s_polls_split_into_cpu_and_off_cpu_with_its_blocks() {
+    let stats = CallerStats::new();
+    let c = caller("x", 1);
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let time = HandlerTime::default();
+    time.busy_us.store(90_000, relaxed);
+    time.cpu_us.store(20_000, relaxed);
+    time.blocked.store(3, relaxed);
+    stats.observe_request_at(&c, "_acpmux/sessions", 10, 50);
+    stats.observe_time_at(&c, "_acpmux/sessions", &time, Duration::from_millis(95), 50);
+    let report = stats.report_sorted_at(59, 60, 10, true);
+    let row = &report["methods"][0];
+    assert_eq!(row["busyMs"], 90.0);
+    if THREAD_USAGE {
+        assert_eq!(row["cpuMs"], 20.0);
+        assert_eq!(row["offCpuMs"], 70.0);
+        assert_eq!(row["blockedWaits"], 3);
+    } else {
+        assert!(row.get("cpuMs").is_none());
+    }
+}
+
+#[test]
+fn polled_reads_the_thread_s_cpu_time_where_it_can() {
+    let time = HandlerTime::default();
+    let spin = async {
+        let from = std::time::Instant::now();
+        let mut x = 0u64;
+        while from.elapsed() < Duration::from_millis(30) {
+            x = std::hint::black_box(x.wrapping_add(1));
+        }
+        x
+    };
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    rt.block_on(polled(spin, &time));
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let busy = time.busy_us.load(relaxed);
+    let cpu = time.cpu_us.load(relaxed);
+    assert!(busy >= 30_000, "busy {busy}");
+    if THREAD_USAGE {
+        // A spin is on a CPU nearly all its poll; the kernel's tick may round a few ms off.
+        assert!(cpu > 0 && cpu <= busy + 10_000, "cpu {cpu} of busy {busy}");
+    } else {
+        assert_eq!(cpu, 0);
+    }
 }
