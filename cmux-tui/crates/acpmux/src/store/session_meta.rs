@@ -840,6 +840,7 @@ impl ToolInventory {
 
 /// One row of a chat's tool list (the summary's `tools`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[cfg_attr(test, derive(Default))]
 #[serde(rename_all = "camelCase")]
 pub struct ToolRow {
     /// `mcp:<server>`, `skill:<name>` or `plugin:<name>`, unique in the chat.
