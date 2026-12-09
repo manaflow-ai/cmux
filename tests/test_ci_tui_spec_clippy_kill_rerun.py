@@ -60,7 +60,7 @@ class ClippyKillRerun(unittest.TestCase):
         }
         if jobs is not None:
             env["CARGO_BUILD_JOBS"] = jobs
-        proc = subprocess.run(["bash", "-e", "-c", clippy_step()["run"]], env=env, capture_output=True, text=True)
+        proc = subprocess.run(["bash", "-e", "-c", clippy_step()["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         lines = calls.read_text().splitlines() if calls.exists() else []
         return proc.returncode, lines, (seed / ".cmux-clippy-workspace-seed").exists()
 
