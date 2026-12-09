@@ -6,8 +6,8 @@ extension TabStripView: TabDropTargetProviding {
     public func dropHitTest(screenPoint: CGPoint, payload: TabDragPayload) -> TabDropProposal? {
         let target: TabStripDropTarget?
         switch payload {
-        case .tab:
-            target = updatePhantom(atScreenPoint: screenPoint)
+        case .tab(_, _, let grab):
+            target = updatePhantom(atScreenPoint: screenPoint, grab: grab)
         case .tabGroup(_, _, _, let width):
             target = updateGroupPhantom(atScreenPoint: screenPoint, width: width)
         }

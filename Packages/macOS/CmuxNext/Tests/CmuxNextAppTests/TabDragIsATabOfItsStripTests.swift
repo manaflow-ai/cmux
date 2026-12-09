@@ -15,15 +15,15 @@ import Testing
 /// tabs covered the tab it passed whole (a neighbour gone for 3 refreshes); and the drop was a second layout of the
 /// strip, since the gap was not the size of the slot: every tab moved again and the dropped tab changed its width.
 ///
-/// Want: the gap is one of the strip's tabs, so no tab stays wholly under the card and the drop changes no width.
-/// The card takes the strip's width as it enters, over frames, and is drawn again for the width of each of them, so
-/// its mark stays at its leading edge and its title is cut for that width (not a picture scaled to the slot).
+/// Want: the gap is one of the strip's tabs and opens where the card stands, so the card never covers more than half
+/// of a tab and the drop changes no width. The card takes the strip's width as it enters, over frames, and is drawn
+/// again for the width of each of them, so its mark stays at its leading edge and its title is cut for that width
+/// (not a picture scaled to the slot).
 ///
 /// The seams: a strip in a window that is never shown, asked where a drag would drop as the session asks it
 /// (`dropHitTest`); the card's rect as the session computes it (`TabDragGeometry.inlineRect`); the card's panel and
-/// its motion stepped at 120 Hz. Not asked here: the pixels; and how much of a tab the card covers while that tab is
-/// on its way: the gap opens at the tab edge nearest the pointer (`TabDropPointerSlotTests`), so a tab that makes
-/// room goes to the place the card stands on at that moment and shows again as the pointer moves on.
+/// its motion stepped at 120 Hz. Not asked here: the pixels, and the frames a tab takes on its way to make room (the
+/// places asked about are the tabs' end places).
 @MainActor @Suite(.serialized, .closesItsWindows) struct TabDragIsATabOfItsStripTests {
     /// Two device pixels at 2x and a rounding.
     static let edge: CGFloat = 0.75
@@ -61,37 +61,50 @@ import Testing
         }
     }
 
-    /// A tab 220 pt wide, held at its middle, dragged along a strip of four narrower tabs, a point of the pointer's
-    /// way at a time: no tab's place is wholly under the card for more than two points of that way. With the gap at
-    /// the dragged tab's own width the card covered a tab's place whole for most of the way past it.
+    /// A tab 220 pt wide dragged along a strip of four narrower tabs, a point of the pointer's way at a time, held at
+    /// its middle and near either end: at no point is more than half of a tab's place under the card, the card is
+    /// never more than half a slot off its gap, and every place of the row is reached.
     ///
-    /// Two points, not none: a card as wide as the tabs can stand exactly on a tab's place for an instant.
-    @Test func noTabStaysWhollyUnderTheCardOfAWiderTab() throws {
+    /// The gap used to open at the tab edge nearest the pointer, on the row without the gap. The card, as wide as the
+    /// tabs and held somewhere along its width, then stood beside its gap: a tab that made room went to the place the
+    /// card stood on, wholly under it, and stayed there while the hand rested. Now the gap opens at the edge nearest
+    /// the card's leading edge, so a tab makes room when the card is half over it (as the common browsers do).
+    ///
+    /// A point over half, not none: the pointer moves a point at a time, and places fall on half points.
+    @Test(arguments: [0.5, 0.15, 0.85])
+    func noTabIsEverMoreThanHalfUnderTheCard(_ held: Double) throws {
         let row = Row(count: 4, width: 640)
         defer { row.window.close() }
-        let own = CGSize(width: 220, height: 30), grab = CGPoint(x: 110, y: 15)
-        let payload = TabDragPayload.tab(id: "dragged", sourceStripID: UUID(), width: own.width)
+        let own = CGSize(width: 220, height: 30), grab = CGPoint(x: 220 * CGFloat(held), y: 15)
+        let payload = TabDragPayload.tab(id: "dragged", sourceStripID: UUID(), grab: TabDragGeometry.grabFraction(grab, in: own))
         let span = try #require(row.view.tabsScreenSpan, "SETUP: the strip's tabs are not on screen")
-        let y = row.point(0.5).y
+        let y = row.point(0.5).y, last = row.model.tabs.count
         var asked = 0
-        var longest: (id: TabID, points: Int, at: CGFloat)?
-        var run: (id: TabID, points: Int)?
+        var places = Set<Int>()
+        var worst: (id: TabID, over: CGFloat, at: CGFloat)?
+        var apart: (by: CGFloat, at: CGFloat)?
         for x in stride(from: span.lowerBound + 1, to: span.upperBound, by: 1) {
             let pointer = CGPoint(x: x, y: y)
-            guard let proposal = row.view.dropHitTest(screenPoint: pointer, payload: payload), let slot = proposal.ghostFrame else { continue }
+            guard let proposal = row.view.dropHitTest(screenPoint: pointer, payload: payload), let slot = proposal.ghostFrame,
+                  case .strip(_, let index, _) = proposal.kind else { continue }
             asked += 1
+            places.insert(index)
             let card = TabDragGeometry.inlineRect(pointer: pointer, grabOffset: grab, tabSize: own, slot: slot, strip: proposal.ghostSpan)
-            let under = row.resting().first { $0.span.lowerBound >= card.minX - 0.5 && $0.span.upperBound <= card.maxX + 0.5 }?.id
-            if let under, under == run?.id {
-                run?.points += 1
-            } else {
-                run = under.map { ($0, 1) }
+            for tab in row.resting() {
+                let under = min(card.maxX, tab.span.upperBound) - max(card.minX, tab.span.lowerBound)
+                let over = under - (tab.span.upperBound - tab.span.lowerBound) / 2
+                if over > (worst?.over ?? 0) { worst = (tab.id, over, x) }
             }
-            if let run, run.points > (longest?.points ?? 0) { longest = (run.id, run.points, x) }
+            // The card stands on its gap. Past the row's last place it may go on alone, to the end of the tabs' area.
+            let off = card.minX - slot.minX
+            let by = off < 0 ? -off - slot.width / 2 : (index < last ? off - slot.width / 2 : 0)
+            if by > (apart?.by ?? 0) { apart = (by, x) }
         }
         try #require(asked > 200, "SETUP: the strip answered the drag at \(asked) points of its row")
-        let points = longest?.points ?? 0
-        #expect(points <= 2, "the place of tab \(String(describing: longest?.id)) is wholly under the card for \(points) pt of the pointer's way, up to x \(String(describing: longest?.at))")
+        let over = worst?.over ?? 0, by = apart?.by ?? 0
+        #expect(over <= 1, "tab \(String(describing: worst?.id)) is \(over) pt more than half under the card at x \(String(describing: worst?.at))")
+        #expect(by <= 1, "the card is \(by) pt more than half a slot off its gap at x \(String(describing: apart?.at))")
+        #expect(places == Set(0...last), "the drag reaches the places \(places.sorted()) of 0 to \(last)")
     }
 
     /// The drop changes no width and moves no other tab: the gap the tab was dragged over is its slot, and the tab is
@@ -103,7 +116,7 @@ import Testing
             defer { row.window.close() }
             let strip = row.view, id = TabID("dragged")
             let own = CGSize(width: CGFloat(carried), height: 30), grab = CGPoint(x: own.width / 4, y: 15)
-            let payload = TabDragPayload.tab(id: id.rawValue, sourceStripID: UUID(), width: own.width)
+            let payload = TabDragPayload.tab(id: id.rawValue, sourceStripID: UUID(), grab: TabDragGeometry.grabFraction(grab, in: own))
             let pointer = row.point(0.55)
             let proposal = try #require(strip.dropHitTest(screenPoint: pointer, payload: payload), "SETUP: the strip takes no drop")
             let slot = try #require(proposal.ghostFrame, "SETUP: the strip's proposal has no slot")
@@ -150,7 +163,7 @@ import Testing
         let picture = try #require(row.view.dragImage(of: id, size: own)?.image?.cgImage, "SETUP: the strip draws no picture of its tab")
         let ghost = TabDragGhostPanel(tabImage: picture, tabSize: own, grabOffset: CGPoint(x: own.width / 4, y: own.height / 2), aspect: nil,
                                       scale: scale, onGlass: false, source: row.view,
-                                      payload: .tab(id: id.rawValue, sourceStripID: row.model.stripID, width: own.width))
+                                      payload: .tab(id: id.rawValue, sourceStripID: row.model.stripID, grab: 0.25))
         defer { ghost.close() }
         var motion = TabDragGhostMotion(rect: CGRect(x: 400, y: 300, width: own.width, height: own.height), cardness: 0)
         ghost.render(motion)
