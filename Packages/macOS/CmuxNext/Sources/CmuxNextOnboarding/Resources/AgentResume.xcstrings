@@ -7,127 +7,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on resume for %@?"
+            "value": "Install agent startup hook"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "هل تريد تشغيل الاستئناف لـ %@؟"
+            "value": "تثبيت خطاف بدء تشغيل الوكيل"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Uključiti nastavak za %@?"
+            "value": "Instaliraj startni hook agenta"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Slå genoptagelse til for %@?"
+            "value": "Installer agentens opstartshook"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fortsetzen für %@ einschalten?"
+            "value": "Agent-Start-Hook installieren"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "¿Activar la reanudación para %@?"
+            "value": "Instalar el hook de inicio del agente"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Activer la reprise pour %@ ?"
+            "value": "Installer le hook de démarrage de l’agent"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Attivare la ripresa per %@?"
+            "value": "Installa l’hook di avvio dell’agente"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ の再開をオンにしますか？"
+            "value": "エージェントの起動フックをインストール"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បើកការបន្តសម្រាប់ %@ ឬ?"
+            "value": "ដំឡើង hook ចាប់ផ្ដើមរបស់ភ្នាក់ងារ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@의 이어서 하기를 켤까요?"
+            "value": "에이전트 시작 훅 설치"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Slå på gjenopptak for %@?"
+            "value": "Installer agentens oppstartshook"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Włączyć wznawianie dla %@?"
+            "value": "Zainstaluj hook startowy agenta"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ativar a retomada para %@?"
+            "value": "Instalar o hook de inicialização do agente"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Включить возобновление для %@?"
+            "value": "Установить хук запуска агента"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เปิดการทำต่อสำหรับ %@ ไหม"
+            "value": "ติดตั้ง hook เริ่มต้นของเอเจนต์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ için devam etme açılsın mı?"
+            "value": "Ajan başlangıç kancasını yükle"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Увімкнути відновлення для %@?"
+            "value": "Установити хук запуску агента"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bật tiếp tục cho %@?"
+            "value": "Cài đặt hook khởi động của tác tử"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "要为 %@ 打开恢复吗？"
+            "value": "安装智能体启动钩子"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "要為 %@ 開啟恢復嗎？"
+            "value": "安裝代理程式啟動掛鉤"
           }
         }
       }
@@ -138,127 +138,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t turn on resume for %@"
+            "value": "Couldn’t install the startup hook for %@"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "تعذّر تشغيل الاستئناف لـ %@"
+            "value": "تعذر تثبيت خطاف بدء التشغيل لـ %@"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nije moguće uključiti nastavak za %@"
+            "value": "Nije moguće instalirati startni hook za %@"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kunne ikke slå genoptagelse til for %@"
+            "value": "Kunne ikke installere opstartshooken for %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fortsetzen für %@ konnte nicht eingeschaltet werden"
+            "value": "Start-Hook für %@ konnte nicht installiert werden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "No se pudo activar la reanudación para %@"
+            "value": "No se pudo instalar el hook de inicio para %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Impossible d’activer la reprise pour %@"
+            "value": "Impossible d’installer le hook de démarrage pour %@"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Impossibile attivare la ripresa per %@"
+            "value": "Impossibile installare l’hook di avvio per %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ の再開をオンにできませんでした"
+            "value": "%@ の起動フックをインストールできませんでした"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "មិនអាចបើកការបន្តសម្រាប់ %@ បានទេ"
+            "value": "មិនអាចដំឡើង hook ចាប់ផ្ដើមសម្រាប់ %@ បានទេ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@의 이어서 하기를 켜지 못했습니다"
+            "value": "%@ 시작 훅을 설치할 수 없습니다"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kunne ikke slå på gjenopptak for %@"
+            "value": "Kunne ikke installere oppstartshooken for %@"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nie udało się włączyć wznawiania dla %@"
+            "value": "Nie udało się zainstalować hooka startowego dla %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Não foi possível ativar a retomada para %@"
+            "value": "Não foi possível instalar o hook de inicialização para %@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Не удалось включить возобновление для %@"
+            "value": "Не удалось установить хук запуска для %@"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เปิดการทำต่อสำหรับ %@ ไม่ได้"
+            "value": "ติดตั้ง hook เริ่มต้นสำหรับ %@ ไม่ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ için devam etme açılamadı"
+            "value": "%@ için başlangıç kancası yüklenemedi"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Не вдалося увімкнути відновлення для %@"
+            "value": "Не вдалося встановити хук запуску для %@"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Không thể bật tiếp tục cho %@"
+            "value": "Không thể cài đặt hook khởi động cho %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "无法为 %@ 打开恢复"
+            "value": "无法为 %@ 安装启动钩子"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "無法為 %@ 開啟恢復"
+            "value": "無法為 %@ 安裝啟動掛鉤"
           }
         }
       }
@@ -269,127 +269,258 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Never for %@"
+            "value": "Never"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "أبدًا لـ %@"
+            "value": "أبدًا"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nikad za %@"
+            "value": "Nikad"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aldrig for %@"
+            "value": "Aldrig"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nie für %@"
+            "value": "Nie"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nunca para %@"
+            "value": "Nunca"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Jamais pour %@"
+            "value": "Jamais"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Mai per %@"
+            "value": "Mai"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ では今後表示しない"
+            "value": "今後表示しない"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "កុំសួរសម្រាប់ %@ ទៀត"
+            "value": "កុំសួរទៀត"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@에는 다시 묻지 않기"
+            "value": "다시 묻지 않기"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aldri for %@"
+            "value": "Aldri"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nigdy dla %@"
+            "value": "Nigdy"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nunca para %@"
+            "value": "Nunca"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Никогда для %@"
+            "value": "Никогда"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ไม่ถามอีกสำหรับ %@"
+            "value": "ไม่ต้องถามอีก"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ için asla"
+            "value": "Asla"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ніколи для %@"
+            "value": "Ніколи"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Không bao giờ cho %@"
+            "value": "Không bao giờ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "不再为 %@ 询问"
+            "value": "不再询问"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "不再為 %@ 詢問"
+            "value": "不再詢問"
+          }
+        }
+      }
+    },
+    "agentResume.notNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ليس الآن"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ne sada"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ikke nu"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nicht jetzt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ahora no"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Pas maintenant"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Non ora"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "後で"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "មិនមែនពេលនេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "나중에"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ikke nå"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nie teraz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Agora não"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Не сейчас"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไว้ทีหลัง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Şimdi değil"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Не зараз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Để sau"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "以后再说"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "以後再說"
           }
         }
       }
@@ -400,127 +531,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Resume is on for %@"
+            "value": "Startup hook installed for %@"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "الاستئناف مفعّل لـ %@"
+            "value": "تم تثبيت خطاف بدء التشغيل لـ %@"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Nastavak je uključen za %@"
+            "value": "Startni hook je instaliran za %@"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Genoptagelse er slået til for %@"
+            "value": "Opstartshook installeret for %@"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fortsetzen ist für %@ eingeschaltet"
+            "value": "Start-Hook für %@ installiert"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "La reanudación está activada para %@"
+            "value": "Hook de inicio instalado para %@"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "La reprise est activée pour %@"
+            "value": "Hook de démarrage installé pour %@"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "La ripresa è attiva per %@"
+            "value": "Hook di avvio installato per %@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ の再開をオンにしました"
+            "value": "%@ の起動フックをインストールしました"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ការបន្តបានបើកសម្រាប់ %@"
+            "value": "បានដំឡើង hook ចាប់ផ្ដើមសម្រាប់ %@"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@의 이어서 하기가 켜졌습니다"
+            "value": "%@ 시작 훅을 설치했습니다"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Gjenopptak er på for %@"
+            "value": "Oppstartshook installert for %@"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Wznawianie jest włączone dla %@"
+            "value": "Zainstalowano hook startowy dla %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "A retomada está ativada para %@"
+            "value": "Hook de inicialização instalado para %@"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Возобновление для %@ включено"
+            "value": "Хук запуска для %@ установлен"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เปิดการทำต่อสำหรับ %@ แล้ว"
+            "value": "ติดตั้ง hook เริ่มต้นสำหรับ %@ แล้ว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ için devam etme açık"
+            "value": "%@ için başlangıç kancası yüklendi"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Відновлення для %@ увімкнено"
+            "value": "Хук запуску для %@ установлено"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Đã bật tiếp tục cho %@"
+            "value": "Đã cài đặt hook khởi động cho %@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "已为 %@ 打开恢复"
+            "value": "已为 %@ 安装启动钩子"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "已為 %@ 開啟恢復"
+            "value": "已為 %@ 安裝啟動掛鉤"
           }
         }
       }
@@ -531,127 +662,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn On"
+            "value": "Install"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "تشغيل"
+            "value": "تثبيت"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Uključi"
+            "value": "Instaliraj"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Slå til"
+            "value": "Installer"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Einschalten"
+            "value": "Installieren"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Activar"
+            "value": "Instalar"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Activer"
+            "value": "Installer"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Attiva"
+            "value": "Installa"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "オンにする"
+            "value": "インストール"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បើក"
+            "value": "ដំឡើង"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "켜기"
+            "value": "설치"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Slå på"
+            "value": "Installer"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Włącz"
+            "value": "Zainstaluj"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ativar"
+            "value": "Instalar"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Включить"
+            "value": "Установить"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เปิด"
+            "value": "ติดตั้ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aç"
+            "value": "Yükle"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Увімкнути"
+            "value": "Установити"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bật"
+            "value": "Cài đặt"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "打开"
+            "value": "安装"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "開啟"
+            "value": "安裝"
           }
         }
       }
@@ -662,127 +793,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux adds %@’s hooks, so its session comes back after a crash or restart."
+            "value": "%@ started without it. With the hook, cmux brings its session back after a crash or restart."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "يضيف cmux خطافات %@ حتى تعود جلسته بعد تعطل أو إعادة تشغيل."
+            "value": "بدأ %@ بدونه. مع الخطاف، يعيد cmux جلسته بعد تعطل أو إعادة تشغيل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux dodaje kukice za %@, pa se sesija vraća nakon pada ili ponovnog pokretanja."
+            "value": "%@ je pokrenut bez njega. Uz hook, cmux vraća njegovu sesiju nakon pada ili ponovnog pokretanja."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux tilføjer hooks til %@, så sessionen kommer tilbage efter et nedbrud eller en genstart."
+            "value": "%@ startede uden den. Med hooken bringer cmux sessionen tilbage efter et nedbrud eller en genstart."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux fügt die Hooks von %@ hinzu, damit die Sitzung nach einem Absturz oder Neustart zurückkommt."
+            "value": "%@ wurde ohne ihn gestartet. Mit dem Hook stellt cmux die Sitzung nach einem Absturz oder Neustart wieder her."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux añade los hooks de %@ para que su sesión vuelva tras un fallo o un reinicio."
+            "value": "%@ se inició sin él. Con el hook, cmux recupera su sesión tras un fallo o un reinicio."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux ajoute les hooks de %@ pour que sa session revienne après un plantage ou un redémarrage."
+            "value": "%@ a démarré sans lui. Avec le hook, cmux rétablit sa session après un plantage ou un redémarrage."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux aggiunge gli hook di %@, così la sessione torna dopo un arresto anomalo o un riavvio."
+            "value": "%@ è stato avviato senza. Con l’hook, cmux ripristina la sessione dopo un arresto anomalo o un riavvio."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux が %@ のフックを追加し、クラッシュや再起動のあともセッションが戻るようにします。"
+            "value": "%@ はフックなしで起動しました。フックがあれば、クラッシュや再起動の後に cmux がセッションを復元します。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux បន្ថែម hooks របស់ %@ ដើម្បីឱ្យវគ្គរបស់វាត្រឡប់មកវិញក្រោយការគាំង ឬការចាប់ផ្ដើមឡើងវិញ។"
+            "value": "%@ បានចាប់ផ្ដើមដោយគ្មានវា។ ជាមួយ hook នេះ cmux នាំសម័យរបស់វាត្រឡប់មកវិញបន្ទាប់ពីគាំង ឬចាប់ផ្ដើមឡើងវិញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux가 %@의 훅을 추가해 충돌이나 재시작 후에도 세션이 돌아옵니다."
+            "value": "%@이(가) 훅 없이 시작되었습니다. 훅이 있으면 cmux가 충돌이나 재시작 후 세션을 복원합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux legger til kroker for %@, så økten kommer tilbake etter et krasj eller en omstart."
+            "value": "%@ startet uten den. Med hooken henter cmux tilbake økten etter et krasj eller en omstart."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux dodaje hooki %@, aby sesja wracała po awarii lub ponownym uruchomieniu."
+            "value": "%@ uruchomiono bez niego. Z hookiem cmux przywraca sesję po awarii lub ponownym uruchomieniu."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O cmux adiciona os hooks de %@ para que a sessão volte após uma falha ou reinício."
+            "value": "%@ foi iniciado sem ele. Com o hook, o cmux recupera a sessão após uma falha ou reinicialização."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux добавит хуки %@, чтобы сеанс возвращался после сбоя или перезапуска."
+            "value": "%@ запущен без него. С хуком cmux восстанавливает сеанс после сбоя или перезапуска."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux เพิ่มฮุกของ %@ เพื่อให้เซสชันกลับมาหลังแอปขัดข้องหรือรีสตาร์ต"
+            "value": "%@ เริ่มทำงานโดยไม่มี hook นี้ เมื่อมี hook แล้ว cmux จะกู้คืนเซสชันหลังแอปขัดข้องหรือรีสตาร์ต"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux, %@ kancalarını ekler; böylece oturum bir çökme ya da yeniden başlatmadan sonra geri gelir."
+            "value": "%@ kanca olmadan başladı. Kancayla cmux, oturumu bir çökme veya yeniden başlatmadan sonra geri getirir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux додасть хуки %@, щоб сеанс повертався після збою чи перезапуску."
+            "value": "%@ запущено без нього. З хуком cmux відновлює сеанс після збою або перезапуску."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux thêm hook của %@ để phiên quay lại sau khi gặp sự cố hoặc khởi động lại."
+            "value": "%@ đã khởi động mà không có hook này. Khi có hook, cmux khôi phục phiên sau khi gặp sự cố hoặc khởi động lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 会添加 %@ 的钩子，让它的会话在崩溃或重启后回来。"
+            "value": "%@ 启动时没有它。有了这个钩子，cmux 会在崩溃或重启后恢复其会话。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 會加入 %@ 的掛鉤，讓它的工作階段在當機或重新啟動後回來。"
+            "value": "%@ 啟動時沒有它。有了這個掛鉤，cmux 會在當機或重新啟動後還原其工作階段。"
           }
         }
       }

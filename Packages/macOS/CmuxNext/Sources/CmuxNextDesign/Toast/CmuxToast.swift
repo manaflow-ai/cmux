@@ -47,6 +47,8 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     /// A prompt's second choice (Later, Show Crash Log), drawn before ``action`` as the quieter
     /// one; it runs the handle's `onSecondaryAction` and ends the toast. Nil on a toast.
     public var secondaryAction: Action?
+    /// What closing a prompt means (Not now), as the close button's tooltip and VoiceOver label; nil: Dismiss.
+    public var closeTitle: String?
     public var duration: Duration
     /// How things went (``CmuxToastTone``), which styles that mark it show. A refusal is an error.
     public var tone: CmuxToastTone
@@ -86,8 +88,9 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     public init(id: String, kind: String? = nil, message: String, detail: String? = nil, action: Action? = nil,
                 secondaryAction: Action? = nil, duration: Duration = .seconds(6), tone: CmuxToastTone? = nil,
                 oneWindow: Bool = false, keepsDuration: Bool = false, style: CmuxToastStyle? = nil,
-                working: Bool = false, cause: Cause? = nil) {
+                working: Bool = false, cause: Cause? = nil, closeTitle: String? = nil) {
         self.id = id
+        self.closeTitle = closeTitle
         self.cause = cause
         self.secondaryAction = secondaryAction
         self.tone = tone ?? (id == Self.refusalID ? .error : .neutral)
