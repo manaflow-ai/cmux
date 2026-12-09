@@ -42,7 +42,11 @@ extension TabStripView {
         // A selected new tab on a strip that still scrolls (held Cmd-T, a new tab during a reveal): that scroll ends
         // where it shows now, as a wheel takes one over (`settleScroll`), so the strip slides from there on this
         // change's one curve and neighbours stay edge to edge. Not beside a close: its frames are not written yet.
+        // Where the tab that stands for that scroll shows as the scroll ends. Its stand runs on after it, so by this
+        // change's begin it has crept off that place by what the lines between cost (more on a busy main thread).
+        var stoodX: CGFloat?
         if grows, keepsSelectedInView, drag == nil, dying.isEmpty, scrollProbe.animationKeys()?.isEmpty == false {
+            stoodX = standing.flatMap { cells[$0.id] }.map { TabStripMove.shownFrame($0.layer).minX }
             settleScroll()
             applyFrames()
         }
@@ -124,7 +128,7 @@ extension TabStripView {
             // slides run. (Left standing, it lay over that tab by what the earlier slide still owed.)
             if let stood = standing, stood.id != id, starts[stood.id] == nil,
                let cell = cells[stood.id], cell.layer.animation(forKey: stood.key) != nil, let rest = placed[stood.id],
-               abs(TabStripMove.shownFrame(cell.layer, at: move.begin).minX - scrollMapping.viewX(place.x, isPinned: false)) < 1,
+               abs((stoodX ?? TabStripMove.shownFrame(cell.layer, at: move.begin).minX) - scrollMapping.viewX(place.x, isPinned: false)) < 1,
                let at = result.slots.firstIndex(where: { $0.id == stood.id }) {
                 let before = at > 0 ? result.slots[at - 1].id : nil
                 let edge = before.flatMap { before in cells[before]?.layer ?? before.chipGroupID.flatMap { groups.chips[$0]?.layer } }
