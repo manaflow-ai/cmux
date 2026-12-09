@@ -186,6 +186,13 @@ def attempt_line(receipt: dict) -> str:
 
 # The refusal acpmux gives a CLI start only the person may make (hub/start_gate.rs mode_person_required).
 PERSON_ONLY = "so only the person starts a session in it"
+# Harnesses whose chat is not one on this Mac: Cloud v2's own bridge harness (acpmux config/discover.rs CLOUD_V2_PROFILE).
+# Run 48209129703 (NIGHTLY 4820401909701, a runner user with no Claude Code or Codex) started its `--on here` chat on
+# cloud-v2, the daemon's only usable default (default_harness.rs), so every move to Cloud answered "this chat is already
+# a Cloud chat" (cmux-bridge acpmux.ts) and read as a product red. A Cloud v2 move needs a chat of an agent the bridge
+# runs (claude, codex, gemini, opencode, pi, cursor: acpmux.ts FAMILY_AGENT); a start on Cloud's own harness is the
+# rig's (exit 3), named so.
+CLOUD_HARNESSES = frozenset({"cloud-v2"})
 
 
 def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
@@ -213,6 +220,8 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
         # 46231548372 started a chat on all 53 tries and read none of them, looking only for session_id/id.
         sid = body.get("chat") or body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
+            if body.get("harness"):
+                receipt["start_harness"] = str(body["harness"])
             return str(sid)
         if code == 0 and answer.get("action") == "chat.new":
             # A chat started and its answer names no id: another try only starts another chat.
@@ -571,6 +580,10 @@ def main() -> int:
             return finish(receipt, out, 1)
         receipt["session"] = sid
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
+        if receipt.get("start_harness") in CLOUD_HARNESSES:
+            raise Rig(f"the copy started chat {sid} on {receipt['start_harness']} (Cloud's own harness), not an agent on "
+                      "this Mac: this runner's user has no Claude Code or Codex for the copy, and Cloud v2 moves only a "
+                      "chat of an agent it runs; nothing here can move to Cloud")
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
         BRIDGE["path"], BRIDGE["env"] = bridge_of(cli, env)
         sock = Path(BRIDGE["env"]["ACPMUX_SOCKET"])

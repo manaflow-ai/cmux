@@ -2492,6 +2492,7 @@ jobs:
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           NIGHTLY_FEEDS: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.feeds || '' }}
+          GH_TOKEN: ${{ github.token }}  # compare: is the build commit an ancestor of the published source
         run: bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
       # Why: a one-job nightly (nightly-next-one) checks out build_sha itself; only the non-gating shelf check
       # would read this pack, and it checks out on a miss. Skipping it takes 18-52 s off the path to the compile.
@@ -3810,8 +3811,8 @@ jobs:
         name: Cleanup keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
 
   verify-signed-nightly:
@@ -4196,7 +4197,7 @@ jobs:
 
       - name: Delete the stapled-app DMG signing keychain
         if: always()
-        run: ./scripts/ci/signing-keychain.sh delete --keychain build.keychain
+        run: ./scripts/ci/signing-keychain.sh delete
 
       - name: Generate the recovered Sparkle appcast
         if: steps.continue.outputs.accepted == 'true'
@@ -6357,6 +6358,36 @@ jobs:
       - *wipe-owned-credentials
 
   # Pushes and retry dispatches can resolve the same source while different signers are free.
+  # Newest wins (Leo, 2026-12-09: "we can always do it if it's proven useless builds"): this nightly-next build
+  # cancels each older nightly-next push run or loop retry that is still queued (no job started, so no runner held and
+  # nothing signed) and whose commit this run's commit contains (GitHub compare). Proof per cancel in the log;
+  # scripts/ci/nightly_next_supersede_queued.py. vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED: off or dry.
+  supersede-queued-nightly-next:
+    needs: [decide]
+    if: >-
+      !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' &&
+      (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' &&
+      needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' &&
+      needs.decide.outputs.should_publish == 'true' && vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED != 'off'
+    runs-on: *nightly-jit-runs-on
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # cancel a superseded queued run
+    steps:
+      - uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci
+      - name: Cancel older queued nightly-next runs this commit contains
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_NEXT_SUPERSEDE_QUEUED: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED || 'on' }}
+        run: |
+          s=scripts/ci/nightly_next_supersede_queued.py
+          if [ -f "$s" ]; then python3 "$s"; else echo "$s arrives with the cmux-infra pin; nothing cancelled"; fi
+
   admit-nightly-next-source:
     needs: [decide, resolve-nightly-cmux-tui-client]
     if: >-
@@ -6554,8 +6585,8 @@ jobs:
 
       - name: Cleanup keychain
         if: always()
-        run: ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-          || security delete-keychain build.keychain >/dev/null 2>&1 || true
+        run: ./scripts/ci/signing-keychain.sh delete \
+          || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   nightly-next-one:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md
@@ -6787,6 +6818,10 @@ jobs:
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
+          # The handoff reads go out on the CI pool App tokens first (each its own hour) and github.token last: the
+          # repository's one github.token bucket is every run's, and spent it compiled run 48218940652 on the signer.
+          # A spent hour waits for its reset within the take's bound. scripts/ci/nightly_prebuild.py Tokens.
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7316,12 +7351,13 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild.md
   # Why: docs/ci/nightly-workflow-notes/2026-11-29-nightly-next-prebuild.md
+  # Off the signer Macs: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-compile-off-signer.md
   nightly-next-prebuild:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer]
-    if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && github.repository_owner == 'manaflow-ai' && true && needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.guest_pin != '' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
+    if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild-runs-on.md
-    runs-on: ${{ needs.pick-nightly-next-signer.outputs.guest_pin && fromJSON(needs.pick-nightly-next-signer.outputs.guest_pin) || 'glaeda-trusted-next-compile-guest' }}
+    runs-on: ${{ vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -7343,6 +7379,7 @@ jobs:
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *one-paths
       - *x55
