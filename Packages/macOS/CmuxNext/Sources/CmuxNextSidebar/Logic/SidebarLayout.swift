@@ -336,15 +336,23 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             if collapsed { continue }
 
             // Each later run draws under the rows of the group its key names. One whose group lists no row here (the
-            // drag lifted it, the filter hides it) follows the run before it, so the runs keep the document's order.
+            // drag lifted it, the filter hides it) draws under the nearest group before that one that does list rows:
+            // the band keeps the document's order with a group lifted from any place. A line, and a run whose group
+            // this section does not hold, follow the run before them.
             var runsUnder: [String: [String]] = [:] // by top-level group; "": under the leading block
             if !runs.isEmpty {
                 let topGroups = Set(nodes.compactMap { entry -> String? in
                     if case let .group(group) = entry.node, group.parent == nil { group.id.rawValue } else { nil }
                 })
+                // The section's top-level groups in its own order, the lifted and the hidden ones too.
+                let order = section.nodes.compactMap { node -> String? in
+                    if case let .group(group) = node, group.parent == nil { group.id.rawValue } else { nil }
+                }
                 var under = ""
                 for key in runs {
-                    if let group = SidebarBandRuns.group(ofKey: key), topGroups.contains(group) { under = group }
+                    if let group = SidebarBandRuns.group(ofKey: key), let at = order.firstIndex(of: group) {
+                        under = order[...at].last(where: topGroups.contains) ?? under
+                    }
                     runsUnder[under, default: []].append(key)
                 }
             }
