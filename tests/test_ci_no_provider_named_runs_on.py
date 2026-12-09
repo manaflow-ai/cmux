@@ -60,6 +60,9 @@ VENDOR_BASELINE: dict[str, int] = {
     ".github/workflows/cloud-mvp-nightly-readback.yml": 1,
     ".github/workflows/cloud-task-local-tests.yml": 1,
     ".github/workflows/cmux-next-cua-helper-dev-sign.yml": 1,
+    # The Testbox broker runs begin-testbox, a Blacksmith product: it needs a real Blacksmith VM, not a pool that may
+    # resolve elsewhere (#78644). Its runs-on and RUNNER_LABEL record name that one shape.
+    ".github/workflows/cmux-tui-testbox-warmup.yml": 2,
     ".github/workflows/cmux-next-dev-daily.yml": 3,
     ".github/workflows/coderouter-release.yml": 4,
     ".github/workflows/command-palette-search-benchmarks.yml": 3,
