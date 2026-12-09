@@ -63,7 +63,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The probes stay on at most this long past the window if the CLI dies before it turns them off.
 const TTL_MARGIN_S: u64 = 60;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cli) struct Command {
     pub seconds: u64,
     pub top: usize,

@@ -142,8 +142,8 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
                 rollback: options.flag("rollback"),
                 seconds: seconds(
                     options.value("seconds"),
-                    super::perf_doctor::DEFAULT_SECONDS,
-                    super::perf_doctor::MAX_SECONDS,
+                    perf_doctor::DEFAULT_SECONDS,
+                    perf_doctor::MAX_SECONDS,
                 )?,
                 probe: probe_option(options.flag("probe"), options.value("probe-samples"))?,
                 out_dir: options.value("out-dir").map(PathBuf::from),
@@ -247,6 +247,6 @@ pub(super) fn fill(template: &str, pairs: &[(&str, String)]) -> String {
     })
 }
 
-fn local_error(code: &str, message: String) -> serde_json::Value {
+fn local_error(code: &str, message: String) -> Value {
     serde_json::json!({ "code": code, "message": message, "details": {}, "retryable": false })
 }
