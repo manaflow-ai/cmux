@@ -260,7 +260,7 @@ HOSTED_LITERAL_LABEL = re.compile(r"ubuntu-latest|ubuntu-\d{2}\.\d{2}(?:-arm)?|m
 # Blacksmith one. Accepted only as a literal operand: no variable may name it, and no other owned label is.
 # The queue janitors take it first so they never queue on the hosted pools they drain (2026-11-19: about 28,700
 # queued jobs, the janitors among them).
-FLEET_EPHEMERAL_LABELS = frozenset({"cmux-fleet-linux-x64"})
+FLEET_EPHEMERAL_LABELS = frozenset({"cmux-fleet-linux-x64", "cmux-need-m"})
 # The janitors' fleet-first operand, exactly: a switch-off variable compared with a literal, an optional
 # schedule-or-dispatch event test, then the fleet literal. Placed after the fork branch of an otherwise accepted
 # expression (the trusted selector included), it can only ever add that one label.

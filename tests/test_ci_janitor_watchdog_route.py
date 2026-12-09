@@ -57,7 +57,7 @@ class WatchdogFollowsTheSweep(unittest.TestCase):
         self.assertEqual(watch_job()["env"]["LABEL"], evaluate(sweep_runs_on()))
         self.assertEqual(evaluate(sweep_runs_on()), "cmux-need-secret-repair")
         # Not vacuous: the input moves one sweep to the label the watchdog runs on.
-        self.assertEqual(evaluate(sweep_runs_on(), on_fleet=True), "cmux-fleet-linux-x64")
+        self.assertEqual(evaluate(sweep_runs_on(), on_fleet=True), "cmux-need-m")
 
     def test_it_runs_off_the_label_it_watches_and_off_blacksmith(self) -> None:
         runs_on = watch_job()["runs-on"]

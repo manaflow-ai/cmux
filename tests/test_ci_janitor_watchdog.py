@@ -23,7 +23,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci-queue-janitor-watchdog.yml"
 STEP = "Open the starved-label issue when the newest sweep snapshot is stale"
-LABEL = "cmux-fleet-linux-x64"
+LABEL = "cmux-need-m"
 REPO = "manaflow-ai/cmux"
 TITLE = f"Runner label starved: {LABEL}"
 WATCHDOG_LEAD = "No queue janitor sweep has published a macos-pool-load snapshot for"
@@ -217,7 +217,7 @@ class WatchdogStepTests(unittest.TestCase):
             self.skipTest("jq is required")
         self.write_issues([
             {"number": 11, "title": TITLE, "body": f"{WATCHDOG_LEAD} 9159s (newest: x)."},
-            {"number": 12, "title": TITLE, "body": "`cmux-fleet-linux-x64`: 2 job(s) queued (the sweep's own alert)"},
+            {"number": 12, "title": TITLE, "body": "`cmux-need-m`: 2 job(s) queued (the sweep's own alert)"},
         ])
         done = self.run_step(repo_runners=[runner(1, busy=True)])
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
