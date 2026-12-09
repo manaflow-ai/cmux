@@ -1086,6 +1086,20 @@ class Base:
             self._logs[job["id"]] = self.github.log(self.repo, job)
         return self._logs[job["id"]]
 
+    def lost_runner(self, job: dict) -> bool:
+        """A base job whose runner was lost: red, with no failed step and no stored log (404).
+        It says nothing either way, so the verdict comes from the newest base run that has a real one."""
+        if job.get("conclusion") != "failure" or "_pooled" in job:
+            return False
+        if any(step.get("conclusion") not in (None, "success", "skipped") for step in job.get("steps") or []):
+            return False
+        try:
+            return not self.log(job).strip()
+        except RateLimited:
+            raise
+        except Refused as error:
+            return bool(re.search(r"\b404\b|not found", str(error), re.I))
+
     def candidates(self, jobs: list[dict], how: str) -> list[dict]:
         """The base jobs to compare one by one; a sharded job's failed shards count as one."""
         if not how.startswith(" (every shard"):
@@ -1185,7 +1199,7 @@ def verdict_at(head: Head, base: Base, commit: str) -> tuple[list[dict], str]:
     jobs = []
     for check in found:
         job = base.job(check, commit)
-        if job and job.get("conclusion") in VERDICTS and not refused_at_setup(job):
+        if job and job.get("conclusion") in VERDICTS and not refused_at_setup(job) and not base.lost_runner(job):
             jobs.append(job)
     return jobs, how
 
@@ -1250,7 +1264,8 @@ def judge_on_workflow_runs(head: Head, base: Base, workflow, path: str = "") -> 
     the merge-base still excuses a red it shares; otherwise it is stale, not a verdict."""
     for candidate_run in base.workflow_runs(workflow):
         found, how = matching_shards(head.name, base.run_jobs(candidate_run["id"]))
-        found = [job for job in found if job.get("conclusion") in VERDICTS and not refused_at_setup(job)]
+        found = [job for job in found if job.get("conclusion") in VERDICTS and not refused_at_setup(job)
+                 and not base.lost_runner(job)]
         if not found:
             continue
         where = f"{base.base} run {candidate_run['id']}"
