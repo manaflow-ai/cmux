@@ -17,6 +17,8 @@
 // and painted nothing while calls still drew. Each reply must paint its words in that state too, with
 // no timer to rescue it: an entrance rests visible until a rendering update starts it (Leo,
 // 2026-12-09: "Make entrances end visible by default"; conversation/entranceClock.ts).
+// A timeline that stops after a frame started the fades leaves them part way: the words must still
+// end at full ink, every entrance at its end (entranceClock.ts `finishByEnd`).
 // Locally: CMUX_BROWSER_TESTS=1 bun test test/agent-pane-hidden-reply-ink.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -262,6 +264,12 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
           const color = getComputedStyle(node.parentElement!).color;
           if (ink * alpha(color) < 0.05) inkless += 1;
         }
+        // Entrances stopped short of their end: frozen part way, they leave the words at part ink.
+        const short = row.getAnimations({ subtree: true }).filter((animation) => {
+          if (animation.playState === "finished" || animation.playState === "idle") return false;
+          const end = Number(animation.effect?.getComputedTiming().endTime);
+          return Number.isFinite(end) && end > 0 && Number(animation.currentTime ?? 0) < end;
+        }).length;
         const anims = row
           .getAnimations({ subtree: true })
           .filter((animation) => animation.playState !== "finished")
@@ -280,6 +288,7 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
           cv: getComputedStyle(row).contentVisibility,
           faded: [...new Set(faded)].slice(0, 6),
           anims: anims.slice(0, 6),
+          short,
           blank: text.length > 0 && (opacity * innerMin < 0.05 || inkless * 2 > words),
         };
       });
@@ -323,7 +332,8 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
     await between();
   }
 
-  type Mode = { name: string; run: (page: Page) => Promise<unknown> };
+  /// `full`: every entrance must reach its end, not only paint some ink.
+  type Mode = { name: string; run: (page: Page) => Promise<unknown>; full?: boolean };
   const tick = () => pause(60);
   const modes: Mode[] = [
     {
@@ -372,6 +382,26 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
       },
     },
     {
+      // The milder form: frames start the fades, then the frames and the timeline stop part way
+      // through the last reply's fades and never come back. The words must end at full ink.
+      name: "frames and animations stopped mid-fade, never given back",
+      full: true,
+      run: async (page) => {
+        await page.evaluate(() => {
+          const watch = new MutationObserver(() => {
+            if (!document.body.textContent?.includes("Reply 15, part 3")) return;
+            watch.disconnect();
+            setTimeout(() => {
+              (window as unknown as { inkAway: (a: boolean, o: boolean) => void }).inkAway(true, true);
+              (window as unknown as { inkFreeze: (on: boolean) => void }).inkFreeze(true);
+            }, 40);
+          });
+          watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+        });
+        for (let n = 13; n <= 15; n++) await turn(n, tick);
+      },
+    },
+    {
       name: "shown mid-reply, hidden again before its first frame",
       run: async (page) => {
         for (let n = 13; n <= 15; n++)
@@ -407,6 +437,7 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
           const rows = (await page.evaluate(() => (window as unknown as { readInk: () => unknown[] }).readInk())) as {
             id: string;
             blank: boolean;
+            short: number;
           }[];
           console.log(`${engine} | ${mode.name}\n${rows.map((row) => JSON.stringify(row)).join("\n")}`);
           // CI keeps a picture of each case (cmux-ci test --artifact).
@@ -417,6 +448,7 @@ await requireBrowserLane("agent-pane-hidden-reply-ink.test.ts", async () => {
             });
           expect(rows.length).toBeGreaterThan(0);
           expect(rows.filter((row) => row.blank)).toEqual([]);
+          if (mode.full) expect(rows.filter((row) => row.short > 0)).toEqual([]);
           await page.close();
         });
     });

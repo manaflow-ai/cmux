@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   ENTER_PLAY_ATTRIBUTE,
   ENTER_STALE_MS,
+  ENTRANCE_FINISH_SLACK_MS,
   enterOnFrame,
   holdEntranceForFirstFrame,
   holdForFirstFrame,
@@ -14,6 +15,7 @@ type Fake = {
   effect: { getComputedTiming: () => { endTime: number } };
   pause: () => void;
   play: () => void;
+  finish: () => void;
 };
 
 function fake(name: string | undefined, endTime = 80, currentTime = 40): Fake {
@@ -23,6 +25,10 @@ function fake(name: string | undefined, endTime = 80, currentTime = 40): Fake {
     effect: { getComputedTiming: () => ({ endTime }) },
     pause: () => void (animation.playState = "paused"),
     play: () => void (animation.playState = "running"),
+    finish: () => {
+      animation.currentTime = endTime;
+      animation.playState = "finished";
+    },
   };
   if (name) animation.animationName = name;
   return animation;
@@ -232,5 +238,99 @@ describe("enterOnFrame", () => {
     gate(away, hidden, () => 0);
     hidden.flush();
     expect(away.attributes.has(ENTER_PLAY_ATTRIBUTE)).toBe(false);
+  });
+});
+
+// A timeline that stops after a frame started the fade freezes it part way: part ink, the same
+// invisible-reply class in a milder form. Each entrance that started is finished by wall time once its
+// end has passed; frames are stubbed never to come again.
+describe("an entrance whose timeline stops mid-fade", () => {
+  function timed() {
+    const clock = frames();
+    const timers = new Map<number, { run: () => void; ms: number }>();
+    let next = 1;
+    return Object.assign(clock, {
+      timers,
+      later: (run: () => void, ms: number) => {
+        const id = next++;
+        timers.set(id, { run, ms });
+        return () => void timers.delete(id);
+      },
+      elapse: () => {
+        const due = [...timers.values()];
+        timers.clear();
+        for (const { run } of due) run();
+      },
+    });
+  }
+
+  test("a held entrance frozen part way is finished at full ink once its end has passed", () => {
+    const reply = fake("cv-message-enter", 180, 0);
+    const clock = timed();
+    holdEntranceForFirstFrame(row([reply]), clock);
+    clock.flush();
+    clock.paint();
+    expect(reply.playState).toBe("running");
+    expect([...clock.timers.values()].map(({ ms }) => ms)).toEqual([180 + ENTRANCE_FINISH_SLACK_MS]);
+    // The timeline stops 60 ms in, and no frame ever comes again.
+    reply.currentTime = 60;
+    clock.elapse();
+    expect(reply.playState).toBe("finished");
+    expect(reply.currentTime).toBe(180);
+  });
+
+  test("an entrance that ran to its end is left alone, and an unmount clears the timer", () => {
+    const ran = fake("cv-message-enter", 180, 0);
+    const clock = timed();
+    holdEntranceForFirstFrame(row([ran]), clock);
+    clock.flush();
+    clock.paint();
+    let finished = 0;
+    ran.finish = () => void (finished += 1);
+    ran.currentTime = 180;
+    clock.elapse();
+    expect(finished).toBe(0);
+
+    const gone = fake("cv-message-enter", 180, 0);
+    const other = timed();
+    const cancel = holdEntranceForFirstFrame(row([gone]), other);
+    other.flush();
+    other.paint();
+    expect(other.timers.size).toBe(1);
+    cancel();
+    expect(other.timers.size).toBe(0);
+  });
+
+  test("a streamed block's fade frozen part way is finished once its end has passed", () => {
+    const clock = timed();
+    const doc = {
+      visibilityState: "visible",
+      addEventListener: () => {},
+      documentElement: { dataset: {} },
+    } as unknown as Document;
+    const fade = fake("cv-enter", 240, 0);
+    const attributes = new Map<string, string>();
+    const block = {
+      ownerDocument: doc,
+      isConnected: true,
+      setAttribute: (name: string, value: string) => void attributes.set(name, value),
+      // The attribute starts the CSS animation; before it, none runs.
+      getAnimations: () => (attributes.has(ENTER_PLAY_ATTRIBUTE) ? [fade] : []),
+    };
+    enterOnFrame(block as unknown as Element, clock, () => 0);
+    expect(clock.timers.size).toBe(0);
+    clock.flush();
+    expect([...clock.timers.values()].map(({ ms }) => ms)).toEqual([240 + ENTRANCE_FINISH_SLACK_MS]);
+    fade.currentTime = 100;
+    clock.elapse();
+    expect(fade.playState).toBe("finished");
+  });
+
+  test("with no frames at all nothing starts, so no timer is armed", () => {
+    const reply = fake("cv-message-enter", 180, 0);
+    const clock = timed();
+    holdEntranceForFirstFrame(row([reply]), clock);
+    expect(clock.timers.size).toBe(0);
+    expect(reply.currentTime).toBe(180);
   });
 });
