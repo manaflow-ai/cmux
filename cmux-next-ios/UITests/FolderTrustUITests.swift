@@ -123,7 +123,8 @@ final class FolderTrustUITests: UIStateCaptureCase {
 
     /// Closed while the question waits, unanswered: the task is in Drafts after a relaunch (it
     /// waited there, so closing the app lost nothing). Started from Drafts it asks again; Trust
-    /// Folder starts it, and it is no longer in Drafts (it left them before its start went again).
+    /// Folder starts it and its chat opens, and after another relaunch it is no longer in Drafts
+    /// (it left them on disk before its start went again).
     @MainActor
     func testTheTaskWaitsInDraftsAndLeavesThemWhenItStarts() {
         for look in Look.allCases {
@@ -157,6 +158,8 @@ final class FolderTrustUITests: UIStateCaptureCase {
             XCTAssertFalse(C.label(app, contains: "Couldn't start the task").waitForExistence(timeout: 4), "\(look): no refusal")
             C.pause(1)
             attachShot(group: Self.group, id: "started-again", look: look, miss: nil)
+            app.terminate()
+            app = launch(look, drafts: drafts, fresh: false)
             XCTAssertNil(Self.openComposer(app), "\(look)")
             XCTAssertNil(C.tap(C.any(app, "taskComposer.drafts"), "Drafts"), "\(look)")
             XCTAssertTrue(C.any(app, "taskComposer.drafts.empty").waitForExistence(timeout: 10), "\(look): the started task left Drafts")
