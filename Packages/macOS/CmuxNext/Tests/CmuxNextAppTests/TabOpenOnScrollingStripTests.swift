@@ -91,6 +91,18 @@ import Testing
         return try #require(TabCloseMotionTests.latestMoveBegin(cells), "the add started no strip move: the tab was there at once")
     }
 
+    /// The daemon's tab `new` takes stand-in `old`'s place, and its selection, in one sync (`TabStripModel.successors`):
+    /// the strip hands it the stand-in's cell.
+    static func answer(_ old: String, as new: String, in rig: TabCloseMotionTests.Rig) throws {
+        let listed = rig.model.tabs.firstIndex(where: { $0.id == TabID(old) })
+        let index = try #require(listed, "SETUP: tab \(old) is not listed")
+        rig.model.successors[TabID(new)] = TabID(old)
+        rig.model.tabs[index] = tab(new)
+        if rig.model.selectedID == TabID(old) { rig.model.selectedID = TabID(new) }
+        rig.strip.sync(fromModel: true)
+        rig.pane.layoutSubtreeIfNeeded()
+    }
+
     /// The ticks of one open: its begin plus k/120 s, to its end.
     static func ticks(from begin: CFTimeInterval) throws -> [CFTimeInterval] {
         let seconds = Motion.tabs.duration(MotionTween.tabOpen, in: nil)
@@ -154,14 +166,27 @@ import Testing
     ///
     /// Not asked: that the tabs do not jump on the second add's first tick. The strip moves while the second sync
     /// runs, so no sample taken before it stands for that tick.
-    @Test func ofTwoTabsListedInARowEachStandsWholeAndTheFirstJoinsTheSlide() throws {
+    ///
+    /// `answered`: between the two adds the daemon's tab takes the first new tab's cell under its own id, as the app's
+    /// Cmd-T does (a stand-in, then the daemon's tab of it: `TabCellHandOver`). 2026-12-09, held Cmd-T in the app: a
+    /// new tab lay over the tab before it by what the earlier slide still owed, falling on the last key's curve. The
+    /// strip looked the standing tab up by the stand-in's id, found no cell, and left it standing.
+    @Test(arguments: [false, true])
+    func ofTwoTabsListedInARowEachStandsWholeAndTheFirstJoinsTheSlide(answered: Bool) throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
             let rig = try Self.rig(selected: Self.count - 1)
             let strip = rig.strip
             _ = try Self.add(Self.tab("first"), at: Self.count, in: rig)
+            let firstID = TabID(answered ? "answered" : "first")
+            if answered {
+                let standIn = try #require(strip.cells["first"], "the first new tab has no cell")
+                try Self.answer("first", as: "answered", in: rig)
+                let handed = strip.cells[firstID] === standIn && strip.cells["first"] == nil
+                try #require(handed, "SETUP: the daemon's tab did not take the stand-in's cell")
+            }
             let begin = try Self.add(Self.tab("second"), at: Self.count + 1, in: rig)
-            let first = try #require(strip.cells["first"], "the first new tab has no cell")
+            let first = try #require(strip.cells[firstID], "the first new tab has no cell")
             let second = try #require(strip.cells["second"], "the second new tab has no cell")
             let last = try #require(strip.cells[TabID("tab\(Self.count - 1)")], "the old last tab has no cell")
             let earlier = try #require(strip.cells[TabID("tab\(Self.count - 2)")], "the tab before the old last one has no cell")

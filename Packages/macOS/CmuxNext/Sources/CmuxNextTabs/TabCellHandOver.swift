@@ -28,6 +28,9 @@ enum TabCellHandOver {
         if strip.pressedCloseID == from { strip.pressedCloseID = id }
         if strip.middlePressID == from { strip.middlePressID = id }
         if strip.lastSelectedID == from { strip.lastSelectedID = id }
+        // The tab that stands for a scroll stands on under its new id: the next new tab finds it and takes it off its
+        // stand. Left under the old id it had no cell there and stayed standing, over the tab before it (held Cmd-T).
+        if let stood = strip.standing, stood.id == from { strip.standing = (id, stood.key) }
         strip.framedCells = nil
         wire(cell, as: id, in: strip)
         cell.update(item: item)
