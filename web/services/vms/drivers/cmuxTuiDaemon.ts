@@ -502,6 +502,7 @@ NotifyAccess=main
 WatchdogSignal=SIGTERM
 CPUWeight=1000
 IOWeight=1000
+Slice=acpmuxdaemon.slice
 
 [Install]
 WantedBy=default.target

@@ -75,6 +75,45 @@ fn a_daemon_in_a_unit_without_weights_asks_for_them_once() {
 }
 
 #[test]
+fn the_daemon_s_slice_outranks_its_sessions_slices_where_they_meet() {
+    // RFD 0124 R3: a weight ranks only among siblings. In `app.slice` the unit's 1000 met the
+    // sessions' slice only as `app.slice`'s 100 against `acpmuxsessions.slice`'s 100 (400 under
+    // CPU classes); its own top-level slice at 1000 is the level where they meet.
+    let unit_text = crate::cli::hosts::SYSTEMD_UNIT;
+    assert!(unit_text.contains(&format!("\nSlice={DAEMON_SLICE}\n")), "the unit names its slice");
+    assert!(!DAEMON_SLICE.trim_end_matches(".slice").contains('-'), "top level, not nested");
+    for work in [
+        crate::session_scope::SESSIONS_SLICE,
+        crate::agent_host::scope::HOST_SLICE,
+        crate::agent_host::scope::HELPER_SLICE,
+    ] {
+        assert_ne!(DAEMON_SLICE, work);
+        assert!(
+            !work.trim_end_matches(".slice").contains('-'),
+            "{work}: a sibling of the daemon's"
+        );
+    }
+    assert!(UNIT_WEIGHT as u64 > crate::session_budget::SESSION_CLASS_WEIGHT);
+    assert!(UNIT_WEIGHT as u64 > crate::session_budget::CPU_WEIGHT);
+
+    let home = "/user.slice/user-1006.slice/user@1006.service";
+    let unit = format!("{home}/{DAEMON_SLICE}/acpmux.service");
+    assert!(raise_slice_at_runtime(&unit, Some("100\n")), "systemd's default for a slice");
+    assert!(!raise_slice_at_runtime(&unit, Some("1000\n")), "asked at an earlier start");
+    assert!(!raise_slice_at_runtime(&unit, None), "no cpu controller: nothing to ask");
+    let old = format!("{home}/app.slice/acpmux.service");
+    assert!(
+        !raise_slice_at_runtime(&old, Some("100")),
+        "never app.slice, shared with the user's apps"
+    );
+    let bench = format!("{home}/{DAEMON_SLICE}/run-r42.scope");
+    assert!(raise_slice_at_runtime(&bench, Some("100")), "the duress bench's daemon scope");
+    assert!(!raise_slice_at_runtime(&format!("{home}/x/{DAEMON_SLICE}"), Some("100")));
+    let nested = format!("{home}/{DAEMON_SLICE}/acpmux.service/sub");
+    assert!(!raise_slice_at_runtime(&nested, Some("100")), "only a unit directly in the slice");
+}
+
+#[test]
 fn only_daemon_run_is_the_daemon() {
     assert!(is_daemon_run(&os(&["daemon"])));
     assert!(is_daemon_run(&os(&["daemon", "run", "--take-over"])));
