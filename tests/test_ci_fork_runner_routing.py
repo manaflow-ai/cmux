@@ -206,7 +206,7 @@ PR_CONTROL_JIT_LINE = re.compile(
 LITERAL_EPHEMERAL_LINE = re.compile(
     r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
     + "(?:" + re.escape(FORK_HEAD_HOSTED_OPERAND) + ")?"
-    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-gcp-[a-z-]+-jit-x64)' \}\}\s*(?:#.*)?$")
+    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-linux-\d+vcpu|cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m|xl|l|hq-m)[a-z0-9-]*)' \}\}\s*(?:#.*)?$")
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
 TRUSTED_RUNNER_JOBS = (
     ("backend-migrations.yml", "plan"),
