@@ -96,6 +96,9 @@ extension HomeNativeTranscriptView {
         if rows != nil { registerChiefIntroIcons() }
         if transcript.topAlignsShortRows != (rows != nil) { needsLayout = true }  // the setup card gives way to the rows
         transcript.topAlignsShortRows = rows != nil
+        // Until a message goes the rows start right under the header's cards; from then on they keep their place
+        // (the DEV bar goes away with Meet Chief, and nothing on screen moves for it).
+        transcript.holdsShortRowsTop = rows != nil && (chiefIntro.live == nil || chiefIntro.sent)
         let chief = transcript.conversationSummary?.participants.first { $0.agentClass == .chief }?.id
         homeStore.setIntroRows(rows?.rows(dark: dark) ?? [], author: chief ?? HomeIntroRow.cardAuthor, in: conversationID)
         if let dev = chiefDevBar {

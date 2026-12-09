@@ -637,6 +637,23 @@ public final class MessagesLabHomeView: NSView {
         }
     }
 
+    /// cmux: short rows that rest under the header (``topAlignsShortRows``) keep their top when a card pinned over
+    /// it gets shorter or goes (a taller one still moves them down). Off: their top follows the pinned cards both
+    /// ways. Meet Chief turns it on when the first message goes, so nothing on screen moves then.
+    public var holdsShortRowsTop = false {
+        didSet {
+            guard holdsShortRowsTop != oldValue else { return }
+            guard let demo = controller.demo else {
+                controller.onInstalled.append { [weak self] controller in
+                    guard let self else { return }
+                    controller.demo?.setHoldsShortRowsTop(holdsShortRowsTop)
+                }
+                return
+            }
+            demo.setHoldsShortRowsTop(holdsShortRowsTop)
+        }
+    }
+
     /// cmux: a click on an element of an introduction card (``HomeIntroCard``): the row's id and the element's id.
     public var onIntroCard: ((String, String) -> Void)? {
         get { projection.onIntroCard }

@@ -509,9 +509,28 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         // cmux: rows shorter than the pane rest under the header (`topAlignsShortRows`): the anchor is their own bottom.
         return topAlignsShortRows ? min(base, max(rowsTopInset, heldRowsTop) + model.total) : base
     }
-    /// cmux: the lowest place the short rows' top took while ``topAlignsShortRows`` is on. A card pinned over the
-    /// rows' top that gets shorter (or goes) leaves the rows where they are; one that gets taller moves them down.
+    /// cmux: where the short rows' top rests while ``topAlignsShortRows`` is on. It follows `rowsTopInset`; while
+    /// ``holdsShortRowsTop`` is on it only moves down, so a card pinned over the rows' top that gets shorter (or
+    /// goes) leaves the rows where they are, and one that gets taller still moves them clear of it.
     private(set) var heldRowsTop: CGFloat = 0
+    /// cmux: see ``heldRowsTop``. Off (the default), the rows' top follows the inset both ways.
+    private(set) var holdsShortRowsTop = false
+    /// cmux: sets ``holdsShortRowsTop``. Turning it off puts the rows' top back on the inset at once.
+    func setHoldsShortRowsTop(_ on: Bool) {
+        guard on != holdsShortRowsTop else { return }
+        holdsShortRowsTop = on
+        guard !on, topAlignsShortRows, heldRowsTop != rowsTopInset else { return }
+        let anchor = visibleAnchor()
+        heldRowsTop = rowsTopInset
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layout.bottomPad = bounds.height - anchorY
+        _ = layout.rebaseIfNeeded()
+        layout.invalidateLayout()
+        restore(anchor)
+        updateThumb()
+        CATransaction.commit()
+    }
     /// cmux: a conversation shorter than the pane rests under the header, not on the field (Meet Chief's rows are rows
     /// of this list: a message sent under them lands there and moves none of them). false (Messages): on the field.
     private(set) var topAlignsShortRows = false
@@ -583,7 +602,7 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
     /// cmux: the oldest row's top at rest, from the window's top. Messages: 8 pt under its 80 pt
     /// header. A Home pane with no header puts the rows near the top (HeaderGlass.swift `useBareTop`).
     var rowsTopInset: CGFloat = Fixture.headerHeight + 8 {
-        didSet { if topAlignsShortRows { heldRowsTop = max(heldRowsTop, rowsTopInset) } }
+        didSet { if topAlignsShortRows { heldRowsTop = holdsShortRowsTop ? max(heldRowsTop, rowsTopInset) : rowsTopInset } }
     }
     /// cmux: the top of the transcript's visible area (Messages: its header's bottom, 80 pt).
     var visibleTop: CGFloat { rowsTopInset - 8 }
