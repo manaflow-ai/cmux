@@ -32,7 +32,7 @@ public final class ComposerFieldPress {
         }
     }
 
-    /// A watcher for a field's touches (``ComposerPressObserver``) that reports each one, at a point in
+    /// A watcher for a field's touches (`ComposerPressObserver`) that reports each one, at a point in
     /// the view's visible bounds, or nil when it lifted or was cancelled. It takes no touch from the view.
     public static func touchWatcher(onChange: @escaping @MainActor (CGPoint?) -> Void) -> UIGestureRecognizer {
         ComposerPressObserver(onChange: onChange)

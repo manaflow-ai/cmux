@@ -52,10 +52,15 @@ public final class ComposerFieldSurfaceView: UIView {
                                            reduceMotion: UIAccessibility.isReduceMotionEnabled)
         guard grow != isGrown else { return }
         isGrown = grow
+        // The light clips itself to the fill's shape at its final frame at once, while the fill springs
+        // there: the fill clips it while the surface moves, and at rest clips nothing (no offscreen pass).
+        if grow { inner.last?.clipsToBounds = true }
         UIView.animate(springDuration: ComposerFieldLook.touchFade, bounce: ComposerFieldLook.touchGrowBounce,
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.place()
             self.layoutIfNeeded()
+        } completion: { _ in
+            if !self.isGrown { self.inner.last?.clipsToBounds = false }
         }
     }
 
@@ -93,9 +98,9 @@ public final class ComposerFieldSurfaceView: UIView {
 
     /// The rim's inner rings, then the fill; the outermost ring is this view's own background.
     private let inner: [UIView]
-    /// The touch light, in the fill (which clips it, also while the surface grows) and laid out over the
-    /// whole surface, so a press point in the field's space is one in its own: made with the first look,
-    /// so it is there before the first touch lands.
+    /// The touch light, in the fill (which clips it while the surface grows or settles back) and laid out
+    /// over the whole surface, so a press point in the field's space is one in its own: made with the
+    /// first look, so it is there before the first touch lands.
     private var light: UIHostingController<SurfaceTouchLight>?
 
     public override init(frame: CGRect) {
@@ -147,7 +152,6 @@ public final class ComposerFieldSurfaceView: UIView {
             host.safeAreaRegions = []
             host.view.backgroundColor = .clear
             host.view.isUserInteractionEnabled = false
-            fill.clipsToBounds = true
             fill.addSubview(host.view)
             light = host
             setNeedsLayout()

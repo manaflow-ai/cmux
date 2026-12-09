@@ -38,8 +38,10 @@ final class ComposerTouchLightUITests: XCTestCase {
     /// After the lift the field is no brighter than it was by more than this (luma). It may be darker:
     /// the edit menu a press brings up can shade it.
     static let restDrift: Double = 2
-    /// A held frame is one asked for at least this long after the hold was sent (s): the finger lands
-    /// about 0.1 s after it.
+    /// A held frame is one asked for at least this long after the hold was sent (s). A frame's time is
+    /// when it was asked for; it is taken about 0.12 s later. The light shows in the frame asked for at
+    /// 0.115 s (the terminal's, at the base), so the frames asked for earlier can be from before the
+    /// finger lands and are left out.
     static let heldFrom: Double = 0.1
     /// The frames there must be while the finger is down: a screenshot takes about 0.12 s, so a 0.4 s
     /// press gets 4 or 5; fewer means the frames came too slowly to read the light.
@@ -57,7 +59,7 @@ final class ComposerTouchLightUITests: XCTestCase {
     }
     /// A light Mac theme (Solarized Light's cream): the field keeps the system's glass.
     @MainActor func testTerminalFieldLightsLightTheme() throws {
-        try terminal(look: "light-theme", appearance: .dark,
+        try terminal(look: "light-theme", appearance: .dark, darkBacking: false,
                      extra: ["-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
                              "-cmux-mobile-mock-mac-theme", "light"])
     }
@@ -70,7 +72,8 @@ final class ComposerTouchLightUITests: XCTestCase {
     @MainActor func testNewMessageFieldLightsLight() throws { try conversation(surface: "new-message", look: "light", appearance: .light) }
 
     @MainActor
-    private func terminal(look: String, appearance: XCUIDevice.Appearance, extra: [String] = []) throws {
+    private func terminal(look: String, appearance: XCUIDevice.Appearance, darkBacking: Bool = true,
+                          extra: [String] = []) throws {
         XCUIDevice.shared.appearance = appearance
         defer { XCUIDevice.shared.appearance = .dark }
         let app = XCUIApplication()
@@ -94,7 +97,7 @@ final class ComposerTouchLightUITests: XCTestCase {
         // (`TerminalComposer.fieldContainer`), the text view's height.
         let frame = field.frame, circle = send.frame
         let glass = CGRect(x: frame.minX - 14, y: frame.minY, width: circle.maxX + 6 - (frame.minX - 14), height: frame.height)
-        try press(app, surface: "terminal", look: look, glass: glass)
+        try press(app, surface: "terminal", look: look, glass: glass, darkBacking: darkBacking)
     }
 
     @MainActor
@@ -129,7 +132,7 @@ final class ComposerTouchLightUITests: XCTestCase {
         // the send button sits in its last 46 pt once there is a draft.
         let frame = field.frame
         let glass = CGRect(x: frame.minX - 16, y: frame.minY, width: frame.width + 32, height: frame.height)
-        try press(app, surface: surface, look: look, glass: glass)
+        try press(app, surface: surface, look: look, glass: glass, darkBacking: appearance == .dark)
     }
 
     // MARK: The press
@@ -150,8 +153,10 @@ final class ComposerTouchLightUITests: XCTestCase {
         var fieldDiff: Double
     }
 
+    /// `darkBacking`: the field sits on a dark backing (a dark Mac theme, or the conversation in dark
+    /// mode), where on iOS 26 it draws its own surface (`ComposerFieldLook.current`).
     @MainActor
-    private func press(_ app: XCUIApplication, surface: String, look: String, glass: CGRect) throws {
+    private func press(_ app: XCUIApplication, surface: String, look: String, glass: CGRect, darkBacking: Bool) throws {
         let window = app.windows.firstMatch.frame
         // Right of the placeholder and the caret, left of the send button.
         let finger = CGPoint(x: glass.minX + glass.width * 0.62, y: glass.midY)
@@ -183,6 +188,12 @@ final class ComposerTouchLightUITests: XCTestCase {
         let after = shoot(name, "3-after", t: Date().timeIntervalSince(sent), window: window, glass: glass,
                           finger: finger, reference: rest.pixels)
         if let after { frames.append(after.frame) }
+        // A drawn surface (iOS 26 over a dark backing) must show the light itself beside the finger, and
+        // grow unless Reduce Motion is on: the grow alone would pass with no light drawn. Where the field
+        // keeps the system's glass, the glass lights and grows its own way, and any reading will do.
+        let drawn: Bool
+        if #available(iOS 27.0, *) { drawn = false } else { drawn = darkBacking }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
 
         // While held: the frames asked for from `heldFrom` until the hold was played out. The runner plays
         // the touch about 0.1 s after it is sent (the terminal's light shows from the frame asked for at
@@ -191,8 +202,9 @@ final class ComposerTouchLightUITests: XCTestCase {
         let lift = held.map { $0.nearFinger - rest.frame.nearFinger }.max() ?? 0
         let grow = held.map { rest.frame.edge - $0.edge }.max() ?? 0
         let change = held.map(\.fieldDiff).max() ?? 0
-        let summary = String(format: "%@ rest=%.1f lift=%.1f grow=%.2f change=%.1f held-frames=%d after=%.1f lifted=%.2f",
-                             name, rest.frame.nearFinger, lift, grow, change, held.count, after?.frame.nearFinger ?? -1, lifted)
+        let summary = String(format: "%@ rest=%.1f lift=%.1f grow=%.2f change=%.1f held-frames=%d after=%.1f lifted=%.2f drawn=%d reduce-motion=%d",
+                             name, rest.frame.nearFinger, lift, grow, change, held.count, after?.frame.nearFinger ?? -1, lifted,
+                             drawn ? 1 : 0, reduceMotion ? 1 : 0)
         print("CMUX_TOUCH_LIGHT \(summary)")
         let note = XCTAttachment(string: summary + "\n" + frames.map {
             String(format: "%@ t=%.3f nearFinger=%.1f edge=%.2f fieldDiff=%.2f", $0.phase, $0.t, $0.nearFinger, $0.edge, $0.fieldDiff)
@@ -210,12 +222,22 @@ final class ComposerTouchLightUITests: XCTestCase {
             XCTFail("\(name): \(held.count) frames while the finger was down, want \(Self.minHeldFrames): the screenshots came too slowly, or the hold was played out early (lifted \(String(format: "%.2f", lifted)) s after it was sent) (\(summary))")
             return
         }
-        XCTAssertTrue(lift >= Self.minLift || grow >= Self.minGrow || change >= Self.minFieldChange,
-                      "\(name): the field does not light under the finger: +\(Int(lift)) beside the finger, edge out \(String(format: "%.2f", grow)) pt, field changed \(String(format: "%.1f", change)) (\(summary))")
-        if let after {
-            XCTAssertLessThanOrEqual(after.frame.nearFinger - rest.frame.nearFinger, Self.restDrift,
-                                     "\(name): the light stays after the lift (\(summary))")
+        if drawn {
+            XCTAssertGreaterThanOrEqual(lift, Self.minLift,
+                                        "\(name): the drawn field shows no light beside the finger: +\(Int(lift)) (\(summary))")
+            if !reduceMotion {
+                XCTAssertGreaterThanOrEqual(grow, Self.minGrow,
+                                            "\(name): the drawn field does not grow under the finger: edge out \(String(format: "%.2f", grow)) pt (\(summary))")
+            }
+        } else {
+            XCTAssertTrue(lift >= Self.minLift || grow >= Self.minGrow || change >= Self.minFieldChange,
+                          "\(name): the field does not light under the finger: +\(Int(lift)) beside the finger, edge out \(String(format: "%.2f", grow)) pt, field changed \(String(format: "%.1f", change)) (\(summary))")
         }
+        guard let after else {
+            XCTFail("\(name): no frame after the lift (\(summary))"); return
+        }
+        XCTAssertLessThanOrEqual(after.frame.nearFinger - rest.frame.nearFinger, Self.restDrift,
+                                 "\(name): the light stays after the lift (\(summary))")
     }
 
     /// A frame of the screen now, attached as `NAME-PHASE`, and its reading.
