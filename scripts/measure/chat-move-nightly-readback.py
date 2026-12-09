@@ -286,6 +286,19 @@ BRIDGE_AGENT_KEYS = ("CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_C
 NEVER_MOVED = "has not been in Cloud"
 
 
+def acpmux_socket(home: Path, uid: int | None = None) -> str:
+    """The socket acpmux binds for ACPMUX_HOME=home (cmux-agent-pane-policy `default_socket_path`): `<home>/acpmux.sock`,
+    or `/tmp/acpmux-<uid>/<fnv1a64(home)>.sock` when that is 96 bytes or more. A fleet step's home is ~150 bytes, past
+    macOS's 104-byte sun_path: connect() on the long path fails EINVAL (run 48087070755, L->C)."""
+    preferred = str(home / "acpmux.sock")
+    if len(preferred.encode()) < 96:
+        return preferred
+    h = 0xCBF29CE484222325
+    for byte in str(home).encode():
+        h = ((h ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"/tmp/acpmux-{os.getuid() if uid is None else uid}/{h:016x}.sock"
+
+
 def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
     """The copy's `cmux-cloud-v2-bridge` and its env: Cloud v2 at `<api origin>/v1/cloud/v2` (the address the app gives
     its own bridge), the token from the copy's `cmux --json auth token`, and the copy's acpmux socket
@@ -303,7 +316,7 @@ def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
     benv.update({"CMUX_CLOUD_V2_URL": origin.rstrip("/") + "/v1/cloud/v2",
                  "CMUX_CLOUD_V2_TOKEN_COMMAND": json.dumps([cli, "--json", "auth", "token"]),
                  "CMUX_CLOUD_V2_GITHUB_LOGIN": "off", "CMUX_CLOUD_V2_GIT_IDENTITY": "off",
-                 "ACPMUX_HOME": str(home), "ACPMUX_SOCKET": str(home / "acpmux.sock")})
+                 "ACPMUX_HOME": str(home), "ACPMUX_SOCKET": acpmux_socket(home)})
     return str(path), benv
 
 

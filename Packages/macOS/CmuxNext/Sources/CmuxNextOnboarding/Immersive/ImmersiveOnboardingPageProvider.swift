@@ -233,9 +233,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             state.resetDemoState()
         case "toggleMute":
             state.toggleMute()
-        case "toggleDevBar":
-            state.showDevBar.toggle()
-            state.sound.play(.interact)
+        case "toggleDevBar": state.showDevBar.toggle(); state.sound.play(.interact)
         case "toggleAuto":
             state.tourAutoAdvanceEnabled.toggle()
         case "toggleLaunchAtLogin":
@@ -261,6 +259,9 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 state.model.computerUse.personAllows(.accessibility)
             }
         case "handoffReturn": state.model.handoff.returnToStage()
+        case "cmuxSignIn" where context.userGesture: state.sound.play(.interact); state.model.account.signInToCmux() // a click only
+        case "openBilling" where context.userGesture && [nil, "next_plus", "next_pro", "next_max"].contains(params["plan"]?.stringValue):
+            state.sound.play(.interact); state.model.account.openBilling(plan: params["plan"]?.stringValue)
         case "simGrant":
             state.simulatePermissionGrant()
         case "importDetect":

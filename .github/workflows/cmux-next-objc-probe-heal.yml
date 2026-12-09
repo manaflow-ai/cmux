@@ -52,7 +52,11 @@ jobs:
         id: check
         run: |
           set -uo pipefail
-          python3 -I scripts/cmux-next/check-objc-selectors.py > "$RUNNER_TEMP/out.txt" 2>&1
+          # The check exits 1 exactly when a probe is needed, and the step's shell is `bash -e`: without the
+          # `|| rc=$?` the step died there, wrote no output, and the probe job never ran when it was needed.
+          rc=0
+          python3 -I scripts/cmux-next/check-objc-selectors.py > "$RUNNER_TEMP/out.txt" 2>&1 || rc=$?
+          echo "check-objc-selectors exit: $rc"
           cat "$RUNNER_TEMP/out.txt"
           if grep -q ': probe needed; ' "$RUNNER_TEMP/out.txt"; then
             echo "needed=true" >> "$GITHUB_OUTPUT"

@@ -17,6 +17,8 @@
 //!   waits out a usage limit (`after_turn`) is refused.
 //! - Nor does a daemon start run what a held chat's log left queued (`resume_restored`): it waits
 //!   in place, as in a protected folder (`protected_hold.rs`).
+//! - A stop holds the chat (`hold_stopped`): a stopped chat stays stopped until its person's
+//!   prompt or `session release`; opening a stopped chat in the app keeps its hold.
 //! - What wakes it: the person's own prompt, the person opening the chat in the app (a visible
 //!   attach or view from the app or a proven person connection), or `session release`. Each lifts
 //!   the hold (`release`), so the chat then runs as any other; under a fleet hold it is marked
@@ -37,6 +39,7 @@
 
 use super::*;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 /// The tag on a held chat: [`HELD`], or [`RELEASED`] for one let go under a fleet hold.
 pub const TAG: &str = "acpmux.sessionHold";
@@ -306,6 +309,48 @@ impl Hub {
             self.resume_restored(std::slice::from_ref(session));
         }
         Ok(answer)
+    }
+
+    /// A stopped chat stays stopped: `acpmux session stop` (or the app's Stop) holds it, so no
+    /// agent's message, tool notice, peer relay or background task's end reopens it. Only the
+    /// person's own prompt or `session release` runs it again. Leo: "hmm we may have too many
+    /// sessions right now on my machine. im running out of cpu!" Stopped chats ran again within
+    /// the hour: a bounce notice, a peer's relayed notice and a background task's end each
+    /// reopened one.
+    pub(crate) async fn hold_stopped(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.status() != SessionStatus::Closed || session.purged.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.set_session_hold(session, true).await;
+    }
+
+    /// `stop_why`, then holds the chat. A conditional stop (the idle reaper's `--if-idle`) keeps a
+    /// stopped chat's reopen-on-prompt, so a coordinator's later send still lands; any other stop
+    /// holds it (`hold_stopped`).
+    pub(crate) async fn stop_then_hold(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        purge: bool,
+        condition: stop_if_idle::StopCondition,
+        why: crate::close_why::CloseWhy,
+        params: &Value,
+    ) -> Result<(), RpcError> {
+        let soft = stop_if_idle::StopCondition::asked(params);
+        self.stop_why(session, purge, condition, why).await?;
+        if !purge && !soft {
+            self.hold_stopped(session).await;
+        }
+        Ok(())
+    }
+
+    /// The person opened `session` in the app (an attach or view): an open chat's hold lifts, as
+    /// with their prompt. A stopped one keeps it: reading a stopped chat is no ask to run it, and
+    /// lifting it let the next notice reopen the chat. Their prompt still lifts it.
+    pub(crate) fn release_for_view(self: &Arc<Self>, session: &Arc<Session>) {
+        if session.status() == SessionStatus::Closed {
+            return;
+        }
+        self.release_session_hold_for_person(session);
     }
 
     /// The person asked for `session` (their prompt, or opened it in the app): a hold lifts.

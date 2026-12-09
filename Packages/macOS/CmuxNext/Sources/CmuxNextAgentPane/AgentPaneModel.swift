@@ -135,7 +135,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public var paneShown: @MainActor () -> Bool = { false }
     /// This pane's Sandboxed send, kept across a page reload (``AgentPaneSandboxRuns``).
     @ObservationIgnored public let sandboxRuns = AgentPaneSandboxRuns()
-    /// Agent session avatars (the app's ``ChiefAvatarUploads``, keyed per session): the avatar as a
+    /// Agent session avatars (the app's ``AvatarUploads``, keyed per session): the avatar as a
     /// small data URL, Set Avatar… (an open panel, then the upload; the new data URL, nil when
     /// cancelled or refused, which the app says itself) and Remove Avatar.
     /// A custom harness's SF Symbol icon for the page (`harness.symbol`); the app may share one
@@ -144,12 +144,6 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onAgentAvatar: ((String) async -> String?)?
     @ObservationIgnored public var onSetAgentAvatar: ((String) async -> String?)?
     @ObservationIgnored public var onRemoveAgentAvatar: ((String) -> Void)?
-    /// The agent session the floating mini stands for (nil: the Chief), and Show in Mini for one
-    /// (nil: the Chief again): the chat menu's Show in Mini row. Unset, or for a chat the mini cannot
-    /// reach (`miniUnreachable`: a Chief home's or another machine's tab), the page hides the row.
-    @ObservationIgnored public var onMiniSubject: (() -> String?)?
-    @ObservationIgnored public var onShowInMini: ((String?) -> Void)?
-    @ObservationIgnored public var miniUnreachable = false
     /// `chief.face`: Chief `chief`'s name and avatar as the sidebar shows them (`name`, `src` or `text`).
     @ObservationIgnored public var onChiefFace: ((String) async -> [String: String])?
     /// Returns bounded project paths for the picker, optionally filtered by query.
@@ -578,7 +572,7 @@ public final class AgentPaneModel {
         // Boot traffic, and a request the host refused (it changed nothing), leave it untouched.
         case .ready, .reconnect, .uiPointerReport, .framePacing, .renderRate, .checkpointAvailability, .commandAvailability, .composerFilled, .newTabViewShown, .painted, .renderFailed, .launchSettle, .inputEchoed, .clientReady, .newTabInputReady, .newTabContext, .newTabCloudPick, .newTabWarm, .unsupported,
              .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease, .chatsPage, .quickFloatingState, .quickContext,
-             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .miniSubject, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
+             .tabRowTools, .tabRowToolsSet, .tabRowToolsOpenMenu, .sessionInfo, .sessionInfoOverlays, .sessionInfoPinch, .hostGlass, .toastAvoidance, .toast, .projectIcon, .completeFolder, .agentAvatar, .chiefFace, .harnessSymbol, .attachmentSourceIcon, .environment(.list), .cloudMachine(.list), .cloudMachine(.freshList),
              .sandboxState, .subagentShown, .dictationSources: break
         // The composer reports whether its harness takes audio on every mount (dictation.ts), and the
         // header, project notice, git folder badge and New Tab project list read their state on mount: boot traffic too (HQ#5914).
@@ -603,6 +597,7 @@ public final class AgentPaneModel {
             if touchedBy?.split(separator: ",").contains(Substring(name)) != true, (touchedBy?.count ?? 0) < 200 {
                 touchedBy = touchedBy.map { $0 + "," + name } ?? name
             }
+            if !pageTouched { AgentPaneNewTabFrame.shared.pageReportedTouch(self) } // a picture taken from this page may hold input the host did not see
             pageTouched = true
         }
         switch request {
@@ -764,15 +759,6 @@ public final class AgentPaneModel {
             return AgentPaneReply.success(harnessSymbols.dataURL(name).map { ["src": $0] } ?? [:])
         case .removeAgentAvatar(let session):
             onRemoveAgentAvatar?(session)
-            return AgentPaneReply.success()
-        case .miniSubject:
-            guard let onMiniSubject, !miniUnreachable else { return Self.unsupported("agent.mini") }
-            return AgentPaneReply.success(["sessionId": onMiniSubject().map { $0 as Any } ?? NSNull()])
-        case .showInMini(let session):
-            guard let onShowInMini, !miniUnreachable else { return Self.unsupported("agent.mini.show") }
-            // Only the person's click: the mini can open its reply box, which takes the keyboard.
-            guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
-            onShowInMini(session)
             return AgentPaneReply.success()
         case .chiefFace(let chief):
             return AgentPaneReply.success(await onChiefFace?(chief) ?? [:])

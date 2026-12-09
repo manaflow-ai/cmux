@@ -430,9 +430,6 @@ pub fn menu_bar_reply(request: &Value) -> Value {
 
 // MARK: - Profile menu
 
-/// The setting the Show Chief Pet / Hide Chief Pet row flips (CmuxNextSettings `HomeChiefPetSetting`).
-pub const CHIEF_PET_SETTING: &str = "home.chiefPetEnabled";
-
 fn row(id: &str, title: Option<String>, symbol: &str) -> Value {
     let mut row = Map::new();
     row.insert("action".into(), json!(id));
@@ -448,7 +445,7 @@ fn row(id: &str, title: Option<String>, symbol: &str) -> Value {
 /// Updates, the account rows (Accounts…, Cloud), then New Tab and Incognito Window. "New profile"
 /// is hidden until the profiles lane exists. As JSON: `profileActions`, `submenus` (`key`,
 /// `title`, `symbol`, `actions`), `chief`, `settings`, `updates`, `account`, `creation` (rows:
-/// `action`, `title`?, `symbol`), `chiefPetSetting`, and the Show/Hide Chief Pet titles.
+/// `action`, `title`?, `symbol`).
 pub fn profile_menu(strings: &Strings) -> Value {
     let submenu = |key: &str, title_key: &str, en: &str, symbol: &str, actions: &[&str]| json!({ "key": key, "title": strings.format(title_key, en), "symbol": symbol, "actions": actions });
     json!({
@@ -469,7 +466,7 @@ pub fn profile_menu(strings: &Strings) -> Value {
         // Show Chief (David Beyer, Nov 20): opens the Chief, its conversation or the side panel,
         // as the sidebar's Chief row does.
         "chief": row("home.openChief", Some(strings.format("menu.profile.showChief", "Show Chief")), "sparkles"),
-        // Settings…, under Show Chief Pet: the one settings area (David Beyer 2026-11-20).
+        // Settings…, under Show Chief: the one settings area (David Beyer 2026-11-20).
         "settings": row("openSettings", None, "gear"),
         // Check for Updates…, under Settings: the profile menu is the sidebar's app menu.
         "updates": row("palette.checkForUpdates", None, "arrow.down.circle"),
@@ -482,8 +479,5 @@ pub fn profile_menu(strings: &Strings) -> Value {
             row("newTab.default", None, "plus"),
             row("newIncognitoWindow", Some(strings.format("menu.profile.incognito", "Incognito Window")), "eyeglasses"),
         ],
-        "chiefPetSetting": CHIEF_PET_SETTING,
-        "showChiefPet": strings.format("menu.profile.showChiefPet", "Show Chief Pet"),
-        "hideChiefPet": strings.format("menu.profile.hideChiefPet", "Hide Chief Pet"),
     })
 }

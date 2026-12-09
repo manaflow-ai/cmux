@@ -945,11 +945,11 @@ final class ShellModel {
         workspacesPath = path
     }
 
-    /// The drawer pan only opens from a tab root (stack depth 1), and never over Chief's
-    /// conversation: a rightward drag there replies to a message and a leftward one shows the
-    /// send times, as in Messages, so Chief's drawer opens from its Teams button only.
+    /// The drawer pan only opens from a tab root (stack depth 1), Chief's conversation included: there
+    /// a rightward drag on a message still replies to it and a leftward one shows the send times, as
+    /// in Messages, and a swipe from the left edge or from empty space opens Teams (``TeamDrawerSwipe``).
     private func updateInteractiveOpen() {
-        sidebar.allowsInteractiveOpen = depth(of: tab, split: workspacesSplit) == 0 && tab != .chief
+        sidebar.allowsInteractiveOpen = depth(of: tab, split: workspacesSplit) == 0
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
