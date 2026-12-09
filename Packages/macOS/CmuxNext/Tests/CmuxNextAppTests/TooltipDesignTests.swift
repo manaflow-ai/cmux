@@ -5,7 +5,7 @@ import Testing
 
 /// Lawrence 2026-11-20: "tooltips everywhere needs to be redesigned to be better and consistent",
 /// on the composer's "Select effort ⌃⇧M": one line of regular text, then the shortcut's keys as plain
-/// glyphs, no plate (Leo 2026-11-22: "a bullshit looking fucking command icon"). Every native tooltip draws ``TooltipContentView`` on the one panel, a page's
+/// glyphs, no plate (Leo 2026-11-22: "a nonsense looking command icon"). Every native tooltip draws ``TooltipContentView`` on the one panel, a page's
 /// tooltip past its window's edge included (before: a menu row, 13 pt, its keys as plain text), in
 /// one height whether it has keys or not, with corners that nest, and it shows and goes in one frame.
 @MainActor @Suite(.closesItsWindows, .serialized) struct TooltipDesignTests {

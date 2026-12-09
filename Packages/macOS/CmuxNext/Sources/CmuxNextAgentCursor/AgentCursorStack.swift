@@ -11,13 +11,10 @@ public final class AgentCursorStack {
     public let model: AgentCursorOverlayModel
     public let host: AgentCursorLayerHost
     public init(
-        hostLayer: CALayer, glassLayer: CALayer? = nil, resolver: AgentCursorTargetResolving,
-        color: @escaping AgentCursorLayerHost.Coloring = { _ in AgentCursorLayer.gray },
-        label: @escaping AgentCursorLayerHost.Labeling = { AgentCursorSessionLabel(sessionID: $0).text },
-        reduceTransparency: ReduceTransparency = .shared
+        hostLayer: CALayer, resolver: AgentCursorTargetResolving,
+        label: @escaping AgentCursorLayerHost.Labeling = { AgentCursorSessionLabel(sessionID: $0).text }
     ) {
-        let host = AgentCursorLayerHost(hostLayer: hostLayer, glassLayer: glassLayer, color: color, label: label,
-                                        reduceTransparency: reduceTransparency)
+        let host = AgentCursorLayerHost(hostLayer: hostLayer, label: label)
         // The cursors glide in the host layer's window, which is the overlay child panel while a
         // Chromium page shows. A live resize or a full screen transition of that window or of the
         // window it is a child of lands them at once (`Motion.isLiveResizing` follows the parent).

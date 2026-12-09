@@ -289,6 +289,20 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "worktree add",
+        &[
+            (
+                "Make a worktree on its own branch, dependencies shared",
+                "acpmux worktree add fix-27310",
+            ),
+            ("Start the branch at another ref", "acpmux worktree add fix-27310 --base origin/main"),
+            (
+                "Make a bare checkout that shares nothing",
+                "acpmux worktree add fix-27310 --no-share",
+            ),
+        ],
+    ),
+    (
         "worktree list",
         &[
             ("List worktrees a cleanup would touch", "acpmux worktree list"),
@@ -673,32 +687,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
-        "hand",
-        &[
-            ("Show this hand's id, API and roots", "acpmux hand status"),
-            (
-                "Pair this machine with a Cloud Chief",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev",
-            ),
-        ],
-    ),
-    (
-        "hand pair",
-        &[
-            (
-                "Pair this machine as a sandbox hand",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev",
-            ),
-            (
-                "Pair a Mac limited to one folder",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev --profile mac \
-                 --root ~/Projects",
-            ),
-        ],
-    ),
-    ("hand run", &[("Connect and serve Cloud requests in the foreground", "acpmux hand run")]),
-    ("hand status", &[("Show this hand's id, API, profile and roots", "acpmux hand status")]),
-    (
         "share-host",
         &[
             ("See whether this Mac's share host runs, and why not", "acpmux share-host status"),
@@ -752,6 +740,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ),
             ("Ask for full control instead of view-only", "acpmux share-host link --control"),
         ],
+    ),
+    (
+        "vm-usage",
+        &[(
+            "Your AutoCloud RAM, machines and disk against your plan's caps, as JSON",
+            "acpmux vm-usage",
+        )],
     ),
     (
         "exec-router",

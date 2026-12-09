@@ -131,7 +131,7 @@ await requireBrowserLane("retry-model-menu.test.ts", async () => {
           );
           // The composer's model menu's text size and row height (modelPicker.css .acpmux-quick-menu):
           // a native menu's 13px chrome type, never the prompt's content size (Leo 2026-10-28: "AND
-          // I THINK IT'S ALL SO STUPIDLY SPACED AND STYLED IT'S FUCKING TONKA TOYS").
+          // I think it's all so stupidly spaced and styled it's tonka toys").
           const probe = document.createElement("span");
           probe.style.fontSize = "var(--text-body)";
           menu.append(probe);

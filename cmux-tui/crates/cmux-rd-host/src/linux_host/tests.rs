@@ -275,7 +275,7 @@ fn a_dropped_hub_link_stops_the_session_it_served() {
     // Revocations sent while the link is down are never replayed: fail closed.
     let (current, stop) = serving("full");
     let held = stop.clone();
-    let (result, stopped) = hold_link(&current, || {
+    let (result, stopped) = hold_link::<()>(&current, || {
         assert!(!held.load(Ordering::SeqCst), "stopped while the link was up");
         Err("socket closed (1006 connection closed)".into())
     });

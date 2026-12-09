@@ -59,7 +59,6 @@ describe("the gallery dev server", () => {
       "@base-ui/react/tabs",
       "@tanstack/react-virtual",
       "@tanstack/react-query",
-      "@chenglou/pretext",
     ])
       expect(found.has(dependency), `${dependency} was not in the first scan`).toBe(true);
   }, 300_000);

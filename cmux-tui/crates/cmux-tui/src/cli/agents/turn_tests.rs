@@ -451,6 +451,36 @@ fn chat_turn_failed_carries_the_reason_through_last_turn() {
     );
 }
 
+/// A turn refused before its agent starts (a `turn_error` such as -32000, then a failed turn end;
+/// the chat goes disconnected) ends `chat send --wait` at once with that error and exit 1. A keeper
+/// that exits before any turn end ends it too, as `chat.lost`, never a wait for a start.
+#[test]
+fn a_turn_refused_before_its_agent_starts_ends_the_wait_with_its_error() {
+    let disconnected = || Some(json!({"target": CHAT, "chat": CHAT, "state": "disconnected"}));
+    let send = Begin::Send { session: CHAT.into(), text: "go".into() };
+    let receipt = json!({"schema_version": 1, "action": "chat.send",
+                         "result": {"chat": CHAT, "message_id": "m1", "state": "sent"}});
+
+    let mut refused = end(2, "failed");
+    refused["error"] = json!("the agent could not start: its sandbox refused the folder");
+    refused["code"] = json!(-32000);
+    let mut fake = Fake::new(receipt.clone());
+    fake.waits = VecDeque::from([disconnected()]);
+    fake.reads = VecDeque::from([vec![item(1, "user", "go"), refused]]);
+    let outcome = run_turn(&mut fake, &send, Duration::from_secs(600));
+    assert_eq!(error(&outcome), ("chat.turn_failed", 1));
+    let Outcome::Failed { error: failure, .. } = &outcome else { unreachable!() };
+    assert!(failure.to_string().contains("sandbox refused the folder"), "{failure}");
+    assert_eq!(fake.slices.len(), 1, "one wait, no slice run out");
+
+    let mut fake = Fake::new(receipt);
+    fake.waits = VecDeque::from([disconnected()]);
+    fake.reads = VecDeque::from([vec![item(1, "user", "go")]]);
+    let outcome = run_turn(&mut fake, &send, Duration::from_secs(600));
+    assert_eq!(error(&outcome), ("chat.lost", 1));
+    assert_eq!(fake.slices.len(), 1);
+}
+
 /// A send queued behind a failed turn (its queue paused) says so at once instead of waiting out
 /// the clock for a turn that never starts.
 #[test]

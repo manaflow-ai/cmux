@@ -4,8 +4,8 @@ import CmuxMobileDesign
 import CmuxSpinner
 import PDFKit
 import QuickLook
+import CmuxTelemetryUplink
 import SwiftUI
-import Synchronization
 import WebKit
 
 /// The best preview for each kind: rendered HTML and Markdown with a Source
@@ -72,11 +72,13 @@ public struct ArtifactPreview: View {
         }
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.files) }
+
+    @ViewBuilder private var screenBody: some View {
         Group {
             switch content {
             case nil:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("artifact.loading")
             case .failure(let error):
                 // Never a blank page: what the Mac said, and a way to try again.
@@ -136,41 +138,26 @@ public struct ArtifactPreview: View {
                         .accessibilityIdentifier("artifact.close")
                 }
             }
-            if rendersAsWeb, !isDeadEnd {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Picker("View", selection: $showSource) {
-                        Image(systemName: "eye").tag(false).accessibilityLabel("Preview")
-                        Image(systemName: "chevron.left.forwardslash.chevron.right").tag(true).accessibilityLabel("Source")
+            // One trailing group on one shared glass background: Preview and Source are bar items
+            // like More, not a segmented Picker, which draws its own glass capsule inside the
+            // group's (glass on glass; Aziz, 2026-12-04). The system draws the selected one.
+            // Nothing to put in it while a file loads: no group, not an empty one.
+            if content != nil || artifact.kind == .link {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if rendersAsWeb, !isDeadEnd {
+                        Toggle(isOn: showing(source: false)) { Label("Preview", systemImage: "eye") }
+                            .accessibilityIdentifier("artifact.mode.preview")
+                        Toggle(isOn: showing(source: true)) {
+                            Label("Source", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        .accessibilityIdentifier("artifact.mode.source")
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 110)
-                    .accessibilityIdentifier("artifact.sourceToggle")
-                }
-            }
-            if artifact.kind == .link, let url = URL(string: artifact.reference) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Open in Safari", systemImage: "safari") { openURL(url) }
-                }
-            }
-            if content != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if !isDeadEnd, let shareItem {
-                            // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
-                            ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
-                                Label("Share or Save", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                        if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
-                            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
-                        }
-                        if !isDeadEnd, case .success(.text(let text)) = content {
-                            Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                    if artifact.kind == .link, let url = URL(string: artifact.reference) {
+                        Button("Open in Safari", systemImage: "safari") { openURL(url) }
                     }
-                    .accessibilityLabel("More")
+                    if content != nil {
+                        moreMenu
+                    }
                 }
             }
         }
@@ -204,14 +191,43 @@ public struct ArtifactPreview: View {
         .offset(y: dismissDrag)
     }
 
+    /// On while the page shows the rendered file (`source` false) or its source (`source` true).
+    /// Turning one on picks it; turning the shown one off does nothing: one of them is always on.
+    private func showing(source: Bool) -> Binding<Bool> {
+        Binding(get: { showSource == source }, set: { if $0 { showSource = source } })
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if !isDeadEnd, let shareItem {
+                // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
+                ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
+                    Label("Share or Save", systemImage: "square.and.arrow.up")
+                }
+            }
+            if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
+                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+            }
+            if !isDeadEnd, case .success(.text(let text)) = content {
+                Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("artifact.more")
+    }
+
     @ViewBuilder
     private func view(for content: ArtifactContent) -> some View {
         switch content {
         case .text(let text):
             if artifact.kind == .html, !showSource {
                 WebPreview(mode: .html(artifact.fileExtension == "svg" ? TerminalArtifact.fittedSVG(text) : text))
+                    .ignoresSafeArea(.container, edges: .top)
             } else if artifact.kind == .markdown, !showSource {
                 WebPreview(mode: .html(MarkdownHTML.render(text)))
+                    .ignoresSafeArea(.container, edges: .top)
             } else {
                 CodeView(text: text, language: artifact.kind == .html ? "html" : artifact.kind == .markdown ? "md" : artifact.fileExtension,
                          highlightLine: artifact.line)
@@ -238,6 +254,7 @@ public struct ArtifactPreview: View {
             }
         case .web(let url):
             WebPreview(mode: .url(url))
+                .ignoresSafeArea(.container, edges: .top)
         case .pdf(let data):
             PDFPreview(data: data)
         case .directory(let children):
@@ -433,31 +450,29 @@ struct PDFPreview: UIViewRepresentable {
 }
 
 /// WKWebView for HTML artifacts (JavaScript off) and links.
+///
+/// Laid out under the navigation bar (its callers ignore the top safe area) with its content inset
+/// below the bar, and registered as its controller's content scroll view for the top edge, so the
+/// page scrolls under the bar into the system's scroll edge effect, as Safari's does. Inside the
+/// safe area the page stopped at the bar's bottom with a hard cut and no edge (Aziz, 2026-12-04:
+/// "ensure that all tabs that have a scroll have a scroll edge effect at the top toolbar").
 public struct WebPreview: UIViewRepresentable {
     public enum Mode: Equatable { case html(String), url(URL) }
-    static let maxIdlePerKind = 2
-    nonisolated static let aliveWebViews = Atomic<Int>(0)
-    nonisolated static let madeWebViews = Atomic<Int>(0)
-    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
-    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
-    @MainActor static var idleWebViewCount: Int { WebPreviewPool.shared.idleCount }
     let mode: Mode
 
     public init(mode: Mode) { self.mode = mode }
 
-    private var isHTML: Bool {
-        if case .html = mode { return true }
-        return false
-    }
-
     public func makeUIView(context: Context) -> WKWebView {
-        let web = WebPreviewPool.shared.checkout(isHTML: isHTML)
+        let configuration = WKWebViewConfiguration()
+        if case .html = mode {
+            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        }
+        let web = TopEdgeWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
         load(web)
         context.coordinator.mode = mode
-        context.coordinator.isHTML = isHTML
         return web
     }
 
@@ -467,22 +482,28 @@ public struct WebPreview: UIViewRepresentable {
         load(web)
     }
 
-    public static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
-        WebPreviewPool.shared.giveBack(web, isHTML: coordinator.isHTML)
-    }
-
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
-    public final class Coordinator {
-        var mode: Mode?
-        var isHTML = false
-    }
+    public final class Coordinator { var mode: Mode? }
 
     private func load(_ web: WKWebView) {
         switch mode {
         case .html(let html): web.loadHTMLString(html, baseURL: nil)
         case .url(let url): web.load(URLRequest(url: url))
         }
+    }
+}
+
+/// A web view that names its scroll view as its view controller's content scroll view for the
+/// top edge (`setContentScrollView(_:for:)`), so the navigation bar over it draws the scroll edge
+/// effect for the page.
+final class TopEdgeWebView: WKWebView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var responder: UIResponder? = next
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        (responder as? UIViewController)?.setContentScrollView(scrollView, for: .top)
     }
 }
 
@@ -842,71 +863,6 @@ struct MarkdownHTML {
             out = out.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }
         return out
-    }
-}
-
-
-/// Bounded pool of reusable `WKWebView`s for `WebPreview`, segregated by JavaScript policy
-/// (HTML artifacts stay JS-off with a non-persistent store; URL previews keep default navigation).
-@MainActor
-final class WebPreviewPool {
-    static let shared = WebPreviewPool()
-    private var idleHTML: [PreviewWebView] = []
-    private var idleURL: [PreviewWebView] = []
-
-    var idleCount: Int { idleHTML.count + idleURL.count }
-
-    private init() {
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trim() }
-        }
-    }
-
-    func checkout(isHTML: Bool) -> WKWebView {
-        if isHTML, let web = idleHTML.popLast() { return web }
-        if !isHTML, let web = idleURL.popLast() { return web }
-        let configuration = WKWebViewConfiguration()
-        if isHTML {
-            configuration.websiteDataStore = .nonPersistent()
-            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        }
-        return PreviewWebView(frame: .zero, configuration: configuration)
-    }
-
-    func giveBack(_ web: WKWebView, isHTML: Bool) {
-        web.stopLoading()
-        web.navigationDelegate = nil
-        web.loadHTMLString("", baseURL: nil)
-        guard let pooled = web as? PreviewWebView else { return }
-        if isHTML {
-            if idleHTML.count < WebPreview.maxIdlePerKind { idleHTML.append(pooled) }
-        } else {
-            if idleURL.count < WebPreview.maxIdlePerKind { idleURL.append(pooled) }
-        }
-    }
-
-    func trim() {
-        idleHTML.removeAll()
-        idleURL.removeAll()
-    }
-}
-
-private final class PreviewWebView: WKWebView {
-    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
-        super.init(frame: frame, configuration: configuration)
-        WebPreview.aliveWebViews.add(1, ordering: .relaxed)
-        WebPreview.madeWebViews.add(1, ordering: .relaxed)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    deinit {
-        WebPreview.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif

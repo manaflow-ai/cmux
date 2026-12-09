@@ -80,8 +80,9 @@ env:
 
 jobs:
   phones:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: The last 3 TestFlight phone builds
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # resolve may wait out a whole hour's quota window for the reset (RESET_WAIT_MAX_S in mobile_old_phones.py).
     timeout-minutes: 75
     permissions:
@@ -153,12 +154,12 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(needs.phones.outputs.apis) }}
+    # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 60
     environment:
       name: ${{ matrix.api == 'prod' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
       deployment: false
-    container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
       run:
         shell: bash
@@ -173,7 +174,7 @@ jobs:
       - name: Install build tools
         run: |
           bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev python3 git
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          curl -fsSL https://sh.rustup.rs | RUSTUP_INIT_SKIP_SUDO_CHECK=yes sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: The commit the NEXT nightly was built from
@@ -219,6 +220,8 @@ jobs:
           ref: ${{ needs.phones.outputs.sha3 }}
           path: .old-phones/trees/${{ needs.phones.outputs.sha3 }}
           persist-credentials: false
+      - name: Swift 6.2 toolchain
+        run: bash scripts/ci/ensure-swift.sh
 
       - name: Dial through the deployed ${{ matrix.api }} API
         env:

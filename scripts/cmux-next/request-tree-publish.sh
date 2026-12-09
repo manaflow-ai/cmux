@@ -36,7 +36,7 @@ dispatch() {
   local wf="$1" err tok n=0
   shift
   local -a toks=("${GH_TOKEN:-}")
-  read -r -a spares <<<"${GH_TOKEN_SPARES:-}" || true
+  read -r -a spares < <(printf '%s\n' "${GH_TOKEN_SPARES:-}") || true
   toks+=("${spares[@]}")
   for tok in "${toks[@]}"; do
     n=$((n + 1))
@@ -45,7 +45,7 @@ dispatch() {
       (( n == 1 )) || echo "request-tree: dispatched $wf on token $n of ${#toks[@]}" >&2
       return 0
     fi
-    echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' <<<"$err" | cut -c1-240)" >&2
+    echo "request-tree: the dispatch of $wf on token $n of ${#toks[@]} failed: $(tr '\n' ' ' < <(printf '%s\n' "$err") | cut -c1-240)" >&2
   done
   return 1
 }

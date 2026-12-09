@@ -10,7 +10,7 @@ import Foundation
 import ImageIO
 import Testing
 
-/// The `macScreen.viewerLook` gallery (Leo 2026-11-21: "our screen shared screen looks like ass"): the real
+/// The `macScreen.viewerLook` gallery (Leo 2026-11-21: "our screen shared screen looks bad"): the real
 /// `MacScreenPaneView` drawn offscreen with no session or network, in every viewer look, in every state the pane
 /// shows, light and dark (Soft Blue), wide (1280x800) and, in dark, narrow (520x700). The pane is driven through its
 /// models (`MacScreenSession.showPreviewState`, the hub phase); the remote frame is a synthetic desktop image laid

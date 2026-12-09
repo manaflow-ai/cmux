@@ -386,23 +386,40 @@ fn prewarm_facts(value: Value) -> Prewarm {
     prewarm(&serde_json::from_value(value).unwrap())
 }
 
+/// Leo, 2026-12-03: "use the tech". The app's status lags the platform's, so a prewarm
+/// that started only a machine the app saw `paused` almost never ran (census 2026-12-04).
 #[test]
-fn a_typing_prewarm_resumes_only_a_loaded_paused_machine() {
-    let paused = json!({"allowed": true, "loaded": true, "status": "paused"});
-    assert_eq!(prewarm_facts(paused), Prewarm::Resume);
-    for status in ["running", "pausing", "starting", "unknown"] {
+fn a_typing_prewarm_starts_the_machine_whatever_status_the_app_last_saw() {
+    for status in ["paused", "running", "pausing", "starting", "unknown"] {
         let facts = json!({"allowed": true, "loaded": true, "status": status});
-        assert_eq!(prewarm_facts(facts), Prewarm::Skip("notPaused"), "{status}");
+        assert_eq!(prewarm_facts(facts), Prewarm::Resume, "{status}");
+    }
+    // A list not loaded yet knows nothing: the start still goes, the platform checks the owner.
+    assert_eq!(prewarm_facts(json!({"allowed": true, "loaded": false})), Prewarm::Resume);
+    for status in ["deleting", "destroyed", "deleted", "failed"] {
+        let facts = json!({"allowed": true, "loaded": true, "status": status});
+        assert_eq!(prewarm_facts(facts), Prewarm::Skip("gone"), "{status}");
     }
     assert_eq!(prewarm_facts(json!({"allowed": true, "loaded": true})), Prewarm::Skip("notListed"));
-    assert_eq!(
-        prewarm_facts(json!({"allowed": true, "loaded": false, "status": "paused"})),
-        Prewarm::Skip("notLoaded")
-    );
+    assert!(prewarm_wakes(Some("paused")));
+    assert!(!prewarm_wakes(Some("running")));
+    assert!(!prewarm_wakes(None));
     assert_eq!(
         prewarm_facts(json!({"allowed": false, "loaded": true, "status": "paused"})),
         Prewarm::Skip("notAllowed")
     );
+}
+
+#[test]
+fn a_typing_prewarm_asks_once_per_repeat_window_while_the_person_types() {
+    let after = |ms: u64| {
+        prewarm_facts(
+            json!({"allowed": true, "loaded": true, "status": "running", "sinceAttemptMs": ms}),
+        )
+    };
+    assert_eq!(after(2_000), Prewarm::Skip("recent"));
+    assert_eq!(after(PREWARM_REPEAT_AFTER_MS - 1), Prewarm::Skip("recent"));
+    assert_eq!(after(PREWARM_REPEAT_AFTER_MS), Prewarm::Resume);
 }
 
 #[test]

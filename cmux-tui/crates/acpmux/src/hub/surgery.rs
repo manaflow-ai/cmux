@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. Context surgery: a Claude chat's old tool output is masked
-//! instead of summarized by a model (harness magic, Leo 2026-11-24: "let's get fucking
-//! researched up! let's RFD AND FUCKING GOOOOO").
+//! instead of summarized by a model (harness magic, Leo 2026-11-24: "let's get
+//! researched up! let's rfd and gooooo").
 //!
 //! JetBrains' "The Complexity Trap" (2025) found that masking old tool outputs while keeping the
 //! agent's reasoning and actions halves cost at an equal or better solve rate than an LLM
@@ -56,6 +56,10 @@ use super::*;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+
+// A Claude chat's transcript past 256 MiB continues on a fresh one, with surgery's swap.
+#[path = "transcript_rollover.rs"]
+pub(crate) mod transcript_rollover;
 
 pub const SETTING_ENABLED: &str = "agents.harnessMagic.surgery.enabled";
 pub const SETTING_KEEP_TURNS: &str = "agents.harnessMagic.surgery.keepTurns";
@@ -676,7 +680,13 @@ impl Hub {
 
     /// Moves `session`'s native id to `to`, keeping `from` out of its transcript history when it
     /// is a copy given up (a failed resume).
-    fn surgery_switch(&self, session: &Session, to: Option<String>, from: &str, family: &str) {
+    pub(super) fn surgery_switch(
+        &self,
+        session: &Session,
+        to: Option<String>,
+        from: &str,
+        family: &str,
+    ) {
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let back = m.previous_agent_session_ids.iter().any(|id| Some(id) == to.as_ref());

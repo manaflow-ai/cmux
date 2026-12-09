@@ -14,6 +14,8 @@ field), and checks, each against A's document:
   1. popup:  a real click in A runs `window.open` (same site, with opener, as Gmail's popout); the new tab shows;
              Cmd-W closes it while its pagehide holds the shared renderer 900 ms; A shows again. Again with Cmd
              held, as Lawrence's Cmd-click. A's renderer is busy 800 ms each time A shows, as Gmail's.
+  1a. video: the Mac at memory pressure warning (Chromium's moderate notice too); a Cmd-click opens B and Cmd-W
+             closes it 1 s and 0.2 s after it shows, while B still loads (Lawrence's two closes in the video).
   2. switch: a tab of another site opens and shows; Cmd-Shift-[ goes back to A, twice.
   3. pressure: the same switch with the app's memory pressure at warning (`debug.hibernation.pressure`).
   4. trim: the critical pressure notice cmux's hidden-page trim sends (CEFHiddenPageTrim), while A is hidden.
@@ -38,6 +40,7 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+from tab_popup_shown import focused, new_tab, show_popup  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", default=os.environ.get("NX_APP_TAG"))
@@ -47,6 +50,8 @@ parser.add_argument("--hidden-minutes", type=float, default=0,
                     help="instead: keep page A hidden this long, then send the hidden-page trim's notice and show A again")
 parser.add_argument("--site", action="append", default=[],
                     help="instead: film Cmd-T/Cmd-W and a tab switch on this real page (repeatable); fails on a blank")
+parser.add_argument("--close-repeat", type=int, default=0,
+                    help="instead: the video's fast close (Cmd-click, Cmd-W 0.2 s after B opens) this many times")
 parser.add_argument("--record", action="store_true", help="film the run and fail on a blank page area in A's pane after a return to A")
 parser.add_argument("--b-delay", type=float, default=1.2, help="seconds the server holds page B (Gmail's popout loads)")
 opts = parser.parse_args()
@@ -147,6 +152,23 @@ def js(expression, tab=None):
 
 def title():
     return js("document.title")
+
+
+def select_tab(tab):
+    """Shows `tab` by id, as a person's click on its strip tab (`tab.focus`)."""
+    rpc("action.run", {"action": "tab.focus", "target": f"tab:{tab}", "focus": True})
+
+
+# The popup steps' calls (tab_popup_shown.py): which tab shows comes from the tab list, by id.
+POPUP_CALLS = argparse.Namespace(tabs=lambda: tabs(), select=select_tab, until=lambda predicate, seconds: until(predicate, seconds))
+
+
+def close_shown_popup(popup, what):
+    """Cmd-W closes the shown tab: only when it is the popup's (else it would close another tab, and the popup stays)."""
+    if not check(focused(tabs()) == popup, f"{what}the popup's tab shows as Cmd-W closes it"):
+        return False
+    key("w", ["command"])
+    return True
 
 
 def read_a(tab):
@@ -335,26 +357,65 @@ def popup_round(name, modifiers, tab_a, before):
     lag a window move: up to 3 clicks, and no Cmd-W unless B shows (it would close A)."""
     what = f"{name}: " if name != "popup" else ""
     js("(() => { window.__vis.length = 0; return true })()", tab_a)
-    opened = False
+    before_ids = {t.get("id") for t in tabs()}
+    tab_b = None
     for attempt in range(3):
         real_click_element("open", modifiers)
-        if until(lambda: title() == "page-b", 3):
-            opened = True
+        tab_b = until(lambda: new_tab(before_ids, tabs()), 3)
+        if tab_b:
             break
-        if title() == "page-a" and any(t.get("title") == "page-b" for t in tabs()):  # a Cmd-click may open B behind A
-            key("]", ["command", "shift"])
-            if until(lambda: title() == "page-b", 5):
-                opened = True
-                break
+    opened = bool(tab_b) and show_popup(POPUP_CALLS, tab_b)  # a Cmd-click may open B behind A
     check(opened, f"{what}the popup page B opens and shows as a tab")
     if opened:
-        check(js("window.opener ? 'yes' : 'no'") == "yes", f"{what}page B keeps its opener (as Gmail's popout)")
+        check(js("window.opener ? 'yes' : 'no'", tab_b) == "yes", f"{what}page B keeps its opener (as Gmail's popout)")
         until(lambda: None, 1.5)  # the person reads B for a moment
         mark(f"{name} closed with Cmd-W")
-        key("w", ["command"])
+        close_shown_popup(tab_b, what)
         check(bool(until(lambda: title() == "page-a", 20)), f"{what}Cmd-W closes B and page A shows again")
         until(lambda: None, 2.5)  # a reload would land in this time
         same_document(before, read_a(tab_a), f"{name} closed with Cmd-W")
+    safe_print(f"{name}: page A's visibility", js("JSON.stringify(window.__vis)", tab_a), flush=True)
+
+
+def video_round(name, close_after, tab_a, before, pressure_notice):
+    """The video's path: the Mac at memory pressure warning (the app's own level, and Chromium's moderate notice, which
+    the kernel's warning gave it), a real Cmd-click on A's button opens B, and Cmd-W closes B `close_after` s after its
+    tab shows, while B still loads (it answers after --b-delay s), as Lawrence closed Gmail's popout."""
+    what = f"{name}: "
+    rpc("debug.hibernation.pressure", {"level": "warning"})
+    js("(() => { window.__vis.length = 0; return true })()", tab_a)
+    before_ids = {t.get("id") for t in tabs()}
+    tab_b = None
+    for attempt in range(3):
+        real_click_element("open", ["cmd"])
+        tab_b = until(lambda: new_tab(before_ids, tabs()), 3)
+        if tab_b:
+            break
+    check(bool(tab_b), f"{what}the popup's tab opens")
+    if tab_b and check(show_popup(POPUP_CALLS, tab_b), f"{what}the pane shows the popup's tab B"):  # it may open behind A
+        pressure_notice("moderate")  # A is hidden now
+        until(lambda: None, close_after)
+        safe_print(f"{name}: closing B while it shows {js('document.title', tab_b)!r}", flush=True)
+        mark(f"{name} closed with Cmd-W {close_after:g} s after it opened")
+        close_shown_popup(tab_b, what)
+        check(bool(until(lambda: title() == "page-a", 20)), f"{what}Cmd-W closes B and page A shows again")
+        until(lambda: None, 3.0)  # a reload would land in this time
+        left = [(t.get("title"), t.get("url"), t.get("id")) for t in tabs() if "/b.html" in str(t.get("url"))]
+        # A tab Cmd-W closed must stay closed: a page B left behind takes A's pane back (the video's second close:
+        # Gmail blank, then the popout's frame in Gmail's place).
+        check(not left, f"{what}the closed tab B is gone (left: {left})")
+        check(title() == "page-a", f"{what}page A still shows 3 s after the close ({title()!r})")
+        with open(os.path.join(opts.out, f"journal-{name}.json"), "w") as f:
+            json.dump(rpc("debug.journal", {"last": 400}), f, indent=1)
+        # Chromium's window requests (one Cmd-click once made two strip tabs: the popup and a tab with no page).
+        with open(os.path.join(opts.out, f"cef-{name}.json"), "w") as f:
+            json.dump(rpc("debug.cef", {}), f, indent=1)
+        strip = [t.get("id") for t in tabs()]
+        safe_print(f"{name}: tabs after the close {strip}", flush=True)
+        for _, _, tab in left:  # the next steps need A alone
+            rpc("browser.page.close", {"tab": tab})
+        same_document(before, read_a(tab_a), f"{name}: closed while loading")
+    rpc("debug.hibernation.pressure", {"level": "normal"})
     safe_print(f"{name}: page A's visibility", js("JSON.stringify(window.__vis)", tab_a), flush=True)
 
 
@@ -382,12 +443,53 @@ def flat(pixels):
     return all(max(c) - min(c) < 12 for c in channels)
 
 
+def gmail_popouts(name, site_title):
+    """Lawrence's video: a real Cmd-click on a mail in the inbox opens its popout tab, and Cmd-W closes it about 1 s,
+    then about 0.2 s after it opens (still loading), with Chromium told of moderate memory pressure (the Mac was at
+    warning). Gmail's own tab must come back with its page: no blank (`flat` frames), no reload."""
+    js("(() => { window.__mark = Math.random().toString(36).slice(2); return true })()")
+    for close_after in (1.0, 0.2):
+        rect = js("(() => { const r = document.querySelector('tr.zA'); if (!r) return ''; const b = r.getBoundingClientRect();"
+                  " return JSON.stringify({x: b.x + b.width * 0.45, y: b.y + b.height / 2}) })()")
+        if not check(bool(rect), f"{name}: the inbox has a mail row to Cmd-click"):
+            return
+        r = json.loads(rect)
+        ox, oy = page_origin()
+        before_ids = {t.get("id") for t in tabs()}
+        front_window()
+        cua("click", {"x": round((ox + r["x"]) * SCALE), "y": round((oy + r["y"]) * SCALE), "scope": "desktop",
+                      "modifier": ["cmd"]})
+        popout = until(lambda: new_tab(before_ids, tabs()), 8)
+        if not check(bool(popout), f"{name}: Cmd-click opens the mail's popout tab"):
+            continue
+        if not check(show_popup(POPUP_CALLS, popout), f"{name}: the pane shows the popout's tab"):  # it may open behind Gmail
+            continue
+        page = cmux_page_browser()
+        if page is not None:
+            rpc("debug.cef_page_devtools", {"browser": page, "method": "Memory.simulatePressureNotification",
+                                            "params": {"level": "moderate"}})
+        until(lambda: None, close_after)
+        mark(f"{name}: popout closed with Cmd-W {close_after:g} s after it opened")
+        if not close_shown_popup(popout, f"{name}: "):
+            continue
+        until(lambda: None, 3.0)
+        check(title() == site_title, f"{name}: Cmd-W {close_after:g} s after the popout opened shows Gmail again ({title()!r})")
+        left = [t.get("url") for t in tabs() if "popout" in str(t.get("url"))]
+        check(not left, f"{name}: the closed popout tab is gone ({left})")
+        check(bool(js("window.__mark")), f"{name}: Gmail keeps its document after the popout closed {close_after:g} s after opening")
+
+
+def cmux_page_browser():
+    pages = (rpc("debug.cef_pages") or {}).get("pages") or []
+    return next((p["browser"] for p in pages if str(p.get("origin", "")).startswith("cmux-page://")), None)
+
+
 def site_round(url):
     """A real page: it loads, then Cmd-T + Cmd-W and a switch to another tab and back, twice, on film. Each return
     must show the page's content again with no blank (a near-uniform page area) of 100 ms or more."""
     global FILM
     MARKS.clear()
-    name = url.split("//", 1)[-1].split("/", 1)[0]
+    name = url.split("//", 1)[-1].split("/", 1)[0].split("?")[0].split("#")[0]
     rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": url}, "focus": True})
     # The open can leave the page a background tab (an action run is no person's click): walk to it.
     shown = lambda: js("location.host") == name
@@ -423,6 +525,8 @@ def site_round(url):
         key("[", ["command", "shift"])
         until(lambda: None, 3.0)
         check(title() == site_title, f"{name}: Cmd-Shift-[ shows the page's tab again ({title()!r})")
+    if name == "mail.google.com":
+        gmail_popouts(name, site_title)
     # The blank tab of the switch goes, so the next site's open lands next to its own tab only.
     key("]", ["command", "shift"])
     if until(lambda: js("location.href") == "about:blank", 5):
@@ -550,16 +654,23 @@ try:
         pages = (rpc("debug.cef_pages") or {}).get("pages") or []
         return next((p["browser"] for p in pages if str(p.get("origin", "")).startswith("cmux-page://")), None)
 
-    def trim_notice():
+    def trim_notice(level=TRIM_LEVEL, settle=3.0):
         """The hidden-page trim's notice, through a cmux page (the trim sends it through a hidden chat page)."""
         page = cmux_page()
         if page is None:
             print("note: no cmux page to send the trim's notice through", flush=True)
             return False
-        safe_print("trim notice", rpc("debug.cef_page_devtools", {"browser": page, "method": "Memory.simulatePressureNotification",
-                                                                  "params": {"level": TRIM_LEVEL}}), flush=True)
-        until(lambda: None, 3.0)  # Chromium's discard runs after the notice, on its own task
+        safe_print("pressure notice", level, rpc("debug.cef_page_devtools", {"browser": page, "method": "Memory.simulatePressureNotification",
+                                                                  "params": {"level": level}}), flush=True)
+        until(lambda: None, settle)  # Chromium's discard runs after the notice, on its own task
         return True
+
+    if opts.close_repeat:
+        for i in range(opts.close_repeat):
+            for delay in (0.05, 0.2, 0.5):
+                video_round(f"fast-close {i + 1} after {delay:g} s", delay, tab_a, before, lambda level: trim_notice(level, settle=0.0))
+        print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
+        raise SystemExit(1 if failures else 0)
 
     if opts.site:
         for url in opts.site:
@@ -591,6 +702,9 @@ try:
     # 1. popup: window.open from a real click, then Cmd-W; again with Cmd held (Lawrence's Cmd-click in Gmail).
     for name, modifiers in (("popup", []), ("popup-cmd", ["cmd"])):
         popup_round(name, modifiers, tab_a, before)
+    # 1a. the video's path: pressure warning, Cmd-click, Cmd-W about 1 s and 0.2 s after B opens (B still loading).
+    for name, close_after in (("video-1s", 1.0), ("video-0.2s", 0.2)):
+        video_round(name, close_after, tab_a, before, lambda level: trim_notice(level, settle=0.0))
     # 1b. a new tab (Cmd-T, as the video's second round), then Cmd-W back to A.
     key("t", ["command"])
     check(bool(until(lambda: title() != "page-a" or len([t for t in tabs()]) > 1, 10)), "Cmd-T opens a new tab")

@@ -80,12 +80,13 @@ MACOS_HINT = re.compile(
     # glaeda-gateway-xcode-26.6 and the rest to them).
     r"macos|glaeda-|\bmac-[a-z]|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
     # inputs.nightly_runner is a boolean (cmux-tui-build-package.yml: take the nightly Linux pool), not a label.
-    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
+    # vars.CMUX_TUI_NIGHTLY_RUNNER (#75617) overrides cmux-tui-artifacts.yml's Linux nightly label, not a Mac.
+    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)(?<!CMUX_TUI_)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
     r"|pr_[a-z_]*runner|macos_runner|mini_runner|pick-nightly-build-runner\.outputs\.helper"
     r"|early_(?!(?:linux|mini)_runner)[a-z_]+_runner",
     re.IGNORECASE,
 )
-NON_MAC_HINT = re.compile(r"ubuntu|linux|windows|cmux-gcp-", re.IGNORECASE)  # cmux-gcp-*-x64: GCP Linux VMs
+NON_MAC_HINT = re.compile(r"ubuntu|linux|windows|cmux-need-|cmux-need-secret-", re.IGNORECASE)  # cmux-need-*: GCP Linux VMs; cmux-need-secret-*: the owned scaler's Linux labels
 
 NEEDS = ("macos", "linux", "any")
 
@@ -673,7 +674,7 @@ def hosted_light_policy(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) 
             measured16_pool = ("vars.LINUX_RUNNER == 'blacksmith-16vcpu-ubuntu-2404' && "
                                "fromJSON(vars.RUNNER_POOLS).linux_16")
             # A retry may read the ephemeral LINUX_RUNNER mirror, bounded to Blacksmith labels
-            # (tests/test_ci_runner_pool_reconcile.py), then the overflow switch's failover
+            # (main's tests/test_ci_runner_pool_reconcile.py), then the overflow switch's failover
             # (tests/test_ci_blacksmith_linux_failover.py), then the retry size.
             if tail and EPHEMERAL_MIRROR_TERM.fullmatch(tail[0]):
                 tail = tail[1:]
@@ -780,7 +781,7 @@ def check(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) -> list[str]:
             problems.append(
                 f"{job.key} is class {entry['class']!r}, which runs on Linux runners: "
                 f"{spec['description']} Move the job to a Linux runner "
-                f"(fromJSON(needs.runners.outputs.map).linux, via resolve-runners.yml)."
+                f"(cmux-linux)."
             )
         elif spec["needs"] == "macos" and entry.get("linux_followup"):
             problems.append(f"{job.key}: class {entry['class']!r} needs macOS; remove its linux_followup")

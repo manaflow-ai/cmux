@@ -416,6 +416,7 @@ pub const RESERVED_IDS: &[&str] = &[
     "cursor",
     "hermes",
     "openclaw",
+    "kiro",
     "aider",
 ];
 

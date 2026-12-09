@@ -60,7 +60,7 @@ since() { python3 -c "import sys; print(round(float(sys.argv[2]) - float(sys.arg
 # The products to build: every host, or the hosts of the scenes asked for (in order, without repeats).
 products=()
 if [ "$mode" = shoot ]; then
-  IFS=',' read -r -a scene_list <<< "$scenes"
+  IFS=',' read -r -a scene_list < <(printf '%s\n' "$scenes")
   for scene in "${scene_list[@]}"; do
     scene="$(echo "$scene" | tr -d '[:space:]')"
     [ -n "$scene" ] || continue

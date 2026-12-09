@@ -1,4 +1,4 @@
-//! A turn a daemon restart cut off goes on by itself. Leo, 2026-10-22: "OUR SHIT IS HARDLY EVER
+//! A turn a daemon restart cut off goes on by itself. Leo, 2026-10-22: "Our stuff is hardly ever
 //! GOING TO GO IDLE ... YOU'LL JUST HAVE TO ACCEPT IT BREAKING AT SOME POINT BUT IT RESUMES
 //! WHATEVER IT INTERRUPTED". An update restarts the daemon mid-turn instead of waiting for idle.
 //!

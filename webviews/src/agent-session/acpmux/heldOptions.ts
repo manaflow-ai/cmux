@@ -19,6 +19,11 @@ export const HELD_FAST_ID = "fast-mode";
 /// The value a held Fast pick turns it on with, when the composer has no session option.
 export const HELD_FAST_ON = "on";
 
+/// Claude Code's Ultracode (acpmux's claude_stdio): no level its effort option lists, but a value
+/// that option takes where the session offers the `ultracode` switch and the model runs Extra High
+/// (composerPickerModel.ts `effortTakes`). A New Tab holds it as its effort pick.
+export const ULTRACODE = "ultracode";
+
 /// The session's reasoning option, whatever the harness calls it.
 export function isEffortOption(option: { id: string; category?: string | null }): boolean {
   return option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort";
@@ -85,7 +90,12 @@ export function heldOptionPick(
   if (!kind) return { configId: option.id, value };
   const values = option.options?.map((choice) => choice.value) ?? [];
   if (values.includes(value) || (kind === isEffortOption && anyEffortLevel)) return { configId: option.id, value };
-  if (kind === isEffortOption) return undefined;
+  // A held Ultracode goes where the session offers its switch on a model that runs Extra High: the
+  // start dropped it as an unlisted level, and a New Tab's "opus ultracode" ran at Medium (2026-12-06).
+  if (kind === isEffortOption)
+    return value === ULTRACODE && values.includes("xhigh") && offered.some((candidate) => candidate.id === ULTRACODE)
+      ? { configId: option.id, value }
+      : undefined;
   const spelled = fastValue(value, values);
   return spelled === undefined ? undefined : { configId: option.id, value: spelled };
 }

@@ -2,11 +2,10 @@ import XCTest
 
 /// The terminal must not flicker when the keyboard shows or hides.
 ///
-/// - A full-screen app (vim) never resizes for the keyboard either (Leo,
-///   2026-11-15: "i meant previously there was the thing that stopped the
-///   resizing when you closed the ios built in keyboard"): its grid keeps
-///   its rows, the Mac never redraws for a toggle, and the grid on screen
-///   never swaps: no blank grid, no letterbox note, no torn frame.
+/// - A full-screen app (vim) gets the rows above the keyboard (Aziz,
+///   2026-12-04, reversing the 2026-11-15 no-resize call): one resize per
+///   settled toggle, and the grid on screen swaps once, to the app's own
+///   redraw, with no blank grid, no letterbox note and no torn frame.
 /// - A shell never resizes for the keyboard; its rows ride the keyboard,
 ///   never against it, never blank, and never snap after it stops.
 ///
@@ -52,12 +51,13 @@ final class TerminalKeyboardToggleFlickerUITests: XCTestCase {
         try checkFullScreenApp(try runDemo(phase: "kbtui", name: "vim-system", defaults: ["CmuxMobileTerminalDemoToggle": "system"]))
     }
 
-    /// Shown, then hidden 80 ms later on a 150 ms link: still no resize, and
-    /// the page ends on its resting rows.
+    /// Shown, then hidden 80 ms later on a 150 ms link: inside the resize's
+    /// settle, so no resize, and the page ends on its resting rows.
     @MainActor
     func testFullScreenAppToggleReversedBeforeTheMacAnswers() throws {
         try checkFullScreenApp(try runDemo(phase: "kbtui", name: "vim-reverse", defaults: ["CmuxMobileTerminalDemoToggle": "reverse",
-                                                                                          "CmuxMobileTerminalDemoMacMs": "150"]))
+                                                                                          "CmuxMobileTerminalDemoMacMs": "150"]),
+                               resizesPerStep: 0)
     }
 
     /// Shown, hidden and shown again 100 ms apart.
@@ -118,21 +118,21 @@ final class TerminalKeyboardToggleFlickerUITests: XCTestCase {
         checkShell(try runDemo(phase: "kbshell", name: "inline", defaults: ["CmuxMobileTerminalDemoShell": "inline"]), following: false)
     }
 
-    /// A full-screen app keeps its grid through every toggle: no resize, so
-    /// the Mac never redraws for the keyboard and the grid on screen never
-    /// swaps. With the keyboard up the grid's top is clipped and its body
-    /// moves down by whole rows (`TerminalGridSizing.keyboardPlacement`), so
-    /// the row-1 position checks of the old top-pinned layout do not apply.
-    private func checkFullScreenApp(_ values: [String: String]) throws {
+    /// A full-screen app gets the rows above the keyboard: each settled
+    /// toggle is one resize, and the grid on screen swaps once, to the app's
+    /// redraw at those rows (`resizesPerStep`: 0 for a toggle taken back
+    /// inside the settle). Until the redraw, the grid it has stays on the
+    /// composer, its top clipped (`TerminalTUIGridHold`).
+    private func checkFullScreenApp(_ values: [String: String], resizesPerStep: Int = 1) throws {
         let steps = resizeSteps(values)
         XCTAssertEqual(steps.count, 10, "five shows and five hides (\(values["demo"] ?? "-"))")
         for (step, resizes) in steps {
-            XCTAssertEqual(resizes, 0, "the keyboard resized the full-screen app at \(step) (\(values["demo"] ?? "-"))")
+            XCTAssertEqual(resizes, resizesPerStep, "resizes for the keyboard at \(step) (\(values["demo"] ?? "-"))")
         }
         let swaps = counts(values["swapn"])
         XCTAssertEqual(swaps.count, 10, "swap counts for five shows and five hides (\(values["swapn"] ?? "-"))")
         for (step, count) in swaps.sorted(by: { $0.key < $1.key }) {
-            XCTAssertEqual(count, 0, "the grid swapped at \(step) (\(values["swapn"] ?? "-"))")
+            XCTAssertEqual(count, resizesPerStep, "the grid swaps at \(step) (\(values["swapn"] ?? "-"))")
         }
         XCTAssertEqual(values["inter"], "0", "intermediate grids drawn: \(values["offlog"] ?? "?")")
         XCTAssertEqual(values["blank"], "0", "frames with a blank grid")

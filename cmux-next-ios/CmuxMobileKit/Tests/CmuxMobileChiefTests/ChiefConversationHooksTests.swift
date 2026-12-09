@@ -205,6 +205,27 @@ struct ChiefConversationHooksTests {
         #expect(controller.header.trailingButton.menu?.identifier == menu.identifier)
     }
 
+    /// The header's "…" menu grows out of its glass circle and closes back into it. iOS 26's menu
+    /// morph shapes its glass by the corner configuration of the button and its glass, not by
+    /// `layer.cornerRadius` or a menu preview, so with the default (square corners) the close drew a
+    /// 44 pt square until the morph ended (Aziz, 2026-12-04: "the top right more button becomes a
+    /// square as it morphs back"). Both must be capsules: a circle on the 44 pt button.
+    @Test(.timeLimit(.minutes(1))) func headerMenuOpensAndClosesThroughTheGlassCircle() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let (controller, window) = try await loaded([])
+        defer { ConversationThemeOwners.disappeared(controller); controller.store.stop(); window.isHidden = true }
+        controller.headerActionMenu = UIMenu(children: [UIAction(title: "Invite to cmux") { _ in }])
+        controller.header.layoutIfNeeded()
+        let header = controller.header
+        #expect(header.trailingButton.showsMenuAsPrimaryAction)
+        let bounds = header.trailingButton.bounds
+        try #require(bounds.width >= 44 && bounds.width == bounds.height, "a square button: its capsule is a circle")
+        #expect(header.trailingGlass.cornerConfiguration == .capsule(), "the glass the menu closes into: \(header.trailingGlass.cornerConfiguration)")
+        #expect(header.trailingButton.cornerConfiguration == .capsule(), "the menu's source: \(header.trailingButton.cornerConfiguration)")
+        // The resolved radius is half the side: no corner of the square is ever drawn.
+        #expect(header.trailingGlass.effectiveRadius(corner: .topLeft) == bounds.width / 2)
+    }
+
     /// The theme's text size is the front conversation's: a sheet's conversation without one
     /// takes it, and the zoomed one under it gets it back (and re-measures) when the sheet goes.
     @Test(.timeLimit(.minutes(1))) func theFrontConversationOwnsTheThemeTextSize() async throws {
@@ -289,10 +310,13 @@ struct ChiefConversationHooksTests {
         container.loadViewIfNeeded()
         defer { session.store.stop(); ChiefTextZoom.shared.actualSize() }
         let menu = try #require(conversation.headerActionMenu)
-        #expect((menu.children.first as? UIAction)?.title == "Invite to cmux")
-        // #51834 (App Review 1.2 / 4.7.1) added Report as an inline section after the deferred
-        // Chat Colors / zoom element, on purpose: three children, in that order.
-        #expect(menu.children.count == 3 && menu.children[1] is UIDeferredMenuElement)
+        // The Chief tab's root items come first (2026-12-06), read when the menu opens: a deferred
+        // element that gives nothing on a pushed Chief like this one. Then Invite, the deferred Chat
+        // Colors / zoom element, and Report as an inline section after it (#51834, App Review 1.2 /
+        // 4.7.1), on purpose: four children, in that order.
+        #expect(menu.children.count == 4 && menu.children[0] is UIDeferredMenuElement && menu.children[2] is UIDeferredMenuElement)
+        #expect((menu.children[1] as? UIAction)?.title == "Invite to cmux")
+        #expect(container.root == nil)
         let reportSection = try #require(menu.children.last as? UIMenu)
         #expect(reportSection.options.contains(.displayInline))
         #expect(reportSection.children.compactMap { ($0 as? UIAction)?.title } == [ChiefReport.title])

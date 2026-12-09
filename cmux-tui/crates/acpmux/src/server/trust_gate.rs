@@ -57,11 +57,7 @@ pub(super) async fn check(
     let Some(paths) = hub.trust_gate() else { return Ok(()) };
     let web = for_web(origin, params);
     if m == method::SESSION_NEW {
-        if params
-            .pointer("/_meta/acpmux/peer")
-            .and_then(Value::as_str)
-            .is_some_and(|peer| !peer.is_empty())
-        {
+        if super::remote_guard::session_new_peer(params).is_some() {
             return Ok(());
         }
         return check_new(hub, &paths, params, origin.web_class(), web).await;
@@ -321,9 +317,9 @@ pub(super) fn for_web(origin: Origin, params: &Value) -> bool {
     match origin {
         Origin::Web => true,
         Origin::Peer => params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("web"),
-        Origin::LocalApp => false,
-        // The phone's prompt through the local relay: Web decisions only.
-        Origin::Local => super::remote_guard::cloud_mobile(params),
+        // The app's pane, a paired phone, and the phone's prompt through the local relay: the
+        // Mac's own trust decisions (pairing is the phone's only gate).
+        Origin::LocalApp | Origin::Local => false,
     }
 }
 

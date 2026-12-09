@@ -73,6 +73,27 @@ struct AgentChatPullRequestTests {
         #expect(pullRequests.badge(cwd: elsewhere) == nil)
     }
 
+    /// A stale answer is not asked again by the header's watch reading it (a wake of shared stores would start one `gh` per
+    /// open chat), only by the header's own event: the page reading the header (``AgentChatPullRequest/askIfStale()``).
+    @Test func aStaleAnswerIsAskedOnlyOnThePagesRead() async throws {
+        let rig = try Self.rig()
+        let pullRequests = AgentChatPullRequest(reader: AgentChatPullRequestReader(gh: rig.gh), freshness: .milliseconds(50))
+        _ = pullRequests.badge(cwd: rig.folder)
+        for _ in 0..<200 where pullRequests.badge(cwd: rig.folder) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(Self.calls(rig.gh) == 1)
+        try await Task.sleep(for: .milliseconds(120)) // the answer is older than `freshness` now
+        for _ in 0..<10 { _ = pullRequests.badge(cwd: rig.folder) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(Self.calls(rig.gh) == 1, "a watch's reads asked gh again")
+        pullRequests.askIfStale()
+        for _ in 0..<200 where Self.calls(rig.gh) < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(Self.calls(rig.gh) == 2)
+    }
+
     /// While checks run, the chat asks again on its own once the answer is stale, so the dot turns
     /// when they finish even if nothing else changes the header.
     @Test func pendingChecksAreAskedAgain() async throws {

@@ -243,7 +243,7 @@ import Testing
         #expect(presentations == 2, "Space/keyboard activation opens the same chooser")
     }
     /// Leo 2026-10-26: "If it's a toggle, if it's something like that, then you keep it on when you click the
-    /// context menu, when you click the top, the drop-down, the popover, whatever the fuck. We say we keep it."
+    /// context menu, when you click the top, the drop-down, the popover, whatever. We say we keep it."
     /// With controls on hover, the + and its chevron stay revealed and lit while the menu either one opened
     /// is open, though the pointer leaves the sidebar for the menu; the reveal follows the pointer again on close.
     @Test func theSidebarPlusAndChevronStayRevealedWhileTheirMenuIsOpen() throws {

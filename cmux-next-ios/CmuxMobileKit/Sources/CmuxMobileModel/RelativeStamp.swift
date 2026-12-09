@@ -21,10 +21,6 @@ public struct RelativeStamp: Sendable {
     public func spoken(for date: Date) -> String {
         let seconds = now.timeIntervalSince(date)
         if seconds < 60 { return "now" }
-        #if !canImport(Darwin)
-        // No RelativeDateTimeFormatter off Apple platforms (the Linux test build).
-        return string(for: date)
-        #else
         // One formatter per calendar: a row's VoiceOver label made a new one per row per pass.
         let (now, calendar) = (now, calendar)
         return Self.formatters.withLock { formatters in
@@ -34,12 +30,9 @@ public struct RelativeStamp: Sendable {
             formatters[calendar] = formatter
             return formatter.localizedString(for: date, relativeTo: now)
         }
-        #endif
     }
 
-    #if canImport(Darwin)
     private static let formatters = Mutex<[Calendar: RelativeDateTimeFormatter]>([:])
-    #endif
 
     public func string(for date: Date) -> String {
         let seconds = max(0, now.timeIntervalSince(date))
@@ -55,11 +48,14 @@ public struct RelativeStamp: Sendable {
         }
     }
 
-    /// "Online", or "Last seen 2h ago" for an offline Mac.
-    public func presence(isOnline: Bool, lastSeenAt: Date?) -> String {
+    /// "Online", or "Last seen 2h ago" for an offline Mac. With the reason the Mac gave
+    /// (``MacOfflineReason``) it comes first: "Asleep · Last seen 2h ago", or just "Asleep"
+    /// when the last-seen time is not known.
+    public func presence(isOnline: Bool, lastSeenAt: Date?, reason: MacOfflineReason? = nil) -> String {
         if isOnline { return "Online" }
-        guard let lastSeenAt else { return "Offline" }
+        guard let lastSeenAt else { return reason?.detail ?? "Offline" }
         let value = string(for: lastSeenAt)
-        return value == "now" ? "Last seen just now" : (value.count <= 4 ? "Last seen \(value) ago" : "Last seen \(value)")
+        let seen = value == "now" ? "Last seen just now" : (value.count <= 4 ? "Last seen \(value) ago" : "Last seen \(value)")
+        return reason.map { "\($0.detail) · \(seen)" } ?? seen
     }
 }

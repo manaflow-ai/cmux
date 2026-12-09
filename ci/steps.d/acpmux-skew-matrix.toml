@@ -12,8 +12,12 @@ timeout = 2400
 title = "acpmux and cmux n/n-1"
 about = "the shipped NEXT nightly's acpmux answers this tree's cmux, and this tree's acpmux answers the nightly's cmux, one prompt each"
 needs = ["rust", "zig"]
+# Not cmux-tui/**: only what its two daemon builds (-p cmux-tui --bin cmux-tui, -p acpmux --bin acpmux) read, from
+# the crate graph affected_jobs routes by (ci/steps.d/acpmux-skew-matrix.reads, scripts/ci/cargo_step_reads.py
+# --write; tests/test_cargo_step_reads.py fails on drift), and the fake agent the matrix drives.
+inputs_from = "ci/steps.d/acpmux-skew-matrix.reads"
 inputs = [
-  "cmux-tui/**",
+  "cmux-tui/crates/acpmux/tests/fake_agent.py",
   "ghostty-next",
   "scripts/cmux-next/acpmux-skew-matrix.py",
   "scripts/cmux-next/rust-live.py",

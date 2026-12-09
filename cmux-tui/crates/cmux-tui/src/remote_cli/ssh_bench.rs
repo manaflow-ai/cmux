@@ -1,6 +1,6 @@
 //! `cmux ssh --bench`: the one harness behind RFD 0127's before and after numbers.
 //!
-//! Leo, 2026-11-22: "just improve all this shit." The RFD asks for one harness, so each cut's PR
+//! Leo, 2026-11-22: "just improve all this stuff." The RFD asks for one harness, so each cut's PR
 //! posts its row from the same code: one JSON line per sample, appended to
 //! `~/.cache/remote-bench/<unix-seconds>-<from>.jsonl`, with the fields
 //! `{op, route, from, to, ms, ok, reason, ref}`.

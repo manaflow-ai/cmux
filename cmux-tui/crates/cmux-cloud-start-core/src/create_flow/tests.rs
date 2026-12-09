@@ -327,7 +327,7 @@ fn the_default_machine_trims_its_name() {
 fn a_plain_create_sends_its_size_and_name() {
     let params =
         create_params(&CreateInput { name: Some(" box ".into()), ..CreateInput::default() });
-    assert_eq!(params.op, "cloud.machine.place");
+    assert_eq!(params.op, "cloud.machine.create");
     assert_eq!(
         params.args,
         json!({ "name": "box", "size": { "cpu": 2, "memory_mb": 4096, "disk_mb": 20480 } })
@@ -487,29 +487,43 @@ fn a_restart_goes_back_to_its_phase() {
     assert_eq!(restart_phase(true), "created");
 }
 
+/// Every size's exact shape (cmux-platform Sizes.ts MACHINE_SIZES; `lgx` too, which a resize reaches and an exact
+/// create may name) goes to the platform as it was asked, with its name when one was given, never the default
+/// machine's shape in its place. Only a 2 vCPU / 4 GiB ask with a disk of at most 20 GiB may be handed a warm spare
+/// (cmux-platform MachineSizes.ts `spareServes`); every other size is made cold.
 #[test]
-fn an_unknown_place_falls_back_to_create_and_nothing_else_does() {
-    // The local supervisor (old bundled catalog), the Cloud app server, and cmux-api each word it their way.
-    for (code, message) in [
-        ("apps.op.unknown", "cmux/cloud has no op cloud.machine.place"),
-        ("cmux.cloud.unknown_op", "cloud.machine.place is not a Cloud op"),
-        ("cmux.cloud.invalid", "unknown mutation cloud.machine.place"),
-        ("cmux.cloud.invalid_args", "unknown op cloud.machine.place"),
-        ("validation.invalid", "unknown mutation cloud.machine.place"),
-        ("validation.invalid", "unknown op cloud.machine.place"),
-    ] {
-        assert_eq!(fallback_op(PLACE_OP, code, message), Some(CREATE_OP), "{code}: {message}");
+fn every_size_reaches_the_create_as_asked() {
+    let ladder: [(&str, i64, i64, i64); 6] = [
+        ("sm", 2, 4, 16),
+        ("md", 4, 8, 32),
+        ("lg", 8, 16, 64),
+        ("lgx", 12, 24, 96),
+        ("xl", 16, 32, 128),
+        ("2xl", 32, 64, 128),
+    ];
+    for (name, cpu, memory_gib, disk_gib) in ladder {
+        for disk_mb in [disk_gib * 1024, (disk_gib + 4) * 1024] {
+            let input = CreateInput {
+                cpu: Some(cpu),
+                memory_mb: Some(memory_gib * 1024),
+                disk_mb: Some(disk_mb),
+                size_name: Some(name.into()),
+                ..CreateInput::default()
+            };
+            let params = create_params(&input);
+            let size = &params.args["size"];
+            assert_eq!(size["cpu"], cpu, "{name}");
+            assert_eq!(size["memory_mb"], memory_gib * 1024, "{name}");
+            assert_eq!(size["disk_mb"], disk_mb, "{name}");
+            assert_eq!(params.options["size_name"], name, "{name}");
+            assert_eq!(params.options["size"], params.args["size"], "{name}");
+        }
     }
-    // A real refusal of place (its params, the plan) is the answer: no second create.
+    // No size asked: the default machine, the warm spare's own shape.
+    let params = create_params(&CreateInput::default());
     assert_eq!(
-        fallback_op(PLACE_OP, "validation.invalid", "invalid cloud.machine.place params"),
-        None
+        params.args["size"],
+        serde_json::json!({"cpu": DEFAULT_CPU, "memory_mb": DEFAULT_MEMORY_MB, "disk_mb": DEFAULT_DISK_MB})
     );
-    assert_eq!(fallback_op(PLACE_OP, "cmux.cloud.plan_required", "needs a plan"), None);
-    // Only place falls back.
-    assert_eq!(
-        fallback_op(CREATE_OP, "apps.op.unknown", "cmux/cloud has no op cloud.machine.create"),
-        None
-    );
-    assert_eq!(fallback_op(BOOT_OP, "apps.op.unknown", "x"), None);
+    assert_eq!((DEFAULT_CPU, DEFAULT_MEMORY_MB, DEFAULT_DISK_MB), (2, 4096, 20480));
 }

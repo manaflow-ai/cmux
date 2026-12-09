@@ -13,7 +13,7 @@ import Testing
 /// ~90 ms the cmux window held the keys between two pages on every tab switch. A window the window kit installs keeps
 /// the key look while its own page window holds the keys, and loses it to a panel, another window, another app or no
 /// key window, as before. On base this does not compile: the window kit has no page key look.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct PageWindowKeyLookTests {
     typealias Keyboard = WindowKeyFamilyTrackerTests.Keyboard
 

@@ -14,15 +14,12 @@ public nonisolated struct AgentPaneDisplaySetting: Sendable, Hashable {
     public static let followedMarkdownPaths: [[String]] = [
         MarkdownViewerSettingsSchema.fontPresetPath, MarkdownViewerSettingsSchema.codeFamilyPath, MarkdownViewerSettingsSchema.codeScalePath,
     ]
-    /// The app keys the chat follows: Minimal Mode (``SidebarSectionsSetting/minimalPath``) and
+    /// The app keys the chat follows: Minimal Mode (``SidebarSectionsSetting/minimalPath``),
     /// Show Feature Tips (``UpdatesSettings/showFeatureTipsPath``; webviews featureTips.tsx),
-    /// AutoCloud (``CloudNewWorkspaceSetting/autoCloudPath``; webviews autoCloud.ts), a Settings > Machines switch, off by default,
-    /// the key style and keyboard layout the page's lists answer to (``KeyboardStyleSettings``; webviews ui/keyStyle.ts),
-    /// and Settings > Cloud's Default Image (``CloudNewWorkspaceSetting/defaultImagePath``; webviews chatCloudEnvironment.ts),
-    /// the environment a new Cloud chat starts from.
+    /// and the key style and keyboard layout the page's lists answer to (``KeyboardStyleSettings``; webviews ui/keyStyle.ts).
     public static let followedAppPaths: [[String]] = [
-        SidebarSectionsSetting.minimalPath, UpdatesSettings.showFeatureTipsPath, CloudNewWorkspaceSetting.autoCloudPath,
-        KeyboardStyleSettings.keyStylePath, KeyboardStyleSettings.shortcutLayoutPath, CloudNewWorkspaceSetting.defaultImagePath,
+        SidebarSectionsSetting.minimalPath, UpdatesSettings.showFeatureTipsPath,
+        KeyboardStyleSettings.keyStylePath, KeyboardStyleSettings.shortcutLayoutPath,
     ]
     /// The transcript look keys and the reply streaming style, which a theme file may set (cmux-config's
     /// theme_file `LOOK_KEYS`): read from the effective root, not the user's own file
@@ -124,18 +121,29 @@ nonisolated extension AgentPaneDisplaySettingsSchema {
 
     /// `agentPane.display.minimap`, the Chat Minimap row.
     static let minimapKey = minimapPath.joined(separator: ".")
+    /// The Chat Minimap's rail (`compact`), what an old on switch reads as.
+    static let minimapRail = AgentChatMinimapChoice.compact.rawValue
 
     /// A stored value as the chat page and schema readers read it. `agentPane.display.minimap` was an on/off toggle
-    /// before it was the Rail / Full Map / Off choice: on (`true`) was the full map, and off (`false`)
-    /// left the chat to the thread minimap experiment, which no value means now. Every other value
-    /// is returned as stored; the row still checks it.
+    /// before it was the Rail / Off choice: on (`true`) was the full map, and off (`false`) left the
+    /// chat to the thread minimap experiment, which no value means now. Full Map (`"full"`) was a
+    /// choice until it was removed (Leo, 2026-12-08: "the chat minimap option "full map" is not
+    /// good let's get rid of it for now as a setting"): `true` and `"full"` read as the rail
+    /// (`"compact"`). Every other value is returned as stored; the row still checks it. cmux-config
+    /// app_ops/schema.rs `page_value` reads them the same.
     ///
     /// - Parameters:
     ///   - id: The dotted key.
     ///   - value: The value cmux-next.json holds.
     /// - Returns: The value to check against the row, or nil for none.
     static func pageValue(_ id: String, _ value: JSONValue) -> JSONValue? {
-        guard id == minimapKey, case .bool(let on) = value else { return value }
-        return on ? .string("full") : nil
+        guard id == minimapKey else { return value }
+        switch value {
+        case .bool(let on): return on ? .string(minimapRail) : nil
+        case .string(let old):
+            // The removed Full Map (`full`): the row's `aliases` (AgentChatMinimapChoice.legacyValues).
+            return .string(AgentChatMinimapChoice.legacyValues[old]?.rawValue ?? old)
+        default: return value
+        }
     }
 }

@@ -24,12 +24,17 @@
 //! shows a state. `cmux terminal <t> wait --until idle|prompt` lives here too
 //! (status/terminal_wait.rs): it waits on the same status facts.
 
+use std::io::BufReader;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::command::CommandPlan;
-use super::{GlobalArgs, OutputMode, Surface, UsageError};
+use cmux_tui_core::platform::transport;
+use serde_json::{Map, Value, json};
+
+use super::command::{CommandPlan, RequestPlan};
+use super::resolve::{self, Failure, SocketRoute};
+use super::{GlobalArgs, OutputMode, Surface, UsageError, wire};
 
 mod status_wait;
 mod terminal_wait;
@@ -38,6 +43,70 @@ pub(super) use terminal_wait::duration;
 #[cfg(test)]
 pub(super) fn terminal_wait_flags_parse(words: &[String]) -> bool {
     terminal_wait::parse(words).is_ok()
+}
+
+enum WaitScope {
+    Status,
+    Terminal,
+}
+
+/// Open the daemon connection and resolve the target before running a wait.
+fn with_wait<T>(
+    global: &GlobalArgs,
+    words: &[String],
+    scope: WaitScope,
+    timeout: Option<Duration>,
+    hold: impl FnOnce(
+        &mut BufReader<Box<dyn transport::Stream>>,
+        &SocketRoute<'_>,
+        Map<String, Value>,
+        Option<Instant>,
+    ) -> Result<T, Failure>,
+) -> Result<(RequestPlan, T), i32> {
+    let invalid = |message: &str| super::app::failure("usage.invalid", message, global.output, 2);
+    let mut plan = match super::command::parse(words, Surface::current()) {
+        Ok(CommandPlan::Protocol(plan)) => *plan,
+        Ok(_) => {
+            return Err(invalid(match scope {
+                WaitScope::Status => "cmux: status wait is a daemon request",
+                WaitScope::Terminal => "cmux: terminal wait is a daemon request",
+            }));
+        }
+        Err(error) => return Err(invalid(&format!("cmux: {error}"))),
+    };
+    if let Err(error) = resolve::apply_global_route(global, &mut plan) {
+        eprintln!("cmux: {error}");
+        return Err(2);
+    }
+    let (socket, derived) = wire::resolve_socket_or_report(global)?;
+    let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
+    let early_caller_route =
+        matches!(scope, WaitScope::Status).then(|| wire::routes_to_caller_session(global));
+    let result = cmux_tui_core::server::connect_session_socket(&socket, derived)
+        .map_err(|error| Failure::Local {
+            error: json!({
+                "code": "socket.unreachable",
+                "message": wire::connect_failure(&socket, &error),
+                "details": {"socket": socket.display().to_string()},
+                "retryable": false,
+            }),
+            exit: 3,
+        })
+        .and_then(|stream| {
+            let _ = stream.set_read_timeout(Some(terminal_wait::ANSWER_TIMEOUT));
+            let mut reader = BufReader::new(stream);
+            let route = SocketRoute::new(&socket, derived, global);
+            let caller_route =
+                early_caller_route.unwrap_or_else(|| wire::routes_to_caller_session(global));
+            if matches!(scope, WaitScope::Terminal) || !plan.resolve.is_empty() {
+                resolve::apply(&mut reader, &mut plan, caller_route, &route)?;
+            }
+            let params = plan.params.as_object().cloned().ok_or_else(|| {
+                Failure::Transport("cmux: request params are not an object".into())
+            })?;
+            hold(&mut reader, &route, params, deadline)
+        });
+    result.map(|record| (plan, record)).map_err(|failure| failure.report(global.output))
 }
 
 const DEFAULT_BADGE_TTL: &str = "8s";

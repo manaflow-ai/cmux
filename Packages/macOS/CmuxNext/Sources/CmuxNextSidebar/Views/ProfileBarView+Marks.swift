@@ -15,8 +15,14 @@ extension ProfileBarView {
         profile.color != nil && profile.icon == nil && profile.image == nil ? 1 : markAlpha(active: active, hovered: hovered)
     }
 
-    func draw(profile: SidebarProfile, in rect: NSRect, active: Bool, hovered: Bool, compact: Bool) {
-        let color = profileColor(profile, active: active).withAlphaComponent(Self.dotAlpha(profile, active: active, hovered: hovered))
+    /// `emphasis`: while a swipe moves the chip, how close it is to this dot (1: on it), which sets the dot's
+    /// alpha between its other-space and current-space look (`PagingChip.emphasis`); nil draws the state as it is.
+    func draw(profile: SidebarProfile, in rect: NSRect, active: Bool, hovered: Bool, compact: Bool, emphasis: CGFloat? = nil) {
+        let alpha = emphasis.map { e in
+            let other = Self.dotAlpha(profile, active: false, hovered: false)
+            return other + (Self.dotAlpha(profile, active: true, hovered: false) - other) * e
+        } ?? Self.dotAlpha(profile, active: active, hovered: hovered)
+        let color = profileColor(profile, active: active).withAlphaComponent(alpha)
         if compact {
             // Too many spaces for full marks: a small dot in the space's color.
             color.setFill()

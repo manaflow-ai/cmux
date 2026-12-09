@@ -32,6 +32,18 @@
 //! once, at `initialize`, and honours the per-turn pause only under a server-side flag of its own
 //! that is off by default, so the start is where suggestions are decided. A start for no person
 //! asks for none.
+//!
+//! A chat opened in the app for the person (`SessionMeta::opened_for_person`): `cmux agents chat
+//! new`, which Chief runs, makes the chat New Agent Chat makes, but from the agent's shell, so the
+//! connection proves an agent and every "is this the person's chat?" rule said no: no warm spare
+//! (`lifecycle.rs` `agent_starter`, `not_person`, its workspace env), prompt suggestions off, the
+//! background class and no sr2 person reserve. Chief-started chats took a median 5.3 s from create
+//! to first output against 2.1 s for a composer chat that took a spare (cmux#74099). The CLI asks
+//! `_meta.acpmux.openedForPerson` (honored from this machine only, `session_new.rs`) and the chat
+//! then starts as the person's ([`starts_as_persons`]) while its creator stays the agent, so the
+//! policy it inherits, its lineage and its lane report do not change. It grants nothing a local
+//! client could not already ask for: the `priority` tag sets the class and takes a spare for a
+//! script's create ([`pool_serves_person`]).
 
 use crate::hub::*;
 
@@ -91,6 +103,24 @@ pub(super) fn made_for_a_person(
     }
 }
 
+/// Whether a chat created by `created_by` starts as the person's: the person made it
+/// ([`made_for_a_person`]), or an agent opened it in the app for them (`opened`).
+pub(crate) fn starts_as_persons(
+    created_by: Option<&crate::store::CreatedBy>,
+    person: bool,
+    opened: bool,
+) -> bool {
+    opened || made_for_a_person(created_by, person)
+}
+
+/// Whether a spawn of the chat with `meta` asks sr2 for the person reserve (`sr2_priority.rs`):
+/// decided from who created it, or that it was opened for the person, never a request's value.
+pub(super) fn sr2_person(meta: &crate::store::SessionMeta) -> bool {
+    let person =
+        meta.created_by.as_ref().is_some_and(|c| c.kind == crate::store::CreatorKind::Person);
+    person || meta.opened_for_person
+}
+
 /// How long a chat whose host must move waits idle first: long enough that what follows its turn
 /// (a queued notice, a script's next prompt) comes first, short against the idle period.
 pub(super) const MOVE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
@@ -126,8 +156,10 @@ impl Hub {
     /// (`start_for_creator`), else, for a start nothing marked (the one `session/new` makes),
     /// whoever created the chat (`created_by.rs`): the person, or one from before creators
     /// were kept (a fork the person made records none either); never an agent or a script.
+    /// A chat opened in the app for the person is theirs at every start, as one they made with
+    /// New Agent Chat whose first prompt they typed.
     pub(super) fn for_a_person(&self, session: &Session) -> bool {
-        if self.shown(session) {
+        if self.shown(session) || session.read_meta(|m| m.opened_for_person) {
             return true;
         }
         match session.start_for.load(Ordering::SeqCst) {
@@ -240,6 +272,11 @@ impl Hub {
         if !self.host_moves(session) {
             if self.pool_pressure_sleeps(session) {
                 super::pool_pressure::SHED_IDLE.min(idle)
+            } else if idle_on_load() && crate::gauges::host_overloaded() {
+                // An overloaded host (load at or over its cores) pauses its idle chats sooner:
+                // the same gate as ever (no turn, nothing queued or pending), so no turn is
+                // cut, and the next prompt, tool result or person wakes the chat.
+                super::idle_governor::period_for(self.next_event(session), idle).min(LOAD_IDLE)
             } else {
                 super::idle_governor::period_for(self.next_event(session), idle)
             }
@@ -259,6 +296,19 @@ impl Hub {
     }
 }
 
+/// The idle period while the host is overloaded (`gauges::host_overloaded`): an idle chat's
+/// harness and MCP servers exit after this long instead of the full idle period.
+pub(super) const LOAD_IDLE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// On by default; `ACPMUX_IDLE_ON_LOAD=off` (or `0`) restores the one fixed period.
+fn idle_on_load() -> bool {
+    !std::env::var("ACPMUX_IDLE_ON_LOAD").is_ok_and(|v| v == "off" || v == "0")
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "creation_priority_tests.rs"]
 mod creation_priority_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "host_level_tests.rs"]
+mod tests;

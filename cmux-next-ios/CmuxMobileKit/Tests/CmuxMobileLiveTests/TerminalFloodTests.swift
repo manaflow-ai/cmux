@@ -91,7 +91,7 @@ import Testing
             await inbox.push([.output(Data("x".utf8))])
             done.set()
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for the paused reader to go on, which must not come; load only shortens it
         #expect(!done.value, "a paused screen holds the reader back")
         inbox.setPaused(false)
         _ = await reader.value
@@ -104,7 +104,7 @@ import Testing
             await inbox.push([.output(Data("y".utf8))])
             second.set()
         }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for the reader behind to go on, which must not come; load only shortens it
         #expect(!second.value)
         hops.runAll()
         _ = await behind.value
@@ -155,44 +155,40 @@ import Testing
         func close() async {}
     }
 
-    @Test func aRefusedReadExplainsWhy() async {
-        let link = OneChannelLink(RefusingChannel(refusal: LinkError(code: "forbidden", message: "path is outside the workspace roots")))
-        let source = LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me") { link }
-        do {
-            _ = try await source.load(TerminalArtifact(reference: "/tmp/sample.md", kind: .markdown))
-            Issue.record("a refused read must not load")
-        } catch let error as ArtifactUnavailable {
-            #expect(error.message == "sample.md is outside the folders Studio shares with this phone. "
-                + "Open a workspace in that folder on the Mac, or add it in Settings › General › Chats › Chat Folders.")
-        } catch {
-            Issue.record("unexpected \(error)")
-        }
+    /// A source that reports plenty of free space: none of these tests is about the reserve
+    /// (PreviewStorageTests is), and the host's real probe can read near zero under a fleet
+    /// guest account.
+    static func source(_ link: OneChannelLink) -> LinkFileArtifactSource {
+        LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me", availableCapacity: { _ in Int64.max }) { link }
     }
 
-    @Test func aMacSharingNoFoldersSaysSo() async {
-        let link = OneChannelLink(RefusingChannel(refusal: LinkError(code: "forbidden", message: "no workspace roots are shared")))
-        let source = LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me") { link }
-        do {
-            _ = try await source.load(TerminalArtifact(reference: "notes.md", kind: .markdown))
-            Issue.record("a refused read must not load")
-        } catch let error as ArtifactUnavailable {
-            #expect(error.message == "Studio isn't sharing folders with this phone. "
-                + "Open a workspace in that folder on the Mac, or add it in Settings › General › Chats › Chat Folders.")
-        } catch {
-            Issue.record("unexpected \(error)")
+    /// T45 (Aziz: "Everything should be allowed by default."): the phone asks the Mac for any path
+    /// (outside a workspace folder too) and shows an older Mac's refusal as it comes, with no
+    /// phone-side "folders this Mac shares" rule or Chat Folders steps.
+    @Test func aRefusedReadShowsTheMacsOwnWords() async {
+        for refusal in ["path is outside the workspace roots", "no workspace roots are shared"] {
+            let channel = RefusingChannel(refusal: LinkError(code: "forbidden", message: refusal))
+            let source = Self.source(OneChannelLink(channel))
+            do {
+                _ = try await source.load(TerminalArtifact(reference: "/tmp/sample.md", kind: .markdown))
+                Issue.record("a refused read must not load")
+            } catch let error as ArtifactUnavailable {
+                #expect(error.message == refusal)
+                #expect(!error.message.contains("Chat Folders"))
+            } catch {
+                Issue.record("unexpected \(error)")
+            }
         }
     }
 
     @Test func aRealFileLoadsAndAnEmptyOneSaysSo() async throws {
         let text = OneChannelLink(RefusingChannel(refusal: nil, data: [Data("# Title\n\nhello ".utf8), Data("from the Mac\n".utf8)]))
-        let loaded = try await LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me") { text }
-            .load(TerminalArtifact(reference: "notes.md", kind: .markdown))
+        let loaded = try await Self.source(text).load(TerminalArtifact(reference: "notes.md", kind: .markdown))
         guard case .text(let body) = loaded else { Issue.record("not text: \(loaded)"); return }
         #expect(body == "# Title\n\nhello from the Mac\n")
 
         let empty = OneChannelLink(RefusingChannel(refusal: nil))
-        let none = try await LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me") { empty }
-            .load(TerminalArtifact(reference: "empty.md", kind: .markdown))
+        let none = try await Self.source(empty).load(TerminalArtifact(reference: "empty.md", kind: .markdown))
         guard case .binary(let description) = none else { Issue.record("an empty file must not render as a blank page"); return }
         #expect(description.hasPrefix("Empty file"))
     }

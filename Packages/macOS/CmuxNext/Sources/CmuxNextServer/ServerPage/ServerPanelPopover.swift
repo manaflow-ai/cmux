@@ -87,7 +87,7 @@ public final class ServerPanelPopover: NSObject, NSPopoverDelegate {
     /// `pageZoom * magnification` points. The page may move between its routes itself (the panel's
     /// Health row), so the size follows whichever route reports.
     fileprivate func pageResized(card: String, width: CGFloat?, height: CGFloat) {
-        let zoom = page.webKitView.pageZoom * page.webKitView.magnification
+        let zoom = page.webKitViewIfLoaded.map { $0.pageZoom * $0.magnification } ?? CGFloat(page.pageZoom)
         let size = NSSize(width: ceil((width ?? popover.contentSize.width / zoom) * zoom), height: ceil(height * zoom))
         guard size.height > 0 else { return }
         sizes[card] = size

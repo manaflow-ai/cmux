@@ -222,8 +222,6 @@ export const GLASS_COMPONENTS: Record<string, (tag: string) => boolean> = {
   Glass: () => true,
   // ui/Notice.tsx: always `.ui-notice.ui-glass`.
   Notice: () => true,
-  // browser-chrome/cookie-import/CookieImportCard.tsx: glass when it is told to be.
-  CookieImportCard: (tag) => /\sglass(\s|=\{?true|\/?>)/.test(tag),
 };
 /** A new layer: drawn outside its parent's box, so its content is not inside the parent's glass. */
 const LAYER = /(^|\.)(Portal|Positioner)$|Portal$/;

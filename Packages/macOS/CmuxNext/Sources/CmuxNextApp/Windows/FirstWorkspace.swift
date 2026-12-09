@@ -14,13 +14,13 @@ struct FirstWorkspaceLaunch {
     /// The new workspace's id, or nil when the tree has one of the user's own. Nothing is decided
     /// or made while the rule waits for Home: before `ensure_home` answers, the tree cannot tell
     /// Home from a workspace of the person's own (a fresh store's snapshot can show Home before
-    /// its kind row, or not yet at all).
+    /// its kind row). Then a listed Home counts though `ensure_home` named none (`homeListed`).
     func create(leftover: [String]) async -> String? {
         let home = manager.services.home, store = manager.services.daemon.store, local = manager.services.machines.local
         let opens = await FirstWorkspaceLanding().opens({
             home.ensure.freshFacts(emptyTree: store.workspaces.needsFirstWorkspace(leftover: leftover, home: home.homeWorkspaceID),
                                    classicHome: home.dock.isClassic, homeEnsured: home.homeWorkspaceID != nil,
-                                   canEnsure: local.supports(DaemonCapability.workspaceKind.rawValue))
+                                   homeListed: home.homeWorkspace != nil, canEnsure: local.supports(DaemonCapability.workspaceKind.rawValue))
         }, listed: { home.homeWorkspace?.id })
         switch opens {
         case let .home(id)?: return id

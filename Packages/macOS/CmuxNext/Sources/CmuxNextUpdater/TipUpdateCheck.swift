@@ -36,7 +36,7 @@ import Foundation
 ///
 /// A cmux NEXT NIGHTLY (track ``UpdateTrack/nightlyNext``, not the tip app; classic ``UpdateTrack/nightly`` too) runs the same check every
 /// ``nightlyInterval`` (Leo 2026-10-26: "am I on the latest nightly here, or not? ... why is the
-/// last nightly, like, four fucking hours away?"). nightly-next ships every 20 to 40 minutes, and
+/// last nightly, like, four hours away?"). nightly-next ships every 20 to 40 minutes, and
 /// the hourly Sparkle schedule left a NIGHTLY an hour or more behind. A newer build is asked for at
 /// once, whether or not its deltas are listed yet: neither the offer nor its automatic download is
 /// held back for them (Leo 2026-11-27: "background + incremental should be on by default"). The

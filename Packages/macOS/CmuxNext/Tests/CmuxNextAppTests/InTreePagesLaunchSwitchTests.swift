@@ -2,12 +2,14 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextControl
 import CmuxNextDesign
+import Foundation
 import Testing
 
 /// The in-tree pages switch in the environment (`CMUX_IN_TREE_PAGES=1|0`, for benches and harnesses) reaches the
 /// launch latch: `main` strips inherited cmux variables first (`LaunchIdentity.stripInheritedEnvironment`), and the
 /// strip took every `CMUX*` key, this one too. So a bench's IN launch came up with in-tree pages off (the speed A/B
-/// at e67776ff on cmux19: `asked 1, in_tree off`), and only the `in-tree-pages` tag prefix ever turned them on.
+/// at e67776ff on cmux19: `asked 1, in_tree off`), and only the `in-tree-pages` tag prefix (since retired: the mode is
+/// on by default) ever turned them on.
 struct InTreePagesLaunchSwitchTests {
     @Test func theSwitchSurvivesTheLaunchStrip() {
         #expect(LaunchIdentity.inTreePagesKey == InTreePages.environmentKey)
@@ -15,7 +17,7 @@ struct InTreePagesLaunchSwitchTests {
             let launch = [InTreePages.environmentKey: value]
             #expect(!LaunchIdentity.inheritedKeys(processEnvironment: launch, bundledEnvironment: [:])
                 .contains(InTreePages.environmentKey), "the launch strip took \(InTreePages.environmentKey)=\(value)")
-            #expect(InTreePages.decide(fileOverride: nil, tag: nil, environment: launch).1 == "environment")
+            #expect(InTreePages.decide(fileOverride: nil, environment: launch).1 == "environment")
         }
     }
 
@@ -31,23 +33,23 @@ struct InTreePagesLaunchSwitchTests {
             .contains("CMUX_CEF_RESIZE_FENCE_MS"), "another cmux's override reached this app")
     }
 
-    /// A Release-compiled dev build (`com.cmuxterm.app.debug.<tag>`: no dev tools, so no Debug Settings file) tagged
-    /// `in-tree-pages…` runs in-tree pages by default, as its Debug twin does: the launch latched the Release path with
-    /// no tag, so `in-tree-pages-release` from the Tag Opener ran child-window pages unless `CMUX_IN_TREE_PAGES=1` was in
-    /// its environment. An untagged build, or one with another tag, keeps the default off, and the environment still
-    /// decides first.
-    @Test func aReleaseBuildTaggedInTreePagesRunsThemByDefault() {
+    /// A build without dev tools (Release, RC, a Release-compiled dev build such as `in-tree-pages-release` from the Tag
+    /// Opener: no Debug Settings) runs in-tree pages by default; it once latched child-window pages unless
+    /// `CMUX_IN_TREE_PAGES=1` was in its environment. It takes no Debug Settings override even when a file is named, so
+    /// only `CMUX_IN_TREE_PAGES=0` turns the mode off there. A NIGHTLY has dev tools, so its Debug Settings Off decides
+    /// (`decide`'s file step, InTreePageFocusTests).
+    @Test func aBuildWithoutDebugSettingsRunsThemByDefault() {
+        #expect(!DevTools.isAvailable(bundleID: "com.cmuxterm.app", isDebugBuild: false))
         #expect(!DevTools.isAvailable(bundleID: "com.cmuxterm.app.debug.in-tree-pages-release", isDebugBuild: false))
-        func decided(_ tag: String?, _ environment: [String: String] = [:]) -> (Bool, String) {
-            let inputs = InTreePages.launchInputs(devTools: false, file: nil, tag: tag)
-            return InTreePages.decide(fileOverride: inputs.fileOverride, tag: inputs.tag, environment: environment)
+        #expect(DevTools.isAvailable(bundleID: "com.cmuxterm.app.nightly.cmux-next", isDebugBuild: false))
+        let file = URL(fileURLWithPath: "/nonexistent/debug-tunables.json")
+        #expect(InTreePages.launchFileOverride(devTools: false, file: file) == nil, "a build without Debug Settings took an override")
+        func decided(_ environment: [String: String] = [:]) -> (Bool, String) {
+            InTreePages.decide(fileOverride: InTreePages.launchFileOverride(devTools: false, file: file), environment: environment)
         }
-        let tagged = decided("in-tree-pages-release")
-        #expect(tagged.0, "a Release build tagged in-tree-pages-release ran child-window pages (\(tagged.1))")
-        #expect(tagged.1 == "tag")
-        #expect(!decided(nil).0)
-        #expect(!decided("itp-rs-steps").0)
-        let off = decided("in-tree-pages-release", [InTreePages.environmentKey: "0"])
+        let release = decided()
+        #expect(release.0 && release.1 == "default", "a build without Debug Settings ran child-window pages (\(release.1))")
+        let off = decided([InTreePages.environmentKey: "0"])
         #expect(!off.0 && off.1 == "environment")
     }
 

@@ -1188,7 +1188,7 @@ pub fn spawn_link(
                                     break;
                                 }
                                 Ok(_) => {}
-                                Err(SdkError::Timeout(_)) => {}
+                                // recv waits for the next event with no timeout: a quiet daemon wakes nothing here.
                                 Err(e) => {
                                     log(&format!("daemon connection closed: {e}"));
                                     break;

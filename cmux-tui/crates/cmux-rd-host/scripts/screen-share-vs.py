@@ -210,6 +210,10 @@ MAC_HOLDS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
 RFB_VIEWER = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
                                            "scripts", "measure", "screen-stream-eval", "rfb-viewer.py"))
 MAC_HOLDS_PROFILES = ("stall", "wifi-away", "wifi-short", "wifi-long", "wifi-loss")
+# A root-owned copy of mac-holds.sh that a Mac's sudoers.d may let its login user run with `sudo -n` (a Mac whose
+# sudo asks for a password: the copy this script puts in ROOT/bin is the user's own file, so no rule may name it).
+# shape_run takes it when the shared Mac has it, else ROOT/bin's copy, as before.
+MAC_HOLDS_INSTALLED = "/usr/local/libexec/cmux/mac-holds.sh"
 MONO = time.CLOCK_MONOTONIC  # the clock cmux-rd's now_ns() reads (clock.rs)
 KEYSYM_A = 0x61
 CELLS = 20
@@ -1682,8 +1686,13 @@ def cmd_rig(args):
                     open(timing, "w").close()
                 reply["lines"] = lines
             elif cmd == "stop":
+                # A leg's stop ends what that leg started (marker, serve, observe), not the peer_relay: the
+                # pair script starts the relay once for every leg, so stopping it here refused every leg after
+                # the first (2026-11-30, A3 pair: key ran, then click, scroll and clipboard got
+                # "peer at http://127.0.0.1:65017 unreachable ... Connection refused"). quit still ends it.
                 for name in list(procs):
-                    stop(name)
+                    if name != "peer_relay":
+                        stop(name)
             elif cmd == "quit":
                 f.write((json.dumps(reply) + "\n").encode())
                 f.close()
@@ -1771,6 +1780,7 @@ APP_DEBUG_BUNDLE = "com.cmuxterm.app.debug"
 APP_ENV = re.compile(r"CMUX_[A-Z0-9_]+=[^\n]*")
 LEDGER_LINE = "stage ledger: "
 APP_PROFILE = {"standard": "balanced", "ultra": "ultra"}  # --encode-profile -> the app's setting
+RIG_APPS = {"cmux-next": "/Applications/cmux NEXT.app"}  # --rig-launch -> the app the rig starts in
 APP_LOG_SUBSYSTEM = "com.cmuxterm.app.next"  # RemoteRdStreamTransport's Logger
 APP_LOG_CATEGORY = "remote-view-rd"
 
@@ -2896,23 +2906,31 @@ class Orchestrator:
             self.host.run(f"mkdir -p {state} && chmod 700 {shlex.quote(self.root)} {state}")
             return
         try:
-            self.rig({"cmd": "ping"})
+            self.start_rig(RIG_APPS.get(self.a.rig_launch))
+        except RuntimeError as e:
+            raise SystemExit(str(e))
+
+    def start_rig(self, app):
+        """The rig on the shared Mac: pinged, or, when none answers and APP (a cmux NEXT bundle on the
+        shared Mac) is given, started in a workspace of that app through its bundled CLI, so the rig and
+        the marker app it launches run in the logged-in session the app holds. RuntimeError naming what
+        is missing otherwise."""
+        try:
+            return self.rig({"cmd": "ping"})
         except Exception:
-            if not self.a.rig_launch:
-                raise SystemExit(
+            if not app:
+                raise RuntimeError(
                     "the rig is not running on the shared Mac; start it inside an app that holds "
                     "Screen Recording and Accessibility, or pass --rig-launch cmux-next")
-            app_cli = "/Applications/cmux NEXT.app/Contents/Resources/bin/cmux"
-            self.host.run(f"{shlex.quote(app_cli)} workspace create --name rd-share-rig -- "
-                          f"/usr/bin/python3 {self.me} rig --root {self.root}")
-            for _ in range(50):
-                try:
-                    self.rig({"cmd": "ping"})
-                    break
-                except Exception:
-                    time.sleep(0.2)
-            else:
-                raise SystemExit("the rig did not start in cmux NEXT")
+        app_cli = f"{app.rstrip('/')}/Contents/Resources/bin/cmux"
+        self.host.run(f"{shlex.quote(app_cli)} workspace create --name rd-share-rig -- "
+                      f"/usr/bin/python3 {self.me} rig --root {self.root}")
+        for _ in range(50):
+            try:
+                return self.rig({"cmd": "ping"})
+            except Exception:
+                time.sleep(0.2)
+        raise RuntimeError(f"the rig did not start in {app}")
 
     CLOCK_TRIES = 3
 
@@ -3664,10 +3682,20 @@ class Orchestrator:
             self.presented_source = {"null": "no --app-viewer or --presented-* flags"}
             return None
         if self.synthetic:
-            # The pane would show the real display's marker app, which a synthetic run has not.
-            self.presented_source = {"null": "--source synthetic runs no marker app"}
-            self.log({"skipped": "presented", "why": "--source synthetic runs no marker app"})
-            return None
+            # The viewer pane shows the host's real display (the host app's own share, not the synthetic
+            # `cmux-rd serve` of the trials), so this leg needs the marker app there, which the rig runs.
+            # A synthetic run starts no rig in setup; this leg starts it in the sharing app
+            # (--app-host-app, which holds the session the pane shows) or --rig-launch's.
+            launcher = getattr(a, "app_host_app", None) if app_mode else None
+            launcher = launcher or RIG_APPS.get(getattr(a, "rig_launch", None))
+            try:
+                self.start_rig(launcher)
+            except Exception as e:  # noqa: BLE001
+                why = ("--source synthetic: the presented leg needs the marker app on the host's display, "
+                       f"and no rig runs it: {e}")[:300]
+                self.presented_source = {"null": why}
+                self.log({"skipped": "presented", "why": why})
+                return None
         rec = {"stack": "cmux", "mode": "presented"}
         started = time.time()
         try:
@@ -3920,8 +3948,8 @@ class Orchestrator:
 
     def shape_run(self, verb):
         """mac-holds.sh VERB as root on the shared Mac. --shape-sudo is a prefix run there
-        (default `sudo -n`), or with `local:` a command run here with {host} filled in
-        (`local:fleet-sudo {host}`)."""
+        (default `sudo -n`) on MAC_HOLDS_INSTALLED when the Mac has it, else on ROOT/bin's copy;
+        or with `local:` a command run here with {host} filled in (`local:fleet-sudo {host}`)."""
         script = f"/bin/bash {self.root}/bin/mac-holds.sh {verb}"
         via = self.a.shape_sudo
         if via.startswith("local:"):
@@ -3931,7 +3959,9 @@ class Orchestrator:
                 raise RuntimeError(f"{' '.join(argv)[:120]}: exit {p.returncode}: "
                                    f"{p.stderr.strip()[-400:]}")
             return p.stdout
-        return self.host.run(f"{via} {script}", timeout=120)
+        installed = shlex.quote(MAC_HOLDS_INSTALLED)
+        return self.host.run(f"p={installed}; [ -x \"$p\" ] || p={shlex.quote(self.root + '/bin/mac-holds.sh')}; "
+                             f"{via} /bin/bash \"$p\" {verb}", timeout=120)
 
     def measure(self):
         clock0 = self.clock()
@@ -4079,6 +4109,11 @@ def cmd_run(args):
         except (Exception, SystemExit) as e:  # noqa: BLE001 - one failed leg must not lose the others
             failed.append(name)
             print(f"leg {name} failed: {e!r}"[:600], file=sys.stderr, flush=True)
+            # The ledger keeps why, so a reader of --out alone (the stage table's NOW row) names the failed leg
+            # and its cause instead of only missing its table (a wifi-away leg whose `sudo -n` asked for a password).
+            if getattr(args, "out", None):
+                with open(args.out, "a") as out:
+                    out.write(json.dumps({"leg_failed": name, "profile": profile, "error": repr(e)[-400:]}) + "\n")
     budgets = [b for b in budgets if b]
     if budgets:  # every leg failed: no table, so the failure below is the last line
         print()
@@ -4123,12 +4158,14 @@ def build_parser():
     r.add_argument("--cua-vnc", help="local cua-vnc/bin/cua-vnc to install on the viewing Mac")
     r.add_argument("--rfb-viewer", help="the Apple leg's RFB client without --cua-vnc "
                                         "(default: this repo's scripts/measure/screen-stream-eval/rfb-viewer.py)")
-    r.add_argument("--rig-launch", choices=["cmux-next"], help="start the rig in cmux NEXT")
+    r.add_argument("--rig-launch", choices=sorted(RIG_APPS), help="start the rig in cmux NEXT")
     r.add_argument("--stacks", default="cmux,apple")
     r.add_argument("--source", choices=["screen", "synthetic"], default="screen",
                    help="synthetic: the host streams a generated picture with the marker "
                    "(`cmux-rd serve --source synthetic-*`), input bumps the marker; no rig, "
-                   "marker app or Screen Recording/Accessibility grant (cmux leg only)")
+                   "marker app or Screen Recording/Accessibility grant (cmux leg only). The "
+                   "presented leg (--app-viewer) still shows the host's display: it starts the "
+                   "rig in --app-host-app (or --rig-launch's app) for the marker app")
     r.add_argument("--synthetic-size", help="WxH of the synthetic picture (default 1920x1080)")
     r.add_argument("--marker-log", action="store_true",
                    help="fps trials keep every decoded marker change and, with --source synthetic, "

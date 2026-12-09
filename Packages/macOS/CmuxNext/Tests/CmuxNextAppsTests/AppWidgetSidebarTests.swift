@@ -226,7 +226,7 @@ import Testing
         tile.removeFromSuperview()
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up". A widget whose render fails
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet". A widget whose render fails
     /// and retries said "Retrying" at once; now the line waits the shared bound and a quick recovery never draws it.
     @Test func theRetryingLineWaitsTheSharedBoundAndARecoveryInsideItSaysNothing() async throws {
         let (transport, client, area) = await Self.started(layout: [Self.tile("w1", "small")])

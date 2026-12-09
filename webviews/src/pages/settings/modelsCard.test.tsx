@@ -140,24 +140,23 @@ test.each(["openrouter-key", "chatgpt", "claude-token"])(
   },
 );
 
-test("subscription rows keep their type and account details without Cloud controls", async () => {
+test("subscription rows keep their account details without a kind line or Cloud controls", async () => {
   const rendered = await render(mockModels.macLogins);
   for (const connection of card(rendered).querySelectorAll("[data-connection]")) {
     expect(connection.querySelectorAll("button")).toHaveLength(2);
     expect(connection.querySelector(".row-main")?.firstElementChild?.classList.contains("models-provider-mark")).toBe(
       true,
     );
-    expect(connection.querySelectorAll(".models-row-detail")).toHaveLength(1);
+    // No kind line under the name ("Subscription"): the mark and name say what it is (RFD 0129).
+    expect(connection.querySelectorAll(".models-row-detail")).toHaveLength(0);
     if (connection.getAttribute("data-connection") === "codex-login") {
       expect(connection.textContent).toContain("alex@example.com");
-    } else if (connection.getAttribute("data-connection") !== "claude-login") {
-      expect(connection.textContent).not.toContain("@example.com");
     }
     expect(connection.querySelector('[draggable="true"]')).toBeNull();
   }
-  expect(detail(rendered, "codex-login")?.textContent).toBe("Subscription");
-  expect(detail(rendered, "claude-login")?.textContent).toBe("Subscription");
-  expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
+  expect(detail(rendered, "codex-login")?.textContent).toBeUndefined();
+  expect(detail(rendered, "claude-login")?.textContent).toBeUndefined();
+  expect(detail(rendered, "openrouter-key")?.textContent).toBeUndefined();
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
   await click(menuButton(rendered, "codex-login"));
   expect(document.querySelector(".models-menu-details")?.textContent).toContain("alex@example.com");
@@ -171,6 +170,7 @@ test("Connect requests browser approval, displays the device code and closes on 
   const rendered = await render(mockModels.macOnly, "/settings/cloud?provider=codex&open=1");
   expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
   expect(rendered.provider.modelRuns).toEqual([]);
+  await click(action(panel()!, "chatgptDeviceCode")!);
   await press(panel()!.querySelector(".models-dialog-heading")!, "Enter");
   await settle();
   const waiting = panel()!.querySelector('[data-chatgpt-device="waiting"]')!;
@@ -197,7 +197,7 @@ test("Connect requests browser approval, displays the device code and closes on 
       }),
     );
     expect(panel()?.textContent).toContain("Signed in as other@example.com");
-    expect(detail(rendered, "chatgpt-2")?.textContent).toBe("Subscription");
+    expect(detail(rendered, "chatgpt-2")?.textContent).toBeUndefined();
     await act(async () => jest.advanceTimersByTime(1500));
     expect(panel()).toBeNull();
   } finally {
@@ -476,8 +476,10 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   expect(choice("copilot")?.getAttribute("aria-disabled")).toBeNull();
   expect(catalog().textContent).not.toContain("Soon");
   for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity", "gemini"])
+  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity"])
     expect(Boolean(choice(id))).toBe(true);
+  // Antigravity covers the Google models: the picker has no Gemini plan (listedInConnectPicker).
+  expect(Boolean(choice("gemini"))).toBe(false);
 });
 
 test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reordering", async () => {
@@ -507,7 +509,7 @@ test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reord
   });
   for (const { id, label } of detected) {
     expect(row(rendered, id).textContent).toContain(label);
-    expect(detail(rendered, id)?.textContent).toBe("Subscription");
+    expect(detail(rendered, id)?.textContent).toBeUndefined();
     expect(row(rendered, id).querySelector("[data-menu]")).toBeNull();
   }
   await chooseAction(rendered, "codex-login", "moveDown");
@@ -687,14 +689,20 @@ test("Cloud picker routes open the existing connection forms, including a repeat
   expect(panel()?.querySelector('[data-models-way="chatgpt"]')).not.toBeNull();
 });
 
-test("a member sees team keys without admin controls or member rules", async () => {
+test("a member sees no team connections section or member rules", async () => {
   const rendered = await render(mockModels.member);
   expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
-  const organization = card(rendered).querySelector<HTMLElement>('[data-models-section="organization"]')!;
-  expect(action(organization, "orgAdd")).toBeNull();
-  expect(action(organization, "orgRemove")).toBeNull();
-  expect(organization.textContent).toContain("Team connections");
-  expect(organization.querySelector('[data-org-key="claude"]')?.textContent).toContain("Shared Claude key");
+  expect(card(rendered).querySelector('[data-models-section="organization"]')).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Team connections");
+  expect(card(rendered).textContent).not.toContain("Owners and admins manage these.");
+});
+
+test("an owner sees no team connections section", async () => {
+  const rendered = await render(mockModels.macLogins);
+  expect(card(rendered).querySelector('[data-models-section="organization"]')).toBeNull();
+  expect(card(rendered).querySelector("[data-org-key]")).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Shared model keys for this team.");
+  expect(card(rendered).textContent).not.toContain("No organization connections yet.");
 });
 
 test("an owner's members switch sends the policy change", async () => {
@@ -724,22 +732,30 @@ test("Escape closes an in-flight device dialog and cancels the attempt", async (
   expect(document.activeElement).toBe(add());
 });
 
-test.each(["models", "cloud"])("ChatGPT signs in with a device code only, in %s", async (section) => {
-  // One way in: Connect gets a device code. No second "Sign in with ChatGPT" browser button beside it,
-  // even when an earlier browser sign-in left an error.
-  const rendered = await render(
-    { ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt },
-    `/settings/${section}`,
-  );
+test.each(["models", "cloud"])(
+  "ChatGPT signs in with the browser first, a code as the fallback, in %s",
+  async (section) => {
+    // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
+    const rendered = await render(mockModels.empty, `/settings/${section}`);
+    await pick("chatgpt");
+    const dialog = panel()!;
+    const primary = action(dialog, "connectChatGPT")!;
+    expect(primary.textContent).toContain("Sign in with ChatGPT");
+    expect(primary.getAttribute("type")).toBe("submit");
+    expect(action(dialog, "connectChatGPTDevice")).toBeNull();
+    // One primary: the code is a link, never a second button in the footer.
+    expect(dialog.querySelectorAll(".models-footer-buttons button")).toHaveLength(2);
+    await click(action(dialog, "chatgptDeviceCode")!);
+    await click(action(panel()!, "connectChatGPTDevice")!);
+    expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
+  },
+);
+
+test("Sign in with ChatGPT starts the browser sign-in", async () => {
+  const rendered = await render(mockModels.empty, "/settings/models");
   await pick("chatgpt");
-  const dialog = panel()!;
-  expect(action(dialog, "connectChatGPT")).toBeNull();
-  expect(action(dialog, "retryChatGPT")).toBeNull();
-  expect(dialog.querySelector("[data-chatgpt]")).toBeNull();
-  await click(action(dialog, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
-  await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
-  expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
 });
 
 test("a ChatGPT browser sign-in already running still shows its wait, and Cancel stops it", async () => {
@@ -798,16 +814,16 @@ test.each([
   expect(row.querySelector("button[aria-keyshortcuts=Escape]")).not.toBeNull();
 });
 
-test("Models shows the key and local subscription rows with the same type line", async () => {
+test("Models rows show no kind line, keys and subscriptions alike", async () => {
   const state = runMockModels(mockModels.macLogins, {
     action: "addKey",
     provider: "openai",
     key: "fixture",
   });
   const rendered = await render(state);
-  expect(detail(rendered, "openai-key")?.textContent).toBe("API key");
-  expect(detail(rendered, "codex-login")?.textContent).toBe("Subscription");
-  expect(detail(rendered, "claude-login")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "openai-key")?.textContent).toBeUndefined();
+  expect(detail(rendered, "codex-login")?.textContent).toBeUndefined();
+  expect(detail(rendered, "claude-login")?.textContent).toBeUndefined();
 });
 
 test("Mac Claude sign-in opens in the browser and cancels when the dialog closes", async () => {
@@ -840,9 +856,8 @@ test("Cloud Claude Connect starts setup with no machine and Escape cancels it", 
   expect(cloudModels.textContent).not.toContain("Sign in from your first Cloud chat");
   await pick("claude");
   const dialog = panel()!;
-  expect(dialog.textContent).toContain(
-    "Your Cloud machine runs Claude Code with your Claude plan. Sign in with Claude to connect it.",
-  );
+  // A sign-in dialog is its title and one action: no paragraph.
+  expect(dialog.querySelector(".models-dialog-heading p")).toBeNull();
   expect(action(dialog, "connectClaude")?.disabled).toBe(false);
   await click(action(dialog, "connectClaude")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaude", cloud: true }]);
@@ -1052,6 +1067,7 @@ test.each(["claude-login", "codex-login", "gemini-login"])(
 test("ChatGPT in Models opens the device code without starting the Codex CLI", async () => {
   const rendered = await render(mockModels.macOnly);
   await pick("chatgpt");
+  await click(action(panel()!, "chatgptDeviceCode")!);
   const connect = action(panel()!, "connectChatGPTDevice")!;
   expect(connect.textContent).toContain("Connect");
   await click(connect);
@@ -1308,7 +1324,7 @@ test("Add custom provider checks its URL and saves every model it lists through 
     model: "*",
   });
   expect(panel()).toBeNull();
-  expect(detail(rendered, "inference")?.textContent).toBe("Custom");
+  expect(detail(rendered, "inference")?.textContent).toBeUndefined();
   await chooseAction(rendered, "inference", "edit");
   expect(panel()?.querySelector("h2")?.textContent).toBe("Edit Inference");
   const edit = panel()!.querySelector<HTMLFormElement>("[data-models-endpoint-form]")!;
@@ -1600,7 +1616,7 @@ test("Edit leaves a blank key alone and replaces a filled key on the same connec
     },
   ]);
   expect(connectionIds(rendered)).toEqual(["codex-login", "claude-login", "chatgpt", "claude-token", "openrouter-key"]);
-  expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
+  expect(detail(rendered, "openrouter-key")?.textContent).toBeUndefined();
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
 });
 
@@ -1742,18 +1758,8 @@ test("Morph opens its Ultra endpoint with the two plan models", async () => {
 });
 
 const providerDialogCopy = [
-  [
-    "chatgpt",
-    "Connect with ChatGPT",
-    "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT and enter the device code to connect.",
-    "Connect",
-  ],
-  [
-    "claude",
-    "Connect with Claude",
-    "cmux runs Claude Code with your Claude plan. Sign in with Claude in your browser to connect.",
-    "Connect",
-  ],
+  ["chatgpt", "Connect with ChatGPT", "", "Sign in with ChatGPT"],
+  ["claude", "Connect with Claude", "", "Connect"],
   [
     "kimi-code",
     "Connect with Kimi Code",
@@ -1919,7 +1925,7 @@ test.each(providerDialogCopy)("%s shows its own connection dialog copy", async (
   await render(mockModels.empty, `/settings/models?${focus}`);
   const dialog = panel()!;
   expect(dialog.querySelector("h2")?.textContent).toBe(title);
-  expect(dialog.querySelector(".models-dialog-heading p")?.textContent).toBe(description);
+  expect(dialog.querySelector(".models-dialog-heading p")?.textContent ?? "").toBe(description);
   const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>(".models-footer-buttons button"));
   expect(buttons).toHaveLength(2);
   expect(buttons[0]?.textContent).toContain("Cancel");
@@ -1987,7 +1993,7 @@ test("older local account links retain their exact Models row", async () => {
   expect(rendered.container.querySelector("[data-link-missing]")).toBeNull();
 });
 
-// Leo, 2026-11-30: "it keeps trying to send me to the fucking gemini cli which has long since been deprecated in
+// Leo, 2026-11-30: "it keeps trying to send me to the gemini cli which has long since been deprecated in
 // favour of antigravity" (paraphrased in the PR). Connect with Antigravity on this Mac runs agy's own sign-in.
 test("Antigravity on this Mac signs in with agy, never Gemini CLI or an Accounts reauth", async () => {
   const rendered = await renderPage({

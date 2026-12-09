@@ -34,8 +34,13 @@ enum OmnibarStyle {
     /// so the bar starts one gap below that line, as the page starts one below the bar (Lawrence 2026-10-19: the space
     /// above the omnibar row equals the space below it).
     static func toolbarTopPadding(scale: CGFloat) -> CGFloat {
-        guard Metrics.paneBorder == .subtle else { return 0 }
-        return (Metrics.paneBorderWidth ?? 1 / max(scale, 1)) + chromeGap(scale: scale)
+        if Metrics.paneBorder == .subtle {
+            return (Metrics.paneBorderWidth ?? 1 / max(scale, 1)) + chromeGap(scale: scale)
+        }
+        if CornerFlush.isShellActive { // top padding whenever the omnibar sits in its own row below the tabs
+            return chromeGap(scale: scale)
+        }
+        return 0
     }
     /// The toolbar row's content height: the tallest thing in it, the toolbar
     /// buttons beside the omnibar; the omnibar-only row
@@ -89,8 +94,12 @@ enum OmnibarStyle {
     /// The plate's hover fill: Helium's over its dark bar, white at 12.8% (the bar's 68 to the plate's 92 of 255, measured
     /// from Lucas's screenshot 2026-11-18); over a light bar black at 6%, Chrome's light hover tone (not measured in Helium).
     static func starHoverFill(isDark: Bool) -> NSColor { isDark ? NSColor(white: 1, alpha: 0.128) : NSColor(white: 0, alpha: 0.06) } // colour-allow: Helium's measured star plate over its bar (Lucas 2026-11-18: "match it 1:1"); no theme token is this step
-    /// The Extensions puzzle's drawing side (`OmnibarMetrics.extensionsIconSize`): 16 pt of ink at Compact.
+    /// The Extensions puzzle's drawing side (`OmnibarMetrics.extensionsIconSize`).
     static var extensionsIconSize: CGFloat { metrics.extensionsIconSize }
+    /// Explicit More (⋮) box size from the 45%-ink icon table; nil falls back to `OverflowButton.paneGlyphSize`.
+    static var moreIconSize: CGFloat? { metrics.moreIconSize }
+    /// Explicit Annotate box size from the 45%-ink icon table; nil falls back to `AnnotatePageButton.side(star:)`.
+    static var annotateIconSize: CGFloat? { metrics.annotateIconSize }
     /// Between neighboring toolbar buttons (navigation, extensions, trailing
     /// buttons): Helium's `kToolbarIconDefaultMargin`, the base padding, which
     /// the toolbar's FlexLayout collapses to one gap.
@@ -110,7 +119,7 @@ enum OmnibarStyle {
         return (value * scale).rounded() / scale
     }
     /// The backing scale `view` draws at: its window's, else the main screen's (a view not in a window yet).
-    static func scale(of view: NSView?) -> CGFloat { view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    static func scale(of view: NSView?) -> CGFloat { view?.window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
     /// ``barHeight`` on the window's pixels.
     static func barHeight(scale: CGFloat) -> CGFloat { onPixels(barHeight, scale: scale) }
     /// ``buttonSize`` on the window's pixels: the toolbar buttons stay square.
@@ -119,6 +128,9 @@ enum OmnibarStyle {
     static func buttonSpacing(scale: CGFloat) -> CGFloat { onPixels(buttonSpacing, scale: scale) }
     /// ``barMargin`` on the window's pixels.
     static func barMargin(scale: CGFloat) -> CGFloat { onPixels(barMargin, scale: scale) }
+    /// Where a field with no buttons before it starts in its own row: the strip's gap before its first tab
+    /// (`TabStripMetrics.endGap(scale:)`), so the field's edge lies under the first tab's.
+    static func fieldInset(scale: CGFloat) -> CGFloat { (Metrics.tabStripEndGap * max(scale, 1) + 0.0001).rounded(.down) / max(scale, 1) }
 
     // MARK: Omnibox
 
@@ -129,26 +141,12 @@ enum OmnibarStyle {
     /// A browser density (one that sets `omnibarHeight`) keeps Helium's roundness on its own bar: 8 on 28, at every
     /// height (Lucas 2026-11-14: "keep the same roundness throughout all densities"; never Chrome's pill).
     static var barCornerRadius: CGFloat {
-        // Chrome 156's location bar is a pill (Emphasis::kMaximum: 17 on 34; Chrome parity 2026-12-02): the density's own
-        // corner (a copy of Default can change it), never the pane radius the person set; `browser.omnibar.cornerRadius`
-        // still wins (`OmnibarGlassLook`).
-        if isChromeOmnibar { return token("omnibarCornerRadius") ?? barHeight / 2 }
         if Metrics.cornerRadiusIsSet { return Metrics.cornerRadius }
         return token("omnibarCornerRadius")
             ?? (isBrowserDensity ? (barHeight * 8 / 28).rounded() : Metrics.tabCornerRadius)
     }
     /// The density draws a browser's location bar and card (`omnibarHeight` set): Default, Comfortable, Spacious.
     static var isBrowserDensity: Bool { token("omnibarHeight") != nil }
-    /// The density draws Google Chrome 156's location bar (Default: cmux-design-core `CHROME_OMNIBAR`, which alone sets
-    /// the popup-open indent): a pill, and the icon and text indent while the suggestions are open.
-    static var isChromeOmnibar: Bool { token("omnibarPopupIconLeading") != nil }
-    /// The chip's x while the suggestions are open: Chrome indents the icon by 7 (5 -> 12) so it sits on the rows' icon
-    /// column (`LocationBarView::Layout`, location_bar_view.cc:803-813); the density's `omnibarPopupIconLeading`, else
-    /// ``chipLeading``.
-    static var popupChipLeading: CGFloat { token("omnibarPopupIconLeading") ?? chipLeading }
-    /// The text's distance after the chip while the suggestions are open: Chrome's 8 + 6 = 14 (`omnibarPopupTextGap`),
-    /// else ``textLeading``.
-    static var popupTextLeading: CGFloat { token("omnibarPopupTextGap") ?? textLeading }
     /// A density's exact omnibar value (`DensityTokens.tokens[name]`, at the interface scale), or nil to derive it.
     /// Default draws Helium's location bar and Comfortable Chrome's (chrome/browser/ui/layout_constants.cc).
     static func token(_ name: String) -> CGFloat? { Metrics.tokens.tokens[name].map { Metrics.scale(CGFloat($0)) } }
@@ -156,7 +154,18 @@ enum OmnibarStyle {
     /// the bar less 2 pt on each side.
     static var chipSize: CGFloat {
         let inset = 2 * edgeInset
-        return min(token("omnibarIconViewSize") ?? barHeight - inset, barHeight - inset)
+        let maxSide = max(0, barHeight - inset)
+        if let chip = metrics.chipIconSize {
+            let icon = min(chip, maxSide)
+            let cap = max(Metrics.tabHeight - inset, icon)
+            let side = min(maxSide, cap)
+            return icon + (side - icon).rounded(.down)
+        }
+        let side = min(token("omnibarIconViewSize") ?? maxSide, maxSide)
+        // The plate's margin around the icon is whole pixels at 2x: the icon then lands on the pixels a tab's icon
+        // does (``tabColumn``).
+        let icon = min(Metrics.tabIconSize, side)
+        return icon + (side - icon).rounded(.down)
     }
     static var chipButtonCornerRadius: CGFloat { Metrics.buttonCornerRadius(proportionalTo: chipSize) }
     /// The page-info chip's x: a density's `omnibarIconLeading` (`kLocationBarLeadingDecorationEdgePadding`: Helium 2 at
@@ -164,12 +173,30 @@ enum OmnibarStyle {
     /// Lawrence 2026-11-13), so the typed text and each suggestion's text start on one column (the rows take these,
     /// `OmniboxSuggestionPanel`).
     static var chipLeading: CGFloat {
-        BrowserChromeTuning.override(.chipLeading) ?? token("omnibarIconLeading")
+        BrowserChromeTuning.override(.chipLeading) ?? tabColumn.map { max(0, onPixels(Metrics.tabContentLeadingInset, scale: 2) - $0.plate) } ?? token("omnibarIconLeading")
             ?? BrowserChromeTuning.chipLeading(bar: barHeight, chromeColumn: usesChromeColumn)
+    }
+    /// The field reads as a tab, in the tab row and in its own row under the tabs: its icon takes a tab icon's box at
+    /// a tab icon's inset, and its text starts where a tab's title does, at every density (Lucas 2026-12-04: "icon
+    /// alignment with the new tab icon and the search icon"). The chip is the icon's hover plate, `plate` wider than
+    /// the icon on each side. Never nil now: Helium's column (the fallbacks below) is no longer drawn, and its
+    /// removal is its own change.
+    static var tabColumn: (icon: CGFloat, plate: CGFloat)? {
+        let icon = min(metrics.chipIconSize ?? Metrics.tabIconSize, chipSize)
+        return (icon, (chipSize - icon) / 2)
+    }
+    /// How far the chip sits under the bar's center line: a tab snaps its icon's top to a pixel (`TabCell`), a half
+    /// pixel under the center where the tab's height less the icon is an odd count of pixels (Default: 30 less 16.5).
+    /// The chip follows, so both icons draw on the same rows of their row.
+    static var chipCenterShift: CGFloat {
+        guard let tab = tabColumn else { return 0 }
+        let top = (barHeight - tab.icon) / 2
+        return onPixels(top, scale: 2) - top
     }
     /// Text distance after the chip: a density's `omnibarTextGap` (`kLocationBarLeadingDecorationInnerPadding`: Helium 5,
     /// Chrome 8), else Helium's text column (``BrowserChromeTuning/textOrigin(bar:chromeColumn:)``) less the chip's end.
     static var textLeading: CGFloat {
+        if BrowserChromeTuning.override(.textOrigin) == nil, let tab = tabColumn { return max(0, PaneTabRowFieldRow.iconTitleGap - tab.plate) }
         if let gap = token("omnibarTextGap"), BrowserChromeTuning.override(.textOrigin) == nil { return gap }
         let origin = BrowserChromeTuning.override(.textOrigin) ?? BrowserChromeTuning.textOrigin(bar: barHeight, chromeColumn: usesChromeColumn)
         return max(0, origin - chipLeading - chipSize)
@@ -212,8 +239,9 @@ enum OmnibarStyle {
     /// The chip's and each suggestion row's glyph side: the density's `omnibarIconSize` (Chrome's and Helium's
     /// `kLocationBarIconSize`, 16), else the icon row size for ``iconPointSize``.
     static var iconSide: CGFloat {
+        if let chip = metrics.chipIconSize { return min(chip, chipSize) }
         // Never past the chip it sits in: a custom density can shorten the bar under the exact size.
-        min(token("omnibarIconSize") ?? .iconRowSize(forLabelPointSize: iconPointSize), chipSize)
+        return tabColumn?.icon ?? min(token("omnibarIconSize") ?? .iconRowSize(forLabelPointSize: iconPointSize), chipSize)
     }
     /// The bar's text: 14 pt (`TypeScale.field`) at Standard, by density or `browser.omnibar.fontSize`.
     static var font: NSFont { Typography.system(size: metrics.fontSize, weight: TypeScale.regular) }
@@ -226,10 +254,19 @@ enum OmnibarStyle {
     /// extension buttons (`barMargin` stays clear on each side) or up into
     /// the tab strip, and its corners are the bar's corners (the look's
     /// radius, 8 pt by default), so the open bar and card are one shape.
-    /// Helium's popup roundness, extrapolated on the row's height: 8.5 pt on its 19.5 pt rows (Lucas 2026-11-14:
-    /// "extrapolate helium's roundness"), unless the glass look sets its own radius.
+    /// The open card keeps the tab's corner, as the bar at rest (Lucas 2026-12-05: "the omnibar should also be the same
+    /// roundness as the new tab"; the card drew Helium's 13 pt under a tab's 8), unless the glass look sets its own radius.
     static var cardCornerRadius: CGFloat {
         guard OmnibarGlassLook.current.cornerRadius == nil else { return OmnibarGlassLook.current.resolvedCornerRadius(barHeight: barHeight) }
+        return tabCornerRadius(height: barHeight)
+    }
+    /// A tab's corner on a bar `height` tall (`TabStripMetrics.cornerRadius`): the bar at rest and its open card.
+    static func tabCornerRadius(height: CGFloat) -> CGFloat {
+        min(DesignSettings.shared.tabShape.fillCornerRadius(Metrics.tabCornerRadius, height: height, tabHeight: Metrics.tabHeight), height / 2)
+    }
+    /// Helium's popup roundness, extrapolated on the row's height: 8.5 pt on its 19.5 pt rows (Lucas 2026-11-14:
+    /// "extrapolate helium's roundness"). The card no longer draws it; the rows keep the inset it gave them (``rowSideInset``).
+    private static var heliumCardCornerRadius: CGFloat {
         if let radius = token("omnibarPopupCornerRadius") { return radius }
         // Helium's 12 on its 28 pt rows, at every row height.
         if isBrowserDensity { return (rowHeight * 12 / 28).rounded() }
@@ -249,6 +286,9 @@ enum OmnibarStyle {
     @MainActor static func cardTopOutset(bar: NSView) -> CGFloat {
         let design = DesignSettings.shared
         guard design.tabBarPosition == .top, !design.verticalTabs, design.tabBarOrder == .aboveToolbar, meetsTabStrip(bar) else { return 0 }
+        if BrowserTabRowField.isInTabRow(bar) { return token("omnibarPopupTopOutset") ?? 3 } // a field beside the tabs: Helium's 3 pt above it
+        // Inside the rounded card, keep the suggestion card cleanly within the card rim rather than reaching into the tab strip.
+        if CornerFlush.isShellActive { return 0 }
         let scale = bar.window?.backingScaleFactor ?? 2
         let chrome = PaneChromeMetrics.current
         let toolbarPadding = barTop(scale: scale)
@@ -278,9 +318,10 @@ enum OmnibarStyle {
         }
         return false
     }
-    /// The card's reach past each side of the bar: the density's `omnibarPopupSideOutset` (Helium's 7 on its 28 pt bar),
-    /// else Helium's ratio on this bar.
-    static var cardSideOutset: CGFloat { token("omnibarPopupSideOutset") ?? (barHeight * 7 / 28).rounded() }
+    /// The card's reach past each side of the bar: none. The card's sides are the bar's, so under a tab it starts at
+    /// the tab's edge (Lucas 2026-12-05: "it should not go beyond this red line, it should be aligned with the edge of
+    /// the new tab"; Helium's card reached 7 pt past each side, `omnibarPopupSideOutset`).
+    static var cardSideOutset: CGFloat { 0 }
     /// Rows: bar height, touching as Chrome's do, inset so their corner is concentric with the card's, and Chrome's
     /// 11 pt on 30 under the last row.
     /// A density's `omnibarPopupRowGap` and `omnibarPopupBottomPadding` set them instead (Helium: 2 above each row, 4
@@ -291,7 +332,7 @@ enum OmnibarStyle {
         guard OmnibarGlassAppearance.current.height == nil, let row = token("omnibarPopupRowHeight") else { return barHeight }
         return max(row, barHeight)
     }
-    static var rowSideInset: CGFloat { max(edgeInset, cardCornerRadius - rowCornerRadius) }
+    static var rowSideInset: CGFloat { max(edgeInset, heliumCardCornerRadius - heliumRowCornerRadius) }
     static var rowGap: CGFloat { token("omnibarPopupRowGap") ?? 0 }
     /// Under the last row: the row's side inset, so its bottom corners stay concentric with the card's (Lucas 2026-11-16:
     /// "concentric corners on the search across all densities").
@@ -299,11 +340,17 @@ enum OmnibarStyle {
     /// The highlighted row's corner: a tab's on the row's height (8 on 30), the ratio Helium's rows draw.
     /// At a browser density, Helium's 8 on its 28 pt rows at every row height, so the row stays concentric with the
     /// card across ``rowSideInset``.
-    static var rowCornerRadius: CGFloat {
+    private static var heliumRowCornerRadius: CGFloat {
         token("omnibarPopupRowCornerRadius")
             ?? (isBrowserDensity ? (rowHeight * 8 / 28).rounded() : Metrics.chromeRowCornerRadius(height: rowHeight))
     }
+    /// The highlighted row's corner, concentric with the card's across ``rowSideInset`` (Lucas 2026-11-16: "concentric
+    /// corners on the search across all densities"): the card's corner less the inset.
+    static var rowCornerRadius: CGFloat { max(0, cardCornerRadius - rowSideInset) }
     static var rowDetailFont: NSFont { font }
+    /// The words of a row in the match style (Chrome's bolded match text): the row's font at the emphasis weight. Only
+    /// the weight changes, never the size, so a row's text keeps its line.
+    static var rowMatchFont: NSFont { Typography.system(size: metrics.fontSize, weight: TypeScale.emphasis) }
 
     // MARK: Colors
 
@@ -311,84 +358,81 @@ enum OmnibarStyle {
     // toolbar is the same surface as the tab strip and terminal, the bar a
     // faint lift of it, the popup a floating card. Read them only inside
     // `performWithTheme` (theme-scoped).
-    //
-    // With the standard flat look the bar draws Google Chrome 156's colours instead (`BrowserMaterial`, one token set
-    // in cmux-design-core `tokens/browser_material.rs`; Chrome parity program 2026-12-02, owner: "pixel perfect parity
-    // with chrome"): light or dark follows the theme scope. A glass or transparent look the person picks in cmux.json
-    // keeps the theme's ink below.
-    /// Whether the bar draws Chrome's colours: the standard flat look (`browser.omnibar.glass` off).
-    @MainActor static var drawsChromeMaterial: Bool { OmnibarGlassLook.current.material == .off }
-    /// Chrome's colour set for the active theme scope.
-    @MainActor static var material: BrowserMaterial { .current } // theme-scoped
-    /// The flat bar at rest or hovered: Chrome's location bar (#EDF2FA / #282828, hovered #E1E6ED / #4A4A4A); with the
-    /// theme's ink a tonal step over the toolbar that keeps a see-through window's transparency (`AddressBarSurface`).
+    /// The flat bar at rest or hovered: a tonal step over the toolbar that
+    /// keeps a see-through window's transparency (`AddressBarSurface`).
     static func barFill(_ state: AddressBarSurface.State, coverage: Double) -> NSColor { // theme-scoped
-        if drawsChromeMaterial {
-            return (state == .rest ? material.locationBarBackground : material.locationBarBackgroundHovered).nsColor
+        Palette.addressBar.fill(state, coverage: coverage).nsColor
+    }
+    /// Whether the rounded shell draws the unified 1 pt hairline border around the focused/open omnibar card.
+    static var drawsUnifiedCardBorder: Bool { CornerFlush.isShellActive && OmnibarPlacement.current == .separate }
+
+    /// Open-ended 3-sided rounded-rectangle stroke path for the top or bottom half of the unified omnibar card
+    /// (unflipped layer coordinates, y grows upward). `openBottom: true` strokes left, top corners, and right down
+    /// to y = 0; `openBottom: false` strokes left, bottom corners, and right up to y = rect.maxY.
+    static func openSeamBorderPath(in rect: CGRect, radius: CGFloat, lineWidth: CGFloat, openBottom: Bool) -> CGPath {
+        let path = CGMutablePath()
+        guard rect.width > lineWidth, rect.height > 0 else { return path }
+        let half = lineWidth / 2
+        let minX = rect.minX + half
+        let maxX = rect.maxX - half
+        let minY = rect.minY + half
+        let maxY = rect.maxY - half
+        let r = max(0, min(radius - half, (maxX - minX) / 2, rect.height - half))
+        if openBottom {
+            path.move(to: CGPoint(x: minX, y: rect.minY))
+            path.addArc(tangent1End: CGPoint(x: minX, y: maxY), tangent2End: CGPoint(x: maxX, y: maxY), radius: r)
+            path.addArc(tangent1End: CGPoint(x: maxX, y: maxY), tangent2End: CGPoint(x: maxX, y: rect.minY), radius: r)
+            path.addLine(to: CGPoint(x: maxX, y: rect.minY))
+        } else {
+            path.move(to: CGPoint(x: minX, y: rect.maxY))
+            path.addArc(tangent1End: CGPoint(x: minX, y: minY), tangent2End: CGPoint(x: maxX, y: minY), radius: r)
+            path.addArc(tangent1End: CGPoint(x: maxX, y: minY), tangent2End: CGPoint(x: maxX, y: rect.maxY), radius: r)
+            path.addLine(to: CGPoint(x: maxX, y: rect.maxY))
         }
-        return Palette.addressBar.fill(state, coverage: coverage).nsColor
+        return path
+    }
+
+    /// Subtle 1 pt hairline border around the elevated omnibar card in the rounded shell.
+    static var cardBorder: NSColor { // theme-scoped
+        Palette.textPrimary.withAlphaComponent(isDarkTheme ? 0.11 : 0.12)
     }
     /// Editing fill and popup card: the solid popup surface, so no page text
     /// shows through the suggestions (the field's editing card joins it).
-    /// Chrome's results background (the focused bar takes it too, location_bar_view.cc:1407-1411); else the omnibar's
-    /// own card color (`AddressBarSurface.card`, chief 2026-10-15): other overlays keep `Palette.popupSurface`.
-    static var cardFill: NSColor { drawsChromeMaterial ? material.resultsBackground.nsColor : Palette.addressBar.card.nsColor } // theme-scoped
-    /// The ring while editing with the popup closed: Chrome's focus ring (#0B57D0 / #A8C7FA), else the neutral one.
-    static var ring: NSColor { drawsChromeMaterial ? material.focusRing.nsColor : Palette.focusRing } // theme-scoped
-    /// The highlighted row: Chrome's hovered/selected results row; else the theme's accent selection when it names
-    /// one, else a neutral step tuned to the bar (`AddressBarSurface`).
-    static var rowSelectedFill: NSColor { // theme-scoped
-        if drawsChromeMaterial { return material.resultsBackgroundHovered.nsColor }
-        return Palette.selectionIsAccent ? Palette.selectionFill : Palette.addressBar.rowSelected.nsColor
-    }
-    /// The page-info chip at rest: Chrome paints the location icon on a circle of `kColorOmniboxIconBackground`
-    /// (#FFFFFF / #3C3C3C, location_icon_view.cc:336-355; measured white 24 pt circle in the Chrome 156 reference), else
-    /// nothing.
-    static var chipRestFill: NSColor? { drawsChromeMaterial ? material.omniboxIconBackground.nsColor : nil } // theme-scoped
-    /// The page-info chip's hover: Chrome's `kColorOmniboxIconHover` laid on that circle (#D2D9E5 light, measured), else
-    /// the theme's hover fill.
-    static var chipHoverFill: NSColor { // theme-scoped
-        drawsChromeMaterial ? material.omniboxIconHover.rgb.composited(over: material.omniboxIconBackground.rgb).nsColor : Palette.hoverFill
-    }
-    /// The page-info chip's press: Chrome's `kColorOmniboxIconPressed` on the circle, else nil (the page info style's own).
-    static var chipPressedFill: NSColor? { // theme-scoped
-        drawsChromeMaterial ? material.omniboxIconPressed.rgb.composited(over: material.omniboxIconBackground.rgb).nsColor : nil
-    }
-    /// Text selection inside the field: Chrome's blue highlight with white (dark: black) text, else the theme's.
-    static var selection: NSColor { drawsChromeMaterial ? material.omniboxSelectionBackground.nsColor : Palette.textSelection } // theme-scoped
-    /// The selected text's color: Chrome's, else nil (the text keeps its color).
-    static var selectionText: NSColor? { drawsChromeMaterial ? material.omniboxSelectionForeground.nsColor : nil } // theme-scoped
-    /// The attributes of selected text in the field.
-    static var selectedTextAttributes: [NSAttributedString.Key: Any] { // theme-scoped
-        var attributes: [NSAttributedString.Key: Any] = [.backgroundColor: selection]
-        if let selectionText { attributes[.foregroundColor] = selectionText }
-        return attributes
-    }
+    /// The omnibar's own card color (`AddressBarSurface.card`, chief 2026-10-15):
+    /// other overlays keep `Palette.popupSurface`.
+    static var cardFill: NSColor { Palette.addressBar.card.nsColor } // theme-scoped
+    /// Neutral ring while editing with the popup closed.
+    static var ring: NSColor { Palette.focusRing } // theme-scoped
+    /// The highlighted row: the theme's accent selection when it names one,
+    /// else a neutral step tuned to the bar (`AddressBarSurface`).
+    static var rowSelectedFill: NSColor { Palette.selectionIsAccent ? Palette.selectionFill : Palette.addressBar.rowSelected.nsColor } // theme-scoped
+    static var chipHoverFill: NSColor { Palette.hoverFill } // theme-scoped
+    /// Text selection inside the field.
+    static var selection: NSColor { Palette.textSelection } // theme-scoped
     /// The bar's ink (`OmnibarInk`): fitted to every ground the bar shows with the look in effect (its rest and
     /// hover fill, glass or none, a see-through window over any desktop, the editing card), so the URL, the
     /// placeholder, the site-info chip, the star and the badges read in light, dark and custom backgrounds alike,
     /// one color per element in every state (https://github.com/manaflow-ai/cmux/issues/50986).
     static var ink: OmnibarInk { OmnibarGlassLook.current.ink } // theme-scoped
-    /// The host, the typed text and the chip's label: Chrome's `kColorOmniboxText`.
-    static var textPrimary: NSColor { drawsChromeMaterial ? material.omniboxText.nsColor : ink.primaryColor } // theme-scoped
-    /// The path after the host and the placeholder: Chrome's `kColorOmniboxTextDimmed`.
-    static var textSecondary: NSColor { drawsChromeMaterial ? material.omniboxTextDimmed.nsColor : ink.secondaryColor } // theme-scoped
-    /// The chip's glyph and the badges: Chrome draws the security icon in `kColorOmniboxText`
-    /// (location_bar_view.cc:2272-2279); with the theme's ink, Chrome's `kColorOmniboxResultsIcon` tone, the primary
+    /// The host, the typed text and the chip's label.
+    static var textPrimary: NSColor { ink.primaryColor } // theme-scoped
+    /// The path after the host and the placeholder.
+    static var textSecondary: NSColor { ink.secondaryColor } // theme-scoped
+    /// The chip's glyph, the star in both states and the badges: Chrome's `kColorOmniboxResultsIcon` tone, the primary
     /// text at 83% (#C6C6C6 over Helium's dark bar, #464747 over its light one), where that reads on the bar.
-    static var iconInk: NSColor { // theme-scoped
-        if drawsChromeMaterial { return material.omniboxText.nsColor }
-        return ink.iconColor(on: [chipHoverFill, Palette.pressedFill, starHoverFill(isDark: isDarkTheme)])
+    static var iconInk: NSColor { ink.iconColor(on: [chipHoverFill, Palette.pressedFill, starHoverFill(isDark: isDarkTheme)]) } // theme-scoped
+    /// Half-muted toolbar and omnibar ink on the New Tab page (`Palette.newTabMutedInk`).
+    static var newTabMutedInk: NSColor { Palette.newTabMutedInk } // theme-scoped
+    /// Quiet neutral profile disc plate on the New Tab page (`Palette.newTabProfilePlate`).
+    static var newTabProfilePlate: NSColor { Palette.newTabProfilePlate } // theme-scoped
+    /// Toolbar icon rest tint: half-muted on New Tab, crisp `iconInk` on real browser pages.
+    static func toolbarRestTint(isNewTab: Bool) -> NSColor { isNewTab ? newTabMutedInk : iconInk } // theme-scoped
+    /// Disabled toolbar button alpha: clear separation below the half-muted New Tab ink (Back/Forward 0.32, Reload 0.40).
+    static func toolbarDisabledAlpha(isNewTab: Bool, isReload: Bool) -> CGFloat {
+        isNewTab ? (isReload ? 0.40 : 0.32) : 0.35
     }
-    /// The star and the other trailing page actions: Chrome's `kColorOmniboxActionIcon` (#474747 / #C7C7C7), else
-    /// ``iconInk``.
-    static var actionIconInk: NSColor { drawsChromeMaterial ? material.omniboxActionIcon.nsColor : iconInk } // theme-scoped
     /// Whether the active theme scope is dark.
     static var isDarkTheme: Bool { Palette.addressBar.isDark } // theme-scoped
-    /// The suggestion rows' glyphs, on the card: Chrome's results-icon tone (`kColorOmniboxResultsIcon`); with the
-    /// theme's ink, the theme's primary text at 83%.
-    static var resultsIcon: NSColor { // theme-scoped
-        if drawsChromeMaterial { return material.resultsIcon.nsColor }
-        return Palette.textPrimary.withAlphaComponent(Palette.textPrimary.alphaComponent * 0.83)
-    }
+    /// The suggestion rows' glyphs, on the card: Chrome's results-icon tone, the theme's primary text at 83%.
+    static var resultsIcon: NSColor { Palette.textPrimary.withAlphaComponent(Palette.textPrimary.alphaComponent * 0.83) } // theme-scoped
 }

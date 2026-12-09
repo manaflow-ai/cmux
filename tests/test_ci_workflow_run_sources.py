@@ -75,6 +75,15 @@ PINNED_JOB_NAMES = (
 # to find another workflow's runs. The file still has to exist.
 RUNS_BY_PATH = re.compile(r"actions/workflows/([A-Za-z0-9._-]+\.ya?ml)/runs")
 
+# Workflows whose runs a lookup reads on main (`?branch=main`), where the file
+# lives, while this branch carries no copy. Each entry says why. Only shrinks:
+# an entry whose file is back in .github/workflows, or that no workflow looks
+# up any more, fails until removed.
+ON_MAIN_ONLY = {
+    "seed-derived-data.yml": "main's DerivedData seed; #53395 deleted this branch's copy (it cannot fire off main), "
+    "and cas-replay.yml's B1 reads main's newest seed run (#70986)",
+}
+
 
 def load(path: Path) -> dict:
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -159,14 +168,21 @@ def check_pinned_job_names(documents: dict[Path, dict], failures: list[str]) -> 
 
 def check_runs_lookups_by_path(documents: dict[Path, dict], failures: list[str]) -> None:
     known = {path.name for path in documents}
+    looked_up: set[str] = set()
     for path in documents:
         text = path.read_text(encoding="utf-8")
         for filename in sorted(set(RUNS_BY_PATH.findall(text))):
-            if filename not in known:
+            looked_up.add(filename)
+            if filename not in known and filename not in ON_MAIN_ONLY:
                 failures.append(
                     f"{path.relative_to(ROOT).as_posix()}: looks up runs of "
                     f"{filename}, which is not a workflow in .github/workflows"
                 )
+    for filename in sorted(ON_MAIN_ONLY):
+        if filename in known:
+            failures.append(f"ON_MAIN_ONLY names {filename}, which is a workflow here again: drop the entry")
+        elif filename not in looked_up:
+            failures.append(f"ON_MAIN_ONLY names {filename}, which no workflow looks up: drop the entry")
 
 
 def test_pr_ci_does_not_cancel_independent_jobs() -> None:
@@ -176,33 +192,24 @@ def test_pr_ci_does_not_cancel_independent_jobs() -> None:
 
 
 def test_ci_failfast_keeps_failure_rollups_and_bounds_observed_tails() -> None:
-    """Cancellation must skip rollups, while ordinary failures still report."""
+    """Cancellation must skip rollups, while ordinary failures still report.
 
-    def job_block(path: str, job_id: str) -> str:
-        text = (ROOT / path).read_text(encoding="utf-8")
-        match = re.search(
-            rf"(?ms)^  {re.escape(job_id)}:\n(?P<body>.*?)(?=^  [A-Za-z0-9_-]+:|\Z)",
-            text,
-        )
-        assert match, f"{path} has no {job_id} job"
-        return match.group("body")
-
+    Each rollup's `if:` holds `!cancelled()` (alone or with its other terms: ci-status also skips feat-cmux-next pull
+    requests); ci.yml's `tests` and ci-macos.yml's `app-host-unit-tests` jobs are gone, so they are no longer listed.
+    """
     for path, job_id in (
-        (".github/workflows/ci.yml", "tests"),
         (".github/workflows/ci.yml", "ci-status"),
         (".github/workflows/ci-guards.yml", "guard-status"),
         (".github/workflows/ci-macos.yml", "macos-status"),
         (".github/workflows/ci-web.yml", "web-status"),
         (".github/workflows/test-ios.yml", "ios-tests"),
     ):
-        assert "if: ${{ !cancelled() }}" in job_block(path, job_id)
+        job = load(ROOT / path)["jobs"].get(job_id)
+        assert job, f"{path} has no {job_id} job"
+        assert "!cancelled()" in str(job.get("if") or ""), f"{path} {job_id} runs after a cancel: {job.get('if')!r}"
 
-    assert "timeout-minutes: 60" in job_block(
-        ".github/workflows/ci-macos.yml", "app-host-unit-tests"
-    )
-    assert "timeout-minutes: 60" in job_block(
-        ".github/workflows/ci-macos.yml", "swift-package-tests"
-    )
+    swift = load(ROOT / ".github/workflows/ci-macos.yml")["jobs"].get("swift-package-tests")
+    assert swift and swift.get("timeout-minutes") == 60, "ci-macos.yml swift-package-tests is bounded at 60 minutes"
 
 
 def main() -> int:
@@ -222,5 +229,17 @@ def main() -> int:
     return 0
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
+    import unittest
+
+    if not unittest.main(argv=sys.argv[:1], exit=False).result.wasSuccessful():
+        sys.exit(1)
     sys.exit(main())

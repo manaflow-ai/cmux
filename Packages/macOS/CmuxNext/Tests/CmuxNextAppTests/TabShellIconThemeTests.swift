@@ -4,7 +4,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
 
-/// `tabs.shellIconTheme` machine (Leo 2026-10-21: "AND WHERE THE F*** ARE THE ICONS FOR THE F***ING MACHINES"):
+/// `tabs.shellIconTheme` machine (Leo 2026-10-21: "And where are the icons for the machines"):
 /// a shell tab draws its machine's icon in place of `>_`; every other tab keeps its own icon. Read from the strip
 /// as drawn too: the leading slot holds the machine's image.
 @MainActor @Suite(.serialized, .closesItsWindows) struct TabShellIconThemeTests {

@@ -23,7 +23,7 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
   compaction: { stray: 1, composer: 1, cls: 0.01 },
   "compaction-steer": { stray: 1, composer: 1, cls: 0.01 },
   background: { stray: 1, composer: 1, cls: 0.01 },
-  // Typing while a reply streams (Leo, 2026-11-28: "especially the fucking correctness of the fucking
+  // Typing while a reply streams (Leo, 2026-11-28: "especially the correctness of the
   // layout shifts"): the draft wraps, takes Shift-Return lines and is cleared, and the composer grows up
   // from a bottom that stays put while the rows above follow as one.
   typing: { stray: 1, composer: 1, cls: 0.01 },

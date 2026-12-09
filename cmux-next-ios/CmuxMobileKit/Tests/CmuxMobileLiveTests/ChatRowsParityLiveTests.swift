@@ -13,7 +13,7 @@ import Testing
     @Test func turnResultNamesItsSeq() throws {
         let result = try json(#"{"seq":41,"dir":"mux","kind":"turn_result","msg":{"status":"completed","turnId":"t7"}}"#)
         let events = records.map(result)
-        guard case .turnResult("t7", .completed, nil, _)? = events.first else { Issue.record("no result"); return }
+        guard case .turnResult("t7", .completed, nil, _, _)? = events.first else { Issue.record("no result"); return }
         #expect(events.last == .turnSeq(turnId: "t7", seq: 41))
     }
 
@@ -39,6 +39,41 @@ import Testing
         #expect(records.map(mixed) == [.queuePaused(true, reason: nil)])
         let notice = try json(#"{"seq":7,"dir":"mux","kind":"queued","msg":{"promptId":"n1","text":"[inbox] New messages from other agents in 3 threads.","_meta":{"provenance":{"kind":"inbox_notice","noticeId":"n1","threads":[]}}}}"#)
         #expect(records.map(notice) == [])
+    }
+
+    /// Aziz, 2026-12-05: three "[notice from acpmux · WARN] Background…" chips with a clock and an
+    /// X sat over the composer, as if he had queued them. A background command's end that acpmux
+    /// sends the chat (`bg-done-<task>`, hub/bg_notify.rs) waits behind the running turn; the Mac
+    /// draws nothing for it until its turn takes it (direct.ts `bgDoneNotice`), and nor does the
+    /// phone. A prompt of the person's still queues.
+    @Test @MainActor func aBackgroundCommandsEndIsNoQueuedPrompt() throws {
+        let end = try json(#"""
+        {"seq":8,"dir":"mux","kind":"queued","msg":{"promptId":"bg-done-bg-0123abcd","text":"[notice from acpmux \u00b7 WARN] Background command finished: make test (exit 2)\nFAIL","position":0,"_meta":{"provenance":{"kind":"notice","bgTaskId":"bg-0123abcd","notice":{"sender":"acpmux","severity":"warn","title":"Background command finished: make test (exit 2)"}}}}}
+        """#)
+        #expect(records.map(end) == [])
+        // Without its provenance (a relay that dropped it) it is still the background end.
+        let bare = try json(#"{"seq":9,"dir":"mux","kind":"queued","msg":{"promptId":"bg-done-bg-9","text":"[notice from acpmux] Background command finished: x (exit 0)","position":1}}"#)
+        #expect(records.map(bare) == [])
+        let mine = try json(#"{"seq":10,"dir":"mux","kind":"queued","msg":{"promptId":"p-2","text":"then open a PR","position":0}}"#)
+        #expect(records.map(mine) == [.queued(text: "then open a PR", promptId: "p-2", position: 0)])
+    }
+
+    /// Aziz, 2026-12-06: once a background command's end runs as the agent's turn, the Mac draws
+    /// one line, "Background task failed: make test · Exit 2" (direct.ts `bgDoneStarted`); the
+    /// phone drew acpmux's notice as an incoming card. Its prompt is the end, never a card.
+    @Test func aBackgroundCommandsEndThatRunsIsItsLineNotACard() throws {
+        let ran = try json(#"""
+        {"seq":12,"dir":"mux","kind":"user_message","msg":{"turnId":"t9","promptId":"bg-done-bg-0123abcd","text":"[notice from acpmux · WARN] Background command finished: make test (exit 2)\nTask bg-0123abcd: make test\nFAIL","_meta":{"provenance":{"kind":"notice","bgTaskId":"bg-0123abcd","bgTaskDescription":"make test","notice":{"sender":"acpmux","severity":"warn","title":"Background command finished: make test (exit 2)","outcome":"failed"}}}}}
+        """#)
+        let events = records.map(ran)
+        #expect(events.contains(.backgroundEnd(turnId: "t9", end: AgentBackgroundEnd(task: "make test", failed: true, exit: 2))))
+        #expect(!events.contains { if case .promptFrom = $0 { true } else { false } }, "no card from acpmux")
+        #expect(events.contains { if case .userMessage(_, "bg-done-bg-0123abcd", "t9", _, _) = $0 { true } else { false } })
+        // Another notice from acpmux still draws as its card.
+        let other = try json(#"""
+        {"seq":13,"dir":"mux","kind":"user_message","msg":{"turnId":"t10","promptId":"n-1","text":"[notice from acpmux] Lane merged","_meta":{"provenance":{"kind":"notice","notice":{"sender":"acpmux","severity":"info","title":"Lane merged"}}}}}
+        """#)
+        #expect(records.map(other).contains { if case .promptFrom = $0 { true } else { false } })
     }
 
     @Test func userMessageLeavesOutTheVideoFrames() throws {

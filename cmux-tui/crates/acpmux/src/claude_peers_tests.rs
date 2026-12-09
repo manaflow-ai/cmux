@@ -118,9 +118,45 @@ fn a_from_address_keeps_only_address_characters() {
 
 #[test]
 fn entrypoints_default_to_the_desktop_app() {
-    assert_eq!(entrypoints_of(&Value::Null), vec!["claude-desktop".to_owned()]);
+    assert_eq!(entrypoints_of(&Value::Null, false), vec!["claude-desktop".to_owned()]);
     let doc = json!({"agents": {"desktopBridge": {"entrypoints": ["claude-desktop", "cli"]}}});
-    assert_eq!(entrypoints_of(&doc), vec!["claude-desktop".to_owned(), "cli".to_owned()]);
+    assert_eq!(entrypoints_of(&doc, false), vec!["claude-desktop".to_owned(), "cli".to_owned()]);
+}
+
+#[test]
+fn the_desktop_sessions_setting_lists_both_desktop_apps_whatever_the_bridge_names() {
+    let both = vec!["claude-desktop".to_owned(), "codex_desktop".to_owned()];
+    assert_eq!(entrypoints_of(&Value::Null, true), both);
+    // A list that names neither still lists the desktop apps, after its own.
+    let doc = json!({"agents": {"desktopBridge": {"entrypoints": ["cli", "codex_desktop"]}}});
+    assert_eq!(
+        entrypoints_of(&doc, true),
+        vec!["cli".to_owned(), "codex_desktop".to_owned(), "claude-desktop".to_owned()]
+    );
+}
+
+#[test]
+fn desktop_sessions_are_listed_unless_the_settings_file_says_no() {
+    use crate::user_settings::Settings;
+    assert!(sessions_listed(&Settings::Missing), "no settings file: the default");
+    assert!(sessions_listed(&Settings::Parsed(json!({}))));
+    assert!(sessions_listed(&Settings::Parsed(json!({"agents.desktopSessions.enabled": true}))));
+    let off = json!({"agents": {"desktopSessions": {"enabled": false}}});
+    assert!(!sessions_listed(&Settings::Parsed(off)));
+    assert!(!sessions_listed(&Settings::Parsed(json!({"agents.desktopSessions.enabled": false}))));
+    // It may say false: nothing is listed until it reads again.
+    assert!(!sessions_listed(&Settings::Unreadable("a torn write".into())));
+}
+
+#[test]
+fn listing_alone_never_turns_the_peer_key_bridge_on() {
+    use crate::user_settings::Settings;
+    // The default install: sessions are listed, the bridge (delivery with the peer key) is not on.
+    assert!(!bridge_on(&Settings::Missing));
+    let listed = json!({"agents": {"desktopSessions": {"enabled": true}}});
+    assert!(!bridge_on(&Settings::Parsed(listed)));
+    let bridged = json!({"agents": {"desktopBridge": {"enabled": true}}});
+    assert!(bridge_on(&Settings::Parsed(bridged)));
 }
 
 #[cfg(unix)]

@@ -199,15 +199,51 @@ class HealthTests(unittest.TestCase):
         restarts = lambda: sum(c == "systemctl restart systemd-resolved.service" for c in host.calls)
         for resolving in (set(), set(), {"github.com"}, set(), set()):
             host.resolving = resolving
-            run(host)
+            run(host, {"dnsRecheckMinutes": 0})
             host.t += 60
         self.assertEqual(restarts(), 0, "a good pass in between starts the count again")
         host.resolving = set()
-        run(host)
+        run(host, {"dnsRecheckMinutes": 0})
         self.assertEqual(restarts(), 1)
         host.t += 60
         run(host, {"dnsFailuresBeforeHeal": 1})
         self.assertEqual(restarts(), 1, "still once per 15 min")
+
+    def test_an_idle_machine_looks_up_only_every_recheck_interval(self):
+        host = FakeHost()
+        lookups = lambda: sum(c.startswith("getent ") for c in host.calls)
+        for _ in range(30):
+            run(host)
+            host.t += 60
+        # 30 passes a minute apart: a lookup on the first pass, then one per 15 min (not one a minute).
+        self.assertEqual(lookups(), 2)
+
+    def test_a_failed_lookup_is_rechecked_every_pass_until_the_heal(self):
+        host = FakeHost()
+        run(host)
+        host.resolving = set()
+        host.t += 15 * 60  # the next due lookup finds DNS broken
+        for _ in range(3):
+            run(host)
+            host.t += 60
+        self.assertEqual(sum(c == "systemctl restart systemd-resolved.service" for c in host.calls), 1)
+
+    def test_the_first_pass_after_a_resume_looks_up_at_once(self):
+        host = FakeHost()
+        run(host)
+        host.t += 60
+        run(host)
+        before = sum(c.startswith("getent ") for c in host.calls)
+        host.t += 240  # paused for 4 min (less than dnsRecheckMinutes): the timer did not run
+        run(host)
+        self.assertGreater(sum(c.startswith("getent ") for c in host.calls), before)
+
+    def test_recheck_zero_looks_up_every_pass(self):
+        host = FakeHost()
+        for _ in range(3):
+            run(host, {"dnsRecheckMinutes": 0})
+            host.t += 60
+        self.assertEqual(sum(c.startswith("getent ") for c in host.calls), 3)
 
     def test_a_heal_that_resolves_every_name_starts_the_count_again(self):
         host = FakeHost()

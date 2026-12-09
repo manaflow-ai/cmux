@@ -8,7 +8,7 @@ import Foundation
 import Testing
 
 /// Leo 2026-11-22T00:23Z, on a row's trailing ⚠ "2/9" and blue dot: "this is kinda odd why is there a yellow and why
-/// does it look like that". Leo 2026-11-22T21:56Z, on the same ⚠ still drawn: "i literally said to remove this bullshit
+/// does it look like that". Leo 2026-11-22T21:56Z, on the same ⚠ still drawn: "i literally said to remove this nonsense
 /// over 24 hours ago." The usage warning triangle is gone: a runaway acpmux chat (its summary's `usageWarnings`: no
 /// autocompact cap, a huge context, a storm of subagents) draws nothing on its sidebar row, at rest or hovered, pinned
 /// or not, and its row's hover card and accessibility label say nothing of it (a mark with no action, cmuxterm-hq

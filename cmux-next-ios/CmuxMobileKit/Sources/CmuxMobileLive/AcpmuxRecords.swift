@@ -27,8 +27,18 @@ struct AcpmuxRecords {
             var events: [AgentSessionEvent] = (mux?["subagents"]?.arrayValue ?? []).compactMap {
                 AgentSubagentChange($0, at: at).map(AgentSessionEvent.subagent)
             }
-            guard let update = msg["params"]?["update"] ?? msg["update"],
-                  let decoded = try? Self.decode(ACPSessionUpdate.self, update) else { return events }
+            guard let update = msg["params"]?["update"] ?? msg["update"] else { return events }
+            // acpmux's note of a compaction of the chat's context (`direct/sessionUpdates.ts`
+            // `compactionOf`): one line where it happened. A subagent's stays in its own transcript.
+            if update["sessionUpdate"]?.stringValue == "compaction" {
+                guard mux?["subagent"]?.stringValue == nil, let compaction = Self.compaction(update) else { return events }
+                let seq = record["seq"]?.numberValue.map { String(Int($0)) } ?? UUID().uuidString
+                return events + [.notice(AgentNotice(id: "compaction-\(seq)", kind: .compaction(compaction), at: at))]
+            }
+            // A harness's housekeeping call draws nothing on the Mac (hiddenTools.ts): its to-do
+            // tool and Codex's sleep. Its updates then find no call and draw nothing either.
+            if Self.isHousekeepingCall(update) { return events }
+            guard let decoded = try? Self.decode(ACPSessionUpdate.self, update) else { return events }
             if let owner = mux?["subagent"]?.stringValue {
                 events.append(.subagentUpdate(subagentID: owner, decoded))
             } else {
@@ -36,6 +46,7 @@ struct AcpmuxRecords {
             }
             return events
         case "mux":
+            if let notice = Self.notice(kind, msg, seq: record["seq"]?.numberValue, at: at) { return [.notice(notice)] }
             var events = mux(kind, msg, at: at)
             // A fork through this turn names its record (`acp.session.fork {throughSeq}`).
             if kind == "turn_result", let turnID = msg["turnId"]?.stringValue, let seq = record["seq"]?.numberValue {
@@ -50,6 +61,61 @@ struct AcpmuxRecords {
         default:
             return []
         }
+    }
+
+    /// A `compaction` session update's state, sizes and, for a failed one, why; nil for a state
+    /// acpmux does not send (`compactionOf`).
+    static func compaction(_ update: JSONValue) -> AgentNotice.Compaction? {
+        guard let raw = update["state"]?.stringValue, let state = AgentNotice.Compaction.State(rawValue: raw) else { return nil }
+        func count(_ key: String) -> Int? { update[key]?.numberValue.flatMap { $0.isFinite ? Int($0) : nil } }
+        let trigger = update["trigger"]?.stringValue.flatMap { $0 == "auto" || $0 == "manual" ? $0 : nil }
+        let reason = update["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let error = state == .failed ? update["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        return AgentNotice.Compaction(state: state, trigger: trigger, reason: reason, error: error?.isEmpty == false ? error : nil,
+                                      preTokens: count("preTokens"), postTokens: count("postTokens"))
+    }
+
+    /// A mux record the Mac's pane draws as one note (`direct.ts`): `failover`, `policy_unenforced`
+    /// and `host_notice` (never a recovered sleep's, `source: resume`). Nil for any other record.
+    static func notice(_ kind: String, _ msg: JSONValue, seq: Double?, at: Date) -> AgentNotice? {
+        let id = { (prefix: String) in "\(prefix)-\(seq.map { String(Int($0)) } ?? UUID().uuidString)" }
+        switch kind {
+        case "failover":
+            guard let from = msg["from"]?.stringValue, let to = msg["to"]?.stringValue else { return nil }
+            return AgentNotice(id: id("failover"), kind: .failover(from: from, to: to), at: at)
+        case "policy_unenforced":
+            guard let policy = msg["policy"]?.stringValue else { return nil }
+            // acpmux's (unshown) reason says whether OpenCode's own settings decide.
+            let ownSettings = msg["reason"]?.stringValue?.hasPrefix("opencode") ?? false
+            return AgentNotice(id: id("policy-unenforced"), kind: .policyUnenforced(policy: policy, ownSettings: ownSettings), at: at)
+        case "host_notice":
+            guard msg["source"]?.stringValue != "resume",
+                  let text = msg["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return AgentNotice(id: id("host-notice"), kind: .host(text), at: at)
+        default:
+            return nil
+        }
+    }
+
+    /// A background command's end that acpmux sends its chat (hub/bg_notify.rs `PROMPT_PREFIX`).
+    static let backgroundEndPrefix = AgentBackgroundEnd.promptPrefix
+
+    /// Whether `promptID` is a background command's end, never a prompt of the person's.
+    static func isBackgroundEnd(_ promptID: String) -> Bool { promptID.hasPrefix(backgroundEndPrefix) }
+
+    /// Claude Code's to-do tools, by the name acpmux gives the call (`_meta.claude.tool`).
+    private static let todoTools: Set<String> = ["TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
+
+    /// A `tool_call` the Mac's chat never draws (webviews `hiddenTools.ts`): a harness's to-do tool
+    /// (Claude Code's TodoWrite, one acpmux marked `planTool`, Muse's `write_todos`; cmux keeps no
+    /// to-do list) or the Codex app server's `sleep` ("Wait 45000 ms").
+    static func isHousekeepingCall(_ update: JSONValue) -> Bool {
+        guard update["sessionUpdate"]?.stringValue == "tool_call" else { return false }
+        let meta = update["_meta"]
+        if meta?["acpmux"]?["planTool"] == .bool(true) { return true }
+        if let tool = meta?["claude"]?["tool"]?.stringValue, todoTools.contains(tool) { return true }
+        if update["name"]?.stringValue == "write_todos" { return true }
+        return meta?["codexAppServer"]?["itemType"]?.stringValue == "sleep"
     }
 
     /// A tool call record (`tool_call` or `tool_call_update`, the chat's or a subagent's) as the
@@ -67,7 +133,7 @@ struct AcpmuxRecords {
             case .toolCall(let call):
                 return ACPToolCallUpdate(toolCallId: call.id, title: call.title, kind: call.kind, status: call.status,
                                          content: call.content, locations: call.locations, rawInput: call.rawInput,
-                                         rawOutput: call.rawOutput, outputCut: call.outputCut)
+                                         rawOutput: call.rawOutput, outputCut: call.outputCut, terminalOutput: call.terminalOutput)
             default: continue
             }
         }
@@ -94,8 +160,14 @@ struct AcpmuxRecords {
             }
             events.append(.userMessage(text: AgentVideo.withoutFrameText(msg["text"]?.stringValue ?? "", imageNames: imageNames), promptId: msg["promptId"]?.stringValue ?? turnID,
                                  turnId: turnID, attachments: images + videos, at: at))
-            if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
-                                                  client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
+            // A background command's end that acpmux brought the agent runs as the agent's own turn:
+            // the Mac's one line, "Background task finished: <task>", not acpmux's notice as a card
+            // (direct.ts `bgDoneNotice`; Aziz, 2026-12-06). A message steered in is never one.
+            if msg["steer"] != .bool(true),
+               let end = AgentBackgroundEnd.parse(promptID: msg["promptId"]?.stringValue, provenance: msg["_meta"]?["provenance"]) {
+                events.append(.backgroundEnd(turnId: turnID, end: end))
+            } else if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
+                                                         client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
                 events.append(.promptFrom(turnId: turnID, incoming: incoming))
             }
             return events
@@ -103,11 +175,35 @@ struct AcpmuxRecords {
             guard let promptID = msg["promptId"]?.stringValue else { return [] }
             // acpmux's inbox notice is no queued prompt of the person's (Leo, 2026-11-05: "Why is the
             // thing still queued? ... don't show these kinds of things"): it goes in by itself.
-            if msg["_meta"]?["provenance"]?["kind"]?.stringValue == "inbox_notice" { return [] }
+            // Nor is acpmux's own next attempt at a cut turn (`auto_resume`; a restart queues it
+            // first): its words are for the agent, and the Mac draws it apart from the person's
+            // prompts (direct/queue.ts `ACPMUX_KINDS`). It runs as the turn it continues.
+            let origin = msg["_meta"]?["provenance"]?["kind"]?.stringValue
+            if origin == "inbox_notice" || origin == "auto_resume" { return [] }
+            // Nor is a background command's end acpmux brings the agent (`bg-done-<task>`, a notice
+            // from acpmux, hub/bg_notify.rs): it waited behind the running turn as "[notice from
+            // acpmux · WARN] Background command finished: …" chips with a clock and an X, as if the
+            // person had queued them (Aziz, 2026-12-05). The Mac draws none while it waits
+            // (direct.ts `bgDoneNotice`, direct/queue.ts `mergeQueue`); it runs as the agent's turn.
+            if Self.isBackgroundEnd(promptID) { return [] }
             return [.queued(text: msg["text"]?.stringValue ?? "", promptId: promptID, position: Int(msg["position"]?.numberValue ?? 0))]
-        case "dequeued":
+        case "dequeued",
+             // Taken out of the queue without running (the X, a withdrawn agent message, a Stop's
+             // drop: hub/queue.rs `removed_record`), or a guest's prompt the owner declined
+             // (hub/queue_approve.rs): its row goes, as the Mac's does (direct.ts). Until these
+             // were read, a removed prompt stayed "Queued" here for good.
+             "queue_removed", "queue_declined":
             guard let promptID = msg["promptId"]?.stringValue else { return [] }
             return [.dequeued(promptId: promptID)]
+        case "steer_withdrawn":
+            // A steer taken back before the agent read it (hub/steer_end.rs): its bubble goes.
+            guard let promptID = msg["promptId"]?.stringValue else { return [] }
+            return [.steerWithdrawn(promptId: promptID)]
+        case "message_superseded":
+            // The harness retried its model request and sent the message again under a new id
+            // (hub/stream.rs, written before the new message's first chunk): the old row goes.
+            guard let old = msg["oldMessageId"]?.stringValue, !old.isEmpty else { return [] }
+            return [.messageSuperseded(messageId: old)]
         case "queue_updated":
             guard let promptID = msg["promptId"]?.stringValue else { return [] }
             return [.queueUpdated(promptId: promptID, text: msg["text"]?.stringValue ?? "")]
@@ -131,20 +227,22 @@ struct AcpmuxRecords {
         case "turn_started":
             guard let turnID = msg["turnId"]?.stringValue else { return [] }
             return [.turnStarted(turnId: turnID, at: at)]
+        case "turn_retrying":
+            // The harness retries the turn's failed model request (acpmux hub/turn_retry.rs): the
+            // live line says the model is unreachable or full, never "Working" (`readTurnRetry`).
+            let line = msg["line"]?.stringValue
+            return [.retrying(attempt: Int(msg["attempt"]?.numberValue ?? 0), maxAttempts: Int(msg["maxRetries"]?.numberValue ?? 0),
+                              status: msg["errorStatus"]?.numberValue.map { Int($0) },
+                              busy: line == "busy" ? true : (line == "unavailable" ? false : nil))]
         case "turn_result":
             guard let turnID = msg["turnId"]?.stringValue else { return [] }
-            // A turn acpmux ended because its agent stopped answering (`detail` `stalled`,
-            // hub/stalled_turn.rs) reads as a stop, as on the Mac: acpmux restarts the agent and
-            // goes on by itself, so no error and no "Paused after an error" (Leo, 2026-11-30).
-            if msg["status"]?.stringValue == "failed", msg["detail"]?.stringValue == "stalled" {
-                return [.turnResult(turnId: turnID, status: .cancelled, errorText: nil, at: at)]
-            }
             let status: AgentTurn.Status = switch msg["status"]?.stringValue {
             case "cancelled": .cancelled
             case "failed": .failed
             default: .completed
             }
-            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)]
+            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at,
+                                stopCause: msg["stopCause"]?.stringValue ?? (msg["detail"]?.stringValue == "stalled" ? "stalled" : nil))]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []
@@ -317,14 +415,10 @@ public struct AcpmuxSession: Hashable, Sendable {
         lastPrompt = value["lastPrompt"]?.stringValue
         pendingPermissions = Int(value["pendingPermissions"]?.numberValue ?? 0)
         lastSeq = Int(value["lastSeq"]?.numberValue ?? 0)
-        // A turn acpmux ended because its agent stopped answering reads as a stop, with no error
-        // (hub/stalled_turn.rs; `turn_result` in ``AcpmuxRecords/map(_:)`` does the same).
-        let stalled = value["lastTurn"]?["status"]?.stringValue == "failed"
-            && value["lastTurn"]?["detail"]?.stringValue == "stalled"
-        lastTurnStatus = stalled ? "cancelled" : value["lastTurn"]?["status"]?.stringValue
+        lastTurnStatus = value["lastTurn"]?["status"]?.stringValue
         lastTurnID = value["lastTurn"]?["turnId"]?.stringValue
         lastTurnEndedAt = value["lastTurn"]?["endedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
-        lastTurnError = stalled ? nil : value["lastTurn"]?["errorText"]?.stringValue
+        lastTurnError = value["lastTurn"]?["errorText"]?.stringValue
         agentSessionID = value["agentSessionId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }

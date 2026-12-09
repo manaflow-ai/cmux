@@ -204,7 +204,7 @@ await requireBrowserLane("agent-pane-chat-unavailable.test.ts", async () => {
     await page.close();
 
     // A chat on a machine acpmux is still connecting to: the pane shows nothing (Leo, 2026-10-29:
-    // "STOP SHOWING FUCKING BULLSHIT ON LOAD"), never that the chat is unavailable, and opens it
+    // "Stop showing nonsense on load"), never that the chat is unavailable, and opens it
     // once that machine lists it.
     scenario = {
       sessions: [summary("chat-other")],

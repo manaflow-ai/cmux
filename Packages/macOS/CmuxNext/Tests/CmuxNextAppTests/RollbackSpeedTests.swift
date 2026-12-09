@@ -7,7 +7,7 @@ import Testing
 
 /// Going back to a previous nightly is one click that must not take seconds before it starts
 /// (Leo, 2026-11-11: "reverting the app to previous nightly is really slow/doesn't work very well
-/// sometimes?/needs less shitty ui"). A full signature check of a bundle reads every nested
+/// sometimes?/needs less poor ui"). A full signature check of a bundle reads every nested
 /// binary, so listing the kept builds never runs one: only the rollback's target is checked, and
 /// a sealed kept build (``KeptSeal``) only quickly (``RollbackGoBackTests``). The Channels card
 /// reads each step of a Switch off ``BuildSwitchProgress``.

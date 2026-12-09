@@ -10,7 +10,7 @@ import Testing
 /// the window's overlay host, above every pane; the pane in front cuts only the page
 /// (`PaneHostView.setStripClip`, read by `CEFClipShape`). A card whose place a pane in front covers
 /// now leaves until the page shows that place again.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PageFloatingOverlaysCoverTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct PageFloatingOverlaysCoverTests {
     struct Scene {
         let window: NSWindow
         let host: NSView

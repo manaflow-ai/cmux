@@ -457,7 +457,7 @@ def write_build_tunable(path, value):
     except (OSError, ValueError):
         data = {"version": 1, "values": {}}
     data.setdefault("values", {})[KEY] = value
-    # Every mode names the in-tree switch: an `in-tree-pages` tag turns it on by default.
+    # Every mode names the in-tree switch: it is on by default.
     data["values"][in_tree_mode.KEY] = IN_TREE
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as out:

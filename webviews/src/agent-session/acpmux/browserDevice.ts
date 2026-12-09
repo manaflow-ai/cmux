@@ -1,6 +1,7 @@
 // Browser bootstrap only. Native bridge and development hosts never enter this path.
 // Credentials live for this page, not in URLs, host config, storage or the ACP inspector.
 import type { RawRequest } from "./protocol/client";
+import { tokenProtocols } from "./direct/hostConfig";
 
 export type BrowserDeviceEnrollment = { accessToken: string; publicKey: string };
 export type BrowserDeviceIdentity = {
@@ -18,6 +19,52 @@ let generation = 0;
 // The hub's refusal outlives the dropped socket, until the next sign-in or sign-out.
 let deviceRefusal: "device.revoked" | "device.unauthorized" | undefined;
 
+/**
+ * Why this browser must sign in before the pane can read its chats: it has no device yet
+ * (`device.identity_required`), a chat the hub listed needs one (`device.required`), or the hub refused
+ * the one it had (`device.revoked`, `device.unauthorized`). Each is "sign in", never a dead end
+ * (Leo, 2026-11-30: "prevent the problem from being fixed at the root").
+ */
+export type BrowserSignInReason =
+  | "device.identity_required"
+  | "device.required"
+  | "device.revoked"
+  | "device.unauthorized";
+let signInNeeded: BrowserSignInReason | undefined;
+const signInListeners = new Set<() => void>();
+
+function setSignInNeeded(next: BrowserSignInReason | undefined): void {
+  if (signInNeeded === next) return;
+  signInNeeded = next;
+  for (const listener of signInListeners) listener();
+}
+
+/** The pane's sign-in gate reads this; undefined once the browser holds an enrollment. */
+export function browserSignInNeeded(): BrowserSignInReason | undefined {
+  return signInNeeded;
+}
+
+export function subscribeBrowserSignIn(listener: () => void): () => void {
+  signInListeners.add(listener);
+  return () => void signInListeners.delete(listener);
+}
+
+/**
+ * A chat open refused for want of a device (chatUnavailable.ts `chatOpenRefusal`). On a browser pane
+ * with no enrollment that refusal means "sign in": the gate opens instead of a refusal pane.
+ */
+export function noteBrowserChatRefusal(reason: string | undefined): void {
+  if (typeof document === "undefined" || document.documentElement.dataset.cmuxBrowserPane === undefined) return;
+  if (identity) return;
+  if (
+    reason === "device.identity_required" ||
+    reason === "device.required" ||
+    reason === "device.revoked" ||
+    reason === "device.unauthorized"
+  )
+    setSignInNeeded(reason);
+}
+
 export function browserDeviceError(reason = "device.identity_required"): Error & { reason: string } {
   return Object.assign(new Error(reason), { reason });
 }
@@ -31,6 +78,13 @@ export function setBrowserDeviceEnrollment(enrollment: BrowserDeviceEnrollment):
     cacheKey: `browser-device-${++generation}`,
     enrollment: { ...enrollment },
   };
+  setSignInNeeded(undefined);
+}
+
+/** Sign-out: the identity goes, and the pane asks for a new sign-in before it reads again. */
+export function signOutBrowserDevice(): void {
+  clearBrowserDeviceIdentity();
+  setSignInNeeded("device.identity_required");
 }
 
 /** Sign-out, denial and revocation require a new explicit sign-in; reconnect never silently enrolls again. */
@@ -59,7 +113,10 @@ export function prepareBrowserDevice(endpoint: URL): BrowserDeviceIdentity {
     endpoint.hash
   )
     throw browserDeviceError("device.origin_mismatch");
-  if (!identity || identity.origin !== page.origin) throw browserDeviceError(deviceRefusal);
+  if (!identity || identity.origin !== page.origin) {
+    setSignInNeeded(deviceRefusal ?? "device.identity_required");
+    throw browserDeviceError(deviceRefusal);
+  }
   return identity;
 }
 
@@ -181,4 +238,125 @@ export async function connectBrowserDevice(device: BrowserDeviceIdentity, reques
       invalidateBrowserDevice(device);
     throw error;
   }
+}
+
+/** The `/app/` listener link the sign-in socket uses (browser/host.ts); never stored past the page. */
+let signInLink: { endpoint: string; token: string } | undefined;
+
+export function setBrowserSignInLink(link: { endpoint: string; token: string } | undefined): void {
+  signInLink = link ? { ...link } : undefined;
+}
+
+export type BrowserSignInFlow = {
+  /** Emails a code to `email` (`_acpmux/browser_sign_in_start`). */
+  start(email: string): Promise<void>;
+  /** Trades the code for this browser's access token and enrolls it (`_acpmux/browser_sign_in_complete`). */
+  complete(code: string): Promise<void>;
+  close(): void;
+};
+
+/** A sign-in refusal: the daemon's fixed `reason` (web_device.rs `sign_in_refused`, `unconfigured`). */
+export type BrowserSignInError = Error & { reason: string };
+
+function signInError(reason: string): BrowserSignInError {
+  return Object.assign(new Error(reason), { reason });
+}
+
+const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
+/**
+ * The person's email-code sign-in on its own socket to this daemon's `/app/ws` (web_device.rs header):
+ * one pending sign-in per connection, so start and complete share it. The access token it answers goes
+ * straight to `setBrowserDeviceEnrollment`; the pane's own socket then enrolls and says hello.
+ */
+export function openBrowserSignIn(
+  openSocket: (url: string, protocols: string[]) => WebSocket = (url, protocols) => new WebSocket(url, protocols),
+): BrowserSignInFlow {
+  let socket: WebSocket | undefined;
+  let opened: Promise<WebSocket> | undefined;
+  let nextId = 0;
+  const pending = new Map<number, { resolve(value: unknown): void; reject(error: unknown): void }>();
+  // The enrollment's machine key: 32 bytes in standard base64 (cmux-stack-auth `BrowserSignIn::start`).
+  const publicKey = base64(crypto.getRandomValues(new Uint8Array(32)));
+  const failAll = (reason: string) => {
+    for (const waiter of pending.values()) waiter.reject(signInError(reason));
+    pending.clear();
+  };
+  const connect = () => {
+    if (opened) return opened;
+    const link = signInLink;
+    if (!link) return Promise.reject(signInError("signin.no_link"));
+    opened = new Promise<WebSocket>((resolve, reject) => {
+      const next = openSocket(link.endpoint, tokenProtocols(link.token));
+      socket = next;
+      next.onopen = () => resolve(next);
+      next.onerror = () => reject(signInError("signin.unreachable"));
+      next.onclose = () => {
+        opened = undefined;
+        socket = undefined;
+        failAll("signin.unreachable");
+        reject(signInError("signin.unreachable"));
+      };
+      next.onmessage = (message) => {
+        if (typeof message.data !== "string") return;
+        let reply: { id?: unknown; result?: unknown; error?: { data?: { reason?: unknown }; message?: unknown } };
+        try {
+          reply = JSON.parse(message.data);
+        } catch {
+          return;
+        }
+        if (typeof reply.id !== "number") return;
+        const waiter = pending.get(reply.id);
+        if (!waiter) return;
+        pending.delete(reply.id);
+        if (reply.error) {
+          const reason = reply.error.data?.reason;
+          waiter.reject(signInError(typeof reason === "string" ? reason : "signin.failed"));
+        } else waiter.resolve(reply.result);
+      };
+    });
+    return opened;
+  };
+  const call = async (method: string, params: Record<string, unknown>) => {
+    const open = await connect();
+    const id = ++nextId;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        timer = setTimeout(() => {
+          pending.delete(id);
+          reject(signInError("signin.timeout"));
+        }, 30_000);
+        open.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      });
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+  return {
+    async start(email) {
+      await call("_acpmux/browser_sign_in_start", { email: email.trim(), publicKey });
+    },
+    async complete(code) {
+      const result = (await call("_acpmux/browser_sign_in_complete", { code: code.trim() })) as {
+        accessToken?: unknown;
+        publicKey?: unknown;
+      };
+      if (typeof result?.accessToken !== "string" || typeof result.publicKey !== "string")
+        throw signInError("signin.failed");
+      setBrowserDeviceEnrollment({ accessToken: result.accessToken, publicKey: result.publicKey });
+      this.close();
+    },
+    close() {
+      failAll("signin.closed");
+      const open = socket;
+      socket = undefined;
+      opened = undefined;
+      if (open) {
+        open.onclose = null;
+        open.close();
+      }
+    },
+  };
 }

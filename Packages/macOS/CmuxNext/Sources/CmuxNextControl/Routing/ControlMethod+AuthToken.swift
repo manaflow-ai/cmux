@@ -44,28 +44,54 @@ public struct AuthTokenRefusal: Error, Sendable, Equatable {
     }
 }
 
+/// What `auth.token` mints for: the asked `team` (nil: the app's own), or with `machineRoutes` the team the app makes
+/// and lists this Mac's Cloud machines in (`CloudAccessToken.machineRoutesTeam`; `team` is then nil).
+public struct AuthTokenAsk: Sendable, Equatable {
+    public var team: String?
+    public var machineRoutes: Bool
+
+    public init(team: String?, machineRoutes: Bool = false) {
+        self.team = team
+        self.machineRoutes = machineRoutes
+    }
+}
+
 extension ControlMethod {
     /// `auth.token` (`cmux auth token [--team T]`, docs/cmux-next/auth-token.md): a fresh
     /// token from the app's signed-in session, so `export CMUX_TOKEN=$(cmux auth token)` works
     /// for the platform API and the hosted MCP. No refresh token and no session leave the app.
     /// Any process this socket admits can ask, as it can already drive Cloud through the app;
     /// off with Cloud (`ActionFeature(controlMethod:)`). Nothing here logs the token.
+    ///
+    /// `purpose: "machine-routes"` (`cmux auth token --machine-routes`, acpmux's Auto mode) asks `mint` for the team
+    /// the app makes and lists this Mac's Cloud machines in, not the active one (chat-move readback, run 46827880157: the active team had no machine, so every move to Cloud was refused
+    /// `auto.no_machine` while the personal team held 18).
     public static func authToken(
         disabledFeatures: @escaping @MainActor @Sendable () -> Set<ActionFeature>,
         isSignedIn: @escaping @MainActor @Sendable () -> Bool,
-        mint: @escaping @Sendable (_ team: String?) async throws -> AuthTokenGrant
+        mint: @escaping @Sendable (_ ask: AuthTokenAsk) async throws -> AuthTokenGrant
     ) -> ControlMethod {
         .async("auth.token") { call in
             let (disabled, signedIn) = await MainActor.run { (disabledFeatures(), isSignedIn()) }
             if let refusal = ControlError.policyRefusal("auth.token", disabled: disabled) { throw refusal }
             guard signedIn else { throw authTokenError(AuthTokenRefusal(code: "not_signed_in"), team: nil) }
             let team = try authTokenTeam(call.params)
+            let forMachineRoutes = try authTokenForMachineRoutes(call.params, team: team)
             do {
-                return authTokenReply(try await mint(team), now: Date())
+                return authTokenReply(try await mint(AuthTokenAsk(team: team, machineRoutes: forMachineRoutes)), now: Date())
             } catch let refusal as AuthTokenRefusal {
                 throw authTokenError(refusal, team: team)
             }
         }.withDeadline(.fixed(.seconds(25)))
+    }
+
+    /// Whether the ask is `purpose: "machine-routes"`. Any other purpose, or one beside a `team`, is `invalid_params`.
+    static func authTokenForMachineRoutes(_ params: [String: JSONValue], team: String?) throws -> Bool {
+        guard let raw = params["purpose"], !raw.isNull else { return false }
+        guard raw.stringValue == "machine-routes", team == nil else {
+            throw authTokenError(AuthTokenRefusal(code: "invalid_params"), team: team)
+        }
+        return true
     }
 
     /// The asked team (`team`), or nil for the app's own team. Empty reads as not given.

@@ -37,8 +37,9 @@ export function newChatFolder({ cwd, inherited, startFolder, fresh }: NewChatFol
   return fresh ? (startFolder ?? null) : undefined;
 }
 
-/// A picked folder that waits for the user: `home` asks (Use Home Folder), `root` is refused.
-export type FolderAsk = { cwd: string; reason: "home" | "root" };
+/// A picked folder that waits for the user: `home` asks (Use Home Folder), `root` asks (Trust
+/// folder) when `confirmable` is true or shows the refusal on older hosts that return `refused`.
+export type FolderAsk = { cwd: string; reason: "home" | "root"; confirmable?: boolean };
 
 type Answer = { status?: unknown; reason?: unknown; cwd?: unknown };
 
@@ -84,7 +85,12 @@ export async function pickFolder(
     use(answer.cwd);
     return undefined;
   }
-  return { cwd: answer.cwd, reason: answer.status === "confirm" && answer.reason === "home" ? "home" : "root" };
+  const isHome = answer.status === "confirm" && answer.reason === "home";
+  return {
+    cwd: answer.cwd,
+    reason: isHome ? "home" : "root",
+    ...(answer.status === "confirm" && !isHome ? { confirmable: true } : {}),
+  };
 }
 
 /// New Worktree (cx-lyqio.2, Codex/Conductor style): the host makes a worktree of the new chat's

@@ -56,10 +56,6 @@ impl Hub {
             // changed/removed profiles (`model_lists`): their ACP list, read under another
             // profile, is dropped, and their live list turns stale until its probe answers.
             // Listeners, peers, store and policy stay put.
-            self.known_efforts
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|name, _| current.harnesses.get(name) == next.harnesses.get(name));
             for name in current.harnesses.keys() {
                 if current.harnesses.get(name) != next.harnesses.get(name) {
                     self.model_lists.profile_changed(name);
@@ -104,6 +100,7 @@ impl Hub {
                 remote_pipe,
                 lane_gh_broker,
                 lane_gh_carrier,
+                lane_gh_fallback,
                 direct_port,
                 iroh_direct,
                 notify_command,
@@ -209,6 +206,8 @@ impl Hub {
             // The daemon starts the carrier forward once, at its start (`server/machine_enroll.rs`);
             // a restart applies a change.
             current.lane_gh_carrier = lane_gh_carrier;
+            // The broker.sock fallback starts with the carrier too; a restart applies a change.
+            current.lane_gh_fallback = lane_gh_fallback;
             // The carrier binds its direct port at its start (`hub_carrier_direct.rs`); a
             // restart applies a change.
             current.direct_port = direct_port;

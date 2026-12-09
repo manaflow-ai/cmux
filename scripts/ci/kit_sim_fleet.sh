@@ -167,8 +167,8 @@ pool_run() {
     if [[ -n "$line" ]]; then
       echo "the step returned no result files; its log says: $line"
       local passed failed
-      passed="$(sed -E 's/.*passed ([0-9]+).*/\1/' <<<"$line")"
-      failed="$(sed -E 's/.*failed ([0-9]+).*/\1/' <<<"$line")"
+      passed="$(sed -E 's/.*passed ([0-9]+).*/\1/' < <(printf '%s\n' "$line"))"
+      failed="$(sed -E 's/.*failed ([0-9]+).*/\1/' < <(printf '%s\n' "$line"))"
       cases=$(( passed + failed ))
     fi
   fi

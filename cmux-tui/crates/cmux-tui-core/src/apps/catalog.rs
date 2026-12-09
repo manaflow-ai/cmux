@@ -632,8 +632,8 @@ pub fn manifest_file(dir: &Path, first_party_dir: bool) -> &'static str {
 }
 
 /// Work counters for the constant-cost tests (`supervisor_scale_tests.rs`):
-/// the packages a reload pass validated and the package files an
-/// `apps-list` read, on the calling thread.
+/// the packages a reload pass validated and the folders it fingerprinted, and
+/// the package files an `apps-list` read, on the calling thread.
 #[cfg(test)]
 pub(super) mod work {
     use std::cell::Cell;
@@ -644,6 +644,8 @@ pub(super) mod work {
         pub packages_validated: usize,
         /// Files read through `Package::read` (fragments, scripts, strings).
         pub package_file_reads: usize,
+        /// Package folders a local reload fingerprinted (`local_reload::fingerprint`).
+        pub folders_fingerprinted: usize,
     }
 
     thread_local! {
