@@ -144,7 +144,7 @@ extension AppActions {
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
         // `machine` (App machine id; the CLI's `--session`), else a Remote Space's computer: born on
         // that session's daemon (plans/cmux-next/data-model.md 1.3; `RemoteSpaceWiring.newWorkspaceTarget`).
-        let (daemon, remoteSpace) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, windowID: windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id))
+        let (daemon, remoteSpace, spaceRefusal) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, windowID: windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id))
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
@@ -168,6 +168,10 @@ extension AppActions {
         // window when none is open (a workspace never lives in no window).
         let target: String? = decision.picksTarget ? pick : nil
         if decision.refusal != nil { // the app's own words for Rust's refusal
+            if let spaceRefusal { // a Cloud Space's reason, shown to a person too (S26: with its fix, Sign In when signed out)
+                services.registry.refuse(spaceRefusal)
+                return
+            }
             services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
             return
         }

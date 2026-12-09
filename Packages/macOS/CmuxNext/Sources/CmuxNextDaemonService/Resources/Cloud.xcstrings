@@ -1,6 +1,138 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "cloud.space.machinesUnavailable": {
+      "comment": "Refusal when New Workspace runs in a cmux Cloud Space and this version cannot attach a workspace to a new Cloud machine. Space is the product noun for a set of workspaces.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version of cmux can’t open a workspace on a new Cloud machine yet. Use a Space on This Mac or on a remote host for now."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لهذا الإصدار من cmux فتح مساحة عمل على جهاز Cloud جديد بعد. استخدم مساحة على هذا الـ Mac أو على مضيف بعيد حاليًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ova verzija cmuxa još ne može otvoriti radni prostor na novoj Cloud mašini. Za sada koristite Space na ovom Macu ili na udaljenom hostu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne version af cmux kan endnu ikke åbne et arbejdsområde på en ny Cloud-maskine. Brug indtil videre et Space på denne Mac eller på en fjernvært."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Version von cmux kann noch keinen Workspace auf einer neuen Cloud-Maschine öffnen. Verwende vorerst einen Space auf diesem Mac oder auf einem Remote-Host."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versión de cmux aún no puede abrir un espacio de trabajo en una nueva máquina de Cloud. Por ahora, usa un Space en este Mac o en un host remoto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette version de cmux ne peut pas encore ouvrir un espace de travail sur une nouvelle machine Cloud. Pour l’instant, utilisez un Space sur ce Mac ou sur un hôte distant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa versione di cmux non può ancora aprire uno spazio di lavoro su una nuova macchina Cloud. Per ora usa uno Space su questo Mac o su un host remoto."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバージョンの cmux では、新しい Cloud マシンでワークスペースをまだ開けません。当面は、この Mac またはリモートホストの Space を使ってください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំណែ cmux នេះមិនទាន់អាចបើកកន្លែងធ្វើការនៅលើម៉ាស៊ីន Cloud ថ្មីបានទេ។ សម្រាប់ពេលនេះ សូមប្រើ Space នៅលើ Mac នេះ ឬនៅលើម៉ាស៊ីនពីចម្ងាយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 버전의 cmux는 아직 새 Cloud 머신에서 워크스페이스를 열 수 없습니다. 지금은 이 Mac 또는 원격 호스트의 Space를 사용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen av cmux kan ennå ikke åpne et arbeidsområde på en ny Cloud-maskin. Bruk inntil videre et Space på denne Macen eller på en ekstern vert."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta wersja cmux nie może jeszcze otworzyć obszaru roboczego na nowej maszynie Cloud. Na razie użyj Space na tym Macu lub na zdalnym hoście."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versão do cmux ainda não consegue abrir um espaço de trabalho em uma nova máquina do Cloud. Por enquanto, use um Space neste Mac ou em um host remoto."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта версия cmux пока не может открыть рабочее пространство на новой машине Cloud. Пока используйте Space на этом Mac или на удалённом хосте."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux เวอร์ชันนี้ยังเปิดพื้นที่ทำงานบนเครื่อง Cloud ใหม่ไม่ได้ ตอนนี้ให้ใช้ Space บน Mac เครื่องนี้หรือบนโฮสต์ระยะไกล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux'un bu sürümü henüz yeni bir Cloud makinesinde çalışma alanı açamıyor. Şimdilik bu Mac'te veya uzak bir ana bilgisayarda bir Space kullan."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ця версія cmux поки не може відкрити робочий простір на новій машині Cloud. Поки що використовуйте Space на цьому Mac або на віддаленому хості."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phiên bản cmux này chưa thể mở không gian làm việc trên máy Cloud mới. Tạm thời hãy dùng một Space trên máy Mac này hoặc trên máy chủ từ xa."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本的 cmux 尚不能在新的 Cloud 机器上打开工作区。目前请使用此 Mac 或远程主机上的空间。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本的 cmux 尚無法在新的 Cloud 機器上開啟工作區。目前請使用此 Mac 或遠端主機上的空間。"
+          }
+        }
+      }
+    },
     "cloud.error.keychainTimedOut": {
       "comment": "A Cloud call waited on one of cmux's own Keychain items past its deadline; %1$@ is the item's name (service), %2$@ its account, %3$lld the seconds waited.",
       "extractionState": "manual",

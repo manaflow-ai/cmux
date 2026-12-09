@@ -67,25 +67,35 @@ public struct ProfileSnapshot: Sendable, Hashable, Decodable, Identifiable {
 public struct ProfileDefaults: Sendable, Hashable, Codable {
     public var cwd: String?
     public var env: [String: String]
+    /// The space's default computer when it is not a session (a Cloud Space's environment, ``SpaceComputerRecord``).
+    /// Kept through every defaults merge, so Set or Clear Space Terminal Defaults… never drops it.
+    public var computer: SpaceComputerRecord?
 
-    public init(cwd: String? = nil, env: [String: String] = [:]) {
+    public init(cwd: String? = nil, env: [String: String] = [:], computer: SpaceComputerRecord? = nil) {
         self.cwd = cwd
         self.env = env
+        self.computer = computer
     }
 
+    /// No terminal defaults (directory, environment). A computer alone still keeps the record (``isUnset``).
     public var isEmpty: Bool { (cwd?.isEmpty ?? true) && env.isEmpty }
+    /// Nothing at all to store: no terminal defaults and no computer.
+    public var isUnset: Bool { isEmpty && computer == nil }
 
-    enum CodingKeys: String, CodingKey { case cwd, env }
+    enum CodingKeys: String, CodingKey { case cwd, env, computer }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         env = try c.decodeIfPresent([String: String].self, forKey: .env) ?? [:]
+        // A kind this build does not know reads as no computer, never as an unreadable space.
+        computer = try? c.decodeIfPresent(SpaceComputerRecord.self, forKey: .computer)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(cwd, forKey: .cwd)
         if !env.isEmpty { try c.encode(env, forKey: .env) }
+        try c.encodeIfPresent(computer, forKey: .computer)
     }
 }
