@@ -3,6 +3,8 @@
 **Date:** 2026-12-09
 **Scope:** `cmux.xcodeproj`, the macOS app, and Swift packages under `Packages/macOS`
 
+> **Correction (2026-12-09):** do not turn batch mode on while the compile cache is on. `SWIFT_ENABLE_BATCH_MODE = YES` is the confirmed trigger of the Xcode 27.2 compile-cache replay crash (manaflow-ai/cmux#78556), and the PR that set it (#78443) was closed. The change recommended below is not recommended with the cache on. It would only be worth revisiting for builds with the compile cache off, and only after a measured `xcodebuild -showBuildTimingSummary` win there.
+
 ## Result
 
 The highest-impact local mistake was the cmux app target explicitly disabling
