@@ -319,7 +319,7 @@ jobs:
     concurrency:
       group: cmux-next-cua-helper-dev-sign-sign-${{ inputs.helper || 'computer-use' }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'] }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 30
     permissions:
       contents: read
