@@ -207,7 +207,10 @@ extension DaemonStore {
             snapshotMemo.dirty.insert(WorkspaceModel.identity(delta.entity))
         case .screenAdded(let delta), .screenClosed(let delta), .screenRenamed(let delta), .screenChanged(let delta):
             markSnapshotTouch(workspace: delta.workspace)
-        case .paneAdded(let delta), .paneClosed(let delta):
+        case .paneAdded(let delta):
+            markSnapshotTouch(workspace: delta.workspace)
+            for tab in delta.entity.tabs { markSnapshotTouch(surface: tab.surface) }
+        case .paneClosed(let delta):
             markSnapshotTouch(workspace: delta.workspace)
         case .selectionChanged(let delta):
             markSnapshotTouch(workspace: delta.workspace)

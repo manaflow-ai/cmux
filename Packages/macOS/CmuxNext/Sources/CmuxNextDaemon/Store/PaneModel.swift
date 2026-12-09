@@ -34,14 +34,18 @@ public final class PaneModel: Identifiable {
     /// Group spans over `tabs`, recomputed only when tabs or groups change.
     public private(set) var groupSpans: [TabGroupSpan] = []
 
-    init(_ s: PaneSnapshot) {
+    convenience init(_ s: PaneSnapshot) {
+        self.init(s, adopt: TabModel.init)
+    }
+
+    init(_ s: PaneSnapshot, adopt: (TabSnapshot) -> TabModel) {
         id = Self.identity(s)
         handle = s.id
         resourceID = s.resourceID
         name = s.name
         defaultTabIndex = s.activeTab
         focusedAt = s.focusedAt
-        tabList = s.tabs.map(TabModel.init)
+        tabList = s.tabs.map(adopt)
         tabGroups = s.tabGroups.map(TabGroupModel.init)
         recomputeSpans()
         adoptUnread()
@@ -120,6 +124,10 @@ public final class PaneModel: Identifiable {
     }
 
     func update(_ s: PaneSnapshot) {
+        update(s, adopt: TabModel.init)
+    }
+
+    func update(_ s: PaneSnapshot, adopt: (TabSnapshot) -> TabModel) {
         if handle != s.id { handle = s.id }
         if resourceID != s.resourceID { resourceID = s.resourceID }
         if name != s.name { name = s.name }
@@ -128,7 +136,7 @@ public final class PaneModel: Identifiable {
         if let groups = reconcile(tabGroups, with: s.tabGroups, id: \.id, make: TabGroupModel.init, update: { $0.update($1) }) {
             tabGroups = groups
         }
-        if let reordered = reconcile(tabs, with: s.tabs, id: TabModel.identity, make: TabModel.init, update: { $0.update($1) }) {
+        if let reordered = reconcile(tabs, with: s.tabs, id: TabModel.identity, make: adopt, update: { $0.update($1) }) {
             tabs = reordered
         }
         recomputeSpans()

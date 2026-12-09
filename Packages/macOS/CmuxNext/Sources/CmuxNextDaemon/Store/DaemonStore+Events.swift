@@ -207,15 +207,7 @@ extension DaemonStore {
         case .paneAdded(let delta):
             guard let screen = screensByHandle[delta.screen] else { return .resync }
             if !intentLog.isEmpty { intentLog.noteDaemonPane(PaneModel.identity(delta.entity)) }
-            let pane: PaneModel
-            if let existing = screen.panes.first(where: { $0.id == PaneModel.identity(delta.entity) }) {
-                existing.update(delta.entity); pane = existing
-            } else {
-                let index = min(max(delta.index ?? screen.panes.count, 0), screen.panes.count)
-                pane = confirmedPane(delta.entity); screen.panes.insert(pane, at: index)
-            }
-            indexed(pane, in: screen)
-            PaneDeltaApply.detachMovedTabs(of: pane, index: &index)
+            PaneDeltaApply.applyPaneAdded(delta, to: screen, in: self)
             // The layout that places the pane arrives as `layout-changed`.
             return .none
         case .paneClosed(let delta):

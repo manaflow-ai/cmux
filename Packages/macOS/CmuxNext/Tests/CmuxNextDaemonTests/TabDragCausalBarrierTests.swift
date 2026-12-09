@@ -137,7 +137,10 @@ struct TabDragCausalBarrierTests {
 
         let provisional = ProvisionalPane()
         let tx = ClientTransactionID.generate()
+        let originalTab = try #require(store.tab(surface: s2))
+        originalTab.expectMarkedUnread(true)
         store.intend(.splitTab(surface: s2, pane: p1, target: p2, direction: .right, provisional: provisional), transaction: tx)
+        let standInPane = try #require(store.panesByHandle[provisional.handle])
 
         let made = PaneID(rawValue: 30)
         let movedSnap = TabSnapshot(surface: s2, title: "two")
@@ -153,6 +156,9 @@ struct TabDragCausalBarrierTests {
             ))),
         ])
         #expect(followup1 == .none)
+        #expect(store.panesByHandle[made] === standInPane, "provisional pane must be adopted in place")
+        #expect(store.tab(surface: s2) === originalTab, "moved tab must keep exact TabModel reference identity across provisional pane-added")
+        #expect(originalTab.expectsMarkedUnread(true), "client-side optimistic unread state must survive pane-added adoption")
         #expect(store.panesByHandle[p1]?.tabs.map(\.surface) == [s1], "source pane must drop the moved tab immediately on pane-added")
         #expect(store.panesByHandle[made]?.tabs.map(\.surface) == [s2], "new pane must hold one copy of the moved tab, never duplicates")
         #expect(store.tab(surface: s2)?.presence == presence, "moved tab must keep its live agent presence")
@@ -186,10 +192,84 @@ struct TabDragCausalBarrierTests {
         #expect(followup2 == .none)
         #expect(store.confirmedTransactions.contains(tx))
         #expect(store.pendingIntents.isEmpty)
+        #expect(store.tab(surface: s2) === originalTab)
         #expect(store.panesByHandle[p1]?.tabs.map(\.surface) == [s1])
         #expect(store.panesByHandle[p2]?.tabs.map(\.surface) == [s3])
         #expect(store.panesByHandle[made]?.tabs.map(\.surface) == [s2])
         #expect(store.mirrorViolations.isEmpty)
+    }
+
+    @Test func paneAddedToNewPanePreservesTabModelIdentityAndClientState() throws {
+        let (store, p1, _, s1, s2, _) = Self.twoPaneStore()
+        let presence = AgentPresence(surface: s2, activity: .editing, agent: "claude", session: "sess", tool: "edit", path: nil, line: nil, updatedAtMs: 42)
+        store.holdPresence(presence)
+        let originalTab = try #require(store.tab(surface: s2))
+        originalTab.expectMarkedUnread(true)
+        originalTab.expectNotificationRead()
+
+        let made = PaneID(rawValue: 40)
+        let movedSnap = TabSnapshot(surface: s2, title: "two-moved")
+        let followup = store.apply(batch: [
+            DaemonEventEnvelope(sequence: 1, event: .paneAdded(PaneDelta(
+                workspace: WorkspaceHandle(rawValue: 1),
+                screen: ScreenID(rawValue: 2),
+                pane: made,
+                index: 2,
+                entity: PaneSnapshot(id: made, resourceID: ResourceID(rawValue: "pane_new_40"), tabs: [movedSnap]),
+                clientTransactionID: nil
+            ))),
+        ])
+        #expect(followup == .none)
+        let movedTab = try #require(store.tab(surface: s2))
+        #expect(movedTab === originalTab, "brand-new pane-added must adopt the existing TabModel instead of constructing a fresh instance")
+        #expect(movedTab.presence == presence)
+        #expect(movedTab.expectsMarkedUnread(true))
+        #expect(movedTab.title == "two-moved")
+        #expect(store.panesByHandle[p1]?.tabs.map(\.surface) == [s1])
+        #expect(store.panesByHandle[made]?.tabs.map(\.surface) == [s2])
+    }
+
+    @Test func crossWorkspacePaneAddedMarksSourceWorkspaceDirtyForIncrementalSnapshot() async throws {
+        let store = DaemonStore()
+        let keyA = WorkspaceKey(rawValue: "00000000-0000-4000-8000-0000000000a1")
+        let keyB = WorkspaceKey(rawValue: "00000000-0000-4000-8000-0000000000b2")
+        let pA = PaneID(rawValue: 10), pB = PaneID(rawValue: 20), pNew = PaneID(rawValue: 21)
+        let s1 = SurfaceID(rawValue: 100), s2 = SurfaceID(rawValue: 101), s3 = SurfaceID(rawValue: 200)
+        let wsA = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: keyA, name: "ws-a", screens: [
+            ScreenSnapshot(id: ScreenID(rawValue: 10), active: true, activePane: pA, layout: .leaf(pA), panes: [
+                PaneSnapshot(id: pA, tabs: [TabSnapshot(surface: s1, title: "stay"), TabSnapshot(surface: s2, title: "move")]),
+            ]),
+        ])
+        let wsB = WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 2), key: keyB, name: "ws-b", screens: [
+            ScreenSnapshot(id: ScreenID(rawValue: 20), active: true, activePane: pB, layout: .leaf(pB), panes: [
+                PaneSnapshot(id: pB, tabs: [TabSnapshot(surface: s3, title: "b")]),
+            ]),
+        ])
+        let initialTree = DaemonTree(workspaceRevision: 1, workspaces: [wsA, wsB])
+        store.apply(snapshot: initialTree)
+
+        // Move `s2` from workspace A into a brand-new pane `pNew` in workspace B via `.paneAdded`.
+        let followup = store.apply(batch: [
+            DaemonEventEnvelope(sequence: 1, event: .paneAdded(PaneDelta(
+                workspace: WorkspaceHandle(rawValue: 2),
+                screen: ScreenID(rawValue: 20),
+                pane: pNew,
+                index: 1,
+                entity: PaneSnapshot(id: pNew, resourceID: ResourceID(rawValue: "pane_cross_ws"), tabs: [TabSnapshot(surface: s2, title: "move")]),
+                clientTransactionID: nil
+            ))),
+        ])
+        #expect(followup == .none)
+        #expect(store.pane(containing: s2)?.handle == pNew)
+        #expect(store.panesByHandle[pA]?.tabs.map(\.surface) == [s1])
+
+        // Now apply an incremental snapshot matching `initialTree` (where wsA still holds s2 and
+        // equals the prior snapshot memo). Because `noteSnapshotTouch` marked wsA dirty on `.paneAdded`,
+        // incremental snapshot application MUST re-apply wsA instead of skipping it and losing `s2`.
+        let diff = await store.snapshotDiff(of: initialTree)
+        store.apply(snapshot: initialTree, diff: diff)
+        #expect(store.pane(containing: s2)?.handle == pA, "source workspace must be marked dirty by cross-workspace pane-added so incremental snapshot does not drop the moved tab")
+        #expect(store.panesByHandle[pA]?.tabs.map(\.surface) == [s1, s2])
     }
 }
 

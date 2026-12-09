@@ -113,27 +113,21 @@ pub(in crate::server) const fn resource_operation_needs_event_barrier(
         && !matches!(
             operation,
             ResourceOperation::SessionShutdown
-                | ResourceOperation::SessionEvents
-                | ResourceOperation::SessionJournalSubscribe
-                | ResourceOperation::TerminalAttach
-                | ResourceOperation::BrowserAttach
-                | ResourceOperation::SidebarViewAttach
                 | ResourceOperation::CloudVmTunnelAttach
-                | ResourceOperation::RequestCancel
-                | ResourceOperation::StreamCancel
                 | ResourceOperation::TerminalInputWrite
                 | ResourceOperation::TerminalInputKeys
                 | ResourceOperation::TerminalInputMouse
                 | ResourceOperation::TerminalInputFocus
-                | ResourceOperation::TerminalViewerResize
-                | ResourceOperation::TerminalViewerRelease
                 | ResourceOperation::TerminalViewportScroll
+                | ResourceOperation::TerminalHistoryClear
                 | ResourceOperation::BrowserInputKey
                 | ResourceOperation::BrowserInputText
                 | ResourceOperation::BrowserInputMouse
                 | ResourceOperation::BrowserInputWheel
-                | ResourceOperation::BrowserViewerResize
-                | ResourceOperation::BrowserViewerRelease
+                | ResourceOperation::SidebarViewInput
+                | ResourceOperation::SidebarViewResize
+                | ResourceOperation::ConversationTyping
+                | ResourceOperation::CloudMachineChiefResize
         )
 }
 

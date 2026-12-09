@@ -84,3 +84,44 @@ fn screen_device_identity_does_not_reach_surface_only_clients() {
         matches!(&events[..], [MuxEvent::ScreenDeviceChanged(Some(id)), MuxEvent::ScreenDeviceChanged(None)] if id == "host-device")
     );
 }
+
+#[test]
+fn coalesced_event_refreshed_after_interleaved_event_stays_ordered() {
+    let bus = MuxEventBroadcaster::default();
+    let receiver = bus.subscribe();
+    bus.emit(MuxEvent::terminal_title(7, Arc::from("first")));
+    bus.emit(MuxEvent::TreeSelectionChanged(None));
+    bus.emit(MuxEvent::terminal_title(7, Arc::from("second")));
+    let events = drain(&receiver);
+    assert_eq!(kinds(&events), ["selection", "title"]);
+    assert!(matches!(&events[1], MuxEvent::TitleChanged { title, .. } if title.as_ref() == "second"));
+}
+
+#[test]
+fn coalesced_burst_with_interleaved_events_never_starves_sequenced_watermark() {
+    let bus = MuxEventBroadcaster::default();
+    let receiver = bus.subscribe();
+    bus.emit(MuxEvent::Bell(1));
+    bus.emit(MuxEvent::TreeSelectionChanged(None));
+    let target = receiver.current_sequence();
+    let interrupt = crate::stream_interrupt::StreamInterrupt::new();
+
+    // Continuously interleave refreshes of the same coalesced key with non-coalesced events
+    // while draining one event at a time. Bounded deferral guarantees the coalesced event pops
+    // and advances `drained_through >= target` promptly instead of starving forever.
+    let mut reached_target_at = None;
+    for step in 0..32usize {
+        bus.emit(MuxEvent::Bell(1));
+        bus.emit(MuxEvent::Status(format!("burst-{step}")));
+        let (drained_through, _event) = receiver.recv_sequenced_until_interrupted(&interrupt).unwrap();
+        if drained_through >= target {
+            reached_target_at = Some(step);
+            break;
+        }
+    }
+    let step = reached_target_at.expect("coalesced + non-coalesced burst starved sequenced watermark");
+    assert!(
+        step <= usize::from(MAX_COALESCED_DEFERS) + 4,
+        "watermark took too many pops ({step}) to pass coalesced origin"
+    );
+}

@@ -49,19 +49,8 @@ pub(super) fn build_incremental_drag_deltas(
         TreeDeltaKind::PaneAdded,
         outcome.pane,
     )?;
-    let pane_added = TreeDelta {
-        kind: TreeDeltaKind::PaneAdded,
-        workspace: outcome.workspace,
-        screen: Some(outcome.screen),
-        pane: Some(outcome.pane),
-        surface: None,
-        index: Some(pane_index),
-        entity: pane_entity,
-        workspace_revision: None,
-        transaction: None,
-        mutation: None,
-    };
     let source_pane_removed = source.pane.is_some_and(|pane| !projected.panes.contains_key(&pane));
+    let mut src_same_screen_index = None;
     let source_closed = if source_pane_removed {
         let pane = source.pane?;
         let before_decorations = mux.tab_tree_decorations_in_state(state, &[surface]);
@@ -76,6 +65,9 @@ pub(super) fn build_incremental_drag_deltas(
             let src_screen = &src_workspace.screens[src_si];
             let src_pane_index =
                 src_screen.root.pane_ids_vec().iter().position(|candidate| *candidate == pane)?;
+            if src_screen.id == outcome.screen {
+                src_same_screen_index = Some(src_pane_index);
+            }
             let closed_entity = crate::tree_wire::tree_entity_json(
                 state,
                 &before_decorations,
@@ -99,6 +91,27 @@ pub(super) fn build_incremental_drag_deltas(
         }
     } else {
         None
+    };
+    // `pane-added` is applied BEFORE `pane-closed`. When an emptying source pane on the same
+    // screen sits at or before `pane_index` in `projected`, shift the insertion index by +1 so
+    // removing `source_pane` leaves `outcome.pane` at `pane_index`.
+    let pre_close_pane_index =
+        if src_same_screen_index.is_some_and(|src_idx| src_idx <= pane_index) {
+            pane_index + 1
+        } else {
+            pane_index
+        };
+    let pane_added = TreeDelta {
+        kind: TreeDeltaKind::PaneAdded,
+        workspace: outcome.workspace,
+        screen: Some(outcome.screen),
+        pane: Some(outcome.pane),
+        surface: None,
+        index: Some(pre_close_pane_index),
+        entity: pane_entity,
+        workspace_revision: None,
+        transaction: None,
+        mutation: None,
     };
     let source_screen_closed =
         source_closed.as_ref().is_some_and(|delta| delta.kind == TreeDeltaKind::ScreenClosed);

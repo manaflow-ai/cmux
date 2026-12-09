@@ -25,19 +25,52 @@ extension DaemonStore {
 }
 
 enum PaneDeltaApply {
-    /// When an added pane already carries a surface moved out of another pane (e.g.
-    /// `move-tab-to-split` / `move-tab-to-column`), remove the stale copy from the
-    /// old holder immediately so `pane-added` never leaves duplicate tabs across panes
-    /// or confuses pending `ProvisionalTabSplit` / `ProvisionalDock` overlays if
-    /// `pane-added` and `tab-changed` arrive in separate batches.
-    @MainActor static func detachMovedTabs(of pane: PaneModel, index: inout StoreIndex) {
+    /// Applies `.paneAdded` while preserving `TabModel` `===` identity and client-side state
+    /// (live presence, optimistic unread/attention flags, monotonic activity baselines) for any
+    /// tab moved out of another pane (e.g. `move-tab-to-split` / `move-tab-to-column`).
+    @MainActor static func applyPaneAdded(_ delta: PaneDelta, to screen: ScreenModel, in store: DaemonStore) {
+        let paneID = PaneModel.identity(delta.entity)
+        let target = screen.panes.first(where: { $0.id == paneID }) ?? store.provisionalPanes[paneID]
+        var movedAny = false
+        let adopt: (TabSnapshot) -> TabModel = { snap in
+            var adopted: TabModel?
+            for record in store.index.tabs(onSurface: snap.surface) {
+                guard let holder = store.index.pane(holding: record), holder !== target else { continue }
+                _ = holder.removeTab(surface: snap.surface)
+                store.index.remove(record)
+                if adopted == nil { adopted = record }
+                movedAny = true
+            }
+            if let adopted {
+                adopted.update(snap)
+                return adopted
+            }
+            return TabModel(snap)
+        }
+        let pane: PaneModel
+        if let existing = screen.panes.first(where: { $0.id == paneID }) {
+            existing.update(delta.entity, adopt: adopt)
+            pane = existing
+        } else {
+            let index = min(max(delta.index ?? screen.panes.count, 0), screen.panes.count)
+            if let provisional = store.provisionalPanes.removeValue(forKey: paneID) {
+                provisional.update(delta.entity, adopt: adopt)
+                pane = provisional
+            } else {
+                pane = PaneModel(delta.entity, adopt: adopt)
+            }
+            screen.panes.insert(pane, at: index)
+        }
+        // If `pane` already held a record for a moved surface before `update`, drop any stale copy in another pane.
         for tab in pane.tabs {
-            for record in index.tabs(onSurface: tab.surface) {
-                guard let holder = index.pane(holding: record), holder !== pane else { continue }
-                if tab.presence == nil, let presence = record.presence { tab.setPresence(presence) }
+            for record in store.index.tabs(onSurface: tab.surface) {
+                guard let holder = store.index.pane(holding: record), holder !== pane else { continue }
                 _ = holder.removeTab(surface: tab.surface)
-                index.remove(record)
+                store.index.remove(record)
+                movedAny = true
             }
         }
+        if movedAny { store.index.noteTabOrderChanged() }
+        store.indexed(pane, in: screen)
     }
 }

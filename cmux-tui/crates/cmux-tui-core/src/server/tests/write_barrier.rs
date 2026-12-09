@@ -8,14 +8,28 @@
 
 use super::*;
 
-type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
+struct TestConn {
+    mux: Arc<Mux>,
+    client: u64,
+    writer: MessageWriter,
+    outbound: Arc<BoundedOutbound>,
+    scheduler: Arc<ConnectionSurfaceScheduler>,
+}
 
-fn connect_subscribed(mux: &Arc<Mux>) -> Conn {
+impl Drop for TestConn {
+    fn drop(&mut self) {
+        self.scheduler.close();
+        self.writer.close();
+        disconnect_client(&self.mux, self.client, false);
+    }
+}
+
+fn connect_subscribed(mux: &Arc<Mux>) -> TestConn {
     let (writer, outbound) = captured_writer();
     let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let conn = (client, writer, outbound, scheduler);
+    let conn = TestConn { mux: Arc::clone(mux), client, writer, outbound, scheduler };
     let info = send_and_collect_until_reply(
         mux,
         &conn,
@@ -35,7 +49,7 @@ fn connect_subscribed(mux: &Arc<Mux>) -> Conn {
         "sub",
     );
     assert_eq!(sub.1["ok"], true, "subscribe failed: {}", sub.1);
-    let _ = drain_json(&conn.2);
+    let _ = drain_json(&conn.outbound);
     conn
 }
 
@@ -43,22 +57,22 @@ fn connect_subscribed(mux: &Arc<Mux>) -> Conn {
 /// until the reply carrying `id == expected_id` is popped.
 fn send_and_collect_until_reply(
     mux: &Arc<Mux>,
-    (client, writer, outbound, scheduler): &Conn,
+    conn: &TestConn,
     request: Value,
     expected_id: &str,
 ) -> (Vec<Value>, Value) {
     assert!(handle_connection_frame(
         mux,
-        *client,
+        conn.client,
         ClientTransport::Unix,
         &request.to_string(),
-        writer,
-        scheduler,
+        &conn.writer,
+        &conn.scheduler,
     ));
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut before_reply = Vec::new();
     loop {
-        if let Some(raw) = outbound.try_pop() {
+        if let Some(raw) = conn.outbound.try_pop() {
             let value: Value = serde_json::from_str(&raw).expect("outbound JSON");
             if value.get("id").and_then(Value::as_str) == Some(expected_id) {
                 return (before_reply, value);
@@ -74,12 +88,12 @@ fn send_and_collect_until_reply(
     }
 }
 
-fn drain_until_status(conn: &Conn, marker: &str) -> Vec<Value> {
+fn drain_until_status(conn: &TestConn, marker: &str) -> Vec<Value> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut seen: Vec<Value> = Vec::new();
     while !seen.iter().any(|m| m["event"] == "status" && m["message"] == marker) {
         assert!(Instant::now() < deadline, "status marker {marker} never arrived: {seen:?}");
-        if let Some(raw) = conn.2.try_pop() {
+        if let Some(raw) = conn.outbound.try_pop() {
             seen.push(serde_json::from_str(&raw).expect("outbound JSON"));
         } else {
             std::thread::sleep(Duration::from_millis(1));
@@ -466,7 +480,7 @@ fn overflowed_subscribe_stream_on_same_connection_never_blocks_control_reply() {
     let app = connect_subscribed(&mux);
 
     // Flood the SAME connection's subscribe stream past MAX_PENDING_EVENTS (4096) without draining
-    // `app.2`, overflowing the subscribe mailbox so `mux-events-out` sends `overflow`
+    // `app.outbound`, overflowing the subscribe mailbox so `mux-events-out` sends `overflow`
     // and exits while the connection itself stays open.
     for i in 0..10_000 {
         mux.emit(MuxEvent::Status(format!("flood-{i}")));
@@ -475,7 +489,7 @@ fn overflowed_subscribe_stream_on_same_connection_never_blocks_control_reply() {
     let mut saw_overflow = false;
     while Instant::now() < deadline && !saw_overflow {
         let mut drained_any = false;
-        while let Some(raw) = app.2.try_pop() {
+        while let Some(raw) = app.outbound.try_pop() {
             drained_any = true;
             if let Ok(msg) = serde_json::from_str::<Value>(&raw)
                 && msg["event"] == "overflow"
@@ -490,7 +504,7 @@ fn overflowed_subscribe_stream_on_same_connection_never_blocks_control_reply() {
     }
     assert!(saw_overflow, "expected overflow notice after flooding undrained subscribe stream");
     // Drain any remaining queued messages from the flood.
-    while app.2.try_pop().is_some() {}
+    while app.outbound.try_pop().is_some() {}
 
     // Now send a mutating command on the SAME connection: it must answer promptly (< 100ms),
     // proving BarrierGuard cleared/closed the dead barrier instead of blocking until timeout.
@@ -620,4 +634,135 @@ fn unix_socket_concurrent_move_tab_burst_preserves_causal_order() {
     drop(client_write);
     drop(reader);
     server_thread.join().unwrap();
+}
+
+#[test]
+fn ordered_reply_sink_preserves_causal_barrier_for_split_and_new_tab() {
+    let mux = test_mux();
+    let app = connect_subscribed(&mux);
+
+    let s1 = mux.new_workspace(Some("ordered-sink".into()), Some((80, 24))).unwrap().id;
+    let p1 = mux.with_state(|s| s.pane_of(s1)).unwrap();
+    mux.emit(MuxEvent::Status("ordered-setup".into()));
+    let _ = drain_until_status(&app, "ordered-setup");
+
+    // Off-dispatcher `new-tab` and `split` run through `OrderedReplySink`. Under a regular-queue
+    // backlog (undrained `app.outbound`), `OrderedReplySink::send_control_after` MUST preserve
+    // `after_regular` so `tab-added` / `pane-added` pop strictly ahead of the `ok: true` reply.
+    for round in 0..4u64 {
+        let tab_id = format!("ordered-tab-{round}");
+        let (before_tab, tab_reply) = send_and_collect_until_reply(
+            &mux,
+            &app,
+            json!({"id": tab_id, "cmd": "new-tab", "pane": p1}),
+            &tab_id,
+        );
+        assert_eq!(tab_reply["ok"], true, "{tab_reply}");
+        let surface = tab_reply["data"]["surface"].as_u64().unwrap();
+        assert!(
+            before_tab.iter().any(|m| m["event"] == "tab-added" && m["surface"].as_u64() == Some(surface)),
+            "round {round}: OrderedReplySink let new-tab reply overtake tab-added({surface}); before={before_tab:?}"
+        );
+
+        let split_id = format!("ordered-split-{round}");
+        let (before_split, split_reply) = send_and_collect_until_reply(
+            &mux,
+            &app,
+            json!({"id": split_id, "cmd": "split", "pane": p1, "dir": "right"}),
+            &split_id,
+        );
+        assert_eq!(split_reply["ok"], true, "{split_reply}");
+        let split_surface = split_reply["data"]["surface"].as_u64().unwrap();
+        let split_pane = mux.with_state(|s| s.pane_of(split_surface)).unwrap();
+        assert!(
+            before_split.iter().any(|m| m["event"] == "pane-added" && m["pane"].as_u64() == Some(split_pane)),
+            "round {round}: OrderedReplySink let split reply overtake pane-added({split_pane}); before={before_split:?}"
+        );
+    }
+}
+
+#[test]
+fn emptying_source_pane_before_target_shifts_pane_added_index_to_match_projected() {
+    let mux = test_mux();
+    let app = connect_subscribed(&mux);
+
+    let s1 = mux.new_workspace(Some("pane-order".into()), Some((80, 24))).unwrap().id;
+    let p1 = mux.with_state(|s| s.pane_of(s1)).unwrap();
+    let (_, split_reply) = send_and_collect_until_reply(
+        &mux,
+        &app,
+        json!({"id": "sp", "cmd": "split", "pane": p1, "dir": "right"}),
+        "sp",
+    );
+    assert_eq!(split_reply["ok"], true, "{split_reply}");
+    let s2 = split_reply["data"]["surface"].as_u64().unwrap();
+    let p2 = mux.with_state(|s| s.pane_of(s2)).unwrap();
+    mux.emit(MuxEvent::Status("order-setup".into()));
+    let _ = drain_until_status(&app, "order-setup");
+
+    let screen_panes = |mux: &Arc<Mux>, surface: SurfaceId| -> Vec<u64> {
+        mux.with_state(|s| {
+            let p = s.pane_of(surface).unwrap();
+            let (wi, si) = s.screen_of(p).unwrap();
+            s.workspaces[wi].screens[si].root.pane_ids_vec()
+        })
+    };
+    let apply_pane_deltas = |initial: Vec<u64>, events: &[Value]| -> Vec<u64> {
+        let mut panes = initial;
+        for msg in events {
+            match msg["event"].as_str() {
+                Some("pane-added") => {
+                    let id = msg["pane"].as_u64().unwrap();
+                    let idx = msg["index"].as_u64().unwrap() as usize;
+                    let clamped = idx.min(panes.len());
+                    panes.insert(clamped, id);
+                }
+                Some("pane-closed") => {
+                    let id = msg["pane"].as_u64().unwrap();
+                    panes.retain(|&p| p != id);
+                }
+                _ => {}
+            }
+        }
+        panes
+    };
+
+    // Case 1: source pane `p1` (index 0) empties and splits RIGHT of `p2` -> projected `[p2, p_new]`.
+    // Because `pane-added` is applied BEFORE `pane-closed(p1)`, `pane-added.index` must be 2 (not 1).
+    let before_panes_1 = screen_panes(&mux, s1);
+    assert_eq!(before_panes_1, vec![p1, p2]);
+    let (events_1, reply_1) = send_and_collect_until_reply(
+        &mux,
+        &app,
+        json!({"id": "mv-right", "cmd": "move-tab-to-split", "surface": s1, "pane": p2, "edge": "right"}),
+        "mv-right",
+    );
+    assert_eq!(reply_1["ok"], true, "{reply_1}");
+    let p_new_1 = reply_1["data"]["pane"].as_u64().unwrap();
+    let expected_1 = screen_panes(&mux, s1);
+    assert_eq!(expected_1, vec![p2, p_new_1]);
+    assert_eq!(
+        apply_pane_deltas(before_panes_1, &events_1),
+        expected_1,
+        "applying pane-added then pane-closed must match projected pane order when source closes at earlier index: {events_1:?}"
+    );
+
+    // Case 2: source pane `p_new_1` (index 1) empties and splits LEFT of `p2` -> projected `[p_new_2, p2]`.
+    let before_panes_2 = screen_panes(&mux, s1);
+    assert_eq!(before_panes_2, vec![p2, p_new_1]);
+    let (events_2, reply_2) = send_and_collect_until_reply(
+        &mux,
+        &app,
+        json!({"id": "mv-left", "cmd": "move-tab-to-split", "surface": s1, "pane": p2, "edge": "left"}),
+        "mv-left",
+    );
+    assert_eq!(reply_2["ok"], true, "{reply_2}");
+    let p_new_2 = reply_2["data"]["pane"].as_u64().unwrap();
+    let expected_2 = screen_panes(&mux, s1);
+    assert_eq!(expected_2, vec![p_new_2, p2]);
+    assert_eq!(
+        apply_pane_deltas(before_panes_2, &events_2),
+        expected_2,
+        "applying pane-added then pane-closed must match projected pane order when source closes at later index: {events_2:?}"
+    );
 }

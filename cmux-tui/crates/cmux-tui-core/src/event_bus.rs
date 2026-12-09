@@ -2,7 +2,7 @@
 
 use crate::panic_free::RecoverPoison;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::mpsc::{RecvError, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -11,6 +11,10 @@ use crate::{MuxEvent, PaneId, ScreenId, SurfaceId, TreeDelta, TreeDeltaKind, Wor
 
 // A subscriber may drain accepted events after crossing this limit, then observes a disconnect.
 pub(crate) const MAX_PENDING_EVENTS: usize = 4_096;
+
+/// Maximum times a coalesced event may defer its pop position behind newly interleaved
+/// non-coalesced events before holding its position to prevent barrier and subscriber starvation.
+const MAX_COALESCED_DEFERS: u8 = 4;
 
 type SessionPathUpdate = (SurfaceId, WorkspaceId, ScreenId, PaneId);
 
@@ -104,8 +108,13 @@ struct MuxEventMailbox {
 struct MuxEventMailboxState {
     next_sequence: u128,
     events: VecDeque<(u128, MuxEvent)>,
-    coalesced_sequences: HashMap<CoalescedEventKey, (u128, u128)>,
+    /// Maps each active coalesced key to `(pop_seq, origin_seq, defers)`.
+    coalesced_sequences: HashMap<CoalescedEventKey, (u128, u128, u8)>,
+    /// Active coalesced `origin_seq` values for O(log K) / amortized O(1) minimum lookup.
+    coalesced_origins: BTreeSet<u128>,
     coalesced: BTreeMap<u128, (CoalescedEventKey, MuxEvent)>,
+    /// Highest sequence assigned to any currently queued coalesced event (for `ends_with_tree_changed`).
+    newest_coalesced_sequence: Option<u128>,
     closed: bool,
     overflowed: bool,
 }
@@ -438,7 +447,9 @@ impl MuxEventMailbox {
                 }
                 state.events.clear();
                 state.coalesced_sequences.clear();
+                state.coalesced_origins.clear();
                 state.coalesced.clear();
+                state.newest_coalesced_sequence = None;
                 state.events.extend(terminal_events);
                 state.events.push_back((sequence, MuxEvent::Empty));
                 true
@@ -473,22 +484,35 @@ impl MuxEventMailbox {
 
 impl MuxEventMailboxState {
     fn push_coalesced(&mut self, sequence: u128, key: CoalescedEventKey, event: MuxEvent) -> bool {
-        let origin = if let Some((previous, origin)) = self.coalesced_sequences.get(&key).copied() {
-            self.coalesced.remove(&previous);
-            origin
-        } else if !self.reserve_pending_slot() {
+        if let Some((previous, origin, defers)) = self.coalesced_sequences.get(&key).copied() {
+            let interleaved = self.events.back().is_some_and(|(event_seq, _)| *event_seq > previous);
+            if interleaved && defers < MAX_COALESCED_DEFERS {
+                self.coalesced.remove(&previous);
+                self.coalesced_sequences.insert(key, (sequence, origin, defers + 1));
+                self.coalesced.insert(sequence, (key, event));
+            } else if let Some((_, slot)) = self.coalesced.get_mut(&previous) {
+                *slot = event;
+            }
+            self.newest_coalesced_sequence = Some(sequence);
+            return true;
+        }
+        if !self.reserve_pending_slot() {
             return false;
-        } else {
-            sequence
-        };
-        self.coalesced_sequences.insert(key, (sequence, origin));
+        }
+        self.coalesced_sequences.insert(key, (sequence, sequence, 0));
+        self.coalesced_origins.insert(sequence);
         self.coalesced.insert(sequence, (key, event));
+        self.newest_coalesced_sequence = Some(sequence);
         true
     }
 
     fn discard_coalesced(&mut self, key: CoalescedEventKey) {
-        if let Some((previous, _)) = self.coalesced_sequences.remove(&key) {
+        if let Some((previous, origin, _)) = self.coalesced_sequences.remove(&key) {
             self.coalesced.remove(&previous);
+            self.coalesced_origins.remove(&origin);
+            if self.coalesced.is_empty() {
+                self.newest_coalesced_sequence = None;
+            }
         }
     }
 
@@ -505,7 +529,7 @@ impl MuxEventMailboxState {
     /// event is newer).
     fn ends_with_tree_changed(&self) -> bool {
         let Some((sequence, MuxEvent::TreeChanged)) = self.events.back() else { return false };
-        self.coalesced.last_key_value().is_none_or(|(newest, _)| newest < sequence)
+        self.newest_coalesced_sequence.is_none_or(|newest| newest < *sequence)
     }
 
     fn reserve_pending_slot(&mut self) -> bool {
@@ -520,7 +544,7 @@ impl MuxEventMailboxState {
 
     fn next_pending_sequence(&self) -> Option<u128> {
         let event_sequence = self.events.front().map(|(sequence, _)| *sequence);
-        let coalesced_origin = self.coalesced_sequences.values().map(|&(_, origin)| origin).min();
+        let coalesced_origin = self.coalesced_origins.first().copied();
         [event_sequence, coalesced_origin].into_iter().flatten().min()
     }
 
@@ -532,7 +556,12 @@ impl MuxEventMailboxState {
             self.events.pop_front().map(|(_, event)| event)
         } else {
             let (_, (key, event)) = self.coalesced.pop_first()?;
-            self.coalesced_sequences.remove(&key);
+            if let Some((_, origin, _)) = self.coalesced_sequences.remove(&key) {
+                self.coalesced_origins.remove(&origin);
+            }
+            if self.coalesced.is_empty() {
+                self.newest_coalesced_sequence = None;
+            }
             Some(event)
         }
     }
