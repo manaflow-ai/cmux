@@ -167,6 +167,12 @@ def gpu_pct(summary: dict) -> float | None:
     return None
 
 
+# The shortest settled window the goal scores. The disk side's target is 1 MB/h, and a window resolves only whole
+# page-cache flushes: one 64 KiB write in a 30 s window reads 7.9 MB/h, so 30 s windows of the same commit read from
+# 0 to 37x (e4d6c700 and 6de5e715). 600 s resolves 0.39 MB/h per flush, under the target.
+GOAL_WINDOW_S = 600
+
+
 def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, float, float]]:
     """The required settled windows' (label, incremental GPU %, physical MB/h), or none for partial coverage."""
     if base is None or engine_missing(report):
@@ -180,7 +186,7 @@ def scored_idle_windows(report: dict, base: float | None) -> list[tuple[str, flo
         seconds = s["measure_s"]
         processes = s.get("processes") or []
         writes = [p.get("disk_write_bytes") for p in processes]
-        if (gpu is None or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+        if (gpu is None or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < GOAL_WINDOW_S
                 or s.get("disk_write_unmeasured_pids") != []
                 or not any(p.get("kind") == "app" for p in processes)
                 or not any(str(p.get("kind", "")).startswith("cef-") for p in processes)
@@ -424,6 +430,8 @@ def bench_cmd(args: argparse.Namespace, raw: str) -> list[str]:
            "--measure", args.measure, "--top", "8", "--js-heap", "--gpu", "--out", raw]
     if float(args.settled_at or 0) > 0:
         cmd += ["--settled-at", args.settled_at]
+        if float(getattr(args, "settled_measure", 0) or 0) > 0:
+            cmd += ["--settled-measure", args.settled_measure]
     if not args.no_app_vm or args.app_vm_stacks:
         cmd.append("--app-vm")
     if args.app_vm_stacks:
@@ -466,6 +474,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--measure", default="30")
     parser.add_argument("--settled-at", default="150",
                         help="the second sample, seconds after the launch and the last open (0: none)")
+    parser.add_argument("--settled-measure", default=str(GOAL_WINDOW_S),
+                        help="the settled samples' window in seconds (bench_memory --settled-measure); the goal scores "
+                             f"only windows of at least {GOAL_WINDOW_S} s")
     parser.add_argument("--no-app-vm", action="store_true",
                         help="skip bench_memory --app-vm (by default every run stores the empty app process's vmmap "
                              "summary, footprint and heap in report.json app_vm)")

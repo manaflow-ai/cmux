@@ -929,7 +929,11 @@ def store_roots(bundle: str) -> list[str]:
     roots += [os.path.join(home, ".acpmux"), os.path.join(home, ".cmux")]
     # The account's per-user cache and temp folders too: Metal's shader cache and the app's caches sit there,
     # keyed by bundle id, outside every home (a 107 MB/h launch-window app write moved no file under the rest).
-    for parent in [os.path.join(home, "Library/Application Support"), os.path.join(home, "Library/Caches"),
+    # HTTPStorages, WebKit, Saved Application State and Logs hold bundle-id folders the system writes for the app (URL
+    # cookies, the window restore state, os_log spill): an e4d6c700 settled window wrote 0.3 MB with no file moved
+    # under the rest.
+    for parent in [*(os.path.join(home, "Library", name) for name in (
+                       "Application Support", "Caches", "HTTPStorages", "WebKit", "Saved Application State", "Logs")),
                    *darwin_user_dirs()]:
         try:
             roots += [os.path.join(parent, name) for name in os.listdir(parent) if "cmux" in name.lower()]
@@ -3020,6 +3024,9 @@ def main():
                              "last open (settled-launch, settled-N; 0: no such sample)")
     parser.add_argument("--measure", type=float, default=0,
                         help="seconds of idle CPU and wakeup measurement after each settle (0: memory only)")
+    parser.add_argument("--settled-measure", type=float, default=0, metavar="SECONDS",
+                        help="the --settled-at samples' own window (0: --measure). A settled idle disk reading needs a "
+                             "long one: a single 64 KiB flush in a 30 s window reads 7.9 MB/h")
     parser.add_argument("--churn-minutes", type=float, default=0)
     parser.add_argument("--sample-minutes", type=float, default=5)
     parser.add_argument("--url", default="https://example.com")
@@ -3216,7 +3223,7 @@ def main():
 
     agent_report = {}
 
-    def settle_and_sample(label, diff_tab=None, settle=None):
+    def settle_and_sample(label, diff_tab=None, settle=None, window=None):
         if args.agent_report and not agent_report:
             agent_report.update(report_agent_state(app_pid, bundle, args.agent_report))
             report["agent_report"] = agent_report
@@ -3232,7 +3239,7 @@ def main():
                 print(f"bench-memory: {label}: the Chief did not start within {args.chief_up:g} s; this window is "
                       f"launch state A, not the Chief-up state --chief-up asked for", file=sys.stderr, flush=True)
         chief_before = wait_chief_steady(app_pid, bundle, args.chief_steady) if args.chief_steady > 0 else None
-        measure, scroller = args.measure, None
+        measure, scroller = (args.measure if window is None else window), None
         if diff_tab is not None:
             # What the page says now decides the window: its timer is 4 s with the focus and 30 s without it.
             facts = cells.require_visible(cells.page_facts(app))
@@ -3332,7 +3339,8 @@ def main():
         """The --settled-at sample: `label`, --settled-at seconds after `since` (time.monotonic())."""
         if args.settled_at <= 0:
             return None
-        return settle_and_sample(label, settle=max(0.0, since + args.settled_at - time.monotonic()))
+        return settle_and_sample(label, settle=max(0.0, since + args.settled_at - time.monotonic()),
+                                 window=args.settled_measure or None)
 
     global PAGES
     if args.axis and args.axis.startswith("page-"):
