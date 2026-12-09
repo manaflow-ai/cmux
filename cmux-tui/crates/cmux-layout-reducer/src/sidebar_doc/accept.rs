@@ -46,6 +46,21 @@
 //! its mark, at a list's top level the reducer drops it. Any other drag that
 //! holds a pinned row and an unpinned one, or pinned rows of two top sections,
 //! refuses everywhere. Links, tabs and apps are not in the tier.
+//!
+//! A drag does not change whether a row is archived either. An archived item
+//! lists after its unarchived siblings, and the reducer keeps the two runs
+//! apart: an archived row dropped among the unarchived rows of a list is put
+//! under the list's last unarchived row instead (`archived_side`), far from
+//! the gap the drag showed and often out of sight. So a drag that holds an
+//! archived item is taken only where it will rest: at the gaps of the
+//! archived run of a list or of a group (after its last unarchived row, and
+//! beside its archived rows), and on a group's or a section's header, which
+//! puts it in that run. Every other gap refuses it (`archived`): it comes out
+//! of the archived run by Unarchive. A drag that holds archived and
+//! unarchived rows is taken at the one gap where both runs meet. Inside an
+//! archived group, or a group under one, every gap takes such a drag: the
+//! place asked for is the group, which archived and unarchived rows alike
+//! join, and an archived row rests at the group's end.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -83,6 +98,10 @@ struct Dragged {
     /// Every dragged workspace or group is a pinned workspace of the Pinned band ([`band_pin`]): the drag moves
     /// between the band's top level and its groups.
     band_pins: bool,
+    /// Some dragged item is archived: the drag is taken only where an archived row rests (see the module doc).
+    archived: bool,
+    /// Some dragged item is not archived (an unplaced live workspace counts).
+    unarchived: bool,
 }
 
 /// Whether `item` is a pinned row: at the top level of a section of the top region. A member of a group there is
@@ -110,12 +129,19 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         top_sections: HashSet::new(),
         below: false,
         band_pins: false,
+        archived: false,
+        unarchived: false,
     };
     // The dragged workspaces and groups, and how many of them are pinned workspaces of the band.
     let (mut tiered, mut band_pins) = (0usize, 0usize);
     for key in items {
         result.keys.insert(key.clone());
         if let Some(item) = doc.item(key) {
+            if item.archived() {
+                result.archived = true;
+            } else {
+                result.unarchived = true;
+            }
             if item.body.is_group() || item.body.workspace().is_some() {
                 tiered += 1;
                 band_pins += usize::from(band_pin(item));
@@ -145,6 +171,7 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
         } else {
             // An unplaced live workspace (its row has no item yet): never pinned, whether or not its row is found.
             result.below = true;
+            result.unarchived = true;
             tiered += 1;
             if let Some(reference) =
                 rows.iter().find(|row| row.key == *key).and_then(|row| row.reference.as_ref())
@@ -271,12 +298,72 @@ fn after_in_band_group<'a>(
     last != Some(id) || doc.item(id).is_some_and(Item::pinned_in_group)
 }
 
+/// What the rows of one sibling list take of a drag that holds an archived item.
+#[derive(Clone, Copy)]
+enum ArchivedRun<'a> {
+    /// The members of an archived group, or of a group under one: every gap.
+    Whole,
+    /// Any other list: where its archived run starts, the dragged rows aside. Its last unarchived item and its
+    /// first archived one (`None`: the list has none).
+    From(Option<&'a str>, Option<&'a str>),
+}
+
+/// The archived run of each sibling list one drag has asked about.
+type ArchivedRuns<'a> = HashMap<(&'a str, Option<&'a str>), ArchivedRun<'a>>;
+
+/// Whether `parent` is an archived group or a group under one.
+fn in_archived_group(doc: &Doc, parent: Option<&str>) -> bool {
+    let Some(group) = parent.and_then(|id| doc.item(id)) else { return false };
+    group.archived() || doc.ancestors(group).iter().any(|above| above.archived())
+}
+
+/// Whether the gaps before and after `row` take a drag that holds an archived item: the gaps where the
+/// reducer rests it (`archived_side`), so the row lands where the gap showed. An archived row rests after the
+/// last unarchived sibling and beside any archived one; with unarchived rows in the same drag, which rest
+/// before the first archived sibling, only the gap where the two runs meet takes both. Among the members of an
+/// archived group every gap takes the drag: the place asked for is the group, and the row joins it. A row with
+/// no item (an unplaced live workspace) is in no list yet and takes neither. Every row of a list asks, so the
+/// answer for its list is kept (`runs`): one walk up the run per list, not one per row.
+fn archived_gaps<'a>(
+    doc: &'a Doc,
+    dragged: &Dragged,
+    row: &'a Row,
+    runs: &mut ArchivedRuns<'a>,
+) -> (bool, bool) {
+    let Some(id) = row.item.as_deref() else { return (false, false) };
+    let list = (row.section.as_str(), row.parent.as_deref());
+    let run = *runs.entry(list).or_insert_with(|| {
+        if in_archived_group(doc, list.1) {
+            return ArchivedRun::Whole;
+        }
+        let mut first_archived = None;
+        for sibling in doc.list(list.0, list.1).rev() {
+            if dragged.keys.contains(&sibling.id) {
+                continue;
+            }
+            if !sibling.archived() {
+                return ArchivedRun::From(Some(sibling.id.as_str()), first_archived);
+            }
+            first_archived = Some(sibling.id.as_str());
+        }
+        ArchivedRun::From(None, first_archived)
+    });
+    let ArchivedRun::From(last_unarchived, first_archived) = run else { return (true, true) };
+    let (meets_before, meets_after) = (first_archived == Some(id), last_unarchived == Some(id));
+    if dragged.unarchived {
+        return (meets_before, meets_after);
+    }
+    let archived = doc.item(id).is_some_and(Item::archived);
+    (archived, archived || meets_after)
+}
+
 /// The acceptance of every row for dragging `items` (item ids, or the row
 /// keys of unplaced live workspaces).
 pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String, Acceptance> {
     let dragged = dragged(doc, rows, items);
     let mut trees = TreeMachines::new();
     let mut lasts = LastMembers::new();
+    let mut runs = ArchivedRuns::new();
     let mut table = BTreeMap::new();
     for row in rows {
         if dragged.keys.contains(&row.key)
@@ -306,9 +393,17 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
             };
             (sides, into)
         };
+        // An archived row among the rows of a list: only the gaps of the list's archived run, and every gap
+        // among the members of an archived group.
+        let rests = if dragged.archived && sides.is_ok() {
+            archived_gaps(doc, &dragged, row, &mut runs)
+        } else {
+            (true, true)
+        };
         // The band's pinned workspaces among the members of one of the band's groups: every gap but the one
         // after a last member that is not pinned, which is the band's gap after the group.
         let after = sides.is_ok()
+            && rests.1
             && match row.parent.as_deref() {
                 Some(group) if dragged.band_pins && row.section == PINNED_SECTION_ID => {
                     after_in_band_group(doc, &dragged, row, group, &mut lasts)
@@ -320,12 +415,19 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
                 let reason = if *side == Refusal::InvalidTarget { *inner } else { *side };
                 Some(reason.as_str().to_string())
             }
+            (Ok(()), Err(_)) if rests == (false, false) => {
+                Some(Refusal::Archived.as_str().to_string())
+            }
             _ => None,
         };
         table.insert(
             row.key.clone(),
-            Acceptance { before: sides.is_ok(), into: into.is_ok(), after, refusal },
+            Acceptance { before: sides.is_ok() && rests.0, into: into.is_ok(), after, refusal },
         );
     }
     table
 }
+
+#[cfg(test)]
+#[path = "accept_archived_tests.rs"]
+mod archived_tests;
