@@ -578,7 +578,7 @@
     "nightly.yml#nightly-next-one": {
       "class": "apple-signing-release"
     },
-    "nightly.yml#build-nightly-deltas": "apple-signing-release",
+    "nightly.yml#build-nightly-deltas": "apple-app-build",
     "nightly.yml#generate-nightly-deltas": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
