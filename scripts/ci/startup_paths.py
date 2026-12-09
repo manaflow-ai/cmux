@@ -178,7 +178,7 @@ class CuaSession:
     the process that read it, so a `cua-driver call click` in a new process refused the `<snapshot_id>:<index>` token
     from the read before it ("Call get_window_state, then pass <snapshot_id>:5"): startup-matrix fresh-install step
     d23d68c1 at 150dce56, all three rounds, Open never pressed. Reading and pressing in one process keeps the snapshot
-    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on cmux18)."""
+    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on a fleet mini)."""
 
     def __init__(self, argv: list[str], timeout: float = 60.0):
         self.timeout, self.n = timeout, 0
