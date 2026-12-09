@@ -1031,6 +1031,7 @@ function CloudMachinesCard({
                             disabled={busy || machine.status === "deleting"}
                             onClick={() => togglePower(machine)}
                           >
+                            {/* retry-prompt-ok: starting a failed Cloud machine again bills a new VM start */}
                             {machine.status === "failed" ? "Retry" : meta.active ? "Pause" : "Resume"}
                           </Button>
                         </span>

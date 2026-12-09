@@ -32,6 +32,7 @@ pub const INTERRUPTED: &str = "The shared Codex app-server ended during this tur
      prompt again to continue.";
 
 /// What the chat is told of another request the server's end left unanswered.
+// retry-prompt-ok: the ended server may have run it; sending it again could run it twice.
 pub const UNANSWERED: &str = "The shared Codex app-server ended before answering; try again.";
 
 /// The params of a thread's opening request that its resume on a new server sends again.

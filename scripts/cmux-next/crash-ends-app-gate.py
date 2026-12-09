@@ -89,9 +89,23 @@ def wait(check, seconds, step=0.5):
     return False
 
 
+SAMPLE_BOUNDS = (60, 180)  # seconds for one `sample` call, then its one retry
+
+
 def sample(pid, path, seconds=1):
-    subprocess.run(["/usr/bin/sample", str(pid), str(seconds), "-mayDie", "-file", path],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    """The `sample` report of `pid` as text ("" when it wrote none), or None when `sample` itself stalled past both
+    bounds. Run 48075740703 (a Debug app on a loaded Mac runner): a 1 s sample still ran at 60 s, and its
+    TimeoutExpired ended the gate in a traceback the gate's caller read as a crash freeze. A stall is the tool's,
+    not the app's: it is retried once with a longer bound, then the caller reports it as infra."""
+    for bound in SAMPLE_BOUNDS:
+        try:
+            subprocess.run(["/usr/bin/sample", str(pid), str(seconds), "-mayDie", "-file", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=bound)
+            break
+        except subprocess.TimeoutExpired:  # subprocess.run already killed and reaped its own `sample` child
+            safe_print(f"crash-ends-app-gate: `sample {pid} {seconds}` did not finish in {bound} s", flush=True)
+    else:
+        return None
     try:
         with open(path, errors="replace") as file:
             return file.read()
@@ -103,7 +117,7 @@ def main_thread(text, lines=40):
     """The main thread's call graph from a `sample` report, its first `lines` lines (the deepest frames that matter
     sit near the top of a stuck wait)."""
     out, inside = [], False
-    for line in text.splitlines():
+    for line in (text or "").splitlines():
         if not inside and "Thread_" in line and "main-thread" in line:
             inside = True
         elif inside and ("Thread_" in line or not line.strip()):
@@ -190,6 +204,10 @@ def run(kind):
             return no_socket_message(kind, sock, state, moved, moved_state, process.poll() is None, last.get("reply"),
                                      stack, os.environ.get("RUNNER_NAME", ""))
         before = sample(pid, os.path.join(opts.out, f"before-{kind}.txt"))
+        if before is None:
+            return (f"{kind}: infra: `sample` of the running app stalled past {SAMPLE_BOUNDS[0]} s and then "
+                    f"{SAMPLE_BOUNDS[1]} s on runner {os.environ.get('RUNNER_NAME', '?')}; no crash was raised yet, "
+                    "so this is not a crash freeze")
         if PRIMARY not in before:
             return f"{kind}: Sentry's primary Mach exception thread does not run before the crash (CMUX_NEXT_DEV_SENTRY=1 or -sendAnonymousTelemetry not honored?)"
         limit = {"exception": opts.exception_seconds, "frozen": opts.frozen_seconds}.get(kind, opts.suspended_seconds)

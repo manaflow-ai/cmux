@@ -498,6 +498,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     if (invite.kind === "review" || invite.kind === "approving" || invite.kind === "approveFailed") {
       const busy = invite.kind === "approving";
       const errorText = confirmError ?? (invite.kind === "approveFailed" ? invite.error : undefined);
+      // retry-prompt-ok: confirming grants this machine access to the account; the person re-confirms that grant
       const confirmLabel = busy ? "Confirming…" : invite.kind === "approveFailed" ? "Try Again" : "Confirm";
 
       return (
