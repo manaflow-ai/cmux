@@ -2356,6 +2356,12 @@ jobs:
           if [[ "$state" != failure && "$GATES" == success && ! "${TS:-skipped}" =~ ^(success|skipped|failure)$ ]]; then
             stopped=true
           fi
+          # A compile job's own red is a verdict even when the gates job stopped: each compile judged the merged tree
+          # on its own. On 2026-12-09 cmux#78629's gates stalled to their budget while compile-ts failed, and the
+          # status said only "stopped ..., no verdict" (pending), so the land queue waited on a run that had a red.
+          for compiled in "${COMPILE:-}" "${LOCKS:-}" "${SWIFT_TESTS:-}" "${SWIFT_APP:-}" "${TS:-}" "${IOS_RUST:-}"; do
+            if [[ "$compiled" == failure ]]; then stopped=false; state=failure; fi
+          done
           # A Rust change compile-rust deferred to the land tier: pending with no verdict, never a pass. next-autoland
           # reads "stopped" (FAST_STOPPED_WORD) and dispatches the merged-tree compile at once; land-judge's
           # STOPPED_PENDING ("stopped (...), no verdict") must NOT match, so it counts this as a check still running and

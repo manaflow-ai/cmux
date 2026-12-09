@@ -3504,6 +3504,13 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict(*ok, ts="cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "skipped", ts="cancelled"), "failure")
         self.assertEqual(verdict("failure", "skipped", "skipped", "skipped", ts="cancelled"), "failure")
+        # cmux#78629 (2026-12-09): gates stopped at their budget, compile-ts red: the red is the verdict, not pending.
+        for gates in ("cancelled", "timed_out", ""):
+            with self.subTest(gates=gates):
+                self.assertEqual(verdict(gates, "skipped", "skipped", "skipped", ts="failure"), "failure")
+                self.assertEqual(verdict(gates, "skipped", "failure"), "failure")
+                self.assertEqual(verdict(gates, "skipped", "skipped", app="failure"), "failure")
+                self.assertEqual(verdict(gates, "skipped", "success", ts="success"), "pending")
 
     @staticmethod
     def _verdict(run: str):
