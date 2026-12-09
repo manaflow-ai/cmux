@@ -60,6 +60,7 @@ use crate::state::closed_history_store as closed;
 use crate::state::commit::StateEffects;
 use crate::state::prelude::*;
 use crate::state::store::{StateChanges, StateCommit, state_delete, state_upsert};
+use crate::state::window_record_parts as parts;
 use crate::state::window_record_store::{
     self as store, MAX_RECORD_BYTES, PLACEHOLDER_INSTALL_ID, RESOURCE, record_id,
 };
@@ -68,7 +69,7 @@ use crate::workspace_registry::resource_store::query_resource_event_changes_at;
 use crate::workspace_registry::session_journal::subjects::{DocumentSubjects, changed_public_ids};
 
 /// Whether a window record says its window is open (`open`, default true).
-fn is_open(record: &Value) -> bool {
+pub(super) fn is_open(record: &Value) -> bool {
     record.get("open").and_then(Value::as_bool) != Some(false)
 }
 
@@ -112,7 +113,7 @@ pub(crate) enum WindowRecordChange {
 
 /// A record revision precondition that failed: `expected` (0 = absent) is
 /// not the stored revision.
-fn record_conflict(id: &str, expected: u64, current: u64) -> anyhow::Error {
+pub(super) fn record_conflict(id: &str, expected: u64, current: u64) -> anyhow::Error {
     anyhow::Error::new(ResourceError::new(
         "revision.conflict",
         format!("window record {id} is at revision {current}"),
@@ -144,7 +145,7 @@ fn legacy_put_fingerprint(
 
 /// The snapshot the put committed at resource revision `revision` answered:
 /// the value of its `state_upsert` change of record `id` in the journal.
-fn journaled_put(
+pub(super) fn journaled_put(
     connection: &rusqlite::Connection,
     revision: u64,
     id: &str,
@@ -190,6 +191,10 @@ impl Mux {
                     "bad request: install_id {PLACEHOLDER_INSTALL_ID} is reserved for unadopted records"
                 );
                 anyhow::ensure!(record.is_object(), "bad request: record must be an object");
+                anyhow::ensure!(
+                    !parts::in_parts(record),
+                    "bad request: a record put whole has no parts field"
+                );
                 let json = serde_json::to_string(record)?;
                 if json.len() > MAX_RECORD_BYTES {
                     // Loud: the stored record stays as it was until the
@@ -256,6 +261,15 @@ impl Mux {
                         {
                             return Err(record_conflict(&id, expected, current_revision));
                         }
+                        // A put replaces the record whole: the parts a patch
+                        // wrote go with what it replaces.
+                        let was_in_parts = current
+                            .as_ref()
+                            .and_then(|stored| stored.snapshot.get("record"))
+                            .is_some_and(parts::in_parts);
+                        if was_in_parts {
+                            parts::delete_parts(transaction, install_id, window_id)?;
+                        }
                         if let Some(current) = &current
                             && current.snapshot.get("record") == put_record
                         {
@@ -274,6 +288,7 @@ impl Mux {
                         let mut changes = Vec::new();
                         if adopted.is_some() {
                             store::delete_record(transaction, PLACEHOLDER_INSTALL_ID, window_id)?;
+                            parts::delete_parts(transaction, PLACEHOLDER_INSTALL_ID, window_id)?;
                             changes.push(state_delete(
                                 RESOURCE,
                                 &record_id(PLACEHOLDER_INSTALL_ID, window_id),
@@ -311,6 +326,7 @@ impl Mux {
                             return Err(record_conflict(&id, expected, current.revision));
                         }
                         store::delete_record(transaction, install_id, window_id)?;
+                        parts::delete_parts(transaction, install_id, window_id)?;
                         // A window that is gone cannot be reopened.
                         let mut changes = vec![state_delete(RESOURCE, &id)];
                         changes.extend(closed::remove_window_groups(transaction, &id)?);

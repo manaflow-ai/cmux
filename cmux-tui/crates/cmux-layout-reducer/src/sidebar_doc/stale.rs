@@ -14,6 +14,10 @@
 //!   falls back to the section's top level; an anchor (`before`, `after`)
 //!   that is gone, not a sibling there, or one of the moved items falls back
 //!   to the end of the list;
+//! - a move into a group of a top section (a pinned group) never falls back
+//!   to that section's top level, which is the pinned rows: a move does not
+//!   pin. It follows the group to the section it is in now, and is a no-op
+//!   when the group is gone;
 //! - a target section that is gone makes a move or pin a no-op (the items
 //!   stay where they are).
 //!
@@ -40,7 +44,7 @@ pub(super) fn rebase<'a>(doc: &Doc, op: &'a Op) -> Option<Cow<'a, Op>> {
         Op::Move { items, to } => {
             doc.section(&to.section)?;
             let kept = present(items)?;
-            let to_now = target(doc, to, &kept);
+            let to_now = move_target(doc, to, &kept)?;
             if kept.len() == items.len() && to_now == *to {
                 return Some(Cow::Borrowed(op));
             }
@@ -109,6 +113,25 @@ fn kept_items<'a>(
     make: impl FnOnce(Vec<ItemId>) -> Op,
 ) -> Option<Cow<'a, Op>> {
     Some(if kept.len() == items.len() { Cow::Borrowed(op) } else { Cow::Owned(make(kept)) })
+}
+
+/// [`target`] for a move, `None` when the move has nowhere to go.
+///
+/// The top level of a top section is the pinned rows, and a move never pins
+/// (`accept`: a workspace of the list joins a pinned group as a member, not
+/// pinned). So a move into a group of a top section does not fall back to
+/// that section's top level: it follows the group to the section it is in
+/// now (it was unpinned meanwhile; the items still join it), and moves
+/// nothing when the group is gone.
+fn move_target(doc: &Doc, to: &Target, moving: &[ItemId]) -> Option<Target> {
+    let top = doc.section(&to.section).is_some_and(|section| matches!(section.region, Region::Top));
+    let Some(parent) = to.parent.as_ref().filter(|_| top) else {
+        return Some(target(doc, to, moving));
+    };
+    let group = doc.item(parent).filter(|group| group.body.is_group())?;
+    let mut to = to.clone();
+    to.section.clone_from(&group.section);
+    Some(target(doc, &to, moving))
 }
 
 /// `to` with a gone parent or anchor let go: a parent that is not a group of

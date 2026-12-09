@@ -109,22 +109,42 @@ extension ScreenContentView {
     ///
     /// A held snap waits only for the ``PaneCommitSurface``s of its resized panes, at most ``commitBound`` ticks.
     ///
+    /// A terminal reports once its own renderer drew its frame of the new size (the primary screen's reflow, or a
+    /// program-drawn screen's last picture at that size), or at its second tick (it then trails its pane, as before):
+    /// `TerminalHostView.commitWillResize`. So a split, a close, a zoom or an unzoom shows its terminals at their new
+    /// sizes in the frame that shows their panes' new sizes (Aziz, 2026-12-07).
+    ///
     /// It never waits for a terminal's program (the user's rule, 2026-11-28: "resizing windows or panes should never be
     /// blocked by waiting for something for any reason"; it supersedes RESIZE P0 20 and 21, where a key press's snap
     /// waited for each full-screen program's redraw at its new grid, up to 4 refreshes). A key press's grid goes to
     /// each resized terminal's program with its size drawn ahead in the key's turn, so the program can redraw by the
-    /// tick. One that has not trails its pane, as in a divider drag: its presenter keeps the program's last picture
-    /// at its old size, top-left, until the redraw (``TerminalSurfaceView/programHoldTicks``).
+    /// tick. One that has not shows its last picture at its pane's new size, clipped or padded, until it redraws, as
+    /// in a divider drag: the terminal takes the size with the frame its own renderer drew at it, never later for
+    /// the program (`TerminalFramePresenter`).
     func heldSnapAwaitsContent() -> Bool {
         guard frameInput.snapWaitsForContent, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         frameInput.snapRefreshesWaited += 1
         let waited = frameInput.snapRefreshesWaited
+        // A surface that reports only when asked (a terminal's frame, drawn on its renderer's thread) is asked now.
+        askAwaitedSurfaces(showsNow: false)
         return waited <= Self.commitBound && frameInput.commitAwaited.contains { frameInput.commitSurfaces[$0] != nil }
+    }
+
+    /// Asks each surface that a waiting change still waits for (``PaneCommitSurface/commitStillAwaited(showsNow:)``).
+    /// O(the surfaces of the panes that still wait).
+    private func askAwaitedSurfaces(showsNow: Bool) {
+        for pane in frameInput.commitAwaited where frameInput.commitSurfaces[pane] != nil {
+            guard let host = context.hosts[pane], host.superview === self else { continue }
+            for surface in host.content.paneCommitSurfaces() { surface.commitStillAwaited(showsNow: showsNow) }
+        }
     }
 
     /// The frame tick (or a settle: the screen parks, Reduce Motion lands everything) shows the held snap.
     func presentHeldSnap() {
         guard frameInput.snapWaitsForContent else { return }
+        // The change shows now. A surface that reports only when asked reports here and trails its pane with its last
+        // picture: nothing asks it after this, so its pane would keep its ground.
+        askAwaitedSurfaces(showsNow: true)
         frameInput.snapWaitsForContent = false
         for pane in paneFrames.keys {
             guard let host = context.hosts[pane], host.superview === self else { continue }

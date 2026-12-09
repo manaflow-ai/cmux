@@ -73,7 +73,7 @@ public struct FirstClickPolicy {
         if let keyWindow, keyWindow !== window, isDescendant(keyWindow, of: window) { return true }
         guard !modifiers.contains(.command), mainWindow == nil || mainWindow === window else { return false }
         guard let keyWindow, keyWindow !== window else { return true }
-        // A panel of the app (the palette, the quick composer, the Chief pet) that belongs to no other window.
+        // A panel of the app (the palette, the quick composer) that belongs to no other window.
         return keyWindow is NSPanel && topParent(of: keyWindow) === keyWindow
     }
 }
