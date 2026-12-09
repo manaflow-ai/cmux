@@ -19,9 +19,13 @@ public nonisolated struct SidebarProfile: Hashable, Sendable, Identifiable {
     public var icon: String?
     /// The stored asset `icon` names, drawn as is once read (nil while it loads: the dot).
     public var image: SidebarFavicon?
+    /// The Space's default computer when it is not this Mac (remote-spaces-DESIGN.md D1): while the Space is
+    /// shown, a row of another computer, this Mac's too, carries its machine mark (D8, S19).
+    public var computer: MachineID?
 
-    public init(id: ProfileKey, name: String, color: GroupColor? = nil, icon: String? = nil, image: SidebarFavicon? = nil) {
+    public init(id: ProfileKey, name: String, color: GroupColor? = nil, icon: String? = nil, image: SidebarFavicon? = nil, computer: MachineID? = nil) {
         self.id = id
+        self.computer = computer
         self.name = name
         self.color = color
         self.icon = icon

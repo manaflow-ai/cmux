@@ -97,7 +97,7 @@ extension RemoteTerminalService {
     /// on `machine`: `create-terminal {detached}` (`detached-terminals-v1`),
     /// else created in one of the machine's workspaces (a scratch one when
     /// it has none) and that tab closed. With `direction` the tab lands in a
-    /// new split of `pane` (right or bottom) instead of a tab of it.
+    /// new split of `pane` (right or bottom, or `edge` when given) instead of a tab of it.
     ///
     /// `name` is the tab's own name (what `open-remote` finds it by the next time), `command` is typed
     /// into the new shell, `ratio` is the split's share for the new pane and `keepFocus` leaves the
@@ -105,7 +105,7 @@ extension RemoteTerminalService {
     /// as is, with no newline added (a New Tab page's `!command`).
     func openTerminal(on machine: DaemonService, in pane: PaneModel, home: DaemonService, cwd: String?,
                       splitting direction: SplitDirection? = nil, name tabName: String? = nil, command: String? = nil,
-                      ratio: Double? = nil, keepFocus: Bool = false, typing: String? = nil, placed: (@MainActor (SurfaceID) -> Void)? = nil,
+                      ratio: Double? = nil, keepFocus: Bool = false, typing: String? = nil, edge: PaneEdge? = nil, placed: (@MainActor (SurfaceID) -> Void)? = nil,
                       finished: (@MainActor (SurfaceID?) -> Void)? = nil) -> ActionWorkFailure? {
         // Only the tab's session stores the reference; the terminal's session
         // needs no new capability.
@@ -113,7 +113,7 @@ extension RemoteTerminalService {
             return ActionWorkFailure(RemoteStrings.needsRemoteTerminalTabs)
         }
         guard let machineConnection = machine.connection, let homeConnection = home.connection,
-              let session = machine.identity?.sessionID else { return ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) }
+              let session = machine.identity?.sessionID else { return ActionWorkFailure(notConnected(machine.connection == nil ? machine : home)) }
         let name = sessionName(of: machine)
         let paneHandle = pane.handle
         let detached = machine.supports(DaemonCapability.detachedTerminals.rawValue)
@@ -150,7 +150,7 @@ extension RemoteTerminalService {
                 if let tabName { try await homeConnection.renameTab(created.surface, to: tabName) }
                 // Placed by moving the new tab to a split of its pane (move-tab-to-split): no local seed shell.
                 if let direction {
-                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: direction == .right ? .right : .bottom,
+                    _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: edge ?? (direction == .right ? .right : .bottom),
                                                                 ratio: ratio, keepFocus: keepFocus)
                 }
                 createdSurface = created.surface; placed?(created.surface)

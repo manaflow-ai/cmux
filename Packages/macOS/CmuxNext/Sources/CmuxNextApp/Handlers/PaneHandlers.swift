@@ -84,10 +84,13 @@ enum PaneHandlers {
         let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
         if !page, CloudChatFocus.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
                                              cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
+        // From another machine's terminal in a mixed workspace: a terminal on that machine in its folder (remote-spaces-DESIGN.md D3).
+        if !page, insertion == nil, ctx.services.remoteTerminals.openTerminal(besides: controller?.selectedTab, in: pane, home: ctx.services.daemon(for: pane),
+                                                                               cwd: invocation["cwd"]?.stringValue, edge: edge(direction)) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
-        guard daemon.connection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
+        guard daemon.connection != nil else { return ctx.refuse(ctx.services.remoteTerminals.notConnected(daemon)) }
         let content = controller?.workspace
         let handle = pane.handle
         let workspace = ctx.services.workspaceKey(of: pane)

@@ -31,11 +31,11 @@ nonisolated enum RustSidebarModel {
     /// for a list whose machines' kinds and statuses did not change.
     struct MachinesRequest: Hashable, Sendable {
         struct Listed: Hashable, Sendable { var id: String, kind: String, holdsStatusLabel: Bool, status: SidebarMachine.Status }
-        var machines: [Listed], groupsByComputer: Bool, showsLocalMachine: Bool
+        var machines: [Listed], groupsByComputer: Bool, showsLocalMachine: Bool, defaultMachine: String?
 
-        init(_ listed: [SidebarMachine], groupsByComputer: Bool, showsLocalMachine: Bool) {
+        init(_ listed: [SidebarMachine], groupsByComputer: Bool, showsLocalMachine: Bool, defaultMachine: MachineID?) {
             machines = listed.map { Listed(id: $0.id.rawValue, kind: $0.kind.rawValue, holdsStatusLabel: $0.holdsStatusLabel, status: $0.status) }
-            (self.groupsByComputer, self.showsLocalMachine) = (groupsByComputer, showsLocalMachine)
+            (self.groupsByComputer, self.showsLocalMachine, self.defaultMachine) = (groupsByComputer, showsLocalMachine, defaultMachine?.rawValue)
         }
     }
 
@@ -49,7 +49,9 @@ nonisolated enum RustSidebarModel {
     private struct OrderedSelection: Encodable { let rule = "orderedSelection"; var selection: [String]; var listed: [String]; var drawn: [String] }
     private struct Ordered: Decodable { var ordered: [String] }
     private struct DropClosed: Encodable { let rule = "dropClosed"; var selection: [String]; var active: String?; var closed: [String]; var successor: String? }
-    private struct ListMachines: Encodable { let rule = "listMachines"; var machines: [Machine]; var groupsByComputer: Bool; var showsLocalMachine: Bool }
+    /// `defaultMachine`: the active Space's computer when it is not this Mac; its rows carry no mark and every other computer's do
+    /// (remote-spaces-DESIGN.md S19). A library without the field ignores it and marks as before.
+    private struct ListMachines: Encodable { let rule = "listMachines"; var machines: [Machine]; var groupsByComputer: Bool; var showsLocalMachine: Bool; var defaultMachine: String? }
 
     private static func call<Request: Encodable, Response: Decodable>(_ request: Request, as: Response.Type) -> Response? {
         RustSidebarClient.call("sidebar_model", request, as: Response.self)
@@ -77,22 +79,23 @@ nonisolated enum RustSidebarModel {
     /// `listMachines`, answered from `cache` while the machines' kinds and statuses stay the same: no JSON call and no
     /// localized label read per relayout. `attention`: whether `Strings.attentionStatus` has a label for a status.
     static func listMachines(_ listed: [SidebarMachine], cache: RustReplyCache<MachinesRequest, Machines>,
-                             attention: (SidebarMachine.Status) -> Bool, groupsByComputer: Bool, showsLocalMachine: Bool) -> Machines? {
-        let request = MachinesRequest(listed, groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine)
+                             attention: (SidebarMachine.Status) -> Bool, groupsByComputer: Bool, showsLocalMachine: Bool,
+                             defaultMachine: MachineID? = nil) -> Machines? {
+        let request = MachinesRequest(listed, groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine, defaultMachine: defaultMachine)
         return cache.reply(request) {
             listMachines(listed, attention: listed.map { attention($0.status) }, groupsByComputer: groupsByComputer,
-                         showsLocalMachine: showsLocalMachine)
+                         showsLocalMachine: showsLocalMachine, defaultMachine: defaultMachine)
         }
     }
 
     /// `attention`: per listed machine, whether `Strings.attentionStatus` has a label for it (read on the main actor).
-    static func listMachines(_ listed: [SidebarMachine], attention: [Bool], groupsByComputer: Bool, showsLocalMachine: Bool)
-        -> Machines? {
+    static func listMachines(_ listed: [SidebarMachine], attention: [Bool], groupsByComputer: Bool, showsLocalMachine: Bool,
+                             defaultMachine: MachineID? = nil) -> Machines? {
         let machines = zip(listed, attention).map { machine, attention in
             Machine(id: machine.id.rawValue, kind: machine.kind.rawValue, holdsStatusLabel: machine.holdsStatusLabel,
                     attention: attention)
         }
-        return call(ListMachines(machines: machines, groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine),
-                    as: Machines.self)
+        return call(ListMachines(machines: machines, groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine,
+                                 defaultMachine: defaultMachine?.rawValue), as: Machines.self)
     }
 }

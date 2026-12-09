@@ -1,7 +1,6 @@
-import CmuxNextDesign
-import CmuxNextSettings
-import Foundation
-import Observation
+public import CmuxNextDesign
+public import Foundation
+public import Observation
 import os
 
 /// Each workspace's own background (cx-t2x.5), keyed `<session>/<workspace key>`, in a small
@@ -14,8 +13,8 @@ import os
 /// entries move there (a one-time import, then this file is no longer read).
 @MainActor
 @Observable
-final class WorkspaceBackgroundStore {
-    private(set) var backgrounds: [String: String] = [:]
+public final class WorkspaceBackgroundStore {
+    public private(set) var backgrounds: [String: String] = [:]
     @ObservationIgnored private let url: URL?
     @ObservationIgnored private var lastWrite: Task<Void, Never>?
     @ObservationIgnored private var isLoaded = false
@@ -25,23 +24,23 @@ final class WorkspaceBackgroundStore {
     @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "themes")
 
     /// `url` nil keeps backgrounds in memory only (tests).
-    init(url: URL?) {
+    public init(url: URL?) {
         self.url = url
     }
 
-    static func forApplication(bundleIdentifier: String?, file: String = "workspace-backgrounds.json") -> WorkspaceBackgroundStore {
+    public static func forApplication(bundleIdentifier: String?, file: String = "workspace-backgrounds.json") -> WorkspaceBackgroundStore {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(filePath: NSTemporaryDirectory())
         let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
         return WorkspaceBackgroundStore(url: support.appending(path: bundle).appending(path: file))
     }
 
-    static func key(session: String, workspace: String) -> String { "\(session)/\(workspace)" }
+    public static func key(session: String, workspace: String) -> String { "\(session)/\(workspace)" }
 
-    func background(for key: String) -> String? { backgrounds[key] }
+    public func background(for key: String) -> String? { backgrounds[key] }
 
     /// Sets a workspace's own background, or clears it (nil) to follow `appearance.background`.
-    func set(_ background: String?, for key: String) {
+    public func set(_ background: String?, for key: String) {
         guard backgrounds[key] != background else { return }
         backgrounds[key] = background
         save()
@@ -50,7 +49,7 @@ final class WorkspaceBackgroundStore {
     /// What a window shows for a workspace whose own background is `background`: the app's choice
     /// for none (or one this build cannot read), plain glass for `none`, today's work for `daily`,
     /// today's picture of a `folder:` (a workspace's shuffle turns daily).
-    nonisolated static func pin(_ background: String?, now: Date) -> BackdropPin {
+    public nonisolated static func pin(_ background: String?, now: Date) -> BackdropPin {
         guard let background else { return .inherit }
         if background == "none" { return .none }
         if let shuffle = BackdropSelectionSetting.workspaceShuffle(background) { return shuffle.pick(on: now, calendar: .current).map(BackdropPin.selection) ?? .inherit }
@@ -58,7 +57,7 @@ final class WorkspaceBackgroundStore {
     }
 
     /// Reads the file once at launch, off the main thread.
-    func load() async {
+    public func load() async {
         guard let url else { return }
         let logger = logger
         let loaded = await Task.detached(priority: .userInitiated) { StringMapFile.read(url, logger: logger) }.value
@@ -74,7 +73,7 @@ final class WorkspaceBackgroundStore {
     }
 
     /// Waits for every queued write (tests).
-    func flush() async {
+    public func flush() async {
         await lastWrite?.value
     }
 

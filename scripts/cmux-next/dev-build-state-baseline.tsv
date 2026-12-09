@@ -12,7 +12,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/OnboardingService.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/LocalServerSource.swift	1	the user-mode server (cmux host run, ~/.config/cmux/server.json): one per Mac, a DEV build never registers it (ServerLaunchAgent)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/ServerReachService.swift	1	the user-mode server (cmux host run, ~/.config/cmux/server.json): one per Mac, a DEV build never registers it (ServerLaunchAgent)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarSnapshot/SidebarSnapshotFile.swift	1	per build: BuildIdentity.daemonStateDirectory, a kept tag, else the bundle id
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Themes/WorkspaceBackgroundStore.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
+Packages/macOS/CmuxNext/Sources/CmuxNextSettings/WorkspaceBackgrounds/WorkspaceBackgroundStore.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/IncognitoWorkspaceLedger.swift	1	per build: the folder is named after the bundle id (a DEV build has its own)
 Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	1	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFKeychainItem.swift	1	per build: one service name, but the account is the bundle id (forApplication), so each channel and tagged DEV build keeps its own Chromium key item (base a9ef9e2774)
