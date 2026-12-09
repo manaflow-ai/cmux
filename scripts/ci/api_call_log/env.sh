@@ -30,6 +30,11 @@
 # Copies live in $RUNNER_TEMP, never the checkout: no stray files in the tree (git status stays
 # clean), and BASH_ENV moves to the copy. A script that appends to $BASH_ENV
 # (scripts/install-rust-ci.sh) then appends to the copy.
+# A parent step can export functions named after these commands. Remove those
+# inherited definitions before checking PATH or installing the wrappers, so
+# nested shells resolve the real executables consistently.
+unset -f python3 python curl 2>/dev/null || true
+
 _api_call_log_setup() {
   # Returns 1 when it does not switch on, and the caller then unsets BASH_ENV, so the step
   # runs exactly as it would without this file. A nested shell of an active step returns 0.
@@ -83,8 +88,10 @@ if [ -z "$_api_call_log_step" ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -f "$API_
   _api_call_log_defer_step_wrappers() {
     trap - DEBUG
     export API_CALL_LOG_STEP_ACTIVE=1
-    _api_call_log_step=1
     . "${BASH_ENV:-$API_CALL_LOG_DIR/env.sh}" >/dev/null 2>&1 || true
+    # The sourced copy cleans up its bootstrap locals. Set this after the
+    # re-source so the step shell still enters the wrapper block below.
+    _api_call_log_step=1
     if [ -n "${_api_call_log_debug_trap:-}" ]; then eval "$_api_call_log_debug_trap"; fi
     unset _api_call_log_debug_trap
   }
@@ -211,4 +218,4 @@ EOF_API_CALL_LOG
 fi
 unset -f _api_call_log_setup 2>/dev/null || true
 unset _api_call_log_fd2 _api_call_log_flush _api_call_log_step 2>/dev/null || true
-if [ -n "$_api_call_log_x" ]; then unset _api_call_log_x; set -x; else unset _api_call_log_x; fi
+if [ -n "${_api_call_log_x:-}" ]; then unset _api_call_log_x; set -x; else unset _api_call_log_x; fi
