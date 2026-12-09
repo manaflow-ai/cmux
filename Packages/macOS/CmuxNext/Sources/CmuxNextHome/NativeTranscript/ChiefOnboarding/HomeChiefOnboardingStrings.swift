@@ -2,7 +2,8 @@ import CmuxNextHomeModel
 import Foundation
 
 /// Meet Chief copy: clear, calm, honest, zero em dashes, zero emojis.
-public enum HomeChiefOnboardingStrings {
+public struct HomeChiefOnboardingStrings {
+    public init() {}
     public static let accessibilityTitle = "Meet Chief"
 
     /// Exact opening message from Chief.
