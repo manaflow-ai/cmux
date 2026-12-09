@@ -2,8 +2,7 @@
 // - Sending while already at the live edge stays pinned as the prompt and streaming reply grow > 64px.
 // - Sending while scrolled up scrolls down to latest cleanly (never leaves a stuck smooth-scroll guard)
 //   and stays pinned as the reply streams; with scrollToBottomOnSend=false it stays parked.
-// - Sending reserves a pure geometric viewport floor under the new prompt (with prior history above
-//   it) that stays rock-steady across scroll up/down, streaming growth, tool folds, and chat switches.
+// - Sending reserves no room under the prompt: the view follows the reply (chatgpt-send-pattern.md, A).
 // - End / Cmd+Down on document.body jump to latest, and wheeling down at the bottom re-engages follow.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
@@ -217,9 +216,11 @@ test("sending while scrolled up scrolls down to latest and stays pinned on strea
   }
 });
 
-test("pure last-turn floor: send reserves viewport room, survives scroll up/down and folds, and leaves unsent chats unpadded", async () => {
+test("send follows: the view stays pinned to the latest row and no room is reserved under the prompt", async () => {
+  // cmuxterm-hq docs/design/chatgpt-send-pattern.md, option A: a send from the latest row moves the
+  // view only by what came below, and the reply streams in at the bottom with the view following.
   const base = turnsOf(12);
-  let sessionId = "send-top-room";
+  const sessionId = "send-follows";
   let rows = turnView(base, new Set());
   let sends = 0;
   let following = true;
@@ -240,59 +241,22 @@ test("pure last-turn floor: send reserves viewport room, survives scroll up/down
       ),
     );
   try {
-    // Opening an existing unsent chat adds zero artificial tail room.
     await render();
     const beforeHeight = scroller().scrollHeight;
 
-    // Sending a prompt reserves viewport floor room so the prompt sits near the top.
     sends += 1;
     rows = turnView([...base, row("user-13", "user", "Short question")], new Set());
     await render();
-    const anchoredHeight = scroller().scrollHeight;
-    expect(anchoredHeight).toBeGreaterThan(beforeHeight + 250);
+    // The prompt's own height came; no viewport of room was reserved under it.
+    expect(scroller().scrollHeight).toBeLessThan(beforeHeight + 250);
     expect(scroller().scrollTop).toBe(scrollerEnd(scroller()));
-
-    // Scrolling up a tiny bit and back down never collapses the floor or teleports scrollTop.
-    const startTop = scroller().scrollTop;
-    await act(async () => {
-      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -40, bubbles: true }));
-      scroller().scrollTop = startTop - 40;
-      scroller().dispatchEvent(new dom.window.Event("scroll"));
-    });
-    expect(following).toBe(false);
-    expect(scroller().scrollHeight).toBe(anchoredHeight);
-    expect(scroller().scrollTop).toBe(startTop - 40);
-
-    await act(async () => {
-      scroller().dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: 40, bubbles: true }));
-      scroller().scrollTop = startTop;
-      scroller().dispatchEvent(new dom.window.Event("scroll"));
-    });
     expect(following).toBe(true);
-    expect(scroller().scrollHeight).toBe(anchoredHeight);
-    expect(scroller().scrollTop).toBe(startTop);
 
-    // As the reply grows, tail room shrinks 1:1 so total height stays bounded.
     const reply = Array.from({ length: 10 }, (_, i) => `Reply line ${i + 1}.`).join("\n\n");
     rows = turnView([...base, row("user-13", "user", "Short question"), row("a-13", "assistant", reply)], new Set());
     await render();
-    expect(scroller().scrollHeight).toBeLessThanOrEqual(anchoredHeight + 40);
-
-    // When the turn finishes / folds to a short final reply, tail room absorbs the shrink (no shift).
-    rows = turnView([...base, row("user-13", "user", "Short question"), row("a-13", "assistant", "Done.")], new Set());
-    await render();
-    expect(Math.abs(scroller().scrollHeight - anchoredHeight)).toBeLessThanOrEqual(4);
-
-    // Switching to another unsent chat adds no artificial room; switching back preserves the floor.
-    sessionId = "other-unsent-chat";
-    rows = turnView(base, new Set());
-    await render();
-    expect(scroller().scrollHeight).toBe(beforeHeight);
-
-    sessionId = "send-top-room";
-    rows = turnView([...base, row("user-13", "user", "Short question"), row("a-13", "assistant", "Done.")], new Set());
-    await render();
-    expect(Math.abs(scroller().scrollHeight - anchoredHeight)).toBeLessThanOrEqual(4);
+    expect(following).toBe(true);
+    expect(scroller().scrollTop).toBe(scrollerEnd(scroller()));
   } finally {
     await act(async () => root.unmount());
   }
