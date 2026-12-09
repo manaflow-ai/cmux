@@ -4,7 +4,7 @@ public import CmuxNextCloud
 public import CmuxNextCompat
 public import CmuxNextDaemon
 public import CmuxNextWakeups
-import Foundation
+public import Foundation
 public import Observation
 import os
 
@@ -46,7 +46,7 @@ public final class CloudSpaceMachines {
     public private(set) var machines = KeyedList<CloudSpaceMachine>()
     public let hub: CloudCarrierHub
     @ObservationIgnored private var onRemoved: (@MainActor (CloudSpaceMachine) -> Void)?
-    /// `cloud.machineIdlePauseMinutes`: the idle pause each new machine gets.
+    /// `cloud.spaceIdlePauseMinutes`: the idle pause each new machine gets.
     @ObservationIgnored public var idleMinutes: @MainActor () -> Int = { 30 }
     /// `cloud.defaultMachineSize` as a shape; nil for `auto` (``standardSize``).
     @ObservationIgnored public var machineSize: @MainActor () -> (cpu: Int, memoryMb: Int, diskMb: Int)? = { nil }
@@ -90,7 +90,7 @@ public final class CloudSpaceMachines {
     /// Boots a new machine for workspace `workspace` from `environment` and connects it. Throws the service's reason
     /// (a full plan, no credit, a refused environment); never falls back to This Mac.
     public func boot(environment: String, label: String, workspace: String, name: String) async throws -> CloudSpaceMachine {
-        guard let connection = host.local.connection, connection.supportsWorkspaceMachines else {
+        guard let connection = host.local.connection, await connection.supportsWorkspaceMachines else {
             throw CloudSpaceRefusal(CloudStrings.spaceNeedsDaemonUpdate)
         }
         // `cloud.defaultMachineSize`; `auto` is the standard start shape. A size above the plan is the service's refusal.
@@ -151,7 +151,7 @@ public final class CloudSpaceMachines {
             switch state {
             case .connected(let identity):
                 if let session = identity.sessionID {
-                    await record(machine, .running, session: session)
+                    await recordStep(machine, .running, session: session)
                 }
                 return machine.daemon
             case .failed(let message):
@@ -170,7 +170,7 @@ public final class CloudSpaceMachines {
         machine.status = "pausing"
         do {
             _ = try await host.op("cloud.machine.pause", Self.args(machine.machineID), UUID().uuidString, .script)
-            await record(machine, .pause)
+            await recordStep(machine, .pause)
             machine.disconnect()
             await hub.park(machine.machineID)
             machine.status = "paused"
@@ -184,7 +184,7 @@ public final class CloudSpaceMachines {
     /// The owning workspace reopened: the machine resumes and its daemon connects again.
     public func resume(_ machine: CloudSpaceMachine) async {
         do {
-            await record(machine, .resume)
+            await recordStep(machine, .resume)
             _ = try await host.op("cloud.machine.start", Self.args(machine.machineID), UUID().uuidString, .script)
             machine.status = "starting"
             machine.problem = nil
@@ -205,7 +205,7 @@ public final class CloudSpaceMachines {
             machine.problem = Self.reason(error)
             return false
         }
-        await record(machine, .delete)
+        await recordStep(machine, .delete)
         remove(machine)
         return true
     }
@@ -318,14 +318,14 @@ public final class CloudSpaceMachines {
         // Paused elsewhere (the idle pause, the CLI): no retry dials it awake, and the record follows. Started elsewhere:
         // it connects.
         if wasDialable, !machine.isDialable { machine.disconnect() }
-        if status == "paused", before != "paused" { Task { await record(machine, .pause) } }
+        if status == "paused", before != "paused" { Task { await recordStep(machine, .pause) } }
         if !wasDialable, machine.isDialable { Task { await connect(machine) } }
     }
 
     /// Records one life step of `machine` in the home daemon's personal state. The daemon refuses a step that does not
     /// follow (a machine the idle pause paused is already `paused`); the machine's real state is the service's, so a
     /// refusal is logged, never shown.
-    private func record(_ machine: CloudSpaceMachine, _ step: WorkspaceMachineStep, session: String? = nil) async {
+    private func recordStep(_ machine: CloudSpaceMachine, _ step: WorkspaceMachineStep, session: String? = nil) async {
         do {
             try await host.local.connection?.setWorkspaceMachine(machine.owner, step: step, sessionID: session)
         } catch {

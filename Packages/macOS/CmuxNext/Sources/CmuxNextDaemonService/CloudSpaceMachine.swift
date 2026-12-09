@@ -1,5 +1,6 @@
 public import CmuxNextCloud
 public import CmuxNextDaemon
+public import CmuxNextWakeups
 import Foundation
 public import Observation
 
