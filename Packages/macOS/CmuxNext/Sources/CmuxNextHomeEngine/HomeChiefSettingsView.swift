@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
 ///   inline editable Chief name pill + trailing pencil cue, and quiet host subtitle (`Runs on this Mac`
 ///   / `Runs in the cloud` + optional host switch).
 /// - Controls: borderless-at-rest picker rows for Harness, Model, Effort and (when supported) Speed;
-///   hairline divider; Show Chief Pet toggle and (for Cloud Chiefs) Primary Chief, Connections, and Automations.
+///   hairline divider; (for Cloud Chiefs) Primary Chief, Connections, and Automations.
 /// - Computer: hidden `computerRow` backing `attachedMachine` while `HomeChiefProfileView` renders the
 ///   Computer tab's live screen / gate card / control bar.
 /// - Footer: left-aligned `More settings ↗` opening full Settings > Chief (`onAllSettings`).
@@ -77,7 +77,7 @@ public final class HomeChiefSettingsView: NSView {
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
-    /// V3 quick controls below the hairline under Engine: `Show Chief Pet` and (Cloud) `Primary Chief`.
+    /// V3 quick controls below the hairline under Engine: (Cloud) `Primary Chief`.
     let quickDivider = HomeChiefHairlineView()
     let quickRows = NSStackView()
     let connectionsDivider = HomeChiefHairlineView()
