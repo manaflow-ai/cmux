@@ -113,11 +113,12 @@ struct WorkspaceComposeButton: View, Equatable {
             case nil: break
             }
         }
-        // `-cmux-mobile-open-compose`: the panel opens at launch (its captures in every look and size).
+        // `-cmux-mobile-open-compose`: the panel opens 2 s after launch, so a capture or its What's New clip shows the
+        // closed button first, then the morph (its captures in every look and size).
         .task(id: target != nil) {
             guard target != nil, CommandLine.arguments.contains("-cmux-mobile-open-compose"), !DebugLaunch.openedCompose else { return }
             DebugLaunch.openedCompose = true
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .seconds(2))
             setOpen(true)
         }
         #endif
@@ -248,7 +249,7 @@ struct WorkspaceComposeButton: View, Equatable {
         VStack(spacing: 0) {
             if let mac = target, let options {
                 // 1. Start something new: an agent chat, a terminal, an agent, a browser.
-                newAgentChat(on: mac)
+                newAgentChat
                 ComposeOptionButton(symbol: "apple.terminal", title: "New Terminal Workspace",
                                     detail: "A shell on \(displayName(mac))") { run { create(.terminal, nil) } }
                     .accessibilityIdentifier("workspaces.newTerminal")
@@ -298,7 +299,7 @@ struct WorkspaceComposeButton: View, Equatable {
     /// New Agent Chat ▸: a workspace whose only tab is the agent chat, in one of the Mac's workspace
     /// folders; acpmux on that Mac starts the chat there (`session/new {cwd}`). One Mac lists its
     /// folders; several list each Mac (the target first), then its folders.
-    @ViewBuilder private func newAgentChat(on mac: MacDevice) -> some View {
+    @ViewBuilder private var newAgentChat: some View {
         let destinations = Self.ordered(agentDestinations, first: target?.id)
         if destinations.count == 1, let only = destinations.first {
             Menu {
