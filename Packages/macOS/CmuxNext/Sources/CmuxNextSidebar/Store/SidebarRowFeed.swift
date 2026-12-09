@@ -51,8 +51,11 @@ public final class SidebarRowFeed {
         var make: Make
         /// The last mapped row; each write moves `revision` and lands in the kept section that holds the row.
         var row: SidebarWorkspace { didSet { revision &+= 1; kept?.rows[keptAt] = row } }
-        /// The section a pass kept the row in (``keep(_:asked:)``), and the row's place there.
+        /// The section a pass kept the row in (``keep(_:asked:owners:)``), and the row's place there.
         var kept: SidebarKeptRows?, keptAt = 0
+        /// The model the pass listed the row for when it kept that section (the bridge's workspace object). The row's
+        /// mapping holds the model, so no other model has its address while this entry maps it.
+        var owner: ObjectIdentifier?
         /// Moves with every write of `row`.
         var revision: UInt64 = 0
         /// The `revision` of the row the last pass got from `row(_:machine:make:)` (`fill` writes the row only
@@ -231,6 +234,7 @@ public final class SidebarRowFeed {
         if let entry = entries[id] ?? unparkedEntry(id) {
             if entry.pass == pass || entry.kept?.pass == pass { keptPass.twice = true }
             entry.make = make
+            entry.owner = nil // the make may map another model: `keep` names the one this pass listed
             entry.pass = pass
             entry.namedRevision = entry.revision
             return entry.row
@@ -240,15 +244,18 @@ public final class SidebarRowFeed {
         return stub
     }
 
-    /// Keeps the section the pass just named: `rows` as ``row(_:machine:make:)`` gave them, `asked` every workspace the
-    /// pass asked a listing of for it. A later pass that lists the same members there asks ``kept(_:)`` and names none
-    /// of them. Nil: the rows cannot be kept (one of them lists twice in this pass).
-    public func keep(_ rows: [SidebarWorkspace], asked: [WorkspaceID]) -> SidebarKeptRows? {
+    /// Keeps the section the pass just listed: `rows` as ``row(_:machine:make:)`` or ``standing(_:)`` gave them, `asked`
+    /// every workspace the pass asked a listing of for it, `owners` the model each row was listed for (in `rows`'
+    /// order; none: no row of it stands one by one). A later pass that lists the same members there asks
+    /// ``kept(_:)`` and names none of them; one that lists other members there asks ``standing(_:)`` for each.
+    /// Nil: the rows cannot be kept (one of them lists twice in this pass).
+    public func keep(_ rows: [SidebarWorkspace], asked: [WorkspaceID], owners: [ObjectIdentifier] = []) -> SidebarKeptRows? {
         let keep = SidebarKeptRows(rows: rows, asked: asked, generation: keptPass.generation, pass: pass)
+        var owner = owners.makeIterator()
         for (index, row) in rows.enumerated() {
             guard let entry = entries[row.id], entry.kept?.pass != pass else { return nil }
             entry.kept?.valid = false // the row's writes land in the new section from here on
-            (entry.kept, entry.keptAt) = (keep, index)
+            (entry.kept, entry.keptAt, entry.owner) = (keep, index, owner.next())
         }
         return keep
     }
@@ -258,8 +265,19 @@ public final class SidebarRowFeed {
     /// changed, a listing flipped, or a pass since did not keep it (its rows may have left the feed).
     public func kept(_ keep: SidebarKeptRows) -> [SidebarWorkspace]? {
         _ = listingFlips.epoch
-        // A kept section asks no listing: the rules whose reads changed run here, in the pass, as `lists` ran them.
-        // A flip names every section again, and `lists` then answers the new value.
+        runStaleListings()
+        guard keep.valid, keep.generation == keptPass.generation, keep.pass == pass &- 1 else { return nil }
+        keep.pass = pass
+        keptPass.used.append(keep)
+        keptPass.rows += keep.rows.count
+        keptPass.asked += keep.asked.count
+        return keep.rows
+    }
+
+    /// A kept section and a standing row ask no listing: the rules whose reads changed run here, in the pass, as
+    /// `lists` ran them. A flip names every section again, and `lists` then answers the new value.
+    private func runStaleListings() {
+        guard !staleListings.isEmpty else { return }
         let stale = staleListings
         staleListings.removeAll(keepingCapacity: true)
         for id in stale {
@@ -269,12 +287,30 @@ public final class SidebarRowFeed {
             if !listing.armed { unarmedListings.append(id) }
             if value != listing.value { (listing.value, keptPass.generation) = (value, keptPass.generation &+ 1) }
         }
-        guard keep.valid, keep.generation == keptPass.generation, keep.pass == pass &- 1 else { return nil }
-        keep.pass = pass
-        keptPass.used.append(keep)
-        keptPass.rows += keep.rows.count
-        keptPass.asked += keep.asked.count
-        return keep.rows
+    }
+
+    /// The members of a section whose members changed (one came, went or moved) that stand one by one: for each of
+    /// `members` (a workspace and the model the pass lists it for), its row as the feed holds it now, or nil for one
+    /// the pass has to name. A row stands when the last pass listed it for the same model, in this section or another
+    /// (it was in a section that pass named or kept, ``keep(_:asked:owners:)``), and nothing since lets no section
+    /// stand (the pass's inputs changed, a listing flipped, a pass ran with no fill). The pass asks no listing of a
+    /// standing row, makes no mapping for it and does not name it, so a section's change costs the rows that came,
+    /// not the section's (a chat that moved to the top of 1,000 loose rows named all 1,000). A workspace this pass
+    /// listed already does not stand: the pass names it, which marks the pass as listing a row twice.
+    public func standing(_ members: [(id: WorkspaceID, owner: ObjectIdentifier)]) -> [SidebarWorkspace?] {
+        _ = listingFlips.epoch
+        runStaleListings()
+        return members.map { member -> SidebarWorkspace? in
+            guard let entry = entries[member.id], entry.owner == member.owner, entry.pass != pass, let kept = entry.kept,
+                  kept.generation == keptPass.generation, kept.pass == pass &- 1 else { return nil }
+            entry.pass = pass
+            keptPass.stood += 1
+            if let listing = listings[member.id] {
+                listing.pass = pass
+                keptPass.asked += 1
+            }
+            return entry.row
+        }
     }
 
     /// `sections` with every row the last pass named filled in: a new row
@@ -295,8 +331,9 @@ public final class SidebarRowFeed {
     private func fillNow(_ sections: [SidebarSection]) -> [SidebarSection] {
         var parkedNow = false
         keptPass.filled = true
-        // With kept sections and every row named or kept, no row left the list: no walk. Else the kept rows count as named.
-        let left = keptPass.used.isEmpty || keptPass.twice || keptPass.rows + named.count != entries.count
+        // With kept sections or standing rows and every row named, kept or standing, no row left the list: no walk.
+        // Else the kept rows count as named (a standing row was marked as it stood).
+        let left = (keptPass.used.isEmpty && keptPass.stood == 0) || keptPass.twice || keptPass.rows + keptPass.stood + named.count != entries.count
         if left { for row in keptPass.used.lazy.flatMap(\.rows) { entries[row.id]?.pass = pass } }
         for (id, entry) in (left ? entries : [:]) where entry.pass != pass {
             entries[id] = nil
@@ -377,7 +414,7 @@ public final class SidebarRowFeed {
     /// it ran.
     private func armListings() -> Bool {
         var parkedNow = false
-        let left = keptPass.used.isEmpty || keptPass.twice || keptPass.asked + keptPass.listed != listings.count
+        let left = (keptPass.used.isEmpty && keptPass.stood == 0) || keptPass.twice || keptPass.asked + keptPass.listed != listings.count
         if left { for id in keptPass.used.lazy.flatMap(\.asked) { listings[id]?.pass = pass } }
         for (id, listing) in (left ? listings : [:]) where listing.pass != pass {
             listings[id] = nil

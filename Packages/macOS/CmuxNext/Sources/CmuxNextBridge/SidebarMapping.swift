@@ -153,22 +153,47 @@ public struct SidebarMapping {
         // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are what
         // the Home item in the top section shows; neither is also a workspace row (nxdog28)
         // while that item is in the layout (`hidesHomeWorkspace`).
-        let listed: [[WorkspaceModel]] = zip(daemonSections, held).map { section, held in
-            held != nil ? [] : section.workspaces.filter { workspace in
-                let lists = { (!hidesHomeWorkspace || !workspace.isAnyHome) && workspaceFilter(workspace) }
-                return listing?(workspace, lists) ?? lists()
+        // In a section whose members changed, a member the last pass listed stands as the feed holds its row
+        // (`SidebarKeptSections.Machine.standing`): no listing is asked of it and it is not named. `stood` holds, for
+        // each listed workspace of those sections in order, its standing row, or nil for one the pass names.
+        var listed: [[WorkspaceModel]] = []
+        var stood: [SidebarWorkspace?] = []
+        for (section, whole) in zip(daemonSections, held) {
+            guard whole == nil else {
+                listed.append([])
+                continue
             }
+            var standing = (keeps?.standing(in: section) ?? []).makeIterator()
+            var members: [WorkspaceModel] = []
+            for workspace in section.workspaces {
+                if let answer = standing.next(), let row = answer {
+                    members.append(workspace)
+                    stood.append(row)
+                    continue
+                }
+                let lists = { (!hidesHomeWorkspace || !workspace.isAnyHome) && workspaceFilter(workspace) }
+                guard listing?(workspace, lists) ?? lists() else { continue }
+                members.append(workspace)
+                stood.append(nil)
+            }
+            listed.append(members)
         }
         let workspaces = Array(listed.joined())
-        let makes = workspaces.map(batch.make)
-        let mapped = rowSource.map { source in zip(workspaces, makes).map { source($0, machine.id, $1) } }
-            ?? zip(workspaces, SidebarRowFeed.Make.rows(makes)).map { $1 ?? Self.unmapped($0, machine: machine.id) }
+        let naming: [WorkspaceModel] = zip(workspaces, stood).compactMap { workspace, row in row == nil ? workspace : nil }
+        let makes = naming.map(batch.make)
+        let fresh = rowSource.map { source in zip(naming, makes).map { source($0, machine.id, $1) } }
+            ?? zip(naming, SidebarRowFeed.Make.rows(makes)).map { $1 ?? Self.unmapped($0, machine: machine.id) }
+        var named = fresh[...]
+        let mapped: [SidebarWorkspace] = zip(workspaces, stood).map { workspace, row in
+            if let row { return row }
+            return named.popFirst() ?? Self.unmapped(workspace, machine: machine.id)
+        }
         var rest = mapped[...]
         var nodes: [SidebarNode] = []
         for (index, (section, members)) in zip(daemonSections, listed).enumerated() {
             let rows = held[index] ?? Array(rest.prefix(members.count))
             rest = rest.dropFirst(members.count)
-            if held[index] == nil { keeps?.keep(section, rows: rows) }
+            if held[index] == nil { keeps?.keep(section, rows: rows, listed: members) }
             if let group = section.group {
                 var made = SidebarGroup(
                     id: GroupID(group.id.rawValue),

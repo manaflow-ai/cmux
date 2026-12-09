@@ -7,8 +7,10 @@ public import CmuxNextSidebar
 /// for each one, whatever had changed, so a chat that finished in one group paid for the rows of every group (1,500
 /// in a large session, several times a second while agents work). Here each section of a machine is remembered with
 /// its members, the workspace objects in order. A pass that finds the same members in a section takes its rows from
-/// the feed as the feed holds them now (``SidebarRowFeed/kept(_:)``) and names none of them; a section whose members
-/// came, went or moved is named as before, and it alone.
+/// the feed as the feed holds them now (``SidebarRowFeed/kept(_:)``) and names none of them. In a section whose
+/// members came, went or moved, each member the last pass listed (there or in another section of the machine) stands
+/// as the feed holds its row (``SidebarRowFeed/standing(_:)``), and the pass names only the ones that came: a chat
+/// that a finished turn moves to the top of its section names no row, in a group of 1,000 as in one of 10.
 ///
 /// A row that a pass did not name keeps the mapping closure of the pass that named it, so nothing in that closure may
 /// be one pass's own value. Every row of a machine maps through one batch (`Machine.batch`) that takes each pass's
@@ -47,6 +49,8 @@ final class SidebarKeptSections {
         private weak var feed: SidebarRowFeed?
         private var values: [AnyHashable] = []
         private var asksListings = false
+        /// The last pass took the same values: its rows may stand, whole sections or one by one.
+        private var stands = false
         /// The sections of the last pass, and the ones this pass named or kept.
         private var last: [Key: Section] = [:]
         private var next: [Key: Section] = [:]
@@ -60,7 +64,8 @@ final class SidebarKeptSections {
         /// A pass of the machine begins. The last pass's sections may stand unless one of `values` changed: what the
         /// listing rule and the row source take by value.
         fileprivate func begin(options: SidebarMapping.FaceOptions, values: [AnyHashable], asksListings: Bool) {
-            last = values == self.values ? next : [:]
+            stands = values == self.values
+            last = stands ? next : [:]
             next = [:]
             (self.values, self.asksListings, asked) = (values, asksListings, true)
             batch.options = options
@@ -81,11 +86,20 @@ final class SidebarKeptSections {
             return rows
         }
 
-        /// Keeps `section` as the pass just named it: `rows` as the row source gave them.
-        func keep(_ section: DaemonSidebarSection, rows: [SidebarWorkspace]) {
+        /// For a section the pass does not keep whole (``rows(of:)`` answered nil): each member's row when it stands
+        /// as the feed holds it, nil for a member the pass has to name (one that came, or that does not list). Nil:
+        /// none stands (the pass's values changed, or the feed is gone).
+        func standing(in section: DaemonSidebarSection) -> [SidebarWorkspace?]? {
+            guard stands, let feed else { return nil }
+            return feed.standing(section.workspaces.map { (id: SidebarWorkspaceID($0.id), owner: ObjectIdentifier($0)) })
+        }
+
+        /// Keeps `section` as the pass just listed it: `rows` as the row source or the feed gave them, each for the
+        /// member of `listed` at its place.
+        func keep(_ section: DaemonSidebarSection, rows: [SidebarWorkspace], listed: [WorkspaceModel]) {
             guard let key = Self.key(section) else { return }
             let listings = asksListings ? section.workspaces.map { SidebarWorkspaceID($0.id) } : []
-            guard let kept = feed?.keep(rows, asked: listings) else { return }
+            guard let kept = feed?.keep(rows, asked: listings, owners: listed.map { ObjectIdentifier($0) }) else { return }
             next[key] = Section(members: section.workspaces, rows: kept)
         }
     }

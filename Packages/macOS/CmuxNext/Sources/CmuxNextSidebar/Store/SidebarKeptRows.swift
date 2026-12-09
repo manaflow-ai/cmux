@@ -1,5 +1,5 @@
 /// One section of the structural pass as the row feed keeps it from one pass to the next
-/// (``SidebarRowFeed/keep(_:asked:)``, ``SidebarRowFeed/kept(_:)``).
+/// (``SidebarRowFeed/keep(_:asked:owners:)``, ``SidebarRowFeed/kept(_:)``).
 ///
 /// The pass named every listed workspace on every run: one call, one mapping closure and one look-up a row, whatever
 /// changed, so a change to one group cost the whole session's rows again. A section whose members are the ones of the
@@ -38,9 +38,11 @@ struct SidebarKeptPass {
     var generation: UInt64 = 0
     /// The sections the current pass kept.
     var used: [SidebarKeptRows] = []
-    /// Their rows, and the workspaces they asked a listing of.
+    /// Their rows, and the workspaces they asked a listing of (a standing row's listing counts here too).
     var rows = 0
     var asked = 0
+    /// The rows the current pass took one by one in sections whose members changed (``SidebarRowFeed/standing(_:)``).
+    var stood = 0
     /// The listings the current pass asked itself (``SidebarRowFeed/lists(_:rule:)``).
     var listed = 0
     /// A fill ran since the last pass began. A pass with no fill after it named rows that nothing mapped: the next
@@ -54,6 +56,6 @@ struct SidebarKeptPass {
     mutating func begin() {
         if !filled { generation &+= 1 }
         used.removeAll(keepingCapacity: true)
-        (rows, asked, listed, filled, twice) = (0, 0, 0, false, false)
+        (rows, asked, stood, listed, filled, twice) = (0, 0, 0, 0, false, false)
     }
 }
