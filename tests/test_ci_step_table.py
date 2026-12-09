@@ -875,8 +875,7 @@ PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubun
 PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                           + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
                           + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
-# #78288: both jobs measured over 8 GiB (linux 11.3 GiB with OOM kills, web-browser 15.0 GiB), so with the overflow
-# switch on they read the L shape (vars.CI_OVERFLOW_LINUX_L) first, falling back to the 8 GiB one.
+# Both measure over the 4x8 overflow shape under pr-router.yml (11.3 and 15.0 GiB): the L label first (overflow_memory_floor.py).
 PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                                 + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
