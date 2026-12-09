@@ -15,10 +15,6 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
-from workflow_jobs import jobs as workflow_jobs  # noqa: E402
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
@@ -31,7 +27,6 @@ spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", SCRIP
 plan_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plan_module)
 
-COLD_X64 = "Hand a cold owned Linux x86_64 leg to the warm route"
 X86 = "build-linux / build x86_64-unknown-linux-musl"
 ARM = "build-linux / build aarch64-unknown-linux-musl"
 
@@ -52,11 +47,6 @@ class Plan(unittest.TestCase):
     def test_a_setup_step_failure_is_retried(self):
         target_set, _ = plan_module.plan([leg(X86, "failure", "Restore the Linux cargo cache"), leg(ARM, "success")])
         self.assertEqual(target_set, "linux-x86_64")
-
-    def test_the_cold_owned_x64_leg_retries_without_rebuilding_the_green_arm_leg(self):
-        x64 = leg(X86, "failure", COLD_X64)
-        self.assertEqual(plan_module.plan([x64, leg(ARM, "success")])[0], "linux-x86_64")
-        self.assertEqual(plan_module.plan([x64, leg(ARM, "failure", BUILD)])[0], "")
 
     def test_both_lost_legs_are_retried_together(self):
         self.assertEqual(plan_module.plan([leg(X86, "cancelled"), leg(ARM, "failure")])[0], "linux")
@@ -251,63 +241,6 @@ class Wiring(unittest.TestCase):
         start = self.text.index(f"\n  {name}:\n")
         following = re.search(r"\n  [a-z][a-z0-9-]*:\n", self.text[start + 1:])
         return self.text[start:start + 1 + following.start()] if following else self.text[start:]
-
-    def test_only_the_primary_owned_next_build_with_a_warm_retry_route_opts_in(self):
-        jobs = workflow_jobs(WORKFLOW)
-        key = "cold_linux_x64_reroute"
-        expression = jobs["build-linux"]["with"][key]
-        context = {
-            "github.repository": "manaflow-ai/cmux",
-            "github.ref": "refs/heads/feat-cmux-next",
-            "github.event_name": "workflow_dispatch",
-            "vars.RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64",
-            "vars.CMUX_TUI_FAT_RUNNER": "blacksmith-32vcpu-ubuntu-2404",
-        }
-        self.assertEqual(route(expression, context), "True")
-        self.assertEqual(route(expression, {**context, "github.event_name": "push"}), "True")
-        for name, value in {
-            "github.repository": "example/cmux",
-            "github.ref": "refs/heads/main",
-            "github.event_name": "pull_request",
-            "vars.RUNNER_POOLS.linux_32": "another-runner",
-            "vars.CMUX_TUI_FAT_RUNNER": "",
-        }.items():
-            with self.subTest(name=name):
-                self.assertEqual(route(expression, {**context, name: value}), "False")
-        self.assertNotIn(key, jobs["build-linux-retry"]["with"])
-
-    def test_the_owned_x64_leg_leaves_only_after_a_confirmed_cache_miss(self):
-        steps = workflow_jobs(PACKAGE)["build"]["steps"]
-        names = [step.get("name") for step in steps]
-        position = names.index(COLD_X64)
-        self.assertLess(names.index("Restore the cargo build from R2"), position)
-        self.assertLess(position, names.index(BUILD))
-        expression = steps[position]["if"]
-        context = {
-            "inputs.cold_linux_x64_reroute": True,
-            "inputs.lto": "fat",
-            "github.run_attempt": 1,
-            "matrix.own_vm": True,
-            "matrix.cross": True,
-            "matrix.target": "x86_64-unknown-linux-musl",
-            "runner.os": "Linux",
-            "runner.name": "owned",
-            "steps.r2-cargo-target.outcome": "success",
-        }
-        self.assertEqual(route(expression, context), "True")
-        for name, value in {
-            "inputs.cold_linux_x64_reroute": False,
-            "inputs.lto": "thin",
-            "github.run_attempt": 2,
-            "matrix.own_vm": False,
-            "matrix.target": "aarch64-unknown-linux-musl",
-            "runner.name": "blacksmith-32vcpu-ubuntu-2404",
-            "steps.stored.outputs.hit": "true",
-            "steps.r2-cargo-target.outcome": "failure",
-            "steps.r2-cargo-target.outputs.cache-matched-key": "dependency-cache-key",
-        }.items():
-            with self.subTest(name=name):
-                self.assertEqual(route(expression, {**context, name: value}), "False")
 
     def test_the_plan_runs_when_build_linux_failed_on_the_first_attempt(self):
         job = self.job("linux-retry-plan")

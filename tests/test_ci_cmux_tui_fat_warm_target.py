@@ -557,5 +557,94 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertIn("${POOL_DISK:-", str(record["run"]))
 
 
+# The cold owned Linux x86_64 leg hands off to the warm retry route (cmux#78031). These cases live here, not in
+# tests/test_cmux_tui_linux_retry_plan.py, which is cmux-infra's CI copy (.github/ci-infra.manifest): a cmux edit
+# there leaves the copy off the pinned bytes. cmux-infra can import them with the next pin bump.
+import importlib.util  # noqa: E402
+from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
+
+ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
+_plan_spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", ROOT / "scripts" / "ci" / "cmux_tui_linux_retry_plan.py")
+plan_module = importlib.util.module_from_spec(_plan_spec)
+_plan_spec.loader.exec_module(plan_module)
+COLD_X64 = "Hand a cold owned Linux x86_64 leg to the warm route"
+X86 = "build-linux / build x86_64-unknown-linux-musl"
+ARM = "build-linux / build aarch64-unknown-linux-musl"
+LINUX_BUILD = "Build cmux-tui (Linux cross)"
+
+
+def leg(name: str, conclusion: str, *failed: str, runner: str = "pool-9") -> dict:
+    legs = [{"name": "Set up job", "conclusion": "success"}]
+    legs += [{"name": s, "conclusion": "failure"} for s in failed]
+    return {"name": name, "conclusion": conclusion, "runner_name": runner, "steps": legs}
+
+
+class ColdLinuxX64Reroute(unittest.TestCase):
+    def test_the_cold_owned_x64_leg_retries_without_rebuilding_the_green_arm_leg(self):
+        x64 = leg(X86, "failure", COLD_X64)
+        self.assertEqual(plan_module.plan([x64, leg(ARM, "success")])[0], "linux-x86_64")
+        self.assertEqual(plan_module.plan([x64, leg(ARM, "failure", LINUX_BUILD)])[0], "")
+
+
+    def test_only_the_primary_owned_next_build_with_a_warm_retry_route_opts_in(self):
+        jobs = workflow_jobs.jobs(ARTIFACTS)
+        key = "cold_linux_x64_reroute"
+        expression = jobs["build-linux"]["with"][key]
+        context = {
+            "github.repository": "manaflow-ai/cmux",
+            "github.ref": "refs/heads/feat-cmux-next",
+            "github.event_name": "workflow_dispatch",
+            "vars.RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64",
+            "vars.CMUX_TUI_FAT_RUNNER": "blacksmith-32vcpu-ubuntu-2404",
+        }
+        self.assertEqual(route(expression, context), "True")
+        self.assertEqual(route(expression, {**context, "github.event_name": "push"}), "True")
+        for name, value in {
+            "github.repository": "example/cmux",
+            "github.ref": "refs/heads/main",
+            "github.event_name": "pull_request",
+            "vars.RUNNER_POOLS.linux_32": "another-runner",
+            "vars.CMUX_TUI_FAT_RUNNER": "",
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(route(expression, {**context, name: value}), "False")
+        self.assertNotIn(key, jobs["build-linux-retry"]["with"])
+
+
+    def test_the_owned_x64_leg_leaves_only_after_a_confirmed_cache_miss(self):
+        steps = workflow_jobs.jobs(WORKFLOW)["build"]["steps"]
+        names = [step.get("name") for step in steps]
+        position = names.index(COLD_X64)
+        self.assertLess(names.index("Restore the cargo build from R2"), position)
+        self.assertLess(position, names.index(LINUX_BUILD))
+        expression = steps[position]["if"]
+        context = {
+            "inputs.cold_linux_x64_reroute": True,
+            "inputs.lto": "fat",
+            "github.run_attempt": 1,
+            "matrix.own_vm": True,
+            "matrix.cross": True,
+            "matrix.target": "x86_64-unknown-linux-musl",
+            "runner.os": "Linux",
+            "runner.name": "owned",
+            "steps.r2-cargo-target.outcome": "success",
+        }
+        self.assertEqual(route(expression, context), "True")
+        for name, value in {
+            "inputs.cold_linux_x64_reroute": False,
+            "inputs.lto": "thin",
+            "github.run_attempt": 2,
+            "matrix.own_vm": False,
+            "matrix.target": "aarch64-unknown-linux-musl",
+            "runner.name": "blacksmith-32vcpu-ubuntu-2404",
+            "steps.stored.outputs.hit": "true",
+            "steps.r2-cargo-target.outcome": "failure",
+            "steps.r2-cargo-target.outputs.cache-matched-key": "dependency-cache-key",
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(route(expression, {**context, name: value}), "False")
+
+
+
 if __name__ == "__main__":
     unittest.main()
