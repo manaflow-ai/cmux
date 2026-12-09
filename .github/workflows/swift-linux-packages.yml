@@ -478,7 +478,7 @@ jobs:
     name: Mac fallback plan
     needs: swift-linux-packages
     if: always() && !cancelled() && github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
