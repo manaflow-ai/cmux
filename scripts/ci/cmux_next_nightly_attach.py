@@ -16,7 +16,7 @@ untagged cmux Dev simulator app (dev.cmux.mobile.dev, the default build space a 
     answered with Allow through the accessibility tree, as a person does
   4 PASS when the phone logs `demo step: live-terminal shown` (the Mac terminal is on the phone's screen)
 The token is in no argv, artifact or log. Exit 0 pass, 1 product failure, 3 rig failure (no NIGHTLY, recorder,
-session or Mac). Leo, 2026-11-28 (ask-ef11d55db3): "can't connect to cosmic-gray (NIGHTLY) on my connected iphone".
+session or Mac). Leo, 2026-11-28 (ask-ef11d55db3): "can't connect to [his Mac] (NIGHTLY) on my connected iphone".
 """
 from __future__ import annotations
 

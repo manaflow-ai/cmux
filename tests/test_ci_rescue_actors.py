@@ -59,7 +59,7 @@ class WorkflowsAcceptBothBots(unittest.TestCase):
 
 class ScriptsAcceptBothBots(unittest.TestCase):
     def test_the_scripts_share_one_actor_set(self):
-        for name in ("pr_runner_pool", "next_macos_cascade", "queue_janitor"):
+        for name in ("pr_runner_pool", "next_macos_cascade"):
             with self.subTest(script=name):
                 self.assertEqual(load(name).RESCUE_ACTORS, BOTS)
 

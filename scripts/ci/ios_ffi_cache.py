@@ -354,7 +354,12 @@ def install(src, dst):
         dst.unlink()
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir():
-        shutil.copytree(src, dst, symlinks=True)
+        # One clonefile(2) where the cache and the checkout share a volume (Leo, 2026-12-09: "an APFS clone / we
+        # should do this a lot more than we have"); a copy elsewhere.
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import apfs_clone
+        if not apfs_clone.clone_directory(src, dst):
+            shutil.copytree(src, dst, symlinks=True)
     else:
         shutil.copy2(src, dst)
 
@@ -613,7 +618,7 @@ def fleet_fetch(cache, key):
     return "fleet store%s, %d MiB in %.1f s" % (built, total >> 20, time.monotonic() - started)
 
 
-# The R2 seed tier (2026-11-29). Leo: "can we do faster iphone builds?" A try step (cnx-ios-try, his phone) missed
+# The R2 seed tier (2026-11-29). Leo: "can we do faster iphone builds?" A device-app step (the since-removed cnx-ios-try, his phone) missed
 # both tiers above and built the FFI for 394 s at 1e45d133, though ios-link-ffi-cache-seed.yml had put that exact
 # xcframework in R2 at 00:52:56Z, 17 minutes before the step started: every feat-cmux-next push seeds it there, and the
 # fleet key changes ~88 times a day (the toolchain and the ~53 path packages), so a step on a fresh worker or a new

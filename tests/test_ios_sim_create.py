@@ -122,6 +122,50 @@ elif args[:3] == ["list", "-j", "devices"]:
         self.assertEqual(len([c for c in calls if "create" in c]), 3)
         self.assertIn("could not create cmux-next-ios-sim in 3 attempts", run.stderr)
 
+    def test_runtime_path_missing_restarts_idle_core_simulator_service(self):
+        tmp = tempfile.TemporaryDirectory(prefix="cmux-sim-create-runtime-")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        binaries = root / "bin"
+        binaries.mkdir()
+        (binaries / "xcrun").write_text(r'''#!/usr/bin/env python3
+import json, os, sys
+calls = os.environ["CALLS"]
+with open(calls, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+args = [a for a in sys.argv[1:] if a != "simctl"]
+if args[:1] == ["create"]:
+    n = sum(1 for line in open(calls) if '"create"' in line)
+    if n == 1:
+        print("runtime path not found", file=sys.stderr)
+        raise SystemExit(1)
+    print("AAAAAAAA-0000-0000-0000-000000000001")
+''')
+        (binaries / "xcrun").chmod(0o755)
+        (binaries / "pgrep").write_text("#!/bin/sh\nexit 1\n")
+        (binaries / "pgrep").chmod(0o755)
+        (binaries / "launchctl").write_text(r'''#!/bin/sh
+printf '%s\n' "$*" >>"$LAUNCHCTL_CALLS"
+exit 0
+''')
+        (binaries / "launchctl").chmod(0o755)
+        (binaries / "sleep").write_text("#!/bin/sh\nexit 0\n")
+        (binaries / "sleep").chmod(0o755)
+        calls = root / "calls.jsonl"
+        launchctl_calls = root / "launchctl.txt"
+        harness = root / "create.sh"
+        harness.write_text("set -euo pipefail\n" + sim_create_block() + '\nudid="$(sim_create "$@")"\necho "$udid"\n')
+        env = {**os.environ, "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+               "CALLS": str(calls), "LAUNCHCTL_CALLS": str(launchctl_calls)}
+        env.pop("CMUX_CI_SIM_CREATE", None)
+        run = subprocess.run(["bash", str(harness), "cmux-next-ios-sim", "iPhone-17", "iOS-26-5"],
+                             env=env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.strip(), "AAAAAAAA-0000-0000-0000-000000000001")
+        self.assertEqual(json.loads(calls.read_text().splitlines()[0])[:2], ["simctl", "create"])
+        self.assertIn("user/", launchctl_calls.read_text())
+        self.assertIn("retrying", run.stderr)
+
     def test_the_steps_iphone_is_made_before_the_build(self):
         script = SCRIPT.read_text()
         self.assertIn("sim_name=cmux-next-ios-sim\n", script)

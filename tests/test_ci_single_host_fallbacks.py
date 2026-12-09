@@ -525,20 +525,26 @@ class SingleHostFallbacks(unittest.TestCase):
         """The findings for one job whose runs-on is VALUE (written as JSON, so any quote or `: ` in it stays)."""
         return self.scan({"x.yml": f"jobs:\n  a:\n    runs-on: {json.dumps(value)}\n"}, policy)
 
+    def fixture_policy(self) -> dict:
+        policy = load_declaration()
+        policy["single_host_prefixes"].append("glaeda-runner-fixture-")
+        return policy
+
     def test_review_f1_a_constant_fromjson_label_is_read(self) -> None:
-        """Review F1 on #40894: `fromJSON('["glaeda-runner-cmux22-new"]')` stayed unresolved and the label loop
+        """Review F1 on #40894: a constant fromJSON label stayed unresolved and the label loop
         read only resolved values, so the undeclared label passed. A constant fromJSON is its labels now."""
-        label = "glaeda-runner-cmux22-new"
+        label = "glaeda-runner-fixture-new"
+        policy = self.fixture_policy()
         for value in (f"${{{{ fromJSON('[\"{label}\"]') }}}}", f"${{{{ fromJSON('\"{label}\"') }}}}",
                       f"${{{{ fromJSON('{{\"mac\": \"{label}\"}}').mac }}}}",
                       f"${{{{ fromJSON('{{\"mac\": \"{label}\"}}')['MAC'] }}}}",
                       f"${{{{ github.event_name == 'push' && fromJSON('[\"self-hosted\", \"{label}\"]') || 'ubuntu-24.04' }}}}"):
             with self.subTest(runs_on=value):
-                findings = self.runs_on(value)
+                findings = self.runs_on(value, policy)
                 self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
-                policy = load_declaration()
                 policy["labels"][label] = {"fallback": "Blacksmith macOS", "after_minutes": 5}
                 self.assertEqual(self.runs_on(value, policy), [])
+                policy["labels"].pop(label)
 
     def test_review_f1_the_resolver_reads_a_constant_fromjson(self) -> None:
         wj = checker.load_workflow_jobs()
@@ -552,8 +558,8 @@ class SingleHostFallbacks(unittest.TestCase):
                 self.assertEqual(wj.expression_values(expression), expected)
 
     def test_review_f1_a_label_inside_an_unresolved_part_is_read(self) -> None:
-        label = "glaeda-runner-cmux22-new"
-        findings = self.runs_on(f"${{{{ fromJSON(needs.a.outputs.x || '[\"{label}\"]') }}}}")
+        label = "glaeda-runner-fixture-new"
+        findings = self.runs_on(f"${{{{ fromJSON(needs.a.outputs.x || '[\"{label}\"]') }}}}", self.fixture_policy())
         self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
 
     def test_review_f1_an_expression_the_resolver_cannot_settle_fails(self) -> None:
@@ -614,8 +620,8 @@ class SingleHostFallbacks(unittest.TestCase):
 
 
     def test_review_f3_a_literal_fromjson_runner_array_is_scanned(self) -> None:
-        label = "glaeda-runner-cmux22-review"
-        findings = self.runs_on(f"${{{{ fromJSON('[\"{label}\"]') }}}}")
+        label = "glaeda-runner-fixture-review"
+        findings = self.runs_on(f"${{{{ fromJSON('[\"{label}\"]') }}}}", self.fixture_policy())
         self.assertTrue([f for f in findings if f"{label} is a single-host label" in f], findings)
 
     def test_review_p2_an_unsettled_wrapped_reusable_input_is_not_accepted(self) -> None:
