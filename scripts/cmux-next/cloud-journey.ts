@@ -697,6 +697,13 @@ export async function http(method: string, url: string, body: unknown, headers: 
   return { status: res.status, body: parsed, headers: res.headers };
 }
 
+/** GitHub's OIDC token endpoint is a repeatable read and occasionally answers a transient 5xx or 429. */
+export const OIDC_TOKEN_ATTEMPTS = 3;
+export const OIDC_TOKEN_RETRY_DELAY_MS = 1_000;
+export function oidcTokenRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
 /** Lets a provider request still running after 60 s answer 202 instead of being held open (see settleBackground). */
 export const BACKGROUND_AFTER = { "x-freestyle-background-after-secs": "60" } as const;
 const BACKGROUND_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -751,7 +758,13 @@ export async function oidcSignIn(apiOrigin: string, env: Record<string, string |
   if (!url || !bearer) throw new Error("no GitHub Actions OIDC token: the job needs `permissions: id-token: write`");
   secrets.push(bearer);
   const sep = url.includes("?") ? "&" : "?";
-  const gh = await fetchJson("GET", `${url}${sep}audience=${encodeURIComponent(apiOrigin)}`, undefined, { authorization: `bearer ${bearer}` });
+  const tokenUrl = `${url}${sep}audience=${encodeURIComponent(apiOrigin)}`;
+  let gh: Answer;
+  for (let attempt = 0; ; attempt++) {
+    gh = await fetchJson("GET", tokenUrl, undefined, { authorization: `bearer ${bearer}` });
+    if (!oidcTokenRetryableStatus(gh.status) || attempt >= OIDC_TOKEN_ATTEMPTS - 1) break;
+    await sleep(OIDC_TOKEN_RETRY_DELAY_MS * (attempt + 1));
+  }
   if (gh.status !== 200 || typeof gh.body.value !== "string") throw new Error(`GitHub OIDC token HTTP ${gh.status}`);
   secrets.push(gh.body.value);
   const r = await fetchJson("POST", `${apiOrigin}/v1/auth/github-actions`, undefined, { authorization: `Bearer ${gh.body.value}` });
