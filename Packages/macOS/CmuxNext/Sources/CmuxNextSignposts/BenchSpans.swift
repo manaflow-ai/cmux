@@ -4,7 +4,8 @@ import Foundation
 /// new tab page in < 10 ms). DEBUG builds record into a bounded ring while a
 /// bench runs; release builds run the body and record nothing.
 @MainActor
-public enum BenchSpans {
+public struct BenchSpans {
+    public init() {}
     public struct Span: Sendable {
         public var name: String
         /// Milliseconds since the bench started.
