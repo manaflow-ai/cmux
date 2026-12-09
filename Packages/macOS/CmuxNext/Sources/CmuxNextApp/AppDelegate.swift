@@ -20,6 +20,7 @@ import CmuxNextPages
 import CmuxNextWebUpdates
 import CmuxNextPalette
 import CmuxNextPopups
+import CmuxNextRemoteLocalhostService
 import CmuxNextServer
 import CmuxNextSettings
 import CmuxNextSettingsWindow
@@ -459,6 +460,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.themes.start()
         services.themes.followChromeTheme(settings)
         services.remoteLocalhost.follow(settings)
+        services.hostURLOpens.start(.init(
+            daemons: { [weak services] in services?.machines.ssh.map(\.daemon) ?? [] },
+            attendedSecondsAgo: { [weak services] tab, machine in services?.notifications.typedAgo(tabID: tab, onMachine: machine) },
+            open: { url, terminal, tab in LinkRouter.shared.openTerminalLink(url, terminal: terminal, source: tab, explicit: true, background: true) != nil },
+            hold: { [weak services] message, open in
+                guard let window = services?.windows.active?.window else { return }
+                let toast = CmuxToast(id: "hostURLOpen", message: message, action: .init(title: HostURLOpenStrings.open), duration: .seconds(20), cause: .background)
+                CmuxToastCenter.shared.show(toast, in: window).onAction = open
+            },
+            notice: { [weak services] message in
+                guard let window = services?.windows.active?.window else { return }
+                _ = CmuxToastCenter.shared.show(CmuxToast(id: "hostURLOpen", message: message, cause: .background), in: window)
+            }))
         services.bookmarks.follow(settings)
         services.apps.start()
         Task {

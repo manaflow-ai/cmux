@@ -173,6 +173,21 @@ public final class LinkRouter {
         NSWorkspace.shared.openInBackground([url], withApplicationAt: app)
     }
 
+    /// Opens `url` with `app`: a plain open, or a launch with the profile arguments, which carry the URL
+    /// (`terminal.linkOpener`'s `app:` targets).
+    public func open(_ url: URL, launch: TerminalLinkOpenerLaunch, app: URL) {
+        guard !launch.arguments.isEmpty else {
+            open(url, withApplicationAt: app)
+            return
+        }
+        if recordsInstead("app:\(app.deletingPathExtension().lastPathComponent):\(launch.arguments.joined(separator: " "))") { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.arguments = launch.arguments
+        configuration.createsNewApplicationInstance = launch.newInstance
+        configuration.activates = true
+        NSWorkspace.shared.openApplicationInBackground(at: app, configuration: configuration)
+    }
+
     /// Opens a file or folder in its default app (a folder in Finder).
     public func openFile(_ file: URL) {
         if recordsInstead("default:" + file.path) { return }
