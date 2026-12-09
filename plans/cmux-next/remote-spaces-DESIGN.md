@@ -311,18 +311,15 @@ streams with their own acknowledgement, so reattach sends only what the client l
   loopback address is refused on both ends. A remote computer's page cannot reach this Mac's
   loopback or private networks.
 - One cookie and storage partition per (browser profile, computer).
-- **Finding the port is never required.** Three ways, in order of how often they are used:
-  a click on the URL the program printed; the port mark, read from the same printed text and
-  confirmed by a connection test; and typing `localhost:PORT` in the address bar of a tab of
-  that computer, which always works because the tab's computer decides the route. No
-  process scan is used.
-- **Things that are not a cmux browser tab** (a database client, another browser, a phone on
-  the LAN, a webhook into a dev server) use an explicit forward: a person names the port, in
-  either direction (a port on this Mac that reaches the host, or a port on the host that
-  reaches this Mac). A forward is listed with its state, survives a reconnect, binds to
-  loopback unless the person asks for more, and closes with its Space or by hand. The
-  address then differs from the service's own name, so a service that checks its host name
-  or certificate may refuse; the tab path has no such limit.
+- **No port forwards, no port mapping, nothing to set up.** A tab belongs to a computer. In
+  that tab `localhost:3000` is port 3000 of that computer: the same address the program
+  printed, the same origin, so sign-in redirects, cookies, host checks and hot reload behave
+  as they do on the computer itself. The tab shows whose `localhost` it is.
+- A person reaches a page by a click on the printed URL, by the port mark, or by typing the
+  address in a tab of that computer. The address bar of such a tab suggests the addresses
+  that computer's terminals printed. No process scan is used.
+- There is no forward command and no local listening port for the browser path. Reach from
+  programs other than the cmux browser is not part of this design.
 - Until the engine change ships, the existing in-app loopback proxy stays as the path. It is
   removed in the same release that ships the engine change.
 - A tab on the system web engine cannot do this today; a loopback link from a remote
