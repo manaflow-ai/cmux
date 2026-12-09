@@ -180,7 +180,7 @@ extension BrowserProfileBadge {
 /// browser profile, at the toolbar's right, outside the address bar (Leo 2026-11-22, "move it
 /// outside the omnibar"). It only draws: the button under it takes the press, the tooltip and
 /// the accessibility label.
-final class ProfileBadgeView: NSView {
+final class ProfileBadgeView: NSView, FontSmoothingRefreshable {
     /// The disc's side beside toolbar glyphs whose box is `glyph` wide: 4 pt past their ink (a filled
     /// disc reads smaller than a glyph of the same side), 20 pt at Standard; never past `limit`.
     static func side(forGlyph glyph: CGFloat, limit: CGFloat) -> CGFloat {
