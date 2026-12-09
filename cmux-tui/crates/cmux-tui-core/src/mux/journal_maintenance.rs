@@ -530,7 +530,72 @@ impl Mux {
             .unwrap_or_else(PoisonError::into_inner)
             .continue_legacy_kind_backfill()?;
         let records = self.backfill_sealed_reducer_records()?;
-        Ok(legacy || records)
+        let packs = self.pack_legacy_reducer_records()?;
+        Ok(legacy || records || packs)
+    }
+
+    /// One bounded slice of the move of an older build's kept reducer
+    /// records into packs (`session_journal::reducer_records`): a segment's
+    /// rows are read on a connection of the move's own, written as one pack,
+    /// and then deleted a few rows at a time, each write one short hold of
+    /// the registry lock. It needs no cursor: the oldest row left says where
+    /// it is. True while rows remain.
+    pub(super) fn pack_legacy_reducer_records(&self) -> anyhow::Result<bool> {
+        use crate::workspace_registry::session_journal::reducer_records::{
+            ReducerRecordPackStep, prepare_reducer_record_pack,
+        };
+        // The cleanup rebuilds every segment under a new id.
+        if self.output_cleanup_pending() {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        let mut reader = None;
+        let mut wrote = false;
+        let remains = loop {
+            if started.elapsed() >= REDUCER_RECORD_BACKFILL_BUDGET {
+                break true;
+            }
+            let step = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .plan_reducer_record_pack()?;
+            match step {
+                ReducerRecordPackStep::Done => break false,
+                ReducerRecordPackStep::Delete { segment_id, first } => {
+                    self.workspace_registry
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .delete_packed_reducer_rows(&segment_id, first)?;
+                }
+                ReducerRecordPackStep::Pack { segment_id, first } => {
+                    if reader.is_none() {
+                        let path = self
+                            .workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .session_journal_database_path()
+                            .context("the reducer record packs need a persistent session")?;
+                        reader = Some(crate::workspace_registry::open_registry_database_read_only(
+                            &path,
+                        )?);
+                    }
+                    let Some(reader) = reader.as_ref() else { continue };
+                    if let Some(prepared) = prepare_reducer_record_pack(reader, segment_id, first)?
+                    {
+                        self.workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .commit_reducer_record_pack(prepared)?;
+                    }
+                }
+            }
+            wrote = true;
+        };
+        if wrote {
+            self.request_registry_flush();
+        }
+        Ok(remains)
     }
 
     /// One bounded slice of the backfill of kept reducer records

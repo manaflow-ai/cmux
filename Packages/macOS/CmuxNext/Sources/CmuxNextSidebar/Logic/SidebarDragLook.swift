@@ -135,14 +135,14 @@ nonisolated struct SidebarDragLook {
     /// (`gapY`, `gapShift`) over the dragged rows. Nil when the splice cannot lay it out as `make` does; the list lays
     /// it out in full then: a filter, Group by Status, Folder or Recents, the session tree, a row limit, the chat
     /// history, a leaving row, a workspace listed twice, a move `reorder` refuses (another machine's section, a group
-    /// outside a machine), a section the move empties or that is empty, a group in or near the Archive, a document
-    /// section, and for a top-level slot a section with a top-level Done or Archived fold, a folded header or a group
-    /// under a collapsed one; for a slot in a group, a group the base does not draw.
+    /// in Favorites), a section the move empties or that is empty, a group in or near the Archive, and for a
+    /// top-level slot a document section, a section with a top-level Done or Archived fold, a folded header or a
+    /// group under a collapsed one; for a slot in a group (a pinned group's too), a group the base does not draw.
     func layout(to position: DropPosition, metrics: SidebarLayoutMetrics) -> SidebarLayout? {
         guard splices, let s = sections.firstIndex(where: { $0.id == position.section }) else { return nil }
         let section = sections[s]
         // The moves `reorder` refuses leave the rows where they were.
-        if position.group != nil, section.machine == nil { return nil }
+        if position.group != nil, !SidebarEdits.looksIntoGroups(of: section) { return nil }
         guard moving.allSatisfy({ SidebarEdits.canPlace($0.ws, in: section) }) else { return nil }
         // A section the move leaves with no node, or that had none: `make` draws it empty, or not at all.
         guard section.nodes.count - (looseLeaving[s] ?? 0) > 0 else { return nil }
