@@ -37,6 +37,7 @@ final class CloudService {
     /// This Mac's Cloud install principal (cx-wb5.64): install tokens for the credential relay;
     /// registered at sign-in, revoked at sign-out.
     @ObservationIgnored let installIdentity: MacInstallIdentity
+    @ObservationIgnored let hardwareAttest: MacHardwareAttestController
     /// Guest link owner tokens per share room API.
     @ObservationIgnored let shareInstalls: ShareInstalls
     /// `phone.cloudReplica`: this Mac's workspace list for phones while it is off.
@@ -82,24 +83,13 @@ final class CloudService {
         let clientVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let machineIO = auth.runningPersonCalls(on: CloudMachineIO(bundleResources: Bundle.main.resourceURL, cloudRoot: paths.root,
                                                                    work: work, daemonLink: machines.local.cloudAPILink))
-        let install = { @Sendable (api: URL, folder: String) in
-            MacInstallIdentity(
-                store: .forApp(directory: paths.root.appendingPathComponent(folder, isDirectory: true),
-                               service: "\(configuration.bundleID ?? "cmux").install-key\(configuration.runtimeSelection?.storageNamespace.map { "." + $0 } ?? "").\(api.host ?? "unknown")",
-                               team: CodeSigningTeam.current(), isDebugBuild: configuration.isDebugBuild, loginKeychain: loginKeychain),
-                transport: InstallHTTPTransport(baseURL: api, buildSpace: configuration.buildSpace, machineIO: machineIO),
-                deviceName: deviceName, clientVersion: clientVersion, buildSpace: configuration.buildSpace)
-        }
+        let install = MacInstallIdentity.appFactory(paths: paths, configuration: configuration, loginKeychain: loginKeychain,
+                                                    deviceName: deviceName, clientVersion: clientVersion, machineIO: machineIO)
         let identity = install(configuration.ownerAPIBaseURL(), "install")
         installIdentity = identity
-        let ownerAPI = configuration.ownerAPIBaseURL(), shareAPI = configuration.shareAPIBaseURL()
-        let shareDefault = shareAPI == ownerAPI ? identity : install(shareAPI, "install-share")
-        shareInstalls = ShareInstalls(root: paths.root, given: [(ownerAPI, identity), (shareAPI, shareDefault)], fallback: shareDefault,
-                                      accepts: { [configuration] in configuration.acceptsShareAPI($0) }, make: install)
-        machineAPI = CloudDaemon.workerMachines(baseURL: configuration.ownerAPIBaseURL(), accessToken: { try await auth.tokens().access },
-                                                teamID: { (try? await identity.installToken()).flatMap(MacInstallIdentity.team(ofToken:)) },
-                                                machineIO: machineIO, installToken: { try await identity.installToken() },
-                                                buildSpace: configuration.buildSpace)
+        hardwareAttest = MacHardwareAttestController(configuration: configuration, machineIO: machineIO, identity: identity)
+        shareInstalls = ShareInstalls.forApp(paths: paths, configuration: configuration, ownerIdentity: identity, make: install)
+        machineAPI = CloudDaemon.workerMachines(auth: auth, identity: identity, machineIO: machineIO)
         hostReplica = CloudHostReplicaFollower(origin: HomeCloudLease.origin(configuration.ownerAPIBaseURL()), clientVersion: clientVersion,
             installToken: { [installIdentity] in
                 let token = try await installIdentity.installToken()
@@ -164,6 +154,7 @@ final class CloudService {
                 lastScope = accountScope
                 if accountScope != nil {
                     AgentPaneTailCache.shared.resume()
+                    if switched { await self.hardwareAttest.reset() }
                     await self.shareInstalls.began(switched: switched, except: self.installIdentity)
                     await self.installSignedIn()
                     self.hands.start()
@@ -171,6 +162,7 @@ final class CloudService {
                 } else {
                     self.machines.cloudLimits = nil
                     self.planReadError = nil
+                    await self.hardwareAttest.reset()
                     await self.installIdentity.unbind()
                     for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
                     self.hands.stop()
@@ -180,7 +172,10 @@ final class CloudService {
         observers.append(Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
                 await AcpmuxEnvironment.relaySystemWake(build: LaunchIdentity.current().build) {
-                    if let self, self.auth.isSignedIn { self.readPlan(account: self.account) }
+                    if let self, self.auth.isSignedIn {
+                        self.readPlan(account: self.account)
+                        if let stackUser = self.auth.user?.id { self.triggerHardwareAttest(stackUser: stackUser) }
+                    }
                 }
             }
         })
@@ -193,7 +188,7 @@ final class CloudService {
         guard disabled != policyDisabled else { return }
         policyDisabled = disabled; credentialProvider?.setTurnedOff(disabled)
         policyTask?.cancel(); policyTask = nil
-        if !disabled, auth.isSignedIn {
+        if disabled { hardwareAttest.cancel() } else if auth.isSignedIn {
             policyTask = Task { [weak self] in
                 guard let self, auth.isSignedIn else { return }
                 await installSignedIn(); readPlan(account: account)
@@ -202,7 +197,7 @@ final class CloudService {
     }
 
     func stop() {
-        policyTask?.cancel(); planTask?.cancel(); policyTask = nil; planTask = nil
+        policyTask?.cancel(); planTask?.cancel(); policyTask = nil; planTask = nil; hardwareAttest.cancel()
         for observer in observers { observer.cancel() }; observers.removeAll()
         if let credentialEvents { machines.local.store.sideEvents.unsubscribe(credentialEvents) }; credentialEvents = nil
         credentialProvider?.stop()
@@ -240,6 +235,7 @@ final class CloudService {
         machines.cloudLimits = limits
         logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) state=\(answer["plan_state"]?.stringValue ?? "absent", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)")
         if let limits { planObserved(limits.planId) }
+        if let stackUser = auth.user?.id { triggerHardwareAttest(stackUser: stackUser) }
     }
 
     /// Runs an approval-gated Cloud app op (`cloud.environment.build`, `cloud.environment.delete`) with the person's confirmation.
@@ -277,6 +273,7 @@ final class CloudService {
         defer { isSigningOut = false }
         for hook in willSignOut { hook() }
         machines.cloudLimits = nil
+        await hardwareAttest.reset()
         if let stackUser = auth.user?.id {
             let auth = auth
             await installIdentity.signOut(stackUser: stackUser, session: { try await auth.tokens().access })
@@ -292,21 +289,22 @@ final class CloudService {
         do {
             try await installIdentity.signedIn(stackUser: stackUser, session: { try await auth.tokens().access })
             hostReplica.installReady()
+            triggerHardwareAttest(stackUser: stackUser)
         } catch {
             logger.error("install registration failed: \(String(describing: error), privacy: .public)")
+            triggerHardwareAttest(stackUser: stackUser, needsInstallReady: true)
         }
     }
 
+    private func triggerHardwareAttest(stackUser: String, needsInstallReady: Bool = false) {
+        guard mayCallCloud, !isSigningOut else { return }
+        let auth = auth
+        hardwareAttest.trigger(stackUser: stackUser, needsInstallReady: needsInstallReady,
+                               canAttest: { @MainActor [weak self] in self.map { $0.auth.isSignedIn && $0.auth.user?.id == stackUser && $0.mayCallCloud && !$0.isSigningOut } ?? false },
+                               sessionToken: { try await auth.tokens().access }, onInstallReady: { @MainActor [weak self] in self?.hostReplica.installReady() })
+    }
+
     func shareOwnerToken(api: URL?) async -> String? {
-        guard let stackUser = await auth.restoredUserID(), !policyDisabled, auth.managedTeamID == nil || auth.teamID != nil else { return nil }
-        let auth = auth, share = await shareInstalls.identity(for: api)
-        do {
-            try await share.signedIn(stackUser: stackUser, session: { try await auth.tokens().access })
-            let token = try await share.installToken()
-            return auth.user?.id == stackUser ? token : nil
-        } catch {
-            logger.error("share owner token failed: \(String(describing: error), privacy: .public)")
-            return nil
-        }
+        await shareInstalls.ownerToken(api: api, auth: auth, allowed: { !self.policyDisabled && (self.auth.managedTeamID == nil || self.auth.teamID != nil) })
     }
 }
