@@ -155,7 +155,7 @@ class Watch(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=str(self.tmp / "site"), FAKE_FREE_FILE=str(self.free))
         # Not -I: the sitecustomize that fakes statvfs is on PYTHONPATH.
         watch = subprocess.Popen([sys.executable, str(TOOL), "watch", "--dir", str(self.work), "--pid", str(step.pid),
-                                  "--interval", "0.2", "--grace", "2"], stderr=subprocess.PIPE, text=True, env=env)
+                                  "--interval", "0.2", "--grace", "2"], stderr=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL)
         self.addCleanup(lambda: watch.poll() is None and watch.kill())
         return step, int((self.tmp / "kid").read_text()), watch
 

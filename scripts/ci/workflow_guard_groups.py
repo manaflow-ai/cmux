@@ -220,7 +220,7 @@ ROUTING_POLICY_PATHS = frozenset({
     "scripts/ci/workload_entrypoints.py",
     "scripts/ci/cmux-workload-profiles.json",
     "tests/test_ci_change_areas.py",
-    "tests/test_ci_fork_runner_routing.py",
+    "tests/fork_runner_routing.py",
     "tests/test_ci_linux_guard_routing.py",
     "tests/test_ci_guard_workflow_structure.py",
 })
