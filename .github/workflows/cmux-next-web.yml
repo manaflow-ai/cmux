@@ -178,7 +178,7 @@ jobs:
         run: |
           set +e
           auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')
-          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin refs/heads/last-known-green:refs/remotes/origin/last-known-green >/dev/null 2>&1
+          git -c http.https://github.com/.extraheader= -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --no-tags origin refs/heads/last-known-green:refs/remotes/origin/last-known-green >/dev/null 2>&1
           unset auth GITHUB_TOKEN
           sha=$(git rev-parse refs/remotes/origin/last-known-green 2>/dev/null || true)
           case "$sha" in

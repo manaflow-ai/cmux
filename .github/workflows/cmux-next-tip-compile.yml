@@ -218,7 +218,7 @@ jobs:
           git -C state add -A
           git -C state -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com commit --quiet -m "tip compile of $GITHUB_REF_NAME: $what"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          timeout 120 git -C state -c http.extraheader="$auth" push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "HEAD:refs/cmux-ci/tip-compile/$GITHUB_REF_NAME"
+          timeout 120 git -C state -c http.https://github.com/.extraheader= -c http.https://github.com/.extraheader="$auth" push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "HEAD:refs/cmux-ci/tip-compile/$GITHUB_REF_NAME"
           echo "::notice::Recorded the $what for $GITHUB_REF_NAME."
 
   tell:

@@ -345,6 +345,6 @@ jobs:
             printf '%s\n' "$GITHUB_SHA" > "tip-$job/tip"
             git -C "tip-$job" add tip
             git -C "tip-$job" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com commit --quiet -m "last green base $job tip of $GITHUB_REF_NAME: $GITHUB_SHA"
-            timeout 120 git -C "tip-$job" -c http.extraheader="$auth" push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "HEAD:refs/cmux-ci/base-$job-tip/$GITHUB_REF_NAME"
+            timeout 120 git -C "tip-$job" -c http.https://github.com/.extraheader= -c http.https://github.com/.extraheader="$auth" push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "HEAD:refs/cmux-ci/base-$job-tip/$GITHUB_REF_NAME"
             echo "::notice::Recorded $GITHUB_SHA as the last green base $job tip of $GITHUB_REF_NAME."
           done
