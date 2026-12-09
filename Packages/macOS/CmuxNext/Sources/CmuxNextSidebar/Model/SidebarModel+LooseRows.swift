@@ -67,4 +67,30 @@ extension SidebarModel {
         for id in added where !gone.contains(id) { guard listedPaths(of: id).isEmpty else { return nil } }
         return sections
     }
+
+    /// Keeps the last set's one-row close or move (`rowRemoval`) good over a row patch written in place since: its
+    /// sections are the stored ones again, which hold the patched rows, and its `content` is the revision of that write.
+    /// A notification moves its workspace to the top and then changes that row (unread, the notification's text) before
+    /// the list shows the move; the patch voided the record, and the list laid every row out for one moved row, once
+    /// for each finished turn. A patch moves no row, so the record's places hold. `before`: `contentRevision` before
+    /// the write; a record that was not current then stays as it is. `storedSections`: the rows after it.
+    func carryRowRemoval(from before: UInt64, in storedSections: [SidebarSection]) {
+        guard let removal = rowRemoval, removal.to == sectionsRevision, removal.content == before else { return }
+        let stored = { (id: SectionID) in storedSections.first { $0.id == id } }
+        var insertion = removal.insertion
+        if let moved = insertion {
+            guard let section = stored(moved.section.id), section.nodes.count == moved.section.nodes.count else { return rowRemoval = nil }
+            insertion = SidebarRowInsertion(from: moved.from, to: moved.to, content: contentRevision, section: section, node: moved.node,
+                                            before: moved.before)
+        }
+        // In its own section a move's removal is that section without the row, which no stored section is: the list
+        // writes the insertion's section over it. A close's, and a move's to another section, is the stored one.
+        var section = removal.section
+        if insertion?.section.id != section.id {
+            guard let now = stored(section.id), now.nodes.count == section.nodes.count else { return rowRemoval = nil }
+            section = now
+        }
+        rowRemoval = SidebarRowRemoval(from: removal.from, to: removal.to, content: contentRevision, section: section, node: removal.node,
+                                       workspace: removal.workspace, insertion: insertion, before: removal.before)
+    }
 }

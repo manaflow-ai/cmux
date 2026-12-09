@@ -51,7 +51,7 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     var bandPins: [NSLayoutConstraint] = []
     var isBandActive: Bool { !bandPins.isEmpty }
     private var reportedChrome: (header: CGFloat, footer: CGFloat, leading: CGFloat, framed: Bool) = (-1, -1, -1, true)
-    let paintHold = PanePaintHold(owner: "pane.paint-hold"), stripHold = PaneStripHold(owner: "pane.strip-hold")
+    let paintHold = PanePaintHold(owner: "pane.paint-hold", journal: { InputJournal.shared.append(window: nil, .content(tab: "-", event: $0)) }), stripHold = PaneStripHold(owner: "pane.strip-hold")
     var holdKeepsStrip = false
     var launchImageView: NSView?
     var launchImageSizes: [CGSize] = []
