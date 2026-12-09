@@ -4,6 +4,11 @@
     "about": "CI v2 merge tiers (cmuxterm-hq docs/rfd/0013-ci-v2.md). With switch on, merge_hold and next-autoland do not wait for a queued or running check of a post_merge workflow on a pull request into feat-cmux-next; a finished red of one still holds the merge. Each one also runs after the merge (after_merge), where the base-red watch names the owner of a red, who reverts or fixes forward. switch off: every check holds the merge until it finishes, as before. Switched on 2026-11-21 under Leo's \"id rather we simply cut stuff now and revisit later\"; revert that one line to switch off.",
     "switch": "on",
     "post_merge": {
+      "transcript-replay-perf-report.yml": {
+        "workflow": "transcript-replay perf report",
+        "after_merge": "push to feat-cmux-next for the same paths (its own push trigger); pr_router.json post_merge_only keeps it off pull requests",
+        "why": "report only: it never fails a pull request; p50 5.3 min, p90 17.6 min on 88 PR runs in 7 days to 2026-12-09 (.github/pr-slow-checks.json)"
+      },
       "cmux-tui-spec.yml": {
         "workflow": "cmux-tui spec inventory",
         "after_merge": "the post-merge batch runs suite cmux-tui-spec, same paths; every job a pull request runs (changes, acpmux tests) also runs there",
