@@ -87,6 +87,8 @@ extension TabDragSession {
         /// when the daemon refuses the move.
         var revealedEarly = false
         var revealedFrom: String?
+        /// A landing card that holds still until its strip lists the dropped tab (`TabDragSession.take`).
+        var awaited: HandOver?
         weak var workspaceSidebar: SidebarTabDropTarget?
         /// The layout previewing a merge of the dragged workspace.
         weak var workspaceLayout: LayoutTabDropTarget?

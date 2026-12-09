@@ -50,6 +50,7 @@ extension TabDragSession {
             moving = true
         }
         current.ghost.render(current.motion)
+        if current === landing, awaitsStrip(current) { return true }
         guard !moving else { return true }
         if current === landing { finishLanding() }
         return false
@@ -110,9 +111,16 @@ extension TabDragSession {
             moveSourceWorkspace(outcome, drag: drag)
             land(drag, at: drag.source.screenFrame, cardness: 0, opacity: 0, scale: 1)
         default:
-            drag.settleDrop = winner?.provider.dropEnded(committed: winner?.proposal)
+            // A tab's card over a strip's slot hands the tab to the strip, which starts it where the card stands.
+            let hand = handOver(drag, outcome: outcome)
+            if let hand {
+                drag.settleDrop = hand.strip.dropEnded(committed: winner?.proposal, card: hand.card)
+            } else {
+                drag.settleDrop = winner?.provider.dropEnded(committed: winner?.proposal)
+            }
             guard let transaction = drag.lifecycle.beginCommit() else { return land(drag, at: drag.motion.targetRect, cardness: 0, opacity: 0, scale: 1) }
             execute(outcome, drag: drag, transaction: transaction)
+            if let hand, take(drag, hand) { return }
             if let slot = winner?.proposal.ghostFrame {
                 land(drag, at: slot, cardness: 0, opacity: 1, scale: 1)
             } else {

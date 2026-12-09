@@ -121,6 +121,15 @@ package final class TabDragGhostPanel {
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
+    /// Takes the ghost's picture off screen in this turn's commit, the one that shows what took its place (a strip's
+    /// tab taking over from a dropped card: `TabDragSession.handOver`). `close()` orders the panel out by a window
+    /// call, which is no part of that commit.
+    package func hide() {
+        root.alphaValue = 0
+    }
+
+    package var isHidden: Bool { root.alphaValue == 0 }
+
     package func close() {
         panel.orderOut(nil)
         ThemeScope.app.removeResponder(self)
