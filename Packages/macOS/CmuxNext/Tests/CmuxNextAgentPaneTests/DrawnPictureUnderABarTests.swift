@@ -4,7 +4,7 @@ import CmuxNextTestSupport
 import Testing
 @testable import CmuxNextAgentPane
 
-/// Aziz 2026-12-07 (page and tab transitions: "Check whether Markdown files trigger an edge case"). A page tab that
+/// User 2026-12-07 (page and tab transitions: "Check whether Markdown files trigger an edge case"). A page tab that
 /// waited drawn and then went hidden comes back with a picture of its last frame under it (``AgentPageDrawnParking``).
 /// The picture is the page's; a Markdown tab's page lies under the tab's own bar, and the picture drew at the pane's
 /// top: the switch back showed the page's first row on the bar's line until the page drew (film of a bench build,

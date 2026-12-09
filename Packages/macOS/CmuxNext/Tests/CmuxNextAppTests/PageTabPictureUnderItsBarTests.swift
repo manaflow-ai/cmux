@@ -6,7 +6,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Aziz 2026-12-07 (page and tab transitions: "Check whether Markdown files trigger an edge case"). A page tab that
+/// User 2026-12-07 (page and tab transitions: "Check whether Markdown files trigger an edge case"). A page tab that
 /// went hidden while it waited comes back with a picture of its page under it (`AgentPageDrawnParking`). A Markdown
 /// tab's page lies under the tab's own bar, and the picture drew at the pane's top: the page's first row showed on
 /// the bar's line until the page drew (film of a bench build, 2026-12-08). The tab says where its page's pixels go
