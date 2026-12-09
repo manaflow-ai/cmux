@@ -573,6 +573,7 @@ jobs:
         env:
           # The App Store signing key (scripts/ci/store-signing-key.sh): a 0600 file for this step only.
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
+          CMUX_CLOUD_V2_BRIDGE_TARGET: universal
         run: |
           set -euo pipefail
           scripts/ci/store-signing-key.sh start
@@ -587,6 +588,9 @@ jobs:
             scripts/cmux-next/build-web-bundles.sh --force
           fi
           scripts/cmux-next/build-web-bundles.sh --verify
+          if [ -x scripts/cmux-next/build-cloud-v2-bridge.sh ] && [ -f cloud-ts/apps/cmux-bridge/src/main.ts ]; then
+            scripts/cmux-next/build-cloud-v2-bridge.sh
+          fi
 
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
       # (bin/optchat-chief), the iPhone host (bin/cmux-mobile-host) and the Screen Sharing helper

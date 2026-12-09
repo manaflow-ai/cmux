@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Body of check-version-surfaces.sh: check-version-surfaces.py <app> <expected version>."""
-import os, plistlib, re, subprocess, sys
+import errno, os, plistlib, re, subprocess, sys
 
 app, expected = sys.argv[1], sys.argv[2]
 bad = []
@@ -36,7 +36,15 @@ for name, program, required in surfaces:
         continue
     try:
         out = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except OSError as error:
+        # Thin cross-arch variant (e.g. x86_64 verified on an arm64 runner without Rosetta):
+        # the matching and universal variants verify --version on the same binary.
+        if error.errno == getattr(errno, "EBADARCH", 86):
+            checked.append(f"bin/{name} skipped (non-host arch)")
+            continue
+        bad.append(f"Contents/Resources/bin/{name} --version: {error}")
+        continue
+    except subprocess.TimeoutExpired as error:
         bad.append(f"Contents/Resources/bin/{name} --version: {error}")
         continue
     line = out.strip().splitlines()[0] if out.strip() else ""

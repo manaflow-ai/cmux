@@ -17,7 +17,9 @@
 # node_modules and no install.
 #
 # CMUX_CLOUD_V2_BRIDGE_TARGET names another bun target (bun-darwin-arm64,
-# bun-darwin-x64, ...); the default is the host's. The app is arm64 only.
+# bun-darwin-x64, universal, ...); when unset, ARCHS / NIGHTLY_COMPILE_ARCHS
+# containing both arm64 and x86_64 selects universal (lipo of arm64 + x64),
+# x86_64 alone selects bun-darwin-x64, and otherwise the host default is used.
 # scripts/cmux-next/bundle-acpmux.sh places the output in the app, and
 # scripts/sign-cmux-bundle-helpers.sh signs it with every other Mach-O in bin/
 # (cmux-helper.entitlements allows the JIT bun's runtime needs).
@@ -27,6 +29,22 @@ ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 SRC="$ROOT/cloud-ts"
 OUT="$SRC/out/cmux-cloud-v2-bridge"
 TARGET="${CMUX_CLOUD_V2_BRIDGE_TARGET:-}"
+if [ -z "$TARGET" ]; then
+  archs_hint="${ARCHS:-${NIGHTLY_COMPILE_ARCHS:-}}"
+  has_arm64=0
+  has_x86_64=0
+  case " $archs_hint " in
+    *" arm64 "*) has_arm64=1 ;;
+  esac
+  case " $archs_hint " in
+    *" x86_64 "*) has_x86_64=1 ;;
+  esac
+  if [ "$has_arm64" = 1 ] && [ "$has_x86_64" = 1 ]; then
+    TARGET="universal"
+  elif [ "$has_x86_64" = 1 ]; then
+    TARGET="bun-darwin-x64"
+  fi
+fi
 MODE=build
 case "${1:-}" in
   "") ;;
@@ -74,10 +92,17 @@ command -v bun >/dev/null 2>&1 || { echo "error: the Cloud v2 bridge needs bun o
 unset BUN_OPTIONS
 mkdir -p "$SRC/out"
 tmp="$OUT.tmp.$$"
-trap 'rm -f "$tmp"' EXIT
+tmp_arm64="$OUT.tmp.arm64.$$"
+tmp_x64="$OUT.tmp.x64.$$"
+trap 'rm -f "$tmp" "$tmp_arm64" "$tmp_x64"' EXIT
 (
   cd "$SRC"
-  if [ -n "$TARGET" ]; then
+  if [ "$TARGET" = "universal" ]; then
+    command -v lipo >/dev/null 2>&1 || { echo "error: universal Cloud v2 bridge needs lipo on PATH" >&2; exit 1; }
+    bun build --compile --target=bun-darwin-arm64 apps/cmux-bridge/src/main.ts --outfile "$tmp_arm64"
+    bun build --compile --target=bun-darwin-x64 apps/cmux-bridge/src/main.ts --outfile "$tmp_x64"
+    lipo -create -output "$tmp" "$tmp_arm64" "$tmp_x64"
+  elif [ -n "$TARGET" ]; then
     bun build --compile --target="$TARGET" apps/cmux-bridge/src/main.ts --outfile "$tmp"
   else
     bun build --compile apps/cmux-bridge/src/main.ts --outfile "$tmp"
