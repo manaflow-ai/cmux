@@ -19,6 +19,9 @@
 
 use super::*;
 
+#[path = "interrupt_cause.rs"]
+mod interrupt_cause;
+
 /// What the agent reads after a stop the person did not make: what made it, and that no one
 /// asked it to stop or wait. Never says "user" (the word the harness's own stop text blames);
 /// `cause` reads after "came from".
@@ -72,13 +75,24 @@ pub(super) fn remote_floor(reason: &str) -> String {
     format!("acpmux's remote-control policy ending this Web turn ({reason})")
 }
 
-/// The cause of a turn ended for an API error the harness kept retrying (`error`, its words).
+/// The cause of a turn ended for an API error the harness kept retrying (`error`, its words),
+/// named for what the words say: a 429 only when they say one (`interrupt_cause.rs`).
 pub(super) fn api_error(error: &str) -> String {
-    let error = error.trim();
-    if error.is_empty() {
-        return "an API error: acpmux stopped waiting out the harness's retries".to_owned();
+    interrupt_cause::api_error(error)
+}
+
+/// The cause of a turn whose agent process ended on its own mid-turn (`interrupt_cause.rs`).
+pub(super) fn harness_exited(code: Option<i32>, last: Option<&str>) -> String {
+    interrupt_cause::harness_exited(code, last)
+}
+
+/// [`set`], unless a cause not said yet is already held: the first one is what ended the turn
+/// (a stall's cancel, say, before the process it cancelled exits).
+pub(super) fn set_unless_said(session: &Session, cause: impl Into<String>) {
+    let mut held = session.cut_cause.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held.is_none() {
+        *held = Some(cause.into());
     }
-    format!("an API error ({error}): acpmux stopped waiting out the harness's retries")
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
