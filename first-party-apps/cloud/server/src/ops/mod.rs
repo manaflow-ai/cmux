@@ -417,8 +417,8 @@ impl<C: ControlPlane> Server<C> {
         crate::api::events::apply(&mut self.projection, event, data)
     }
 
-    /// Runs one request. A signed-out answer also forgets every
-    /// replayable result and every cached link fact of the old session.
+    /// Runs one request. A signed-out status ends the old session's links
+    /// and forgets its replayable results and cached link facts.
     pub fn handle(&mut self, request: &Request) -> Result<Value, CloudError> {
         let outcome = self.handle_signed(request);
         if canonical_name(&request.op) == Some("cloud.auth.status") {
@@ -426,6 +426,10 @@ impl<C: ControlPlane> Server<C> {
                 Ok(value) => {
                     let signed_in = value["signedIn"].as_bool().unwrap_or(false);
                     let team = value["team"].as_str().map(str::to_owned);
+                    if !signed_in {
+                        self.attach.supervisor.disconnect_all("signed out of cmux Cloud");
+                        self.ledger.clear();
+                    }
                     self.update_auth_identity(signed_in, team);
                 }
                 Err(error) if error.code == codes::AUTH_REQUIRED => {
