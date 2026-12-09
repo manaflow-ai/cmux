@@ -147,7 +147,8 @@ def main() -> int:
                 spans.setdefault(file, []).append(inline_body(text, m.end() - 1))
             line = text.count("\n", 0, m.start()) + 1
             where = f"{file.relative_to(ROOT)}:{line}"
-            shard = re.match(r"all\(test, acpmux_tests_(\w+)\b", cond)
+            # The shard cfg may sit anywhere in all(test, ...): `all(test, unix, acpmux_tests_rest)` gates too.
+            shard = re.search(r"\bacpmux_tests_(\w+)\b", cond) if re.match(r"all\(test\b", cond) else None
             if not shard and text[m.end() - 1] == ";":
                 child = module_file(file, name, attrs)
                 shard = inner_shard(child) if child else None
