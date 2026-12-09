@@ -44,7 +44,7 @@ base_log="$log.base"
 (cd "$wt/cmux-tui" && cargo test --locked -p cmux-config > "$base_log" 2>&1) || true
 new_failures="$(comm -23 <(failed "$log") <(failed "$base_log"))"
 if [[ -n "$new_failures" ]]; then
-  echo "::error title=cmux-config tests::fails here and passes on the base ($base): $(paste -sd ' ' <<<"$new_failures"). Teach cmux-tui/crates/cmux-config the settings change (a choice retired from the schema, a key renamed) before it lands."
+  echo "::error title=cmux-config tests::fails here and passes on the base ($base): $(printf '%s\n' "$new_failures" | paste -sd ' ' -). Teach cmux-tui/crates/cmux-config the settings change (a choice retired from the schema, a key renamed) before it lands."
   exit 1
 fi
 echo "::warning title=cmux-config tests::also red on the base ($base), base debt, not this change's: $(failed "$log" | paste -sd ' ')"
