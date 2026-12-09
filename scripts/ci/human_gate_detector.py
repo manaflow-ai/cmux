@@ -33,11 +33,9 @@ STATIC_EXEMPT = {
     ("cmux-next-size-budget.yml", "*"): "reusable: started only by pr-router.yml's size-budget job, which is agent-only",
     ("swift-acpmux-protocol.yml", "ratchet"): "reusable: on pull requests started only by pr-router.yml's swift-logic-ratchet job, agent-only",
 }
-# Required contexts that are normal CI (or the CLA, which every contributor signs). `web / Web status` is the
-# web build, typecheck and test verdict (ci-web.yml web-status), required on main since 2026-12-07; every pull
-# request reports it, passing in seconds when no web file changed.
+# Required contexts that are normal CI (or the CLA, which every contributor signs).
 NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied",
-                   "clippy (changed cmux-tui packages)", "React Doctor (changed React projects)", "web / Web status"}
+                   "clippy (changed cmux-tui packages)", "React Doctor (changed React projects)"}
 AGENT_STATUSES = ("cmux/land-tier", "cmux/ui-proof", "cmux/ios-fast", "risk evidence", "private-names",
                   "language-boundaries", "merge freeze", "Swift logic", "ratchet", "size budget", "next-autoland")
 
