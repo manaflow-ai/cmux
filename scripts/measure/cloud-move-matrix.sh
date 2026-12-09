@@ -29,7 +29,6 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/cloud-move-matrix"
 rm -rf "$out" && mkdir -p "$out"
-claude_model=stub
 dmg="" build="" build_at="" backend="" machine="" scenarios=light harness=claude,codex
 for arg in "$@"; do
   case "$arg" in
@@ -40,8 +39,6 @@ for arg in "$@"; do
     harness=*) harness="${arg#harness=}" ;;
     backend=*) backend="${arg#backend=}" ;;
     machine=*) machine="${arg#machine=}" ;;
-    laps=*) export CMM_LAPS="${arg#laps=}" ;;
-    claude-model=*) claude_model="${arg#claude-model=}" ;;
     large-mib=*)
       large_mib="${arg#large-mib=}"
       [[ "$large_mib" =~ ^[0-9]{1,3}$ ]] && (( large_mib >= 1 && large_mib <= 360 )) || { echo "large-mib takes 1-360" >&2; exit 2; }
@@ -59,8 +56,6 @@ if [[ -z "$backend" ]]; then
   esac
 fi
 [[ "$scenarios" =~ ^[a-z,-]+$ ]] || { echo "scenarios= takes a comma list of names" >&2; exit 2; }
-[[ "${CMM_LAPS:-5}" =~ ^[0-9]{1,3}$ ]] || { echo "laps= takes a number" >&2; exit 2; }
-[[ "$claude_model" =~ ^(stub|real)$ ]] || { echo "claude-model= takes stub or real" >&2; exit 2; }
 [[ -z "$machine" || "$machine" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "machine= takes a Cloud machine name" >&2; exit 2; }
 [[ "$harness" =~ ^(claude|codex)(,(claude|codex))?$ ]] || { echo "harness= takes claude, codex or both" >&2; exit 2; }
 case "$backend" in staging|prod) export CMUX_NEXT_CLOUD_BACKEND="$backend" ;; default) unset CMUX_NEXT_CLOUD_BACKEND ;;
@@ -74,7 +69,6 @@ side="$root/scripts/cmux-next/side-instance.sh"
 name="movematrix"
 cleanup() {
   [[ -n "${codex_stub_pid:-}" ]] && kill "$codex_stub_pid" >/dev/null 2>&1
-  [[ -n "${claude_stub_pid:-}" ]] && kill "$claude_stub_pid" >/dev/null 2>&1
   [[ -n "${app:-}" && -n "${config:-}" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
     --app "$app" --config "$config" --out "$out" >/dev/null 2>&1
   "$side" stop "$name" >/dev/null 2>&1 || true
@@ -177,25 +171,7 @@ claude_profile=()
 # platform that issued the copy's token. Any other URL is a plain endpoint with no key (run 47583277018: "no key",
 # then every claude row "Not logged in").
 cmux_models="https://cmux-platform-production.debussy.workers.dev/v1/inference"
-claude_stub_arg=()
-# Leo, 2026-12-08: "i have told you all to ffucking stub shit forever". The claude rows answer from the same model stub
-# as the codex rows (Anthropic Messages): a profile whose endpoint is the stub on this Mac, and on the machine the
-# Claude Code settings the python rig writes (--claude-stub). claude-model=real keeps the cmux models profile.
-if [[ ",$harness," == *",claude,"* && "$claude_model" == stub ]]; then
-  if cstub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/claude-home" "$out" 2>"$out/claude-stub.err")"; then
-    claude_stub_pid="${cstub##* }"; claude_port="$(printf "%s\n" "$cstub" | sed -n 's/^port \([0-9]*\) .*/\1/p')"
-    if printf 'cmm-stub-key\n' | "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "http://127.0.0.1:$claude_port" \
-        --model stub-sonnet,stub-sonnet,stub-sonnet --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
-      claude_profile=(--claude-profile cmm-claude); claude_stub_arg=(--claude-stub)
-      echo "CMM claude runs on the model stub (profile cmm-claude, port $claude_port)"
-    else
-      echo "CMM claude stub profile refused: $(tail -n 1 "$out/claude-stub-profile.log")"
-    fi
-  else
-    echo "CMM claude stub refused: $(tail -n 1 "$out/claude-stub.err")"
-  fi
-fi
-if [[ ",$harness," == *",claude,"* && "$claude_model" == real ]]; then
+if [[ ",$harness," == *",claude,"* ]]; then
   # The add needs a model (run 47558204361: "cmux acp: model is required"); the three fill Claude Code's
   # Opus, Sonnet and Haiku slots, the first the default. They must be ids of the router's catalog
   # (cmux-platform src/server/inference/Catalog.ts): claude-* ids are 404 model.not_found there, and the
@@ -260,7 +236,7 @@ elif [[ "$ready" == 2 ]]; then
 else
   python3 scripts/measure/cloud-move-matrix.py --app "$app" --control-socket "$("$side" socket "$name")" \
     --scenario "$scenarios" --harness "$harness" ${machine:+--machine "$machine"} ${claude_profile[@]+"${claude_profile[@]}"} \
-    ${harness_down[@]+"${harness_down[@]}"} ${codex_stub_pid:+--codex-stub} ${claude_stub_arg[@]+"${claude_stub_arg[@]}"} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
+    ${harness_down[@]+"${harness_down[@]}"} ${codex_stub_pid:+--codex-stub} --work "$work/matrix" --out "$out" 2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
 fi
 if [[ "$status" != 0 ]]; then

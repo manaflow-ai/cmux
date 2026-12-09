@@ -110,7 +110,7 @@ start_watchdog() {
     # The verb was killed outright (its EXIT trap never ran): pid $2 and viewer.pid may now
     # belong to something else, so act on nothing.
     [[ "$(ps -o ppid= -p $$ 2>/dev/null | tr -d " ")" == "$2" ]] || exit 0
-    /bin/echo "apple-$3: view passed its $1 s deadline; quit the viewer this run launched; next: check the viewer Mac for a hung Screen Sharing.app or osascript, then rerun" >&2 || true
+    echo "apple-$3: view passed its $1 s deadline; quit the viewer this run launched; next: check the viewer Mac for a hung Screen Sharing.app or osascript, then rerun" >&2
     : >"$EVAL_STATE/view-timed-out"
     stop_viewer
     for p in $(descendants "$2"); do

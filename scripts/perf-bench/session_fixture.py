@@ -72,7 +72,6 @@ MIX_VERSION = 1
 PAGE_PORT = 47811
 GROUPS = 40
 KEEP = 4  # fixtures kept per worker (the newest by use)
-LIST_WORKSPACES_MAX = 3000  # above this the whole workspace list is not asked for in one reply (see Filler.sidebar)
 PAGE_KINDS = ("changelog", "keybindings", "app-store", "automations", "settings", "cloud", "native-new-tab")
 COMMAND = "while :; do date; sleep 20; done"
 OTHER_MAC = "install:fixture-other-mac"
@@ -206,10 +205,7 @@ class Conn(sr.Conn):
     def resource(self, operation, params, key=None):
         rid = f"fx-{self.next_id}"
         self.next_id += 1
-        # Every resource names its machine and session; the daemon refuses one without them ("required selector is
-        # missing", the first fixture build on a Mac: no sidebar group and no archive was made).
-        request = {"protocol": "cmux.protocol/2", "type": "request", "id": rid, "operation": operation,
-                   "params": {"machine": "current", "session": "current", **(params or {})}}
+        request = {"protocol": "cmux.protocol/2", "type": "request", "id": rid, "operation": operation, "params": params}
         if key:
             request["idempotency_key"] = key
         self.sock.sendall((json.dumps(request) + "\n").encode())
@@ -394,28 +390,14 @@ class Filler:
             if isinstance(items, dict):
                 items = [dict(value, id=value.get("id", key)) if isinstance(value, dict) else value for key, value in items.items()]
             # Each workspace's own ids (numeric, key, public ws_ id) -> its fixture number, from one read of the tree.
-            # From what the fill itself was answered (each made workspace's id and key, in the forms a sidebar item
-            # spells them), and at sizes where the daemon can still answer it, from one read of the tree as well. At
-            # 15,000 workspaces `list-workspaces` is one reply too large for the daemon's outbound buffer: it closed the
-            # connection, and the first 15,000 build lost 39 minutes of work there.
             ids = {}
-            for number, made in self.made.items():
-                for value in (made.get("workspace"), made.get("key")):
-                    if isinstance(value, str) and len(value) >= 6:
-                        bare = value.replace("-", "")
-                        for form in (value, bare, bare[3:] if bare.startswith("ws_") else "ws_" + bare):
-                            ids[form] = number
-            # How many items the fill's own ids place, with no tree read: at a size that also reads the tree this says
-            # whether the large sizes, which cannot, will find their items.
-            out["items_found_by_fill_ids"] = sum(1 for item in items or [] if isinstance(item, dict) and self.number_of(item, ids) is not None)
-            if len(self.made) <= LIST_WORKSPACES_MAX:
-                for entry in conn.must("list-workspaces").get("workspaces", []):
-                    found = re.fullmatch(r"fx-(\d{5})", str(entry.get("name") or ""))
-                    if not found:
-                        continue
-                    for key, value in entry.items():
-                        if isinstance(value, str) and key not in ("name", "title", "cwd") and len(value) >= 6:
-                            ids[value] = int(found.group(1))
+            for entry in conn.must("list-workspaces").get("workspaces", []):
+                found = re.fullmatch(r"fx-(\d{5})", str(entry.get("name") or ""))
+                if not found:
+                    continue
+                for key, value in entry.items():
+                    if isinstance(value, str) and key not in ("name", "title", "cwd") and len(value) >= 6:
+                        ids[value] = int(found.group(1))
             item_of = {}  # fixture number -> item id
             for item in items or []:
                 if isinstance(item, dict):

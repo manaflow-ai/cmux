@@ -41,7 +41,7 @@ for hz in 120 60; do
   "$work/VDisplay.app/Contents/MacOS/VDisplay" "$hz" 600 - 1280x800 >"$work/vd-$hz.log" 2>&1 &
   vd=$!
   for _ in $(seq 1 100); do grep -q '^ready\|^error' "$work/vd-$hz.log" && break; sleep 0.2; done
-  ( trap '' PIPE; echo "virtual $hz: $(head -1 "$work/vd-$hz.log")" ) || true
+  echo "virtual $hz: $(head -1 "$work/vd-$hz.log")"
   vid=$(awk '/^ready/{print $2; exit}' "$work/vd-$hz.log")
   [[ -n "$vid" ]] && run_paths "$vid" "virtual$hz"
   kill "$vd" 2>/dev/null; wait "$vd" 2>/dev/null

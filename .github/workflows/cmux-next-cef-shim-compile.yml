@@ -1,6 +1,6 @@
 name: cmux next cef shim compile
 
-# Compiles the CEF shim's Objective-C++ on pull requests and base pushes that change it. The pull request compile
+# Compiles the CEF shim's Objective-C++ on the pull request that changes it. The pull request compile
 # (cmux-next/compile) is a Linux SwiftPM build that never runs Xcode script phases, and release-compile is skipped
 # once that passes, so a shim compile error went red first in the nightly signer's Embed CEF phase: #66874 added
 # CEFShim/src/shim_history_actor.mm calling fork_api() outside namespace cmux_shim, merged green, and the nightly
@@ -24,17 +24,11 @@ on:
         description: Commit to compile (40 hex)
         required: true
         type: string
-  # Match the PR route's inputs so the merged commit gets its own compile verdict.
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run starts no job (shim-compile-fleet takes a dispatch or a pull request).
   push:
     branches: [feat-cmux-next]
-    paths:
-      - Packages/macOS/CmuxNext/CEFShim/**
-      - Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h
-      - scripts/cmux-next/build-cef-shim.sh
-      - scripts/cmux-next/ensure-cef.sh
-      - scripts/cmux-next/cef-manifest.json
-      - scripts/cmux-next/cef-shim-compile-step.sh
-      - .github/workflows/cmux-next-cef-shim-compile.yml
+    paths: [.github/workflows/cmux-next-cef-shim-compile.yml]
 
 permissions:
   contents: read
@@ -51,16 +45,13 @@ jobs:
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   shim-compile-fleet:
     name: cef shim compile submit
-    if: >-
-      ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CEF_SHIM_COMPILE || '1') != '0' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
-           (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
+    if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CEF_SHIM_COMPILE || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     # The submit ends in about a minute; a client that cannot detach waits for the step's own bounds (20 + 30 min).
     timeout-minutes: 60
     env:
-      SHA: ${{ (github.event_name == 'push' && github.sha) || github.event.pull_request.head.sha || inputs.ref }}
+      SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
       PR: ${{ github.event.pull_request.number || '' }}
       CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
       REPORT_CHECK: cef shim compile

@@ -182,19 +182,10 @@ jobs:
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth")
           deadline=$((SECONDS + PROMOTE_WAIT_SECONDS))
           while :; do
-            refs="$("${with_auth[@]}" git ls-remote "$remote" refs/heads/nightly-next refs/golden/compile 2>/dev/null)" || refs=""
-            current="$(awk '$2 == "refs/heads/nightly-next" { print $1 }' <<<"$refs")"
-            golden="$(awk '$2 == "refs/golden/compile" { print $1 }' <<<"$refs")"
+            current="$("${with_auth[@]}" git ls-remote "$remote" refs/heads/nightly-next 2>/dev/null |
+              awk '$2 == "refs/heads/nightly-next" { print $1 }')" || current=""
             if [[ "$current" == "$sha" ]]; then
               echo "nightly-next is at $sha; its push run builds and publishes it"
-              exit 0
-            fi
-            # RFD 0021 (fallback on tree miss): when the tip has no green golden compile yet, the promoter
-            # moves nightly-next to refs/golden/compile, the newest commit known to compile, or skips when it
-            # is already there. Either is the promoter's answer, not a failed tick; a later tick asks again
-            # once the tip compiles (run 48049297481 waited 1200 s for a tip the promoter had fallen back from).
-            if [[ -n "$golden" && "$current" == "$golden" ]]; then
-              echo "::notice title=nightly-next tick::nightly-next is at refs/golden/compile $golden, the newest commit known to compile; $sha waits for its golden compile"
               exit 0
             fi
             if (( SECONDS >= deadline )); then

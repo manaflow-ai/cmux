@@ -287,7 +287,6 @@
     "nightly.yml:build-nightly-app": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse", "product-reuse", "ssd-cas"]},
     "nightly.yml:nightly-next-one": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse"]},
     "nightly.yml:nightly-next-prebuild": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse"]},
-    "nightly.yml:nightly-next-build": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse"]},
     "nightly.yml:nightly-next-hedge": {"class": "nightly-release-compile", "warm": ["actions-cache", "deriveddata-reuse"]},
     "nightly.yml:build-nightly-ghostty-cli-helper": {"class": "nightly-release-compile", "warm": ["actions-cache"]},
     "nightly.yml:build-nightly-inputs": {"class": "webview", "warm": ["actions-cache"]},

@@ -105,10 +105,7 @@ own lints never block a pull request: only lines the pull request writes are jud
 
 A lint the change orphans is the change's own too: an `unused_imports` or `dead_code` lint on a line the change does
 not touch, naming an item whose references the change deletes (more of the name on its removed lines than on its
-added ones, orphan_names()), blocks like one on its own line. Only removed lines in the lint's own crate count:
-rustc judges `dead_code` and `unused_imports` within one crate, so a deletion in another crate cannot orphan the item.
-Counting every crate blamed #77258 (acpmux only) for cmux-tui's old dead `fn pin`, because its deleted acpmux lines
-said `Box::pin(` (run 48098878355). Removing an item's last caller leaves the import or the
+added ones, orphan_names()), blocks like one on its own line. Removing an item's last caller leaves the import or the
 item itself unused on an untouched line, so the changed-lines rule passed it and the base went red for every
 `-D warnings` build: #76577 deleted the callers of `in_dev_bundle` and nine Cloud v1 items, and `cargo clippy -p
 cmux-tui-lib --lib -- -D warnings` (acpmux with hub-carrier) failed on feat-cmux-next for every lane after it (run
@@ -1001,47 +998,26 @@ def lint_names(message: str) -> set[str]:
     return names
 
 
-def crate_of(path: str) -> str:
-    """The crate folder of a cmux-tui path relative to ROOT (`crates/acpmux/src/a.rs` gives `crates/acpmux`).
-
-    The path is normalized first: rustc names cmux-tui-lib's sources `crates/cmux-tui-lib/../cmux-tui/src/...`."""
-    parts = posixpath.normpath(path).split("/")
-    return "/".join(parts[:2] if parts[0] == "crates" else parts[:1])
-
-
-def orphan_names(repo: Path, base: str) -> dict[str, set[str]]:
-    """Per crate folder (crate_of()), the identifiers BASE..HEAD deletes from its Rust more often than it adds back."""
-    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/",
-                           "--dst-prefix=b/", base, "HEAD", "--", f"{ROOT}/*.rs")
-    removed: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    added: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    # A file's `---`/`+++` lines come before its first hunk: with -U0 a removed line that reads `-- x` is `--- x`.
-    old_crate = new_crate = ""
-    header = False
+def orphan_names(repo: Path, base: str) -> set[str]:
+    """Identifiers BASE..HEAD deletes from cmux-tui Rust more often than it adds them back."""
+    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", base, "HEAD", "--",
+                           f"{ROOT}/*.rs")
+    removed: dict[str, int] = defaultdict(int)
+    added: dict[str, int] = defaultdict(int)
     for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            header, old_crate, new_crate = True, "", ""
+        if line.startswith(("---", "+++")):
             continue
-        if header and not line.startswith("@@"):
-            if line.startswith("--- a/"):
-                old_crate = crate_of(line[6:].removeprefix(f"{ROOT}/"))
-            elif line.startswith("+++ b/"):
-                new_crate = crate_of(line[6:].removeprefix(f"{ROOT}/"))
-            continue
-        header = False
-        if line.startswith("-") and old_crate:
+        if line.startswith("-"):
             for name in IDENTIFIER.findall(line[1:]):
-                removed[old_crate][name] += 1
-        elif line.startswith("+") and new_crate:
+                removed[name] += 1
+        elif line.startswith("+"):
             for name in IDENTIFIER.findall(line[1:]):
-                added[new_crate][name] += 1
-    return {crate: {name for name, count in names.items() if count > added[crate].get(name, 0)}
-            for crate, names in removed.items()}
+                added[name] += 1
+    return {name for name, count in removed.items() if count > added.get(name, 0)}
 
 
-def orphaned(lint: dict, orphans: dict[str, set[str]]) -> bool:
-    names = orphans.get(crate_of(lint["file"]), set())
-    return lint["code"] in ORPHAN_LINTS and bool(lint_names(lint["message"]) & names)
+def orphaned(lint: dict, orphans: set[str]) -> bool:
+    return lint["code"] in ORPHAN_LINTS and bool(lint_names(lint["message"]) & orphans)
 
 
 def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
@@ -1062,9 +1038,9 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
         print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
         return 0
     try:
-        orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else {}
+        orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else set()
     except subprocess.CalledProcessError:
-        orphans = {}
+        orphans = set()
     own, why = [], []
     for lint in lints:
         if lint["file"].startswith("/"):

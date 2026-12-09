@@ -2,11 +2,9 @@
 """Select fresh local and loopback-peer workspaces in an isolated Nightly copy, optionally under chat load."""
 
 import argparse
-from contextlib import nullcontext
 from datetime import datetime
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import plistlib
@@ -31,8 +29,6 @@ import idle_cost_load as load
 PAINT = re.compile(r"chat-open painted ms=(\d+).*\bseen=true\b")
 FORCED_REVEAL = "agent pane page did not report its first paint in sight; showing it"
 HISTORY_LIMIT = 400
-NATIVE_CPU_WINDOW_MS = 1000
-NATIVE_CPU_OVERRUN_MS = 100
 ROWS_PER_TURN = 300
 STREAM_CHUNKS_PER_SECOND = 30
 NIGHTLY_URL = "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-{build}.dmg"
@@ -188,55 +184,6 @@ def select_workspace(app, events, session, workspace, timeout, app_process=None,
     return sample
 
 
-def focused_workspace(app):
-    snapshot = app.call("snapshot.get", timeout=10)
-    topology = snapshot.get("topology") or snapshot
-    focus = topology.get("focus") or {}
-    workspace = focus.get("workspace")
-    if not workspace:
-        raise RuntimeError("the side app did not report its focused workspace")
-    return workspace, focus.get("tab")
-
-
-def finish_native_cpu_window(app_process, before, started):
-    deadline = started + NATIVE_CPU_WINDOW_MS / 1000
-    time.sleep(max(0, deadline - time.monotonic()))
-    sample = cpu_delta(before, cpu_sample(*app_process), started)
-    if not NATIVE_CPU_WINDOW_MS <= sample["cpu_window_ms"] <= NATIVE_CPU_WINDOW_MS + NATIVE_CPU_OVERRUN_MS:
-        raise RuntimeError(f"native frame CPU sample missed the fixed window: {sample['cpu_window_ms']} ms")
-    return sample
-
-
-def select_native_frame(app, workspace, app_process):
-    if focused_workspace(app)[0] == workspace:
-        raise RuntimeError("native frame target was already the focused workspace")
-    gate = app.call("perf.probes.enable", {"on": True, "ttl_s": 15}, timeout=5)
-    if gate.get("enabled") is not True:
-        raise RuntimeError(f"could not enable native frame recording: {str(gate)[:300]}")
-    try:
-        recording = app.call("perf.workspace_switch", {"action": "start"}, timeout=5)
-        if recording.get("recording") is not True or recording.get("switches") != []:
-            raise RuntimeError(f"native frame recording did not start empty: {str(recording)[:300]}")
-        before = cpu_sample(*app_process)
-        started = time.monotonic()
-        action(app, "goToWorkspace", workspace=workspace, focus=True, wait=False)
-        sample = finish_native_cpu_window(app_process, before, started)
-        recorded = app.call("perf.workspace_switch", {"action": "stop"}, timeout=5)
-    finally:
-        app.call("perf.probes.enable", {"on": False}, timeout=5)
-    switches = recorded.get("switches")
-    if (recorded.get("recording") is not False or not isinstance(switches, list)
-            or len(switches) != 1 or not isinstance(switches[0], dict)):
-        raise RuntimeError(f"expected exactly one native workspace commit: {str(recorded)[:300]}")
-    applied, committed, ended = (switches[0].get(key) for key in ("apply_ms", "commit_ms", "commit_end_ms"))
-    if not all(type(ms) in (float, int) and math.isfinite(ms) for ms in (applied, committed, ended)):
-        raise RuntimeError(f"native frame recording returned invalid timings: {str(switches)[:300]}")
-    if not 0 <= applied <= committed <= ended or focused_workspace(app)[0] != workspace:
-        raise RuntimeError(f"native frame recording did not establish the target: {str(switches)[:300]}")
-    return {"status": "native_frame", "native_apply_ms": applied, "native_commit_ms": committed,
-            "native_commit_end_ms": ended, **sample}
-
-
 def prime_stream_workspace(app, events, session, workspace, index, timeout):
     # The workspace may restore its terminal as the active tab. Focus the actual chat before pinning it.
     tab = bm.chat_tab_of(app, workspace)
@@ -248,20 +195,12 @@ def prime_stream_workspace(app, events, session, workspace, index, timeout):
                                      "focus": True}, timeout=30)
     if focused.get("error") or focused.get("code"):
         raise RuntimeError(f"could not focus streaming fixture {index}: {str(focused)[:300]}")
-    if events is None:
-        deadline = started + timeout
-        while focused_workspace(app) != (workspace, tab):
-            if time.monotonic() >= deadline:
-                raise RuntimeError(f"streaming fixture {index} did not focus its chat tab")
-            time.sleep(0.05)
-    else:
-        opened = wait_for_paint(events, session, begin, started + timeout)
-        if opened["status"] != "painted":
-            raise RuntimeError(f"streaming fixture {index} had no visible chat paint: {opened.get('mark')}")
+    opened = wait_for_paint(events, session, begin, started + timeout)
+    if opened["status"] != "painted":
+        raise RuntimeError(f"streaming fixture {index} had no visible chat paint: {opened.get('mark')}")
     if not load.pin_chat(app, workspace):
         raise RuntimeError(f"could not pin streaming fixture {index}")
     print(f"workspace-open primed streaming fixture {index}", flush=True)
-    return tab
 
 
 def streaming_control(pid, bundle, window_ms):
@@ -376,8 +315,7 @@ def send_streams(command, env, source, sessions, seconds):
 
 
 def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming=0, *,
-            expected_source=None, artifact_digest=None, relaunch_app=None, cold_peer=False, registry_fill=0,
-            native_frame=False):
+            expected_source=None, artifact_digest=None, relaunch_app=None, cold_peer=False, registry_fill=0):
     bundle, socket, pid, info = running_side_copy(side, expected_source)
     app = bm.App(str(bundle), str(socket))
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
@@ -391,9 +329,6 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
               "target_fixture": {"chat_panes": 1, "seeded_history_rows": rows}}
     if artifact_digest:
         report.update(commit=expected_source, artifact_sha256=artifact_digest)
-    if native_frame:
-        report.update(measurement="workspace_native_core_animation_commit",
-                      cpu_window_target_ms=NATIVE_CPU_WINDOW_MS)
     source = report["commit"]
     binary = load.bundled_acpmux(str(bundle))
     local_command = [app.cli_path, "acp"]
@@ -410,13 +345,11 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
             for index in range(1, pairs + 1):
                 local_session = local_fixture(local, index, source, local_socket)
                 local_socket = local.env["ACPMUX_SOCKET"]
-                if not native_frame:
-                    seed_history(local_command, local.env, source, local_session, rows)
+                seed_history(local_command, local.env, source, local_session, rows)
                 made = fixture_cli(peer_command, peer.env, source, "new", "--json", "-d", "-m",
                                    bm.FAKE_AGENT_ID, "turn: 1")
                 remote_session = json.loads(made)["sessionId"]
-                if not native_frame:
-                    seed_history(peer_command, peer.env, source, remote_session, rows)
+                seed_history(peer_command, peer.env, source, remote_session, rows)
                 sessions.append((local_session, remote_session))
             if not cold_peer:
                 attempted_connect = True
@@ -429,18 +362,6 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                 background.append(session)
             background_workspaces = [open_chat_workspace(app, session, f"Background benchmark chat {index}")
                                      for index, session in enumerate(background, 1)]
-            if native_frame:
-                # Test the shipped recording on a background workspace before bulk seeding.
-                if app_daemon_socket(app) != os.path.realpath(local_socket):
-                    raise RuntimeError("the side app is attached to a different daemon than the stream fixtures")
-                daemon_before = chat_daemon_identity(local_socket)
-                focused, _ = focused_workspace(app)
-                probe = next(workspace for workspace in background_workspaces if workspace != focused)
-                select_native_frame(app, probe, (pid, bundle))
-                print("workspace-open native-frame preflight recorded one target workspace commit", flush=True)
-                for local_session, remote_session in sessions:
-                    seed_history(local_command, local.env, source, local_session, rows)
-                    seed_history(peer_command, peer.env, source, remote_session, rows)
             if not cold_peer:
                 mirrors, list_ms = discover_peer_sessions(local_socket, {remote for _, remote in sessions},
                                                           peer.entry["name"])
@@ -468,35 +389,24 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                 raise RuntimeError(f"only {shown} of at least {expected_workspaces} workspaces appear in the app's topology")
             report["load"] = {"extra_workspaces": workspace_fill, "workspaces_seen": shown,
                               "streaming_chats": streaming, "chunks_per_second_per_chat": STREAM_CHUNKS_PER_SECOND}
-            if registry_fill or native_frame:
+            if registry_fill:
                 report["load"]["inactive_registry_workspaces"] = registry_fill
-            if native_frame:
-                report["load"].update(background_chat_workspaces=workspace_fill, target_workspaces=target_workspaces,
-                                      other_topology_workspaces=shown - expected_workspaces)
             executable = bundle / "Contents/MacOS" / info["CFBundleExecutable"]
             predicate = ('subsystem == "com.cmuxterm.app.next" AND '
                          '(category == "chat-open" OR (category == "agent-pane.webview" AND '
                          f'eventMessage CONTAINS {json.dumps(FORCED_REVEAL)})) AND '
                          f"processImagePath == {json.dumps(str(executable))}")
             log = ["/usr/bin/log", "stream", "--style", "ndjson", "--predicate", predicate]
-            with (nullcontext() if native_frame else subprocess.Popen(log, stdout=subprocess.PIPE, text=True)) as process:
+            with subprocess.Popen(log, stdout=subprocess.PIPE, text=True) as process:
                 try:
-                    events = None
-                    if process is not None:
-                        events, ready = Queue(), Event()
-                        Thread(target=read_log, args=(process, events, ready), daemon=True).start()
-                        if not ready.wait(timeout=5):
-                            raise RuntimeError("the app's chat-open log stream did not become ready")
+                    events, ready = Queue(), Event()
+                    Thread(target=read_log, args=(process, events, ready), daemon=True).start()
+                    if not ready.wait(timeout=5):
+                        raise RuntimeError("the app's chat-open log stream did not become ready")
                     live_sessions = background[:streaming]
                     if live_sessions:
-                        tabs = [prime_stream_workspace(app, events, session, workspace, index, timeout)
-                                for index, (session, workspace) in enumerate(zip(live_sessions, background_workspaces), 1)]
-                        if native_frame:
-                            for tab in tabs:
-                                page = app.call("agent.chat.perf", {"tab": tab, "seconds": 1}, timeout=15)
-                                if page.get("tab") != tab or page.get("error") or page.get("code"):
-                                    raise RuntimeError(f"streaming pinned tab did not answer from its live page: {tab}")
-                            report["load"]["verified_resident_stream_pages"] = len(tabs)
+                        for index, (session, workspace) in enumerate(zip(live_sessions, background_workspaces), 1):
+                            prime_stream_workspace(app, events, session, workspace, index, timeout)
                         before_send = stream_latest(local_socket, live_sessions)
                         stream_seconds = 4 * pairs * timeout + (150 if relaunch_app else 60)
                         stream_deadline = time.monotonic() + stream_seconds
@@ -518,16 +428,9 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                             if time.monotonic() >= settled:
                                 raise RuntimeError("some live fixtures stopped after their first update")
                             time.sleep(0.25)
-                    if native_frame:
-                        # Sample steady streams before selecting either target and triggering its rendering.
-                        app_process = (pid, bundle)
-                        before = cpu_sample(*app_process)
-                        report["streaming_only_cpu"] = finish_native_cpu_window(app_process, before, time.monotonic())
 
                     for index, route, session, name, workspace in samples:
-                        if native_frame:
-                            sample = select_native_frame(app, workspace, (pid, bundle))
-                        elif cold_peer and route == "peer":
+                        if cold_peer and route == "peer":
                             sample = cold_peer_sample(app, events, local_socket, peer.entry, session, name,
                                                       timeout, (pid, bundle))
                         else:
@@ -536,14 +439,9 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                         if live_sessions and sample["status"] == "painted":
                             sample["streaming_only_cpu"] = streaming_control(pid, bundle, sample["cpu_window_ms"])
                         report["samples"].append({"pair": index, "route": route, **sample})
-                        if native_frame:
-                            print(f"workspace-open pair={index} route={route} {sample['status']} "
-                                  f"native_commit_ms={sample['native_commit_ms']} app_cpu_ms={sample['app_cpu_ms']}",
-                                  flush=True)
-                        else:
-                            print(f"workspace-open pair={index} route={route} {sample['status']} "
-                                  f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')} "
-                                  f"last_mark={sample.get('mark')}", flush=True)
+                        print(f"workspace-open pair={index} route={route} {sample['status']} "
+                              f"selection_ms={sample.get('selection_ms')} app_cpu_ms={sample.get('app_cpu_ms')} "
+                              f"last_mark={sample.get('mark')}", flush=True)
 
                     if relaunch_app:
                         if sample["status"] != "painted":
@@ -561,12 +459,8 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
                         if advancing != streaming or time.monotonic() >= stream_deadline:
                             raise RuntimeError(f"live-stream coverage failed: {advancing} of {streaming} advanced")
                         report["load"]["verified_advancing_streams"] = advancing
-                    if native_frame and (app_daemon_socket(app) != os.path.realpath(local_socket)
-                                         or chat_daemon_identity(local_socket) != daemon_before):
-                        raise RuntimeError("the app or stream fixtures changed daemons during measurement")
                 finally:
-                    if process is not None:
-                        process.terminate()
+                    process.terminate()
             # Probe the same histories only after all selections, so direct requests cannot warm the open samples.
             for sample in report["samples"]:
                 if cold_peer and sample["route"] == "peer":
@@ -577,7 +471,7 @@ def measure(side, report_path, pairs, rows, timeout, workspace_fill=0, streaming
             with report_path.open("x") as handle:
                 json.dump(report, handle, indent=2)
                 handle.write("\n")
-            if streaming and not native_frame and (any(item["status"] != "painted" for item in report["samples"])
+            if streaming and (any(item["status"] != "painted" for item in report["samples"])
                               or (relaunch_app and report["relaunch"]["status"] != "painted")):
                 raise RuntimeError("some streaming benchmark samples had no session-matched transcript paint")
         finally:
@@ -735,7 +629,7 @@ def measure_copy(args):
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, args.report, args.pairs, args.rows, args.timeout,
                     args.workspace_fill, args.streaming, expected_source=args.source, artifact_digest=args.sha256,
                     relaunch_app=launch if args.relaunch else None, cold_peer=args.cold_peer,
-                    registry_fill=args.registry_fill, native_frame=args.native_frame)
+                    registry_fill=args.registry_fill)
         finally:
             if sys.exc_info()[0] is not None:
                 preserve_failure_artifacts(side, name, root, args.report)
@@ -754,7 +648,6 @@ if __name__ == "__main__":
     source.add_argument("--artifact", help="managed build artifact digest in sha256:HEX form")
     parser.add_argument("--sha256", help="expected SHA-256 of --app-zip")
     parser.add_argument("--source", help="exact source commit expected in --app-zip")
-    parser.add_argument("--native-frame", action="store_true", help="measure native workspace commit and fixed-window CPU")
     parser.add_argument("--relaunch", action="store_true", help="also measure relaunch into the same live daemon")
     parser.add_argument("--cold-peer", action="store_true", help="connect a fresh loopback peer link for every selection")
     parser.add_argument("--pairs", type=int, default=20)
@@ -769,8 +662,6 @@ if __name__ == "__main__":
             and 0 <= args.streaming <= min(args.workspace_fill, 16)
             and 0 <= args.workspace_fill and args.workspace_fill + args.registry_fill <= 1500):
         parser.error("expected 1–100 pairs, 0–100000 even rows, 1–120 seconds, 0–1500 additional workspaces, up to 16 streams")
-    if args.native_frame and (args.relaunch or args.cold_peer or not args.streaming or args.workspace_fill < 2):
-        parser.error("--native-frame requires warm target workspaces, at least two background workspaces and live streams")
     if args.relaunch and (args.side or not args.streaming):
         parser.error("--relaunch requires a disposable app bundle and at least one verified live stream")
     if args.streaming and 4 * args.pairs * args.timeout + (150 if args.relaunch else 60) > 3600:
@@ -791,6 +682,6 @@ if __name__ == "__main__":
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.side:
         measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming,
-                cold_peer=args.cold_peer, registry_fill=args.registry_fill, native_frame=args.native_frame)
+                cold_peer=args.cold_peer, registry_fill=args.registry_fill)
     else:
         measure_copy(args)

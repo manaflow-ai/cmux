@@ -123,17 +123,9 @@ runs:
           g for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags \
             | sed -e 's# refs/heads/# refs/remotes/origin/#' > "$dest/.git/packed-refs" || fail "refs"
           if [ -n "$MC_SPARSE" ]; then
-            if grep -qE '^[[:space:]]*[!/]?[*]|^[[:space:]]*!' <<<"$MC_SPARSE"; then
-              # Patterns (a `/*` or a `!/dir/` line), as actions/checkout with sparse-checkout-cone-mode: false
-              # (.github/checkout-lean.json). Cone mode reads `/*` as a directory named `*` and the tree comes
-              # out with no scripts/ (nightly-next train, run 48034302120: nightly_next_train_drive.py missing).
-              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' <<<"$MC_SPARSE" \
-                | git -C "$dest" sparse-checkout set --no-cone --stdin || fail "sparse-checkout"
-            else
-              # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
-              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
-                | git -C "$dest" sparse-checkout set --cone --stdin || fail "sparse-checkout"
-            fi
+            # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
+            sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
+              | git -C "$dest" sparse-checkout set --cone --stdin || fail "sparse-checkout"
           fi
           # An owned host may fill the checkout faster than git can (a content store of recent commits): its hook
           # leaves the work tree, index and detached HEAD at $sha in this .git, or exits nonzero and changes nothing.

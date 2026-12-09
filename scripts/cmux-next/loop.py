@@ -986,7 +986,6 @@ def install_keep_warm() -> None:
 GIB = 1 << 30
 DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
 CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
-CARGO_STALE_H = float(os.environ.get("LOOP_CARGO_STALE_H", "6"))
 CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
@@ -1052,37 +1051,6 @@ def trim_cargo(p, report: list) -> None:
             return
         if d.exists():
             drop(d, f"cargo target over {CARGO_CAP_GB:g} GiB", report)
-    if tree_bytes(target) > CARGO_CAP_GB * GIB:
-        trim_stale_deps(target / own / "deps", report)
-
-
-def trim_stale_deps(deps: Path, report: list) -> None:
-    """Still over the cap with only the loop's own profile left: its deps/ keeps every rebuild's artifacts under a
-    new hash and never drops the old ones (a slot's `try/deps` was most of its cargo target). Artifacts no build
-    wrote for LOOP_CARGO_STALE_H go, moved aside as one folder and dropped like any other trim; a later build
-    remakes any it still needs."""
-    if not deps.is_dir():
-        return
-    cutoff = time.time() - CARGO_STALE_H * 3600
-    aside = deps.with_name(f".deps-stale-{os.getpid()}")
-    moved = 0
-    try:
-        aside.mkdir(exist_ok=True)
-        for e in os.scandir(deps):
-            try:
-                if e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < cutoff:
-                    os.rename(e.path, aside / e.name)
-                    moved += 1
-            except OSError:
-                continue
-    except OSError as e:
-        report.append({"path": str(deps), "error": str(e)})
-        return
-    if moved:
-        drop(aside, f"cargo target over {CARGO_CAP_GB:g} GiB: {moved} deps artifacts unwritten for {CARGO_STALE_H:g} h",
-             report)
-    else:
-        aside.rmdir()
 
 
 def trim_snapshots(p, report: list) -> None:

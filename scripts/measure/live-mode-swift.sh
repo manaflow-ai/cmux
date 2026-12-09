@@ -7,8 +7,7 @@
 # result.json has both restart times and whether every workspace, tab and running terminal was kept.
 #   scripts/measure/live-mode-swift.sh OUT     (OUT: result.json, the live code log, a snapshot)
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
-out="$(measure_out_dir live-mode-swift.sh "${1:-}")" || exit 2
+out="$(mkdir -p "${1:?usage: live-mode-swift.sh OUT}" && cd "$1" && pwd)"
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 tag="live-mode-e2e"
 for sub in ghostty ghostty-next; do

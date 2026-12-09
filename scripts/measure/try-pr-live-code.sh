@@ -9,8 +9,7 @@
 # has, must take the dev build. Then the side instances are removed.
 #   scripts/measure/try-pr-live-code.sh OUT     (OUT: logs, before.png, after.png, result.json)
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
-out="$(measure_out_dir try-pr-live-code.sh "${1:-}")" || exit 2
+out="$(mkdir -p "${1:?usage: try-pr-live-code.sh OUT}" && cd "$1" && pwd)"
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 for sub in ghostty ghostty-next; do
   [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"

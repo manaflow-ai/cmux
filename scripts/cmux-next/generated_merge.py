@@ -17,8 +17,7 @@ own path for a baseline file), and REGENERATE says how the family is rebuilt aft
   here      the commands run on any host with python3 and bun (Linux CI included), from the repo
             root. The file merges with `cmux-generated-v1` (scripts/merge-insertions.py
             --generated: the three-way merge when it is clean, else this branch's copy, said on
-            stderr), and `regenerate` rebuilds it from the merged inputs. The settings exports are here
-            since export-settings-linux.sh writes them with python3 (2026-12-08).
+            stderr), and `regenerate` rebuilds it from the merged inputs.
   autofix   only the base autofix can rebuild it (a Mac runs the Swift tests that export it), so
             it never keeps one side: `cmux-export-v1` (scripts/merge-insertions.py) merges it
             three-way, both sides' rows kept, or stops the merge on a real conflict naming the
@@ -142,13 +141,7 @@ REGENERATE: dict[str, Regen] = {
     "plans/cmux-next/daemon-capabilities.json": autofix(
         "check-daemon-capabilities-fresh.py --write; merges per list as a set", "cmux-capabilities-v1"),
     "plans/cmux-next/action-surfaces.json": autofix("scripts/cmux-next/regenerate-action-exports.sh (Swift)"),
-    # The settings exports (settings-exports.txt: settings-schema.json and docs/mdm). export-settings-linux.sh
-    # writes the Mac's bytes with python3 alone, so any merge host rebuilds them from the merged sources: the
-    # generated catch-up merges the base into a pull request they conflict in and pushes the rebuild, and the
-    # land queue waits for it (cmux-generated-v1), so two settings PRs no longer conflict on them. Exit 2 (a
-    # Swift shape it cannot read) fails the rebuild, and `regenerate --merge` then names any rows the merge
-    # dropped instead of passing the kept copy.
-    "docs/mdm/com.manaflow.cmux.json": here(("bash", "scripts/cmux-next/export-settings-linux.sh")),
+    "docs/mdm/com.manaflow.cmux.json": autofix("scripts/cmux-next/regenerate-settings-exports.sh (Swift)"),
     "schemas/defaults/cmux-next.json": here((PY, "scripts/ci/defaults_guard.py", "snapshot")),
     "web/data/cmux-shortcuts.generated.json": here(("bun", "web/scripts/export-docs-shortcuts.ts")),
     "cmux-tui/crates/cmux-app-host/generated/*": here(("bun", "cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts")),
@@ -421,10 +414,8 @@ def plan(families: list[str]) -> tuple[list[tuple[str, ...]], list[str]]:
     return commands, notes
 
 
-def regenerate(repo: Path, families: list[str], *, web: bool = False, stage: bool = False,
-               failures: set[tuple[str, ...]] | None = None) -> int:
-    """Run FAMILIES' commands (regenerate-web-bundles.sh first with WEB). Returns 1 when one failed; adds each
-    failed command to FAILURES when given."""
+def regenerate(repo: Path, families: list[str], *, web: bool = False, stage: bool = False) -> int:
+    """Run FAMILIES' commands (regenerate-web-bundles.sh first with WEB). Returns 1 when one failed."""
     commands, notes = plan(families)
     before = dirty(repo) if stage else set()
     if web:
@@ -436,8 +427,6 @@ def regenerate(repo: Path, families: list[str], *, web: bool = False, stage: boo
         if done.returncode != 0:
             print(f"error: `{' '.join(command)}` exited {done.returncode}", file=sys.stderr)
             failed = 1
-            if failures is not None:
-                failures.add(command)
     for note in notes:
         if note.startswith("error:"):
             print(note, file=sys.stderr)
@@ -504,13 +493,9 @@ def main(argv: list[str]) -> int:
             parser.error("regenerate needs --merge, --all, --paths-from or --families")
         families = families_of(catalog, paths)
         web = web or web_kept(repo, catalog, paths)
-    failures: set[tuple[str, ...]] = set()
-    failed = regenerate(repo, families, web=web, stage=args.stage, failures=failures)
+    failed = regenerate(repo, families, web=web, stage=args.stage)
     if args.merge:
-        # A family counts as rebuilt only when every command of its rebuild exited 0: a rebuild that failed
-        # (export-settings-linux.sh's exit 2) left the merge's copy, which may be one side's.
-        rebuilt = {family for family in families if family in REGENERATE and REGENERATE[family].where == "here"
-                   and not failures.intersection(REGENERATE[family].commands)}
+        rebuilt = {family for family in families if family in REGENERATE and REGENERATE[family].where == "here"}
         for problem in dropped(repo, catalog, rebuilt):
             print(f"error: {problem}", file=sys.stderr)
             failed = 1

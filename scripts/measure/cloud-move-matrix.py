@@ -260,20 +260,17 @@ class Scenario:
 
     def move(self, to: str, *flags: str, expect_ok: bool = True, label: str = "") -> dict:
         t0 = time.monotonic()
-        # Cloud v2 has no machine argument: `--to cloud` and `--to here` run the bridge's move, which times each stage.
-        code, ans, text = self.cli(["--json", "move", self.session, "--to", "here" if to == "here" else "cloud", "--timings", *flags],
-                                   MOVE_S, f"move-{to if to == 'here' else 'cloud'}")
+        code, ans, text = self.cli(["--json", "move", self.session, "--to", to, "--timings", *flags], MOVE_S,
+                                   f"move-{to if to == 'here' else 'cloud'}")
         ms = round((time.monotonic() - t0) * 1000)
         moves = ans.get("moves") if isinstance(ans.get("moves"), list) else []
         first = moves[0] if moves and isinstance(moves[0], dict) else {}
-        timed = first.get("timings") if isinstance(first.get("timings"), dict) else {}
-        steps = {st["step"]: st["ms"] for st in timed.get("steps") or []
-                 if isinstance(st, dict) and isinstance(st.get("step"), str) and isinstance(st.get("ms"), int)}
+        view = self.cli.place(self.session) or {}
+        steps = {s["step"]: s["ms"] for s in view.get("steps") or []
+                 if isinstance(s, dict) and isinstance(s.get("step"), str) and isinstance(s.get("ms"), int)}
         ok = code == 0 and bool(moves)
         name = label or ("move to cloud" if to != "here" else "bring back")
-        self.step(name, ok == expect_ok, ms, app_steps_ms=steps, bridge_ms=timed.get("bridge_ms"),
-                  status=(first.get("answer") or {}).get("status") if isinstance(first.get("answer"), dict) else None,
-                  path=first.get("path"),
+        self.step(name, ok == expect_ok, ms, app_steps_ms=steps, path=first.get("path"),
                   **({"why": why(ans, text)} if not ok else {}), **({"expected_refusal": True} if not expect_ok else {}))
         if not ok and UNAVAILABLE in text:
             self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
@@ -327,9 +324,9 @@ class Scenario:
         return self.vm(machine, "exec", "--json", "--", "sh", "-c", line, timeout=120, tag=tag)
 
     def cleanup(self) -> None:
-        if self.session:
+        if self.session and self.where():
             code, _, _ = self.cli(["--json", "move", self.session, "--to", "here"], 900, "cleanup-bring-back")
-            self.row["cleanup"] = "local" if code == 0 else f"left on Cloud (exit {code})"
+            self.row["cleanup"] = "brought back" if code == 0 else f"left on Cloud (exit {code})"
 
 
 # ---------------------------------------------------------------- scenarios
@@ -373,13 +370,12 @@ def sc_dirty_refused(s):
 
 
 def laps(s, n: int) -> None:
-    """N round trips of one chat: move to Cloud, Bring Back Local, a stub reply here. Lap 1 moves a chat Cloud has
-    never held (no agent home there); later laps move one it holds. The folder is a small clean repo, counted in the
-    move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only."""
+    """N round trips of one chat: move to Cloud, a reply there, Bring Back Local, a reply here."""
     for k in range(1, n + 1):
         went = s.move(s.machine, label=f"move to cloud #{k}")
         if not went["ok"]:
             return
+        s.send(f"vm:{went['machine'] or s.machine}", label=f"first reply on cloud #{k}")
         if not s.move("here", label=f"bring back #{k}")["ok"]:
             return
         s.send("here", label=f"first reply here #{k}")
@@ -586,10 +582,10 @@ def new_machine(cli: Cli, out: Path) -> str:
     return made
 
 
-def codex_stub_remote(cli: Cli, machine: str, which: str = "remote") -> str:
+def codex_stub_remote(cli: Cli, machine: str) -> str:
     """cloud-journey's --model stub setup on the made machine, before the first move: the moved chat's Codex starts
     there on /home/cmux/.codex, so its config.toml already points at a model stub on that machine (no real login)."""
-    prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), which],
+    prog = subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), "remote"],
                           capture_output=True, text=True)
     if prog.returncode != 0:
         return f"failed: codex-stub-home.py: {prog.stderr[-200:]}"
@@ -631,36 +627,6 @@ def pct(sorted_ms: list, q: float) -> str:
     return f"{sorted_ms[int(k)] / 1000:.1f} s"
 
 
-def step_tables(rows: list) -> str:
-    """The moves' total time exploded into its stages: per harness and direction, each stage's p50/p95/n, the first
-    move (Cloud holds no home for the chat) apart from the repeats (it does)."""
-    out = ["", "Each stage is a span of the move itself (the CLI's `--timings`); the folder stages carry this lap's repo.",
-           "A stage's p50s need not add to the total's p50."]
-    for harness in dict.fromkeys(r["harness"] for r in rows):
-        for direction, prefix in (("Local -> Cloud", "move to cloud"), ("Bring Back", "bring back")):
-            for kind, want in (("first move, Cloud holds no home for the chat", 1), ("repeat moves, Cloud holds the chat", 2)):
-                moves = []
-                for r in rows:
-                    if r["harness"] != harness:
-                        continue
-                    n = 0
-                    for st in r["steps"]:
-                        if st["step"].startswith(prefix) and not st.get("expected_refusal"):
-                            n += 1
-                            if st["ok"] and ((n == 1) == (want == 1)) and st.get("app_steps_ms"):
-                                moves.append(st)
-                if not moves:
-                    continue
-                names = list(dict.fromkeys(k for st in moves for k in st["app_steps_ms"]))
-                out += ["", f"{harness}, {direction}, {kind} (n={len(moves)})", "", "| stage | n | p50 | p95 |", "|---|---|---|---|"]
-                for name in names:
-                    xs = sorted(st["app_steps_ms"][name] for st in moves if name in st["app_steps_ms"])
-                    out.append(f"| {name} | {len(xs)} | {pct(xs, 0.5)} | {pct(xs, 0.95)} |")
-                tot = sorted(st["ms"] for st in moves)
-                out.append(f"| total (CLI, wall) | {len(tot)} | {pct(tot, 0.5)} | {pct(tot, 0.95)} |")
-    return "\n".join(out) + "\n"
-
-
 def timings(rows: list) -> str:
     """p50/p95 of every Move to Cloud and Bring Back Local per harness, with n and the failed moves."""
     lines = ["", "| harness | direction | n | p50 | p95 | failed |", "|---|---|---|---|---|---|"]
@@ -671,7 +637,7 @@ def timings(rows: list) -> str:
             ok = sorted(st["ms"] for st in steps if st["ok"] and isinstance(st.get("ms"), int))
             lines.append(f"| {harness} | {direction} | {len(ok)} | {pct(ok, 0.5)} | {pct(ok, 0.95)} | "
                          f"{len(steps) - len(ok)} |")
-    return "\n".join(lines) + "\n" + step_tables(rows)
+    return "\n".join(lines) + "\n"
 
 
 def main() -> int:
@@ -695,8 +661,6 @@ def main() -> int:
                     help="a harness whose preflight prompt failed: its rows are reported not started, with WHY")
     ap.add_argument("--codex-stub", action="store_true",
                     help="the codex rows answer from the model stub on the Mac and on the made machine (no real login)")
-    ap.add_argument("--claude-stub", action="store_true",
-                    help="the claude rows answer from the model stub on the made or named machine too (no real model)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     if args.list:
@@ -736,11 +700,17 @@ def main() -> int:
         subprocess.run([tui, "link", "project", "moves", args.projection], env=cli.env, capture_output=True)
     receipt["projection"] = args.projection
     try:
-        # Cloud v2 picks the machine itself: a move names none, and the rig makes and kills none.
-        machine = args.machine or "cloud"
+        machine = args.machine
+        if not machine:
+            t0 = time.monotonic()
+            machine = made = new_machine(cli, out)
+            receipt["new_machine_ms"] = round((time.monotonic() - t0) * 1000)
+            print(f"CMM machine {made} made in {receipt['new_machine_ms']} ms", flush=True)
         if args.codex_stub and "codex" in args.harness.split(","):
             CODEX_STUBBED = True
-        receipt["stub"] = {"codex": bool(args.codex_stub), "claude": bool(args.claude_stub)}
+            receipt["codex_stub"] = codex_stub_remote(cli, machine) if made else \
+                "not set up: --machine names a machine the rig did not make"
+            print(f"CMM codex stub on {machine}: {receipt['codex_stub']}", flush=True)
         global CLAUDE_PROFILE
         CLAUDE_PROFILE = args.claude_profile
         signed_out: dict[str, str] = {}  # harness -> why its later rows are not started

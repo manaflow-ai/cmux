@@ -59,13 +59,11 @@ jobs:
         run: |
           set -euo pipefail
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          # as-root.sh is root without a password: the cmux-has-netem VM's sudo covers tc alone (run 47981345666).
-          as_root=cmux-tui/crates/cmux-rd-host/scripts/as-root.sh
           if dpkg -s clang libclang-dev pkg-config xvfb iproute2 ethtool >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config xvfb iproute2 ethtool: already installed"
           else
-            "$as_root" apt-get update -q
-            "$as_root" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q clang libclang-dev pkg-config xvfb iproute2 ethtool
+            sudo apt-get update -q
+            sudo apt-get install -y -q clang libclang-dev pkg-config xvfb iproute2 ethtool
           fi
 
       - name: Set up pinned Rust
@@ -94,10 +92,7 @@ jobs:
           set -uo pipefail
           out="$RUNNER_TEMP/screen-share-drop-gate.jsonl"
           status=0
-          # The probe makes network namespaces, a veth and tc netem qdiscs, so it needs root over a network; as-root.sh
-          # --net gets that without a password (sudo, else a user namespace): the cmux-has-netem runner's sudo asks
-          # for one (run 47981345666).
-          cmux-tui/crates/cmux-rd-host/scripts/as-root.sh --net python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py "$BIN" \
+          sudo -E python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py "$BIN" \
             --rtt 50 --loss 0 --attempts 2 --samples 10 --blip-at 3 \
             --drop-seconds 10 --drop-seconds 60 \
             --gate-recovery-ms "$GATE_RECOVERY_MS" --out "$out" || status=$?

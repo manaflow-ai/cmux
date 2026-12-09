@@ -955,16 +955,7 @@ def relaunch(arm) -> dict:
            "rows_before_quit": len(before.get("rows") or {}), "rows_settled": len(settled), "settled_diffs": final.get("diffs"),
            "wrong_values_shown": len(flashes), "flashes": flashes[:30], "rows_that_moved_after_first_sample": len({m["workspace"] for m in moved}),
            "moves": moved[:10], "samples_with_diffs_while_live": sum(1 for s in samples if not s.get("launching") and s.get("diffs")),
-           }
-    # Rows that should come back are compared; the bench's own fixture lanes are not among them: their sessions exist
-    # only in the running app (`debug.scale_fixture`: the arm's lane chats and the lanes' `churn-N`), so a relaunch
-    # has no session to show for them. They are counted apart and never reported as lost.
-    fixture = {str(x) for x in getattr(arm, "sessions", None) or []}
-    gone = set(before.get("rows") or {}) - set(settled)
-    not_persisted = sorted(i for i in gone if str(i) in fixture or str(i).startswith("churn-"))
-    lost = sorted(gone - set(not_persisted))
-    out.update({"rows_expected_back": len(before.get("rows") or {}) - len(not_persisted), "fixture_rows_not_persisted": len(not_persisted),
-                "lost_rows": lost[:20], "lost": len(lost)})
+           "lost_rows": sorted(set(before.get("rows") or {}) - set(settled))[:20]}
     arm.say(f"sidebar: relaunch {json.dumps({k: v for k, v in out.items() if k not in ('flashes', 'moves')})}")
     return out
 

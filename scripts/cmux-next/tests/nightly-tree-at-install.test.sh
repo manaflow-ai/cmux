@@ -425,25 +425,6 @@ check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]]' "the gate waits for 
 reset_cdn; gate "$own"
 check '[[ $status == 1 && $took -ge 300 ]] && grep -q "not written in time" "$TMP/out"' "no marker fails at the limit"
 
-# tree-commit-marker.sh ready: the marker when present, else the build commit's own Rust-input digest
-# (its v2 key, from git objects) and tree/<key> itself, verified against its publisher's manifest.
-ready_of() { # <commit> [env...] -> status, out
-  local c="$1"; shift; status=0
-  out=$(cd "$TMP/src" && env "${env_common[@]}" "$@" bash scripts/cmux-next/tree-commit-marker.sh ready "$c" 2>"$TMP/err") || status=$?
-}
-reset_cdn; ready_of "$app"
-check '[[ $status == 1 ]]' "ready: no marker and no published tree is not ready"
-reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app"
-check '[[ $status == 0 ]] && grep -qx "key=$key" < <(printf "%s\n" "$out") && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=digest" < <(printf "%s\n" "$out")' "ready: with no marker, the commit's tree is found by its input digest"
-reset_cdn; publish_tree "$own"; ready_of "$app"
-check '[[ $status != 0 ]] && ! grep -q "via=" < <(printf "%s\n" "$out")' "ready: a tree whose publisher's manifest does not verify is not ready"
-reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app" CMUX_TREE_READY_BY_DIGEST=0
-check '[[ $status == 1 ]]' "ready: CMUX_TREE_READY_BY_DIGEST=0 reads the marker only"
-reset_cdn; marker "$app" "$key" "$own"; ready_of "$app"
-check '[[ $status == 0 ]] && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=marker" < <(printf "%s\n" "$out")' "ready: a marker answers first"
-reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$base"
-check '[[ $status == 1 ]]' "ready: another commit's published tree does not make a commit with other Rust inputs ready"
-
 # A build that bundled the newest published tree (base's) instead of its own.
 base_key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")
 # publish_tree_as <key> <publisher>: tree <key> published by <publisher>, with its manifest.

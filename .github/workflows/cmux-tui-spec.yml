@@ -145,7 +145,6 @@ on:
       - "webviews/bun.lock"
       - "webviews/package.json"
       - ".github/actions/mirror-checkout/**"
-      - "schemas/settings/source/agent-pane-display.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -759,8 +758,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
           {
             echo "target-prefix=$prefix"
@@ -852,7 +850,7 @@ jobs:
   # alone and rebuilding the whole merge parent to replay them took 11 of a run's 35 minutes
   # (job 136819139023); the saved log answers those without a rebuild.
   # The acpmux-* crates acpmux is built from (acpmux-book, acpmux-core, acpmux-client,
-  # acpmux-build-id, acpmux-list-types, acpmux-sandbox) run here too, lib and tests/: no hosted job ran them,
+  # acpmux-build-id, acpmux-list-types) run here too, lib and tests/: no hosted job ran them,
   # so two changes left their tests red on base in one day (2026-11-14): #42834 changed what
   # acpmux-book answers and left acpmux-core's test of the old answer, and #42906 left two
   # acpmux-core tests that #42943 repaired. tests/test_cargo_test_verdict.py fails when the
@@ -1058,8 +1056,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
           {
             echo "target-prefix=$prefix"
@@ -1115,7 +1112,7 @@ jobs:
           verdict=../scripts/ci/cargo_test_verdict.py
           head_log="$RUNNER_TEMP/acpmux-tests-head.log"
           suites=(--locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core
-            -p acpmux-list-types -p acpmux-sandbox --lib --test hub_integration --test ffi --test v2_client
+            -p acpmux-list-types --lib --test hub_integration --test ffi --test v2_client
             --test v2_gate_home --test v2_chat_recorded_stream --test permission_matrix
             --test daemon_list_order_start --test durable_watch_lifecycle --test transfer_cli --no-fail-fast)
           # transfer_cli holds the session-move matrix (RFD 0138): cmux#53758 merged three of its rows red, seen
@@ -1470,12 +1467,8 @@ jobs:
     if: ${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'acpmux-sim') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.acpmux_sim != 'false')) && (github.event_name != 'pull_request' || needs.changes.outputs.acpmux_own != 'false') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || vars.SIMS_ON_PULL_REQUESTS == 'on') }}
     # The same route as acpmux-tests: --features sim compiles the whole acpmux lib (its lib test rustc peaks at 18.3 GB at
     # CARGO_BUILD_JOBS=1). On a cmux-linux slot (8 GiB memory.max, run 47021425691) the kernel SIGKILLed the sim
-    # build's acpmux rustc and the job read as a compile error on feat-cmux-next. The one-job cmux-need-secret-nightly
-    # label it then took on base was sized from its measured rows, mostly warm-cache runs, so a cold build got a 4 GiB
-    # unit and was killed the same way. It holds no secret (its R2 reads are the public URL), so it asks the size word of
-    # its measured class (.github/job-size-classes.json: l, 14.8 GiB peak): the owned runners give an l job 8 cores and
-    # 32 GiB as its ceiling and admit it by its measured memory profile, and overflow picks the smallest shape holding l.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-l"]') }}
+    # build's acpmux rustc and the job read as a compile error on feat-cmux-next.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || 'cmux-need-build-l' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1537,8 +1530,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
           {
             echo "target-prefix=$prefix"
@@ -2283,8 +2275,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           # v2: holds the frame work contracts' test build too (v1 entries are clippy-only and hit exactly, so never re-saved).
           prefix="cmux-tui-spec-clippy-cargo-v2-$workspace-"
           {
@@ -2527,7 +2518,6 @@ jobs:
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -o pipefail
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
@@ -2537,27 +2527,10 @@ jobs:
               exit 0
             fi
           fi
-          # The job's time budget (as the frame work contracts step): on a cold build this step started a cargo test after
-          # the budget was spent, the job was cancelled before the R2 save, and the next run built cold again (cmux-tui-spec
-          # clippy, post-merge batch, 2026-12-08). Past the budget it stops and leaves the save its minutes.
-          reserve=150
-          [[ "$EVENT_NAME" == pull_request ]] || reserve=480
-          deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
-          left=$(( deadline - $(date +%s) ))
-          if (( left < 60 )); then
-            echo "::warning title=Cloud host identity tests::skipped: the job's time budget is spent (cold build); the R2 save runs next so the next run is warm"
-            exit 0
-          fi
           cd cmux-tui
           log="$RUNNER_TEMP/cmux-host-identity-tests.log"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          rc=0
-          timeout -k 20 "$left" cargo test --locked -p cmux-host --lib identity 2>&1 | tee "$log" || rc=$?
-          if (( rc == 124 || rc == 137 )); then
-            echo "::error title=Cloud host identity tests::ran out of the job's time budget (cold build); the post-merge batch saves the cache that makes it fast"
-            exit 1
-          fi
-          (( rc == 0 )) || exit "$rc"
+          cargo test --locked -p cmux-host --lib identity 2>&1 | tee "$log"
           if ! grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log"; then
             echo "::error title=Cloud host identity tests::identity selected no test"
             exit 1

@@ -9,8 +9,6 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
   - config.toml pointed at the stub by codex_stub_config.py, the program cloud-journey runs (CODEX_STUB_CONFIG).
 
   codex-stub-home.py local HOME LOGDIR   start the stub on this Mac and fill HOME (a CODEX_HOME); prints "port PORT pid PID"
-  codex-stub-home.py claude-remote       the same for Claude Code: the stub, and ~/.claude/settings.json pointing at it
-                                         (ANTHROPIC_BASE_URL on the machine's own port, an apiKeyHelper that prints a made-up key)
   codex-stub-home.py remote              print a sh program that does the same on a Cloud machine, in /home/cmux/.codex
                                          (run it with `cmux vm exec MACHINE -- sh -c PROGRAM`; it prints "@@port PORT")
 """
@@ -102,30 +100,11 @@ def remote() -> str:
     return "\n".join(lines) + "\n"
 
 
-def claude_remote() -> str:
-    """A sh program for a Cloud machine: the stub (as `remote`), then Claude Code's settings pointing at it. A Claude
-    that moved there answers from the stub (Anthropic Messages, tests/fixtures/model-stub), with no real key or model."""
-    d = "/home/cmux/.cmux"
-    lines = remote().splitlines()
-    cut = next(i for i, line in enumerate(lines) if line.startswith("python3 ") and "codex-stub-config" in line)
-    lines = [l for l in lines[:cut] if "auth.json" not in l and "/.codex" not in l or l.startswith("mkdir")]
-    lines += [
-        "mkdir -p /home/cmux/.claude",
-        "printf '{\"apiKeyHelper\":\"echo cmm-stub-key\",\"env\":{\"ANTHROPIC_BASE_URL\":\"http://127.0.0.1:%s\","
-        "\"ANTHROPIC_MODEL\":\"stub-sonnet\"}}\n' \"$port\" > /home/cmux/.claude/settings.json",
-        f"echo claude-stub-ready >> {d}/cmm-model-stub.out",
-    ]
-    return "\n".join(lines) + "\n"
-
-
 def main(argv: list) -> int:
     if len(argv) == 3 and argv[0] == "local":
         return local(Path(argv[1]), Path(argv[2]))
     if argv == ["remote"]:
         sys.stdout.write(remote())
-        return 0
-    if argv == ["claude-remote"]:
-        sys.stdout.write(claude_remote())
         return 0
     print(__doc__, file=sys.stderr)
     return 2

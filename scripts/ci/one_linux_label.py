@@ -93,7 +93,7 @@ FRESH_VM_JOBS = {
     ("device-hub-logs.yml", "read"): "holds the Cloudflare API token; keeps the ephemeral_only linux_4 pool",
     ("cmux-next-web-pieces.yml", "switch"): "holds the R2 keys and the web OTA signing key; keeps the ephemeral_only linux_4 pool",
     ("nightly-sign.yml", "admit"): "nightly shadow job: reads no repository variable (tests/test_nightly_sign_shadow_workflow.py)",
-    ("cmux-next.yml", "fast-tier-cargo"): "tests/test_cmux_next_checks_workflow.py keeps it on our own Linux hosts, never Freestyle",
+    ("cmux-next.yml", "fast-tier-cargo"): "tests/test_cmux_next_checks_workflow.py needs an ephemeral Linux VM, never a reused host",
     **{("cmux-next.yml", job): _SUBMODULES for job in (
         "app-compile-placement", "dev-daily-place", "dev-daily-tree-wait", "dev-landing-place",
         "macos-placement", "release-compile-fast-admission", "same-tree-cmux-tui",

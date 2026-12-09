@@ -235,7 +235,6 @@ on:
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
-      - "schemas/settings/source/agent-pane-display.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -456,7 +455,6 @@ on:
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
-      - "schemas/settings/source/agent-pane-display.json"
   workflow_dispatch:
 
 concurrency:
