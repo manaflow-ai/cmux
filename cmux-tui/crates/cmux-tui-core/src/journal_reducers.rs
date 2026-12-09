@@ -1783,6 +1783,7 @@ mod inline_tests {
         assert_eq!(entry.source, "detected");
         assert_eq!(entry.agent.as_deref(), Some("codex"));
         assert_eq!(entry.updated_at_ms, 5_000);
+    }
 }
 
 #[cfg(test)]
