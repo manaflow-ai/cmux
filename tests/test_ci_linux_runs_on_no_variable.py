@@ -50,7 +50,8 @@ OVERFLOW_SWITCH = re.compile(
     # Leo, 2026-12-08, "I think it's fine to go to blacksmith or namespace at the least".
     r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
-    r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
+    # An owned fallback may also keep its size class (cmux-tui-spec.yml acpmux-sim: ["cmux-linux","cmux-l"]).
+    r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-(?:has-(?:netem|docker)|s|m|l|xl|2xl)\"|\"cmux-(?:has-(?:netem|docker)|s|m|l|xl|2xl)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
