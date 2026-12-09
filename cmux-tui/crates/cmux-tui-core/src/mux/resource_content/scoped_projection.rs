@@ -218,6 +218,7 @@ impl Mux {
     /// [`Self::resource_effect_projection_locked`] for a change confined to
     /// `workspaces`. Same fence contract: the caller holds registry -> state
     /// and commits the returned patch before releasing either.
+    #[allow(dead_code)]
     pub(crate) fn resource_effect_projection_scoped_locked(
         &self,
         registry: &WorkspaceRegistry,
@@ -370,8 +371,27 @@ impl Mux {
         rows: WorkspaceRows,
         result: Value,
     ) -> anyhow::Result<ResourceEffectProjection> {
-        let walked =
-            self.scoped_rows_walk(registry, state, workspaces, rows, result.clone(), false, true);
+        // A legacy workspace close without `end_terminals` (or a startup restore before unplaced
+        // restatement finishes) can leave a live catalog terminal unplaced and unstated in the
+        // journal fold. Check the incrementally maintained unplaced set in O(1) (no catalog scan
+        // and no `String` clones) so the scoped walk states it instead of diverging from the full
+        // projection.
+        let unplaced_terminals = !state.resource_indexes.unplaced_catalog_terminals.is_empty()
+            && state.resource_indexes.unplaced_catalog_terminals.iter().any(|id| {
+                state.terminal_catalog.get(id).is_some_and(|surface| {
+                    !self.is_unregistered_app_terminal(surface.id)
+                        && !registry.fold_holds("terminal", id.as_str())
+                })
+            });
+        let walked = self.scoped_rows_walk(
+            registry,
+            state,
+            workspaces,
+            rows,
+            result.clone(),
+            unplaced_terminals,
+            true,
+        );
         let projection = match walked {
             Ok(projection) => projection,
             Err(error) if error.is::<ScopeEscaped>() => {
@@ -490,14 +510,21 @@ impl Mux {
     }
 
     /// Publish the content of scoped stored tabs that the scoped walk did
-    /// not reach: a terminal that is still live elsewhere (placed outside
-    /// the scope, or kept unplaced in the catalog) is restated as the full
-    /// projection restates it, so it is not tombstoned or deleted.
+    /// not emit:
+    /// - a terminal that is still live elsewhere (placed outside the scope, or
+    ///   kept unplaced in the catalog) so it is not tombstoned or deleted;
+    /// - a multi-view terminal whose deleted stored tab left a surviving view
+    ///   in scope unchanged (which skipped emitting `UpsertTerminal`), so its
+    ///   public `tab_ids` snapshot drops the closed tab.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn publish_out_of_scope_content(
         &self,
         input: &LiveTreeInput<'_>,
         state: &State,
+        live_tabs: &HashSet<TabPublicId>,
         live_terminals: &mut HashSet<TerminalPublicId>,
+        emitted_terminals: &mut HashSet<TerminalPublicId>,
+        unchanged_keys: &mut HashSet<(String, String)>,
         live_browsers: &HashSet<BrowserPublicId>,
         changes: &mut Vec<ResourceChange>,
         public: &mut Vec<(&'static str, String, Value)>,
@@ -514,10 +541,18 @@ impl Mux {
                 ContentPublicId::Terminal(id) => id,
             };
             let catalog = state.terminal_catalog.get(id);
-            if live_terminals.contains(id) || (placements.is_empty() && catalog.is_none()) {
+            if placements.is_empty() && catalog.is_none() {
+                continue;
+            }
+            let tab_deleted = !live_tabs.contains(&tab.public_id);
+            let needs_emit =
+                !live_terminals.contains(id) || (tab_deleted && !emitted_terminals.contains(id));
+            if !needs_emit {
                 continue;
             }
             live_terminals.insert(id.clone());
+            emitted_terminals.insert(id.clone());
+            unchanged_keys.remove(&("terminal".into(), id.to_string()));
             let runtime: Option<&Arc<crate::Surface>> =
                 catalog.or_else(|| placements.first().and_then(|slot| state.surfaces.get(slot)));
             // An unplaced app terminal is published by its first view.
@@ -810,10 +845,7 @@ fn reindex_scope(state: &mut State, scope: &HashSet<WorkspacePublicId>) -> anyho
                     indexes.tab_ids.insert(*slot, tab.clone());
                     indexes.content_ids.insert(*slot, content.clone());
                     indexes.tabs.insert(tab, *slot);
-                    let placements = indexes.content_placements.entry(content).or_default();
-                    if !placements.contains(slot) {
-                        placements.push(*slot);
-                    }
+                    indexes.record_content_placement(content, *slot);
                     indexes.tab_pane.insert(*slot, pane.id);
                 }
             }

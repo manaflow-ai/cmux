@@ -59,4 +59,19 @@ import Testing
         #expect(found.workspaces == ["closed_x", "closed_y"])
         #expect(found.missing == ["z"], "z has not arrived yet")
     }
+
+    @Test func closedItemMatchPreservesDuplicatesOrderAndScalesTo1200Items() {
+        // Duplicate names remove only as many occurrences as matched, preserving remaining order.
+        let oneA = ClosedItem(id: "closed_a", kind: .workspace, name: "a", memberNames: ["a"])
+        let dupMatch = ClosedItemMatch(names: ["a", "b", "a", "c"], group: nil, fresh: [oneA])
+        #expect(dupMatch.workspaces == ["closed_a"])
+        #expect(dupMatch.missing == ["b", "a", "c"])
+
+        // 1,200 workspace names matched in O(R) via multiset.
+        let names = (0..<1_200).map { "ws-\($0)" }
+        let bulkPartial = ClosedItem(id: "closed_bulk_1000", kind: .workspace, name: "ws-0", memberNames: Array(names.prefix(1_000)))
+        let partial = ClosedItemMatch(names: names, group: nil, fresh: [bulkPartial])
+        #expect(partial.workspaces == ["closed_bulk_1000"])
+        #expect(partial.missing == Array(names.dropFirst(1_000)))
+    }
 }

@@ -1,7 +1,9 @@
 //! Resource close effects: surface and terminal close effects, legacy terminal closes, terminal exit detach projection, and the close plan and commit.
 
+use super::close_projection::live_close_workspace;
 use super::emptied_workspace::forget_closed_workspace_indexes;
 use super::*;
+use crate::mux::terminal_runtime_index::remove_terminal_content_without_reindex;
 
 impl Mux {
     #[allow(clippy::too_many_arguments)]
@@ -116,7 +118,7 @@ impl Mux {
                     screen: None,
                     pane: None,
                     tab: None,
-                    terminal: Some(terminal_id),
+                    terminal: Some(terminal_id.clone()),
                 })
             },
         )?;
@@ -415,13 +417,27 @@ impl Mux {
                     })
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
-        let changed_screens = unique_screen_ids(
+        let mut changed_screens = unique_screen_ids(
             targets.iter().filter_map(|target| surface_screen_id(state, *target)),
         );
         let selection_before = active_tree_selection(state);
+        let mut affected_workspaces: Vec<WorkspacePublicId> = Vec::new();
+        let mut affected_set: HashSet<WorkspacePublicId> = HashSet::new();
+        for surface in &targets {
+            if let Some((index, _)) = state.pane_of(*surface).and_then(|pane| state.screen_of(pane))
+            {
+                let ws = state.workspaces[index].public_id.clone();
+                if affected_set.insert(ws.clone()) {
+                    affected_workspaces.push(ws);
+                }
+            }
+        }
         let mut projected = state.clone();
-        let (runtime, removed, _) =
-            remove_terminal_content_from_state(self, &mut projected, terminal_public_id);
+        let detached =
+            remove_terminal_content_without_reindex(self, &mut projected, terminal_public_id);
+        let used_fallback =
+            detached.reindex_after_detach(state, &mut projected, &mut changed_screens);
+        let (runtime, removed) = (detached.runtime, detached.removed);
         if let Some(runtime) = runtime.as_ref() {
             let host = self
                 .resource_terminal_host_identity(runtime)
@@ -444,13 +460,17 @@ impl Mux {
             Some(emptied) => emptied.was_active && !projected.workspaces.is_empty(),
             None => selection_before != active_tree_selection(&projected),
         };
-        // Only the workspaces that the detach changed are projected (the ones that held a view
-        // of the terminal, and the ones whose focus moved), so the hold and the record of an
-        // exit follow their size. The full projection stays for a detach that closed the
-        // workspace it emptied. Each exit took it before: at 1,500 workspaces it read the whole
-        // stored topology and stated each live value of the session under both locks.
-        let mut projection =
-            self.changed_state_projection_locked(registry, state, &mut projected, json!({}))?;
+        let mut projection = if used_fallback {
+            self.resource_effect_projection_locked(registry, &mut projected, json!({}))?
+        } else {
+            self.close_projection_locked(
+                registry,
+                state,
+                &mut projected,
+                &affected_workspaces,
+                workspace_close.is_some(),
+            )?
+        };
 
         let mut preserved_terminal = false;
         projection.patch.changes.retain(|change| match change {
@@ -527,9 +547,7 @@ impl Mux {
         if effects.selection_resync {
             self.emit(MuxEvent::TreeSelectionChanged(None));
         }
-        for screen in effects.changed_screens {
-            self.emit_layout_changed(screen, None);
-        }
+        self.emit_layout_changed_for_live_screens(effects.changed_screens);
         self.emit_empty_if_current(effects.empty_revision);
     }
 
@@ -543,19 +561,35 @@ impl Mux {
         operation_name: &str,
         fingerprint: &Value,
         close_sizing: Option<crate::CloseSizingPolicy>,
-        resolve_slots: impl FnOnce(&State, &WorkspaceRegistry) -> anyhow::Result<EffectSlots>,
+        resolve_slots: impl Fn(&State, &WorkspaceRegistry) -> anyhow::Result<EffectSlots>,
     ) -> anyhow::Result<CommittedResourceClose> {
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
         let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
-        let notifications = self.tree_decorations();
+        let mut notifications = match workspace {
+            Some(workspace) => self.tree_decorations_of_workspace(workspace),
+            None => self.tree_decorations(),
+        };
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
-        let slots = resolve_slots(&state, &registry)?;
+        let mut slots = resolve_slots(&state, &registry)?;
         if let Some(workspace) = workspace {
             anyhow::ensure!(
                 slots.workspace == Some(workspace),
                 "topology close target changed workspaces before commit"
             );
+            if live_close_workspace(&state, operation, &slots).is_some_and(|live| live != workspace)
+            {
+                drop(state);
+                drop(registry);
+                notifications = self.tree_decorations();
+                registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+                state = self.lock_state_pinned(&registry).unwrap_or_else(PoisonError::into_inner);
+                slots = resolve_slots(&state, &registry)?;
+                anyhow::ensure!(
+                    slots.workspace == Some(workspace),
+                    "topology close target changed workspaces before commit"
+                );
+            }
         }
         // The scope is the workspace the target lives in now, read under
         // the commit locks: the stored path can be stale (a tab moved to
@@ -575,26 +609,29 @@ impl Mux {
             close_sizing,
         )?;
         // A tab, pane or screen close that keeps its workspace changes that
-        // workspace only: project it alone, as a create does, so the close's
-        // registry and state hold follows the workspace, not the session
-        // (CLI-1: a CLI `tab close` took 1 s under load). A workspace close,
-        // a terminal close, a close that empties its workspace and a target
-        // that no longer lives in its stored workspace take the full
-        // projection; a scoped walk that meets a change outside its scope
-        // falls back to it.
-        let scoped = matches!(
-            operation,
-            ResourceOperation::TabClose
-                | ResourceOperation::PaneClose
-                | ResourceOperation::ScreenClose
-        ) && plan.workspace_close.is_none();
+        // workspace only: `changed_workspaces_projection_locked` reads and
+        // states only that workspace (skipping `WorkspaceRows::All` and
+        // `SetWorkspaceOrder`). A close that emptied its workspace shifts only
+        // workspaces from its pre-close index onward (`WorkspaceRows::From`).
         let mut projection = match target_workspace {
-            Some(workspace) if scoped => self.resource_effect_projection_scoped_locked(
-                &registry,
-                &mut plan.state,
-                &[workspace],
-                json!({}),
-            )?,
+            Some(workspace)
+                if matches!(
+                    operation,
+                    ResourceOperation::TabClose
+                        | ResourceOperation::PaneClose
+                        | ResourceOperation::ScreenClose
+                        | ResourceOperation::WorkspaceClose
+                ) =>
+            {
+                self.close_projection_locked(
+                    &registry,
+                    &state,
+                    &mut plan.state,
+                    std::slice::from_ref(&workspace),
+                    plan.workspace_close.is_some()
+                        || operation == ResourceOperation::WorkspaceClose,
+                )?
+            }
             _ => self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?,
         };
         // Full projection derives terminal tombstones from detached tabs, but
@@ -676,9 +713,7 @@ impl Mux {
             }
             ResourceCloseTreePublication::Published => {}
         }
-        for screen in effects.changed_screens {
-            self.emit_layout_changed(screen, None);
-        }
+        self.emit_layout_changed_for_live_screens(effects.changed_screens);
         self.emit_empty_if_current(effects.empty_revision);
         committed.commit
     }
@@ -825,10 +860,10 @@ impl Mux {
 
         let mut removed = Vec::new();
         let mut split_index_changed = false;
+        let mut used_fallback_views = false;
         if let Some(public_id) = &terminal_public_id {
-            let (removed_runtime, terminal_views, changed) =
-                remove_terminal_content_from_state(self, &mut projected, public_id);
-            match (removed_runtime.as_ref(), terminal_runtime.as_ref()) {
+            let detached = remove_terminal_content_without_reindex(self, &mut projected, public_id);
+            match (detached.runtime.as_ref(), terminal_runtime.as_ref()) {
                 (Some(removed), Some(planned)) => anyhow::ensure!(
                     removed.shares_terminal_runtime(planned),
                     "terminal close changed its catalog runtime"
@@ -836,8 +871,9 @@ impl Mux {
                 (None, None) => {}
                 _ => anyhow::bail!("terminal close lost its catalog runtime"),
             }
-            removed = terminal_views;
-            split_index_changed = changed;
+            used_fallback_views = detached.merge_fallback_screens(state, &mut changed_screens);
+            removed = detached.removed;
+            split_index_changed = detached.split_index_changed;
             for surface in surface_ids {
                 anyhow::ensure!(
                     projected.pane_of(surface).is_none(),
@@ -888,16 +924,25 @@ impl Mux {
             } else {
                 split_index_changed = true;
             }
-        } else if let Some(emptied) = self.close_emptied_workspaces_for_resource_close_locked(
-            registry,
-            state,
-            &mut projected,
-            notifications,
-            close_emptied_workspaces,
-        )? {
-            (delta, changed_screens, workspace_was_active) =
-                (emptied.delta, emptied.changed_screens, emptied.was_active);
-            workspace_close = Some(emptied.close);
+        } else {
+            if used_fallback_views {
+                Self::rebuild_split_screen_index(&mut projected);
+                split_index_changed = false;
+            } else if split_index_changed {
+                Self::reindex_workspaces_after_close(state, &mut projected, &changed_screens);
+                split_index_changed = false;
+            }
+            if let Some(emptied) = self.close_emptied_workspaces_for_resource_close_locked(
+                registry,
+                state,
+                &mut projected,
+                notifications,
+                close_emptied_workspaces,
+            )? {
+                (delta, changed_screens, workspace_was_active) =
+                    (emptied.delta, emptied.changed_screens, emptied.was_active);
+                workspace_close = Some(emptied.close);
+            }
         }
         if split_index_changed {
             Self::rebuild_split_screen_index(&mut projected);
@@ -928,29 +973,6 @@ impl Mux {
             selection_resync,
         })
     }
-}
-
-/// The workspace the target of a tab, pane or screen close lives in, from
-/// the live tree; `None` for another close or a target that is gone.
-fn live_close_workspace(
-    state: &State,
-    operation: ResourceOperation,
-    slots: &EffectSlots,
-) -> Option<WorkspaceId> {
-    let (workspace_index, _) = match operation {
-        ResourceOperation::TabClose => state.screen_of(state.pane_of(slots.tab?)?)?,
-        ResourceOperation::PaneClose => state.screen_of(slots.pane?)?,
-        ResourceOperation::ScreenClose => {
-            let screen = slots.screen?;
-            let index = state
-                .workspaces
-                .iter()
-                .position(|workspace| workspace.screens.iter().any(|item| item.id == screen))?;
-            (index, 0)
-        }
-        _ => return None,
-    };
-    state.workspaces.get(workspace_index).map(|workspace| workspace.id)
 }
 
 /// Whether terminal `public_id` (durable host `host_id`) has a view in

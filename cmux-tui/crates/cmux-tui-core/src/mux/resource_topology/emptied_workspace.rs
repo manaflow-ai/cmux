@@ -72,6 +72,28 @@ pub(super) fn forget_closed_workspace_indexes(
 }
 
 impl Mux {
+    /// Remove `workspace` from `projected` without re-checking the home rule
+    /// (caller already verified `workspace` is not the live home workspace).
+    fn remove_workspace_in_state_for_close(
+        &self,
+        projected: &mut State,
+        workspace: WorkspaceId,
+    ) -> anyhow::Result<bool> {
+        let index = projected
+            .workspace_index(workspace)
+            .context("workspace disappeared while planning close")?;
+        let was_active = projected.active_workspace == index;
+        let previous_active = projected.active_pane();
+        let active_id =
+            projected.workspaces.get(projected.active_workspace).map(|workspace| workspace.id);
+        projected.remove_workspace(index);
+        projected.active_workspace = active_id
+            .and_then(|id| projected.workspace_index(id))
+            .unwrap_or_else(|| projected.workspaces.len().saturating_sub(1));
+        stamp_changed_active_pane(self, projected, previous_active);
+        Ok(was_active)
+    }
+
     /// Remove `workspace` from `projected` as an explicit close does:
     /// refused for the home workspace; the active workspace keeps its id or
     /// falls back to the last one. Returns whether it was active.
@@ -86,19 +108,7 @@ impl Mux {
         registry.read_state(|connection| {
             crate::state::home_store::refuse_close_key(connection, workspace_key)
         })?;
-        let index = projected
-            .workspace_index(workspace)
-            .context("workspace disappeared while planning close")?;
-        let was_active = projected.active_workspace == index;
-        let previous_active = projected.active_pane();
-        let active_id =
-            projected.workspaces.get(projected.active_workspace).map(|workspace| workspace.id);
-        projected.remove_workspace(index);
-        projected.active_workspace = active_id
-            .and_then(|id| projected.workspace_index(id))
-            .unwrap_or_else(|| projected.workspaces.len().saturating_sub(1));
-        stamp_changed_active_pane(self, projected, previous_active);
-        Ok(was_active)
+        self.remove_workspace_in_state_for_close(projected, workspace)
     }
 
     /// The registry side of closing `workspace` (index `index` before the
@@ -151,6 +161,7 @@ impl Mux {
         if self.provider_managed.load(Ordering::Acquire) {
             return Ok(None);
         }
+        let bare_set: HashSet<WorkspaceId> = bare.iter().copied().collect();
         let emptied = before
             .workspaces
             .iter()
@@ -160,7 +171,7 @@ impl Mux {
                 // still lists (`layout.bulk`, a space delete): it has nothing
                 // to close but itself.
                 let still_listed = projected.workspace_index(workspace.id);
-                if bare.contains(&workspace.id) {
+                if bare_set.contains(&workspace.id) {
                     return still_listed.is_some();
                 }
                 !workspace.screens.is_empty()
@@ -168,22 +179,53 @@ impl Mux {
                         .is_some_and(|index| projected.workspaces[index].screens.is_empty())
             })
             .collect::<Vec<_>>();
-        let mut closed = Vec::new();
-        let mut was_active = false;
-        for (index, workspace) in emptied {
-            let home = registry
-                .read_state(|connection| {
-                    crate::state::home_store::refuse_close_key(connection, &workspace.key)
-                })
-                .is_err();
-            if home {
-                continue;
-            }
-            was_active |=
-                self.remove_workspace_for_close(registry, projected, workspace.id, &workspace.key)?;
-            closed.push((index, workspace));
+        if emptied.is_empty() {
+            return Ok(None);
         }
+        // Read the home workspace key once for the whole close rather than 2R SQLite queries.
+        let home_key =
+            registry.read_state(crate::state::home_store::live_home)?.map(|(_, key)| key);
+        let closed = emptied
+            .into_iter()
+            .filter(|(_, workspace)| home_key.as_deref() != Some(workspace.key.as_str()))
+            .collect::<Vec<_>>();
         let Some(&(index, first)) = closed.first() else { return Ok(None) };
+        let was_active = if closed.len() == 1 {
+            // Single-workspace cascade: O(1) index update without rebuilding the whole session.
+            let current_index = projected.workspace_index(first.id);
+            let was_active = self.remove_workspace_in_state_for_close(projected, first.id)?;
+            if let Some(current_index) = current_index {
+                forget_closed_workspace_indexes(projected, first, current_index);
+            } else {
+                Self::rebuild_split_screen_index(projected);
+            }
+            was_active
+        } else {
+            // Bulk workspace close: single pass over `workspaces`, one workspace-index rebuild,
+            // and one split/resource-index rebuild instead of O(R * W) + O(R * splits).
+            let closed_ids: HashSet<WorkspaceId> =
+                closed.iter().map(|(_, workspace)| workspace.id).collect();
+            let previous_active = projected.active_pane();
+            let active_id =
+                projected.workspaces.get(projected.active_workspace).map(|workspace| workspace.id);
+            let was_active = active_id.is_some_and(|id| closed_ids.contains(&id));
+            projected.workspaces.retain(|workspace| {
+                if closed_ids.contains(&workspace.id) {
+                    projected.resource_indexes.workspaces.remove(&workspace.public_id);
+                    projected.resource_indexes.workspace_ids.remove(&workspace.id);
+                    false
+                } else {
+                    true
+                }
+            });
+            projected.rebuild_workspace_indexes();
+            projected.active_workspace = active_id
+                .and_then(|id| projected.workspace_index(id))
+                .unwrap_or_else(|| projected.workspaces.len().saturating_sub(1));
+            stamp_changed_active_pane(self, projected, previous_active);
+            Self::rebuild_split_screen_index(projected);
+            was_active
+        };
         let delta = match (closed.len(), notifications) {
             (1, Some(notifications)) => close_workspace_delta(before, notifications, first.id),
             _ => None,
@@ -192,7 +234,6 @@ impl Mux {
             .iter()
             .flat_map(|(_, workspace)| workspace.screens.iter().map(|screen| screen.id))
             .collect();
-        Self::rebuild_split_screen_index(projected);
         Ok(Some(EmptiedWorkspaceClose {
             close: self.workspace_close_record(projected, first.id, &first.key, index),
             delta,

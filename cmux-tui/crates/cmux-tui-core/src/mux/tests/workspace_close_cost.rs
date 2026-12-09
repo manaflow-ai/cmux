@@ -152,7 +152,7 @@ fn workspace_key(index: usize) -> String {
 
 /// `workspaces` workspaces with one running terminal each, the second one selected (no arm closes
 /// it), and the journal's public fold seeded, as in a live session.
-pub(super) fn session(workspaces: usize) -> Arc<Mux> {
+pub(in crate::mux) fn session(workspaces: usize) -> Arc<Mux> {
     session_in(test_mux(), workspaces)
 }
 

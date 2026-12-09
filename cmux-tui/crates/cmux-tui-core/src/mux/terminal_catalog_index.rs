@@ -64,6 +64,11 @@ impl State {
             self.terminal_catalog_by_host.insert(identity.terminal_id, terminal_id.clone());
         }
         self.terminal_catalog.insert(terminal_id.clone(), surface.clone());
+        if self.placements_of_content(&ContentPublicId::Terminal(terminal_id.clone())).is_empty() {
+            self.resource_indexes.unplaced_catalog_terminals.insert(terminal_id.clone());
+        } else {
+            self.resource_indexes.unplaced_catalog_terminals.remove(terminal_id);
+        }
         Ok(())
     }
 
@@ -72,6 +77,7 @@ impl State {
         &mut self,
         terminal_id: &TerminalPublicId,
     ) -> Option<Arc<Surface>> {
+        self.resource_indexes.unplaced_catalog_terminals.remove(terminal_id);
         let removed = self.terminal_catalog.remove(terminal_id)?;
         if let Some(runtime_id) = removed.terminal_runtime_id() {
             self.terminal_catalog_by_runtime.remove(&runtime_id);

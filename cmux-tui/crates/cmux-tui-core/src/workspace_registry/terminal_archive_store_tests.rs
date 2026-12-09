@@ -252,3 +252,16 @@ fn the_group_index_is_filled_from_older_groups() {
     drop(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn closed_history_mentioned_terminals_batch_matches_single_queries() {
+    let registry = open("batch-mentioned");
+    let all: Vec<String> = (0..250).map(terminal).collect();
+    let mentioned_expected: HashSet<String> = all[50..200].iter().cloned().collect();
+    close_group(&registry.registry, "closed_batch", &all[50..200]);
+
+    let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+    let found = registry.registry.closed_history_mentioned_terminals(&refs).unwrap();
+    assert_eq!(found, mentioned_expected);
+    assert!(registry.registry.closed_history_mentioned_terminals(&[]).unwrap().is_empty());
+}

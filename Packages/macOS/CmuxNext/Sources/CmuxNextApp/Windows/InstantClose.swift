@@ -15,7 +15,7 @@ enum InstantClose {
         let sharing = windows.controllers.count > 1 ? windows.controllers.filter { other in
             other.state.id != window && ids.contains { windows.registry.value.lists($0, in: other.state.id) }
         }.map { ($0, WindowProfiles.visible(windows.registry.members(of: $0.state.id), profile: $0.state.profileID, machines: machines)) } : []
-        let hidden = ids.filter { ClosingWorkspaces.shared.begin($0, among: room) }
+        let hidden = ClosingWorkspaces.shared.begin(ids, among: room)
         guard !hidden.isEmpty else { return [] }
         // Preserve the pre-close order. ClosingWorkspaces hides the rows before
         // repairSelections runs; reconstructing the old order afterward can

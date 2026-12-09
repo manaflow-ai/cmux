@@ -488,7 +488,10 @@ impl Mux {
             self.publish_out_of_scope_content(
                 input,
                 state,
+                &live_tabs,
                 &mut live_terminals,
+                &mut emitted_terminals,
+                &mut unchanged_keys,
                 &live_browsers,
                 &mut changes,
                 &mut public,

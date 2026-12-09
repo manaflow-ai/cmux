@@ -362,6 +362,93 @@ impl Mux {
         }
     }
 
+    /// [`Self::rebuild_split_screen_index`] restricted to the workspaces whose screens changed
+    /// during a close (`before` and `projected` still hold the same workspace list at the same
+    /// positions). Falls back to [`Self::rebuild_split_screen_index`] when the workspace list
+    /// changed or any screen lookup misses.
+    pub(crate) fn reindex_workspaces_after_close(
+        before: &State,
+        projected: &mut State,
+        changed_screens: &[ScreenId],
+    ) {
+        if before.workspaces.len() != projected.workspaces.len() || changed_screens.is_empty() {
+            return Self::rebuild_split_screen_index(projected);
+        }
+        // When a bulk close touches at least half the workspaces (minimum 2 so single-workspace
+        // closes stay O(1) even in 2-workspace sessions), one clean rebuild is faster than
+        // per-workspace hash allocations and incremental removals.
+        let full_rebuild_threshold = (projected.workspaces.len() / 2).max(2);
+        let mut workspace_indices = Vec::new();
+        let mut seen_workspaces = HashSet::new();
+        for screen_id in changed_screens {
+            let Some(ws_id) = before.resource_indexes.screen_workspace.get(screen_id).copied()
+            else {
+                return Self::rebuild_split_screen_index(projected);
+            };
+            let Some(wi) = before.workspace_index(ws_id) else {
+                return Self::rebuild_split_screen_index(projected);
+            };
+            if projected.workspaces.get(wi).map(|ws| ws.id) != Some(ws_id) {
+                return Self::rebuild_split_screen_index(projected);
+            }
+            if seen_workspaces.insert(wi) {
+                workspace_indices.push(wi);
+                if workspace_indices.len() >= full_rebuild_threshold {
+                    return Self::rebuild_split_screen_index(projected);
+                }
+            }
+        }
+        for wi in workspace_indices {
+            #[cfg(test)]
+            crate::walk_counters::index_rebuild_visited(1);
+            let old_ws = &before.workspaces[wi];
+            let new_ws = &projected.workspaces[wi];
+            let mut old_splits = HashSet::new();
+            for screen in &old_ws.screens {
+                collect_screen_split_ids(screen, &mut old_splits);
+            }
+            let mut new_splits = HashSet::new();
+            let mut new_screens = HashSet::new();
+            let mut located = HashMap::new();
+            for (screen_index, screen) in new_ws.screens.iter().enumerate() {
+                debug_assert!(
+                    screen.layout_column_projection_is_consistent(),
+                    "screen {} has a stale layout column projection",
+                    screen.id
+                );
+                collect_screen_split_ids(screen, &mut new_splits);
+                new_screens.insert(screen.id);
+                index_node(&screen.root, wi, screen_index, screen.id, &mut located);
+            }
+            for screen in &old_ws.screens {
+                if !new_screens.contains(&screen.id) {
+                    projected.resource_indexes.screens.remove(&screen.public_id);
+                    projected.resource_indexes.screen_ids.remove(&screen.id);
+                    projected.resource_indexes.screen_workspace.remove(&screen.id);
+                    for pane in screen.root.pane_ids_vec() {
+                        if !projected.panes.contains_key(&pane) {
+                            if let Some(public_id) =
+                                projected.resource_indexes.pane_ids.remove(&pane)
+                            {
+                                projected.resource_indexes.panes.remove(&public_id);
+                            }
+                            projected.resource_indexes.pane_screen.remove(&pane);
+                        }
+                    }
+                }
+            }
+            for split in old_splits {
+                projected.split_screens.remove(&split);
+                if !new_splits.contains(&split)
+                    && let Some(public_id) = projected.resource_indexes.split_ids.remove(&split)
+                {
+                    projected.resource_indexes.splits.remove(&public_id);
+                }
+            }
+            projected.split_screens.extend(located);
+        }
+    }
+
     pub(crate) fn rebuild_split_screen_index(state: &mut State) {
         #[cfg(test)]
         crate::walk_counters::index_rebuild_visited(state.workspaces.len());

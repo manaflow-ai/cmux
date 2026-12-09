@@ -101,7 +101,7 @@ public struct WorkspaceSelectionCloseFlow {
                 running.subtract(closing)
                 // Rows that never moved: nothing to bring back.
                 if let early {
-                    for id in early.hidden { ClosingWorkspaces.shared.end(id, refused: false, in: nil) }
+                    ClosingWorkspaces.shared.end(early.hidden, refused: false, in: nil)
                     restore()
                 }
                 return nil
@@ -113,7 +113,8 @@ public struct WorkspaceSelectionCloseFlow {
             let batch = zip(members, terminals).filter { listed($0.0.0.id) }
             let sent = Set(batch.map { $0.0.0.id })
             running.subtract(closing.filter { !sent.contains($0) })
-            for id in hidden where !sent.contains(id) { ClosingWorkspaces.shared.end(id, refused: false, in: nil) }
+            let dropped = hidden.filter { !sent.contains($0) }
+            if !dropped.isEmpty { ClosingWorkspaces.shared.end(dropped, refused: false, in: nil) }
             let live = batch.filter { $0.0.1.isLive }, offline = batch.filter { !$0.0.1.isLive }
             // Every row of the batch that closed, the offline ones too, under one toast and one Undo: shown once
             // the live rows settled, and shown again in place (same id) as each offline row closes later.
@@ -184,13 +185,16 @@ public struct WorkspaceSelectionCloseFlow {
         for daemon in daemons.values {
             if let connection = daemon.connection { await daemon.store.applied(through: await connection.eventSequence()) }
         }
-        let firstRefused = results.first { $0.1 != nil }?.0.0.id
-        for (member, failure) in results {
-            // Settled: a refused row can be closed again at once.
-            running.remove(member.0.id)
-            ClosingWorkspaces.shared.end(member.0.id, refused: failure != nil, reason: WorkspaceClose.shownReason(failure),
-                                         in: member.0.id == firstRefused ? toastWindow : nil)
-        }
+        let settledIDs = results.map(\.0.0.id)
+        // Settled: a refused row can be closed again at once (single batch update for running + ClosingWorkspaces).
+        running.subtract(settledIDs)
+        let firstFailure = results.first { $0.1 != nil }?.1
+        ClosingWorkspaces.shared.end(
+            settledIDs,
+            refused: firstFailure != nil,
+            reason: WorkspaceClose.shownReason(firstFailure),
+            in: firstFailure != nil ? toastWindow : nil
+        )
         settled()
         return results.filter { $0.1 == nil }.map { $0.0.0.name }
     }

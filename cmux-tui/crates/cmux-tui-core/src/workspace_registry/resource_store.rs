@@ -2485,7 +2485,7 @@ fn apply_effective_resource_patch(
             upsert_resource_tab(transaction, tab, revision)?;
         }
     }
-
+    let mut home = crate::state::home_store::HomeCloseGuard::default();
     for change in &patch.changes {
         match change {
             ResourceChange::TombstonePane { pane_id } => {
@@ -2495,7 +2495,12 @@ fn apply_effective_resource_patch(
                 tombstone_resource_screen(transaction, screen_id.as_str(), revision)?;
             }
             ResourceChange::TombstoneWorkspace { workspace_id } => {
-                tombstone_resource_workspace(transaction, workspace_id.as_str(), revision)?;
+                tombstone_resource_workspace(
+                    transaction,
+                    workspace_id.as_str(),
+                    revision,
+                    &mut home,
+                )?;
             }
             _ => {}
         }
@@ -3608,6 +3613,7 @@ fn tombstone_resource_workspace(
     transaction: &Transaction<'_>,
     workspace_id: &str,
     revision: i64,
+    home: &mut crate::state::home_store::HomeCloseGuard,
 ) -> anyhow::Result<()> {
     let Some(workspace_key) =
         live_resource_field(transaction, "resource_workspaces", "workspace_key", workspace_id)?
@@ -3615,19 +3621,17 @@ fn tombstone_resource_workspace(
         require_known_resource(transaction, workspace_id, "workspace")?;
         return Ok(());
     };
-    let screens = {
-        let mut statement = transaction.prepare(
-            "SELECT public_id FROM resource_screens
-             WHERE workspace_id = ?1 AND deleted_revision IS NULL",
-        )?;
-        statement
-            .query_map([workspace_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let mut statement = transaction.prepare(
+        "SELECT public_id FROM resource_screens WHERE workspace_id = ?1 AND deleted_revision IS NULL",
+    )?;
+    let screens = statement
+        .query_map([workspace_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
     for screen in screens {
         tombstone_resource_screen(transaction, &screen, revision)?;
     }
-    crate::state::home_store::refuse_close_id(transaction, workspace_id)?;
+    home.refuse_close_id(transaction, workspace_id)?;
     transaction.execute(
         "UPDATE resource_workspaces
          SET active_screen_id = NULL, updated_revision = ?1, deleted_revision = ?1

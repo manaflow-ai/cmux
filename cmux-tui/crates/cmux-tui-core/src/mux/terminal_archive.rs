@@ -26,7 +26,7 @@
 use super::*;
 use crate::workspace_registry::relaunch_store::RelaunchKind;
 use crate::workspace_registry::terminal_archive_store::{
-    ARCHIVE_BLOB_BUDGET_BYTES, ARCHIVE_MAX_SCREEN_BYTES, ArchiveRow,
+    ARCHIVE_BLOB_BUDGET_BYTES, ARCHIVE_MAX_SCREEN_BYTES, ArchiveRow, MAX_ARCHIVES,
 };
 
 /// The mutation origin of the commit that publishes groups whose archive
@@ -58,21 +58,44 @@ impl Mux {
         if !cfg!(unix) || runtimes.is_empty() {
             return Vec::new();
         }
-        let reopenable = {
+        // Only live PTY runtimes with both a public terminal id and durable host identity can be
+        // archived; filter before the batch SQLite lookup and newest-MAX_ARCHIVES cap so
+        // non-capturable entries never evict reopenable terminals from the cap.
+        let candidates: Vec<(&Arc<Surface>, &str)> = runtimes
+            .iter()
+            .filter(|runtime| {
+                runtime.kind() == SurfaceKind::Pty
+                    && self.resource_terminal_host_identity(runtime).is_some()
+            })
+            .filter_map(|runtime| runtime.terminal_public_id().map(|id| (runtime, id.as_str())))
+            .collect();
+        if candidates.is_empty() {
+            return Vec::new();
+        }
+        let candidate_ids: Vec<&str> = candidates.iter().map(|(_, id)| *id).collect();
+        let mentioned = {
             let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
-            runtimes
-                .iter()
-                .filter(|runtime| {
-                    runtime.terminal_public_id().is_some_and(|public_id| {
-                        registry
-                            .closed_history_mentions_terminal(public_id.as_str())
-                            .unwrap_or(false)
-                    })
-                })
-                .cloned()
-                .collect::<Vec<_>>()
+            registry.closed_history_mentioned_terminals(&candidate_ids).unwrap_or_default()
         };
-        reopenable.iter().filter_map(|runtime| self.capture_terminal_archive(runtime)).collect()
+        if mentioned.is_empty() {
+            return Vec::new();
+        }
+        // `put_terminal_archives` inserts in slice order and keeps the newest `MAX_ARCHIVES` rows
+        // (`ORDER BY rowid DESC LIMIT MAX_ARCHIVES`). Cap to those exact newest `MAX_ARCHIVES`
+        // unique reopenable terminals *before* running VT replay, `foreground_job_name(pid)`,
+        // gzip, or SQLite inserts.
+        let mut seen = HashSet::with_capacity(mentioned.len().min(MAX_ARCHIVES));
+        let mut newest = Vec::with_capacity(mentioned.len().min(MAX_ARCHIVES));
+        for &(runtime, id) in candidates.iter().rev() {
+            if mentioned.contains(id) && seen.insert(id) {
+                newest.push(runtime.clone());
+                if newest.len() == MAX_ARCHIVES {
+                    break;
+                }
+            }
+        }
+        newest.reverse();
+        newest.iter().filter_map(|runtime| self.capture_terminal_archive(runtime)).collect()
     }
 
     /// Archive each terminal that `closed_views` left with no placement. The

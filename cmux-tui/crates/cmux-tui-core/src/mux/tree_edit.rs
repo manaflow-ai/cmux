@@ -232,9 +232,10 @@ fn remove_pane_from_screen_tree(mux: &Mux, screen: &mut Screen, pane: PaneId) ->
 }
 
 pub(super) fn unique_screen_ids(ids: impl IntoIterator<Item = ScreenId>) -> Vec<ScreenId> {
+    let mut seen = HashSet::new();
     let mut unique = Vec::new();
     for id in ids {
-        if !unique.contains(&id) {
+        if seen.insert(id) {
             unique.push(id);
         }
     }
@@ -507,17 +508,12 @@ pub(super) fn layout_undo_confirmation_details(
 /// critical section as the tab mutation, so a confirmed undo observes either
 /// the old membership and revision or the new membership and revision.
 pub(super) fn fence_layout_undo_for_tab_membership(state: &mut State, panes: &[PaneId]) {
-    let screens = panes
-        .iter()
-        .filter_map(|pane| state.screen_of(*pane))
-        .map(|(workspace, screen)| state.workspaces[workspace].screens[screen].id)
-        .collect::<HashSet<_>>();
-    for screen_id in screens {
+    let screens = panes.iter().filter_map(|pane| state.screen_of(*pane)).collect::<HashSet<_>>();
+    for (workspace_index, screen_index) in screens {
         let Some(screen) = state
             .workspaces
-            .iter_mut()
-            .flat_map(|workspace| workspace.screens.iter_mut())
-            .find(|screen| screen.id == screen_id)
+            .get_mut(workspace_index)
+            .and_then(|workspace| workspace.screens.get_mut(screen_index))
         else {
             continue;
         };
@@ -565,17 +561,11 @@ pub(super) fn remove_surface(
         state.resource_indexes.tabs.remove(&tab_id);
     }
     if let Some(content_id) = state.resource_indexes.content_ids.remove(&target) {
-        let remove_content = if let Some(placements) =
-            state.resource_indexes.content_placements.get_mut(&content_id)
-        {
-            placements.retain(|placement| *placement != target);
-            placements.is_empty()
-        } else {
-            false
-        };
-        if remove_content {
-            state.resource_indexes.content_placements.remove(&content_id);
-        }
+        let in_catalog = matches!(
+            &content_id,
+            ContentPublicId::Terminal(id) if state.terminal_catalog.contains_key(id)
+        );
+        state.resource_indexes.remove_content_placement(&content_id, target, in_catalog);
     }
     state.resource_indexes.tab_pane.remove(&target);
     let Some(pane_id) = pane_id else {

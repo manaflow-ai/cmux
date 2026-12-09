@@ -124,39 +124,128 @@ pub(super) fn register_terminal_runtime_checked(
     Ok(())
 }
 
-/// Remove a terminal catalog owner and every view that projects it. Durable
-/// exit and explicit close share this path so multiview teardown cannot leave
-/// a reverse catalog entry or a secondary placement behind. The runtime is
-/// optional because restored topology exists before host adoption.
+/// Result of detaching a terminal catalog owner and all views projecting it.
+pub(super) struct RemovedTerminalContent {
+    pub(super) runtime: Option<Arc<Surface>>,
+    pub(super) removed: Vec<Arc<Surface>>,
+    pub(super) split_index_changed: bool,
+    /// Views removed via the `terminal_runtime_id` fallback scan that were not
+    /// present in `content_placements` before removal. Callers must fall back
+    /// to full index rebuild / projection when non-empty so no screen or
+    /// tombstone is missed.
+    pub(super) fallback_surfaces: Vec<SurfaceId>,
+}
+
+impl RemovedTerminalContent {
+    /// Appends the pre-removal screen of any fallback-detached surface to
+    /// `changed_screens` and returns whether any fallback view was removed.
+    pub(super) fn merge_fallback_screens(
+        &self,
+        before: &State,
+        changed_screens: &mut Vec<ScreenId>,
+    ) -> bool {
+        if self.fallback_surfaces.is_empty() {
+            return false;
+        }
+        let existing = std::mem::take(changed_screens);
+        *changed_screens = unique_screen_ids(existing.into_iter().chain(
+            self.fallback_surfaces.iter().filter_map(|surface| surface_screen_id(before, *surface)),
+        ));
+        true
+    }
+
+    /// Updates split/resource indexes after detach: runs a full rebuild if any
+    /// unindexed fallback view was removed, otherwise incrementally reindexes
+    /// `changed_screens` when split/pane topology changed. Returns whether a
+    /// fallback view triggered the full rebuild.
+    pub(super) fn reindex_after_detach(
+        &self,
+        before: &State,
+        projected: &mut State,
+        changed_screens: &mut Vec<ScreenId>,
+    ) -> bool {
+        if self.merge_fallback_screens(before, changed_screens) {
+            Mux::rebuild_split_screen_index(projected);
+            true
+        } else {
+            if self.split_index_changed {
+                Mux::reindex_workspaces_after_close(before, projected, changed_screens);
+            }
+            false
+        }
+    }
+}
+
+/// Remove a terminal catalog owner and every view that projects it without
+/// running a full O(W) split-screen index rebuild. Durable exit and explicit
+/// close share this path so multiview teardown cannot leave a reverse catalog
+/// entry or secondary placement behind; callers run `reindex_after_detach` (or
+/// fall back to full rebuild + projection when `fallback_surfaces` is non-empty).
+pub(super) fn remove_terminal_content_without_reindex(
+    mux: &Mux,
+    state: &mut State,
+    terminal_id: &TerminalPublicId,
+) -> RemovedTerminalContent {
+    let runtime = state.remove_catalog_terminal(terminal_id);
+    mux.terminal_live.forget(terminal_id);
+    let mut targets =
+        state.placements_of_content(&ContentPublicId::Terminal(terminal_id.clone())).to_vec();
+    let indexed: HashSet<SurfaceId> = targets.iter().copied().collect();
+    let mut fallback_surfaces = Vec::new();
+    if let Some(runtime_id) = runtime.as_ref().and_then(|runtime| runtime.terminal_runtime_id()) {
+        for (placement, candidate) in &state.surfaces {
+            if candidate.terminal_runtime_id() == Some(runtime_id) && !indexed.contains(placement) {
+                targets.push(*placement);
+                fallback_surfaces.push(*placement);
+            }
+        }
+    }
+    targets.sort_unstable();
+    targets.dedup();
+    fallback_surfaces.sort_unstable();
+    fallback_surfaces.dedup();
+    let mut removed = Vec::with_capacity(targets.len());
+    let mut split_index_changed = false;
+    for target in targets {
+        let (candidate, topology_changed) = remove_surface(mux, state, target);
+        split_index_changed |= topology_changed;
+        if let Some(candidate) = candidate {
+            removed.push(candidate);
+        }
+    }
+    RemovedTerminalContent { runtime, removed, split_index_changed, fallback_surfaces }
+}
+
+/// Remove a terminal catalog owner that the caller has already verified has no placed views
+/// (neither in `content_placements` nor in `state.surfaces`). Avoids rescanning `state.surfaces`
+/// per ended terminal during bulk closes (`O(T)` instead of `O(T * S_remaining)`).
+pub(super) fn remove_unplaced_terminal_from_state(
+    mux: &Mux,
+    state: &mut State,
+    terminal_id: &TerminalPublicId,
+) -> anyhow::Result<Option<Arc<Surface>>> {
+    let content_id = ContentPublicId::Terminal(terminal_id.clone());
+    anyhow::ensure!(
+        state.placements_of_content(&content_id).is_empty(),
+        "ended terminal {terminal_id} kept a view"
+    );
+    let runtime = state.remove_catalog_terminal(terminal_id);
+    mux.terminal_live.forget(terminal_id);
+    Ok(runtime)
+}
+
+/// Remove a terminal and every view projecting it, running a full split-screen index rebuild if
+/// any pane collapsed.
 pub(super) fn remove_terminal_content_from_state(
     mux: &Mux,
     state: &mut State,
     terminal_id: &TerminalPublicId,
 ) -> (Option<Arc<Surface>>, Vec<Arc<Surface>>, bool) {
-    let runtime = state.remove_catalog_terminal(terminal_id);
-    mux.terminal_live.forget(terminal_id);
-    let mut targets =
-        state.placements_of_content(&ContentPublicId::Terminal(terminal_id.clone())).to_vec();
-    if let Some(runtime_id) = runtime.as_ref().and_then(|runtime| runtime.terminal_runtime_id()) {
-        targets.extend(state.surfaces.iter().filter_map(|(placement, candidate)| {
-            (candidate.terminal_runtime_id() == Some(runtime_id)).then_some(*placement)
-        }));
-    }
-    targets.sort_unstable();
-    targets.dedup();
-    let mut removed = Vec::with_capacity(targets.len());
-    let mut split_index_dirty = false;
-    for target in targets {
-        let (candidate, topology_changed) = remove_surface(mux, state, target);
-        split_index_dirty |= topology_changed;
-        if let Some(candidate) = candidate {
-            removed.push(candidate);
-        }
-    }
-    if split_index_dirty {
+    let detached = remove_terminal_content_without_reindex(mux, state, terminal_id);
+    if detached.split_index_changed {
         Mux::rebuild_split_screen_index(state);
     }
-    (runtime, removed, split_index_dirty)
+    (detached.runtime, detached.removed, detached.split_index_changed)
 }
 
 /// Remove one known terminal runtime and every placement that projects it.

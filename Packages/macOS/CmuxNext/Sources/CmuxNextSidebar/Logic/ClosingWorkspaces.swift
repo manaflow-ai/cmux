@@ -35,6 +35,38 @@ public final class ClosingWorkspaces {
         return true
     }
 
+    /// Starts the close of `closing` among `members` (its window's rows in the room it shows) in one
+    /// observation write, using one O(W + R) set pass. Preserves the "never leave a room empty" invariant:
+    /// each id leaves unless hiding it would leave no unhidden member of `members`. Returns the ids that left.
+    public func begin(_ closing: [String], among members: [String]) -> [String] {
+        guard !closing.isEmpty else { return [] }
+        var remaining = Set<String>()
+        remaining.reserveCapacity(members.count)
+        for member in members where !ids.contains(member) {
+            remaining.insert(member)
+        }
+        guard !remaining.isEmpty else { return [] }
+        var added = Set<String>()
+        added.reserveCapacity(closing.count)
+        var hidden: [String] = []
+        hidden.reserveCapacity(closing.count)
+        for id in closing {
+            if remaining.contains(id) {
+                guard remaining.count > 1 else { continue }
+                remaining.remove(id)
+                if !ids.contains(id) { added.insert(id) }
+                hidden.append(id)
+            } else {
+                if !ids.contains(id) { added.insert(id) }
+                hidden.append(id)
+            }
+        }
+        if !added.isEmpty {
+            ids.formUnion(added)
+        }
+        return hidden
+    }
+
     /// The close of `id` ended: the daemon refused it, or the store applied its result (the row is gone
     /// from the store). A refusal lists the row again and shows the toast in `window`: `reason` when the
     /// close knows why (its machine did not answer), else that it could not be closed.
@@ -42,6 +74,17 @@ public final class ClosingWorkspaces {
         ids.remove(id)
         guard refused, let window else { return }
         // The refusal toast's own id: a tab close refused in the same moment (RefusedCloseNotice) replaces it.
+        CmuxToastCenter.shared.show(CmuxToast(id: CmuxToast.refusalID, message: reason ?? Strings.closeRefused), in: window)
+    }
+
+    /// Ends the closes of `closing` in one observation write. A refusal lists the rows again and shows one
+    /// toast in `window`: `reason` when the close knows why (its machine did not answer), else that it
+    /// could not be closed.
+    public func end(_ closing: [String], refused: Bool, reason: String? = nil, in window: NSWindow?) {
+        if !closing.isEmpty {
+            ids.subtract(closing)
+        }
+        guard refused, let window else { return }
         CmuxToastCenter.shared.show(CmuxToast(id: CmuxToast.refusalID, message: reason ?? Strings.closeRefused), in: window)
     }
 

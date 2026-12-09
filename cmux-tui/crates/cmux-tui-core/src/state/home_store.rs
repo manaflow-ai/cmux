@@ -355,15 +355,39 @@ pub(crate) fn refuse_close_key(connection: &Connection, workspace_key: &str) -> 
     }
 }
 
+/// Caches the live home workspace id across multiple workspace tombstones in one
+/// transaction so a bulk close queries `workspace_kind` once instead of once per workspace.
+#[derive(Default)]
+pub(crate) struct HomeCloseGuard {
+    live_home_id: Option<Option<String>>,
+}
+
+impl HomeCloseGuard {
+    pub(crate) fn refuse_close_id(
+        &mut self,
+        connection: &Connection,
+        workspace_id: &str,
+    ) -> anyhow::Result<()> {
+        let home_id = match &self.live_home_id {
+            Some(cached) => cached.as_deref(),
+            None => {
+                let fetched = live_home(connection)?.map(|(id, _)| id);
+                self.live_home_id.insert(fetched).as_deref()
+            }
+        };
+        match home_id {
+            Some(workspace) if workspace == workspace_id => {
+                Err(HomeRule::new(HomeRuleKind::NotClosable, workspace.to_string()).into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Refuse to tombstone the workspace with this public id when it is the
 /// home. Every durable workspace close passes here.
 pub(crate) fn refuse_close_id(connection: &Connection, workspace_id: &str) -> anyhow::Result<()> {
-    match live_home(connection)? {
-        Some((workspace, _)) if workspace == workspace_id => {
-            Err(HomeRule::new(HomeRuleKind::NotClosable, workspace).into())
-        }
-        _ => Ok(()),
-    }
+    HomeCloseGuard::default().refuse_close_id(connection, workspace_id)
 }
 
 /// Whether the home row of the local session is ungrouped and the first

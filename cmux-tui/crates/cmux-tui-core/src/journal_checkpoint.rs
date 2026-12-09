@@ -54,6 +54,32 @@ pub(crate) fn capture(mux: &Mux) -> anyhow::Result<CapturedCheckpoint> {
     anyhow::bail!("terminal replay recovery did not settle during checkpoint capture")
 }
 
+pub(crate) fn commit_captured<G>(
+    captured: CapturedCheckpoint,
+    origin: &str,
+    idempotency_key: &str,
+    lock_registry: impl FnOnce() -> G,
+) -> anyhow::Result<crate::workspace_registry::JournalCheckpointCommit>
+where
+    G: std::ops::DerefMut<Target = crate::workspace_registry::WorkspaceRegistry>,
+{
+    // Canonicalize + SHA-256 outside registry lock so interactive requests are never blocked.
+    let prepared =
+        crate::workspace_registry::WorkspaceRegistry::prepare_journal_checkpoint_payload(
+            captured.source_sequence,
+            JOURNAL_REDUCER_VERSION,
+            &captured.state,
+            &captured.blobs,
+        )?;
+    lock_registry().commit_prepared_journal_checkpoint(
+        prepared,
+        captured.state,
+        &captured.blobs,
+        origin,
+        idempotency_key,
+    )
+}
+
 /// The most terminals a checkpoint lists ([`MAX_CHECKPOINT_TERMINALS`]; a test sets a small one).
 fn max_checkpoint_terminals() -> usize {
     #[cfg(test)]

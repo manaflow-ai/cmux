@@ -309,6 +309,7 @@ impl WorkspaceRegistry {
 
     /// Whether a closed-history group can reopen public terminal
     /// `terminal_id` (its record names it).
+    #[cfg(test)]
     pub(crate) fn closed_history_mentions_terminal(
         &self,
         terminal_id: &str,
@@ -323,6 +324,27 @@ impl WorkspaceRegistry {
             )
             .optional()?
             .is_some())
+    }
+
+    /// Which of `terminal_ids` are named by at least one closed-history group, in one SQLite pass.
+    pub(crate) fn closed_history_mentioned_terminals(
+        &self,
+        terminal_ids: &[&str],
+    ) -> anyhow::Result<HashSet<String>> {
+        if terminal_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let ids_json = serde_json::to_string(terminal_ids)?;
+        let db = self.connection.get();
+        let mut statement = db.prepare(
+            "SELECT DISTINCT named.terminal_id
+             FROM json_each(?1) AS requested
+             JOIN closed_group_terminals AS named ON named.terminal_id = requested.value",
+        )?;
+        let rows = statement
+            .query_map([ids_json], |row| row.get::<_, String>(0))?
+            .collect::<Result<HashSet<_>, _>>()?;
+        Ok(rows)
     }
 }
 

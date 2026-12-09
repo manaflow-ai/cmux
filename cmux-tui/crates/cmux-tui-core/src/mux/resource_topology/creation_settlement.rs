@@ -97,6 +97,10 @@ impl Mux {
                         &registry,
                     )?;
                     crate::debug_spans::mark("creation.intent_built");
+                    // Release `mux.state` before the SQLite write transaction: `registry` stays
+                    // held to serialize topology writers, while state readers and terminal I/O
+                    // are not blocked behind disk/WAL commit latency.
+                    drop(state);
                     registry.prepare_resource_creation_for(
                         correlation_key,
                         mutation,

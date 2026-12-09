@@ -30,7 +30,7 @@ enum WorkspaceBulkClose {
         for id in ids {
             guard let none = nothingToClose(id) else { continue }
             context.setTargetReason(id) { invocation in
-                ((try? plan(id, invocation, context))?.0.isEmpty ?? false) ? none : nil
+                ((try? targets(id, invocation, context))?.isEmpty ?? false) ? none : nil
             }
         }
     }
@@ -46,9 +46,8 @@ enum WorkspaceBulkClose {
         }
     }
 
-    /// What a run of `id` closes, and the window that stays open to show its
-    /// undo toast (nil when none does).
-    static func plan(_ id: ActionID, _ invocation: ActionInvocation, _ context: AppActionContext) throws -> ([Member], NSWindow?) {
+    /// The workspaces a run of `id` closes (no survivor scan, so menu validation stays O(W)).
+    static func targets(_ id: ActionID, _ invocation: ActionInvocation, _ context: AppActionContext) throws -> [Member] {
         let windows = context.services.windows
         let closing: [String]
         // How each close finds its workspaces is Rust's (`workspaces::bulk_close`).
@@ -88,7 +87,12 @@ enum WorkspaceBulkClose {
         }
         // The store's home workspace never closes (`home_not_closable`, HomeRules), and a
         // workspace with no key cannot (WorkspaceClose): they neither count nor leave.
-        let members = closing.compactMap { context.services.machines.workspace(id: $0) }.filter { $0.0.key != nil && !HomeRules.isHome($0.0) }
+        return closing.compactMap { context.services.machines.workspace(id: $0) }.filter { $0.0.key != nil && !HomeRules.isHome($0.0) }
+    }
+
+    /// What `id` closes, and the surviving window for its undo toast (nil when none stays).
+    static func plan(_ id: ActionID, _ invocation: ActionInvocation, _ context: AppActionContext) throws -> ([Member], NSWindow?) {
+        let members = try targets(id, invocation, context)
         return (members, survivor(closing: members.map(\.0.id), context))
     }
 
@@ -196,11 +200,7 @@ enum WorkspaceBulkClose {
     /// or two or more close and nothing can undo it (`askWithoutUndo`).
     static func prompt(_ members: [Member], warn: Bool, askWithoutUndo: Bool = false, incognito: Bool = false,
                        title: String? = nil, pinned: [String] = []) async -> DestructiveConfirmation.Prompt? {
-        var programs: [String] = []
-        // Every workspace's terminals are asked at once: each answers within its own short deadline.
-        // task-owner: one process-info lookup per workspace, all awaited right here.
-        let lookups = (warn ? members : []).map { member in Task { @MainActor in await member.1.runningProgramNames(in: member.0) } }
-        for lookup in lookups { programs += await lookup.value }
+        let programs = warn ? await WorkspaceClose.runningProgramNames(in: members) : []
         // Whether it asks, and with which title and body, is Rust's (`workspaces::close_prompt`).
         let facts = WindowRules.CloseFacts(count: members.count, programs: programs, askWithoutUndo: askWithoutUndo, incognito: incognito,
                                            titled: title != nil, pinned: pinned)

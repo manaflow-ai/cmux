@@ -11,27 +11,33 @@ impl Mux {
         directory: Option<String>,
     ) -> anyhow::Result<bool> {
         let Some(id) = source.terminal_public_id() else { return Ok(true) };
-        let mut registry = self.workspace_registry.lock().unwrap();
-        let mut state = self.lock_state_pinned(&registry).unwrap();
-        let Some(current) = state.terminal_catalog.get(id).cloned() else { return Ok(false) };
-        if current.terminal_runtime_id() != source.terminal_runtime_id() {
-            return Ok(true);
-        }
-        // A snapshot flush may race the reader. Only the latest serialized OSC state wins.
-        if current.pwd() != *observed {
-            return Ok(false);
-        }
-        if current.directory_publication_matches(&directory) {
-            return Ok(true);
-        }
-        // A terminal that has never reported has nothing to publish: the
-        // snapshot already presents its launch directory, and confirming an
-        // absent report would only spend a resource revision, which replayed
-        // creations and restarts must not do.
-        if directory.is_none() && !source.directory_was_reported() {
-            current.commit_published_directory(None);
-            return Ok(true);
-        }
+        let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = {
+            let state = self.lock_state_pinned(&registry).unwrap_or_else(PoisonError::into_inner);
+            let Some(current) = state.terminal_catalog.get(id).cloned() else { return Ok(false) };
+            if current.terminal_runtime_id() != source.terminal_runtime_id() {
+                return Ok(true);
+            }
+            // A snapshot flush may race the reader. Only the latest serialized OSC state wins.
+            if current.pwd() != *observed {
+                return Ok(false);
+            }
+            if current.directory_publication_matches(&directory) {
+                return Ok(true);
+            }
+            // A terminal that has never reported has nothing to publish: the
+            // snapshot already presents its launch directory, and confirming an
+            // absent report would only spend a resource revision, which replayed
+            // creations and restarts must not do.
+            if directory.is_none() && !source.directory_was_reported() {
+                current.commit_published_directory(None);
+                return Ok(true);
+            }
+            current
+        };
+        // `mux.state` is released before SQLite reads and writes: `registry` stays held to
+        // preserve topology serialization, so state readers and terminal I/O never stall behind
+        // the `terminal.cwd` WAL commit.
         // A shell can report its first directory before the terminal's
         // resource row commits or its launch settles. Keep the report pending
         // until then; the reader, adoption, a reconnect and every topology
@@ -81,8 +87,10 @@ impl Mux {
             eprintln!("cmux-tui: terminal {id} relaunch cwd failed: {error:#}");
         }
         current.commit_published_directory(directory);
-        state.resource_revision = commit.revision;
-        drop(state);
+        {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.resource_revision = state.resource_revision.max(commit.revision);
+        }
         drop(registry);
         // Notify directly: publish_resource_event would retry pending
         // directories, including this one, from inside its own publication.
