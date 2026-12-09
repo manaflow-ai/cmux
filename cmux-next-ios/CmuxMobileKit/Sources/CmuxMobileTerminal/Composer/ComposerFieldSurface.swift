@@ -18,11 +18,12 @@ import UIKit
 /// background): nothing scrolls behind the field, so the glass has nothing to bend, and its look
 /// there is a fill and a 1 pt rim. Over a dark backing this draws the one-line glass's fill and rim
 /// for that backing (`ComposerFieldLook.glass26(over:)`), so the field keeps that look as it grows,
-/// and a touch lights it the way the interactive glass does (`ComposerFieldPress`). Over a light
-/// theme's backing the iOS 26 glass turns light and moves by at most 6 as it grows, so the field
-/// stays glass there. A dark theme with a channel past the measured grays (64, as Catppuccin
-/// Frappé's 0x46 blue) keeps the glass too, and with it the glass's height change. The paperclip
-/// and voice circles beside it stay real glass: they are always 40 pt.
+/// and a touch lights it the way the interactive glass does (`ComposerFieldPress`). That look follows
+/// any dark theme, gray or colored (Catppuccin Frappé's slate, Tomorrow Night Blue's navy): the gray
+/// glass at the backing's luma, tinted by its color. Over a light theme's backing (relative luminance
+/// one half or more, where the page takes light chrome) the iOS 26 glass turns light and moves by at
+/// most 6 as it grows, so the field stays glass there. The paperclip and voice circles beside it stay
+/// real glass: they are always 40 pt, and the drawn field reads as they do.
 struct ComposerFieldSurface: ViewModifier {
     let cornerRadius: CGFloat
     /// What the dock paints behind the field: the terminal theme's background.
