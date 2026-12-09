@@ -1,6 +1,17 @@
 --- a/Sources/MessagesLabHome/Vendor/catalyst/TiledBubble.swift
 +++ b/Sources/MessagesLabHome/Vendor/catalyst/TiledBubble.swift
-@@ -331,10 +331,13 @@
+@@ -217,7 +217,9 @@
+ 
+     /// Back to a normal row (or into the pool): tiles return to the pool.
+     func detach(_ cell: RowCell) {
+-        guard spec != nil || container.superlayer != nil else { return }
++        // cmux: only a body that shows a row has anything to undo. Its container stays in the cell (hidden) after the
++        // first detach: keyed on that, every later reuse of the cell reset the fill's mask again, to a stale outline.
++        guard spec != nil else { return }
+         CATransaction.begin(); CATransaction.setDisableActions(true)
+         for (_, l) in live { l.contents = nil; l.isHidden = true; pool.append(l) }
+         live.removeAll(); stalePixels.removeAll()
+@@ -331,10 +333,13 @@
          }
          guard folded else { bandRect = .zero; return }
          let headH = CGFloat(LongTextFold.headLines) * lh, tailH = CGFloat(LongTextFold.tailLines) * lh
@@ -17,7 +28,7 @@
          bandRect = CGRect(x: body.minX, y: textTop + headH, width: body.width, height: LongTextFold.bandHeight)
          band.frame = bandRect
          drawBand(LongTextFold.label(layout.index.hardLines), p, scale: s)
-@@ -358,7 +361,7 @@
+@@ -358,7 +363,7 @@
          if let img = TiledBody.bandImages[key] { band.contentsScale = s; band.contents = img; return }
          defer { if let raw = band.contents, CFGetTypeID(raw as AnyObject) == CGImage.typeID { TiledBody.bandImages[key] = unsafeDowncast(raw as AnyObject, to: CGImage.self); if TiledBody.bandImages.count > 64 { TiledBody.bandImages.removeAll() } } }
          let font = HomeFonts.system(ofSize: Fixture.bodyFont.pointSize, weight: .semibold)
@@ -26,7 +37,7 @@
          let rule = (p.outgoing ? Fixture.outgoingText : Fixture.incomingText).withAlphaComponent(0.25)
          Reclaimer.release(band.contents)
          band.contentsScale = s
-@@ -391,7 +394,7 @@
+@@ -391,7 +396,7 @@
          }
  
          let s = cell.renderScale, palette = Fixture.paletteGeneration
@@ -35,7 +46,7 @@
          if layout.tileHint.map({ $0.outgoing != hint.outgoing || $0.width != hint.width || $0.scale != hint.scale || $0.palette != hint.palette }) ?? true {
              layout.tileHint = hint
          }
-@@ -399,8 +402,8 @@
+@@ -399,8 +404,8 @@
          // the first 40 lines, and the last 40 lines moved up under the band (both clipped).
          var segments: [(lines: Range<Int>, shift: CGFloat, parent: CALayer)] = [(0..<total, 0, container)]
          if folded {
@@ -46,7 +57,7 @@
                          (tailFirst..<total, CGFloat(LongTextFold.headLines - tailFirst) * lh + LongTextFold.bandHeight, tailClip)]
          }
          var wanted: [(TileCache.Key, CGRect, Bool, Int, CALayer)] = []
-@@ -505,15 +508,20 @@
+@@ -505,15 +510,20 @@
      }
  
      private func enqueue(_ k: TileCache.Key, layout: LongTextLayout, block: Int, width: CGFloat, visible: Bool) {

@@ -750,13 +750,19 @@ final class RowCell: UICollectionViewCell {
         applied = []
         motionChecked = -1
         key = ""
-        // A bitmap kept in a live resize is not the row's own: the next configure draws it, even for the same row.
-        if liveKept { liveKept = false; spec = nil }
+        liveKept = false
         setSelectionHighlight(nil)
         tiled?.detach(self)
         markdownOverlay?.detach()
         CustomRows.host?.detach(self)
         dropWant()
+        // cmux: the cell no longer shows a row: the next configure draws all of it, even for the same row. The pool is
+        // last in, first out, so a row scrolled away and back gets its own cell again, and the early return for "same row,
+        // bitmap on screen" kept what the detaches above took down: the tiles of a long text, the markdown overlays, and
+        // the fill's mask, which `TiledBody.detach` set to the crisp shape mask still holding another row's outline (a
+        // just-sent 1-line bubble's), under this row's text (Lawrence 2026-12-05 23:53: a 1-line balloon starting
+        // mid-line under a 4-line message). A kept bitmap from a live resize was not the row's own either.
+        spec = nil
     }
 
     /// cmux: draws the selection highlight (`selectionHighlight`), nil for none. The path is in this cell's

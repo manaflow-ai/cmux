@@ -217,7 +217,9 @@ final class TiledBody {
 
     /// Back to a normal row (or into the pool): tiles return to the pool.
     func detach(_ cell: RowCell) {
-        guard spec != nil || container.superlayer != nil else { return }
+        // cmux: only a body that shows a row has anything to undo. Its container stays in the cell (hidden) after the
+        // first detach: keyed on that, every later reuse of the cell reset the fill's mask again, to a stale outline.
+        guard spec != nil else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         for (_, l) in live { l.contents = nil; l.isHidden = true; pool.append(l) }
         live.removeAll(); stalePixels.removeAll()
