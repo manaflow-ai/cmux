@@ -83,6 +83,10 @@ nonisolated enum CEFKeyTagMigration {
         let outcome = CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: keychain)
         let target = CEFSafeStorageKeyTag.active(root: root, productDirName: productDirName,
                                                  applicationSupport: applicationSupport, switches: switches)
+        guard let target else {
+            logger.fault("key tag: a symlink is on the profile root's path; Chromium's key is not certain, so nothing moves")
+            return outcome
+        }
         if target != CEFSafeStorageKeyTag.v10 {
             // Every shipped channel's CrProductDirName names its root (scripts/verify-app-bundle-channel-metadata.sh).
             logger.fault("key tag: Chromium will use \(target.description, privacy: .public): CrProductDirName does not name the profile root")

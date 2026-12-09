@@ -56,9 +56,9 @@ import Testing
                                             switches: ["disable-features=Foo,KeychainKeyProviderUserDataDirProtection"]) == Self.v10)
     }
 
-    /// Chromium resolves symlinks in its user data dir (`PathService::OverrideAndCreateIfNeeded`) but not in the
-    /// default one, so a symlinked Application Support or app folder runs on ``v11``; values move there, not to v10.
-    @Test func aSymlinkedAppFolderUsesV11AndValuesMoveThere() throws {
+    /// With a symlink on the root's path, whether Chromium resolves it before comparing decides its key, and a wrong
+    /// guess moves every value to the key Chromium deletes: the launch step then moves nothing at all.
+    @Test func aSymlinkedAppFolderMovesNothing() throws {
         let real = try Self.folder()
         let support = try Self.folder()
         defer {
@@ -69,14 +69,30 @@ import Testing
         let root = support.appending(path: "com.cmuxterm.app.nightly/Chromium")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: root.appending(path: "Local State").path, contents: Data("{}".utf8))
-        let target = CEFSafeStorageKeyTag.active(root: root, productDirName: "com.cmuxterm.app.nightly/Chromium",
-                                                 applicationSupport: support, switches: [])
-        #expect(target == Self.v11)
+        let productDirName = "com.cmuxterm.app.nightly/Chromium"
+        #expect(CEFSafeStorageKeyTag.active(root: root, productDirName: productDirName, applicationSupport: support, switches: []) == nil)
         let profile = root.appending(path: "Profile-S")
         let cookies = try #require(CEFKeyTagMigration.columns.first { $0.file == "Cookies" })
-        try Self.seed(profile, cookies, rows: [("old", Self.seal(cookies, key: Self.v10, password: Self.password))])
-        #expect(CEFKeyTagMigration.run(root: root, target: target, password: Self.password) == .migrated(rekeyed: 1))
-        #expect(try Self.droppedOwnRows(profile, under: target).isEmpty)
+        try Self.seed(profile, cookies, rows: [("v10", Self.seal(cookies, key: Self.v10, password: Self.password)),
+                                               ("v11", Self.seal(cookies, key: Self.v11, password: Self.password))])
+        let before = try Self.snapshot(profile)
+        let keychain = FakeKeychain(secret: Self.password)
+        #expect(CEFKeyTagMigration.prepareKeychain(item: Self.item, root: root, switches: [], keychain: keychain,
+                                                   productDirName: productDirName, applicationSupport: support) == .ownItemExists)
+        #expect(try Self.snapshot(profile) == before)
+        #expect(keychain.reads == 0)
+    }
+
+    /// Temporary folders live under `/var`, a symlink to `/private/var`: the paths compare as written, never standardized
+    /// (`standardizedFileURL` drops `/private`, which made every launch here look like a foreign data dir).
+    @Test func aResolvedRootUnderPrivateVarIsTheDefaultDirectory() throws {
+        let support = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: support) }
+        #expect(support.path(percentEncoded: false).hasPrefix("/private/"))
+        let root = support.appending(path: "com.cmuxterm.app.nightly/Chromium")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        #expect(CEFSafeStorageKeyTag.active(root: root, productDirName: "com.cmuxterm.app.nightly/Chromium",
+                                            applicationSupport: support, switches: []) == Self.v10)
     }
 
     /// The roll tripwire: a CEF roll to another Chromium major fails here until someone has read that Chromium's
@@ -111,7 +127,7 @@ import Testing
         let root = CEFProfileStorage.forApplication(bundleIdentifier: bundle, applicationSupport: support).root
         let productDirName = try Self.infoPlistProductDirName().replacingOccurrences(of: "$(PRODUCT_BUNDLE_IDENTIFIER)", with: bundle)
         #expect(CEFSafeStorageKeyTag.active(root: root, productDirName: productDirName, applicationSupport: support,
-                                            switches: []).description == shipped)
+                                            switches: [])?.description == shipped)
     }
 
     // MARK: No key change drops a row

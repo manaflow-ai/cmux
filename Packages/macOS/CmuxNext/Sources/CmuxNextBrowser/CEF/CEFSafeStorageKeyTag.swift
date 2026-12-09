@@ -47,15 +47,18 @@ nonisolated enum CEFSafeStorageKeyTag {
     static let userDataDirProtection = "KeychainKeyProviderUserDataDirProtection"
 
     /// The key Chromium 159 encrypts with for `root`: ``v11`` when `KeychainKeyProviderUserDataDirProtection` is on
-    /// and `DIR_USER_DATA` is not `GetDefaultUserDataDirectory()`, else ``v10``. The default directory is Application
-    /// Support with the outer bundle's `CrProductDirName` appended, not resolved; `DIR_USER_DATA` is `root` after
-    /// `PathService::OverrideAndCreateIfNeeded` made it absolute (`realpath`: symlinks resolved). Chromium compares the
-    /// two as `FilePath`s (exact strings, a trailing slash of the name included), so this does too: a symlink in
-    /// Application Support or the app's folder makes it ``v11``.
-    static func active(root: URL, productDirName: String?, applicationSupport: URL?, switches: [String]) -> CEFSafeStorageKey {
+    /// and `DIR_USER_DATA` is not `GetDefaultUserDataDirectory()` (Application Support with the outer bundle's
+    /// `CrProductDirName` appended), else ``v10``. Chromium compares the two as `FilePath`s: exact strings, a trailing
+    /// slash of the name included, so this compares the paths as written, never standardized (`standardizedFileURL`
+    /// drops `/private` from `/private/var`). Nil when a symlink is on `root`'s path: whether Chromium resolves it
+    /// before comparing decides the key, and a wrong guess moves every value to the key Chromium deletes, so no value
+    /// moves then.
+    static func active(root: URL, productDirName: String?, applicationSupport: URL?, switches: [String]) -> CEFSafeStorageKey? {
         if featureList(switches, "disable-features").contains(userDataDirProtection) { return v10 }
         guard let productDirName, !productDirName.isEmpty, let applicationSupport else { return v11 }
-        return trimmedPath(applicationSupport) + "/" + productDirName == resolvedPath(root) ? v10 : v11
+        let written = trimmedPath(root)
+        if let resolved = resolvedPath(written), resolved != written { return nil }
+        return trimmedPath(applicationSupport) + "/" + productDirName == written ? v10 : v11
     }
 
     /// This app's `CrProductDirName` (the outer bundle's, which Chromium reads: `chrome_paths_mac.mm`).
@@ -79,17 +82,16 @@ nonisolated enum CEFSafeStorageKeyTag {
         return result
     }
 
-    /// `url`'s path as `realpath` gives it (`base::MakeAbsoluteFilePath`), or as written when it does not exist yet.
-    private static func resolvedPath(_ url: URL) -> String {
-        let path = trimmedPath(url)
-        guard let resolved = realpath(path, nil) else { return path }
+    /// `path` with every symlink resolved (`realpath`), or nil when it does not exist yet.
+    private static func resolvedPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
     }
 
     /// `url`'s path without a trailing slash (`FilePath::Append` strips the base's before it appends).
     private static func trimmedPath(_ url: URL) -> String {
-        var path = url.standardizedFileURL.path(percentEncoded: false)
+        var path = url.path(percentEncoded: false)
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }
         return path
     }
