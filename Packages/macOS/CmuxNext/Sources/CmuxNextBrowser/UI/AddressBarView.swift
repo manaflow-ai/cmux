@@ -61,6 +61,8 @@ public final class AddressBarView: NSView {
     private lazy var fieldToEdge = field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -OmnibarStyle.trailingPadding)
     private lazy var fieldToBadge = field.trailingAnchor.constraint(equalTo: badges.leadingAnchor, constant: -OmnibarStyle.fieldTrailingGap)
     let panel = OmniboxSuggestionPanel()
+    /// The card stays over a close onto another blank tab until that tab's rows show (`BrowserChromeView.endOmnibarEditing(closingOnto:)`).
+    let keptCard = OmnibarKeptCard()
     let density = DensityBinding()
 
     var reportedURL: URL?
@@ -246,6 +248,10 @@ public final class AddressBarView: NSView {
             self?.controller.send(.rowClick(row: row, disposition))
         }
         panel.onHover = { [weak self] row, pointer in self?.controller.send(.rowHover(row: row, pointer: pointer)) }
+        keptCard.onDrop = { [weak self] in
+            self?.panel.dismiss()
+            self?.updateChrome()
+        }
         density.update { [weak self] in
             guard let self else { return }
             field.font = OmnibarStyle.font
@@ -618,9 +624,12 @@ public final class AddressBarView: NSView {
             cursorRectsEditing = state.hasFocus
             if !isServedByPanePointerArea { window?.invalidateCursorRects(for: field) }
         }
-        pill.state = state.isPopupOpen ? .card : (state.hasFocus ? .editing : .idle)
+        // A card kept over its tab's close (`OmnibarKeptCard`) keeps the bar's card look until its rows show or it goes.
+        if keptCard.isKept { keptCard.note(focused: state.hasFocus, asked: controller.pendingQuery != nil, blank: state.retainedText == nil && state.permanentText.isEmpty) }
+        let cardOpen = state.isPopupOpen || (keptCard.isKept && panel.isVisible)
+        pill.state = cardOpen ? .card : (state.hasFocus ? .editing : .idle)
         // The bar's card top appears immediately in the rounded shell, or fades in with Helium's card otherwise.
-        if state.isPopupOpen, backdrop.isHidden {
+        if cardOpen, backdrop.isHidden {
             if OmnibarStyle.drawsUnifiedCardBorder {
                 backdrop.alphaValue = 1
                 backdrop.isHidden = false
@@ -629,10 +638,10 @@ public final class AddressBarView: NSView {
                 backdrop.isHidden = false
                 Motion.overlays.animate(.omniboxPopup, in: backdrop) { backdrop.animator().alphaValue = 1 }
             }
-        } else if !state.isPopupOpen, !backdrop.isHidden {
+        } else if !cardOpen, !backdrop.isHidden {
             backdrop.isHidden = true
         }
-        if state.isPopupOpen {
+        if cardOpen {
             backdrop.opensUpward = toolbarOpensUpward
             updateBackdropReach()
         }
@@ -645,7 +654,10 @@ public final class AddressBarView: NSView {
 
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { panel.dismiss() }
+        if newWindow == nil {
+            keptCard.end()
+            panel.dismiss()
+        }
     }
 
     /// The bar was sized before it had a window, at the main screen's scale: its height snaps to this window's pixels.

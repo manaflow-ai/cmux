@@ -258,8 +258,10 @@ public struct ChiefSettingsView: View {
                     ForEach(report.harnesses, id: \.self) { Text(Self.harnessName($0)).tag($0) }
                 }
                 .accessibilityIdentifier("chief.settings.harness")
-                Picker("Model", selection: binding(\.model, report.choice.model ?? "default")) {
-                    Text(Self.defaultModelLabel(report)).tag("default")
+                Picker("Model", selection: binding(\.model, Self.modelSelection(report))) {
+                    // No "Default" item: the row of the model the default runs is selected, and picking
+                    // it again writes nothing (Lucas 2026-12-08). An older Mac names none: Default stays.
+                    if Self.modelSelection(report) == "default" { Text(Self.defaultModelLabel(report)).tag("default") }
                     ForEach(report.pickableModels, id: \.id) { Text($0.name).tag($0.id) }
                     if let chosen = report.choice.model, chosen != "default",
                        !report.pickableModels.contains(where: { $0.id == chosen }) {
@@ -270,8 +272,10 @@ public struct ChiefSettingsView: View {
                 // No effort to pick on a harness that takes none: no row,
                 // rather than a picker that does nothing.
                 if !report.offered.efforts.isEmpty || report.choice.effort != nil {
-                    Picker("Effort", selection: binding(\.effort, report.choice.effort ?? "default")) {
-                        Text(Self.defaultLabel(report.engine.effort.map(Self.effortName))).tag("default")
+                    Picker("Effort", selection: binding(\.effort, Self.effortSelection(report))) {
+                        if Self.effortSelection(report) == "default" {
+                            Text(Self.defaultLabel(report.engine.effort.map(Self.effortName))).tag("default")
+                        }
                         ForEach(report.offered.efforts, id: \.self) { Text(Self.effortName($0)).tag($0) }
                         if let chosen = report.choice.effort, !report.offered.efforts.contains(chosen) {
                             Text(Self.effortName(chosen)).tag(chosen)
@@ -469,6 +473,18 @@ public struct ChiefSettingsView: View {
         if let name = report.resolvedDefaultName { return name }
         guard let model = report.engine.model, model != "default" else { return nil }
         return report.modelName(model) ?? model
+    }
+
+    /// The Model picker's selection: the chosen model, else the model the default runs, else "default"
+    /// (an older Mac that names none, the only case with a "Default" item).
+    static func modelSelection(_ report: ChiefEngineReport) -> String {
+        if let chosen = report.choice.model, chosen != "default" { return chosen }
+        return report.standingModelID ?? "default"
+    }
+
+    /// The Effort picker's selection: the chosen level, else the one that runs, else "default".
+    static func effortSelection(_ report: ChiefEngineReport) -> String {
+        report.choice.effort ?? report.standingEffort ?? "default"
     }
 
     static func defaultLabel(_ current: String?) -> String {
