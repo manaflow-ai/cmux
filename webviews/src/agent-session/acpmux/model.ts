@@ -1704,6 +1704,10 @@ export type AcpmuxSnapshot = {
     /** The harness's own model-menu ids, in its order; absent until it reports a list. */
     topModels?: string[];
     auth?: { login?: string };
+    /** `_acpmux/harnesses` `install`: how its CLI installs on the target machine, decided by acpmux
+     * (`harness_health/install_route.rs`). `command` is the route Install runs; absent when it is
+     * installed already (`existing`) or when no route is ready (`blocked`: the fix to show). */
+    install?: AcpmuxInstallPlan;
     unavailable?: string;
     /** `unavailable` is only a failed model probe (timeout, rate limit): the harness may run. */
     probeFailed?: boolean;
@@ -4896,6 +4900,15 @@ export function paneHeader(
   }
   return { title, status, detail: reason || rowError || status };
 }
+
+/** acpmux's install plan for a harness CLI on the target machine (`install_route.rs` `InstallPlan`). */
+export type AcpmuxInstallPlan = {
+  route?: string;
+  command?: string;
+  probeUrl?: string;
+  existing?: { channel: string; path: string };
+  blocked?: { phase: string; cause: string; action: string };
+};
 
 /** Source of acpmux's start model or effort: `saved` (acpmux defaults or the person's pick), `profile` (harness profile), `catalog` (model catalog default). */
 export type StartSource = "saved" | "profile" | "catalog";
