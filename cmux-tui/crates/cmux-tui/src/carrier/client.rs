@@ -49,7 +49,7 @@ use cmux_remote_protocol::{Lane, LanePolicy, SessionId};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-use super::answer::{CarrierAnswer, CarrierSource, Prefetched, SourceError, TicketCache};
+use super::answer::{CarrierAnswer, CarrierSource, Prefetched, SourceError};
 use super::contract::{
     Failure, FreshSessions, Phase, PhaseTimes, PhasesOf, Step, phases_line, route_line,
     routes_line, routes_line_on,
@@ -58,6 +58,7 @@ use super::source::{
     CARRIER_AUTH, CARRIER_LANES, CachedGroup, CarrierRoutes, CurrentRoute, RouteSet, carrier_routes,
 };
 use super::ssh::{SshRefusal, SshSetup, ssh_route};
+use super::ticket_cache::TicketCache;
 use crate::remote_runtime::{
     InitialRouteAttempt, InitialRouteAttemptError, RouteFailure, select_initial_route,
 };

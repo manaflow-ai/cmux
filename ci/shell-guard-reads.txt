@@ -282,7 +282,6 @@ scripts/ci/run-in-console-session.sh
 scripts/ci/run-with-helper-prebuild.py
 scripts/ci/run-xcodebuild-with-diagnostics.sh
 scripts/ci/run_with_timeout.py
-scripts/ci/runner_routing_table.py
 scripts/ci/screen_sharing_helper_release.py
 scripts/ci/seed-zig-package-archives.sh
 scripts/ci/seed_derived_data.py
@@ -468,6 +467,7 @@ scripts/lib/swiftpm-seed.sh
 scripts/live-code/build.sh
 scripts/live-code/ios-device.sh
 scripts/live-code/ios-sim.sh
+scripts/live-code/lib/carry_commands.py
 scripts/live-code/lib/two-pass.sh
 scripts/live-code/lib/xcodebuild-args.sh
 scripts/live-code/live-mode.py

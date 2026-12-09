@@ -60,4 +60,4 @@ hub = [
 
 [ratchet]
 # Lower it in the PR that removes references (`acpmux_layers.py check` prints the new count).
-upward_refs = 432
+upward_refs = 373
