@@ -89,6 +89,16 @@ CEF's libcef_dll wrapper and loads the app's CEF (same `cef_sha256`, embed-remot
 so it needs the CEF framework's CREDITS.html and LICENSE.txt. `bin/cmux-mobile-host` (cmux-next-ios) has its
 own section from `cmux-next-ios/rust/Cargo.lock`.
 
+Local-lock sections: the diff sidecar (`Native/DiffSidecar/Cargo.lock`), the Home Chief brain host
+(`Native/OptChat/optchat-chief/Cargo.lock`) and the iPhone connection host (`cmux-next-ios/rust/Cargo.lock`)
+build from this repository's own locks, not from the cmux-tui pin. Tree mode reads this tree. The committed
+file (pin mode) reads them, and the `cmux-tui` crates they link by path, at the feat-cmux-next commit in
+`local-src.pin`, and links their first-party crates at the permanent tag
+`cmux-notices-src-<commit, 11 characters>`, which must be on origin at that commit. To bump it: set `commit=`
+to a feat-cmux-next commit, push the tag
+(`git tag -a cmux-notices-src-<11> <commit> -m "source for the committed notice's local-lock sections"`, then
+`git push origin refs/tags/cmux-notices-src-<11>`), and regenerate.
+
 Ghostty's Zig packages: `cmux-tui/build-support/notices/ghostty/`
 (collect-ghostty-licenses.py, verify-ghostty-license-bundle.py, pinned-licenses/),
 shared with cmux-browser. A Zig package without a license file needs pinned

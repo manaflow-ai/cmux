@@ -1,12 +1,13 @@
 #if DEBUG && os(iOS)
+import CmuxMobileWorkspaces
 import SwiftUI
 
-/// The app's screens that moved to the shared infinite-scroll list (``PagedList``,
-/// verify/paged-list.md), each on fixed data, for their UI tests and screenshots. Launch with
-/// `-cmux-mobile-paged-screen SCREEN:SCENARIO`:
-/// - `cloudchats`: a Cloud machine's chats (``CloudChatsGallery`` lists the scenarios).
+/// The app's long lists, each drawn by its own native view on fixed data, for their UI tests and
+/// screenshots. Launch with `-cmux-mobile-paged-screen SCREEN:SCENARIO`:
+/// - `cloudchats`: a Cloud machine's chats (``CloudChatsGallery`` lists the scenarios);
+/// - `agentchats`: the Mac's Agent Chats (``AgentChatsGallery`` lists the scenarios).
 /// `-cmux-mobile-gallery-appearance light|dark` picks the scheme; `-cmux-mobile-paged-lab-clean`
-/// hides the measurement line and the test buttons for screenshots.
+/// hides the test buttons for screenshots.
 public struct PagedScreensGalleryRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-paged-screen")
@@ -31,6 +32,8 @@ public struct PagedScreensGalleryRoot: View {
 
     public var body: some View {
         switch screen {
+        case "agentchats":
+            AgentChatsGallery(scenario: scenario).preferredColorScheme(scheme)
         default:
             CloudChatsGallery(scenario: scenario, scheme: scheme, clean: clean)
         }

@@ -64,6 +64,8 @@ fn first_pane<T: PartialEq + Clone>(columns: &[Vec<T>], history: &[T]) -> Option
 /// identity) after the change, empty when the column is gone. `history` is
 /// this window's focus history for the workspace, newest first. Returns
 /// `focused` when it survives.
+///
+/// Equivalent to [`pane_or_sibling`] with no split sibling (`None`).
 pub fn pane<T: Eq + Hash + Clone>(
     focused: Option<&T>,
     before: &[Vec<T>],
@@ -71,15 +73,38 @@ pub fn pane<T: Eq + Hash + Clone>(
     history: &[T],
     policy: CloseFocusPolicy,
 ) -> Option<T> {
+    pane_or_sibling(focused, before, after, history, None, policy)
+}
+
+/// The pane to focus after `focused` closed, keeping local continuity inside
+/// the closed pane's split and column before jumping across columns:
+///
+/// - `MostRecent`: same-column recent history -> surviving split `sibling` in
+///   that column -> same-column neighbor (previous, else next) -> pane that
+///   joined that column; once the column is empty, cross-column recent history
+///   -> nearest surviving column left (else right), entered at its most recent
+///   pane (else first).
+/// - `PreviousNeighbor`: surviving split `sibling` in that column ->
+///   same-column neighbor (previous, else next) -> pane that joined that
+///   column (newest in history, else first); once the column is empty, nearest
+///   surviving column left (else right), entered at its most recent pane (else
+///   first).
+///
+/// Column membership uses column identity (`after[column]`), never mere
+/// liveness: a pane or sibling that moved to another column in the same
+/// snapshot does not count as staying in the closed pane's column.
+pub fn pane_or_sibling<T: Eq + Hash + Clone>(
+    focused: Option<&T>,
+    before: &[Vec<T>],
+    after: &[Vec<T>],
+    history: &[T],
+    sibling: Option<&T>,
+    policy: CloseFocusPolicy,
+) -> Option<T> {
     let surviving: HashSet<&T> = after.iter().flatten().collect();
     let Some(focused) = focused else { return first_pane(after, history) };
     if surviving.contains(focused) {
         return Some(focused.clone());
-    }
-    if policy == CloseFocusPolicy::MostRecent
-        && let Some(recent) = history.iter().find(|id| *id != focused && surviving.contains(id))
-    {
-        return Some(recent.clone());
     }
     let Some(column) = before.iter().position(|col| col.contains(focused)) else {
         return first_pane(after, history);
@@ -88,13 +113,28 @@ pub fn pane<T: Eq + Hash + Clone>(
         return first_pane(after, history);
     };
     let stayed: HashSet<&T> = new_column.iter().collect();
-    if let Some(in_column) = neighbor(focused, old_column, false, |id| stayed.contains(id)) {
-        return Some(in_column.clone());
+    if !stayed.is_empty() {
+        if policy == CloseFocusPolicy::MostRecent
+            && let Some(recent) = history.iter().find(|id| *id != focused && stayed.contains(id))
+        {
+            return Some(recent.clone());
+        }
+        if let Some(sibling) = sibling.filter(|id| *id != focused && stayed.contains(id)) {
+            return Some(sibling.clone());
+        }
+        if let Some(in_column) = neighbor(focused, old_column, false, |id| stayed.contains(id)) {
+            return Some(in_column.clone());
+        }
+        if let Some(added) =
+            history.iter().find(|id| stayed.contains(id)).or_else(|| new_column.first())
+        {
+            return Some(added.clone());
+        }
     }
-    if let Some(added) =
-        history.iter().find(|id| stayed.contains(id)).or_else(|| new_column.first())
+    if policy == CloseFocusPolicy::MostRecent
+        && let Some(recent) = history.iter().find(|id| *id != focused && surviving.contains(id))
     {
-        return Some(added.clone());
+        return Some(recent.clone());
     }
     // The column is empty or gone: the nearest non-empty column to the
     // left, else to the right.
@@ -105,33 +145,6 @@ pub fn pane<T: Eq + Hash + Clone>(
     });
     let Some(next) = next else { return first_pane(after, history) };
     entry(next, history).cloned()
-}
-
-/// [`pane`] with cmux classic's fallback (issue 38194): under `MostRecent`,
-/// when no surviving pane of `history` other than `focused` is left (a tree
-/// whose remaining panes were never focused, as after a relaunch), the
-/// closed pane's `sibling`, the first pane of the subtree that takes its
-/// space (Bonsplit's `closePaneRecursively`), when it survives. Otherwise
-/// exactly [`pane`].
-pub fn pane_or_sibling<T: Eq + Hash + Clone>(
-    focused: Option<&T>,
-    before: &[Vec<T>],
-    after: &[Vec<T>],
-    history: &[T],
-    sibling: Option<&T>,
-    policy: CloseFocusPolicy,
-) -> Option<T> {
-    if policy == CloseFocusPolicy::MostRecent
-        && let Some(focused) = focused
-        && let Some(sibling) = sibling
-    {
-        let surviving: HashSet<&T> = after.iter().flatten().collect();
-        let recent = history.iter().any(|id| id != focused && surviving.contains(id));
-        if !surviving.contains(focused) && !recent && surviving.contains(sibling) {
-            return Some(sibling.clone());
-        }
-    }
-    pane(focused, before, after, history, policy)
 }
 
 /// What Chrome's close rule reads besides the strip order: each link tab's

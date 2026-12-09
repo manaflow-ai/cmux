@@ -134,6 +134,7 @@ pub(super) struct Standbys<'a> {
     tls: &'a RelayTls,
     pending: FuturesUnordered<StandbyFuture<'a>>,
     failures: u32,
+    paused: bool,
 }
 
 impl<'a> Standbys<'a> {
@@ -143,8 +144,14 @@ impl<'a> Standbys<'a> {
         tls: &'a RelayTls,
         ticket: &StandbyTicket,
     ) -> Self {
-        let mut standbys =
-            Self { config, framing, tls, pending: FuturesUnordered::new(), failures: 0 };
+        let mut standbys = Self {
+            config,
+            framing,
+            tls,
+            pending: FuturesUnordered::new(),
+            failures: 0,
+            paused: false,
+        };
         // Both relays pair Standbys: the Durable Object and `cmux-relay` (`relay_inline.rs`). A
         // self-hosted relay older than that refuses `Standby` (`unexpected-control`), which is
         // `Unsupported`: three refused sockets, then one more ask per `STANDBY_UNSUPPORTED_WAIT`.
@@ -172,8 +179,34 @@ impl<'a> Standbys<'a> {
         self.pending.next().await
     }
 
+    /// Close every open or pending Standby socket while the VM pauses so the relay cannot
+    /// idle-close them mid-freeze and wake the VM (cmux#77188).
+    pub(super) fn pause(&mut self) {
+        self.paused = true;
+        self.pending = FuturesUnordered::new();
+    }
+
+    /// Re-open [`STANDBY_SOCKETS`] once the VM is awake again (or the pause hold expired).
+    pub(super) fn resume(&mut self, ticket: &StandbyTicket) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        self.failures = 0;
+        for _ in 0..STANDBY_SOCKETS {
+            self.open(ticket.clone(), Duration::ZERO);
+        }
+    }
+
+    pub(super) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// Open the Standby that replaces one that ended as `end` did, with `ticket`.
     pub(super) fn replace(&mut self, end: &StandbyEnd, ticket: StandbyTicket) {
+        if self.paused {
+            return;
+        }
         let wait = match end {
             StandbyEnd::Paired(..) | StandbyEnd::Lapsed => {
                 self.failures = 0;
@@ -243,7 +276,7 @@ async fn hold_standby(
                 return StandbyEnd::Paired(circuit, Box::new(link));
             }
             Ok(Ok(RelayControl::Pong { nonce: answered })) if answered == nonce => pong_by = None,
-            Ok(Ok(RelayControl::Ping { nonce })) => {
+            Ok(Ok(RelayControl::Ping { nonce, .. })) => {
                 if send_control(&mut socket, &RelayControl::Pong { nonce }).await.is_err() {
                     return StandbyEnd::Failed;
                 }
@@ -261,7 +294,10 @@ async fn hold_standby(
                 }
                 if pong_by.is_none() {
                     nonce = nonce.wrapping_add(1);
-                    if send_control(&mut socket, &RelayControl::Ping { nonce }).await.is_err() {
+                    if send_control(&mut socket, &RelayControl::Ping { nonce, pausing: false })
+                        .await
+                        .is_err()
+                    {
                         return StandbyEnd::Failed;
                     }
                     pong_by = Some(now + STANDBY_PONG_WAIT);

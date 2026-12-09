@@ -11,7 +11,7 @@ import CoreGraphics
 /// the replay paints, as a frame from the last quit draws at launch (``TerminalLaunchFrame``).
 ///
 /// Leo, 2026-11-22 (goals/infinite-tabs-flat.md): "i also want us to keep pursuing the ability to have infinite
-/// f***ing tabs and workspaces and shit without getting starved of cpu/ram".
+/// tabs and workspaces and stuff without getting starved of cpu/ram".
 ///
 /// The warm set's own evictions (a quick switch away and back) keep their frame in memory: only a workspace that
 /// hibernated sleeps. Until its file is encoded, a sleeping frame stays in memory here and shows as before.

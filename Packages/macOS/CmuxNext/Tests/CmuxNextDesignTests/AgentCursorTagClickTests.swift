@@ -9,7 +9,7 @@ import CmuxNextDesignTokens
 /// goes to the tag's source; the overlay panel takes the mouse there, and
 /// VoiceOver sees each tag as a button.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct AgentCursorTagClickTests {
     final class Tags: AgentCursorTagSource {
         var tags: [AgentCursorTagTarget] = [

@@ -24,19 +24,16 @@ pub(super) fn without_named_mode(mut new: Value) -> Value {
 }
 
 /// The mode a start on the caller's own Cloud VM moves its new chat to after it started, when the
-/// person picked none and their start level is full access: Claude Code's Auto for a Claude chat
-/// (Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness"; the
-/// default is Auto where Claude Code takes it, else Bypass permissions). The chat starts at the
-/// machine's full-access level (Bypass permissions) and acpmux takes the move without the person
-/// (`hub/start_mode.rs` `may_move_without_person`); a Claude Code that refuses Auto keeps Bypass
-/// permissions ([`settle_cloud_default_mode`]). Any other family, a pick, and any other level: none.
+/// person picked none. None: under a full-access start level the chat stays at the machine's
+/// full-access level (Bypass permissions for Claude), with no move down to Claude Code's Auto,
+/// which asks or refuses on its own (2026-12-02: "for the cloud chats, give all
+/// permissions please"). A person who wants Auto picks it; that pick starts the chat in it.
 pub(super) fn cloud_default_mode(
-    picked: Option<&str>,
-    permission_mode: Option<&str>,
-    family: &str,
+    _picked: Option<&str>,
+    _permission_mode: Option<&str>,
+    _family: &str,
 ) -> Option<&'static str> {
-    let claude = family == "claude" || family.starts_with("claude-");
-    (picked.is_none() && permission_mode == Some("fullAccess") && claude).then_some(CLAUDE_AUTO)
+    None
 }
 
 /// Moves a new chat on the caller's own Cloud VM to `mode` ([`cloud_default_mode`]). Soft, as

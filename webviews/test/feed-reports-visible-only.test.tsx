@@ -2,8 +2,8 @@ import { importWithDom } from "./support/importWithDom";
 // The Inbox's Reports tab draws what is visible (the visible-only rule): a basket of 2,000 or 10,000
 // reports mounts the same few rows, about one viewport plus overscan, not one row per report. Before,
 // ReportsView mapped every report into a row. Leo, 2026-11-28: "we draw the visible area, right? ...
-// there are so many places where I'm pretty sure we're just drawing the whole fucking list. And we
-// need to be able to guard against that shit."
+// there are so many places where I'm pretty sure we're just drawing the whole list. And we
+// need to be able to guard against that stuff."
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";

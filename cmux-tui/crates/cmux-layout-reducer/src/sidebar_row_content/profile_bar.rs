@@ -98,7 +98,7 @@ pub fn strip(r: &StripRequest) -> Strip {
     let scrolled = total > room + 0.5;
     let mut start = r.min_leading.max((r.center - total / 2.0).min(plus_x - total));
     if scrolled && let Some(active) = active {
-        let active_end = r.min_leading + widths[..=active].iter().sum::<f64>();
+        let active_end = r.min_leading + widths.iter().take(active.saturating_add(1)).sum::<f64>();
         start = r.min_leading - (active_end - plus_x).max(0.0);
     }
     let mut x = start;
@@ -137,11 +137,14 @@ pub fn chip_rect(slot: Rect, inset: f64) -> Rect {
 
 /// The position a dot dragged from `from` takes with its centre at `x` (`dropPosition`).
 pub fn drop_position(from: i64, x: f64, centers: &[f64]) -> i64 {
-    let Some(index) = usize::try_from(from).ok().filter(|i| *i < centers.len()) else {
+    // `centers` split around the dragged dot, none when `from` names no dot.
+    let Some((before, [_, after @ ..])) =
+        usize::try_from(from).ok().and_then(|index| centers.split_at_checked(index))
+    else {
         return from;
     };
-    let left = centers[..index].iter().filter(|c| x <= **c).count();
-    let right = centers[index + 1..].iter().filter(|c| x >= **c).count();
+    let left = before.iter().filter(|c| x <= **c).count();
+    let right = after.iter().filter(|c| x >= **c).count();
     from - i64::try_from(left).unwrap_or(0) + i64::try_from(right).unwrap_or(0)
 }
 
@@ -185,16 +188,20 @@ pub struct Swipe {
 }
 
 impl Swipe {
-    /// The gesture so far is horizontal (`isHorizontal`).
+    /// The travel, in points, before a gesture's direction is decided: past the first events, whose deltas are
+    /// small and often more up or down than the fingers mean.
+    pub const DECIDE: f64 = 6.0;
+
+    /// The gesture so far is horizontal (`isHorizontal`): more sideways than up or down. A 2:1 rule over 4 points
+    /// took many sideways swipes that started a little diagonal as a vertical scroll for the whole gesture, so
+    /// the spaces did not move (Lucas 2026-12-05: "a sensitivity issue with horizontal scrolling").
     pub fn is_horizontal(&self) -> bool {
-        self.active && self.dx.abs() > self.dy.abs() * 2.0 && self.dx.abs() > 4.0
+        self.active && self.dx.abs() > self.dy.abs() && self.dx.abs() > Self::DECIDE
     }
 
-    /// The gesture so far can no longer turn horizontal (`isVertical`).
+    /// The gesture so far can no longer turn horizontal (`isVertical`): at least as much up or down as sideways.
     pub fn is_vertical(&self) -> bool {
-        self.active
-            && self.dy.abs() * 2.0 >= self.dx.abs()
-            && self.dx.abs().max(self.dy.abs()) > 4.0
+        self.active && self.dy.abs() >= self.dx.abs() && self.dy.abs() > Self::DECIDE
     }
 
     /// Feeds one scroll event: -1 (previous) or 1 (next) once per qualifying gesture (`feed`).

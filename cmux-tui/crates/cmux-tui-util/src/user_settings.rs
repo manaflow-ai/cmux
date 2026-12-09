@@ -2,7 +2,8 @@
 //! file (it writes it, `CmuxConfigFile`); the daemon and the CLI only read
 //! it, so every client that talks to this daemon gets the same value
 //! (plans/cmux-next/settings-react.md: preferences belong to the config
-//! layer of the machine). The managed (MDM) layer is not read here.
+//! layer of the machine). The managed (MDM) layer is not read here, except
+//! where a reader says so (AutoCloud, the resume offer).
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -172,30 +173,120 @@ impl Drop for ScopedPlacement {
 
 /// Settings-file `sessions.resumeAgents` ("Resume Agents After Restart"):
 /// whether a terminal respawned after its host died (a crash or reboot)
-/// runs its agent's resume (`claude --resume <id>`, `codex resume <id>`).
+/// runs its agent's resume (`claude --resume <id>`, `codex resume <id>`),
+/// or the resume command a program in it reported (OSC 7577,
+/// docs/program-resume.md).
 /// On by default. A file that does not parse, or a value that is not a
 /// boolean, gives `false`: the person's choice is unknown, so the resume is
 /// only shown, never run.
 pub fn resume_agents_from_config_text(text: &str) -> bool {
+    session_flag_from_config_text(text, "/sessions/resumeAgents")
+}
+
+/// [`resume_agents_from_config_text`] of the settings file, read at each
+/// respawn (a change applies with no reload); on without a file.
+pub fn resume_agents() -> bool {
+    session_flag(resume_agents_from_config_text)
+}
+
+/// Settings-file `sessions.askAgentResume` ("Offer Resume for Other Agents",
+/// on by default) and `sessions.agentResumeNeverAsk` (the agents the person
+/// answered "Never" for): whether the app may offer to turn on the hooks of
+/// agent `agent` (a cmux-tui-hooks provider id) when its CLI starts in a
+/// terminal. Each key is read nested (`{"sessions": {...}}`) or flat
+/// (`"sessions.askAgentResume"`). A file that does not parse, or a value of
+/// the wrong type, asks nothing: the person's choice is unknown, and an offer
+/// they may have refused must not come back.
+pub fn agent_resume_ask_from_config_text(text: &str, agent: &str) -> bool {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return agent_resume_ask_applied(None, None, agent);
+    }
+    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
+    let forms = |key: &str| {
+        [document.get(key), document.pointer(&format!("/{}", key.replace('.', "/")))]
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.is_null())
+            .collect::<Vec<_>>()
+    };
+    // A `false` in either form wins, as the Settings switch and a hand edit can
+    // each write one form.
+    let asks = forms(AGENT_RESUME_ASK_KEY);
+    let ask = match asks.iter().map(|value| value.as_bool()).collect::<Option<Vec<_>>>() {
+        None => Some(Value::Bool(false)),
+        Some(flags) if flags.is_empty() => None,
+        Some(flags) => Some(Value::Bool(flags.iter().all(|on| *on))),
+    };
+    // The never list is every agent either form names.
+    let nevers = forms(AGENT_RESUME_NEVER_KEY);
+    let never = if nevers.is_empty() {
+        None
+    } else if nevers.iter().all(|value| value.is_array()) {
+        Some(Value::Array(
+            nevers.iter().filter_map(|value| value.as_array()).flatten().cloned().collect(),
+        ))
+    } else {
+        Some(Value::String(String::new()))
+    };
+    agent_resume_ask_applied(ask, never, agent)
+}
+
+/// The dotted settings keys of the resume offer (schemas/settings/source/sessions.json).
+pub const AGENT_RESUME_ASK_KEY: &str = "sessions.askAgentResume";
+pub const AGENT_RESUME_NEVER_KEY: &str = "sessions.agentResumeNeverAsk";
+
+/// Whether to offer `agent`, from the file's values under what an administrator set
+/// ([`cmux_config::managed::applied_to`]): asks unless `askAgentResume` is not `true` or the never
+/// list names the agent. A value of the wrong type asks nothing.
+fn agent_resume_ask_applied(ask: Option<Value>, never: Option<Value>, agent: &str) -> bool {
+    let asks = match cmux_config::managed::applied_to(AGENT_RESUME_ASK_KEY, ask) {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(on)) => on,
+        Some(_) => false,
+    };
+    asks && match cmux_config::managed::applied_to(AGENT_RESUME_NEVER_KEY, never) {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(never)) => !never.iter().any(|id| id.as_str() == Some(agent)),
+        Some(_) => false,
+    }
+}
+
+/// [`agent_resume_ask_from_config_text`] of the settings file, read at each
+/// agent start (a change applies with no reload); without a file, only what
+/// an administrator set.
+pub fn agent_resume_ask(agent: &str) -> bool {
+    let path = config_path();
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => std::fs::read_to_string(&path)
+            .map(|text| agent_resume_ask_from_config_text(&text, agent))
+            .unwrap_or(false),
+        Ok(_) => false,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            agent_resume_ask_applied(None, None, agent)
+        }
+        Err(_) => false,
+    }
+}
+
+fn session_flag_from_config_text(text: &str, pointer: &str) -> bool {
     if text.trim().is_empty() {
         return true;
     }
     let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    match document.pointer("/sessions/resumeAgents") {
+    match document.pointer(pointer) {
         None | Some(Value::Null) => true,
         Some(Value::Bool(on)) => *on,
         Some(_) => false,
     }
 }
 
-/// [`resume_agents_from_config_text`] of the settings file, read at each
-/// respawn (a change applies with no reload); on without a file.
-pub fn resume_agents() -> bool {
+fn session_flag(read: fn(&str) -> bool) -> bool {
     let path = config_path();
     match std::fs::metadata(&path) {
-        Ok(metadata) if metadata.is_file() => std::fs::read_to_string(&path)
-            .map(|text| resume_agents_from_config_text(&text))
-            .unwrap_or(false),
+        Ok(metadata) if metadata.is_file() => {
+            std::fs::read_to_string(&path).map(|text| read(&text)).unwrap_or(false)
+        }
         Ok(_) => false,
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
@@ -346,12 +437,69 @@ pub fn agent_share_idle_minutes() -> u64 {
 /// (`cmux-tui` `feature_flags::hybrid_chat_start_flag`).
 pub const AUTO_CLOUD_KEY: &str = "cloud.autoCloud";
 
+/// The Labs feature flag over all of AutoCloud (schemas/settings/source/labs.json, default off):
+/// AutoCloud is not ready for launch, so until a person turns this on, `cloud.autoCloud` and
+/// `cloud.autoCloudEnroll` read as off everywhere, and no person- or agent-facing text offers
+/// Auto (`--on auto`, `move_chat` to auto, "AutoCloud" in the agent card). Remove the gate (keep
+/// `cloud.autoCloud`) when AutoCloud ships.
+pub const LABS_AUTO_CLOUD_KEY: &str = "labs.autoCloud";
+
+/// Turns the `labs.autoCloud` flag on (`1`, `true`, `on`, `yes`) or off (`0`, `false`, `off`,
+/// `no`) for this process whatever the settings file says: the AutoCloud integration tests and a
+/// developer's own runs. Anything else, or unset, leaves it to the file.
+pub const LABS_AUTO_CLOUD_ENV: &str = "CMUX_LABS_AUTOCLOUD";
+
+/// [`LABS_AUTO_CLOUD_ENV`] of `value`: `Some` when it says on or off.
+pub fn labs_auto_cloud_env_value(value: Option<&str>) -> Option<bool> {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "true" | "on" | "yes") => Some(true),
+        Some("0" | "false" | "off" | "no") => Some(false),
+        _ => None,
+    }
+}
+
+/// [`LABS_AUTO_CLOUD_ENV`] of this process.
+pub fn labs_auto_cloud_env() -> Option<bool> {
+    labs_auto_cloud_env_value(std::env::var(LABS_AUTO_CLOUD_ENV).ok().as_deref())
+}
+
+/// Whether a parsed settings document turns the `labs.autoCloud` flag on: a JSON `true` at the
+/// flat key (`"labs.autoCloud"`) or nested (`{"labs": {"autoCloud": …}}`), the flat key winning.
+pub fn labs_auto_cloud_in(document: &Value) -> bool {
+    labs_auto_cloud_value(document) == Some(true)
+}
+
+fn labs_auto_cloud_value(document: &Value) -> Option<bool> {
+    document
+        .get(LABS_AUTO_CLOUD_KEY)
+        .or_else(|| document.pointer("/labs/autoCloud"))
+        .and_then(Value::as_bool)
+}
+
+/// [`labs_auto_cloud_in`] of a settings file's text, under what an administrator set; a file that
+/// does not parse is off. [`LABS_AUTO_CLOUD_ENV`] wins when it says on or off.
+pub fn labs_auto_cloud_from_config_text(text: &str) -> bool {
+    if let Some(on) = labs_auto_cloud_env() {
+        return on;
+    }
+    let text = text.trim_start_matches('\u{feff}');
+    let file = serde_json::from_str::<Value>(&strip_jsonc(text))
+        .ok()
+        .and_then(|document| labs_auto_cloud_value(&document))
+        .map(Value::Bool);
+    cmux_config::managed::applied_to(LABS_AUTO_CLOUD_KEY, file).as_ref().and_then(Value::as_bool)
+        == Some(true)
+}
+
 /// `cloud.autoCloud` of a settings file, flat (`"cloud.autoCloud"`) or nested
 /// (`{"cloud": {"autoCloud": …}}`), under what an administrator set
 /// ([`cmux_config::managed::applied_to`]): `Some` of a boolean, a `false` in either form winning
 /// over a `true` in the other; None when no form holds a boolean or the file does not parse.
+/// Behind [`LABS_AUTO_CLOUD_KEY`]: with the flag off, a `true` reads as `Some(false)`.
 pub fn auto_cloud_from_config_text(text: &str) -> Option<bool> {
-    auto_cloud_applied(auto_cloud_file_value(text))
+    // labs.autoCloud gate (AutoCloud not ready for launch).
+    let labs = labs_auto_cloud_from_config_text(text);
+    auto_cloud_applied(auto_cloud_file_value(text)).map(|on| on && labs)
 }
 
 fn auto_cloud_file_value(text: &str) -> Option<Value> {
@@ -374,7 +522,8 @@ fn auto_cloud_applied(file: Option<Value>) -> Option<bool> {
 pub fn auto_cloud_from_config_file(path: &Path) -> Option<bool> {
     match std::fs::read_to_string(path) {
         Ok(text) => auto_cloud_from_config_text(&text),
-        Err(_) => auto_cloud_applied(None),
+        // labs.autoCloud gate: no file, so the flag is on only where an administrator set it.
+        Err(_) => auto_cloud_applied(None).map(|on| on && labs_auto_cloud_from_config_text("")),
     }
 }
 

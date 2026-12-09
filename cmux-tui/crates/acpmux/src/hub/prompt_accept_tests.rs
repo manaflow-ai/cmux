@@ -216,6 +216,7 @@ async fn dropping_an_unaccepted_turn_lock_wait_retires_its_queue_count() {
         admitted: false,
         after_turn: false,
         steer_on_start: false,
+        agent_steer: false,
         answer_due: None,
     };
     let mut accept = |_| panic!("the prompt has not reached acceptance");

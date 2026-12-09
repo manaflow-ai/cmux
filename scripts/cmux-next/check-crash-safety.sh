@@ -32,6 +32,11 @@
 #                      overriding the superclass's designated initializer
 #                      (SIGTRAP via _swift_stdlib_reportUnimplementedInitializer,
 #                      manaflow-ai/cmux#71504, #72356).
+#   AppKit nil args:   check-appkit-nil-arguments.py: no Swift override of an
+#                      AppKit method macOS calls with nil (addChildWindow,
+#                      removeChildWindow) declares that parameter nonnull
+#                      (SIGSEGV in swift_getObjectType: cmux NEXT ended at
+#                      launch on macOS 14.0, 2026-12-02).
 #   ratchet:           crash_ratchet.py (plans/cmux-next/crash-elimination.md):
 #                      no module or crate gains a force unwrap, as!, fatalError,
 #                      precondition, assumeIsolated, unowned, implicitly
@@ -191,4 +196,5 @@ print("check-crash-safety: ok")
 PY
 python3 -I "$here/check-raw-kvc.py" "$root"
 python3 -I "$here/check-appkit-init-traps.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
+python3 -I "$here/check-appkit-nil-arguments.py" --root "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}
 python3 "$here/crash_ratchet.py" --repo "$(cd "$root/../../.." && pwd)" ${range:+--changed-range "$range"}

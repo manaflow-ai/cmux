@@ -50,7 +50,8 @@ use std::path::Path;
 /// This crate's version; the TypeScript package carries the same one.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// An event stream: an invalidation with no payload. The app reads `reads` again when it fires.
+/// An event stream. A `.changed` stream is an invalidation with no payload: the app reads `reads`
+/// again when it fires. A stream with a body (`terminal.input`) carries it and names its own `scope`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Event {
     pub name: &'static str,

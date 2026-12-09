@@ -24,7 +24,7 @@ run() { python3 -I "$CHECK" "$tmp"; }
 expect_fail() {
   local name="$1" rule="$2"
   if out="$(run)"; then echo "check-surface-materials.test: $name passed, expected [$rule]"; echo "$out"; exit 1; fi
-  grep -q "\[$rule\]" <<<"$out" || { echo "check-surface-materials.test: $name did not name [$rule]"; echo "$out"; exit 1; }
+  grep -q "\[$rule\]" < <(printf '%s\n' "$out") || { echo "check-surface-materials.test: $name did not name [$rule]"; echo "$out"; exit 1; }
 }
 expect_pass() {
   local name="$1"

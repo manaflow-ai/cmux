@@ -347,10 +347,22 @@ def main():
                f"sentry-dsyms with build {build}, fallback {fallback}: {'runs' if expected else 'skipped'}")
     # MUSL_BUILT_ONCE: the Linux targets build once, fat, in build-linux; `build` builds only macOS.
     # LINUX_CALL_FOR_CHANNEL: the early channel point needs build-linux, not the macOS legs.
+    # LOST_LINUX_LEG_RETRIED_IN_RUN (#72187): build-linux-retry builds again only the legs build-linux lost
+    # (linux-retry-plan's target_set, planned only after build-linux failed), so each shipped target still
+    # comes out of one build; the retry passes every other input build-linux does (the same lto and release profile).
     calls = [n for n, j in all_jobs.items() if j.get("uses", "").endswith("cmux-tui-build-package.yml")]
     linux_calls = [n for n in calls if "linux" in str(all_jobs[n].get("with", {}).get("target_set", ""))
                    and "machine_channel" not in str(all_jobs[n].get("with", {}).get("target_set", ""))]
-    _check(linux_calls == ["build-linux"], f"the shipped musl targets build once, in build-linux ({linux_calls})")
+    _check(linux_calls == ["build-linux", "build-linux-retry"],
+           f"the shipped musl targets build once, in build-linux, and only its lost legs again ({linux_calls})")
+    retry_plan = all_jobs["linux-retry-plan"]
+    _check(all_jobs["build-linux-retry"]["with"]["target_set"] == "${{ needs.linux-retry-plan.outputs.target_set }}"
+           and "build-linux" in needs(retry_plan) and "needs.build-linux.result == 'failure'" in str(retry_plan["if"]),
+           "build-linux-retry builds only the legs linux-retry-plan found build-linux lost")
+    linux_with, retry_with = all_jobs["build-linux"]["with"], all_jobs["build-linux-retry"]["with"]
+    differs = sorted(key for key in set(linux_with) | set(retry_with)
+                     if key not in ("target_set", "linux_retry_now") and linux_with.get(key) != retry_with.get(key))
+    _check(not differs, f"build-linux-retry builds what build-linux builds, but for target_set (differs: {differs})")
     _check(all_jobs["build-linux"]["with"]["lto"] == all_jobs["build"]["with"]["lto"],
            "build-linux builds the shipped (fat) profile")
     # MACHINE_CHANNEL_THIN: the channel's thin legs and points are cmux-machine-channel.yml's, outside the

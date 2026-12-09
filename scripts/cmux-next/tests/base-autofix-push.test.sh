@@ -482,7 +482,7 @@ made="$(remote_tip)"
 lane_commit "lane edits it again" Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Settings.swift "setting v3"
 moved="$(remote_tip)"
 # Fails on any range without marker.txt, i.e. on SETTINGS_MADE_AT..tip but not on BASE..tip.
-printf '#!/usr/bin/env bash\nin="$(cat)"\ngrep -qx marker.txt <<<"$in" || exit 3\nexec "%s" <<<"$in"\n' \
+printf '#!/usr/bin/env bash\nin="$(cat)"\ngrep -qx marker.txt < <(printf "%%s\\n" "$in") || exit 3\nexec "%s" < <(printf "%%s\\n" "$in")\n' \
   "$here/../autofix-areas.sh" > "$tmp/flaky-areas.sh"
 chmod +x "$tmp/flaky-areas.sh"
 if (cd "$tmp/bot" && CMUX_BASE_AUTOFIX_AREAS="$tmp/flaky-areas.sh" bash "$script" "$tmp/remote.git" feat "$base" "$made") > "$tmp/out" 2>&1; then

@@ -60,9 +60,19 @@ fn list_method(method: &str) -> Option<&'static str> {
 /// List filters absent, null or empty: the whole list.
 fn whole(params: &Value) -> bool {
     let unset = |k: &str| params.get(k).is_none_or(|v| v.is_null() || v.as_str() == Some(""));
-    ["limit", "cursor", "peer", "status", "localOnly", "topLevelOnly", "excludeStatus", "orderBy"]
-        .into_iter()
-        .all(unset)
+    [
+        "limit",
+        "cursor",
+        "peer",
+        "status",
+        "localOnly",
+        "topLevelOnly",
+        "activeOnly",
+        "excludeStatus",
+        "orderBy",
+    ]
+    .into_iter()
+    .all(unset)
 }
 
 fn excludes_closed(params: &Value) -> bool {
@@ -219,12 +229,13 @@ async fn list(
 /// `_acpmux/sessions {pendingOnly: true}`: the sessions with a pending ask
 /// (`Hub::pending_session_summaries`): it summarizes only those chats. It takes no other filter.
 fn pending(hub: &Hub, raw: bool, params: &Value) -> Result<Value, RpcError> {
-    const OTHERS: [&str; 8] = [
+    const OTHERS: [&str; 9] = [
         "limit",
         "peer",
         "status",
         "localOnly",
         "topLevelOnly",
+        "activeOnly",
         "excludeStatus",
         "orderBy",
         "withTools",
@@ -274,7 +285,7 @@ pub(super) async fn watch(hub: &Hub, conn: &Conn, params: &Value) -> Result<Valu
     let on = params.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     let tools = with_tools(params)?;
     conn.watch_tools.store(on && tools, Ordering::SeqCst);
-    conn.set_watching(on);
+    conn.set_watching(on, hub.list_cursor().0);
     // A client watching again may have lost row notices (a host left them out): each chat's next
     // row goes whole, a base it can patch (`session_patch.rs`).
     if on {

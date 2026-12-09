@@ -237,3 +237,31 @@ fn replacing_direct_api_key_preserves_cloud_opt_out() {
         assert_eq!(file_from_toml(&text).unwrap().cloud_enabled, cloud_enabled);
     }
 }
+
+/// A gateway launcher's Codex (`sr2 codex app-server`) runs its own route: a ChatGPT plan bound to
+/// it would never apply, so it is refused, as for any harness that is not a Codex app-server.
+#[test]
+fn a_chatgpt_plan_is_refused_for_a_gateway_launchers_codex() {
+    let plan = Route {
+        id: "plan".into(),
+        file: toml::from_str("kind = \"chatgpt-plan\"\nfamilies = [\"codex\"]").unwrap(),
+        path: PathBuf::from("/x/plan.toml"),
+    };
+    let profile = |argv: &[&str]| crate::config::HarnessProfile {
+        kind: crate::config::HarnessKind::Acp,
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        env: Default::default(),
+        description: None,
+        fallback: None,
+        family: Some("codex".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    assert!(plan.check_local_harness(Some(&profile(&["codex", "app-server"]))).is_ok());
+    assert!(matches!(
+        plan.check_local_harness(Some(&profile(&["sr2", "codex", "app-server"]))),
+        Err(RouteError::ChatgptAppServerRequired)
+    ));
+}

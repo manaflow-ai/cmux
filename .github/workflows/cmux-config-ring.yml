@@ -43,13 +43,16 @@ jobs:
     concurrency:
       group: cmux-config-ring-${{ github.ref }}
       cancel-in-progress: false
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Sign and publish each ring
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -57,6 +60,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/config-ring"
@@ -74,7 +79,7 @@ jobs:
             curl -fsS --max-time 30 -o "$dir/$ring.published.json" "https://files.cmux.com/$object" || true
             rc=0
             python3 scripts/ci/cmux-config-ring.py newer --published "$dir/$ring.published.json" \
-              --payload "$dir/$ring.payload.json" || rc=$?
+              --payload "$dir/$ring.payload.json" --keys "$keys" || rc=$?
             [[ $rc == 3 ]] && continue
             [[ $rc == 0 ]] || exit "$rc"
             python3 scripts/cmux-next/web-ota-pointer.py sign --payload "$dir/$ring.payload.json" \

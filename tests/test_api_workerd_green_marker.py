@@ -7,6 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("api_workerd_key", ROOT / "scripts/ci/api_workerd_key.py")
@@ -77,7 +84,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("backend", mod.INPUTS)
         self.assertIn(".github/workflows/backend.yml", mod.INPUTS)
         self.assertIn(f'bun-version: "{mod.BUN_VERSION}"', self.job("api-workerd"))
-        self.assertIn(f'node-version: "{mod.NODE_VERSION}"', self.job("api-workerd"))
+        # #44131: every setup-node reads the one Node pin file, so the key's Node is that file's version.
+        self.assertIn("node-version-file: .node-version", self.job("api-workerd"))
+        self.assertEqual((ROOT / ".node-version").read_text().strip(), mod.NODE_VERSION)
         self.assertIn(f'api-workerd-shard.sh" ${{{{ matrix.shard }}}} {mod.SHARDS}', self.job("api-workerd"))
         self.assertIn("scripts/ci/api-workerd-shard.sh", mod.INPUTS)
 

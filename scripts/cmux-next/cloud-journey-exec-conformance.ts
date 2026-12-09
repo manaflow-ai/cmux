@@ -165,7 +165,7 @@ export function execConformanceCase(name: string, env: ExecConformanceEnv, dir: 
     "umask 077",
     `d=${q(dir)}`,
     'mkdir -p "$d"',
-    `printf '%s\\n' '{"cloud.autoCloud": true, "cloud.runVms": true}' > "$d/cmux-next.json"`,
+    `printf '%s\\n' '{"labs.autoCloud": true, "cloud.autoCloud": true, "cloud.runVms": true}' > "$d/cmux-next.json"`,
     'export CMUX_NEXT_CONFIG_FILE="$d/cmux-next.json"',
     "unset CMUX_RUN_VMS CMUX_EXEC_ROUTE",
     `export CMUX_CLOUD_API_URL=${q(env.api)}`,

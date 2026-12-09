@@ -1,0 +1,39 @@
+{
+  "data": [
+    {
+      "type": "subscriptionLocalizations",
+      "id": "89c2f77f-0890-4a15-9c4f-2434b2652464",
+      "attributes": {
+        "name": "cmux Pro",
+        "locale": "en-US",
+        "description": "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/89c2f77f-0890-4a15-9c4f-2434b2652464"
+      }
+    },
+    {
+      "type": "subscriptionLocalizations",
+      "id": "eefdd5c1-8bcc-4522-8ae6-86dc9f0a70f6",
+      "attributes": {
+        "name": "cmux Pro",
+        "locale": "ja",
+        "description": "クラウドVM最大5台で20 vCPU・40 GB RAMを共有",
+        "state": "PREPARE_FOR_SUBMISSION"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionLocalizations/eefdd5c1-8bcc-4522-8ae6-86dc9f0a70f6"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6822947304/subscriptionLocalizations?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 2,
+      "limit": 200
+    }
+  }
+}

@@ -72,6 +72,14 @@ test("a turn's end is adapted again when its group row changes", async () => {
   expect(summary!.toolCount).toBe(2);
 });
 
+test("a turn's end says it failed again only when the daemon's notice does", async () => {
+  const end = (id: number, body: Record<string, unknown>) =>
+    row(id, { kind: "notice", body: { notice: "turn_result", status: "failed", ...body } });
+  const { snapshot } = await chat([end(1, { failedAgain: true }), end(2, {})]);
+  const rows = new ChatAdapter({ sessionId: "s1" }).adapt(snapshot()).rows;
+  expect(rows.map((summary) => summary.failedAgain)).toEqual([true, undefined]);
+});
+
 test("a decided ask adapted before the chat's harness is known names its mode once the harness is", async () => {
   const ask = row(1, {
     kind: "ask",
@@ -128,7 +136,7 @@ test("a tool call's times are the daemon's: started when its row is born, ended 
       ...call,
       rev: 2,
       open: false,
-      body: { ...call.body, status: "completed", endedAt: 7000 },
+      body: { ...(call.body as Record<string, unknown>), status: "completed", endedAt: 7000 },
     },
   });
   expect(tool().startedAt).toBe(6000);

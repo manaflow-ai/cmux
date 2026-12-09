@@ -52,7 +52,7 @@ fn stamp(mux: &Mux, client: u64, fields: &Map<String, Value>) -> Result<(), &'st
         return Err("owner_phone.already_stamped");
     }
     record.owner_phone = Some(device);
-    record.capabilities.remove(super::ATTACH_FRAMES_CAPABILITY);
+    record.capabilities.remove(ATTACH_FRAMES_CAPABILITY);
     Ok(())
 }
 

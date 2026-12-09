@@ -195,6 +195,12 @@ fn new_tab_and_jump() {
         json!({"case": "newTabInputReady", "token": "t"})
     );
     refused("newTab.inputReady", json!({"token": "t".repeat(129)}));
+    assert_eq!(
+        ask("newTab.viewShown", json!({"shown": false})),
+        json!({"case": "newTabViewShown", "shown": false})
+    );
+    refused("newTab.viewShown", json!({"shown": "no"}));
+    refused("newTab.viewShown", json!({}));
     for (method, name) in [
         ("newTab.touched", "touched"),
         ("newTab.context", "newTabContext"),
@@ -205,7 +211,6 @@ fn new_tab_and_jump() {
         ("machine.share.self", "shareMachineWithMe"),
         ("chat.attach.choose", "chooseAttachments"),
         ("chat.attach.external", "attachExternal"),
-        ("agent.mini", "miniSubject"),
         ("editors.list", "editorsList"),
         ("quick.dismiss", "quickDismiss"),
         ("quick.floatingState", "quickFloatingState"),
@@ -297,12 +302,6 @@ fn folders_avatars_and_chats() {
         assert_eq!(ask(method, json!({"sessionId": "s"})), json!({"case": name, "sessionId": "s"}));
         refused(method, json!({"sessionId": ""}));
     }
-    assert_eq!(ask("agent.mini.show", json!({})), json!({"case": "showInMini", "sessionId": null}));
-    assert_eq!(
-        ask("agent.mini.show", json!({"sessionId": "s"})),
-        json!({"case": "showInMini", "sessionId": "s"})
-    );
-    refused("agent.mini.show", json!({"sessionId": ""}));
     assert_eq!(
         ask("chief.face", json!({"chief": "agent_x1"})),
         json!({"case": "chiefFace", "chief": "agent_x1"})
@@ -434,6 +433,16 @@ fn run_action_refuses_a_present_key_it_cannot_pass_on() {
         (json!("auto"), json!(3), json!(true))
     );
     assert_eq!(place["sessions"], json!(["s"]));
+    // A chat asks for its conversation back from the terminal that holds it: `chat`, on the toggle alone.
+    assert_eq!(
+        ask(
+            "action.run",
+            json!({"id": "palette.toggleTerminalChat", "session": "s", "mode": "chat"})
+        )["mode"],
+        "chat"
+    );
+    refused("action.run", json!({"id": "palette.toggleTerminalChat", "mode": "terminal"}));
+    refused("action.run", json!({"id": "x", "mode": "chat"}));
     refused("action.run", json!({"id": "chatPlace.set", "sessions": ["s"], "session": "t"}));
     refused("action.run", json!({"id": "chatPlace.set", "sessions": ["a,b"]}));
     refused("action.run", json!({"id": "chatPlace.set", "queued": 100_001}));

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxHomeCore
 public import CmuxNextDesign
 public import CmuxNextHomeModel
@@ -502,14 +503,16 @@ public final class HomeSidebarView: NSView, WindowControlsAvoiding {
         return h.listTop
     }
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     /// `sidebar.density` and `sidebar.textSize`, live: the filter circle, the search field, the
     /// Unread chip and the empty list's text take the new sizes, and the header lays out again.
     private func followHeaderMetrics() {
-        let metrics = withObservationTracking {
+        let (metrics, registration) = CancellableTracking.track {
             HomeSidebarHeaderMetrics.current
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.followHeaderMetrics() }
         }
+        tracking = registration.held
         filterChip.metrics = metrics
         list.emptyTextStep = metrics.emptyTextStep
         // Another sidebar setting changed (the same sizes): no new layout.

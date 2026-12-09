@@ -108,7 +108,12 @@ def run_check(repo: Path, cmd: str, sha: str) -> tuple[str, str]:
                 subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tree)],
                                capture_output=True)
     output = result.stdout + result.stderr
-    return {0: PASS, 1: FAIL}.get(result.returncode, NONE), output
+    verdict = {0: PASS, 1: FAIL}.get(result.returncode, NONE)
+    # Every check's own words go to the job log: run 47461419992 (944edb5383c) said only "No verdict" after 30 min
+    # while its fleet app check had finished red at 01:41Z, and nothing on GitHub showed which leg gave no verdict.
+    print(f"::group::check {sha[:11]}: exit {result.returncode} ({verdict})\n{output.rstrip()}\n::endgroup::",
+          file=sys.stderr, flush=True)
+    return verdict, output
 
 
 def first_errors(output: str, limit: int = 20) -> str:
@@ -146,6 +151,8 @@ def run(repo: Path, base: str, head: str, cmd: str, parallel: int, probe: bool =
     verdict, output = run_check(repo, cmd, head)
     result = {"base": base, "head": head, "verdict": verdict, "candidates": [asdict(c) for c in cands],
               "probes": [], "culprit": None, "suspects": [], "errors": ""}
+    if verdict == NONE:
+        result["errors"] = "\n".join(output.splitlines()[-20:])
     if verdict != FAIL:
         return result
     result["errors"] = first_errors(output)
@@ -178,7 +185,9 @@ def report(result: dict, server: str = "https://github.com", repo: str = "manafl
     if result["verdict"] == PASS:
         return f"The head [`{head[:11]}`]({server}/{repo}/commit/{head}) compiles."
     if result["verdict"] == NONE:
-        return f"No verdict for [`{head[:11]}`]({server}/{repo}/commit/{head}) (the check did not finish)."
+        line = f"No verdict for [`{head[:11]}`]({server}/{repo}/commit/{head}) (the check did not finish)."
+        tail = result.get("errors") or ""
+        return f"{line}\n\nIts last words:\n\n```\n{tail}\n```" if tail else line
     lines = [f"**The feat-cmux-next head [`{head[:11]}`]({server}/{repo}/commit/{head}) does not compile.**", ""]
     if result["culprit"]:
         lines += [f"Broken by {commit_link(result['culprit'])}.", "",

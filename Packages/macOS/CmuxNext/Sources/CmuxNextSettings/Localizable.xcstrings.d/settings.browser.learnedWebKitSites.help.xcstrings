@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.browser.learnedWebKitSites.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "مواقع لم يُشغَّل فيها الصوت أو الفيديو المحمي في Chromium. تُفتح في WebKit. أزل موقعًا لتجربة Chromium مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Stranice čiji zaštićeni zvuk ili video nije radio u Chromiumu. Otvaraju se u WebKitu. Uklonite jednu da ponovo probate Chromium."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Websteder, hvis beskyttede lyd eller video ikke kunne afspilles i Chromium. De åbnes i WebKit. Fjern et for at prøve Chromium igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Websites, deren geschützte Audio- oder Videoinhalte in Chromium nicht abgespielt wurden. Sie öffnen sich in WebKit. Entferne eine, um Chromium erneut zu versuchen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sitios cuyo audio o vídeo protegido no se reprodujo en Chromium. Se abren en WebKit. Quita uno para volver a probar Chromium."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sites dont l’audio ou la vidéo protégés ne se lisaient pas dans Chromium. Ils s’ouvrent dans WebKit. Retirez-en un pour réessayer Chromium."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Siti il cui audio o video protetto non veniva riprodotto in Chromium. Si aprono in WebKit. Rimuovine uno per riprovare Chromium."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "保護された音声や動画がChromiumで再生できなかったサイトです。WebKitで開きます。削除するとChromiumで再度試します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "គេហទំព័រដែលសំឡេង ឬវីដេអូដែលបានការពារមិនចាក់នៅក្នុង Chromium។ ពួកវាបើកនៅក្នុង WebKit។ ដកមួយចេញ ដើម្បីសាកល្បង Chromium ម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "보호된 오디오나 동영상이 Chromium에서 재생되지 않은 사이트입니다. WebKit에서 열립니다. 하나를 제거하면 Chromium으로 다시 시도합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nettsteder der beskyttet lyd eller video ikke ble spilt av i Chromium. De åpnes i WebKit. Fjern ett for å prøve Chromium igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Witryny, których chronione audio lub wideo nie odtwarzało się w Chromium. Otwierają się w WebKit. Usuń jedną, aby ponownie spróbować Chromium."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sites cujo áudio ou vídeo protegido não tocou no Chromium. Eles abrem no WebKit. Remova um para tentar o Chromium de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Сайты, защищённое аудио или видео которых не воспроизводилось в Chromium. Они открываются в WebKit. Удалите сайт, чтобы снова попробовать Chromium."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เว็บไซต์ที่เสียงหรือวิดีโอที่มีการป้องกันเล่นใน Chromium ไม่ได้ จะเปิดใน WebKit ลบออกเพื่อลองใช้ Chromium อีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Korumalı sesi veya videosu Chromium'da oynatılamayan siteler. WebKit'te açılırlar. Chromium'u yeniden denemek için birini kaldırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Сайти, захищене аудіо чи відео яких не відтворювалося в Chromium. Вони відкриваються в WebKit. Вилучіть сайт, щоб знову спробувати Chromium."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Các trang có âm thanh hoặc video được bảo vệ không phát được trong Chromium. Chúng mở trong WebKit. Xóa một trang để thử lại Chromium."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "受保护的音频或视频无法在 Chromium 中播放的网站。它们会在 WebKit 中打开。移除一个即可再次尝试 Chromium。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "受保護的音訊或影片無法在 Chromium 中播放的網站。它們會在 WebKit 中開啟。移除一個即可再次嘗試 Chromium。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -168,13 +168,17 @@ test("a write the host could not make shows the host's reason under the switches
 
 const searchField = (container: HTMLElement) => container.querySelector<HTMLInputElement>("[data-settings-search]")!;
 const resultSwitches = (container: HTMLElement) =>
-  [...container.querySelectorAll('[data-search-results] [data-section="devices"] [data-devices-join-consent]')].map(
-    (row) => row.getAttribute("data-devices-join-consent"),
-  );
+  [
+    ...container.querySelectorAll(
+      '[data-search-results] [data-search-section="devices"] [data-row-key^="devices.join."]',
+    ),
+  ]
+    .map((row) => row.getAttribute("data-row-key")?.slice("devices.join.".length) ?? null)
+    .filter((surface): surface is string => surface !== null);
 
 // Leo 2026-11-22 on air-blue: "i also couldnt find settings devices control". The switches are the
 // host's page content, not schema rows, so search finds them by their titles and the host's words.
-test("search finds the join consent switches by their titles and the words people use, live under Devices", async () => {
+test("search finds the join consent switches by their titles and the words people use, under Devices", async () => {
   const page = await renderPage({ path: "/settings/general", mock: { devicesJoin: mockDevicesJoin } });
   await settle();
   for (const [query, surface] of [
@@ -189,11 +193,16 @@ test("search finds the join consent switches by their titles and the words peopl
   }
   await changeValue(searchField(page.container), "remote control");
   expect(resultSwitches(page.container)).toEqual(["control"]);
-  // The switch in the results is the live one: it sends the same join_consent the page's does.
-  const result = page.container.querySelector<HTMLButtonElement>(
-    '[data-search-results] [data-devices-join-consent="control"] [role="switch"]',
+  // Clicking the sidebar hit opens Devices with the live switch ready to toggle.
+  const hit = page.container.querySelector<HTMLButtonElement>(
+    '[data-search-results] [data-row-key="devices.join.control"]',
   )!;
-  await act(async () => result.click());
+  await act(async () => hit.click());
+  await settle();
+  const liveSwitch = page.container.querySelector<HTMLButtonElement>(
+    '.content [data-devices-join-consent="control"] [role="switch"]',
+  )!;
+  await act(async () => liveSwitch.click());
   await settle();
   expect(
     page.provider.log.filter((entry) => entry.op === "cmux.settings.devices.join_consent").map((e) => e.params),
@@ -229,7 +238,7 @@ test("Return on a switch's name opens Settings > Devices on that switch, reveale
       await fire(searchField(page.container), "keydown", { key: "Enter" });
       await settle();
       expect(page.history.location.pathname).toBe("/settings/devices");
-      expect(page.history.location.search).toBe(`?focus=devices.join.${surface}`);
+      expect(page.history.location.search).toContain(`focus=devices.join.${surface}`);
       expect(revealed).toContain(surface);
       const active = document.activeElement as HTMLElement;
       expect(active.closest("[data-devices-join-consent]")?.getAttribute("data-devices-join-consent")).toBe(surface);

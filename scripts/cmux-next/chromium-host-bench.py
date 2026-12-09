@@ -6,7 +6,9 @@ measures the same probe page twice:
 
   inproc   a normal Chromium tab (`openBrowser.chromium`): the browser process is the cmux app, its pump runs on
            cmux's main thread, the page's pixels are layer hosted (fork API >= 26) and its input goes to the page
-           window (debug.mouse/debug.key `target: page`)
+           window (debug.mouse/debug.key `target: page`). That window exists only with in-tree pages off (on by
+           default), so a run with inproc or --stress launches with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py) and exits
+           1 when the app reports another mode
   helper   `debug.chromium_host open`: the browser process is `<App> Chromium Host.app`, the page's pixels are the
            host's CAContext in a CALayerHost over the same pane, and cmux forwards its input over the wire
 
@@ -40,6 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bench_launch import BenchApp, LaunchError  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
@@ -132,11 +135,21 @@ def main():
     probe = os.path.join(opts.out, "probe.html")
     open(probe, "w").write(PAGE)
     url = pathlib.Path(probe).as_uri()
+    # inproc and --stress type and scroll through the page's child window (debug.key / debug.mouse target page), which
+    # exists only with in-tree pages off, and they are on by default. helper alone keeps the build's mode.
+    page_window = "inproc" in opts.modes.split(",") or opts.stress
+    if page_window:
+        in_tree_mode.apply("off")  # BenchApp passes it to the app
     app = BenchApp(opts.app, out=opts.out, env={"CMUX_NEXT_DEBUG_TUNABLES_FILE": tunables})
     ok = True
     try:
         app.launch()
         rpc = app.rpc
+        if page_window:
+            in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+            if in_tree_problem:
+                RESULT["error"] = in_tree_problem
+                return 1
         RESULT["refresh_hz"] = main_display_hz()
         cef = rpc("debug.cef") or {}
         RESULT["cef"] = {"fork_api": (cef.get("windows") or {}).get("fork_api"), "unavailable": cef.get("unavailable"),

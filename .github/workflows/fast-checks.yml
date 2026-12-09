@@ -34,14 +34,16 @@ on:
           label that started no job; any other value is ignored
         default: ''
 
-# Base-mode callers reuse the same tested commit across many PRs. Keep one run
-# active and one newest run waiting for each exact check. The command, setup,
-# and directory stay in the key so unrelated checks never replace one another.
-# A running check is allowed to finish. GitHub replaces only an older pending
-# duplicate, preserving one verdict for the tested tree.
-concurrency:
-  group: ${{ format('fast-checks-{0}-{1}-{2}-{3}', inputs.tested_sha || inputs.source_sha, inputs.command, inputs.directory, inputs.setup) }}
-  cancel-in-progress: false
+# No concurrency group: each dispatch is its own run. #54801 keyed one on the
+# tested commit and the raw command text, and GitHub refuses a group name of 400
+# characters or more before any job exists ("Concurrency group name must be less
+# than 400 characters"): every dispatch with a command over about 330 characters
+# ended in 3 s with 0 jobs (runs 46959013140, 46961030335, 46966629389 and
+# 46967501084 on 2026-12-02, groups of 457-536 characters). Expressions have no
+# hash or substring, so the exact check cannot be keyed in a bounded name, and a
+# key without the command would let a newer dispatch of another command at the
+# same commit replace an older pending one. Coalescing duplicates needs a bounded
+# key sent by the dispatcher.
 
 # Same read-only checkout scope as the existing Linux test jobs. No secrets,
 # environment, provider credentials or write token is passed to test commands.
@@ -70,7 +72,7 @@ jobs:
     # asking for 99% fewer minutes of ci time, period."
     # The fork pull request branch is never taken (this workflow is dispatch-only); it is the shape
     # tests/test_ci_repo_variable_defaults.py asks of every RUNNER_POOLS read, which has no literal fallback.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (inputs.setup == 'webviews' || inputs.setup == 'playwright') && inputs.runner == 'cmux-fleet-linux-x64' && 'cmux-fleet-linux-x64' || contains(fromJSON('["cmux-linux","cmux-linux","cmux-linux"]'), inputs.runner) && inputs.runner || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-fleet-linux-x64' }}  # frozen-label: RUNNER_POOLS.linux, ephemeral (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (inputs.setup == 'webviews' || inputs.setup == 'playwright') && inputs.runner == 'cmux-fleet-linux-x64' && 'cmux-fleet-linux-x64' || contains(fromJSON('["cmux-linux","cmux-linux","cmux-linux"]'), inputs.runner) && inputs.runner || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}  # frozen-label: RUNNER_POOLS.linux, ephemeral (#54437)
     timeout-minutes: 195
     defaults:
       run:
@@ -548,7 +550,7 @@ jobs:
               # runner/action processes.
               try:
                   os.killpg(command_pgid, signal.SIGTERM)
-              except ProcessLookupError:
+              except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                   pass
           after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           result = dict(source_sha=actual, source_tree=tree, head_after=after,
@@ -612,7 +614,7 @@ jobs:
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   checks-mac:
     if: github.repository == 'manaflow-ai/cmux' && inputs.setup == 'kernel-free'
-    runs-on: ${{ vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    runs-on: ${{ 'cmux-mac' }}
     permissions:
       contents: read
     timeout-minutes: 195
@@ -706,21 +708,21 @@ jobs:
               code = 124
               try:
                   os.killpg(command_pgid, signal.SIGTERM)
-              except ProcessLookupError:
+              except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                   pass
               try:
                   command.wait(timeout=30)
               except subprocess.TimeoutExpired:
                   try:
                       os.killpg(command_pgid, signal.SIGKILL)
-                  except ProcessLookupError:
+                  except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                       pass
                   command.wait()
           finally:
               # The command owns this process group: reap what it left, nothing else.
               try:
                   os.killpg(command_pgid, signal.SIGTERM)
-              except ProcessLookupError:
+              except (ProcessLookupError, PermissionError):  # macOS: EPERM when only zombies are left
                   pass
           after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           result = dict(source_sha=actual, source_tree=tree, head_after=after,

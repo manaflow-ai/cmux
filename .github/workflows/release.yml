@@ -64,7 +64,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # Shallow: the helper only needs ghostty's HEAD. A full fetch of every
+          # cmux branch and tag ran past this job's 20 min on two Macs (run 48110395355).
           submodules: recursive
 
       - name: Install zig
@@ -91,7 +92,12 @@ jobs:
           set -euo pipefail
           mkdir -p ghostty-cli-helper
           ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
-          lipo ghostty-cli-helper/ghostty -verify_arch arm64 x86_64
+          # One arch per -verify_arch call: the cv2 VM images ship llvm-lipo, even as /usr/bin/lipo, and it
+          # reads a second arch as a second input ("-verify_arch requires exactly one input file", runs
+          # 48169577968 and 48193442812). Apple lipo takes the same one-arch form.
+          for arch in arm64 x86_64; do
+            lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
+          done
 
       - name: Upload universal Ghostty CLI helper
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -110,7 +116,7 @@ jobs:
   # unpublished tree waits up to CMUX_TUI_TREE_WAIT_SECONDS, then fails with
   # the publish command; a release never ships another commit's daemon.
   resolve-release-cmux-tui-client:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 55
@@ -149,7 +155,7 @@ jobs:
   # no other branch's picker code ever holds it; actions: read is the queue janitor's pool snapshot. A failed pick reads as
   # success, and build-sign-notarize then falls back to Blacksmith 6 vCPU.
   pick-sign-runner:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: ci-routing-agent
       deployment: false
@@ -621,7 +627,7 @@ jobs:
           ./scripts/cmux-next/check-no-bench-hooks.sh "$app"
           framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
           if [[ -d "$framework" ]]; then
-            echo "Chromium engine embedded: $(lipo -archs "$framework/Versions/A/Chromium Embedded Framework")"
+            echo "Chromium engine embedded: $(/usr/bin/lipo -archs "$framework/Versions/A/Chromium Embedded Framework")"
             # Chromium's license notices must ship with the engine (not CEF's sample page).
             ./scripts/cmux-next/check-cef-credits.sh "$app"
           else
@@ -709,9 +715,9 @@ jobs:
           CLI_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux"
           HELPER_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/ghostty"
           DIFF_SIDECAR="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-diff-sidecar"
-          APP_ARCHS="$(lipo -archs "$APP_BINARY")"
-          CLI_ARCHS="$(lipo -archs "$CLI_BINARY")"
-          HELPER_ARCHS="$(lipo -archs "$HELPER_BINARY")"
+          APP_ARCHS="$(/usr/bin/lipo -archs "$APP_BINARY")"
+          CLI_ARCHS="$(/usr/bin/lipo -archs "$CLI_BINARY")"
+          HELPER_ARCHS="$(/usr/bin/lipo -archs "$HELPER_BINARY")"
           SDK_VERSION="$(otool -l "$APP_BINARY" | awk '/LC_BUILD_VERSION/ { in_version=1; next } in_version && /sdk / { print $2; exit }')"
           echo "App binary architectures: $APP_ARCHS"
           echo "CLI binary architectures: $CLI_ARCHS"
@@ -723,13 +729,13 @@ jobs:
           # bin/cmux is the cmux-tui binary; cmux-tui and acpmux are symlinks to it.
           # The cmux-next helpers bundled after the build (see "Bundle the OptChat Chief ...").
           for helper in optchat-chief cmux-mobile-host; do
-            helper_archs="$(lipo -archs "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$helper")"
+            helper_archs="$(/usr/bin/lipo -archs "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$helper")"
             echo "bin/$helper architectures: $helper_archs"
             [[ "$helper_archs" == *arm64* && "$helper_archs" == *x86_64* ]]
           done
           screen_helpers=(build-universal/Build/Products/Release/cmux.app/Contents/Library/*" Helper.app/Contents/MacOS/cmux-screen-sharing")
           [[ -x "${screen_helpers[0]}" ]] || { echo "no Screen Sharing helper in the app" >&2; exit 1; }
-          screen_archs="$(lipo -archs "${screen_helpers[0]}")"
+          screen_archs="$(/usr/bin/lipo -archs "${screen_helpers[0]}")"
           echo "Screen Sharing helper architectures: $screen_archs"
           [[ "$screen_archs" == *arm64* && "$screen_archs" == *x86_64* ]]
           for alias in cmux-tui acpmux; do
@@ -750,6 +756,14 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           APP_PLIST="build-universal/Build/Products/Release/cmux.app/Contents/Info.plist"
+          # NEXT owns update downloads in CmuxUpdater; prevent Sparkle's silent driver
+          # from bypassing the app-owned policy when this bundle starts.
+          /usr/libexec/PlistBuddy -c "Set :SUAllowsAutomaticUpdates false" "$APP_PLIST" >/dev/null 2>&1 \
+            || /usr/libexec/PlistBuddy -c "Add :SUAllowsAutomaticUpdates bool false" "$APP_PLIST"
+          if [ "$(/usr/libexec/PlistBuddy -c "Print :SUAllowsAutomaticUpdates" "$APP_PLIST")" != false ]; then
+            echo "NEXT release bundle must disable Sparkle automatic downloads" >&2
+            exit 1
+          fi
           /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP_PLIST" >/dev/null 2>&1 || true
           /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP_PLIST" >/dev/null 2>&1 || true
           echo "Adding SUPublicEDKey to Info.plist..."
@@ -831,6 +845,10 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: ./scripts/verify-bundle-load-commands.sh "build-universal/Build/Products/Release/cmux.app"
 
+      - name: Verify version surfaces
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: ./scripts/cmux-next/check-version-surfaces.sh "build-universal/Build/Products/Release/cmux.app"
+
       - name: Verify signed app SSH daemon contract
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
@@ -858,7 +876,7 @@ jobs:
           app="build-universal/Build/Products/Release/cmux.app"
           ./scripts/verify-diff-sidecar-artifact.sh \
             "$app/Contents/Resources/bin/cmux-diff-sidecar" \
-            --archs "$(lipo -archs "$app/Contents/MacOS/cmux")" \
+            --archs "$(/usr/bin/lipo -archs "$app/Contents/MacOS/cmux")" \
             --require-signed
 
 
@@ -926,7 +944,7 @@ jobs:
           fi
           # The Apple waits above can pass the keychain's short idle lock.
           ./scripts/ci/signing-keychain.sh unlock
-          /usr/bin/codesign --force --timestamp --keychain build.keychain \
+          ./scripts/codesign-retry.sh --force --timestamp --keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" \
             --sign "$APPLE_SIGNING_IDENTITY" \
             "$DMG_RELEASE"
           /usr/bin/codesign --verify --verbose=2 "$DMG_RELEASE"
@@ -974,6 +992,7 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
           STABLE_DELTA_BASES: ${{ vars.STABLE_DELTA_BASES || '3' }}
+          SPARKLE_PHASED_ROLLOUT_INTERVAL: ${{ vars.STABLE_PHASED_ROLLOUT_INTERVAL }}
         run: |
           if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
             echo "Missing SPARKLE_PRIVATE_KEY secret" >&2
@@ -1226,8 +1245,8 @@ jobs:
       - name: Cleanup keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
 
   build-sign-notarize-blacksmith:

@@ -17,7 +17,14 @@ pub(super) fn cloud_page(arguments: &Map<String, Value>) -> Result<v2_tools::Pag
                 v2_tools::invalid(format!("{name} must be an integer from 0 to {maximum}"))
             }),
     };
-    if let Some(name) = arguments.keys().find(|name| !matches!(name.as_str(), "offset" | "limit")) {
+    if let Some(value) = arguments.get("pinned")
+        && !value.is_boolean()
+    {
+        return Err(v2_tools::invalid("pinned must be a boolean"));
+    }
+    if let Some(name) =
+        arguments.keys().find(|name| !matches!(name.as_str(), "offset" | "limit" | "pinned"))
+    {
         return Err(v2_tools::invalid(format!(
             "workspace_list with a Cloud machine has no argument {name:?}"
         )));

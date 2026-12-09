@@ -49,7 +49,6 @@ load_env() {
 
 results=()
 failed=0
-built=0
 # step NAME DIR TIMEOUT_MIN CMD...: run CMD in DIR under the job's per-step limit, record its exit, go on.
 step() {
   local name="$1" dir="$2" minutes="$3" status=0 start
@@ -81,32 +80,33 @@ step "Script tests (bundle-server-helper)" . 10 bash -e scripts/ci/cmux-next-ste
 step "Web bundles" . 30 bash scripts/ci/ensure-web-bundles.sh || true
 
 if [[ -n "$SWIFT_TARGETS" ]]; then
+  # Like the native job, use the package's test binaries and resource bundles only after they build.
   if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
-    built=1
-  fi
-  step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
-  step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
-  broad=0
-  CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
-    step "Run package tests (changed suites first, then selected targets)" "$pkg" 40 \
-    bash -e ../../../scripts/ci/cmux-next-steps/swift-test-package-tests.sh || broad=$?
-  if [[ -f "$work/cmux-next-spilled-shards.json" ]]; then
-    deadline=$(( $(date +%s) + 1680 ))
-    SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 step "Run package test shards the broad pass spilled" "$pkg" 30 \
-      python3 ../../../scripts/cmux-next/swift-test-shards.py spilled --from "$work/cmux-next-spilled-shards.json" \
-      --wrapper ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --deadline "$deadline" || true
-  fi
-  : "$broad"
-  if [[ "$built" == 1 ]]; then
+    step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
+    step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
+    CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
+      step "Run package tests (changed suites first, then selected targets)" "$pkg" 40 \
+      bash -e ../../../scripts/ci/cmux-next-steps/swift-test-package-tests.sh || true
+    if [[ -f "$work/cmux-next-spilled-shards.json" ]]; then
+      deadline=$(( $(date +%s) + 1680 ))
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 step "Run package test shards the broad pass spilled" "$pkg" 30 \
+        python3 ../../../scripts/cmux-next/swift-test-shards.py spilled --from "$work/cmux-next-spilled-shards.json" \
+        --wrapper ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --deadline "$deadline" || true
+    fi
     app=0; control=0; daemon=0
     [[ "$SWIFT_TARGETS" == all || "$SWIFT_TARGETS" == *CmuxNextAppTests* ]] && app=1
     [[ "$app" == 1 || "$SWIFT_TARGETS" == *CmuxNextControlTests* ]] && control=1
     [[ "$SWIFT_TARGETS" == all || "$SWIFT_TARGETS" == *CmuxNextDaemonTests* ]] && daemon=1
     sampler=../../../scripts/cmux-next/swift-test-with-hang-sampler.sh
     if [[ "$app" == 1 ]]; then
-      CMUX_NEXT_TEST_HANG_SECONDS=900 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
+      CMUX_NEXT_TEST_HANG_SECONDS=300 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
         step "Run CloudBringBack cases in fresh processes" "$pkg" 40 \
         bash -e ../../../scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh || true
+      if [[ -n "${CLOUD_BRING_BACK_NO_VERDICT:-}" ]]; then
+        # shellcheck disable=SC2016 # expanded by the step's own bash
+        step "CloudBringBack cases gave no verdict" . 1 \
+          bash -c 'echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1' || true
+      fi
       CMUX_NEXT_TEST_HANG_SECONDS=300 step "Run the commit-boundary audit in its own process" "$pkg" 10 \
         "$sampler" --skip-build --no-parallel --filter CommitBoundaryAppKitTests || true
     fi

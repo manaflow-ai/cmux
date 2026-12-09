@@ -109,7 +109,10 @@ public nonisolated struct DesignCore: Sendable {
             else fallback: @autoclosure () -> Reply
         ) -> Reply {
             let key = RequestKey(op: op, request: request)
-            if let hit = keyedReplies.withLock({ $0[key] }) as? Reply { return hit }
+            // Unwrap the lookup before the cast: a miss (`nil` of `(any Sendable)?`) cast `as? Reply` succeeds as
+            // `.some(nil)` when Reply is itself Optional, so every miss of an optional reply (`wallpaper.accentHue`)
+            // answered nil without calling the op (#72683; Art Color lost every work's hue).
+            if let stored = keyedReplies.withLock({ $0[key] }), let hit = stored as? Reply { return hit }
             let reply: Reply
             do { reply = try DesignCore.call(op, request) } catch {
                 assertionFailure("\(error) (a CCmuxAppFFI pin without the op?)")
@@ -134,7 +137,7 @@ public nonisolated struct DesignCore: Sendable {
                 return fallback()
             }
             let key = Key(op: op, body: body)
-            if let hit = replies.withLock({ $0[key] }) as? Reply { return hit }
+            if let stored = replies.withLock({ $0[key] }), let hit = stored as? Reply { return hit }
             let reply: Reply
             do { reply = try DesignCore.decode(op, DesignCore.raw(op, body)) } catch {
                 assertionFailure("\(error) (a CCmuxAppFFI pin without the op?)")

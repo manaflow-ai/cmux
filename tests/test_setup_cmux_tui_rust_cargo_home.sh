@@ -7,7 +7,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT/.github/actions/runner-cargo-home/runner-cargo-home.sh"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+listener_pids=""
+TMP="$(mktemp -d)"; trap '[ -z "$listener_pids" ] || kill $listener_pids 2>/dev/null || true; rm -rf "$TMP"' EXIT
 TMP="$(cd "$TMP" && pwd -P)"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -58,6 +59,49 @@ mkdir -p "$single/runner"; echo '{}' > "$single/runner/.runner"
 s="$(run_as "$single" runner)"
 [ ! -s "$s/env" ] && [ ! -s "$s/path" ] || fail "a single-runner host got a CARGO_HOME"
 [ ! -e "$single/runner/_work/.cargo-home" ] || fail "a single-runner host got a cargo home dir"
+
+# An owned elastic host (Linux): its slots all run as one user with one HOME, each work folder apart from its
+# runner directory, so no .runner sits beside another (/cache/work/elastic/wK/work; nightly App Store shelf jobs
+# 143643045587 and 143699857213 lost syn's crate sources to a sibling slot's registry cleanup, 2026-12-02). The
+# slots are live Runner.Listener processes of this user under this HOME: two of them share ~/.cargo, one does not,
+# and listeners under another HOME say nothing about this one. A link named Runner.Listener runs sleep (the kernel
+# names a process after the path it was started by), as sleep (argv[0], for a multi-call coreutils).
+if [ -r /proc/self/comm ]; then
+  mkdir -p "$TMP/bin"; ln -s "$(command -v sleep)" "$TMP/bin/Runner.Listener"
+  listen() { # $1 HOME: start a listener and wait until it runs under its name
+    local pid i
+    ( export HOME="$1"; exec -a sleep "$TMP/bin/Runner.Listener" 600 ) </dev/null >/dev/null 2>&1 &
+    pid=$!; listener_pids="$listener_pids $pid"
+    for i in $(seq 100); do
+      [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != Runner.Listener ] || return 0
+      sleep 0.05
+    done
+    fail "the stand-in listener $pid never ran as Runner.Listener"
+  }
+  elastic="$TMP/elastic"
+  mkdir -p "$elastic/.cargo/registry/src"
+  echo '[build]' > "$elastic/.cargo/config.toml"
+  listen "$elastic"
+  one="$(run_as "$elastic" cache/work/elastic/w11)"
+  [ ! -s "$one/env" ] || fail "one listener under this HOME got a CARGO_HOME: $(cat "$one/env")"
+  listen "$elastic"
+  w11="$(run_as "$elastic" cache/work/elastic/w11)"
+  w3="$(run_as "$elastic" cache/work/elastic/w3)"
+  home_w11="$elastic/cache/work/elastic/w11/_work/.cargo-home"
+  home_w3="$elastic/cache/work/elastic/w3/_work/.cargo-home"
+  [ "$(cat "$w11/env")" = "CARGO_HOME=$home_w11" ] || fail "two listeners under one HOME kept the shared ~/.cargo: $(cat "$w11/log")"
+  [ "$(cat "$w3/env")" = "CARGO_HOME=$home_w3" ] || fail "slot w3 env: $(cat "$w3/env")"
+  grep -q "2 live runner instances run as $(id -un) with HOME $elastic" "$w11/log" || fail "the reason: $(cat "$w11/log")"
+  [ "$(readlink "$home_w11/config.toml")" = "$elastic/.cargo/config.toml" ] || fail "the host cargo config is not linked"
+  # The deletion that failed the shelf (a sibling's rust-cache post step or strip step) now reaches only its own slot.
+  mkdir -p "$home_w11/registry/src/index/syn-2.0.119" "$home_w3/registry/src/index/syn-2.0.119"
+  rm -rf "$home_w3/registry/src"
+  [ -d "$home_w11/registry/src/index/syn-2.0.119" ] || fail "slot w3's cleanup reached slot w11's crate sources"
+  # Another HOME's listeners are not this runner's siblings.
+  lone="$TMP/lone"
+  l="$(run_as "$lone" cache/work/elastic/w1)"
+  [ ! -s "$l/env" ] || fail "listeners under another HOME gave this runner a CARGO_HOME: $(cat "$l/env")"
+fi
 
 # A single runner whose host registry holds a crate it cannot write (a pool slot's shared crate cache:
 # run 46104595002, cargo-zigbuild-0.20.0.crate Permission denied) gets a cargo home of its own.

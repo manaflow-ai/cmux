@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextBrowser
+import UiBrowserScenes
 import Foundation
 import UiShellShootKit
 
@@ -12,11 +12,5 @@ import UiShellShootKit
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] {
-        #if DEBUG
-        [UiShellScene(name: "browser-chrome", module: "CmuxNextBrowser", keeping: BrowserUiScene.show)]
-        #else
-        []
-        #endif
-    }
+    static func scenes() -> [UiShellScene] { UiBrowserScenes.all() }
 }

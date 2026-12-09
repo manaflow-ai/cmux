@@ -43,12 +43,12 @@ fail() { echo "swap-nightly: $*" >&2; exit 1; }
 source "$here/swap-nightly.sh"
 base="$(printf 'b%.0s' {1..40})" head="$(printf 'c%.0s' {1..40})"
 log="$(swap_nightly "$out" "" base=nightly head="$head")"
-grep -q '^LR nightly https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-1.dmg sha256=[0-9a-f]\{64\} version=4424316677601 commit=a\{40\}$' <<<"$log" \
+grep -q '^LR nightly https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-1.dmg sha256=[0-9a-f]\{64\} version=4424316677601 commit=a\{40\}$' < <(printf '%s\n' "$log") \
   || fail "no LR nightly line with the URL and hash: $log"
-grep -q "^LR swap side=base sha=nightly nightly_version=4424316677601 build_s=0 replaced=$" <<<"$log" || fail "base=nightly line: $log"
-grep -q "^LR swap side=head sha=$head nightly_version=4424316677601 build_s=42 replaced=MacOS/cmux,Resources/CmuxNext_CmuxNextApp.bundle$" <<<"$log" || fail "head line: $log"
-grep -q '^LR swap-sig side=base adhoc flags=0x2(adhoc)' <<<"$log" || fail "base arm not sealed: $log"
-grep -q '^LR swap-diff side=head changed Contents/MacOS/cmux files=1$' <<<"$log" || fail "no per-item diff: $log"
+grep -q "^LR swap side=base sha=nightly nightly_version=4424316677601 build_s=0 replaced=$" < <(printf '%s\n' "$log") || fail "base=nightly line: $log"
+grep -q "^LR swap side=head sha=$head nightly_version=4424316677601 build_s=42 replaced=MacOS/cmux,Resources/CmuxNext_CmuxNextApp.bundle$" < <(printf '%s\n' "$log") || fail "head line: $log"
+grep -q '^LR swap-sig side=base adhoc flags=0x2(adhoc)' < <(printf '%s\n' "$log") || fail "base arm not sealed: $log"
+grep -q '^LR swap-diff side=head changed Contents/MacOS/cmux files=1$' < <(printf '%s\n' "$log") || fail "no per-item diff: $log"
 [[ "$(cat "$out/swap-base/cmux NIGHTLY.app/Contents/MacOS/cmux")" == "nightly exe" ]] || fail "base arm's binary changed"
 [[ "$(cat "$out/swap-head/cmux NIGHTLY.app/Contents/MacOS/cmux")" == "head exe at $out/swapbuild-head" ]] || fail "head arm not swapped"
 [[ -f "$out/swap-base/cmux NIGHTLY.app/Contents/sealed" && -f "$out/swap-head/cmux NIGHTLY.app/Contents/sealed" ]] || fail "an arm not sealed"
@@ -57,10 +57,10 @@ grep -q '^LR swap-diff side=head changed Contents/MacOS/cmux files=1$' <<<"$log"
 echo "swap-nightly: base=nightly is sealed only, head is swapped and sealed, the receipt names both"
 
 # The DMG this run fetched, by its hash: a rerun on the host reuses it.
-hex="$(sed -n 's/.* sha256=\([0-9a-f]*\) .*/\1/p' <<<"$log")"
+hex="$(sed -n 's/.* sha256=\([0-9a-f]*\) .*/\1/p' < <(printf '%s\n' "$log"))"
 rm -rf "$out" && mkdir -p "$out"
 log="$(swap_nightly "$out" "sha256:$hex" head="$head")"
-grep -q "^LR nightly https://files-next.cmux.com/.* sha256=$hex " <<<"$log" || fail "sha256: did not reuse the DMG: $log"
+grep -q "^LR nightly https://files-next.cmux.com/.* sha256=$hex " < <(printf '%s\n' "$log") || fail "sha256: did not reuse the DMG: $log"
 echo "swap-nightly: nightly=sha256:HEX reuses the host's DMG"
 
 # A nightly stamps CMUXCommit with the commit's first 7 hex (nightly.yml SHORT_SHA): resolved to the full commit.
@@ -68,7 +68,7 @@ full="1234567$(printf 'd%.0s' {1..33})"
 git() { [[ "$*" == "rev-parse -q --verify 1234567^{commit}" ]] && echo "$full"; }
 rm -rf "$out" && mkdir -p "$out"
 log="$(NIGHTLY_COMMIT=1234567 swap_nightly "$out" "sha256:$hex" head="$head")" || fail "a short CMUXCommit was refused: $log"
-grep -q "^LR nightly .* commit=$full$" <<<"$log" || fail "the short CMUXCommit was not resolved: $log"
+grep -q "^LR nightly .* commit=$full$" < <(printf '%s\n' "$log") || fail "the short CMUXCommit was not resolved: $log"
 unset -f git
 echo "swap-nightly: a nightly's short CMUXCommit resolves to its full commit"
 
@@ -78,7 +78,7 @@ set +e
 log="$(swap_nightly "$out" "" base="$base" head="bad$(printf 'c%.0s' {1..37})")"; rc=$?
 set -e
 [[ $rc == 3 ]] || fail "refusal exit $rc, want 3"
-grep -q '^LR swap refused: side=head sha=bad.* not carried: cmux.xcodeproj/project.pbxproj' <<<"$log" || fail "refusal line: $log"
+grep -q '^LR swap refused: side=head sha=bad.* not carried: cmux.xcodeproj/project.pbxproj' < <(printf '%s\n' "$log") || fail "refusal line: $log"
 ! grep -q "^build " "$CMUX_SWAP_BINARY_ROOT/calls" || fail "built before refusing"
 echo "swap-nightly: a commit a swap cannot carry is refused before any build"
 

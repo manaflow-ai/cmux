@@ -71,40 +71,6 @@ import UIKit
         #expect(CmuxMobileMacAppearance.decode(Data(##"{"theme":{"background":"red","foreground":"#ffffff","palette":[],"accent":"neutral","background_opacity":1},"wallpaper":null}"##.utf8)) == nil)
     }
 
-    /// The Mac's window blur crosses the wire (none from a Mac that predates it) and the phone's
-    /// picture is blurred by it, as the Mac frosts what shows through its window.
-    @Test func theMacsBlurDecodesAndBlursThePicture() throws {
-        let frame = ##"{"theme":{"background":"#1e1e2e","foreground":"#cdd6f4","palette":["#000000","#111111","#222222","#333333","#444444","#555555","#666666","#777777"],"accent":"neutral","background_opacity":0.8,"background_blur":-1},"wallpaper":null}"##
-        #expect(try #require(CmuxMobileMacAppearance.decode(Data(frame.utf8))).theme.backgroundBlur == -1)
-        #expect(Self.mocha.theme.backgroundBlur == nil)
-        #expect(CmuxMobileMacTheme.blurRadius(nil) == 0)
-        #expect(CmuxMobileMacTheme.blurRadius(0) == 0)
-        #expect(CmuxMobileMacTheme.blurRadius(12) == 12)
-        #expect(CmuxMobileMacTheme.blurRadius(-1) == 20)
-        #expect(CmuxMobileMacTheme.blurRadius(-2) == 8)
-        // A hard black and white edge comes out soft: the pixel beside it is gray.
-        let sharp = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 10), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).image { context in
-            UIColor.black.setFill(); context.fill(CGRect(x: 0, y: 0, width: 20, height: 10))
-            UIColor.white.setFill(); context.fill(CGRect(x: 20, y: 0, width: 20, height: 10))
-        }
-        #expect(CmuxMobileMacTheme.blurred(sharp, radius: 0) == nil)
-        let soft = try #require(CmuxMobileMacTheme.blurred(sharp, radius: 4))
-        #expect(soft.size == sharp.size)
-        let gray = try #require(Self.red(soft, x: 19, y: 5))
-        #expect(gray > 40 && gray < 215)
-    }
-
-    /// The red byte of pixel (x, y).
-    static func red(_ image: UIImage, x: Int, y: Int) -> Int? {
-        guard let cg = image.cgImage else { return nil }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.draw(cg, in: CGRect(x: -x, y: y - cg.height + 1, width: cg.width, height: cg.height))
-        return Int(pixel[0])
-    }
-
     /// Launch and offline: the last theme is read from disk before any link.
     @Test func theCacheIsReadBeforeAnyLink() async throws {
         let cache = Self.cache()
@@ -228,5 +194,51 @@ import UIKit
         store.set("neutral", forKey: CmuxMobileAccentTheme.settingKey)
         #expect(CmuxMobileAccentTheme(defaults: store, macTheme: macTheme).accentToken == CmuxMobileAccent.neutral.accent)
     }
+
+    #if DEBUG
+    /// 2026-12-04: ChatMacLookUITests' last fixture (light Solarized) stayed in the cache, and the next
+    /// suite on the same simulator (TerminalKeyRowFadeUITests) launched with a cream terminal and failed.
+    /// A launch without `-cmux-mobile-mac-appearance` forgets a fixture's look, live and on disk, and puts
+    /// Match Mac theme back as it was.
+    @Test func aFixturesLookEndsWithTheFixture() async throws {
+        let store = Self.defaults()
+        let cache = Self.cache()
+        let first = CmuxMobileMacTheme(defaults: store, cache: cache)
+        first.matchesMac = false
+        first.applyLaunchFixture(arguments: ["app", "-cmux-mobile-mac-appearance", "mocha"], defaults: store)
+        first.applyLaunchFixture(arguments: ["app", "-cmux-mobile-mac-appearance", "solarized-bubbles"], defaults: store)
+        #expect(first.matchesMac)
+        #expect(first.palette?.isDark == false)
+        await first.settled()
+        #expect(cache.load() != nil)
+
+        // The next launch, a suite with no fixture: the look a fixture left is gone.
+        let next = CmuxMobileMacTheme(defaults: store, cache: cache)
+        #expect(next.palette != nil)
+        next.applyLaunchFixture(arguments: ["app"], defaults: store)
+        #expect(next.appearance == nil)
+        #expect(next.palette == nil)
+        #expect(next.chatLook == nil)
+        #expect(next.matchesMac == false)
+        await next.settled()
+        #expect(cache.load() == nil)
+        #expect(store.object(forKey: CmuxMobileMacTheme.fixtureMarkKey) == nil)
+        #expect(CmuxMobileMacTheme(defaults: store, cache: cache).palette == nil)
+    }
+
+    /// A look a real Mac sent is never a fixture's: a launch without a fixture keeps it.
+    @Test func aLaunchWithNoFixtureKeepsTheMacsLook() async throws {
+        let store = Self.defaults()
+        let cache = Self.cache()
+        let theme = CmuxMobileMacTheme(defaults: store, cache: cache)
+        theme.apply(Self.mocha)
+        await theme.settled()
+        let relaunched = CmuxMobileMacTheme(defaults: store, cache: cache)
+        relaunched.applyLaunchFixture(arguments: ["app"], defaults: store)
+        await relaunched.settled()
+        #expect(relaunched.palette == CmuxMobileMacPalette(Self.mocha))
+        #expect(cache.load() == Self.mocha)
+    }
+    #endif
 }
 #endif

@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 import CmuxNextComputerUse
 import CmuxNextWakeups
@@ -110,6 +111,34 @@ public nonisolated final class MacScreenHelper: Sendable {
         try? stdout.fileHandleForWriting.close()
         try? stderr.fileHandleForWriting.close()
         return pid
+    }
+
+    /// This build's helper as the browser's page capture helper (``BrowserCaptureHelper/Lookup``, which
+    /// `BrowserSharedStores.application` takes): nil when the build carries none (pages then capture in cmux, as
+    /// before). A directory read, off the main actor.
+    @concurrent public static func pageCaptureHelper() async -> BrowserCaptureHelper? {
+        guard let helper = bundled() else { return nil }
+        let readsLocation = Bundle(url: helper.app)?.object(forInfoDictionaryKey: "NSLocationUsageDescription") is String
+        return BrowserCaptureHelper(name: helper.name, readsLocation: readsLocation) { await helper.startPageCapture(channel: $0) }
+    }
+
+    /// Starts the helper's capture worker for pages' screen shares (`__browser-capture`,
+    /// cmux-tui/crates/cmux-rd-host/src/browser_capture.rs) on `channel`, the CEF shim's end of its control socket,
+    /// as its stdin and stdout (stderr /dev/null), and reaps it when it exits. The worker checks with the kernel
+    /// that this process started it, and exits when the channel closes. Its pid, or nil when it did not start.
+    @concurrent func startPageCapture(channel: Int32) async -> Int32? {
+        guard let executable = await executable() else { return nil }
+        guard let null = FileHandle(forUpdatingAtPath: "/dev/null") else { return nil }
+        defer { try? null.close() }
+        do {
+            let pid = try SignedHelperLaunch.spawn(executable: executable, arguments: ["__browser-capture"], stdin: channel, stdout: channel,
+                                                   stderr: null.fileDescriptor)
+            SignedHelperLaunch.reap(pid)
+            return pid
+        } catch {
+            logger.error("the page capture worker did not start: \(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
 
     /// The helper's own grants, or nil when the helper did not answer.

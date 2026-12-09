@@ -75,7 +75,7 @@ import Testing
         let indicator = try #require(harness.indicator, "a zoomed pane shows the Exit Zoom indicator")
         let frame = indicator.convert(indicator.bounds, to: pane)
         let bar = toolbar.view.convert(toolbar.view.bounds, to: pane)
-        let side = TitlebarBandButton.side
+        let side = Metrics.tabBarControlSide // every tab-row button is a tab-tall square (2bcba7417bf)
         #expect(abs(bar.maxX - PaneToolbarView.trailingGap - frame.maxX) < 0.5, "in the trailing slot: \(frame) in \(bar)")
         #expect(abs(frame.height - side) < 0.5 && abs(frame.width - side) < 0.5, "at a tab bar button's size: \(frame)")
         #expect(frame.maxY <= pane.contentHost.frame.minY + 0.5, "in the tab bar, not over the content: \(frame)")

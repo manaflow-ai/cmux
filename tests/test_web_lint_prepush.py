@@ -1707,7 +1707,21 @@ class WebLintPrePushTests(unittest.TestCase):
         lint = load_lint(self.repo)
         real = subprocess.run
         lock = threading.Lock()
-        running, peak, overlapped = set(), {}, []
+        running, peak, overlapped, stalled = set(), {}, [], []
+        cores = {0, 1}
+        # Set once a light check and a type-aware one run at the same time. Which thread reaches its core first is
+        # the OS's call: the type-aware one takes its own slot and the pool's before a core, so on a quiet machine
+        # both light checks often took the two cores, ran their whole simulated time, and only then let it start
+        # (9 of 10 runs alone on an 8-core Linux runner, at 8b2d7302 and 5db11918 alike), and nothing ever ran
+        # beside it. Each check now waits for one of the other kind to run beside it, under a deadline, so the
+        # overlap is an event the run reaches whatever the thread order, never a race against a sleep. A light check
+        # does not wait when light checks hold every core: the type-aware one needs one of them to start.
+        beside = threading.Event()
+        # With a right pool no wait runs out: whichever kind waits first, the other has a free core (a type-aware one
+        # holds the gate and its pool slot, a second light one never waits). A wait that runs out is the failure: the
+        # other kind could not start beside this check (light checks held behind the gate, or a queued type-aware
+        # check holding the core a light one needed).
+        rendezvous_deadline = 30.0
 
         def weighty(words):
             return words[:2] in (["vp", "lint"], ["vp", "check"]) or "check:nested" in words
@@ -1719,19 +1733,26 @@ class WebLintPrePushTests(unittest.TestCase):
             if Path(words[0]).name == "git":
                 return real(command, *args, **kwargs)
             if Path(words[0]).name == "sh" and words[1:2] == ["-c"]:
-                words = words[2:]
+                # Outside CI a check is `nice sh -c STRING`: STRING is one argument, so split it into its words.
+                words = " ".join(words[2:]).split()
             words = [Path(words[0]).name, *words[1:]]
             name = " ".join(words)
             with lock:
                 running.add(name)
                 heavy_now = [n for n in running if weighty(n.split())]
+                light_now = [n for n in running if not weighty(n.split())]
                 peak["heavy"] = max(peak.get("heavy", 0), len(heavy_now))
                 peak["all"] = max(peak.get("all", 0), len(running))
                 peak["seen"] = peak.get("seen", 0) + 1
-                if not weighty(words) and heavy_now:
+                if heavy_now and light_now:
                     overlapped.append(name)
-            # sleep-ok: a simulated command run time, the window the pool's overlap is measured in:
-            # long enough for the pool to start whatever it would run beside this one.
+                    beside.set()
+                waits = not beside.is_set() and (weighty(words) or len(light_now) < len(cores))
+            if waits and not beside.wait(rendezvous_deadline):
+                with lock:
+                    stalled.append(name)
+            # sleep-ok: a simulated command run time, the window the caps are measured in: long enough for the pool
+            # to start whatever it would wrongly run beside this one (a third check, a second type-aware one).
             time.sleep(0.3)
             with lock:
                 running.discard(name)
@@ -1741,9 +1762,11 @@ class WebLintPrePushTests(unittest.TestCase):
         for ci in ("true", ""):
             peak.clear()
             overlapped.clear()
+            stalled.clear()
+            beside.clear()
             with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": ci, "CI": ""}), \
                     mock.patch.object(lint.subprocess, "run", spy), \
-                    mock.patch.object(lint.os, "sched_getaffinity", lambda pid: {0, 1}, create=True), \
+                    mock.patch.object(lint.os, "sched_getaffinity", lambda pid: cores, create=True), \
                     mock.patch("sys.stderr", new_callable=lambda: open(os.devnull, "w")):
                 self.assertEqual(lint.heavy_slots(), 1, f"CI={ci!r}: type-aware slots on 2 cores")
                 self.assertEqual(lint.main(["--repo", str(self.repo), "--base", "HEAD~1", "--head", head]), 0)
@@ -1751,6 +1774,8 @@ class WebLintPrePushTests(unittest.TestCase):
             self.assertEqual(peak.get("heavy"), 1, f"CI={ci!r}: type-aware checks at once on 2 cores")
             self.assertLessEqual(peak.get("all", 0), 2, f"CI={ci!r}: checks at once on 2 cores")
             self.assertTrue(overlapped, f"CI={ci!r}: light checks run beside the type-aware one, not after it")
+            self.assertEqual(stalled, [], f"CI={ci!r}: checks that ran alone past the deadline, the other kind "
+                                          "kept from starting beside them")
 
     def test_new_only_reruns_a_piece_on_the_base_niced_and_capped(self):
         # Both the head and the base fail `vp lint` with the same finding: the base rerun is a second type check,
@@ -2908,26 +2933,26 @@ class InstalledBunTests(unittest.TestCase):
 
     def test_the_installers_bun_is_put_on_path_when_none_is_there(self):
         bun = self.install(self.home / ".bun")
-        environ = {"PATH": str(self.empty)}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty)})
         self.assertTrue(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], os.pathsep.join([str(bun.parent), str(self.empty)]))
         self.assertEqual(shutil.which("bun", path=environ["PATH"]), str(bun))
 
     def test_bun_install_names_the_directory(self):
         bun = self.install(self.home / "custom")
-        environ = {"PATH": str(self.empty), "BUN_INSTALL": str(self.home / "custom")}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty), "BUN_INSTALL": str(self.home / "custom")})
         self.assertTrue(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertTrue(environ["PATH"].startswith(str(bun.parent)))
 
     def test_a_bun_already_on_path_wins_and_path_is_left_alone(self):
         self.install(self.home / ".bun")
         on_path = self.install(self.home / "first")
-        environ = {"PATH": str(on_path.parent)}
+        environ = git_fixture_env.fixture_env({"PATH": str(on_path.parent)})
         self.assertFalse(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], str(on_path.parent))
 
     def test_no_bun_anywhere_leaves_path_alone(self):
-        environ = {"PATH": str(self.empty)}
+        environ = git_fixture_env.fixture_env({"PATH": str(self.empty)})
         self.assertFalse(self.lint.add_installed_bun_to_path(environ, home=self.home))
         self.assertEqual(environ["PATH"], str(self.empty))
 

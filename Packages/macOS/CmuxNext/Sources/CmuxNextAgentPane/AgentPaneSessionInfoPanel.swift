@@ -5,7 +5,7 @@ import CmuxNextDesign
 /// own glass, with no card, fill or rounded surface behind it (Leo, 2026-11-01: "why is the
 /// background STILL not removed"), at the agent pane's right, from under the header. It is as tall
 /// as its content, up to the pane's foot (then its list scrolls), so no empty panel hangs under its
-/// last section (Leo, 2026-11-02: "IT IS TAKING THIS STUPID FUCKING SPACE FOR NO REASON"). It floats:
+/// last section (Leo, 2026-11-02: "It is taking this stupid space for no reason"). It floats:
 /// it never takes a column and never moves the chat's layout; the page supplies the current push or
 /// overlay geometry. Over the chat's column (the page sends `overChat`, or a `foot`) the transcript runs under it,
 /// so there, and only there, it lies on the composer's glass (``backing``, the shared overlay glass,

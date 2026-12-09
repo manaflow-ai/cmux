@@ -147,6 +147,7 @@ mod terminal_keep_store;
 mod terminal_resource_close_store;
 pub(crate) mod terminal_state_end;
 pub use terminal_state_end::EndedTerminalState;
+pub(crate) mod program_resume_store;
 pub(crate) mod terminal_respawn_store;
 pub(crate) mod terminal_resume_store;
 mod terminal_unplaced_store;
@@ -2521,8 +2522,13 @@ mod receipt_env_tests;
 mod open_cost_tests;
 
 #[cfg(test)]
+mod notification_ack_cost_tests;
+
+#[cfg(test)]
 mod open_invariants_tests;
 
+#[cfg(test)]
+mod downgrade_read_tests;
 #[cfg(test)]
 mod temp_store_tests;
 

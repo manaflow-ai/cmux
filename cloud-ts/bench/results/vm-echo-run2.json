@@ -1,0 +1,415 @@
+{
+  "agent": "echo",
+  "n": 5,
+  "at": "2026-12-02T05:19:52.770Z",
+  "driver": "provider-vm",
+  "link": "public tunnel",
+  "prompt": true,
+  "results": {
+    "restore": [
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 2184.1,
+        "machine_ready": 2658.7,
+        "session_sent": 2658.8,
+        "prompt_sent": 2658.8,
+        "session_ready": 2681.1,
+        "first_text": 2681.2,
+        "turn_end": 2681.3
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 1504.5,
+        "machine_ready": 1762.5,
+        "session_sent": 1762.5,
+        "prompt_sent": 1762.5,
+        "session_ready": 1783,
+        "first_text": 1783.6,
+        "turn_end": 1783.7
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 1821.7,
+        "machine_ready": 2136.2,
+        "session_sent": 2136.2,
+        "prompt_sent": 2136.2,
+        "session_ready": 2176.2,
+        "first_text": 2177.1,
+        "turn_end": 2177.1
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 2122.1,
+        "machine_ready": 2376.7,
+        "session_sent": 2376.7,
+        "prompt_sent": 2376.7,
+        "session_ready": 2394.6,
+        "first_text": 2394.7,
+        "turn_end": 2394.7
+      },
+      {
+        "received": 0,
+        "path": "cold",
+        "machine_claimed": 1945.5,
+        "machine_ready": 1945.5,
+        "session_sent": 1945.6,
+        "prompt_sent": 1945.6,
+        "session_ready": 1964,
+        "first_text": 1965,
+        "turn_end": 1965
+      }
+    ],
+    "warm": [
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.2,
+        "machine_ready": 0.3,
+        "session_sent": 0.3,
+        "prompt_sent": 0.4,
+        "session_ready": 12.7,
+        "first_text": 12.9,
+        "turn_end": 12.9
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 1.6,
+        "session_sent": 1.6,
+        "prompt_sent": 1.6,
+        "session_ready": 15.8,
+        "first_text": 15.9,
+        "turn_end": 15.9
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.1,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 17,
+        "first_text": 17.1,
+        "turn_end": 17.1
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 29.3,
+        "first_text": 29.4,
+        "turn_end": 29.4
+      },
+      {
+        "received": 0,
+        "path": "warm",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 18.2,
+        "first_text": 18.3,
+        "turn_end": 18.3
+      }
+    ],
+    "resume": [
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 566.8,
+        "machine_ready": 669.5,
+        "session_sent": 669.6,
+        "prompt_sent": 669.6,
+        "session_ready": 706.5,
+        "first_text": 706.7,
+        "turn_end": 706.7
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 438.5,
+        "machine_ready": 567.9,
+        "session_sent": 568,
+        "prompt_sent": 568,
+        "session_ready": 581.6,
+        "first_text": 582,
+        "turn_end": 582
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 539.4,
+        "machine_ready": 588.8,
+        "session_sent": 588.8,
+        "prompt_sent": 588.8,
+        "session_ready": 692.9,
+        "first_text": 693,
+        "turn_end": 693
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 1420,
+        "machine_ready": 1420,
+        "session_sent": 1420.1,
+        "prompt_sent": 1420.1,
+        "session_ready": 1437.1,
+        "first_text": 1437.2,
+        "turn_end": 1437.3
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 482.5,
+        "machine_ready": 711.3,
+        "session_sent": 711.5,
+        "prompt_sent": 711.6,
+        "session_ready": 728.4,
+        "first_text": 728.6,
+        "turn_end": 728.7
+      }
+    ],
+    "cold": [
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3223.5,
+        "machine_ready": 3793.7,
+        "session_sent": 3793.8,
+        "prompt_sent": 3793.8,
+        "session_ready": 3826.1,
+        "first_text": 3826.2,
+        "turn_end": 3826.2
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3447.4,
+        "machine_ready": 3747.3,
+        "session_sent": 3747.3,
+        "prompt_sent": 3747.3,
+        "session_ready": 3770.7,
+        "first_text": 3771.3,
+        "turn_end": 3771.3
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3127,
+        "machine_ready": 3708,
+        "session_sent": 3708,
+        "prompt_sent": 3708.1,
+        "session_ready": 3723.1,
+        "first_text": 3723.7,
+        "turn_end": 3723.8
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3885.9,
+        "machine_ready": 3989.1,
+        "session_sent": 3989.1,
+        "prompt_sent": 3989.1,
+        "session_ready": 4011.2,
+        "first_text": 4013.3,
+        "turn_end": 4013.4
+      },
+      {
+        "received": 0,
+        "path": "resume",
+        "machine_claimed": 3149.8,
+        "machine_ready": 3750.4,
+        "session_sent": 3750.5,
+        "prompt_sent": 3750.5,
+        "session_ready": 3768.7,
+        "first_text": 3770,
+        "turn_end": 3770
+      }
+    ],
+    "pool": [
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.2,
+        "machine_ready": 0.3,
+        "session_sent": 0.3,
+        "prompt_sent": 0.3,
+        "session_ready": 14.1,
+        "first_text": 15,
+        "turn_end": 15.2
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 81.6,
+        "first_text": 84.9,
+        "turn_end": 84.9
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 69.8,
+        "first_text": 69.9,
+        "turn_end": 69.9
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.1,
+        "machine_ready": 0.2,
+        "session_sent": 0.2,
+        "prompt_sent": 0.2,
+        "session_ready": 25.7,
+        "first_text": 26.4,
+        "turn_end": 26.4
+      },
+      {
+        "received": 0,
+        "path": "pool",
+        "machine_claimed": 0.3,
+        "machine_ready": 0.4,
+        "session_sent": 0.4,
+        "prompt_sent": 0.5,
+        "session_ready": 14.7,
+        "first_text": 15.9,
+        "turn_end": 15.9
+      }
+    ]
+  },
+  "provider_calls_ms": {
+    "create_from_snapshot": [
+      2109,
+      1439,
+      1771,
+      2084,
+      1444,
+      2220,
+      9929,
+      9118,
+      3068,
+      2259
+    ],
+    "write_boot_file": [
+      73,
+      65,
+      50,
+      38,
+      501,
+      52,
+      56,
+      56,
+      45,
+      34
+    ],
+    "read": [
+      40,
+      35,
+      15,
+      22,
+      21,
+      25,
+      23,
+      20,
+      19,
+      32,
+      21,
+      15,
+      19,
+      16,
+      16,
+      40,
+      15,
+      23,
+      20,
+      19,
+      30,
+      46,
+      35,
+      18,
+      55,
+      25,
+      18,
+      17,
+      15,
+      18,
+      103,
+      19,
+      25,
+      19,
+      37,
+      24,
+      25
+    ],
+    "exec": [
+      25,
+      56,
+      33,
+      47,
+      195
+    ],
+    "pause": [
+      384,
+      348,
+      350,
+      416,
+      344
+    ],
+    "start": [
+      566,
+      3223,
+      438,
+      3447,
+      539,
+      3127,
+      1420,
+      3885,
+      482,
+      3149
+    ],
+    "delete": [
+      216,
+      225,
+      128,
+      160,
+      157,
+      563,
+      177,
+      259,
+      2004,
+      102
+    ]
+  },
+  "link_round_trip_ms": [
+    16,
+    15.3,
+    14.8,
+    36.2,
+    17.1,
+    15.2,
+    43.7,
+    46.5,
+    16,
+    17.5,
+    19.6,
+    22.4,
+    21.1,
+    94.1,
+    31.5
+  ]
+}

@@ -303,9 +303,9 @@ export default agentPaneEntry({
         await settleFrames(ctx, 30);
       },
     },
-    // The turn's end, the moment Leo kept finding by eye (2026-11-22: "IT FUCKING JUMPS ... WHEN A TURN BY AN
-    // AGENT END / STOP ADDING FUCKING DINGLEBERRIES OF TOOL CALLS AND BULLSHIT THAT SHIFTS POORLY. IF IT NEEDS
-    // TO SHIFT, IT SHIFTS MOTHERFUCKING GRACEFULLY"). The judge had every other moment of the page and not this
+    // The turn's end, the moment Leo kept finding by eye (2026-11-22: "IT JUMPS ... When a turn by an
+    // AGENT END / stop adding dingleberries of tool calls and nonsense that shifts poorly. If it needs
+    // to shift, it shifts gracefully"). The judge had every other moment of the page and not this
     // one, so the only detector for it was him.
     "turn-end": {
       note: "Play: a turn ends at the bottom of a followed transcript. Its fold is the one declared move; no row above it, and no box outside it, shifts.",

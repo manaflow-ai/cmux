@@ -239,59 +239,54 @@ pub struct Essentials {
 
 use Entry::{Action as A, Choices as C, Separator as S};
 
-/// One Copy ▸ on the workspace, tab and pane menus, at their top level just above More, the
-/// right-clicked object's link first, then its ID and the other identifiers (Leo 2026-10-29: "I
-/// feel like there's a much better way of doing things than just all of these menus ... there's
-/// no link to workspace, which is, I mean, that seems pretty important").
-const COPY_FOLDER: &[Entry] = &[Entry::Folder("copy", Vec::new())];
-
 /// The crowded menus (Leo 2026-10-11: the workspace menu's twelve rows were "overwhelming"):
-/// every other row of such a menu moves into one More submenu, in its old order; its short
-/// folders show there as sections, its long ones as submenus ([`INLINE_FOLDER_LIMIT`]). The
-/// close rows end the menu after a separator. The group rows stay at the top level in their own
-/// section (Lawrence 2026-10-14: "my groups UI is lost"); More never takes them.
+/// each keeps only its curated everyday rows at the top level (`more: Some(&[])` drops the
+/// catch-all More ▸ dumpster; every trimmed action stays reachable in the command palette and
+/// CLI). The close rows end the menu after a separator. The group rows stay at the top level in
+/// their own section (Lawrence 2026-10-14: "my groups UI is lost").
 #[rustfmt::skip]
 pub const ESSENTIALS: &[(&str, Essentials)] = &[
-    // #66977 ("pls fix ux", "too much stuff here": ~50 rows, More ▸ Options ▸ Notification Sound ▸):
-    // the everyday rows at the top, as Chrome's, Arc's and Linear's row menus: the name field and
-    // swatches, Pin, Mark as Read / Unread (#44931), New Workspace Below, Ask Chief About This…
-    // (u5402), the group rows (Lawrence 2026-10-14), Copy ▸, one flat More ([`WORKSPACE_MORE`]),
-    // then Archive and Close (#48536). Move ▸ read as a second Move beside Move to Group: Move to
-    // Space ▸ (shown only with a second Space) joins Move to Group, Move to New Window sits in More,
-    // and Duplicate to Space, Move to Window… and Merge Into… are in the palette.
+    // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
+    // Workspace Below, and no More ▸ dumpster (`more: Some(&[])`). `palette.resetWorkspaceColor`
+    // stays in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and
+    // removes the row before display; `workspace.duplicate` and `notifications.dismissHighlight`
+    // are promoted cleanly to the top level, and Copy Link sits inline above Archive/Close.
     ("workspaceRow", Essentials {
-        top: &[A("renameWorkspace"), A("palette.toggleWorkspacePin"),
-               A("palette.markWorkspaceRead"), A("palette.markWorkspaceUnread"), C("palette.workspaceColor"),
-               A("workspace.newBelow"), A("home.messageAbout")],
+        top: &[A("renameWorkspace"), C("palette.workspaceColor"), A("palette.resetWorkspaceColor"),
+               A("palette.toggleWorkspacePin"), A("palette.markWorkspaceRead"),
+               A("palette.markWorkspaceUnread"), A("workspace.duplicate"),
+               A("notifications.dismissHighlight")],
         group: &[C("moveWorkspaceToGroup"), C("workspace.moveToSpace"), A("groupSelectedWorkspaces"),
                  A("removeWorkspaceFromGroup")],
         close: &["workspace.toggleArchive", "closeWorkspace"],
         tail: &[],
-        before_more: COPY_FOLDER,
-        more: Some(WORKSPACE_MORE),
+        before_more: &[A("palette.copyWorkspaceLink")],
+        more: Some(&[]),
     }),
-    // New Tab to the Right and the group rows stay at the top (Lawrence 2026-10-14), then the
-    // frequent tab actions (Leo 2026-10-23: keep the obviously useful rows), then Copy ▸ and More.
+    // Menu Redesign: concise tab menu with no Copy ▸ IDs, no 12-direction Move ▸, and no More ▸
+    // dumpster (`more: Some(&[])`). Connected Devices… shows only while another device views the
+    // tab's terminal; Add Tab to Group ends with New Tab Group via `CHOICE_TRAILERS`.
     ("tab", Essentials {
-        top: &[A("newTab.toRight"), A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"),
+        top: &[A("newTab.toRight"),
                S,
-               A("reloadTab"), A("duplicateTab"),
-               A("palette.toggleTabPin"), A("toggleTabAudioMute"),
-               A("closeTab"), A("closeOtherTabsInPane"), A("closeTabsToRight")],
-        group: &[],
-        close: &[],
+               A("duplicateTab"), A("reloadTab"), A("renameTab"),
+               A("palette.toggleTabPin"), A("toggleTabAudioMute"), A("terminal.connectedDevices")],
+        group: &[A("tabGroup.create"), C("tabGroup.addTab"), A("tabGroup.removeTab"), A("tab.moveToNewWindow")],
+        close: &["closeTab", "closeOtherTabsInPane", "closeTabsToRight"],
         tail: &[],
-        before_more: COPY_FOLDER,
-        more: None,
+        before_more: &[A("palette.copySurfaceLink")],
+        more: Some(&[]),
     }),
-    // Split Left and Split Up sit in Split beside Split Right and Split Down (menu audit S1).
+    // Menu Redesign: 7 everyday pane rows with no 40-row New ▸ matrix, no Split Left/Up, no
+    // Swap/Move ▸, and no More ▸ dumpster (`more: Some(&[])`). Copy Pane Link sits inline above
+    // Close Pane, matching Copy Workspace Link and Copy Tab Link.
     ("pane", Essentials {
-        top: &[A("splitRight"), A("splitDown"), Entry::Folder("split", Vec::new()), A("toggleSplitZoom"), A("renamePane")],
+        top: &[A("splitRight"), A("splitDown"), S, A("toggleSplitZoom"), A("equalizeSplits"), A("renamePane"), S],
         group: &[],
         close: &["closePane"],
         tail: &[],
-        before_more: COPY_FOLDER,
-        more: None,
+        before_more: &[A("palette.copyPaneLink")],
+        more: Some(&[]),
     }),
 ];
 
@@ -299,38 +294,23 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
 /// (Leo 2026-10-20). Their rows act on every selected row and say so.
 #[rustfmt::skip]
 pub const SELECTION_ESSENTIALS: &[(&str, Essentials)] = &[
-    // The color row becomes the header's swatches, which color every selected row. Archive opens
-    // the closing section here too, as on one row (#48595; Leo, 2026-11-21: "there's no right click
-    // archive chat in the left bit.").
+    // The color row and `palette.resetWorkspaceColor` become the header's swatches (No Color
+    // included), coloring every selected row. No New Workspace Below and no More ▸ dumpster.
     ("workspaceRow", Essentials {
-        top: &[C("palette.workspaceColor"), A("workspace.newBelow"), A("groupSelectedWorkspaces"), S,
+        top: &[C("palette.workspaceColor"), A("palette.resetWorkspaceColor"), A("groupSelectedWorkspaces"), S,
                A("workspace.duplicate"), Entry::Folder("move", Vec::new()), A("palette.toggleWorkspacePin"),
                A("workspace.toggleAudioMute"), S],
         group: &[],
         close: &["workspace.toggleArchive", "closeWorkspace", "palette.closeOtherWorkspaces", "palette.closeWorkspacesBelow"],
         tail: &["reopenClosedWorkspace"],
         before_more: &[],
-        more: Some(WORKSPACE_MORE),
+        more: Some(&[]),
     }),
 ];
 
-/// The workspace menus' More (#66977, `ContextMenuEssentials.workspaceMore`): one flat list of
-/// the less frequent rows a person still reaches for on one workspace, then the few bulk rows
-/// Chrome's tab menu has and Archive Others. Every other row the menu used to carry is in the
-/// command palette only. A row hidden for the target does not show; separators collapse.
+/// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster.
 #[rustfmt::skip]
-pub const WORKSPACE_MORE: &[Entry] = &[
-    // The header's No Color swatch (MenuIdentityHeader.clearActions takes this row out of More).
-    A("palette.resetWorkspaceColor"),
-    A("workspace.duplicate"), A("moveWorkspaceToNewWindow"), S,
-    A("workspace.setIcon"), A("editWorkspaceDescription"), A("palette.workspaceStatus"),
-    A("markWorkspaceDone"), S,
-    A("notifications.toggleWorkspaceMute"), A("workspace.toggleKeepAwake"), A("workspace.hibernate"), S,
-    A("reconnectWorkspace"), S,
-    A("palette.closeOtherWorkspaces"), A("palette.closeWorkspacesBelow"),
-    A("workspace.archiveOtherWorkspaces"), A("reopenClosedWorkspace"), S,
-    A("customize.open"),
-];
+pub const WORKSPACE_MORE: &[Entry] = &[];
 
 /// The most rows a folder inside More may have and still show as a section of More rather than a
 /// submenu of its own (Leo 2026-10-20: flatten "More ›"; a longer folder stays one submenu so More
@@ -450,7 +430,7 @@ fn apply(rows: &Essentials, entries: Vec<Entry>) -> Vec<Entry> {
             result.extend(list.into_iter().map(A));
         }
     }
-    result
+    collapsing_separators(result)
 }
 
 fn essentials<'a>(table: &'a [(&str, Essentials)], context: &str) -> Option<&'a Essentials> {

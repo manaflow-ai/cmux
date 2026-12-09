@@ -15,8 +15,6 @@ extension IPhoneHostService {
             "status": .string(statusText),
             // Msg 3790: where the status says to sign in, the card shows the Sign In button.
             "sign_in": statusText == IPhoneHostStrings.signedOut ? .string(SignInButton.defaultTitle) : .null,
-            // Under it: what that Sign In signs in to ("Signs in to cmux.com").
-            "sign_in_backend": statusText == IPhoneHostStrings.signedOut ? signInBackend.map(JSONValue.string) ?? .null : .null,
             "phase": .string(phaseName),
             // This Mac's mobile device id once hostd registered it (the id phones list it under;
             // cmux-next-ios review.sh focuses the same tag's phone on it). Not a secret.
@@ -43,8 +41,13 @@ extension IPhoneHostService {
             "pair_deny_title": .string(IPhoneHostStrings.pairDeny),
             "blocked": allowed && prompts.blocked > 0 ? .string(IPhoneHostStrings.blocked(prompts.blocked)) : .null,
             "blocked_help": .string(IPhoneHostStrings.blockedHelp),
+            // Starting cmux from a phone (`mobile.startFromPhone`) and what a sleeping Mac means.
+            "standby": standby.page(allowed: allowed, reported: state.standby),
         ]
     }
+
+    /// `mobile.allowIPhoneConnections` as the service follows it (Settings > Accounts > iPhone's switch).
+    public var allowsConnections: Bool { allowed }
 
     /// hostd's phase (Settings > Accounts > iPhone's status line).
     public var phase: MobileHostState.Phase { state.phase }

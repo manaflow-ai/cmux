@@ -4,7 +4,7 @@
 //! build knows and save back with what it does not.
 //!
 //! Leo, 2026-11-29: "ok well we need to add better gracefulness for all our various version
-//! changes like how rex laid out their designs and shit"
+//! changes like how rex laid out their designs and stuff"
 
 use super::*;
 use crate::app::window_frame::{DockEdge, DockMode, DockOrientation};

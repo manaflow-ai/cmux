@@ -443,7 +443,7 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ghosttykit-checksums.txt",
     "scripts/cmux-next/cmux-tui-tree-inputs.txt",
     "scripts/cmux-next/cef-license/LICENSE.txt",
-    "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
+    "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
     # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).

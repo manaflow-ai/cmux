@@ -49,8 +49,8 @@ public final class AgentPaneTailCache {
     private var configuredDisk: AgentPaneTailDisk??
     /// The chats' drawn copies, kept beside their tails and cleared with them (``AgentPaneChatSnapshots``).
     public let snapshots = AgentPaneChatSnapshots()
-    /// Chats whose tail is kept, as the page keeps the same number.
-    public nonisolated static let chats = 20
+    /// Chats whose tail is kept in memory so sidebar clicks and tab switches hand tails over synchronously.
+    public nonisolated static let chats = 48
     /// Most records one chat's tail may carry, as many as an attach page holds. A tail over this
     /// is refused whole, never cut: a cut tail that still called its history exhausted would hide
     /// the chat's older turns (webviews/test/reopened-chat-history.test.ts).
@@ -199,6 +199,22 @@ public final class AgentPaneTailCache {
     func settled() async {
         for comparison in Array(comparisons.values) { await comparison.value }
         await disk?.settled()
+    }
+
+    /// Warms up to `limit` recent chat tails from the disk tier into memory off the main thread so
+    /// the first sidebar click after launch hands its tail over synchronously on `adoptSession`.
+    public func prewarmRecentFromDisk(limit: Int = 24) {
+        guard let disk, acceptsTails else { return }
+        let generation = generation
+        // task-owner: one bounded launch prewarm of recent tails from disk into memory
+        Task { [weak self] in
+            let recent = await disk.readRecent(limit: limit)
+            guard let self, generation == self.generation, acceptsTails, !recent.isEmpty else { return }
+            for (sessionId, tail) in recent {
+                guard self.tail(for: sessionId) == nil, reads[sessionId] == nil else { continue }
+                hold(tail, for: sessionId)
+            }
+        }
     }
 
     /// Forgets every tail: the session's chats are no longer this person's.

@@ -9,6 +9,28 @@ nonisolated extension AcpmuxPathPolicy {
     /// The `_meta.acpmux` key acpmux reads the workspace from (`session_env::workspace_id`).
     static let workspaceIDKey = "workspaceId"
 
+    /// The `_meta.acpmux` key acpmux reads the terminal agent an adopt ends from (`adopt.rs` `from_meta`).
+    static let endsTerminalKey = "endsTerminal"
+
+    /// Puts the terminal agent the app named for this pane's adopt (`seed`: Switch to Chat on a terminal) into
+    /// the `session/new` that adopts that conversation, beside `adopt`, over any value already there. acpmux
+    /// sends that process the terminate signal, so the page never names it: a value from the page goes, here
+    /// and inside `adopt`. A start that adopts nothing or another conversation (one the person opened in the
+    /// pane later), a start on a peer, and a pane the app named no process for get none.
+    /// Whether `acpmux` changed.
+    static func stampEndsTerminal(_ acpmux: inout [String: Any]?, of seed: AgentPaneAdopt?) -> Bool {
+        guard var fields = acpmux else { return false }
+        var changed = fields.removeValue(forKey: endsTerminalKey) != nil
+        var adopt = fields["adopt"] as? [String: Any]
+        if adopt?.removeValue(forKey: endsTerminalKey) != nil { (fields["adopt"], changed) = (adopt, true) }
+        if let seed, let ends = seed.endsTerminal, let adopt, adopt["harness"] as? String == seed.harness,
+           adopt["agentSessionId"] as? String == seed.agentSessionId, !startsOnPeer(acpmux) {
+            (fields[endsTerminalKey], changed) = (ends.params, true)
+        }
+        if changed { acpmux = fields }
+        return changed
+    }
+
     /// Puts the pane's workspace into a local `session/new`'s `_meta.acpmux`, over any value
     /// already there. A start on a peer (a non-empty `peer`, as acpmux reads it) and a pane with
     /// no workspace key get none, and lose any value already there: a peer's workspaces are not

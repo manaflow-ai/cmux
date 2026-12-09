@@ -21,8 +21,10 @@ app="${1:-}"
 
 checked=0
 failed=0
+ents="$(mktemp "${TMPDIR:-/tmp}/cmux-helper-entitlements.XXXXXX")"
+trap 'rm -f "$ents"' EXIT
 check_dir() {
-  local dir="$1" helper name flags ents value
+  local dir="$1" helper name flags value
   for helper in "$dir"/*" Helper.app" "$dir"/*" Helper (Renderer).app" "$dir"/*" Helper (GPU).app"; do
     [[ -d "$helper" ]] || continue
     name="${helper#"$app"/}"
@@ -31,8 +33,9 @@ check_dir() {
     if [[ ",$flags," != *",runtime,"* ]]; then
       continue
     fi
-    ents="$(/usr/bin/codesign -d --entitlements :- "$helper" 2>/dev/null || true)"
-    value="$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.cs.allow-jit" /dev/stdin <<<"$ents" 2>/dev/null || true)"
+    # PlistBuddy reads a file: from a pipe it reads only the first 64 KB.
+    /usr/bin/codesign -d --entitlements :- "$helper" >"$ents" 2>/dev/null || : >"$ents"
+    value="$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.cs.allow-jit" "$ents" 2>/dev/null || true)"
     if [[ "$value" != true ]]; then
       echo "error: $name has the hardened runtime and no com.apple.security.cs.allow-jit; its pages and extensions would crash with SIGTRAP" >&2
       failed=$((failed + 1))

@@ -28,6 +28,13 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ios_fast_verdict as fv  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 import test_ci_edit_events_start_no_runner as gh_expr  # noqa: E402  (its GitHub expression evaluator)
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 KIT = "cmux-next-ios/CmuxMobileKit/"
 
@@ -67,7 +74,7 @@ class PlanTest(unittest.TestCase):
         # cmux#55399: a cmux-tui crate change can break the iOS build; one that names the bindings, a C export or an
         # Apple target, a build.rs, or a file the planner cannot read (deleted) still takes the Mac.
         files = {
-            "cmux-tui/crates/cmux-mobile-core/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n",
+            "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n",
             "cmux-tui/crates/cmux-rd-ffi/src/lib.rs": '#[no_mangle]\npub extern "C" fn rd() {}\n',
             "cmux-tui/crates/cmux-wg/src/tun.rs": '#[cfg(target_os = "ios")]\nfn tun() {}\n',
             "cmux-tui/crates/cmux-wg/Cargo.toml": "[target.'cfg(target_vendor = \"apple\")'.dependencies]\n",
@@ -109,11 +116,12 @@ class PlanTest(unittest.TestCase):
         # unreadable and took the Mac, so cmux#61886 (a cloud server change whose only routed files were
         # generated cmux-cloud-wire .rs) ran the ios fast verdict on 5 heads (2026-11-28 01:58-07:35Z).
         # After: the commit's text decides; a path the commit lacks (a deletion) still builds.
+        # cmux-cloud-wire left the kit's inputs with cmux#73277, so a crate the kit still reads stands in for it.
         server = {
-            "cmux-tui/crates/cmux-cloud-wire/src/generated/ops_02.rs": "pub struct Op { pub id: u32 }\n",
-            "cmux-tui/crates/cmux-cloud-wire/src/generated/index.rs": "pub mod ops_02;\n",
+            "cmux-tui/crates/cmux-rd-proto/src/generated/ops_02.rs": "pub struct Op { pub id: u32 }\n",
+            "cmux-tui/crates/cmux-rd-proto/src/generated/index.rs": "pub mod ops_02;\n",
         }
-        ffi = {"cmux-tui/crates/cmux-mobile-core/src/api.rs": "#[uniffi::export]\npub fn ping() {}\n"}
+        ffi = {"cmux-tui/crates/cmux-rd-ffi/src/lib.rs": '#[no_mangle]\npub extern "C" fn rd() {}\n'}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git = ["git", "-C", tmp, "-c", "user.email=t@t", "-c", "user.name=t"]
@@ -128,7 +136,7 @@ class PlanTest(unittest.TestCase):
             self.assertFalse(fv.affects(list(server), root=root))
             self.assertFalse(fv.plan(list(server), root=root)["run"])
             self.assertTrue(fv.affects(list(ffi), root=root))
-            self.assertTrue(fv.affects(["cmux-tui/crates/cmux-cloud-wire/src/gone.rs"], root=root))
+            self.assertTrue(fv.affects(["cmux-tui/crates/cmux-rd-proto/src/gone.rs"], root=root))
 
     def test_the_matrix_cells_run_the_tests_that_read_them(self) -> None:
         p = self.plan("cmux-next-ios/reliability-matrix/cells.json")
@@ -138,7 +146,7 @@ class PlanTest(unittest.TestCase):
 
     def test_a_base_that_named_the_bindings_builds(self) -> None:
         # A removed uniffi export changes the bindings though the head no longer names it.
-        path = "cmux-tui/crates/cmux-mobile-core/src/api.rs"
+        path = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/api.rs"
         root = self.rust_root({path: "pub fn ping() {}\n"})
         self.assertFalse(fv.plan([path], root=root)["run"])
         self.assertTrue(fv.plan([path], root=root, base_marked={path})["build"])
@@ -733,7 +741,12 @@ class WorkflowTest(unittest.TestCase):
                 self.assertRegex(step["if"], r"steps\.(pool\.outputs\.persistent|marker\.outputs\.path)")
         self.assertIn("--lane pipeline", pick["run"])
         self.assertIn("--device-family iphone", pick["run"])
-        self.assertEqual(runner["runs-on"], self.jobs["ios-runner"]["runs-on"])
+        self.assertEqual(
+            runner["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
+            "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
+            "'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+        )
 
     def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:
         # vars.CI_IOS_FAST_RUNNER (unset: off) sends only the fast verdict to a larger hosted Mac; the fork and
@@ -786,7 +799,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_it_is_additive(self) -> None:
         # The full matrix's ios job is unchanged and never waits on the fast check.
-        self.assertEqual(self.jobs["ios"]["needs"], ["ios-runner"])
+        self.assertNotIn("needs", self.jobs["ios"])
         self.assertNotIn("ios-fast", json.dumps({k: v for k, v in self.jobs.items() if not k.startswith("ios-fast")}))
         # No branch rule or merge gate names it.
         for path in (ROOT / ".github").rglob("*.json"):
@@ -849,8 +862,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(post["env"]["PIPELINE"], "${{ needs.pipeline.result }}")
         out = subprocess.run(["bash", "-c", post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status",
                                                                 "echo")],
-                             env={"PATH": os.environ["PATH"], "PIPELINE": "skipped", "RUN": "", "VERDICT": "",
-                                  "NEED_PROOF": "true"}, capture_output=True, text=True, check=True).stdout
+                             env=git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "PIPELINE": "skipped",
+                                                              "RUN": "", "VERDICT": "", "NEED_PROOF": "true"}),
+                             capture_output=True, text=True, check=True).stdout
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
 
@@ -979,7 +993,7 @@ class LinuxAppBuildTest(unittest.TestCase):
             "set -uo pipefail", f"tmp={d}", "app=1", 'phase() { echo "phase $1"; }', 'mac_app=""',
             f'app_build() {{ echo MAC_APP_BUILD; mac_app={mac_exit}; return {mac_exit}; }}',
             f"summary={summary}", leg, verdict, "status=0", "app_verdict || status=1", shadow, 'exit "$status"'])
-        env = {"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)}
+        env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "CMUX_CI_CLIENT": str(client), "HOME": str(d)})
         if oidc_exit is not None:
             public = d / "fleet_ios_build.py"
             public.write_text(f"import sys\nprint('PUBLIC_ROUTE_CALLED', *sys.argv[1:])\nsys.exit({oidc_exit})\n")

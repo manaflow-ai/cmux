@@ -3,10 +3,10 @@ import AppKit
 import Testing
 
 /// `sidebar.profileMenu.style: "account"` (ask-aad661801e: the Claude Code and Codex apps' account menus): the person
-/// and their teams first, then Settings, Usage, Help and Sign Out; none of the app menu's rows.
+/// and their teams first, then Settings, Help and Sign Out; none of the app menu's rows.
 @MainActor
 struct ProfileMenuAccountStyleTests {
-    @Test func signedInLeadsWithThePersonThenTheTeamsThenSettingsUsageHelpSignOut() throws {
+    @Test func signedInLeadsWithThePersonThenTheTeamsThenSettingsHelpSignOut() throws {
         let picture = NSImage(size: NSSize(width: 14, height: 14))
         let menu = Self.builder().makeAccount(who: ["Sample User", "user@example.com"], avatar: picture)
         let person = try #require(menu.items.first)
@@ -19,10 +19,9 @@ struct ProfileMenuAccountStyleTests {
 
         let rows = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
         #expect(rows == ["profileMenu.person", "-", "profileMenu.team", "profileMenu.team", "-",
-                         "cmux.action.openSettings", "cmux.action.chief.openUsage", "-", "profileMenu.help", "-",
+                         "cmux.action.openSettings", "-",
+                         "cmux.action.sendFeedback", "profileMenu.help", "-",
                          "cmux.action.palette.auth.signOut"])
-        let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
-        #expect(usage.title == "Usage")
     }
 
     /// Switching: the teams are Switch Active Team's own values, the active one checked, a click running it with the
@@ -64,11 +63,9 @@ struct ProfileMenuAccountStyleTests {
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
     }
 
-    /// A build with no usage to show (no local Chief) leaves Usage out instead of drawing it disabled.
-    @Test func usageIsLeftOutWhereTheBuildHasNone() {
-        let registry = Self.registry()
-        registry.bindUnavailable("chief.openUsage", reason: "No local Chief")
-        let ids = ProfileMenuBuilder(registry: registry).makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
+    /// Usage is not an account menu row, also in a build that can open it: the palette and the Chief's menu do.
+    @Test func usageIsNotARow() {
+        let ids = Self.builder().makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
         #expect(!ids.contains("cmux.action.chief.openUsage"))
         #expect(ids.contains("cmux.action.openSettings"))
     }

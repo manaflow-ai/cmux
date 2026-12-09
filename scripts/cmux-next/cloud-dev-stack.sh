@@ -192,8 +192,8 @@ migration_kinds() {  # prints pg and/or mysql when this branch changes that data
   mb="$(git -C "$root" merge-base HEAD "$BASE_REF" 2>/dev/null || true)"
   [ -n "$mb" ] || { echo "   (no merge-base with $BASE_REF; assuming no migration)" >&2; return 0; }
   changed="$( { git -C "$root" diff --name-only "$mb" -- backend/db/migrations backend/db/drizzle-mysql; git -C "$root" ls-files -o --exclude-standard -- backend/db/migrations backend/db/drizzle-mysql; } | sort -u)"
-  grep -q '^backend/db/migrations/' <<<"$changed" && echo pg
-  grep -q '^backend/db/drizzle-mysql/' <<<"$changed" && echo mysql
+  grep -q '^backend/db/migrations/' < <(printf '%s\n' "$changed") && echo pg
+  grep -q '^backend/db/drizzle-mysql/' < <(printf '%s\n' "$changed") && echo mysql
   return 0
 }
 
@@ -236,7 +236,7 @@ give_db() {  # give_db KIND MODE
   # The credential this one replaced (an expiring one, or a mode change): delete it now, not at its TTL,
   # and a branch the stack no longer uses (it dropped its migration). The branch in use stays.
   local old_db old_branch old_mode old_id
-  read -r old_db old_branch old_mode old_id < <(json "r=d.get('replaced') or {}; print(r.get('database') or '-', r.get('branch') or '-', r.get('mode') or '-', r.get('cred_id') or '-')" <<<"$stored")
+  read -r old_db old_branch old_mode old_id < <(json "r=d.get('replaced') or {}; print(r.get('database') or '-', r.get('branch') or '-', r.get('mode') or '-', r.get('cred_id') or '-')" < <(printf '%s\n' "$stored"))
   if [ "$old_mode" = branch ] && [ "$old_branch" != "$branch" ] && [[ "$old_branch" == lane-wd-* ]]; then
     if ps branch delete "$old_db" "$old_branch" --force >/dev/null 2>&1; then echo "   deleted unused branch $old_db/$old_branch"; fi
   elif [ "$old_id" != - ]; then
@@ -296,10 +296,10 @@ do_gc() {  # do_gc [TAG TO SPARE]: up spares its own tag, whose branch and crede
   # finish. Each is claimed on the VM under its registry lock first (state releasing): the claim fails
   # when an up of that tag got there first, and an up refuses a claimed tag, so a branch is never
   # deleted under an up that reuses it.
-  for t in $(json "print(' '.join(s['tag'] for s in d['stacks'] if s['tag'] != '$spare' and s['state'] in ('reaped','down','failed','releasing')))" <<<"$entries"); do
+  for t in $(json "print(' '.join(s['tag'] for s in d['stacks'] if s['tag'] != '$spare' and s['state'] in ('reaped','down','failed','releasing')))" < <(printf '%s\n' "$entries")); do
     entry="$(vm claim-release --tag "$t" 2>/dev/null)" || continue
     echo "== gc $t"
-    release_db <<<"$entry"
+    release_db < <(printf '%s\n' "$entry")
     vm forget --tag "$t" >/dev/null
   done
   # Branches this host's stacks made (its ledger) with no stack behind them: a crash between create and
@@ -332,7 +332,7 @@ case "$cmd" in
     do_gc "$tag"
     echo "== $tag on $HOST"
     prepared="$(vm prepare --tag "$tag")" || exit 3   # its refusal is on stderr
-    up_token="$(json "print(d['token'])" <<<"$prepared")"
+    up_token="$(json "print(d['token'])" < <(printf '%s\n' "$prepared"))"
     # The VM allows one up of a tag at a time; this ends ours, pass or fail. A failed up leaves a
     # running stack running and marks one that never started failed.
     trap 'rc=$?; vm up-done --tag "$tag" --token "$up_token" $([ "$rc" = 0 ] || echo --failed) >/dev/null 2>&1 || true' EXIT
@@ -341,7 +341,7 @@ case "$cmd" in
     kinds="$(migration_kinds)"
     for kind in pg mysql; do
       mode=shared
-      if [ "$db_mode" = branch ] || grep -qx "$kind" <<<"$kinds"; then mode=branch; fi
+      if [ "$db_mode" = branch ] || grep -qx "$kind" < <(printf '%s\n' "$kinds"); then mode=branch; fi
       if [ "$db_mode" = shared ] && [ "$mode" = branch ]; then die "this branch changes $kind migrations; --db shared would run them against nothing. Drop --db shared."; fi
       give_db "$kind" "$mode"
     done
@@ -349,14 +349,14 @@ case "$cmd" in
     if [ -n "$kinds" ] || [ "$db_mode" = branch ]; then
       echo "== migrate lane-wd-$tag with this tree"
       out="$(vm migrate --tag "$tag")" || die "migration failed (above). Fix it and run up again, or: $0 down --tag $tag"
-      json "print('\n'.join(f'   {k}: '+' | '.join(v) for k,v in d['migrated'].items()))" <<<"$out"
+      json "print('\n'.join(f'   {k}: '+' | '.join(v) for k,v in d['migrated'].items()))" < <(printf '%s\n' "$out")
     fi
     sha="$(git -C "$root" rev-parse --short=12 HEAD)"
     dirty=(); [ -n "$(git -C "$root" status --porcelain -- "${SYNC_PATHS[@]}")" ] && dirty=(--dirty)
     echo "== wrangler dev of the API, the mobile Worker and the device hub (install, build, boot)"
     out="$(vm start --tag "$tag" --commit "$sha" ${dirty[@]+"${dirty[@]}"} ${platform:+--platform} --idle "$((idle_min * 60))")"
-    url="$(json "print(d['url'])" <<<"$out")"
-    read -r mobile_url hub_url < <(json "u=d.get('urls') or {}; print(u.get('mobile') or '-', u.get('hub') or '-')" <<<"$out")
+    url="$(json "print(d['url'])" < <(printf '%s\n' "$out"))"
+    read -r mobile_url hub_url < <(json "u=d.get('urls') or {}; print(u.get('mobile') or '-', u.get('hub') or '-')" < <(printf '%s\n' "$out"))
     for u in "$url" "$mobile_url" "$hub_url"; do
       curl -fsS -m 30 "$u/v1/health" >/dev/null || die "$u/v1/health does not answer from this Mac (tailnet?)"
     done
@@ -364,17 +364,17 @@ case "$cmd" in
     echo "API:     $url   (commit $sha${dirty:+, with uncommitted changes})"
     echo "Mobile:  $mobile_url   (cmux-next-ios/backend)"
     echo "Hub:     $hub_url   (workers/device-hub)"
-    pub="$(json "print((d.get('public_urls') or {}).get('api') or '')" <<<"$out")"
+    pub="$(json "print((d.get('public_urls') or {}).get('api') or '')" < <(printf '%s\n' "$out"))"
     if [ -n "$pub" ]; then echo "Public:  $pub   (and mobile., hub.; off the tailnet, signed-in cmux accounts only)"
     else echo "Public:  none (no free public slot; tailnet only)"; fi
     if [ -n "$platform" ]; then echo "Platform: in the same workerd session, as the API's PLATFORM binding"; fi
-    read -r has_turn has_teams < <(json "k=d.get('keys') or {}; print('yes' if k.get('turn') else 'no', 'yes' if k.get('stack_teams') else 'no')" <<<"$out")
+    read -r has_turn has_teams < <(json "k=d.get('keys') or {}; print('yes' if k.get('turn') else 'no', 'yes' if k.get('stack_teams') else 'no')" < <(printf '%s\n' "$out"))
     if [ "$has_turn" = yes ]; then echo "ICE:     STUN and TURN (the team's Cloudflare TURN key), as the shared dev Worker"
     else echo "ICE:     STUN only (no TURN key on the VM): a phone on another network than its Mac may not link"; fi
     if [ "$has_teams" = yes ]; then echo "Teams:   the API reads a person's teams from Stack (the VM's development Stack server key)"
     else echo "Teams:   no Stack server key on the VM: team-scoped tokens are refused (403) until the team is known"; fi
     echo "Journey: scripts/cmux-next/cloud-dev-stack.sh journey --tag $tag"
-    echo "Lifetime: idle $(( idle_min > 0 ? idle_min : 120 )) min stops it, its next request wakes it; released $(json "print(d.get('retain_days') or 7)" <<<"$out") d after this up"
+    echo "Lifetime: idle $(( idle_min > 0 ? idle_min : 120 )) min stops it, its next request wakes it; released $(json "print(d.get('retain_days') or 7)" < <(printf '%s\n' "$out")) d after this up"
     echo "Delete:  scripts/cmux-next/cloud-dev-stack.sh down --tag $tag"
     if [ "$journey" = 1 ]; then run_journey "$url" "${journey_args[@]+"${journey_args[@]}"}"; fi
     ;;
@@ -411,8 +411,8 @@ for s in d['stacks']:
     ensure_helper
     echo "== down $tag"
     entry="$(vm down --tag "$tag" --reason down)"   # stops the stack and claims it for this release
-    json "print('   VM: ' + (', '.join(d.get('actions') or []) or d.get('state','')))" <<<"$entry"
-    release_db <<<"$entry"
+    json "print('   VM: ' + (', '.join(d.get('actions') or []) or d.get('state','')))" < <(printf '%s\n' "$entry")
+    release_db < <(printf '%s\n' "$entry")
     vm forget --tag "$tag" >/dev/null
     do_gc
     echo "== $tag is gone"

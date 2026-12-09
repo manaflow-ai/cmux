@@ -79,6 +79,6 @@ enum AccountDeleteStrings {
 
     static var whatGoes: String {
         AccountsStrings.text("accountDelete.dialog.detail",
-               "This permanently deletes your cmux account and sign-in, every Cloud machine you own with its disks, your saved sessions and backups in the vault, your paired devices, and teams where you are the only member. Active subscriptions are canceled. Teams you share stay. This can't be undone.")
+               "This permanently deletes your cmux account, your Cloud machines and their disks, your vault sessions and backups, your paired devices, and teams where you're the only member. Active subscriptions are canceled. Shared teams stay. This can't be undone.")
     }
 }

@@ -370,7 +370,7 @@ extension ConversationViewController {
         let model = cell?.model
         let index = cell?.imageViews.firstIndex(of: imageView) ?? 0
         let tailed = model.map {
-            $0.showsTail && index == (cell?.cellLayout?.imageFrames.count ?? 0) - 1 && $0.message.text.isEmpty && $0.message.fileAttachments.isEmpty
+            $0.showsTail && index == (cell?.cellLayout?.imageFrames.count ?? 0) - 1 && cell?.cellLayout?.lastPiece == .image
         } ?? false
         presentPhoto(image, source: ConversationPhotoSource(view: imageView, side: model?.isOutgoing == false ? .leading : .trailing, tailed: tailed), model: model)
     }
@@ -384,7 +384,8 @@ extension ConversationViewController {
             presentAttachments(documents.isEmpty ? [attachment] : documents, opening: attachment, from: fileView.thumbnailView)
             return
         }
-        let tailed = model.showsTail && model.message.text.isEmpty && fileView === fileViews(of: model.rowID).last
+        let tailed = model.showsTail && fileView === fileViews(of: model.rowID).last
+            && visibleCell(rowID: model.rowID)?.cellLayout?.lastPiece == .file
         Task { @MainActor [weak self, weak fileView] in
             let image = await ConversationImageLoader.shared.image(for: attachment, pixelWidth: 2400)
             guard let self, let fileView, fileView.window != nil else { return }
@@ -492,7 +493,8 @@ extension ConversationViewController {
     func openComposerAttachment(_ id: UUID, from sourceView: UIView) {
         guard quickLookPresenter == nil else { return }
         let queued = composer.attachments
-        guard let index = queued.firstIndex(where: { $0.id == id }) else { return }
+        // A video still preparing has nothing to show yet.
+        guard let index = queued.firstIndex(where: { $0.id == id }), !queued[index].isPreparing else { return }
         let photoTitle = String(localized: "conversation.quote.photo", defaultValue: "Photo", bundle: .module)
         let placeholder = ConversationQuickLookPresenter(item: ConversationQuickLookItem(url: URL(fileURLWithPath: "/"), title: photoTitle), sourceView: nil)
         quickLookPresenter = placeholder
@@ -602,6 +604,7 @@ extension ConversationViewController {
     }
 
     private func loadPickedPhoto(_ asset: PHAsset) {
+        if asset.mediaType == .video { return loadPickedVideo(asset) }
         let id = asset.localIdentifier
         let options = PHImageRequestOptions()
         options.isNetworkAccessAllowed = true
@@ -620,6 +623,66 @@ extension ConversationViewController {
         }
     }
 
+    /// A video picked in the drawer or the full picker: its card shows at once with Photos'
+    /// thumbnail, its length and a progress ring while the movie is read (from iCloud if it has to
+    /// be) and copied without its location; Send waits for it (``ConversationVideoImport``).
+    private func loadPickedVideo(_ asset: PHAsset) {
+        let assetID = asset.localIdentifier
+        let id = composer.queueVideo(thumbnail: nil, durationMs: Int((asset.duration * 1000).rounded())) { progress in
+            try await ConversationVideoImport.prepare(assetID: assetID, progress: progress)
+        }
+        pickedAssets[assetID] = id
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .highQualityFormat
+        // The card's picture at once (the poster replaces it when the movie is ready).
+        PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 600, height: 600), contentMode: .aspectFit,
+                                              options: options) { [weak self] image, _ in
+            Task { @MainActor in
+                guard let self, let image else { return }
+                self.composer.setPreparingImage(image, id: id)
+            }
+        }
+    }
+
+    /// Plays a transcript video full screen in AVKit's player. A video sent from here plays from the
+    /// bytes its row keeps; a received one is read from the owner first, its tile's play disc
+    /// spinning meanwhile (``ConversationStore/videoData(for:)``).
+    func playVideo(_ attachment: ConversationAttachment, from sourceView: UIView?) {
+        guard loadingVideoID == nil else { return }
+        // VoiceOver's Play Video reaches here with the Photos drawer up (a tap on the transcript
+        // does nothing then, as in Messages): the drawer closes first, then the video plays.
+        if let drawer = photoDrawer {
+            photoDrawerDidClose(animated: true)
+            drawer.dismiss(animated: true) { [weak self] in self?.playVideo(attachment, from: sourceView) }
+            return
+        }
+        guard presentedViewController == nil else { return }
+        view.endEditing(true)
+        if let url = attachment.directVideoURL {
+            presentVideoPlayer(url: url)
+            return
+        }
+        loadingVideoID = attachment.id
+        let tile = sourceView as? ConversationPhotoView
+        tile?.setVideoLoading(true)
+        Task { @MainActor [weak self, weak tile] in
+            var file = await ConversationImageLoader.shared.fileURL(for: attachment)
+            if file == nil, let data = try? await self?.store.videoData(for: attachment) {
+                file = await ConversationImageLoader.shared.fileURL(for: attachment, data: data)
+            }
+            tile?.setVideoLoading(false)
+            guard let self else { return }
+            self.loadingVideoID = nil
+            guard let file else {
+                self.presentVideoAlert(title: ConversationVideoStrings.unplayableTitle, message: ConversationVideoStrings.unplayableMessage)
+                return
+            }
+            guard self.presentedViewController == nil, self.view.window != nil else { return }
+            self.presentVideoPlayer(url: file)
+        }
+    }
+
     private func presentCamera() {
         let picker = UIImagePickerController()
         picker.sourceType = .camera
@@ -635,18 +698,16 @@ extension ConversationViewController {
     /// Reduce Motion: our own spring lands at once. Inside a keyboard
     /// animation the block still rides it: the system moves the keyboard
     /// either way, and landing early would part the composer from it.
-    /// Interruptible (`.allowUserInteraction`): a tap on the composer or the
-    /// transcript inside the animation reaches them instead of being dropped.
     func animateAlongsideKeyboard(_ animations: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
         guard UIView.inheritedAnimationDuration == 0 else {
             UIView.animate(
-                springDuration: 0.2667, bounce: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+                springDuration: 0.2667, bounce: 0, options: [.beginFromCurrentState],
                 animations: animations, completion: completion
             )
             return
         }
         UIView.animateUnlessReduceMotion(
-            springDuration: 0.2667, bounce: 0, options: [.beginFromCurrentState, .allowUserInteraction],
+            springDuration: 0.2667, bounce: 0, options: [.beginFromCurrentState],
             animations: animations, completion: completion
         )
     }
@@ -676,6 +737,8 @@ final class ConversationMediaDelegate: NSObject, UIImagePickerControllerDelegate
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         for url in urls {
+            // A movie (MP4, QuickTime) goes as a video, as from Photos.
+            if let composer = self.controller?.composer, Self.queueVideo(url, in: composer) { continue }
             Task { @MainActor [weak self] in
                 guard let traits = self?.controller?.traitCollection,
                       let attachment = await Self.composerAttachment(for: url, traits: traits) else { return }
@@ -684,13 +747,20 @@ final class ConversationMediaDelegate: NSObject, UIImagePickerControllerDelegate
         }
     }
 
+    /// Queues a movie file (MP4 or QuickTime) as a video; false for any other file.
+    @discardableResult
+    static func queueVideo(_ url: URL, in composer: ConversationComposerView) -> Bool {
+        guard ConversationVideoPolicy.mimeType(forExtension: url.pathExtension) != nil else { return false }
+        composer.queueVideo(thumbnail: nil, durationMs: 0) { progress in
+            try await ConversationVideoImport.prepare(fileURL: url, progress: progress)
+        }
+        return true
+    }
+
     /// A picked file: a photo becomes a photo attachment (as from Photos);
     /// anything else (or an image UIKit cannot decode) is sent as a file.
     static func composerAttachment(for url: URL, traits: UITraitCollection) async -> ComposerAttachment? {
-        // Mapped, and read off the main thread: a 100 MB video is not copied into memory (its
-        // pages load as the upload reads them) and picking it never freezes the composer.
-        let read = Task.detached(priority: .userInitiated) { try? Data(contentsOf: url, options: .alwaysMapped) }
-        guard let data = await read.value, !data.isEmpty else { return nil }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
         let file = ConversationPendingFile(data: data, name: url.lastPathComponent)
         if file.info.isImage, let image = UIImage(data: data) {
             return ComposerAttachment(image: image, data: data, mimeType: file.info.mimeType)

@@ -858,6 +858,16 @@ export function canAddProvider(provider: CatalogProvider, cloud: boolean): boole
   return !provider.detectedOnly && (!cloud || provider.cloud);
 }
 
+/// Providers the Connect picker leaves out, though Settings still knows them: Gemini, whose Google models
+/// Antigravity covers (a Google sign-in on this Mac is Antigravity's, MAC_GOOGLE_SIGN_IN_HARNESS). A saved Gemini
+/// connection keeps its row, and a link that names Gemini (`?provider=gemini`) still opens its form.
+const HIDDEN_FROM_CONNECT_PICKER: ReadonlySet<string> = new Set(["gemini"]);
+
+/// Whether the Connect picker (ModelProviderPicker, on Settings > Models and Settings > Cloud) lists `provider`.
+export function listedInConnectPicker(provider: CatalogProvider): boolean {
+  return !HIDDEN_FROM_CONNECT_PICKER.has(provider.id);
+}
+
 export function providerDisabledReason(provider: CatalogProvider): string | undefined {
   return provider.disabledReason ? t(provider.disabledReason) : undefined;
 }

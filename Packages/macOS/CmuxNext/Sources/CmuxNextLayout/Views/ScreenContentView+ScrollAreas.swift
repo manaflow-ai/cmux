@@ -13,6 +13,11 @@ extension ScreenContentView {
         baseGeometry.scrollAreaOfPane[pane].flatMap { areaScrolls[$0]?.state.spring.value } ?? 0
     }
 
+    func restAreaOffset(of pane: PaneID) -> CGFloat {
+        guard let area = baseGeometry.scrollAreaOfPane[pane], let state = areaScrolls[area]?.state else { return 0 }
+        return state.isGestureActive ? state.spring.value : state.spring.target
+    }
+
     func areaOffset(of kind: DividerHandleView.Kind) -> CGFloat {
         guard case let .split(id) = kind else { return 0 }
         return baseGeometry.scrollAreaOfSplit[id].flatMap { areaScrolls[$0]?.state.spring.value } ?? 0

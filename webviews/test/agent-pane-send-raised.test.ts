@@ -1,7 +1,7 @@
 // l10n-allow-file: browser fixture prompts and diagnostics, not shipped UI.
 // cmux-web-test-timeout: 240
 // Leo, 2026-11-11 (ask-e237b0d178): "when there's a composer thing raised then it gets sent ... ok
-// the fact that shit is animated up... do we even want stuff to push up vs just simple... covering
+// the fact that stuff is animated up... do we even want stuff to push up vs just simple... covering
 // stuff? ... if we can get it fast, MAYBE ... but if you look at the tnimation for when things get
 // sent: it's not good". A send lands at once (#42669: MOTION_SEND_MS is 0): a six-line draft (the
 // composer raised to its tallest) sent from the latest row draws its bubble at its resting place in

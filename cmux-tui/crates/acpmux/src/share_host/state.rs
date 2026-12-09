@@ -44,6 +44,7 @@ pub(crate) struct Shared {
     pub home: PathBuf,
     hub: Mutex<Arc<Hub>>,
     link: Mutex<Link>,
+    screen_share: Mutex<Option<Value>>,
     subscribers: Mutex<Vec<UnboundedSender<String>>>,
     /// App channels that asked `device.watch`: each hears `online` as the daemon comes online.
     watchers: Mutex<Vec<UnboundedSender<String>>>,
@@ -143,6 +144,7 @@ impl Shared {
             home,
             hub: Mutex::new(Arc::new(hub)),
             link: Mutex::new(Link { state: "starting", ..Link::default() }),
+            screen_share: Mutex::new(None),
             subscribers: Mutex::new(Vec::new()),
             watchers: Mutex::new(Vec::new()),
             app: Mutex::new(AppNotes::default()),
@@ -183,6 +185,15 @@ impl Shared {
 
     pub(crate) fn update_link(&self, change: impl FnOnce(&mut Link)) {
         change(&mut lock(&self.link));
+    }
+
+    pub(super) fn screen_share(&self) -> Option<Value> {
+        lock(&self.screen_share).clone()
+    }
+
+    #[cfg(any(target_os = "macos", all(test, acpmux_tests_rest)))]
+    pub(super) fn set_screen_share(&self, status: Value) {
+        *lock(&self.screen_share) = Some(status);
     }
 
     /// A new app channel that gets every push.
@@ -319,9 +330,10 @@ impl Shared {
             "userId": hub.user_id(),
             "sharing": link.sharing,
             "shareByJoin": link.share_by_join,
+            "screenShare": self.screen_share(),
             "screenShareSent": link.screen_share_sent,
             "sessions": sessions,
-            "helper": super::helper::status_json(&self.home),
+            "helper": super::helper::status_records(&self.home),
             "appAttached": self.app_attached(),
             "app": {
                 "hostMode": app.host_mode,

@@ -8,8 +8,13 @@ import { SettingsPage } from "./components/SettingsPage";
 import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
-import { SettingsStore } from "./store";
+import { preparedSearchOptions } from "./preparedSearch";
+import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
+
+// A page drawn here rehearses no search after its text is ready (SearchRehearsal): a test that is
+// not about it would see its rows come and go. searchRehearsal.test turns it on.
+preparedSearchOptions.rehearse = false;
 
 // React DOM decides once, when its module first evaluates, whether it runs in a DOM (native
 // `input` events drive onChange). bun runs all test files in one process with one module
@@ -46,10 +51,12 @@ export async function renderPage(
     path?: string;
     locale?: string;
     setup?: (provider: MockSettingsProvider) => void;
-    /** Leave every card's More Options closed (the default opens them, so a test reaches every row). */
-    closedMore?: boolean;
     /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
     drawBeforeStart?: boolean;
+    /** Wraps the page (a React Profiler that counts its commits). */
+    wrap?: (page: ReactNode) => ReactNode;
+    /** The store's Models re-reads (default: the app's). */
+    modelsRetry?: ModelsRetry;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
@@ -58,7 +65,7 @@ export async function renderPage(
   await loadCards(CARD_IDS);
   const mock = createMockClient(options.mock);
   options.setup?.(mock.provider);
-  const store = new SettingsStore(mock.client);
+  const store = new SettingsStore(mock.client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
   const started = store.start();
   if (options.drawBeforeStart) void started.catch(() => undefined);
   else await act(async () => await started);
@@ -69,10 +76,10 @@ export async function renderPage(
   let root: Root | null = null;
   await act(async () => {
     root = createRoot(container);
-    root.render(<SettingsPage store={store} history={history} />);
+    const settings = <SettingsPage store={store} history={history} />;
+    root.render(options.wrap ? options.wrap(settings) : settings);
   });
   await settle();
-  if (!options.closedMore) await openMoreOptions(container);
   return {
     provider: mock.provider,
     store,
@@ -125,18 +132,15 @@ export async function renderCard(
   };
 }
 
-/** Opens every closed More Options on the page (a page a test renders, or one it navigated to). */
-export async function openMoreOptions(container: ParentNode): Promise<void> {
-  const closed = [...container.querySelectorAll<HTMLElement>('.more-options[aria-expanded="false"]')];
-  if (closed.length === 0) return;
-  await act(async () => closed.forEach((toggle) => toggle.click()));
-  await settle();
-}
-
 export function rowElement(container: ParentNode, key: string): HTMLElement {
   const row = container.querySelector<HTMLElement>(`[data-row-key="${key}"]`);
   if (!row) throw new Error(`row ${key} is not rendered`);
   return row;
+}
+
+/** The texts the search marks inside `element` (components/Highlight.tsx), in document order. */
+export function markedTexts(element: Element): string[] {
+  return [...element.querySelectorAll("mark")].map((mark) => mark.textContent ?? "");
 }
 
 /** Sets a form control's value the way typing does, so React sees the change. */

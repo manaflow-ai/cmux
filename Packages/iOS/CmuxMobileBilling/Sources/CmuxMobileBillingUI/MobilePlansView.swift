@@ -13,11 +13,6 @@ import StoreKit
 /// through a team, or this build's purchases would grant no plan), the screen
 /// explains why and shows no purchase button and no link to web billing.
 ///
-/// In an app whose App Store record has no subscriptions
-/// (``BillingModel/offersPurchases`` false, cmux INTERNAL today) it shows the
-/// current plan read-only: no offers, prices, Restore Purchases, Manage
-/// Subscription or subscription terms, and no text about buying.
-///
 /// HIG: In-app purchase, and Lists and tables (inset-grouped sections).
 ///
 /// Reads ``BillingModel`` from the environment:
@@ -38,9 +33,9 @@ public struct MobilePlansView: View {
     private let entryPoint: BillingEntryPoint
 
     /// The Terms of Use page.
-    static let termsURL = URL(string: "https://cmux.com/terms-of-service")!
+    public static let termsURL = URL(string: "https://cmux.com/terms-of-service")!
     /// The Privacy Policy page.
-    static let privacyURL = URL(string: "https://cmux.com/privacy-policy")!
+    public static let privacyURL = URL(string: "https://cmux.com/privacy-policy")!
 
     /// Creates the plans screen.
     /// - Parameters:
@@ -67,7 +62,7 @@ public struct MobilePlansView: View {
             billing.paywallViewed(entryPoint: entryPoint)
             await billing.refresh()
         }
-        .refreshable { await billing.refresh() }
+        .cmuxRefreshable { await billing.refresh() }
         .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
         // StoreKit's refund sheet keeps the transaction ID it was first built
         // with, so a sheet built before the tap asked Apple about transaction 0
@@ -109,7 +104,7 @@ public struct MobilePlansView: View {
         case .idle, .loading:
             Section {
                 HStack(spacing: 12) {
-                    CmuxSpinner()
+                    CmuxSpinner(.inline)
                     Text(L10n.string("mobile.billing.loading", defaultValue: "Loading plans"))
                         .foregroundStyle(.secondary)
                 }
@@ -125,23 +120,13 @@ public struct MobilePlansView: View {
             }
             .accessibilityIdentifier("BillingLoadFailed")
         case .loaded(let account):
-            if !billing.offersPurchases {
-                // Read-only: the current plan section above is the whole screen.
-                EmptyView()
-            } else if account.eligible {
+            if account.eligible {
                 offersSection(account)
             } else {
                 Section {
                     Text(ineligibleText(account.reason))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("BillingIneligible")
-                }
-                // Nothing is on sale here, but the plans are still listed.
-                // visible-only: at most 3 distinct plan ids (Go, Pro, Max); a plan id is its own stable identity.
-                ForEach(account.catalogPlanIDs, id: \.self) { planID in
-                    Section {
-                        MobilePlanCatalogRow(planID: planID, isCurrent: planID == account.currentPlan.planID)
-                    }
                 }
             }
         }
@@ -161,7 +146,8 @@ public struct MobilePlansView: View {
                 .accessibilityIdentifier("BillingOffersUnavailable")
             } else {
                 Section {
-                    CmuxSpinner()
+                    CmuxSpinner(.small, role: .page)
+                        .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("BillingOffersLoading")
             }
@@ -227,7 +213,7 @@ public struct MobilePlansView: View {
             Section {
                 HStack(spacing: 12) {
                     if billing.purchase.isPurchasing || billing.restore == .restoring {
-                        CmuxSpinner()
+                        CmuxSpinner(.inline)
                     }
                     Text(message)
                         .fixedSize(horizontal: false, vertical: true)
@@ -239,7 +225,7 @@ public struct MobilePlansView: View {
 
     @ViewBuilder
     private var actionsSection: some View {
-        if billing.offersPurchases, let account = billing.account.account {
+        if let account = billing.account.account {
             Section {
                 Button(L10n.string("mobile.billing.restore", defaultValue: "Restore Purchases")) {
                     Task { await billing.restorePurchases() }
@@ -272,14 +258,7 @@ public struct MobilePlansView: View {
         }
     }
 
-    @ViewBuilder
     private var legalSection: some View {
-        if billing.offersPurchases {
-            legalLinks
-        }
-    }
-
-    private var legalLinks: some View {
         Section {
             Link(L10n.string("mobile.billing.terms", defaultValue: "Terms of Use"), destination: Self.termsURL)
             Link(L10n.string("mobile.billing.privacy", defaultValue: "Privacy Policy"), destination: Self.privacyURL)

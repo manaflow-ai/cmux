@@ -426,6 +426,9 @@ impl Mux {
             if let Err(error) = registry.prune_terminal_resume_commands() {
                 self.report_internal_diagnostic(format!("resume command prune failed: {error}"));
             }
+            if let Err(error) = registry.prune_program_resume(program_resume::now_ms()) {
+                self.report_internal_diagnostic(format!("program resume prune failed: {error}"));
+            }
             registry.kept_terminals()?
         };
         unplaced.retain(|terminal_id| {
@@ -928,13 +931,23 @@ impl Mux {
         if by_content.is_empty() {
             return Ok(Vec::new());
         }
-        let terminals = self.workspace_registry.lock().unwrap().terminal_snapshot()?.terminals;
         let mut chosen = Vec::new();
         let mut parked_surfaces = Vec::new();
         let mut parked_ids = Vec::new();
         {
+            // The record of each terminal the tabs show, read by its key, where a read of the
+            // terminal snapshot returned the record of every terminal of the session (a parked
+            // terminal keeps its record: 9,000 of them in a session of 15,000 workspaces) for
+            // the few that were asked about. In the snapshot's order, as before.
             let registry = self.workspace_registry.lock().unwrap();
-            for terminal in terminals {
+            let mut asked = HashSet::new();
+            let mut found = Vec::new();
+            for (_, public_id) in &by_content {
+                if !asked.insert(public_id) {
+                    continue;
+                }
+                let Some(host) = registry.live_terminal_host_id(public_id)? else { continue };
+                let Some((created, terminal)) = registry.terminal_row(&host)? else { continue };
                 if !matches!(
                     terminal.lifecycle,
                     TerminalLifecycle::Running
@@ -943,18 +956,16 @@ impl Mux {
                 ) {
                     continue;
                 }
-                let Some(public_id) = registry.terminal_resource_id(&terminal.terminal_id)? else {
-                    continue;
-                };
-                let mine: Vec<SurfaceId> = by_content
-                    .iter()
-                    .filter(|(_, id)| *id == public_id)
-                    .map(|(surface, _)| *surface)
-                    .collect();
-                if mine.is_empty() {
-                    continue;
-                }
-                parked_surfaces.extend(mine);
+                found.push((created, public_id.clone(), terminal));
+            }
+            found.sort_by(|a, b| (a.0, &a.2.terminal_id).cmp(&(b.0, &b.2.terminal_id)));
+            for (_, public_id, terminal) in found {
+                parked_surfaces.extend(
+                    by_content
+                        .iter()
+                        .filter(|(_, id)| *id == public_id)
+                        .map(|(surface, _)| *surface),
+                );
                 parked_ids.push(public_id);
                 chosen.push(terminal);
             }

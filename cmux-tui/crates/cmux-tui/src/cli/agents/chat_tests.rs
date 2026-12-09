@@ -341,6 +341,32 @@ fn a_failed_turn_end_carries_its_cause() {
     assert!(page["items"][0].get("error").is_none(), "{page}");
 }
 
+/// A turn refused before its agent starts (acpmux `fail_unstarted_turn`: a `turn_error` such as
+/// -32000, then a failed `turn_result` with turnSeq 0) still reads back as a failed turn end that
+/// carries the error, so `chat send --wait` ends on it instead of waiting for a start.
+#[test]
+fn a_turn_refused_before_its_agent_starts_ends_failed_with_its_error() {
+    let refused = "the agent could not start: its sandbox refused the folder";
+    let events = vec![
+        mux(1, "user_message", json!({"text": "go"})),
+        mux(2, "turn_error", json!({"error": refused, "code": -32000, "turnSeq": 0})),
+        mux(
+            3,
+            "turn_result",
+            json!({"status": "failed", "errorText": refused, "code": -32000, "turnSeq": 0,
+                   "agentStarted": false}),
+        ),
+    ];
+    let page = transcript(&events).page("c", 0, 10, false, 3);
+    let items = page["items"].as_array().unwrap();
+    let end = items.last().unwrap();
+    assert_eq!(end["role"], "turn_end", "{page}");
+    assert_eq!(end["status"], "failed", "{page}");
+    assert_eq!(end["error"], refused, "{page}");
+    assert_eq!(end["code"], -32000, "{page}");
+    assert_eq!(items.iter().filter(|i| i["role"] == "turn_end").count(), 1, "{page}");
+}
+
 #[test]
 fn a_turn_failure_prefers_error_text_reads_objects_masks_and_caps() {
     let failure = turn_failure(&json!({"errorText": "  shown  ", "error": "raw"}));

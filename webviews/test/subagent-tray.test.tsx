@@ -364,7 +364,7 @@ describe("the tray", () => {
     expect(between.map((item) => item.id)).toEqual(["Watcher", "c1"]);
   });
 
-  // Leo, 2026-10-31: "why is this still so ass in latest nightly"; earlier "eg a lot of these
+  // Leo, 2026-10-31: "why is this still so bad in latest nightly"; earlier "eg a lot of these
   // subtitles are bad" (design/chat-transcript.md "Subagent row anatomy"). And 2026-11-07: "when I
   // click into it and it's only the one sub-agent, like the fact that it immediately brings me over to
   // the sub-agent instead of expanding it is, like, ooh". One item heads the hat as several do: folded,
@@ -534,7 +534,7 @@ describe("the tray", () => {
       expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents · 1 server");
       expect(shown.root.querySelectorAll(".acpmux-agent-line").length).toBe(3);
       // Each line keeps its own time; a several-item header draws none, only its reserved track
-      // (trayHeadClock.experiment.ts; Leo, 2026-11-22: "what the fuck are you timing man").
+      // (trayHeadClock.experiment.ts; Leo, 2026-11-22: "what are you timing man").
       expect(shown.root.querySelectorAll(".acpmux-agent-line__time").length).toBe(3);
       expect(head.querySelector(".acpmux-running-tray__time")?.textContent ?? "").toBe("");
       await act(async () => head.click());
@@ -1056,10 +1056,10 @@ describe("a tray line says what it is and what a click does", () => {
     }
   });
 
-  // Leo, 2026-10-29: "why are you saying sub-agent so many fucking times? Like, you can just add
+  // Leo, 2026-10-29: "why are you saying sub-agent so many times? Like, you can just add
   // the icon when it's in here."
   // and 2026-10-31, on a line with a chat bubble and a fork glyph before its title: "why is this
-  // still so ass in latest nightly", then "the leading icons — just the stupid fork one".
+  // still so bad in latest nightly", then "the leading icons — just the stupid fork one".
   test("a subagent leads with one glyph, its own mark, running or ended", async () => {
     const now = Date.now();
     const running = agent("Reviewer", { startedAt: now, action: "Read src/app.ts", tokens: 236_600, toolUses: 112 });
