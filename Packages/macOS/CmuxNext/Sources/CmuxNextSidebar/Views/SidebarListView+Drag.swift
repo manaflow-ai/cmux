@@ -112,7 +112,7 @@ extension SidebarListViewComponents {
         if case .group = payload { beginGroupDrag(drag, lifted: rows, card: rowFrame) }
         suppressed.formUnion(hidden)
         setHovered(nil)
-        for key in hidden { rowViews[key]?.alphaValue = 0 }
+        for (key, view) in rowViews where hidden.contains(key) { view.alphaValue = 0 } // the rows that have a view, not a look-up a member
         SidebarEmptyZones.keepPinned(self, drag)
         // A row drag's looks are spliced from its base (`SidebarDragLook`, `displayLayout`): the base is made here,
         // once, so the lift's own look is the first of them. A drag on the document made no base at all: its lift
@@ -129,6 +129,7 @@ extension SidebarListViewComponents {
         defer { lastDragWorkMs = (CACurrentMediaTime() - started) * 1000 }
         if SidebarListPinDrop.holds(self, drag, at: windowPoint) || offerHandoff(drag, windowPoint: windowPoint) || holdsDragOut(drag, windowPoint: windowPoint) { return }
         drag.lastWindowPoint = windowPoint
+        defer { drag.readRevision = model.sectionsRevision } // set after this move's read, which may still weigh the last one's rows
         let point = convert(windowPoint, from: nil)
         // The lifted row follows the pointer vertically; x stays locked. A tile has neighbours beside it: it follows both ways.
         if !drag.restShaped {
@@ -297,8 +298,10 @@ extension SidebarListViewComponents {
             return morphLift(drag, point: point)
         }
         // A refused place keeps the last open gap (the drop goes there): the rows do not spring shut and open
-        // again at every row the drop cannot take, and the card dims only while no gap shows.
-        if hit.target == nil, drag.docTarget != nil, drag.target != nil || drag.blockTarget != nil { return }
+        // again at every row the drop cannot take, and the card dims only while no gap shows. A gap opened among
+        // other rows is not kept (the rows changed since, `rebaseRowDrag`): its drop may name a row that is gone.
+        let readHere = (drag.readRevision ?? model.sectionsRevision) == model.sectionsRevision
+        if hit.target == nil, drag.docTarget != nil, readHere, drag.target != nil || drag.blockTarget != nil { return }
         drag.docTarget = hit.target
         drag.lift.setRefused(hit.target == nil)
         // A list row shows the list's gap or group fill; a block's item opens a gap among the block's items.
@@ -409,7 +412,7 @@ extension SidebarListViewComponents {
         drag.landingThen = nil
         drag.flightStart = nil
         Motion.withoutAnimation {
-            drag.lift.removeFromSuperview()
+            removeCard(drag) // its row views park (`SidebarListView+LiftRows`)
             // The dropped item, held invisible under the flying card (landSettled), shows in the same transaction.
             for view in drag.heldViews where view.isDescendant(of: self) { // a recycled view draws another row now
                 view.layer?.removeAnimation(forKey: "opacity")
@@ -564,25 +567,14 @@ extension SidebarListViewComponents {
         stuckHeader = findStuckHeader(in: layout)
         defer { endStuckPass(from: wasStuck) }
         let realize = realizationRect()
+        var entering: [SidebarRow] = []
         for i in dragLookRows(layout, realize: realize) {
             let row = layout.rows[i]
             let target = drawnFrame(for: row)
             guard let view = rowViews[row.key] else {
-                // A row the look adds (an empty Pinned that takes the drop) fades in at its slot. A dragged row with no
-                // view gets none: it is hidden under the card until the drop, and the drop's reload draws it where it
-                // lands. (A tall group's rows all stand in the card's gap: each got a view here, at the lift.)
-                guard target.intersects(realize), !suppressed.contains(row.key) else { continue }
-                let view = dequeue(row.key)
-                view.targetSize = target.size
-                configure(view, row: row, animated: false)
-                view.layer?.removeAllAnimations()
-                Motion.withoutAnimation {
-                    view.frame = target
-                    view.alphaValue = 0
-                }
-                addSubview(view, positioned: .above, relativeTo: decorations)
-                rowViews[row.key] = view
-                if !suppressed.contains(row.key) { SidebarDragSpring.fade(view, to: 1) }
+                // A row the look brings in fades in at its slot (`showLookRows`). A dragged row with no view gets
+                // none: it is hidden under the card until the drop, and the drop's reload draws it where it lands.
+                if target.intersects(realize), !suppressed.contains(row.key) { entering.append(row) }
                 continue
             }
             view.targetSize = target.size
@@ -603,6 +595,7 @@ extension SidebarListViewComponents {
                 break
             }
         }
+        showLookRows(entering)
         // A row the look leaves out (a placeholder a gap replaces) fades where it is; the next apply recycles it.
         for (key, view) in rowViews where layout.row(for: key) == nil && !suppressed.contains(key) {
             SidebarDragSpring.fade(view, to: 0)

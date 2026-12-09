@@ -186,6 +186,45 @@ import Testing
             kept.closed(key)
         }
 
+        /// The page tab `key` opens as the app's does (`InternalPageView`): its view pins the page with constraints,
+        /// out of a window, and its pane takes that view in the same turn.
+        func openTab(_ key: String) throws -> (page: PageWebView, view: NSView) {
+            let page = try #require(kept.view(for: key, route: nil))
+            let content = try #require(window.contentView)
+            let view = NSView(frame: NSRect(origin: .zero, size: hands.paneSize ?? content.bounds.size))
+            page.translatesAutoresizingMaskIntoConstraints = false
+            page.autoresizingMask = []
+            view.addSubview(page)
+            NSLayoutConstraint.activate([
+                page.leadingAnchor.constraint(equalTo: view.leadingAnchor), page.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                page.topAnchor.constraint(equalTo: view.topAnchor), page.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+            content.addSubview(view)
+            view.layoutSubtreeIfNeeded()
+            page.drawn.cameOnScreen(in: view)
+            return (page, view)
+        }
+
+        /// That tab closes, in one turn: its view leaves the window, its page is detached, its provider is told.
+        func closeTab(_ key: String, view: NSView) {
+            view.removeFromSuperview()
+            view.subviews.forEach { $0.removeFromSuperview() }
+            kept.closed(key)
+        }
+
+        /// The page made ahead from the pool's ready spare, drawn where it waits at its pane's size; its frames are
+        /// the test's to answer from here on.
+        func drawnAhead() async throws -> PageWebView {
+            let spare = try #require(pool.spare)
+            holdFrames(of: spare)
+            let page = try await rested()
+            let pane = try #require(hands.paneSize)
+            if !page.hasPainted { page.notePainted() } // the document's first paint, where the page waits
+            await answerFrames { page.hasPainted && page.drawn.has(pane) }
+            try #require(page.hasPainted && page.drawn.has(pane), "the page that waits holds no frame at its pane's size")
+            return page
+        }
+
         func close() {
             pool.onSpareReady = nil
             pool.isLikely = false // no spare is made after the test
@@ -353,6 +392,58 @@ import Testing
         let makes = rig.hands.makes
         #expect(rig.open("third") === first && !first.isClosed)
         #expect(rig.hands.makes == makes && rig.kept.counts.madeAtKey == 0, "a reopen made a page")
+    }
+
+    /// The film of 2026-12-08: Cmd-W on Settings, then Cmd-,: the tab stood six refreshes over the terminal's
+    /// picture. The closed tab's page was put where it waits only at the next rest, and there the layout pass gave
+    /// it no size (a page tab pins its page with constraints, and none was left), so the frame its return owed was
+    /// paid at the key. It now goes there in the close's turn, laid out by its frame: its paint stands and no frame
+    /// is owed, for a key in the next turn and for the ones after it, with no rest between.
+    @Test func aClosedTabsPageWaitsInTheWindowFromItsClosesTurnAndTheNextKeysOweNoFrame() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        try await rig.spareIsReady()
+        let page = try await rig.drawnAhead()
+        let pane = try #require(rig.hands.paneSize)
+        let frames = rig.hands.frames.count
+
+        rig.hands.inputQuiet = false // the keys from here on: nothing rests between them
+        var shown = "first"
+        var tab = try rig.openTab(shown)
+        #expect(tab.page === page && page.hasPainted && rig.hands.frames.count == frames, "the first open waited for a frame")
+        for key in ["second", "third"] { // Cmd-W, then Cmd-, in the next turn; and once more
+            rig.closeTab(shown, view: tab.view)
+            #expect(page.superview === rig.kept.parking && page.window === rig.window, "the closed tab's page left the window")
+            rig.window.contentView?.layoutSubtreeIfNeeded() // the window's next layout pass
+            #expect(page.frame.size == pane, "the page that waits lost its size to the layout pass: it draws nothing there")
+            #expect(page.hasPainted && rig.hands.frames.count == frames, "the closed tab's page owes a frame where it waits")
+            tab = try rig.openTab(key)
+            shown = key
+            #expect(tab.page === page && page.frame.size == pane, "the reopen did not take the closed tab's page")
+            #expect(page.hasPainted && rig.hands.frames.count == frames, "the reopen right after the close waited for a frame")
+        }
+        #expect(rig.hands.makes == 1 && rig.kept.counts.taken == 3 && rig.kept.counts.madeAtKey == 0, "a reopen made a page")
+    }
+
+    /// An open never takes the kept page while its paint is owed and the other one's stands: where both wait, the
+    /// pane's size changed, the kept one was asked for a frame at it, and the key came before that frame.
+    @Test func anOpenTakesThePageWhosePaintStands() async throws {
+        let rig = Rig()
+        defer { rig.close() }
+        try await rig.spareIsReady()
+        let first = try await rig.drawnAhead()
+        let tab = try rig.openTab("first")
+        await rig.until { rig.kept.page != nil } // the pool's next spare, made into the next page at its readiness
+        let second = try #require(rig.kept.page, "no page was made at the next spare's readiness")
+        if !second.hasPainted { second.notePainted() }
+        rig.closeTab("first", view: tab.view)
+        try #require(rig.kept.page === first && first.hasPainted && second.hasPainted)
+
+        rig.hands.paneSize = CGSize(width: 400, height: 480) // the pane the open fills is narrower now
+        rig.kept.settle() // at rest: the kept page is asked for a frame at that size, which the test does not answer
+        try #require(!first.hasPainted && second.hasPainted, "the kept page's paint stands at a size it never drew at")
+        #expect(rig.open("second") === second, "the open took the page whose paint is owed while the other one's stood")
+        #expect(rig.kept.page === first && !first.isClosed, "the kept page was dropped for the open that passed it by")
     }
 
     /// With no spare ready, and a pool that expects no page, nothing is made ahead (no page loads cold for a key

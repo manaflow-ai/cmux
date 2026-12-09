@@ -111,8 +111,8 @@ final class SidebarListView: NSView {
     /// Recycled row views by class; only rows near the viewport have views.
     var rowPool = SidebarRowViewPool()
     /// Keeps spare workspace row views (SidebarListView+SpareRow): the sidebar's list does, a space page's does not.
-    var keepsSpareRow = false
-    var spareRowScheduled = false
+    var keepsSpareRow = false, spareRowScheduled = false
+    var framesFollow: @MainActor () -> Bool = { NSApp?.isRunning ?? false } // the app's event loop runs, so frames follow this pass: a held drag leaves row views to them only then (`showLookRows`). Tests inject an answer.
     /// Whether `window` shows its lists now (spares are made only then): on screen and not fully covered. Tests inject an answer.
     var windowShowsRows: @MainActor (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     /// Runs work once the current pass committed its frame (`AfterFrameCommit`).

@@ -68,6 +68,15 @@ struct SidebarRowViewPool {
     /// Whether `key`'s own view waits here (a row that scrolled away and comes back takes it, with its content).
     func parks(_ key: SidebarRowKey) -> Bool { views[key] != nil }
 
+    /// Whether `take(for:rebinding:)` hands `key` a view that waits here (its own, with `rebinding` a parked view
+    /// of its kind, or a spare) and makes none.
+    func waits(for key: SidebarRowKey, rebinding: Bool = false) -> Bool {
+        if views[key] != nil { return true }
+        let rowClass = Self.rowClass(for: key)
+        if rebinding, order.contains(where: { views[$0].map { type(of: $0) == rowClass } ?? false }) { return true }
+        return rowClass == WorkspaceRowView.self && !spares.isEmpty
+    }
+
     /// A spare for workspace row `key`, reset for it; nil for another kind of row and with no spare.
     private mutating func takeSpare(for key: SidebarRowKey, _ rowClass: SidebarRowView.Type) -> SidebarRowView? {
         guard rowClass == WorkspaceRowView.self, let spare = spares.popLast() else { return nil }
