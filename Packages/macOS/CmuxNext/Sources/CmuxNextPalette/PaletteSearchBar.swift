@@ -97,6 +97,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         depth = scopeChips.count + 1
         let showsChips = style != .breadcrumb && !scopeChips.isEmpty
         chips.update(chips: showsChips ? scopeChips : [], style: style)
+        // Hidden with none, or layout leaves an empty chip row's gap and the query starts 12 pt right of the rows'
+        // titles (Lucas 2026-12-08: the gap between the magnifier and the query).
+        chips.isHidden = !showsChips
         magnifier.isHidden = showsChips
         breadcrumb.isHidden = style != .breadcrumb || scopeChips.isEmpty
         breadcrumbLabel.stringValue = ([rootTitle] + scopeChips.map(\.title)).joined(separator: " › ")
@@ -144,7 +147,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         let gap = PaletteLayout.iconGap
         var x = padding
         let fieldHeight = PaletteText.height(field)
-        var fieldY = (bounds.height - fieldHeight) / 2
+        // Raycast's query sits below the bar's middle: its cap top 23.5 pt from the card's top, its first header's
+        // 46 pt under that (measured on a 2x recording, Lucas 2026-12-08).
+        var fieldY = (bounds.height - fieldHeight) / 2 + PaletteLayout.fieldTextDrop
         if !breadcrumb.isHidden {
             // Path above, field below, both inside the bar's height.
             let labelHeight = PaletteText.height(breadcrumbLabel)
@@ -161,8 +166,10 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             x = magnifier.frame.maxX + gap
         }
         if !chips.isHidden {
+            // Line the scope chip's leading icon directly up with the rows' icon column (`PaletteLayout.gutter`).
+            let chipX = style == .token ? max(PaletteLayout.listInset, PaletteLayout.gutter - Metrics.space3) : PaletteLayout.gutter
             let width = min(chips.fittingWidth(height: bounds.height), bounds.width / 2)
-            chips.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
+            chips.frame = NSRect(x: chipX, y: 0, width: width, height: bounds.height)
             x = chips.frame.maxX + gap
         }
         if !tokens.isHidden {

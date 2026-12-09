@@ -636,6 +636,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Safari's short label: the host, or a local file's name (a file: URL has no host,
             // and its full path overflowed the collapsed pill).
             let host = url.map(TabsKitAddress.displayLabel(for:)) ?? ""
+            // A streamed page's own background (`rb.page` `background`, one steady color).
+            let streamedColor = (model as? StreamedBrowserModel)?.topColor
             return TabsKitTab(
                 id: tab.id, kind: .web, title: Self.browserTitle(model?.title, fallback: tab.title, url: url, label: host),
                 subtitle: host, systemImage: tab.isPinned ? "pin.fill" : "globe",
@@ -646,10 +648,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
                                                    canGoBackInPage: model?.canGoBack ?? false),
                 // With the horizontal tabs the bottom row (`BrowserBottomRow`) has the page's ‹ ›.
                 features: [.web, .accessoryHistory],
+                // The status bar sits over a streamed page's background: its clock reads over it.
+                statusBarStyle: streamedColor.map { TabsKitStatusBarStyle(over: UIColor(cgColor: $0)) },
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
-                    // A streamed page's, sampled from its frames.
-                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
+                    // A streamed page's background, as the Mac reads it from the page.
+                    ?? streamedColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.

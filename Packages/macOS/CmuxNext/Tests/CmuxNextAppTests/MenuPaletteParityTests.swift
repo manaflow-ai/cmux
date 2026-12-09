@@ -84,6 +84,10 @@ import Testing
         menu.items.flatMap { item -> [(String, NSMenuItem)] in
             if item.isSeparatorItem { return [] }
             let here = "\(path) > \(item.title)"
+            if let stepper = item as? GlassMenuStepperItem {
+                let parts = [stepper.decrement, stepper.increment, stepper.reset] + (stepper.trailingAction.map { [$0] } ?? [])
+                return parts.map { ("\(here) > \($0.title)", $0) }
+            }
             if let submenu = item.submenu { return rows(submenu, here) }
             return [(here, item)]
         }
@@ -330,5 +334,23 @@ import Testing
         let switched = runs.filter { $0.id == "browserProfile.newWindow" }.compactMap { $0.arguments["browserProfile"]?.stringValue }
         #expect(switched == [BrowserProfileRecord.defaultID, "work"])
         #expect(!runs.contains { $0.id == "browserProfile.moveTab" })
+    }
+
+    /// Every clickable row in the Helium-style Browser More (⋮) menu and its submenus maps to a
+    /// registered palette action or whitelisted native Edit selector.
+    @Test func everyBrowserMoreMenuRowHasAPaletteRow() {
+        let services = Self.services()
+        let registry = services.registry
+        registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
+        let palette = Self.paletteIDs(registry)
+        let buttons = BrowserToolbarButtonsView()
+        let more = registry.makeBrowserMoreMenu(
+            tabKey: "tab-1",
+            buttons: [.choices("browserTheme"), .action("browser.media.show")],
+            chromium: true,
+            toolsFooter: []
+        ) { buttons.zoomRow($0) }
+        let gaps = Self.gaps(in: [("browser more menu", more)], registry: registry, palette: palette)
+        #expect(gaps.isEmpty, "\(gaps.count) browser more menu rows with no palette row:\n\(gaps.joined(separator: "\n"))")
     }
 }
