@@ -185,7 +185,7 @@ def script_self_test() -> list[str]:
     """A one-runner host whose ~/.cargo has a directory this runner cannot write gets a CARGO_HOME
     of its own; one with a writable ~/.cargo keeps the default. rust-cache's restore stops at the
     first crate it cannot write into ~/.cargo/registry/cache, and cargo then cannot open it
-    (session move tests on hetzner-2-3, -12, -26, -29, 2026-11-27)."""
+    (session move tests on four Linux hosts, 2026-11-27)."""
     if os.geteuid() == 0:
         return []  # root writes everything; the unwritable case cannot be made here
     errors = []
@@ -203,7 +203,7 @@ def script_self_test() -> list[str]:
             env = dict(os.environ, HOME=str(t / "home"), RUNNER_TEMP=str(t / "r1/_work/_temp"),
                        RUNNER_OS="Linux", GITHUB_ENV=str(env_file), GITHUB_PATH=str(t / "path"))
             env.pop("CARGO_HOME", None)
-            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             got = env_file.read_text()
             want = "" if writable else f"CARGO_HOME={t / 'r1/_work/.cargo-home'}\n"
             if done.returncode != 0 or got != want:

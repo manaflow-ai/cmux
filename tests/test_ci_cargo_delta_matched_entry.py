@@ -39,7 +39,7 @@ BASE = "cmux-tui-cargo-ws-v1-x86_64-unknown-linux-musl-thin-1a2b3c4d-"
 
 
 def prefix(*args: str) -> str:
-    out = subprocess.run(["bash", str(SCRIPT), *args], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(["bash", str(SCRIPT), *args], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout
     lines = out.splitlines()
     assert len(lines) == 1 and lines[0].startswith("prefix="), out
     return lines[0].removeprefix("prefix=")

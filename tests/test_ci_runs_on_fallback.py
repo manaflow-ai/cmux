@@ -1077,14 +1077,14 @@ class RunsOnFallbackTests(unittest.TestCase):
                                                          "'pull_request' && github.event.pull_request.number) }}"}))
         self.assertIsNotNone(evicting("x.yml", {"group": "${{ github.ref == 'refs/heads/main' && 'main' }}"}))
         # A scalar `labels` is one label, and an empty or single-host alternative is no fallback.
-        self.assertIn("glaeda-runner-cmux15", runs_on_text({"runs-on": {"group": "mac",
-                                                                        "labels": "glaeda-runner-cmux15"}}))
+        self.assertIn("glaeda-runner-cmux75", runs_on_text({"runs-on": {"group": "mac",
+                                                                        "labels": "glaeda-runner-cmux75"}}))
         self.assertIsNone(POOL_FALLBACK.search(" || ''"))
         self.assertIsNone(POOL_FALLBACK.search(" || vars.CI_SEED_TRUSTED_RUNNER"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || 'blacksmith-6vcpu-macos-26'"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || vars.MACOS_RUNNER_26 || 'x'"))
-        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux15"))
-        self.assertTrue(SINGLE_HOST.search("runs-on: cmux22"))
+        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux75"))
+        self.assertTrue(SINGLE_HOST.search("runs-on: cmux82"))
         self.assertFalse(SINGLE_HOST.search("glaeda-side-std-xcode-26.6"))
         self.assertFalse(SINGLE_HOST.search("blacksmith-6vcpu-macos-26"))
         # The large-Mac rule: a literal last resort fails; a picker's answer, or a 6 vCPU last resort, passes.

@@ -66,7 +66,8 @@ class FakeAPI:
     """Jobs come from a function of elapsed seconds; every call is recorded."""
 
     def __init__(self, clock, jobs, *, marker=False, head=HEAD, state="open", settles_after=10,
-                 attempt_after_cancel=1, finished=lambda seconds: False, rerun_jobs=None):
+                 attempt_after_cancel=1, finished=lambda seconds: False, rerun_jobs=None,
+                 workflow=""):
         self.clock, self.jobs_at, self.marker = clock, jobs, marker
         # Jobs of attempt 2 onwards, as a function of seconds since that attempt began.
         self.rerun_jobs = rerun_jobs or (lambda seconds: [job("macos / tests", status="completed",
@@ -75,6 +76,7 @@ class FakeAPI:
         self.head, self.state = head, state
         self.settles_after, self.attempt_after_cancel = settles_after, attempt_after_cancel
         self.finished = finished
+        self.workflow = workflow
         self.calls: list[str] = []
         self.cancelled_at: float | None = None
         self.cancel_attempt = 0
@@ -137,6 +139,14 @@ class FakeAPI:
         assert next_attempt == self.attempt + 1, (next_attempt, self.attempt)
         self.attempt += 1
         self.cancelled_at, self.rerun_at = None, self.clock.seconds
+
+    def workflow_file(self, path, ref):
+        self.calls.append(f"workflow:{path}@{ref[:12]}")
+        return self.workflow
+
+    def rerun_job(self, run_id, job_id, next_attempt):
+        self.calls.append(f"rerun-job:{job_id}")
+        assert next_attempt == self.attempt + 1, (next_attempt, self.attempt)
 
 
 def event(**overrides):
@@ -287,7 +297,7 @@ class Refusal(unittest.TestCase):
         self.assertFalse(rescue.refused({**refused_job(), "conclusion": "cancelled"}))
 
     def test_a_job_whose_runner_was_lost_counts_as_a_refusal_whatever_its_length(self):
-        # PR 15160's run 36420353579: cmux14-glaeda took compile admission at 12:20:18
+        # PR 15160's run 36420353579: a fleet mini's runner took compile admission at 12:20:18
         # with its listener stopped; GitHub failed it at 12:30:18 ("The self-hosted
         # runner lost communication with the server") and it listed no step at all.
         lost = refused_job(seconds=600, steps=[])
@@ -585,6 +595,18 @@ class QueueBudget(unittest.TestCase):
         self.assertEqual(rescue.queued_pool(queued, include_blacksmith_macos=True), BLACKSMITH)
         self.assertIsNone(rescue.queued_pool(queued))
 
+    def test_cmux_next_owned_queue_alarm_uses_the_twenty_minute_replacement_window(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        queued = job("cmux-next macOS shard", labels=[MINI], created=0)
+        before = rescue.assess([queued], now=START + dt.timedelta(seconds=rescue.OWNED_REPLACE_SECONDS - 1),
+                               budget_seconds=30, placement_wait=True)
+        after = rescue.assess([queued], now=START + dt.timedelta(seconds=rescue.OWNED_REPLACE_SECONDS),
+                              budget_seconds=30, placement_wait=True)
+        self.assertEqual(target.pr_number, 42)
+        self.assertEqual(before.action, "watch")
+        self.assertEqual(after.action, "rescue")
+        self.assertIn(f"at least {rescue.OWNED_REPLACE_SECONDS}s", after.reason)
+
     def test_a_round_is_a_compile_admissions_length(self):
         self.assertEqual(rescue.queue_seconds(""), rescue.QUEUE_ROUND_SECONDS)
         self.assertEqual(rescue.queue_seconds(None), rescue.QUEUE_ROUND_SECONDS)
@@ -666,8 +688,8 @@ class QueueBudget(unittest.TestCase):
         self.assertLess(clock.seconds, 40 + 30 + rescue.POLL_SECONDS + 1)
 
     def test_only_ci_and_test_ios_runs_get_the_expected_wait(self):
-        # iOS screenshots, the Iroh release gate and side-lane runs have no queueing picker.
-        for payload in (e2e_event(path=".github/workflows/ios-screenshots.yml"), e2e_event()):
+        # The iOS kit's picker places with machines free now only.
+        for payload in (e2e_event(path=".github/workflows/cmux-next-ios-kit.yml"),):
             clock = Clock()
             api = FakeAPI(clock, lambda s: [e2e_runner()(s)])
             _, summary = run_main(api, clock, payload=payload,
@@ -968,7 +990,7 @@ class Rescuing(unittest.TestCase):
 
 
 def e2e_event(**overrides):
-    return event(**{"path": ".github/workflows/iroh-release-gate.yml", "event": "workflow_dispatch",
+    return event(**{"path": ".github/workflows/test-ios.yml", "event": "workflow_dispatch",
                      "pull_requests": [], **overrides})
 
 
@@ -981,7 +1003,7 @@ def kit_event(**overrides):
 
 
 class Dispatch(unittest.TestCase):
-    """A dispatch run whose runner job picked an owned pool (iroh-release-gate.yml here)."""
+    """A dispatch run whose runner job picked an owned pool (test-ios.yml here)."""
 
     def test_only_attempt_1_of_a_same_repository_dispatch(self):
         cases = {
@@ -1016,7 +1038,7 @@ class Dispatch(unittest.TestCase):
         code, summary = run_main(api, clock, payload=e2e_event())
         self.assertEqual(code, 0)
         self.assertEqual(api.calls, ["jobs", f"artifact:macos-pool-persistent-{RUN_ID}-1-"])
-        self.assertIn("a dispatch of .github/workflows/iroh-release-gate.yml", summary)
+        self.assertIn("a dispatch of .github/workflows/test-ios.yml", summary)
 
     def test_a_stuck_kit_pull_request_reruns_after_owned_queue_stall(self):
         def jobs(seconds):
@@ -1141,6 +1163,55 @@ def side_run(*, queued_at=0, started_at=None, gate_done_at=None, done_at=None):
 
 
 class SideLanes(unittest.TestCase):
+    def test_cmux_next_pr_queue_rescue_retries_only_the_proven_placement_job(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        placement = job(rescue.CMUX_NEXT_PLACEMENT_JOB, status="completed")
+        placement.update(id=919, conclusion="success")
+        queued = job("cmux-next macOS shard", labels=[MINI])
+        clock = Clock()
+        api = FakeAPI(clock, lambda _: [placement, queued],
+                      workflow="jobs:\n  macos-placement:\n")
+        result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None,
+                               placement=True)
+        self.assertIn("re-ran placement job 919", result)
+        self.assertIn("workflow:.github/workflows/cmux-next.yml@", " ".join(api.calls))
+        self.assertIn("rerun-job:919", api.calls)
+        self.assertNotIn("rerun", api.calls)
+
+    def test_cmux_next_placement_retry_requires_the_attempt_two_route(self):
+        workflow = "jobs:\n  macos-placement:\n"
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        attempt_two = dataclasses.replace(target, attempt=2)
+        placement = job(rescue.CMUX_NEXT_PLACEMENT_JOB, status="completed")
+        placement.update(id=920, conclusion="success")
+        clock = Clock()
+        api = FakeAPI(clock, lambda _: [placement], workflow=workflow)
+        self.assertIsNone(rescue.placement_job_for_rescue(api, attempt_two, [placement], clock.sleep,
+                                                           lambda _: None))
+        api.workflow = workflow + rescue.CMUX_NEXT_ATTEMPT_3_PLACEMENT
+        self.assertEqual(rescue.placement_job_for_rescue(api, attempt_two, [placement], clock.sleep,
+                                                          lambda _: None), 920)
+
+    def test_cmux_next_placement_retry_stops_at_attempt_three(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        target = dataclasses.replace(target, attempt=3)
+        placement = job(rescue.CMUX_NEXT_PLACEMENT_JOB, status="completed")
+        placement.update(id=921, conclusion="success")
+        api = FakeAPI(Clock(), lambda _: [placement], workflow="jobs:\n  macos-placement:\n")
+        self.assertIsNone(rescue.placement_job_for_rescue(api, target, [placement], Clock().sleep,
+                                                           lambda _: None))
+
+    def test_cmux_next_setup_rescue_does_not_use_placement_retry(self):
+        target = rescue.target_from_event(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH), "manaflow-ai/cmux")
+        clock = Clock()
+        api = FakeAPI(clock, lambda _: [])
+        with unittest.mock.patch.object(rescue, "watch", return_value=(
+                "rescue", "cmux-next macOS shard waited in runner setup for capacity")), \
+             unittest.mock.patch.object(rescue, "rescue", return_value="not rescued") as retry:
+            self.assertEqual(rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now,
+                                           sleep=clock.sleep, log=lambda _: None), "done")
+        self.assertFalse(retry.call_args.kwargs["placement"])
+
     def test_shared_dev_dispatch_keeps_completed_delivery_work(self):
         # Parse the actual shared-workflow event: this is a side lane, not E2E.
         for title_key in ("name", "display_title"):
@@ -1389,7 +1460,7 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
         self.assertIn("overflowing the queued side jobs", summary)
-        self.assertIn("current pull-request run is active", summary)
+        self.assertIn("no proven successful placement job", summary)
 
     def test_cmux_next_detects_queue_alarm_even_when_sibling_failed(self):
         # A failed checks sibling may be a base red. It must not suppress the
@@ -1408,7 +1479,7 @@ class SideLanes(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
-        self.assertIn("current pull-request run is active", summary)
+        self.assertIn("no proven successful placement job", summary)
 
     def test_a_sibling_on_a_mini_does_not_hide_a_refusal_or_a_held_job(self):
         running = job("macos / shard 1", status="in_progress", labels=[MINI], runner="mini-2")
@@ -1581,7 +1652,7 @@ def nightly_run(*, queued_at=15, started_at=None, refused_at=None):
         else:
             started = started_at is not None and seconds >= started_at
             app = job("build-nightly-app", labels=[TRUSTED], created=queued_at,
-                      status="in_progress" if started else "queued", runner="cmux15-glaeda" if started else "")
+                      status="in_progress" if started else "queued", runner="cmux75-glaeda" if started else "")
             if started:
                 app["started_at"] = stamp(started_at)
         return found + [app, job("build-nightly-ghostty-cli-helper", labels=["blacksmith-6vcpu-macos-26"],
@@ -1693,7 +1764,7 @@ class Nightly(unittest.TestCase):
         # The nightly slot nightly-next's build picker offers first (also when it cannot read the runners).
         self.assertEqual(rescue.job_pool({"labels": ["glaeda-nightly-std-xcode-26.6"]}), "glaeda-nightly-std-xcode-26.6")
         # nightly.yml asks for the pool and one runner's own label together.
-        self.assertEqual(rescue.job_pool({"labels": [TRUSTED, "glaeda-runner-cmux15-glaeda"]}), TRUSTED)
+        self.assertEqual(rescue.job_pool({"labels": [TRUSTED, "glaeda-runner-cmux75-glaeda"]}), TRUSTED)
         self.assertEqual(rescue.job_pool({"labels": ["glaeda-root-trusted-std-xcode-26.6"]}),
                          "glaeda-root-trusted-std-xcode-26.6")
         # NEXT's all-nightly reservation is not a normal persistent pool, but
@@ -1866,7 +1937,7 @@ class Nightly(unittest.TestCase):
         """A nightly-next run whose app build is done and whose visual gate asks for a session runner."""
         def jobs(seconds):
             app = job("build-nightly-app", labels=[TRUSTED], status=app_status, created=15,
-                      runner="cmux15-glaeda" if app_status != "queued" else "")
+                      runner="cmux75-glaeda" if app_status != "queued" else "")
             if app_status == "completed":
                 app.update(conclusion="success", started_at=stamp(16))
             gate = (refused_job("visual-gate-nightly", labels=(SESSION,)) if gate_status == "refused" else
@@ -1955,7 +2026,7 @@ class IOSDispatch(unittest.TestCase):
     """test-ios.yml and ios-screenshots.yml dispatches are watched like an E2E run."""
 
     def test_ios_dispatches_are_targets(self):
-        for path in (".github/workflows/test-ios.yml", ".github/workflows/ios-screenshots.yml"):
+        for path in (".github/workflows/test-ios.yml", ".github/workflows/cmux-next-ios-kit.yml"):
             target = rescue.target_from_event(e2e_event(path=path), "manaflow-ai/cmux")
             self.assertEqual((target.pr_number, target.e2e, target.picker_job, target.path),
                              (0, True, "runner", path))
@@ -1966,10 +2037,13 @@ class IOSDispatch(unittest.TestCase):
         self.assertEqual((target.pr_number > 0, target.e2e, target.picker_job), (True, True, "runner"))
         self.assertIsInstance(rescue.target_from_event(
             event(path=".github/workflows/ios-screenshots.yml"), "manaflow-ai/cmux"), str)
-        # The Iroh release gate's runner job places its Tailscale job the same way.
-        path = ".github/workflows/iroh-release-gate.yml"
-        target = rescue.target_from_event(e2e_event(path=path), "manaflow-ai/cmux")
-        self.assertEqual((target.pr_number, target.e2e, target.picker_job, target.path), (0, True, "runner", path))
+        # Screenshots, the Iroh release gate and the DEV daily take a controller grant (cmux#75690): no picker job,
+        # no marker, so they are left to the controller on every event and attempt.
+        for path in rescue.CONTROLLER_GRANT_WORKFLOW_PATHS:
+            for payload in (e2e_event(path=path), e2e_event(path=path, run_attempt=2), event(path=path)):
+                reason = rescue.target_from_event(payload, "manaflow-ai/cmux")
+                self.assertIsInstance(reason, str, path)
+                self.assertIn("controller grant", reason, path)
         # Signing and streamed validation never take an owned Mac, so they are never watched.
         for path in (".github/workflows/ios-testflight.yml", ".github/workflows/ios-streamed-validate.yml"):
             self.assertIsInstance(rescue.target_from_event(e2e_event(path=path), "manaflow-ai/cmux"), str)
@@ -2002,14 +2076,28 @@ class IOSDispatch(unittest.TestCase):
         def jobs(seconds):
             found = [e2e_runner()(seconds)]
             if seconds >= 40:
-                found.append(job("screenshots", labels=[SIM_FIRST], created=40))
+                found.append(job("ios-simulator", labels=[SIM_FIRST], created=40))
             return found
         clock = Clock()
         api = FakeAPI(clock, jobs, marker=True)
-        code, summary = run_main(api, clock, payload=e2e_event(path=".github/workflows/ios-screenshots.yml"))
+        code, summary = run_main(api, clock, payload=e2e_event(path=".github/workflows/test-ios.yml"))
         self.assertEqual(code, 0)
         self.assertEqual(api.calls[-1], "rerun-failed")
         self.assertIn(f"queued on {SIM_FIRST}", summary)
+
+    def test_a_controller_grant_dispatch_is_left_to_the_controller(self):
+        # ios-screenshots.yml's capture job takes a per-run grant label (cmux#75690) and has no runner job: the
+        # watch must not wait for a picker that never runs, nor cancel or re-run anything.
+        def jobs(seconds):
+            return [job("screenshots", labels=["cmux-555-1-mac", "cmux-sim-1"], created=0)]
+        for path in rescue.CONTROLLER_GRANT_WORKFLOW_PATHS:
+            clock = Clock()
+            api = FakeAPI(clock, jobs, marker=True)
+            code, summary = run_main(api, clock, payload=e2e_event(path=path))
+            self.assertEqual(code, 0, path)
+            self.assertEqual(api.calls, [], path)
+            self.assertIn("controller grant", summary, path)
+            self.assertLess(clock.seconds, 1, path)
 
     def test_a_pull_request_waiting_for_the_simulator_label_is_not_cancelled(self):
         # The same wait on a pull request run: check its head and preserve it.
@@ -2261,7 +2349,7 @@ class Sweeper(unittest.TestCase):
 
     def test_watches_each_marked_run_once(self):
         runs = [listed(1),
-                listed(2, path=".github/workflows/iroh-release-gate.yml", event="workflow_dispatch", pull_requests=[]),
+                listed(2, path=".github/workflows/test-ios.yml", event="workflow_dispatch", pull_requests=[]),
                 listed(3, head_repository={"full_name": "someone/cmux"})]  # a fork never takes the fleet
         api = SweepAPI(runs, picker=[1, 2, 3])
         watched, outcomes = self.sweep(api)
@@ -2458,8 +2546,8 @@ class Workflow(unittest.TestCase):
         paths = self.doc["env"]["SOURCE_WORKFLOW_PATHS"].split()
         self.assertEqual(
             set(paths),
-            {rescue.IOS_SCREENSHOTS_WORKFLOW_PATH, rescue.NIGHTLY_WORKFLOW_PATH, rescue.CI_WORKFLOW_PATH,
-             *rescue.DISPATCH_WORKFLOW_PATHS, *rescue.SIDE_WORKFLOW_PATHS},
+            {rescue.NIGHTLY_WORKFLOW_PATH, rescue.CI_WORKFLOW_PATH, *rescue.DISPATCH_WORKFLOW_PATHS,
+             *rescue.CONTROLLER_GRANT_WORKFLOW_PATHS, *rescue.SIDE_WORKFLOW_PATHS},
         )
         # workflow_run matches by display name: each source's `name:` is listed, and nothing else.
         names = {yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))["name"] for path in paths}

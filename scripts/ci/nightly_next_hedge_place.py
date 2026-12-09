@@ -6,9 +6,9 @@ only havbing one bottleneck"), while the hedge kept the pin pick-nightly-next-si
 OTHER signer Mac": other than a pick nightly-next-one no longer follows. Both jobs were created in the same second,
 so the hedge, a signal that never gates publishing, sometimes took the Mac the build needed:
 
-- run 47196140840: nightly-next-one landed on ultra1, where its own hedge held the whole Mac; it waited 496 s in
+- run 47196140840: nightly-next-one landed on a signer Mac, where its own hedge held the whole Mac; it waited 496 s in
   glaeda's start hook ("held by fast-0: ultra1-glaeda nightly-next-hedge (run 47196140840)").
-- run 47222493715: the hedge took ultra1 at +210 s; nightly-next-one queued until +687 s for cmux30.
+- run 47222493715: the hedge took that Mac at +210 s; nightly-next-one queued until +687 s for a fleet mini.
 
 The hedge waits for a diagnosed failure or a stalled phase on nightly-next-one. A successful Release compile or
 prebuilt install is already a useful verdict, so a healthy primary leaves the second Mac free. If the primary has
@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
 import nightly_next_signer_pick as pick  # noqa: E402
 from github_refusal import describe  # noqa: E402
 from signing_runner import SIGNER_LABEL, member  # noqa: E402
@@ -124,7 +124,9 @@ def reader(token: str) -> Callable[[str], Any]:
         request = urllib.request.Request(f"https://api.github.com/{path}", headers={
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-nightly-next-hedge-place"})
-        _, body, _ = deadline_http.request(request, pick.READ_TIMEOUT, follow_redirects=False, raise_errors=True)
+        # One read a poll: wait_for_one asks again (MAX_FAILED_READS), so gh_http does not (tries=1, budget_s=0).
+        _, body, _ = gh_http.request(request, pick.READ_TIMEOUT, follow_redirects=False, raise_errors=True, tries=1,
+                                     budget_s=0)
         return json.loads(body)
     return get
 
