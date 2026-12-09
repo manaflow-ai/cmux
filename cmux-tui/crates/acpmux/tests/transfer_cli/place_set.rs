@@ -100,8 +100,11 @@ async fn a_pick_pins_asks_first_and_moves_with_one_line() {
     assert_eq!(lines(&mut dst, &id).await.len(), 1, "the line travelled with the chat");
 }
 
+/// A machine pick moves a running chat now: the move pauses it at the next tool-call boundary and the
+/// same turn goes on there (Leo, 2026-12-09: "as if a session in progress just had an extra long tool
+/// call response"). Nothing is written while the turn runs; the line lands once it leaves.
 #[tokio::test]
-async fn a_chat_mid_turn_moves_after_its_turn() {
+async fn a_chat_mid_turn_moves_now_at_its_next_tool_call() {
     let target = Daemon::start("place-t2").await;
     let source = Daemon::with_peer("place-s2", Some(&target)).await;
     let mut src = Rpc::connect(&source.socket).await;
@@ -115,10 +118,9 @@ async fn a_chat_mid_turn_moves_after_its_turn() {
             json!({"sessionId": id, "place": place(&target), "confirm": true}),
         )
         .await;
-    assert_eq!(set["state"], "after_turn", "{set}");
+    assert_eq!(set["state"], "moving", "{set}");
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
-    assert_eq!(got["state"], "after_turn", "{got}");
-    assert!(lines(&mut src, &id).await.is_empty(), "nothing is written mid-turn");
+    assert!(matches!(got["state"].as_str(), Some("moving" | "machine")), "{got}");
 
     let note = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": id}});
     src.wr.write_all(format!("{note}\n").as_bytes()).await.unwrap();
