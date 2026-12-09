@@ -564,25 +564,14 @@ extension SidebarListViewComponents {
         stuckHeader = findStuckHeader(in: layout)
         defer { endStuckPass(from: wasStuck) }
         let realize = realizationRect()
+        var entering: [SidebarRow] = []
         for i in dragLookRows(layout, realize: realize) {
             let row = layout.rows[i]
             let target = drawnFrame(for: row)
             guard let view = rowViews[row.key] else {
-                // A row the look adds (an empty Pinned that takes the drop) fades in at its slot. A dragged row with no
-                // view gets none: it is hidden under the card until the drop, and the drop's reload draws it where it
-                // lands. (A tall group's rows all stand in the card's gap: each got a view here, at the lift.)
-                guard target.intersects(realize), !suppressed.contains(row.key) else { continue }
-                let view = dequeue(row.key)
-                view.targetSize = target.size
-                configure(view, row: row, animated: false)
-                view.layer?.removeAllAnimations()
-                Motion.withoutAnimation {
-                    view.frame = target
-                    view.alphaValue = 0
-                }
-                addSubview(view, positioned: .above, relativeTo: decorations)
-                rowViews[row.key] = view
-                if !suppressed.contains(row.key) { SidebarDragSpring.fade(view, to: 1) }
+                // A row the look brings in fades in at its slot (`showLookRows`). A dragged row with no view gets
+                // none: it is hidden under the card until the drop, and the drop's reload draws it where it lands.
+                if target.intersects(realize), !suppressed.contains(row.key) { entering.append(row) }
                 continue
             }
             view.targetSize = target.size
@@ -603,6 +592,7 @@ extension SidebarListViewComponents {
                 break
             }
         }
+        showLookRows(entering)
         // A row the look leaves out (a placeholder a gap replaces) fades where it is; the next apply recycles it.
         for (key, view) in rowViews where layout.row(for: key) == nil && !suppressed.contains(key) {
             SidebarDragSpring.fade(view, to: 0)

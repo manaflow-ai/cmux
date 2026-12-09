@@ -76,6 +76,10 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
 REMOTE_SCRIPT = "~/.cache/cmux-loop/loop.py"
+# The fleet toolchain store holds the node and bun the webviews build needs; launchd and ssh shells lack it, so a
+# slot build failed "the webviews app build needs node 22.18 or newer on PATH (found: none)" (2026-12-08).
+TOOLCHAIN_BIN = "/Users/Shared/cmux-toolchain-store/tools/bin"
+UNREACHABLE = 255  # ssh could not reach the slot Mac (ssh's own exit code)
 DEFAULT_HOSTS = ["cmux35"]
 FLEET_MIRROR = "/Users/Shared/cmux-build-fleet/git/cmux.git"
 FLEET_SUBMODULES = "/Users/Shared/cmux-build-fleet/git/submodules"
@@ -145,11 +149,22 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
     install = (f"mkdir -p ~/.cache/cmux-loop && if [ ! -f {target} ]; then cat > {target}.tmp && "
                f"mv {target}.tmp {target}; else cat >/dev/null; fi")
     with SCRIPT.open("rb") as fh:
-        subprocess.run(["ssh", *SSH_OPTS, host, install], stdin=fh, check=True, capture_output=True)
+        try:
+            got = subprocess.run(["ssh", *SSH_OPTS, host, install], stdin=fh, capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            got = subprocess.CompletedProcess(["ssh", host], 255, b"", f"ssh {host}: no answer in 60 s".encode())
+    if got.returncode != 0:
+        # One unreachable slot Mac took the whole pool down: `status` and `lease` died on its CalledProcessError, so
+        # every slot read "unreachable" from an agent Mac while the other slot answered (2026-12-09). Unless the caller asked to
+        # raise, hand back the failure (exit 255, ssh's own) and let the caller go on to the next host.
+        if check:
+            raise subprocess.CalledProcessError(got.returncode, got.args, got.stdout, got.stderr)
+        why = (got.stderr or b"").decode(errors="replace").strip() or f"ssh {host} exit {got.returncode}"
+        return subprocess.CompletedProcess(got.args, UNREACHABLE, "", why)
     # The slot-side knobs travel with the call: LOOP_CARGO_PROFILE, LOOP_PRIORITY, LOOP_CAS, LOOP_BACKGROUND.
     knobs = " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(os.environ.items())
                      if k in ("LOOP_CARGO_PROFILE", "LOOP_PRIORITY", "LOOP_CAS", "LOOP_BACKGROUND", "LOOP_CAS_ROOT"))
-    cmd = (f"PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH {knobs} python3 {target} remote "
+    cmd = (f"PATH=$HOME/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:$PATH {knobs} python3 {target} remote "
            + " ".join(map(shlex.quote, op)))
     if stream:
         return subprocess.run(["ssh", *SSH_OPTS, host, cmd], text=True, input=stdin, timeout=timeout,
@@ -159,7 +174,10 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
 
 
 def remote_json(host: str, op: list[str], timeout=60):
-    res = remote(host, op + ["--json"], check=False, timeout=timeout)
+    try:
+        res = remote(host, op + ["--json"], check=False, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"host": host, "error": f"no answer in {timeout} s"}
     try:
         return json.loads(res.stdout)
     except ValueError:
@@ -393,6 +411,9 @@ def cmd_lease(args) -> int:
         if args.release:
             op.append("--release")
         res = remote(host, op + ["--json"], check=False, stream=True, timeout=7200)
+        if res.returncode == UNREACHABLE and not res.stdout:
+            last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:], "slots": last.get("slots")}
+            continue
         try:
             out = json.loads(res.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -534,7 +555,7 @@ def jobs(state) -> int:
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     env = dict(os.environ)
-    env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:/opt/homebrew/bin:{env.get('PATH', '')}"
+    env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
     env["CARGO_BUILD_JOBS"] = str(jobs(state))
     env["CARGO_TARGET_DIR"] = str(p["cargo"])
@@ -885,7 +906,7 @@ def web_env(p, state) -> dict:
     """web-overlay.sh pointed at this slot's side instance (`side-instance.sh env`: its CMUX_NEXT_CONFIG_FILE, so
     web-dev.json lands beside the copy's settings, never the Mac's own cmux, and its own web-slot state folder)."""
     env = side_env(p, state, "env")
-    env["PATH"] = f"{Path.home()}/.local/bin:/opt/homebrew/bin:{env.get('PATH', '')}"
+    env["PATH"] = f"{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     return env
 
 
@@ -1311,7 +1332,7 @@ def install_keep_warm() -> None:
         shutil.copy2(SCRIPT, stable)
     plist = Path.home() / f"Library/LaunchAgents/{KEEP_WARM_LABEL}.plist"
     python = shutil.which("python3") or "/usr/bin/python3"
-    path = f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    path = f"{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     body = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
