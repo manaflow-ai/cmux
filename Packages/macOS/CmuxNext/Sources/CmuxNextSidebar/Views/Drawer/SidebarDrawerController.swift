@@ -22,6 +22,8 @@ final class SidebarDrawerController {
     /// Current normalized reveal progress: 0 = workspace sidebar, 1 = drawer open.
     var progress: CGFloat = 0
     private var observation: OwnedTask?
+    /// The view that had the keyboard when the drawer took it on open; it gets the keyboard back on close.
+    private weak var focusBeforeOpen: NSView?
     var settleMotion: TimedProgress?
     private var settleLeg: (fromProgress: CGFloat, toProgress: CGFloat, fromWidth: CGFloat, toWidth: CGFloat)?
     var ownsWidthAnimation = false
@@ -253,9 +255,17 @@ final class SidebarDrawerController {
         container.superview?.layoutSubtreeIfNeeded()
         ownsWidthAnimation = false
         container.isWidthAnimating = false
-        if open, let window = container.window,
-           (window.firstResponder as? NSView)?.isDescendant(of: drawerView) != true {
-            _ = FocusRoute(.person, "moving focus into the sidebar drawer").moveKeyboard(in: window, to: drawerView)
+        if let window = container.window {
+            let focused = window.firstResponder as? NSView
+            let focusInDrawer = focused?.isDescendant(of: drawerView) == true
+            if open, !focusInDrawer {
+                focusBeforeOpen = focused
+                _ = FocusRoute(.person, "moving focus into the sidebar drawer").moveKeyboard(in: window, to: drawerView)
+            } else if !open, focusInDrawer || focused == nil, let previous = focusBeforeOpen, previous.window === window {
+                // The drawer took the keyboard from this view (a terminal): typing after a close goes back to it.
+                _ = FocusRoute(.person, "returning focus from the closed sidebar drawer").moveKeyboard(in: window, to: previous)
+            }
+            if !open { focusBeforeOpen = nil }
         }
         container.refreshHover()
     }

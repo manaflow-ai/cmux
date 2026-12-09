@@ -161,7 +161,9 @@ nonisolated struct SidebarDrawerScrollGesture: Equatable, Sendable {
     ) -> Action {
         let absX = abs(sumX)
         let absY = abs(sumY)
-        if absX >= 2, absX > absY * 1.15 {
+        // Clearly sideways before the drawer takes the gesture: a vertical list scroll that starts a little
+        // sideways (dx 2, dy 1) stays a scroll.
+        if absX >= 5, absX > absY * 1.5 {
             if canCatchAnimation || canStartDrawer(sumX) {
                 state = .drawer
                 return .beginDrawer(deltaX: sumX)

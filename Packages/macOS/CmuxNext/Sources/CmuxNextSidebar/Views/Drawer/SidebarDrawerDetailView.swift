@@ -174,8 +174,10 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
         groupedSections = Self.group(filtered)
 
         for header in sectionHeaders { header.removeFromSuperview() }
-        for row in rowViews { row.removeFromSuperview() }
         sectionHeaders.removeAll(keepingCapacity: true)
+        // Rows are kept by item ID: a working agent's step or preview changes the content often, and a row made
+        // again between mouse down and mouse up lost the click (an Allow or Deny press did nothing).
+        var reusable = Dictionary(rowViews.map { ($0.item.id, $0) }, uniquingKeysWith: { first, _ in first })
         rowViews.removeAll(keepingCapacity: true)
 
         let now = Date()
@@ -184,12 +186,19 @@ final class SidebarDrawerDetailView: NSView, NSTextFieldDelegate {
             documentView.addSubview(header)
             sectionHeaders.append(header)
             for item in section.items {
-                let row = SidebarDrawerRowView(item: item, now: now)
-                row.onAction = { [weak self] action in self?.onAction?(action) }
-                documentView.addSubview(row)
+                let row: SidebarDrawerRowView
+                if let kept = reusable.removeValue(forKey: item.id) {
+                    row = kept
+                    if kept.item != item { kept.configure(item, now: now) }
+                } else {
+                    row = SidebarDrawerRowView(item: item, now: now)
+                    row.onAction = { [weak self] action in self?.onAction?(action) }
+                    documentView.addSubview(row)
+                }
                 rowViews.append(row)
             }
         }
+        for row in reusable.values { row.removeFromSuperview() }
 
         let isEmpty = filtered.isEmpty
         emptyContainer.isHidden = !isEmpty

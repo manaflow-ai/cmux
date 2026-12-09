@@ -19,9 +19,11 @@ extension SidebarDrawerController {
         gesture.reset()
         guard let window else { return }
         let token = DrawerScrollMonitorToken()
-        token.value = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak window, weak token] event in
+        // The closure holds the token strongly: a window closed without `viewDidMoveToWindow(nil)` releases the
+        // controller, and the next scroll event then removes the monitor instead of running it until quit.
+        token.value = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak window, token] event in
             guard let self, let window else {
-                token?.remove()
+                token.remove()
                 return event
             }
             return self.handleMonitoredScroll(event, in: window)
