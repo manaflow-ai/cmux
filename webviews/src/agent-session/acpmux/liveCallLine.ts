@@ -60,6 +60,9 @@ const openListeners = new Set<() => void>();
 let stamp = 0;
 /// The snapshot the pane last drew (`redraw`).
 let basis: AcpmuxSnapshot | undefined;
+/// The newest snapshot the pane took since, through the bypasses (`follow`): a thought's or a
+/// reply's row reads its own store, so the transcript's next pass can draw that row's newer object.
+let latest: AcpmuxSnapshot | undefined;
 let drawn: Drawn | undefined;
 /// Debug (replay bench RENDERS=1): why `drawn` was last let go.
 let lost = "init";
@@ -80,6 +83,7 @@ export const liveCallLine = {
     stamp += 1;
     liveTurnShapes.stamp(stamp);
     basis = next;
+    latest = next;
     drawn = undefined;
     lost = "redraw";
     ahead = false;
@@ -94,6 +98,7 @@ export const liveCallLine = {
   /// The pane took another bypass from `previous` to `next` (a reply's or a thought's chunk, a
   /// command's output, the usage numbers): the turn's rows move on with it, or the line is told again.
   follow(previous: AcpmuxSnapshot | undefined, next: AcpmuxSnapshot): void {
+    latest = latest !== undefined && latest === previous ? next : undefined;
     if (!drawn) return;
     if (drawn.basis !== previous) return void ((drawn = undefined), (lost = "follow-basis"));
     if (next.rows === previous.rows) return void (drawn = { ...drawn, basis: next });
@@ -121,6 +126,7 @@ export const liveCallLine = {
   reset(): void {
     stamp = 0;
     basis = undefined;
+    latest = undefined;
     drawn = undefined;
     entry = undefined;
     ahead = false;
@@ -164,6 +170,20 @@ function turnOf(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): boolean
     at -= 1;
   }
   return true;
+}
+
+/// The snapshot whose rows `turn` is: the pane's last drawn one, else the newest it took since
+/// through the bypasses (`latest`), whose rows the transcript's pass drew when a bypassed row (a
+/// thought, a streamed reply) read its own store. Before, once the turn was let go, every later
+/// pass checked the turn against the redraw's older rows and found that row stale: 489 of 1,187
+/// pane renders a replay window under load (replay-under-load RENDERS=1,
+/// `nodrawn(open:open:turnOf/user:activity:own:stale)`; goal renderer-main-busy).
+function rowsOf(turn: readonly AcpmuxRow[], from: AcpmuxSnapshot): AcpmuxSnapshot | undefined {
+  if (turnOf(turn, from.rows)) return from;
+  const miss = turnOfMiss;
+  if (latest && latest !== from && turnOf(turn, latest.rows)) return latest;
+  turnOfMiss = miss;
+  return undefined;
 }
 
 /// Why `turnOf` last failed, for the perf label (`open:turnOf/...`): the drawn row it missed, its
@@ -217,10 +237,8 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
     // the turn's rows still are the transcript's own. Before, each thought chunk or call then redrew
     // the whole pane: 232 of 687 pane renders a replay window under load (bench replay-under-load
     // RENDERS=1, `nodrawn(open:open:noline)`; goal renderer-main-busy).
-    drawn =
-      basis && shape && drewShaped(shape.shaped, open) && turnOf(shape.turn, basis.rows)
-        ? { shape, line, basis, open }
-        : undefined;
+    const own = basis && shape && drewShaped(shape.shaped, open) ? rowsOf(shape.turn, basis) : undefined;
+    drawn = own ? { shape: shape!, line, basis: own, open } : undefined;
     if (acpmuxPerf.enabled && drawn && shape!.stamp !== stamp) acpmuxPerf.render("open:kept-stale-stamp");
     if (!drawn)
       lost = `open:${
@@ -237,14 +255,11 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
   // The transcript draws the line `steadyRows` kept (turns.ts): an equal line drawn before stands
   // in for the one this pass shaped, so the shaped line need only hold the same values.
   drawn =
-    line &&
-    closed &&
-    basis &&
-    shape &&
-    shape.stamp === stamp &&
-    sameShape(shape.shaped.at(-1), line, COMPARE_DEPTH) &&
-    turnOf(shape.turn, basis.rows)
-      ? { shape, line, basis }
+    line && closed && basis && shape && shape.stamp === stamp && sameShape(shape.shaped.at(-1), line, COMPARE_DEPTH)
+      ? (() => {
+          const own = rowsOf(shape.turn, basis);
+          return own ? { shape, line, basis: own } : undefined;
+        })()
       : undefined;
   if (!drawn) lost = `closed:${!line ? "noline" : !closed ? "notclosed" : "other"}`;
 }
@@ -479,6 +494,7 @@ export function callOnly(
   const line = drawn.line ? shaped[last]! : undefined;
   if (line && (line.id !== LIVE_THINKING || line.kind !== THINKING)) return missed("noline");
   drawn = { ...drawn, shape: { ...shape, turn, shaped }, basis: next, moved: false };
+  if (latest === previous) latest = next;
   return { line, rows };
 }
 
