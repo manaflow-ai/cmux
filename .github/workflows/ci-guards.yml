@@ -284,6 +284,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
 
+      - name: Validate every web OTA signing env carries the ML-DSA-87 partner key
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_web_ota_pq_key_wired.py
+
       - name: Validate no Linux runs-on starts reading a variable
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_linux_runs_on_no_variable.py
