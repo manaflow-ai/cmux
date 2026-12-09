@@ -317,14 +317,32 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" -q .object.sha)"
-          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=next feat-cmux-next build::unreadable head: $head"; exit 1; }
+          # The head is read over git (no REST budget): run 47881720246 failed here on `gh api .../git/ref` with
+          # "API rate limit exceeded for installation". The REST read stays as the fallback.
+          head="$(timeout 30 git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/$GITHUB_REPOSITORY.git" refs/heads/feat-cmux-next 2>/dev/null | cut -f1 || true)"
+          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" -q .object.sha 2>&1 || true)"
+          fi
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::warning title=next feat-cmux-next build::unreadable head ($head); the next push builds it"; exit 0; }
           if [[ "$head" == "$SHA" ]]; then
             echo "feat-cmux-next is still at ${SHA:0:12}: no newer push to build"
             exit 0
           fi
-          gh workflow run cmux-tui-artifacts.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f queue=true
-          echo "::notice title=next feat-cmux-next build::this build of ${SHA:0:12} ended; the next build runs at the head, ${head:0:12}"
+          # The dispatch needs REST: retry with backoff, and on an exhausted installation budget leave it to the next
+          # push (which builds the head anyway) with a warning, not a red base.
+          for wait in 10 30 60 0; do
+            if err="$(gh workflow run cmux-tui-artifacts.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f queue=true 2>&1)"; then
+              echo "::notice title=next feat-cmux-next build::this build of ${SHA:0:12} ended; the next build runs at the head, ${head:0:12}"
+              exit 0
+            fi
+            echo "dispatch failed: $err"
+            [[ "$wait" == 0 ]] || sleep "$wait"
+          done
+          if grep -qiE 'rate limit|HTTP 403|HTTP 429|HTTP 5[0-9][0-9]' <<<"$err"; then
+            echo "::warning title=next feat-cmux-next build::GitHub refused the dispatch ($err); the next push builds ${head:0:12}"
+            exit 0
+          fi
+          echo "::error title=next feat-cmux-next build::dispatch failed: $err"; exit 1
 
   # A superseded lane-branch push stops here, before it takes a preflight-sized runner.
   # On 2026-11-18 at 06:35Z 418 runs of this workflow sat queued, the oldest since
