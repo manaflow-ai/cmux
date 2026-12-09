@@ -3549,21 +3549,29 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Pregledne verzije sljedeće cmux aplikacije",
-    "metaTitle": "cmux NEXT — terminali, preglednik i agenti u jednoj Mac aplikaciji",
-    "metaDescription": "cmux NEXT stavlja Ghostty terminale, Chromium preglednik s vašim Chrome ekstenzijama i vaše agente za kod u jednu izvornu Mac aplikaciju, raspoređene u vertikalne kartice, horizontalne kartice, kolone koje se skrolaju, ekrane i prostore. Otvorenog koda, napisan u jezicima Rust i Swift.",
+    "metaTitle": "cmux NEXT — multiplekser otvorenog koda za rad s agentima",
+    "metaDescription": "cmux NEXT je multiplekser otvorenog koda za rad s agentima: vaši agenti za kodiranje, Ghostty terminali i Chromium preglednik u jednoj izvornoj Mac aplikaciji, na vašem Macu, vašim mašinama ili u cmux Cloudu, a Chief ih koordinira.",
     "description": "cmux NEXT NIGHTLY je pregled sljedeće verzije cmux-a, koji se automatski gradi iz najnovijeg commita. Instalira se kao cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), pa zamjenjuje cmux NIGHTLY i radi uz cmux. Zahtijeva Mac s Apple čipom.",
     "download": "Preuzmi NEXT NIGHTLY za Mac",
     "warning": "NEXT NIGHTLY verzije mogu sadržavati greške ili nedovršene funkcije. Ako nešto ne radi, prijavite to na <githubLink>GitHub</githubLink> ili u <discordLink>#nightly-bugs na Discordu</discordLink> i vratite se na stabilnu verziju.",
     "landing": {
-      "tagline": "Vaši terminali, vaš preglednik i vaši agenti. Jedna aplikacija.",
-      "subtitle": "Ghostty terminali, Chromium preglednik s vašim Chrome ekstenzijama i chatovi agenata, raspoređeni u vertikalne kartice, horizontalne kartice, panele i ekrane.",
+      "tagline": "Multiplekser otvorenog koda za rad s agentima.",
+      "subtitle": "Vaši agenti za kodiranje, Ghostty terminali i Chromium preglednik s vašim Chrome proširenjima u jednoj izvornoj Mac aplikaciji. Rade na vašem Macu, na vašim mašinama ili u cmux Cloudu, a Chief ih sve koordinira.",
       "proof": "Otvoreni kod · Rust + Swift · Bez Electrona",
       "requirements": "Apple silicon · macOS 14 ili noviji · Radi uz cmux",
       "heroAlt": "cmux NEXT: Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci",
       "docsLink": "Pročitajte dokumentaciju",
       "oneApp": {
-        "title": "Jedna aplikacija",
+        "title": "Šta objedinjuje",
         "items": {
+          "agents": {
+            "title": "Chatovi agenata s pravim GUI-jem",
+            "body": "Claude Code, Codex, OpenCode i Pi rade kao kartice chata koje prikazuju pozive alata i diffove. Svaki drugi agent radi u terminalu."
+          },
+          "chief": {
+            "title": "Chief koordinira sve",
+            "body": "Recite Chiefu šta želite da se uradi. Pokreće agente u njihovim radnim prostorima, velike poslove predaje subagentima, prati ih i javlja vam kada vas neki treba."
+          },
           "ghostty": {
             "title": "Ghostty terminali",
             "body": "Svaki terminal je Ghostty, koji libghostty iscrtava na GPU-u. Vaša Ghostty konfiguracija, teme, fontovi i prečice ostaju."
@@ -3576,17 +3584,13 @@
             "title": "Chrome ekstenzije",
             "body": "Instalirajte ih iz Chrome Web Store: menadžeri lozinki, blokatori reklama i alati za programere rade. Uvezite kolačiće iz Chromea pa kartice počinju prijavljene."
           },
-          "sidebar": {
-            "title": "Bočna traka i prostori",
-            "body": "Radni prostori se slažu niz bočnu traku kao kartice preglednika. Prostori (Spaces) ih dijele u odvojene skupove, npr. Posao i Privatno, svaki sa svojom bojom i temom."
+          "machines": {
+            "title": "Na bilo kojoj mašini",
+            "body": "Pokrećite radne prostore i agente na ovom Macu, na svojim Macovima i Linux mašinama preko SSH ili Tailscale, ili na cmux Cloud mašinama koje se pauziraju kada miruju. Agenti nastavljaju raditi dok vam laptop spava."
           },
           "layout": {
             "title": "Raspored kakav želite",
             "body": "Vertikalne kartice, horizontalne kartice u svakom panelu, podjele i ekrani. Kolone se skrolaju u stranu, kao u tiling menadžeru prozora."
-          },
-          "agents": {
-            "title": "Chatovi agenata s pravim GUI-jem",
-            "body": "Claude Code, Codex, OpenCode i Pi rade kao kartice chata koje prikazuju pozive alata i diffove. Svaki drugi agent radi u terminalu."
           },
           "phone": {
             "title": "iPhone aplikacija (beta)",
@@ -3597,6 +3601,10 @@
             "body": "Kod je na GitHubu. Izvorna aplikacija napisana u jezicima Rust i Swift: bez Electrona, bez Taurija."
           }
         }
+      },
+      "notAnOs": {
+        "title": "Multiplekser, a ne operativni sistem",
+        "body": "cmux ne zamjenjuje vaš editor, vaše agente niti vaše mašine. Objedinjuje ih: Claude Code, Codex i ostali rade kao i dosad, a cmux svakom daje mjesto, održava ga pokrenutim i pokazuje vam koji vas treba."
       },
       "layout": {
         "title": "Raspored",
@@ -3724,10 +3732,6 @@
       },
       "featuresTitle": "Još u cmux NEXT",
       "features": {
-        "chief": {
-          "title": "Chief",
-          "body": "Recite šta želite uraditi. Pokreće agente, velike poslove daje podagentima i javlja se."
-        },
         "home": {
           "title": "Home",
           "body": "Jedna lista chatova za Chiefa i sve agente, s tačkama nepročitanog kad vas neki treba."
@@ -3739,10 +3743,6 @@
         "search": {
           "title": "Pretražite sve",
           "body": "⌘⇧A nalazi radne prostore, kartice, chatove agenata, historiju preglednika i ranije komande."
-        },
-        "machines": {
-          "title": "Vaše mašine",
-          "body": "Pokrećite radne prostore preko SSH ili na cmux Cloud mašinama koje se pauziraju kad miruju (cmux Pro)."
         },
         "history": {
           "title": "Ponesite svoju historiju",
@@ -3757,7 +3757,11 @@
       "faq": {
         "whatIs": {
           "q": "Šta je cmux NEXT?",
-          "a": "Sljedeća verzija cmuxa, napravljena ispočetka: izvorna Swift aplikacija na Rust jezgru, s Ghosttyjem za terminale i Chromiumom za kartice preglednika. Dostupna je kao pregled NEXT NIGHTLY, sama se ažurira i postat će glavna cmux aplikacija."
+          "a": "Multiplekser otvorenog koda za rad s agentima i sljedeća verzija cmuxa. Jedna izvorna Mac aplikacija, napisana u Swiftu na Rust jezgru, objedinjuje vaše agente, Ghostty terminale i Chromium kartice preglednika, na ovom Macu, vašim mašinama ili u cmux Cloudu, a Chief ih koordinira. Dostupna je kao pregled NEXT NIGHTLY, sama se ažurira i postat će glavna cmux aplikacija."
+        },
+        "os": {
+          "q": "Da li je cmux operativni sistem?",
+          "a": "Ne. cmux je aplikacija koju koristite na Macu pored editora i svega ostalog. Objedinjuje ono što već koristite, vaše agente, terminale, kartice preglednika i mašine, u jednom prozoru i održava ih pokrenutim u pozadini kada se prozor zatvori."
         },
         "ghostty": {
           "q": "Kakve veze cmux ima s Ghosttyjem?",
@@ -3809,7 +3813,7 @@
         },
         "tmux": {
           "q": "Kako se poredi s tmuxom?",
-          "a": "cmux je također terminalski multiplekser, s izvornom Mac aplikacijom povrh: ista sesija se vidi u aplikaciji, u terminalskom UI-ju (pokrenite <code>cmux</code>) i s vaših drugih mašina. Zadržava skraćenice u stilu tmuxa kao <code>splitw</code> i <code>send-keys</code> (<code>cmux help shorthands</code>). Mnogi i dalje pokreću tmux unutar cmux terminala, i to radi kao i obično."
+          "a": "tmux multipleksira terminale; cmux multipleksira rad s agentima: terminale, chatove agenata, kartice preglednika i mašine, s izvornom Mac aplikacijom povrh. Ista sesija se vidi u aplikaciji, u terminalskom UI-ju (pokrenite <code>cmux</code>) i s vaših drugih mašina. Zadržava skraćenice u stilu tmuxa kao <code>splitw</code> i <code>send-keys</code> (<code>cmux help shorthands</code>). Mnogi i dalje pokreću tmux unutar cmux terminala, i to radi kao i obično."
         },
         "skills": {
           "q": "Ima li cmux vještine za agente?",

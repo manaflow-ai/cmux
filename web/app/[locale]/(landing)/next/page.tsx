@@ -58,17 +58,20 @@ export async function generateMetadata({
   };
 }
 
-// The order follows the cmux 1.0 launch pitch: everything you use in one app
-// (terminals, browser, extensions, sidebar and Spaces, layout, agent chats,
-// the iPhone app, open source), then the layout details, notification rings
-// and programmability; everything else is one line near the bottom.
+// The order follows the pitch, "the open-source multiplexer for agentic
+// work": what cmux brings together (agent chats, Chief coordinating them,
+// terminals, browser, extensions, any machine, layout, the iPhone app, open
+// source), why it is a multiplexer and not an OS, then the layout details,
+// notification rings and programmability; everything else is one line near
+// the bottom.
 const ONE_APP = [
+  "agents",
+  "chief",
   "ghostty",
   "chromium",
   "extensions",
-  "sidebar",
+  "machines",
   "layout",
-  "agents",
   "phone",
   "open",
 ] as const;
@@ -86,11 +89,9 @@ const LAYOUT = [
 const RINGS = ["jump", "any", "clear"] as const;
 const PROGRAMMABLE = ["cli", "socket", "mcp", "scripts", "config"] as const;
 const MORE = [
-  "chief",
   "home",
   "floating",
   "search",
-  "machines",
   "history",
   "sidebar",
 ] as const;
@@ -114,6 +115,7 @@ const DEMOS = [
 
 const FAQ = [
   "whatIs",
+  "os",
   "ghostty",
   "browser",
   "layout",
@@ -213,8 +215,9 @@ function Bullets({ items }: { items: { key: string; title: string; body: string 
 /**
  * cmux NEXT landing page, the home page of the cmux NEXT copy of the site
  * (app/lib/next-edition.ts). It keeps the cmux.com home page layout (one text
- * column, bullet one-liners, wide product shots) and leads with everything
- * cmux puts in one app, then layout, notification rings and programmability.
+ * column, bullet one-liners, wide product shots) and leads with the pitch,
+ * the open-source multiplexer for agentic work: what it brings together, why
+ * it is not an OS, then layout, notification rings and programmability.
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
@@ -314,6 +317,13 @@ export default function NextLandingPage() {
               body: t(`landing.oneApp.items.${key}.body`),
             }))}
           />
+        </section>
+
+        <section className="mb-10">
+          <SectionTitle>{t("landing.notAnOs.title")}</SectionTitle>
+          <p className="text-[15px]" style={{ lineHeight: 1.5 }}>
+            {t("landing.notAnOs.body")}
+          </p>
         </section>
 
         <section className="mb-12">

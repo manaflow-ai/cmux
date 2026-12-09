@@ -3546,21 +3546,29 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Forhåndsversioner af den næste cmux-app",
-    "metaTitle": "cmux NEXT — terminaler, browser og agenter i én Mac-app",
-    "metaDescription": "cmux NEXT samler Ghostty-terminaler, en Chromium-browser med dine Chrome-udvidelser og dine kodeagenter i én indbygget Mac-app, sat op med lodrette faner, vandrette faner, rullende kolonner, skærme og rum. Open source, skrevet i Rust og Swift.",
+    "metaTitle": "cmux NEXT — open source-multiplexeren til agentisk arbejde",
+    "metaDescription": "cmux NEXT er open source-multiplexeren til agentisk arbejde: dine kodeagenter, Ghostty-terminaler og en Chromium-browser i én indbygget Mac-app, på din Mac, dine egne maskiner eller cmux Cloud, koordineret af Chief.",
     "description": "cmux NEXT NIGHTLY er en forhåndsvisning af den næste version af cmux, bygget automatisk fra det seneste commit. Den installeres som cmux NIGHTLY (bundle-ID com.cmuxterm.app.nightly), så den erstatter cmux NIGHTLY og kører ved siden af cmux. Kræver en Mac med Apple silicon.",
     "download": "Download NEXT NIGHTLY til Mac",
     "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version.",
     "landing": {
-      "tagline": "Dine terminaler, din browser og dine agenter. Én app.",
-      "subtitle": "Ghostty-terminaler, en Chromium-browser med dine Chrome-udvidelser og agentchats, sat op med lodrette faner, vandrette faner, ruder og skærme.",
+      "tagline": "Open source-multiplexeren til agentisk arbejde.",
+      "subtitle": "Dine kodeagenter, Ghostty-terminaler og en Chromium-browser med dine Chrome-udvidelser i én indbygget Mac-app. De kører på din Mac, på dine egne maskiner eller i cmux Cloud, og Chief koordinerer dem alle.",
       "proof": "Open source · Rust + Swift · Ingen Electron",
       "requirements": "Apple silicon · macOS 14 eller nyere · Kører ved siden af cmux",
       "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
       "oneApp": {
-        "title": "Én app",
+        "title": "Det, den samler",
         "items": {
+          "agents": {
+            "title": "Agentchats med en rigtig GUI",
+            "body": "Claude Code, Codex, OpenCode og Pi kører som chatfaner, der viser deres værktøjskald og diffs. Alle andre agenter kører i en terminal."
+          },
+          "chief": {
+            "title": "Chief koordinerer det hele",
+            "body": "Fortæl Chief, hvad du vil have gjort. Den starter agenter i deres egne arbejdsområder, giver store opgaver til subagenter, holder øje med dem og siger til, når en har brug for dig."
+          },
           "ghostty": {
             "title": "Ghostty-terminaler",
             "body": "Hver terminal er Ghostty, tegnet på GPU'en af libghostty. Din Ghostty-konfiguration, temaer, skrifttyper og genvejstaster følger med."
@@ -3573,17 +3581,13 @@
             "title": "Chrome-udvidelser",
             "body": "Installér dem fra Chrome Web Store: adgangskodeadministratorer, annonceblokkere og udviklerværktøjer virker. Importér cookies fra Chrome, så faner starter logget ind."
           },
-          "sidebar": {
-            "title": "Sidebjælke og rum",
-            "body": "Arbejdsområder stables ned ad sidebjælken som browserfaner. Rum holder sæt af dem adskilt, som Arbejde og Privat, hvert med sin egen farve og sit eget tema."
+          "machines": {
+            "title": "På enhver maskine",
+            "body": "Kør arbejdsområder og agenter på denne Mac, på dine egne Macs og Linux-maskiner via SSH eller Tailscale eller på cmux Cloud-maskiner, der går på pause, når de er inaktive. Agenter kører videre, når din bærbare sover."
           },
           "layout": {
             "title": "Layout på din måde",
             "body": "Lodrette faner, vandrette faner i hver rude, opdelinger og skærme. Kolonner ruller sidelæns, som i en tiling window manager."
-          },
-          "agents": {
-            "title": "Agentchats med en rigtig GUI",
-            "body": "Claude Code, Codex, OpenCode og Pi kører som chatfaner, der viser deres værktøjskald og diffs. Alle andre agenter kører i en terminal."
           },
           "phone": {
             "title": "iPhone-app (beta)",
@@ -3594,6 +3598,10 @@
             "body": "Kildekoden ligger på GitHub. En indbygget app skrevet i Rust og Swift: ingen Electron, ingen Tauri."
           }
         }
+      },
+      "notAnOs": {
+        "title": "En multiplexer, ikke et OS",
+        "body": "cmux erstatter ikke din editor, dine agenter eller dine maskiner. Den samler dem: Claude Code, Codex og resten arbejder videre, som de plejer, og cmux giver hver af dem en plads, holder dem kørende og viser dig, hvilken der har brug for dig."
       },
       "layout": {
         "title": "Layout",
@@ -3721,10 +3729,6 @@
       },
       "featuresTitle": "Også i cmux NEXT",
       "features": {
-        "chief": {
-          "title": "Chief",
-          "body": "Fortæl, hvad du vil have gjort. Den starter agenter, giver store opgaver videre til subagenter og melder tilbage."
-        },
         "home": {
           "title": "Home",
           "body": "Én chatliste til Chief og alle agenter, med ulæste prikker, når en har brug for dig."
@@ -3736,10 +3740,6 @@
         "search": {
           "title": "Søg i alt",
           "body": "⌘⇧A finder arbejdsområder, faner, agentchats, browserhistorik og tidligere kommandoer."
-        },
-        "machines": {
-          "title": "Dine maskiner",
-          "body": "Kør arbejdsområder via SSH eller på cmux Cloud-maskiner, der går på pause, når de er inaktive (cmux Pro)."
         },
         "history": {
           "title": "Tag din historik med",
@@ -3754,7 +3754,11 @@
       "faq": {
         "whatIs": {
           "q": "Hvad er cmux NEXT?",
-          "a": "Den næste version af cmux, bygget helt forfra: en indbygget Swift-app på en Rust-kerne, med Ghostty til terminaler og Chromium til browserfaner. Den er i forhåndsvisning som NEXT NIGHTLY, opdaterer sig selv og bliver den primære cmux-app."
+          "a": "Open source-multiplexeren til agentisk arbejde og den næste version af cmux. Én indbygget Mac-app, skrevet i Swift på en Rust-kerne, samler dine agenter, Ghostty-terminaler og Chromium-browserfaner, på denne Mac, dine egne maskiner eller i cmux Cloud, koordineret af Chief. Den er i forhåndsvisning som NEXT NIGHTLY, opdaterer sig selv og bliver den primære cmux-app."
+        },
+        "os": {
+          "q": "Er cmux et operativsystem?",
+          "a": "Nej. cmux er en app, du kører på din Mac ved siden af din editor og alt det andet. Den samler det, du allerede bruger, dine agenter, terminaler, browserfaner og maskiner, i ét vindue og holder dem kørende i baggrunden, når vinduet lukkes."
         },
         "ghostty": {
           "q": "Hvordan hænger cmux sammen med Ghostty?",
@@ -3806,7 +3810,7 @@
         },
         "tmux": {
           "q": "Hvordan er den sammenlignet med tmux?",
-          "a": "cmux er også en terminal-multiplexer, med en indbygget Mac-app ovenpå: den samme session vises i appen, i et terminal-UI (kør <code>cmux</code>) og fra dine andre maskiner. Den beholder tmux-forkortelser som <code>splitw</code> og <code>send-keys</code> (<code>cmux help shorthands</code>). Mange kører stadig tmux i cmux-terminaler, og det virker som normalt."
+          "a": "tmux multiplexer terminaler; cmux multiplexer agentisk arbejde: terminaler, agentchats, browserfaner og maskiner, med en indbygget Mac-app ovenpå. Den samme session vises i appen, i et terminal-UI (kør <code>cmux</code>) og fra dine andre maskiner. Den beholder tmux-forkortelser som <code>splitw</code> og <code>send-keys</code> (<code>cmux help shorthands</code>). Mange kører stadig tmux i cmux-terminaler, og det virker som normalt."
         },
         "skills": {
           "q": "Har cmux skills til agenter?",

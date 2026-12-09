@@ -5079,21 +5079,29 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "次期cmuxアプリのプレビュービルド",
-    "metaTitle": "cmux NEXT — ターミナル、ブラウザ、エージェントをひとつのMacアプリに",
-    "metaDescription": "cmux NEXTは、Ghosttyターミナル、Chrome拡張機能が使えるChromiumブラウザ、コーディングエージェントを、ひとつのネイティブMacアプリにまとめます。縦型タブ、横型タブ、スクロールするカラム、スクリーン、スペースでレイアウトできます。オープンソースで、RustとSwiftで書かれています。",
+    "metaTitle": "cmux NEXT — エージェントワークのためのOSSマルチプレクサ",
+    "metaDescription": "cmux NEXTは、エージェントワークのためのオープンソースのマルチプレクサです。コーディングエージェント、Ghosttyターミナル、Chromiumブラウザをひとつのネイティブなアプリにまとめ、手元のMac、自分のマシン、cmux Cloudで動かし、Chiefがすべてを取りまとめます。",
     "description": "cmux NEXT NIGHTLYは次期バージョンのcmuxのプレビュー版で、最新コミットから自動ビルドされます。cmux NIGHTLY（バンドルID com.cmuxterm.app.nightly）としてインストールされるため、cmux NIGHTLYを置き換え、cmuxと並行して動作します。Apple silicon搭載のMacが必要です。",
     "download": "Mac版 NEXT NIGHTLYをダウンロード",
     "warning": "NEXT NIGHTLYビルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。",
     "landing": {
-      "tagline": "ターミナルも、ブラウザも、エージェントも。ひとつのアプリで。",
-      "subtitle": "Ghosttyターミナル、Chrome拡張機能が使えるChromiumブラウザ、エージェントのチャットを、縦型タブ、横型タブ、ペイン、スクリーンでレイアウトできます。",
+      "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
+      "subtitle": "コーディングエージェント、Ghosttyターミナル、Chrome拡張機能が使えるChromiumブラウザを、ひとつのネイティブなMacアプリに。手元のMac、自分のマシン、cmux Cloudで動き、Chiefがそのすべてを取りまとめます。",
       "proof": "オープンソース · Rust + Swift · Electron不使用",
       "requirements": "Apple silicon · macOS 14以降 · cmuxと並行して動作",
       "heroAlt": "cmux NEXT: 横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ",
       "docsLink": "ドキュメントを読む",
       "oneApp": {
-        "title": "ひとつのアプリ",
+        "title": "cmuxがまとめるもの",
         "items": {
+          "agents": {
+            "title": "本物のGUIで動くエージェントのチャット",
+            "body": "Claude Code、Codex、OpenCode、Pi は、ツール呼び出しと差分が見えるチャットタブとして動きます。そのほかのエージェントはターミナルで動きます。"
+          },
+          "chief": {
+            "title": "Chiefがすべてを取りまとめる",
+            "body": "やりたいことをChiefに伝えるだけ。エージェントをそれぞれのワークスペースで起動し、大きな作業はサブエージェントに任せ、様子を見守り、対応が必要になったら知らせます。"
+          },
           "ghostty": {
             "title": "Ghosttyターミナル",
             "body": "すべてのターミナルはGhosttyで、libghosttyがGPUで描画します。Ghosttyの設定、テーマ、フォント、キーバインドをそのまま使えます。"
@@ -5106,17 +5114,13 @@
             "title": "Chrome拡張機能",
             "body": "Chrome Web Storeからインストールできます。パスワードマネージャー、広告ブロッカー、開発者ツールが動きます。ChromeからCookieを取り込めば、ログインした状態でタブを開けます。"
           },
-          "sidebar": {
-            "title": "サイドバーとスペース",
-            "body": "ワークスペースは、ブラウザのタブのようにサイドバーに縦に並びます。スペースを使えば、「仕事」や「プライベート」のようにワークスペースのセットを分けられ、それぞれに色とテーマを設定できます。"
+          "machines": {
+            "title": "どのマシンでも",
+            "body": "ワークスペースとエージェントを、このMacで、SSHやTailscale経由で自分のMacやLinuxマシンで、あるいはアイドル時に一時停止するcmux Cloudマシンで動かせます。ノートPCがスリープしてもエージェントは動き続けます。"
           },
           "layout": {
             "title": "レイアウトは自由自在",
             "body": "縦型タブ、各ペインの横型タブ、分割、スクリーン。カラムは、タイル型ウィンドウマネージャーのように横にスクロールします。"
-          },
-          "agents": {
-            "title": "本物のGUIで動くエージェントのチャット",
-            "body": "Claude Code、Codex、OpenCode、Pi は、ツール呼び出しと差分が見えるチャットタブとして動きます。そのほかのエージェントはターミナルで動きます。"
           },
           "phone": {
             "title": "iPhoneアプリ（ベータ）",
@@ -5127,6 +5131,10 @@
             "body": "ソースコードはGitHubで公開しています。RustとSwiftで書かれたネイティブアプリで、ElectronもTauriも使っていません。"
           }
         }
+      },
+      "notAnOs": {
+        "title": "OSではなく、マルチプレクサ",
+        "body": "cmuxは、エディタもエージェントもマシンも置き換えません。それらをひとつにまとめます。Claude CodeやCodexなどはこれまでどおりに動き、cmuxはそれぞれに居場所を与え、動かし続け、どれが対応を待っているかを知らせます。"
       },
       "layout": {
         "title": "レイアウト",
@@ -5254,10 +5262,6 @@
       },
       "featuresTitle": "cmux NEXTのその他の機能",
       "features": {
-        "chief": {
-          "title": "Chief",
-          "body": "やりたいことを伝えるだけ。エージェントを起動し、大きな作業はサブエージェントに任せ、結果を報告します。"
-        },
         "home": {
           "title": "Home",
           "body": "Chiefとすべてのエージェントのチャットをひとつのリストにまとめ、対応が必要なときは未読のドットで知らせます。"
@@ -5269,10 +5273,6 @@
         "search": {
           "title": "すべてを検索",
           "body": "⌘⇧Aで、ワークスペース、タブ、エージェントのチャット、ブラウザ履歴、過去のコマンドを検索できます。"
-        },
-        "machines": {
-          "title": "あなたのマシン",
-          "body": "ワークスペースをSSHで実行するか、アイドル時に一時停止するcmux Cloudマシンで実行できます（cmux Pro）。"
         },
         "history": {
           "title": "履歴を持ち込む",
@@ -5287,7 +5287,11 @@
       "faq": {
         "whatIs": {
           "q": "cmux NEXTとは何ですか？",
-          "a": "ゼロから作り直した次期バージョンのcmuxです。Rustのコアの上に作られたネイティブのSwiftアプリで、ターミナルにはGhostty、ブラウザタブにはChromiumを使います。現在はNEXT NIGHTLYとしてプレビュー中で、自動で更新されます。今後、メインのcmuxアプリになります。"
+          "a": "エージェントワークのためのオープンソースのマルチプレクサで、次期バージョンのcmuxです。Rustのコアの上にSwiftで書かれたひとつのネイティブなMacアプリに、エージェント、Ghosttyターミナル、Chromiumのブラウザタブをまとめ、このMac、自分のマシン、cmux Cloudで動かし、Chiefがそれらを取りまとめます。現在はNEXT NIGHTLYとしてプレビュー中で、自動で更新されます。今後、メインのcmuxアプリになります。"
+        },
+        "os": {
+          "q": "cmuxはOSですか？",
+          "a": "いいえ。cmuxは、エディタやほかのツールと並べてMacで使うアプリです。エージェント、ターミナル、ブラウザタブ、マシンなど、すでに使っているものをひとつのウィンドウにまとめ、ウィンドウを閉じてもバックグラウンドで動かし続けます。"
         },
         "ghostty": {
           "q": "cmuxとGhosttyの関係は？",
@@ -5339,7 +5343,7 @@
         },
         "tmux": {
           "q": "tmuxとの違いは？",
-          "a": "cmuxもターミナルマルチプレクサで、その上にネイティブのMacアプリがあります。同じセッションを、アプリ、ターミナルUI（<code>cmux</code>を実行）、ほかのマシンから使えます。<code>splitw</code>や<code>send-keys</code>のようなtmux風の短縮コマンドもあります（<code>cmux help shorthands</code>）。cmuxのターミナル内でtmuxを使う人も多く、いつもどおり動作します。"
+          "a": "tmuxはターミナルを多重化します。cmuxはエージェントワークを多重化します。ターミナル、エージェントのチャット、ブラウザタブ、マシンをまとめ、その上にネイティブのMacアプリがあります。同じセッションを、アプリ、ターミナルUI（<code>cmux</code>を実行）、ほかのマシンから使えます。<code>splitw</code>や<code>send-keys</code>のようなtmux風の短縮コマンドもあります（<code>cmux help shorthands</code>）。cmuxのターミナル内でtmuxを使う人も多く、いつもどおり動作します。"
         },
         "skills": {
           "q": "cmuxにはエージェント向けのスキルがありますか？",
