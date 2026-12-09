@@ -181,6 +181,28 @@ class SpmArtifactPreflight(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn('resolving again', result.stdout)
 
+    def test_a_recorded_artifact_at_an_old_checksum_resolves_again(self):
+        # NIGHTLY prebuilds 48362972296, 48364113067, 48365329391 (2026-12-09): CCmuxAppFFI's release zip was
+        # uploaded again under the same url, the build root's workspace-state.json kept the first upload's checksum,
+        # and SwiftPM refused the build ("artifact of binary target 'CCmuxAppFFI' has changed checksum").
+        project, wanted = self.local_packages()
+        for path in wanted:
+            path.mkdir(parents=True)
+        url = 'https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-1/CCmuxAppFFI.xcframework.zip'
+        pin = self.root / 'app/Packages/macOS/CmuxNext/app-ffi-pin.json'
+        pin.write_text(json.dumps({'url': url, 'checksum': 'e1' * 32}))
+        ffi = next(path for path in wanted if path.name == 'CCmuxAppFFI.xcframework')
+        state_doc = {'version': 6, 'object': {'dependencies': [], 'artifacts': [
+            {'packageRef': {'identity': 'cmuxnext', 'kind': 'fileSystem'}, 'targetName': 'CCmuxAppFFI',
+             'source': {'type': 'remote', 'url': url, 'checksum': 'b2' * 32}, 'path': str(ffi)}]}}
+        (self.packages / 'workspace-state.json').write_text(json.dumps(state_doc))
+        found = preflight.problems(self.packages, [], [project])
+        self.assertTrue(any('CCmuxAppFFI at checksum b2b2b2b2b2b2' in problem
+                            and 'pins e1e1e1e1e1e1' in problem for problem in found), found)
+        state_doc['object']['artifacts'][0]['source']['checksum'] = 'e1' * 32
+        (self.packages / 'workspace-state.json').write_text(json.dumps(state_doc))
+        self.assertEqual(preflight.problems(self.packages, [], [project]), [])
+
     def test_a_local_path_binary_target_must_exist_in_its_package(self):
         project, wanted = self.local_packages()
         for path in wanted:

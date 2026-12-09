@@ -177,12 +177,44 @@ def expected_artifacts(source_packages: Path, resolved_files: list[Path],
     return expected
 
 
+# A `url:` and `checksum:` string pair, in a manifest or in a pin file a manifest reads (app-ffi-pin.json).
+URL_CHECKSUM = re.compile(r'"?url"?\s*:\s*"([^"]+)"\s*,\s*"?checksum"?\s*:\s*"([0-9a-fA-F]{64})"')
+
+
+def pinned_checksums(packages: list[Path]) -> dict[str, str]:
+    """url -> checksum of each remote binary target the packages pin: string literals in Package.swift and the JSON
+    pin files beside it (CCmuxAppFFI's url and checksum are read from app-ffi-pin.json)."""
+    pins: dict[str, str] = {}
+    for package_dir in packages:
+        texts = [strip_comments(manifest(package_dir))]
+        try:
+            texts += [p.read_text() for p in sorted(package_dir.glob('*pin*.json')) if p.is_file()]
+        except OSError:
+            pass
+        for text in texts:
+            for url, checksum in URL_CHECKSUM.findall(text):
+                pins.setdefault(url, checksum.lower())
+    return pins
+
+
 def problems(source_packages: Path, resolved_files: list[Path],
              local_roots: list[Path] | None = None) -> list[str]:
     """Why the current graph's binary artifacts cannot be built from, or [] when every one is in place."""
     found: list[str] = []
     artifacts = (source_packages / 'artifacts').resolve()
     state = read_json(source_packages / STATE).get('object') or {}
+    # A recorded artifact whose url the manifests now pin at another checksum: SwiftPM refuses it ("artifact of
+    # binary target 'X' has changed checksum; this is a potential security risk so the new artifact won't be
+    # downloaded", status 74) and never fetches the new one. NIGHTLY prebuilds 48362972296, 48364113067 and
+    # 48365329391 (2026-12-09, two Macs) stopped there: release cmux-app-ffi-48dec129's zip was uploaded again
+    # 41 min after the release was made, and the build roots had recorded the first upload's checksum.
+    pins = pinned_checksums(local_packages(local_roots or []))
+    for artifact in state.get('artifacts') or []:
+        source = artifact.get('source') or {}
+        url, recorded_sum = str(source.get('url') or ''), str(source.get('checksum') or '').lower()
+        if url and recorded_sum and pins.get(url, recorded_sum) != recorded_sum:
+            found.append(f"{STATE} records {artifact.get('targetName') or url} at checksum {recorded_sum[:12]}, "
+                         f"the manifest pins {pins[url][:12]} for {url}")
     for artifact in state.get('artifacts') or []:
         recorded = Path(str(artifact.get('path') or ''))
         if not recorded.is_absolute():
