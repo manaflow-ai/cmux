@@ -117,12 +117,12 @@ fn a_relay_on_this_machines_own_address_does_not_count() {
     let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let lo6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
     // The connect landed on this host's own public address: it proves nothing about outsiders.
-    assert!(own_host(at(me, 51000), at(me, 443)));
-    assert!(own_host(at(me6, 51000), at(me6, 443)));
+    assert!(same_host(at(me, 51000), at(me, 443)));
+    assert!(same_host(at(me6, 51000), at(me6, 443)));
     // Another machine's relay, and a relay named as loopback on purpose, still count.
-    assert!(!own_host(at(me, 51000), at(other, 443)));
-    assert!(!own_host(at(lo, 51000), at(lo, 8787)));
-    assert!(!own_host(at(lo6, 51000), at(lo6, 8787)));
+    assert!(!same_host(at(me, 51000), at(other, 443)));
+    assert!(!same_host(at(lo, 51000), at(lo, 8787)));
+    assert!(!same_host(at(lo6, 51000), at(lo6, 8787)));
 }
 
 #[tokio::test]

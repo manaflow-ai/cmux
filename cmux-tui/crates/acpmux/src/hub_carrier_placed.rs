@@ -6,7 +6,7 @@
 //! the Cloud carrier's, so a placed VM cannot mint a ticket for any other relay). The carrier:
 //! - measures each placed relay's round trip (one TCP connect, at most [`PROBE_WAIT`], kept
 //!   [`MEASURED_FOR`]), and ranks them, unreachable ones out ([`rank`]). A relay whose public
-//!   name lands on this machine's own address counts as unreachable ([`own_host`]): that connect
+//!   name lands on this machine's own address counts as unreachable ([`same_host`]): that connect
 //!   never leaves the host, so it says nothing about whether anyone else can reach the relay,
 //!   and the carrier registers on the next one (the fleet's gate is its outside check, cmuxterm-hq
 //!   docs/design/autocloud-hub.md and RFD 0061);
@@ -90,12 +90,12 @@ fn address(relay: &str) -> Option<(String, u16)> {
 /// 2026-12-09: the placed relay `hub-lax` ran on the same server as one daemon. Its firewall
 /// dropped 80 and 443 from outside, but the daemon's own connect answered at once, so it
 /// registered there alone (`daemon_slots` 1) and every Mac's circuit to it went the long way.
-pub(crate) fn own_host(local: std::net::SocketAddr, peer: std::net::SocketAddr) -> bool {
+pub(crate) fn same_host(local: std::net::SocketAddr, peer: std::net::SocketAddr) -> bool {
     !peer.ip().is_loopback() && local.ip() == peer.ip()
 }
 
 /// One round trip to `relay`: a TCP connect, timed. None: no answer within `wait`, a relay
-/// this carrier would not dial, or one only this machine can reach ([`own_host`]).
+/// this carrier would not dial, or one only this machine can reach ([`same_host`]).
 pub(crate) async fn probe(relay: &str, wait: Duration) -> Option<Duration> {
     let (host, port) = address(relay)?;
     let started = Instant::now();
@@ -103,7 +103,7 @@ pub(crate) async fn probe(relay: &str, wait: Duration) -> Option<Duration> {
         Ok(Ok(stream)) => {
             let rtt = started.elapsed();
             match (stream.local_addr(), stream.peer_addr()) {
-                (Ok(local), Ok(peer)) if own_host(local, peer) => None,
+                (Ok(local), Ok(peer)) if same_host(local, peer) => None,
                 _ => Some(rtt),
             }
         }
