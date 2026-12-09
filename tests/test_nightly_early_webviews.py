@@ -37,9 +37,7 @@ class EarlyNightlyWebviewsTests(unittest.TestCase):
 
     def test_it_runs_beside_resolve_on_decides_head(self) -> None:
         job = self.jobs[EARLY]
-        self.assertEqual(set(self.needs(EARLY)), {"runner-preflight", "decide"})
-        self.assertEqual(set(self.needs(EARLY)), set(self.needs("resolve-nightly-cmux-tui-client")),
-                         "webview checks and source resolution run in parallel")
+        self.assertEqual(self.needs(EARLY), ["decide"], "only decide, so it runs alongside resolve")
         cond = one_line(job["if"])
         self.assertIn("needs.decide.outputs.one_job == 'true'", cond)
         self.assertIn("needs.decide.outputs.track == 'nightly-next'", cond)
