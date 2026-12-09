@@ -2639,8 +2639,6 @@ async fn dispatch_method(
             )
             .await
         }
-        // Pure, per daemon: the model picker's next pick (`pick_rule.rs`).
-        method::MUX_PICK_NEXT => hub.next_pick(&params),
         "_acpmux/set_default_policy" => {
             let policy: PermissionPolicy = str_param(&params, "policy")
                 .ok_or_else(|| RpcError::invalid_params("policy is required"))?

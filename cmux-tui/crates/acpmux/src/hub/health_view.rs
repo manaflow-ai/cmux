@@ -6,6 +6,10 @@ use super::*;
 use crate::harness_health::{REFRESH_EVERY, Subject};
 use cmux_json::JsonSet as _;
 
+// The model picker's rule over the daemon RPC, declared here: `hub/mod.rs` is past its size bound.
+#[path = "pick_view.rs"]
+mod pick_view;
+
 impl Hub {
     pub(super) async fn harness_turn(
         &self,
