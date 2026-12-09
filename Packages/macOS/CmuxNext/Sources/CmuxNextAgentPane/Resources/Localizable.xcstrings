@@ -47310,6 +47310,726 @@
           }
         }
       }
+    },
+    "agentPane.anonInference.consentTitle": {
+      "comment": "Title of the dialog shown the first time a signed-out person sends to Particle-1 (the free, not Zero Data Retention cmux model). Keep Particle-1 as written.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هل تريد استخدام Particle-1 مجانًا دون تسجيل الدخول؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristiti Particle-1 besplatno bez prijave?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vil du bruge Particle-1 gratis uden at logge ind?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 kostenlos ohne Anmeldung verwenden?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Particle-1 free without signing in?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Usar Particle-1 gratis sin iniciar sesión?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utiliser Particle-1 gratuitement sans vous connecter ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usare Particle-1 gratis senza accedere?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインインせずに Particle-1 を無料で使いますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ប្រើ Particle-1 ឥតគិតថ្លៃដោយមិនចូលគណនីឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인하지 않고 Particle-1을 무료로 사용할까요?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vil du bruke Particle-1 gratis uten å logge på?"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 gratis gebruiken zonder in te loggen?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używać Particle-1 za darmo bez logowania?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar o Particle-1 de graça sem entrar?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Использовать Particle-1 бесплатно без входа?"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vill du använda Particle-1 gratis utan att logga in?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ใช้ Particle-1 ฟรีโดยไม่ต้องลงชื่อเข้าใช้ใช่ไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Particle-1 giriş yapmadan ücretsiz kullanılsın mı?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Користуватися Particle-1 безкоштовно без входу?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dùng Particle-1 miễn phí mà không cần đăng nhập?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无需登录即可免费使用 Particle-1？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無需登入即可免費使用 Particle-1？"
+          }
+        }
+      }
+    },
+    "agentPane.anonInference.consentBody": {
+      "comment": "Body of the free Particle-1 agreement dialog for a signed-out person. 'Zero Data Retention' is the product term for prompts not kept; never name a vendor.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لهذا الـ Mac استخدام Particle-1 مجانًا بدون حساب cmux. هذا ليس «عدم الاحتفاظ بالبيانات»: قد يحتفظ مزوّده وcmux بمطالباتك ومخرجاتك ويستخدمانها لتدريب النماذج."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj Mac može besplatno koristiti Particle-1 bez cmux računa. To nije Zero Data Retention: njegov dobavljač i cmux mogu čuvati tvoje upite i odgovore i koristiti ih za treniranje modela."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Mac kan bruge Particle-1 gratis uden en cmux-konto. Det er ikke Zero Data Retention: udbyderen og cmux kan gemme dine prompts og svar og bruge dem til at træne modeller."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac kann Particle-1 kostenlos ohne cmux-Konto verwenden. Das ist keine Zero Data Retention: Der Anbieter und cmux dürfen deine Prompts und Ausgaben speichern und zum Trainieren von Modellen verwenden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac can use Particle-1 for free with no cmux account. It is not Zero Data Retention: its provider and cmux may keep your prompts and outputs and use them to train models."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac puede usar Particle-1 gratis sin una cuenta de cmux. No es Zero Data Retention: su proveedor y cmux pueden guardar tus prompts y respuestas y usarlos para entrenar modelos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce Mac peut utiliser Particle-1 gratuitement sans compte cmux. Ce n’est pas Zero Data Retention : son fournisseur et cmux peuvent conserver vos prompts et réponses et les utiliser pour entraîner des modèles."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo Mac può usare Particle-1 gratis senza un account cmux. Non è Zero Data Retention: il suo fornitore e cmux possono conservare i tuoi prompt e le risposte e usarli per addestrare modelli."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac は cmux アカウントなしで Particle-1 を無料で使えます。ゼロデータ保持ではありません。提供元と cmux があなたのプロンプトと出力を保存し、モデルの学習に使う場合があります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac នេះអាចប្រើ Particle-1 ឥតគិតថ្លៃដោយគ្មានគណនី cmux។ វាមិនមែនជា Zero Data Retention ទេ៖ អ្នកផ្ដល់សេវារបស់វា និង cmux អាចរក្សាទុកសំណើ និងលទ្ធផលរបស់អ្នក ហើយប្រើវាដើម្បីបង្ហាត់ម៉ូដែល។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac은 cmux 계정 없이 Particle-1을 무료로 사용할 수 있습니다. 데이터 무보존(Zero Data Retention)이 아닙니다. 제공업체와 cmux가 프롬프트와 출력을 보관하고 모델 학습에 사용할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Macen kan bruke Particle-1 gratis uten en cmux-konto. Det er ikke Zero Data Retention: leverandøren og cmux kan lagre ledetekstene og svarene dine og bruke dem til å trene modeller."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze Mac kan Particle-1 gratis gebruiken zonder cmux-account. Het is geen Zero Data Retention: de aanbieder en cmux kunnen je prompts en uitvoer bewaren en gebruiken om modellen te trainen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten Mac może za darmo korzystać z Particle-1 bez konta cmux. To nie jest Zero Data Retention: jego dostawca i cmux mogą przechowywać Twoje prompty i odpowiedzi oraz używać ich do trenowania modeli."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac pode usar o Particle-1 de graça sem uma conta do cmux. Não é Zero Data Retention: o provedor e o cmux podem guardar seus prompts e respostas e usá-los para treinar modelos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac может бесплатно использовать Particle-1 без учётной записи cmux. Это не Zero Data Retention: поставщик и cmux могут хранить ваши запросы и ответы и использовать их для обучения моделей."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den här Macen kan använda Particle-1 gratis utan ett cmux-konto. Det är inte Zero Data Retention: leverantören och cmux kan spara dina prompter och svar och använda dem för att träna modeller."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac เครื่องนี้ใช้ Particle-1 ได้ฟรีโดยไม่ต้องมีบัญชี cmux แต่ไม่ใช่ Zero Data Retention ผู้ให้บริการและ cmux อาจเก็บพรอมต์และผลลัพธ์ของคุณไว้และนำไปใช้ฝึกโมเดล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac, cmux hesabı olmadan Particle-1'i ücretsiz kullanabilir. Bu Zero Data Retention değildir: sağlayıcısı ve cmux istemlerini ve çıktılarını saklayıp modelleri eğitmek için kullanabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей Mac може безкоштовно користуватися Particle-1 без облікового запису cmux. Це не Zero Data Retention: постачальник і cmux можуть зберігати ваші запити й відповіді та використовувати їх для навчання моделей."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac này có thể dùng Particle-1 miễn phí mà không cần tài khoản cmux. Đây không phải Zero Data Retention: nhà cung cấp và cmux có thể lưu lời nhắc và kết quả của bạn và dùng chúng để huấn luyện mô hình."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 无需 cmux 账户即可免费使用 Particle-1。这不是零数据保留：其提供方和 cmux 可能会保存你的提示和输出，并用于训练模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 無需 cmux 帳號即可免費使用 Particle-1。這不是零資料保留：其提供者和 cmux 可能會保存你的提示和輸出，並用於訓練模型。"
+          }
+        }
+      }
+    },
+    "agentPane.anonInference.consentSignIn": {
+      "comment": "Second line of the free Particle-1 agreement dialog: signing in offers models with Zero Data Retention.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سجّل الدخول إلى cmux للحصول على نماذج «عدم الاحتفاظ بالبيانات»."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prijavi se u cmux za Zero Data Retention modele."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log ind på cmux for at få modeller med Zero Data Retention."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melde dich bei cmux an, um Modelle mit Zero Data Retention zu nutzen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to cmux for Zero Data Retention models."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia sesión en cmux para usar modelos con Zero Data Retention."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez-vous à cmux pour des modèles Zero Data Retention."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accedi a cmux per i modelli Zero Data Retention."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゼロデータ保持のモデルを使うには cmux にサインインしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចូលទៅ cmux ដើម្បីប្រើម៉ូដែល Zero Data Retention។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데이터 무보존 모델을 사용하려면 cmux에 로그인하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logg på cmux for modeller med Zero Data Retention."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log in bij cmux voor modellen met Zero Data Retention."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaloguj się do cmux, aby korzystać z modeli Zero Data Retention."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entre no cmux para usar modelos com Zero Data Retention."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Войдите в cmux, чтобы пользоваться моделями с Zero Data Retention."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logga in på cmux för modeller med Zero Data Retention."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลงชื่อเข้าใช้ cmux เพื่อใช้โมเดล Zero Data Retention"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zero Data Retention modelleri için cmux'a giriş yap."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увійдіть у cmux, щоб користуватися моделями з Zero Data Retention."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập cmux để dùng các mô hình Zero Data Retention."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录 cmux 以使用零数据保留模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登入 cmux 以使用零資料保留模型。"
+          }
+        }
+      }
+    },
+    "agentPane.anonInference.consentAgree": {
+      "comment": "The agree button of the free Particle-1 agreement dialog (control.authToken.anonDeclined names it).",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الموافقة والاستخدام"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prihvati i koristi"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepter og brug"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zustimmen und verwenden"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agree and Use"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aceptar y usar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accepter et utiliser"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accetta e usa"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同意して使用"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "យល់ព្រម និងប្រើ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동의 후 사용"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godta og bruk"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Akkoord en gebruiken"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Akceptuj i używaj"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aceitar e usar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Принять и использовать"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Godkänn och använd"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยอมรับและใช้งาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabul Et ve Kullan"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прийняти й використовувати"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đồng ý và sử dụng"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同意并使用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同意並使用"
+          }
+        }
+      }
+    },
+    "agentPane.anonInference.consentNotNow": {
+      "comment": "The decline button of the free Particle-1 agreement dialog.",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ليس الآن"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ne sada"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke nu"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nicht jetzt"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Now"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ahora no"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus tard"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non ora"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はしない"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនមែនឥឡូវនេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "나중에"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikke nå"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet nu"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie teraz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agora não"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не сейчас"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inte nu"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่ใช่ตอนนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şimdi Değil"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не зараз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Để sau"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以后再说"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍後再說"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

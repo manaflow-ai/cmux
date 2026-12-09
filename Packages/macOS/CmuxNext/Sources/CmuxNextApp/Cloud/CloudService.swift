@@ -38,6 +38,7 @@ final class CloudService {
     /// registered at sign-in, revoked at sign-out.
     @ObservationIgnored let installIdentity: MacInstallIdentity
     @ObservationIgnored let hardwareAttest: MacHardwareAttestController
+    @ObservationIgnored let anonInference: AnonInferenceService
     /// Guest link owner tokens per share room API.
     @ObservationIgnored let shareInstalls: ShareInstalls
     /// `phone.cloudReplica`: this Mac's workspace list for phones while it is off.
@@ -88,6 +89,7 @@ final class CloudService {
         let identity = install(configuration.ownerAPIBaseURL(), "install")
         installIdentity = identity
         hardwareAttest = MacHardwareAttestController(configuration: configuration, machineIO: machineIO, identity: identity)
+        anonInference = AnonInferenceService(configuration: configuration, machineIO: machineIO, paths: paths, requestHeaders: identity.requestHeaders)
         shareInstalls = ShareInstalls.forApp(paths: paths, configuration: configuration, ownerIdentity: identity, make: install)
         machineAPI = CloudDaemon.workerMachines(auth: auth, identity: identity, machineIO: machineIO)
         hostReplica = CloudHostReplicaFollower(origin: HomeCloudLease.origin(configuration.ownerAPIBaseURL()), clientVersion: clientVersion,
