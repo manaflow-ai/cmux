@@ -78,32 +78,32 @@ async function mount(payload: ImmersivePayload) {
 
 test("StepDots dynamically toggles gated onboarding stages on and off via featureFlags", async () => {
   const offPayload = makePayload({
-    featureFlags: { pricingWall: false, mobileQR: false, cloud: false },
+      featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
 
   await push(
     makePayload({
-      featureFlags: { pricingWall: true, mobileQR: true, cloud: true },
+      featureFlags: { pricingWall: true, mobileQR: true },
     }),
   );
   const labels = Array.from(root.querySelectorAll(".imm-dot-btn")).map((b) => b.getAttribute("aria-label"));
-  expect(labels.length).toBe(10);
+  expect(labels.length).toBe(9);
   expect(labels[4]).toContain("iPhone");
   expect(labels[7]).toContain("Plans");
-  expect(labels[8]).toContain("Cloud");
+  expect(labels.some((label) => label?.includes("Cloud"))).toBe(false);
 
   await push(offPayload);
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
 });
 
-test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions", async () => {
+test("renders MobileQR and PricingWall stages and sends expected actions", async () => {
   const qr = await mount(
     makePayload({
       stage: "iPhone",
       stageIndex: 7,
-      featureFlags: { pricingWall: false, mobileQR: true, cloud: false },
+      featureFlags: { pricingWall: false, mobileQR: true },
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
       mobileQRURL: "https://cmux.com/ios",
     }),
@@ -117,7 +117,7 @@ test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions
     makePayload({
       stage: "Plans",
       stageIndex: 8,
-      featureFlags: { pricingWall: true, mobileQR: false, cloud: false },
+      featureFlags: { pricingWall: true, mobileQR: false },
     }),
   );
   expect(pricing.root.querySelector(".imm-card-title")?.textContent).toBe("Choose Your Plan");
@@ -130,15 +130,20 @@ test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions
     ),
   ).toBe(true);
 
-  const cloud = await mount(
+});
+
+test("does not offer GitHub Copilot in the Agents stage", async () => {
+  const agents = await mount(
     makePayload({
-      stage: "Cloud",
-      stageIndex: 9,
-      featureFlags: { pricingWall: false, mobileQR: false, cloud: true },
-      isSignedInToCmux: false,
+      stage: "Agents",
+      stageIndex: 2,
+      agentsLoaded: true,
+      agents: [
+        { id: "github-copilot", name: "GitHub Copilot", installed: true, signedIn: true },
+        { id: "claude", name: "Claude", installed: true, signedIn: true },
+      ],
     }),
   );
-  expect(cloud.root.querySelector(".imm-card-title")?.textContent).toBe("cmux Cloud");
-  await act(async () => cloud.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
-  expect(cloud.calls.some((c) => (c.params as { action?: string })?.action === "cmuxSignIn")).toBe(true);
+  expect(agents.root.textContent).toContain("Claude Code");
+  expect(agents.root.textContent).not.toContain("GitHub Copilot");
 });

@@ -64,9 +64,9 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
 
     /// cmux stopped being the active app. Mid hand-off the stack is already aside; reordering it now
     /// would raise it over System Settings and the alert again. With no hand-off, Permissions, Import,
-    /// Pricing Wall and Cloud still drop to `.normal` (Keychain sheets, browser checkout, a click on another display).
+    /// Pricing Wall still drops to `.normal` (Keychain sheets, browser checkout, a click on another display).
     func appResigned() {
-        guard state.isIdle, let stage = controller?.state.stage, [.permissions, .importData, .pricingWall, .cloud].contains(stage) else { return }
+        guard state.isIdle, let stage = controller?.state.stage, [.permissions, .importData, .pricingWall].contains(stage) else { return }
         controller?.syncPresentationOptions(for: stage)
         yieldLevels(appWindowToo: true)
     }

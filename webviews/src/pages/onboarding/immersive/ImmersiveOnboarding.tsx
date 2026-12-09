@@ -203,12 +203,10 @@ export interface ImmersivePayload {
   featureFlags?: {
     pricingWall: boolean;
     mobileQR: boolean;
-    cloud: boolean;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
   mobileQRDataURI?: string | null;
   mobileQRURL?: string;
-  isSignedInToCmux?: boolean;
   /** Set while onboarding stepped aside for another app, panel or permission alert (System Settings, a sign-in). */
   handoffWait?: { reason: string; placement: string } | null;
 }
@@ -225,7 +223,6 @@ const HANDOFF_WAIT_STEPS: Record<string, { where: string; step: string }> = {
   passwordCSV: { where: "your browser", step: "Export your passwords, then choose the file." },
   passwordAuthorization: { where: "the password prompt", step: "Confirm with Touch ID or your Mac’s password." },
   agentSignIn: { where: "the sign-in window", step: "Finish signing in, then come back here." },
-  cmuxSignIn: { where: "your browser", step: "Sign in to cmux, then come back here." },
   checkout: { where: "your browser", step: "Finish on cmux.com, then come back here." },
   externalLink: { where: "another app", step: "Come back here when you’re done." },
 };
@@ -278,7 +275,6 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
   stages.push({ stageIndex: 4, label: "Import" });
   stages.push({ stageIndex: 5, label: "Make Yours" });
   if (state.featureFlags.pricingWall) stages.push({ stageIndex: 8, label: "Plans" });
-  if (state.featureFlags.cloud) stages.push({ stageIndex: 9, label: "Cloud" });
   stages.push({ stageIndex: 6, label: "Card" });
   return stages;
 }
@@ -433,7 +429,6 @@ function ImmersiveOnboardingPage({ client, initial }: { client: PageClient; init
       {state.stageIndex === 4 && <ImportStage state={state} send={send} />}
       {state.stageIndex === 5 && <PersonalizeStage state={state} send={send} />}
       {state.stageIndex === 8 && <PricingWallStage state={state} send={send} />}
-      {state.stageIndex === 9 && <CloudStage state={state} send={send} />}
       {state.stageIndex === 6 && <WelcomeCardStage state={state} send={send} onLaunchingChange={setFinaleLaunching} />}
     </div>
   );
@@ -902,12 +897,11 @@ function TourBottomHUD({
   );
 }
 
-const HIDDEN_AGENT_IDS = new Set(["chief", "codex-acp", "codex-app-server", "opencode-v2"]);
+const HIDDEN_AGENT_IDS = new Set(["chief", "codex-acp", "codex-app-server", "github-copilot", "opencode-v2"]);
 
 const AGENT_DISPLAY_NAMES: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  "github-copilot": "GitHub Copilot",
   opencode: "OpenCode",
   antigravity: "Antigravity",
   gemini: "Gemini CLI",
@@ -917,7 +911,6 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
 const AGENT_PRIORITY: Record<string, number> = {
   claude: 0,
   codex: 1,
-  "github-copilot": 2,
   opencode: 3,
   antigravity: 4,
 };
@@ -2182,77 +2175,6 @@ function PricingWallStage({ state, send }: { state: ImmersivePayload; send: Send
               ↵
             </span>
           </Button>
-        </div>
-      </div>
-
-      <StepDots state={state} send={send} />
-    </div>
-  );
-}
-
-function CloudStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  return (
-    <div className="imm-card-stage">
-      <div className="imm-glass-card">
-        <div className="imm-card-header">
-          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">cmux Cloud</h1>
-          <p className="imm-card-sub">
-            Run agents on remote Linux machines, sync sessions across devices, and keep work going while your Mac
-            sleeps.
-          </p>
-        </div>
-
-        <div className="imm-row-list">
-          <div className="imm-row">
-            <div className="imm-row-left">
-              <div>
-                <div className="imm-row-title">Cloud account</div>
-                <div className="imm-row-detail" data-ok={Boolean(state.isSignedInToCmux)}>
-                  {state.isSignedInToCmux ? "Signed in" : "Sign in to start Cloud machines"}
-                </div>
-              </div>
-            </div>
-            {state.isSignedInToCmux ? (
-              <span className="imm-status-ok">✓ Ready</span>
-            ) : (
-              <Button bare type="button" className="imm-subtle-capsule" onClick={() => send("cmuxSignIn")}>
-                Sign In
-              </Button>
-            )}
-          </div>
-        </div>
-
-        <div className="imm-perms-actions">
-          {state.isSignedInToCmux ? (
-            <Button
-              bare
-              type="button"
-              className="imm-primary-full"
-              onMouseEnter={() => send("playCue", { cue: "hover" })}
-              onClick={() => send("nextStage")}
-            >
-              <span>Continue</span>
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
-              </span>
-            </Button>
-          ) : (
-            <>
-              <Button
-                bare
-                type="button"
-                className="imm-primary-full"
-                onMouseEnter={() => send("playCue", { cue: "hover" })}
-                onClick={() => send("cmuxSignIn")}
-              >
-                Sign In to cmux Cloud
-              </Button>
-              <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-                Not Now
-              </Button>
-            </>
-          )}
         </div>
       </div>
 

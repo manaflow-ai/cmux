@@ -6,13 +6,9 @@ public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable
     public var pricingWall: Bool
     /// Shows the iOS QR screen (TestFlight) after Computer Use.
     public var mobileQR: Bool
-    /// Shows the cmux Cloud onboarding flow.
-    public var cloud: Bool
-
-    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false) {
+    public init(pricingWall: Bool = false, mobileQR: Bool = false) {
         self.pricingWall = pricingWall
         self.mobileQR = mobileQR
-        self.cloud = cloud
     }
 }
 
@@ -27,7 +23,6 @@ public extension ImmersiveStage {
         .importData,
         .personalize,
         .pricingWall,
-        .cloud,
         .welcomeCard,
     ]
 
@@ -42,7 +37,6 @@ public extension ImmersiveStage {
         case "card", "welcomecard", "welcome_card", "finale", "6": self = .welcomeCard
         case "mobileqr", "mobile_qr", "qr", "ios", "iphone", "testflight", "7": self = .mobileQR
         case "pricing", "pricingwall", "pricing_wall", "plans", "8": self = .pricingWall
-        case "cloud", "9": self = .cloud
         default: return nil
         }
     }
@@ -57,7 +51,6 @@ public extension ImmersiveOnboardingState {
         switch stage {
         case .mobileQR: featureFlags.mobileQR
         case .pricingWall: featureFlags.pricingWall
-        case .cloud: featureFlags.cloud
         default: true
         }
     }
@@ -105,19 +98,18 @@ public extension ImmersiveOnboardingState {
             onRecordFeatureFlagExposure?(.mobileQR)
         case .personalize:
             onRecordFeatureFlagExposure?(.pricingWall)
-            onRecordFeatureFlagExposure?(.cloud)
         default:
             break
         }
     }
 
     func recordExposureIfGated(_ entered: ImmersiveStage) {
-        if entered == .mobileQR || entered == .pricingWall || entered == .cloud {
+        if entered == .mobileQR || entered == .pricingWall {
             onRecordFeatureFlagExposure?(entered)
         }
     }
 
-    /// Wires live runtime feature flags, exposure reporting, billing checkout, and Cloud sign-in hooks.
+    /// Wires live runtime feature flags, exposure reporting, billing checkout, and account sign-in hooks.
     @discardableResult
     func bindRuntimeFeatureFlags(
         read: @escaping @MainActor () -> OnboardingFeatureFlags,
