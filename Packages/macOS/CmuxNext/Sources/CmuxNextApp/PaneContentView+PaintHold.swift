@@ -42,13 +42,13 @@ extension PaneContentView {
     /// `incoming` stays invisible until it paints; `outgoing` stays shown until then.
     /// A strip that hides with this swap stays, and `outgoing` keeps its place under it: the pane changes in
     /// one frame, when the swap shows (cx-f6i7).
-    func beginPaintHold(outgoing: NSView, incoming: NSView) {
+    func beginPaintHold(outgoing: NSView, incoming: NSView, untilTold: Bool = false) {
         if hidesStrip, !stripView.isHidden, !isBandActive, outgoing.frame.height > 0 {
             holdKeepsStrip = true
             // The host is not flipped: a fixed height on the strip's far side.
             outgoing.autoresizingMask = barPosition == .top ? [.width, .maxYMargin] : [.width, .minYMargin]
         }
-        paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, keepingPlaceIn: holdKeepsStrip ? nil : self, release: { [weak self] outgoing in
+        contentHost.shownAtPass = untilTold ? incoming : nil; paintHold.begin(outgoing: outgoing, incoming: incoming, in: contentHost, keepingPlaceIn: holdKeepsStrip ? nil : self, untilTold: untilTold, release: { [weak self] outgoing in
             guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
             retire(outgoing)
             (outgoing as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
@@ -59,7 +59,7 @@ extension PaneContentView {
             holdKeepsStrip = false
             paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) }; refreshContentFrame()
             refreshNativeToolOwner()
-            syncStripSiteChrome()
+            syncStripSiteChrome(); contentHost.shownAtPass = nil; stripView.releaseRow() // a row held for a drop follows its model with the swap
             guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it
             needsLayout = true
             layoutSubtreeIfNeeded()
@@ -74,7 +74,5 @@ extension PaneContentView {
     }
 
     /// Ends the hold: the outgoing view goes and the incoming one shows, in one frame.
-    func endPaintHold() {
-        paintHold.end()
-    }
+    func endPaintHold() { paintHold.end() }
 }

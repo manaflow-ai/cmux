@@ -80,7 +80,9 @@ public extension NSView {
         guard !isHidden else { return [] }
         if let surface = self as? any PaneCommitSurface { return [surface] }
         if let hosting = self as? any PaneCommitSurfaceHosting { return hosting.commitSurfaces }
-        guard let top = paneCommitMotionTop, top !== self else { return [] }
+        // A view kept unseen for the pass draws for it: the view over it leaves in that pass (`PaneContentAreaView.shownAtPass`).
+        let unseen = paneCommitMotionArea.flatMap { area in area.shownAtPass.flatMap { $0.superview === area && !$0.isHidden ? $0 : nil } }
+        guard let top = unseen ?? paneCommitMotionTop, top !== self else { return [] }
         if let surface = top as? any PaneCommitSurface { return [surface] }
         return (top as? any PaneCommitSurfaceHosting)?.commitSurfaces ?? []
     }

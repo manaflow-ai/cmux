@@ -24,12 +24,8 @@ extension PaneController {
     /// retries the destination's current selection, so selection changes and teardown cancel the
     /// transfer without retaining a request for the old tab.
     func canTakeContent(_ key: String) -> Bool {
-        guard let source = services.cache.lastPresenter(of: key) as? PaneController,
-              source !== self, !source.isSuspended else { return true }
-        if let moving = source.existingContent(for: key)?.view,
-           source.view.paintHold.kept === moving {
-            return source.view.paintHold.endForSubagentPage() // a subagent pane's chat docks now, not held there
-        }
+        guard let source = services.cache.lastPresenter(of: key) as? PaneController, source !== self, !source.isSuspended else { return true }
+        if let moving = source.existingContent(for: key)?.view, source.view.paintHold.kept === moving { return source.view.paintHold.endForSubagentPage() } // a subagent pane's chat docks now, not held there; a pane that keeps a dropped tab until its new pane's pass keeps it (`holdForDrop`)
         guard source.currentTabKey == key,
               source.stripIsStale || !source.selectedContentIsAlive else { return true }
         // Do not show recursively: reciprocal warm transfers must keep progressing, and a cold

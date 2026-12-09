@@ -121,6 +121,13 @@ public final class PaneContentAreaView: NSView {
     /// Whether a hold is on now (a keyboard resize moves the pane).
     public var isHolding: Bool { heldSize != nil }
 
+    /// The view the pass that shows a layout change will show in this area, in it and unseen until then, under the
+    /// view that shows now (a pane that keeps a dropped tab's view until the pass that places that tab's new pane).
+    /// That change waits for this view's surfaces, not for those of the view that shows now
+    /// (`NSView.paneCommitSurfaces()`): the pass shows this one, at the size the change gives the pane.
+    /// Set by the pane for such a hold, and cleared when the hold ends.
+    public weak var shownAtPass: NSView?
+
     /// The rect `view` takes when it fills the area: the area's bounds. A container that hears the hold
     /// (``PaneMotionHoldFollowing``) and joins it now (a tab switch) comes in at the rect the area had when the hold
     /// began, so what it measures on its way in (a terminal's rest size) is from that size; the area gives it its bounds

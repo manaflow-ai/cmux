@@ -8,6 +8,10 @@ import CmuxNextDesign
 /// - Its pane leaves: a close took the strip's last tabs out of its model, and the pane still shows until the layout's
 ///   next frame hides it. The strip keeps the tabs it shows, so the tab and its pane go in one frame. Without this the
 ///   pane showed for a frame with an empty tab bar. When the pane shows again (a refused close) the strip syncs once.
+/// - Its pane holds the row (``TabStripView/holdsRow``): a drop on a pane's edge took the shown tab to a pane that the
+///   layout has not placed yet. The view of that tab stays in this pane until the pass that places the new one, and so
+///   does the row: without this the row showed the next tab selected over the old tab's content for the frames
+///   between. The pane releases the row in that pass (``TabStripView/releaseRow()``), which syncs it once.
 @MainActor
 final class TabStripSyncHold {
     /// The model changed while the strip was out of sight.
@@ -25,6 +29,7 @@ final class TabStripSyncHold {
             changedOutOfSight = true
             return true
         }
+        if strip.holdsRow { return true }
         let model = strip.model
         guard model.tabs.isEmpty, !strip.cells.isEmpty, atRest(), model.departures.isDisjoint(with: strip.cells.keys),
               strip.isInALeavingPane else { return false }

@@ -302,7 +302,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         #endif
         let wasApplying = isApplying
         isApplying = true
-        defer { isApplying = wasApplying }
+        defer { isApplying = wasApplying; if !wasApplying { for pane in panes.values { pane.armDropHold() } } } // a pane that keeps a dropped tab until its new pane's pass (`PaneController.holdForDrop`): the new pane is made by now
         LayoutSizingCoordinator.syncCapabilities(on: layoutModel, daemon: daemon, edgeDocks: appliedTree.edgeDocks, rows: appliedTree.rows)
         layoutModel.apply(screens: result.screens)
         #if DEBUG

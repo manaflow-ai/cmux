@@ -182,6 +182,16 @@ public final class TabStripView: NSView {
     private(set) var isShownInWindow = false
     /// When the strip does not follow its model at once (out of sight, a pane that leaves), and the sync it owes then.
     let syncHold = TabStripSyncHold()
+    /// The strip keeps the row it shows whatever its model takes, until ``releaseRow()``: the pane a drop took the
+    /// shown tab from keeps that tab's view until the pass that shows the drop's new pane, and its tab row with it
+    /// (``TabStripSyncHold``). Set by the pane, which releases it in that pass.
+    public var holdsRow = false
+    /// The row follows its model again, now: the one sync it owes.
+    public func releaseRow() {
+        guard holdsRow else { return }
+        holdsRow = false
+        syncFromModel()
+    }
     /// An appearance or scale change came while hidden; applied when shown.
     private var appearanceIsStale = false
     /// Group chips, bands, drag, and optimistic membership.
