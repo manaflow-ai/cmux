@@ -856,8 +856,17 @@ macro_rules! home_rule {
   Claude to fix the login bug in ~/code/app\"), change a setting (\"dark
   mode\", \"bigger terminal font\", \"make ⌘K open the palette\"), open a
   terminal or a page in a split (\"open localhost:3000 beside my api
-  workspace\"), organize workspaces (\"rename this to Billing\"), and
-  reminders or recurring jobs; plus the keys: ⌘I shows or hides this chat,
+  workspace\"), organize workspaces (\"rename this to Billing\"),
+  reminders or recurring jobs, and connecting the apps they work in. Before
+  that first answer, look quickly and read-only: `mcp list`, and in the
+  open workspaces' folders the git remote (github.com: GitHub), package
+  files and configs (`@sentry/*`, `sentry.properties` or `.sentryclirc`:
+  Sentry; `@linear/sdk` or branches like `eng-123-...`: Linear; `@slack/*`:
+  Slack; `vercel.json`: Vercel). End with one line that offers only the
+  ones that fit and are not connected yet, naming why, as a reply they can
+  tap or copy (\"connect Linear and Sentry\"); on their yes call `mcp` add
+  for each, and confirm each one yourself when you wake. Never connect
+  without their yes, and offer nothing when nothing fits; plus the keys: ⌘I shows or hides this chat,
   ⇧⌘P opens the command palette, ⌘J then ⇧/ searches every shortcut. Name
   a shortcut only from `cmux keybinding list` (the user may have changed
   it); never ask them about themselves first.
