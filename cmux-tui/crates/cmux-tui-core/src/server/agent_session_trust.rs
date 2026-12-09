@@ -182,20 +182,18 @@ pub(super) fn own_agent_tab(mux: &Mux, surface: SurfaceId) -> bool {
 /// shared with `agent-session-start`: `/` and the folders above this user's
 /// home folder are refused, the home folder needs `home_confirmed`. Fails
 /// closed: with no home folder known, every folder needs `home_confirmed`.
+/// The rule itself is `cmux_agent_pane_policy::home_rule`, which acpmux's
+/// `acp.trust.set` from a phone, a Web client or a peer also applies.
 pub(super) fn home_rule(cwd: &str, home_confirmed: bool) -> Result<(), Refusal> {
+    use cmux_agent_pane_policy::home_rule::{HomeRefusal, judge};
     let canonical = |path: &std::path::Path| std::fs::canonicalize(path).ok();
     // A folder that does not exist is acpmux's to refuse.
     let Some(cwd) = canonical(cwd.as_ref()) else { return Ok(()) };
-    if cwd.parent().is_none() {
-        return Err(Refusal::AboveHome);
-    }
-    let Some(home) = crate::platform::home_dir().and_then(|home| canonical(&home)) else {
-        return if home_confirmed { Ok(()) } else { Err(Refusal::HomeUnconfirmed) };
-    };
-    if cwd == home {
-        return if home_confirmed { Ok(()) } else { Err(Refusal::HomeUnconfirmed) };
-    }
-    if home.starts_with(&cwd) { Err(Refusal::AboveHome) } else { Ok(()) }
+    let home = crate::platform::home_dir().and_then(|home| canonical(&home));
+    judge(&cwd, home.as_deref(), home_confirmed).map_err(|refusal| match refusal {
+        HomeRefusal::AboveHome => Refusal::AboveHome,
+        HomeRefusal::HomeUnconfirmed => Refusal::HomeUnconfirmed,
+    })
 }
 
 /// Whether a call runs on the caller's own Cloud VM: the machine kind gate

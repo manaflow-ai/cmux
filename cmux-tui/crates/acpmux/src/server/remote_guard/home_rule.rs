@@ -1,0 +1,90 @@
+//! The home folder rule of an `acp.trust.set` from a connection that is not the unix socket (T45):
+//! the rule the Mac's pane and the daemon's `agent-session-trust` hold, from one definition
+//! (`cmux_agent_pane_policy::home_rule`), so a phone, a Web client or a peer daemon records a
+//! folder's trust only where the Mac itself would.
+//!
+//! - An answer that trusts `/` or a folder above this user's home folder is refused
+//!   (`trust.above_home`).
+//! - One that trusts the home folder itself needs `homeConfirmed: true`, the client's word that the
+//!   person chose the home folder as the chat's folder (`trust.home_unconfirmed`).
+//! - Only an answer that trusts is judged, as the daemon judges it: Don't Trust and Undo stay open
+//!   for any folder.
+//!
+//! The folder is judged once it is canonical (symlinks, `..` and a trailing slash resolved, in the
+//! spelling the filesystem stores), and before the Web roots, so every client is refused for the
+//! same reason. The Web's own rules still follow it: a folder outside the roots, and any trust
+//! answer from the Web (`trust.remote`).
+//!
+//! Not held: the unix socket (the person's CLI, the app's own calls, and the daemon, whose
+//! `agent-session-trust` judged the rule before it asks), and the Mac app's own pane, proven by
+//! this launch's app token (`ConnAuth::LocalApp`), whose host holds the same line with its roots
+//! (`AcpmuxPathPolicy`). The owner's phone served as the pane (`ConnAuth::Device`) is held.
+
+use std::path::{Path, PathBuf};
+
+use cmux_agent_pane_policy::home_rule::{HomeRefusal, judge};
+use serde_json::{Value, json};
+
+use crate::hub::Hub;
+use crate::no_panic::LockExt as _;
+use crate::rpc::RpcError;
+use crate::server::{ConnAuth, Origin};
+use crate::trust::Level;
+
+/// The refusal of a trust answer for `/` or a folder above the home folder.
+pub(crate) const ABOVE_HOME: &str = "trust.above_home";
+/// The refusal of a trust answer for the home folder the person did not choose.
+pub(crate) const HOME_UNCONFIRMED: &str = "trust.home_unconfirmed";
+/// The `acp.trust.set` key that says the person chose the home folder as the chat's folder.
+const HOME_CONFIRMED: &str = "homeConfirmed";
+
+impl Hub {
+    /// Names the home folder a remote trust answer is judged against, in place of this user's
+    /// (tests use their own). None: this user's again.
+    pub fn set_trust_home(&self, home: Option<PathBuf>) {
+        *self.trust_home.lock_or_recover() = home;
+    }
+}
+
+/// Whether an `acp.trust.set` from `origin`, proven by `auth`, is held to the rule.
+fn held(origin: Origin, auth: ConnAuth) -> bool {
+    origin != Origin::Local && !(origin == Origin::LocalApp && auth == ConnAuth::LocalApp)
+}
+
+/// Judges `params`, an `acp.trust.set` whose folder is `canonical` (`folder_path::canonical_dir`).
+pub(super) async fn check(
+    hub: &Hub,
+    origin: Origin,
+    auth: ConnAuth,
+    params: &Value,
+    canonical: &str,
+) -> Result<(), RpcError> {
+    if !held(origin, auth) {
+        return Ok(());
+    }
+    let confirmed = match params.get(HOME_CONFIRMED) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(confirmed)) => *confirmed,
+        Some(_) => return Err(RpcError::invalid_params("homeConfirmed must be true or false")),
+    };
+    if params.get("level").and_then(Value::as_str).and_then(Level::parse) != Some(Level::Trusted) {
+        return Ok(());
+    }
+    let home = home(hub).await;
+    judge(Path::new(canonical), home.as_deref(), confirmed).map_err(|refusal| {
+        let reason = match refusal {
+            HomeRefusal::AboveHome => ABOVE_HOME,
+            HomeRefusal::HomeUnconfirmed => HOME_UNCONFIRMED,
+        };
+        RpcError::invalid_params(refusal.message())
+            .with_data(json!({"reason": reason, "cwd": canonical}))
+    })
+}
+
+/// The home folder the rule compares with, in the filesystem's spelling (as `canonical_dir`
+/// spells the folder); None when none is known, and then the rule fails closed.
+async fn home(hub: &Hub) -> Option<PathBuf> {
+    let named = hub.trust_home.lock_or_recover().clone();
+    let home = named.or_else(dirs::home_dir)?;
+    super::fs_spelling(&home.to_string_lossy()).await
+}
