@@ -23,10 +23,11 @@ extension SidebarModel {
         Task { [weak self] in
             for await items in ObservationStream({ [weak self] in
                 // Placed in a band, or anywhere in the sidebar document (a group or a machine list): never this window's
-                // rows, which its workspace membership filters, so every window's feed tells the same.
-                (Self.topItems(chief: chief) + additional(), self.map { $0.layout.firstItem(with: .builtIn(.chief)) != nil } == true
+                // rows, which its workspace membership filters, so every window's feed tells the same. Each is a keyed
+                // read (`layoutRefs`, `placesItem`): a workspace made, closed or moved wakes none of them.
+                (Self.topItems(chief: chief) + additional(), self.map { $0.layoutRefs.places(.builtIn(.chief)) } == true
                     || document()?.placesItem(with: .builtIn(.chief)) == true,
-                 self.map { model in SidebarTransientItem.chiefAnchors.contains { model.layout.firstItem(with: $0) != nil } } == true)
+                 self.map { model in SidebarTransientItem.chiefAnchors.contains { model.layoutRefs.places($0) } } == true)
             }) {
                 guard let self else { return }
                 if transientTopItems != items.0 { transientTopItems = items.0 }

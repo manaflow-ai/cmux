@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import { termCwd } from "../apps/machine/src/term-cwd.ts";
+import { resolveTermCwd, termCwd } from "../apps/machine/src/term-cwd.ts";
 import { CloudClient } from "../packages/client/src/index.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -143,4 +143,28 @@ test("termCwd: the first place that is a folder, home when none is", () => {
   expect(termCwd(home, ["chats/c1"])).toBe(join(home, "chats", "c1"));
   expect(termCwd(home, [join(home, "gone"), null])).toBe(home);
   expect(termCwd(home, [])).toBe(home);
+});
+
+test("resolveTermCwd: resolves asynchronously and passes over a stalled path (dead projection) within its timeout", async () => {
+  const home = join(dataDir, "home-async");
+  mkdirSync(join(home, "chats", "c2"), { recursive: true });
+  expect(await resolveTermCwd(home, [join(home, "gone"), "~/chats/c2"])).toBe(join(home, "chats", "c2"));
+  // A stalled projected mount never blocks forever: past timeoutMs, it moves on to the next candidate or home.
+  const t0 = Date.now();
+  const stuck = join(home, "stalled-nfs");
+  const got = await resolveTermCwd(home, [stuck, join(home, "chats", "c2")], {
+    timeoutMs: 60,
+    stat: async (p) => {
+      if (p === stuck) return new Promise(() => {});
+      return { isDirectory: () => p === join(home, "chats", "c2") };
+    },
+  });
+  expect(got).toBe(join(home, "chats", "c2"));
+  expect(Date.now() - t0).toBeLessThan(1_000);
+  // With no healthy candidate, falls back to home.
+  const fallback = await resolveTermCwd(home, [stuck], {
+    timeoutMs: 60,
+    stat: () => new Promise(() => {}),
+  });
+  expect(fallback).toBe(home);
 });

@@ -1,35 +1,86 @@
-import type { Unsubscribe } from "../transport.js";
-import { utf8ByteLength } from "../transport-limits.js";
+import type { DispatchGuard, OnDispatched, Unsubscribe } from "../transport.js";
+import {
+  MAX_INBOUND_MESSAGE_BYTES,
+  MAX_OUTBOUND_MESSAGE_BYTES,
+  MAX_PENDING_BYTES,
+  MAX_PENDING_MESSAGES,
+  MAX_PREAUTH_MESSAGE_BYTES,
+  positiveLimit,
+  utf8ByteLength,
+} from "../transport-limits.js";
 import { parseWireJson } from "../wire-json.js";
 
-export interface WebSocketLifecycleSocket {
+interface WebSocketEventMap {
+  open: unknown;
+  message: { data: unknown };
+  close: { code?: number; reason?: string };
+  error: unknown;
+}
+
+interface WebSocketLifecycleSocket {
   readonly readyState: number;
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  addEventListener?<Kind extends keyof WebSocketEventMap>(
+    type: Kind,
+    listener: (event: WebSocketEventMap[Kind]) => void,
+  ): void;
+  on?(type: string, listener: (...args: unknown[]) => void): void;
 }
 
-export interface WebSocketLifecycleCloseEvent {
+interface WebSocketLifecycleCloseEvent {
   readonly code?: number;
   readonly reason?: string;
 }
 
-export interface WebSocketLifecycleChallenge {
+interface WebSocketLifecycleChallenge {
   readonly id: bigint;
   readonly code: string;
   readonly peer: string;
   readonly expiresIn: number;
 }
 
-export interface WebSocketLifecycleOptions {
+interface WebSocketLimits {
+  readonly maxInboundMessageBytes: number;
+  readonly maxOutboundMessageBytes: number;
+  readonly maxPendingBytes: number;
+  readonly maxPendingMessages: number;
+  readonly maxPreauthenticationMessageBytes: number;
+}
+
+export function resolveWebSocketLimits(options: Partial<WebSocketLimits>): WebSocketLimits {
+  return {
+    maxInboundMessageBytes: positiveLimit(
+      "maxInboundMessageBytes", options.maxInboundMessageBytes, MAX_INBOUND_MESSAGE_BYTES,
+    ),
+    maxOutboundMessageBytes: positiveLimit(
+      "maxOutboundMessageBytes", options.maxOutboundMessageBytes, MAX_OUTBOUND_MESSAGE_BYTES,
+    ),
+    maxPendingBytes: positiveLimit("maxPendingBytes", options.maxPendingBytes, MAX_PENDING_BYTES),
+    maxPendingMessages: positiveLimit(
+      "maxPendingMessages", options.maxPendingMessages, MAX_PENDING_MESSAGES,
+    ),
+    maxPreauthenticationMessageBytes: positiveLimit(
+      "maxPreauthenticationMessageBytes",
+      options.maxPreauthenticationMessageBytes,
+      MAX_PREAUTH_MESSAGE_BYTES,
+    ),
+  };
+}
+
+interface PendingMessage {
+  readonly json: string;
+  readonly bytes: number;
+  readonly onDispatched: OnDispatched;
+  readonly dispatchGuard: DispatchGuard | undefined;
+}
+
+interface WebSocketLifecycleOptions {
   readonly socket: WebSocketLifecycleSocket;
   readonly authToken?: string;
-  readonly maxInboundMessageBytes: number;
-  readonly maxPreauthenticationMessageBytes: number;
+  readonly limits: WebSocketLimits;
   readonly createError: (message: string) => Error;
   readonly createAuthenticationRejectedError: () => Error;
-  readonly flushPending: () => void;
-  readonly clearPending: () => void;
-  readonly deliverMessage: (json: string) => void;
   readonly onPairingChallenge?: (challenge: WebSocketLifecycleChallenge) => void;
   readonly onPairingCredential?: (credential: string) => void;
   readonly onAuthenticationRejected?: () => void;
@@ -37,23 +88,23 @@ export interface WebSocketLifecycleOptions {
 
 type WebSocketHandshakeMode = "pairing" | "credential";
 
-/** Shared authentication and terminal-state owner for public WebSocket adapters. */
+/** Shared frame transport and authentication for the public WebSocket adapters. */
 export class WebSocketLifecycle {
   private readonly socket: WebSocketLifecycleSocket;
   private readonly authToken: string | undefined;
   private readonly handshakeMode: WebSocketHandshakeMode;
-  private readonly maxInboundMessageBytes: number;
-  private readonly maxPreauthenticationMessageBytes: number;
+  private readonly limits: WebSocketLimits;
   private readonly createError: (message: string) => Error;
   private readonly createAuthenticationRejectedError: () => Error;
-  private readonly flushPending: () => void;
-  private readonly clearPending: () => void;
-  private readonly deliverMessage: (json: string) => void;
   private readonly onPairingChallenge: WebSocketLifecycleOptions["onPairingChallenge"];
   private readonly onPairingCredential: WebSocketLifecycleOptions["onPairingCredential"];
   private readonly onAuthenticationRejected: WebSocketLifecycleOptions["onAuthenticationRejected"];
+  private readonly pending: PendingMessage[] = [];
+  private readonly messages = new Set<(json: string) => void>();
   private readonly errorHandlers = new Set<(error: Error) => void>();
   private readonly closeHandlers = new Set<() => void>();
+  private pendingBytes = 0;
+  private flushing = false;
   private authenticated = false;
   private closing = false;
   private closed = false;
@@ -64,28 +115,86 @@ export class WebSocketLifecycle {
     this.handshakeMode = options.authToken === undefined
       ? "pairing"
       : "credential";
-    this.maxInboundMessageBytes = options.maxInboundMessageBytes;
-    this.maxPreauthenticationMessageBytes = options.maxPreauthenticationMessageBytes;
+    this.limits = options.limits;
     this.createError = options.createError;
     this.createAuthenticationRejectedError =
       options.createAuthenticationRejectedError;
-    this.flushPending = options.flushPending;
-    this.clearPending = options.clearPending;
-    this.deliverMessage = options.deliverMessage;
     this.onPairingChallenge = options.onPairingChallenge;
     this.onPairingCredential = options.onPairingCredential;
     this.onAuthenticationRejected = options.onAuthenticationRejected;
   }
 
-  get terminal(): boolean {
+  attachListeners(unsupportedMessage: string): void {
+    const listen = <Kind extends keyof WebSocketEventMap>(
+      type: Kind,
+      handler: (event: WebSocketEventMap[Kind], ...args: unknown[]) => void,
+    ): void => {
+      if (this.socket.addEventListener) {
+        this.socket.addEventListener(type, handler);
+        return;
+      }
+      if (this.socket.on) {
+        this.socket.on(type, handler as (...args: unknown[]) => void);
+        return;
+      }
+      throw this.createError(unsupportedMessage);
+    };
+
+    listen("open", () => this.open());
+    listen("message", (event) => this.receive(event));
+    listen("error", (event) => this.receiveError(event));
+    listen("close", (event, reason) => this.finish(event, reason));
+  }
+
+  sendCancellable(
+    json: string,
+    onDispatched: OnDispatched,
+    dispatchGuard?: DispatchGuard,
+  ): Unsubscribe {
+    this.assertOpen();
+    const bytes = utf8ByteLength(json);
+    if (bytes > this.limits.maxOutboundMessageBytes) {
+      throw this.createError(
+        `outbound message exceeds ${this.limits.maxOutboundMessageBytes} bytes`,
+      );
+    }
+    const mustBuffer =
+      !this.canDispatch
+      || this.flushing
+      || this.pending.length > 0;
+    if (
+      mustBuffer
+      && (this.pending.length >= this.limits.maxPendingMessages
+        || bytes > this.limits.maxPendingBytes - this.pendingBytes)
+    ) {
+      throw this.createError("pending WebSocket message buffer is full");
+    }
+    const message = { json, bytes, onDispatched, dispatchGuard };
+    this.pending.push(message);
+    this.pendingBytes += bytes;
+    if (this.canDispatch) this.flushPending();
+    return () => {
+      const index = this.pending.indexOf(message);
+      if (index < 0) return;
+      this.pending.splice(index, 1);
+      this.pendingBytes -= bytes;
+    };
+  }
+
+  onMessage(handler: (json: string) => void): Unsubscribe {
+    this.messages.add(handler);
+    return () => this.messages.delete(handler);
+  }
+
+  private get terminal(): boolean {
     return this.closing || this.closed;
   }
 
-  get canDispatch(): boolean {
+  private get canDispatch(): boolean {
     return !this.terminal && this.authenticated && this.socket.readyState === 1;
   }
 
-  assertOpen(): void {
+  private assertOpen(): void {
     if (this.terminal) throw this.createError("WebSocket transport is closed");
   }
 
@@ -100,7 +209,7 @@ export class WebSocketLifecycle {
     return () => this.closeHandlers.delete(handler);
   }
 
-  open(): void {
+  private open(): void {
     if (this.terminal) return;
     if (this.authToken === undefined) {
       this.sendPreamble(
@@ -119,7 +228,7 @@ export class WebSocketLifecycle {
     this.flushPending();
   }
 
-  receive(event: unknown): void {
+  private receive(event: unknown): void {
     if (this.terminal) return;
     const data =
       event && typeof event === "object" && "data" in event
@@ -134,8 +243,8 @@ export class WebSocketLifecycle {
       return;
     }
     const maximum = this.authenticated
-      ? this.maxInboundMessageBytes
-      : this.maxPreauthenticationMessageBytes;
+      ? this.limits.maxInboundMessageBytes
+      : this.limits.maxPreauthenticationMessageBytes;
     if (utf8ByteLength(data) > maximum) {
       this.failAndClose(
         this.createError(`WebSocket message exceeds ${maximum} bytes`),
@@ -151,13 +260,13 @@ export class WebSocketLifecycle {
     this.deliverMessage(data);
   }
 
-  receiveError(event: unknown): void {
+  private receiveError(event: unknown): void {
     if (this.terminal) return;
     void event;
     this.fail(this.createError("WebSocket transport error"));
   }
 
-  dispatch(
+  private dispatch(
     json: string,
     onDispatched: () => void = () => undefined,
     dispatchGuard: () => boolean = () => true,
@@ -180,7 +289,7 @@ export class WebSocketLifecycle {
     this.socket.close();
   }
 
-  finish(
+  private finish(
     eventOrCode?: WebSocketLifecycleCloseEvent | number,
     rawReason?: unknown,
   ): void {
@@ -188,7 +297,7 @@ export class WebSocketLifecycle {
     this.closing = true;
     this.closed = true;
     const event = normalizeCloseEvent(eventOrCode, rawReason);
-    const callbacks: Array<() => void> = [this.clearPending];
+    const callbacks: Array<() => void> = [() => this.clearPending()];
     if (
       this.handshakeMode === "credential"
       && event?.code === 1008
@@ -201,11 +310,40 @@ export class WebSocketLifecycle {
     invokeCallbacks(callbacks);
   }
 
+  private flushPending(): void {
+    if (this.flushing || !this.canDispatch) return;
+    this.flushing = true;
+    try {
+      while (this.canDispatch && this.pending.length > 0) {
+        const message = this.pending.shift()!;
+        this.pendingBytes -= message.bytes;
+        const result = this.dispatch(
+          message.json,
+          message.onDispatched,
+          message.dispatchGuard,
+        );
+        if (result === "vetoed") continue;
+        if (result === "failed") return;
+      }
+    } finally {
+      this.flushing = false;
+    }
+  }
+
+  private clearPending(): void {
+    this.pending.length = 0;
+    this.pendingBytes = 0;
+  }
+
+  private deliverMessage(json: string): void {
+    for (const handler of this.messages) handler(json);
+  }
+
   private sendPreamble(kind: "pairing" | "authentication", json: string): boolean {
-    if (utf8ByteLength(json) > this.maxPreauthenticationMessageBytes) {
+    if (utf8ByteLength(json) > this.limits.maxPreauthenticationMessageBytes) {
       this.failAndClose(
         this.createError(
-          `WebSocket ${kind} preamble exceeds ${this.maxPreauthenticationMessageBytes} bytes`,
+          `WebSocket ${kind} preamble exceeds ${this.limits.maxPreauthenticationMessageBytes} bytes`,
         ),
         1009,
         "message too large",
@@ -246,7 +384,7 @@ export class WebSocketLifecycle {
       if (typeof credential === "string") {
         this.authenticated = true;
         invokeCallbacks([
-          this.flushPending,
+          () => this.flushPending(),
           ...(this.onPairingCredential
             ? [() => this.onPairingCredential!(credential)]
             : []),

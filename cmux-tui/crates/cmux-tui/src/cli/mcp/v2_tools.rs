@@ -573,7 +573,8 @@ impl V2Tool {
             text.push_str(
                 " Lists this Mac's workspaces, then each connected Cloud machine's (from the cmux \
                  app), marked origin cloud with machine_id, machine_name and target \
-                 machine:<id>; pass machine to list one Cloud machine's. A Cloud workspace is \
+                 machine:<id>; pass machine to list one Cloud machine's. The pinned argument \
+                 keeps only rows with that sidebar pin state. A Cloud workspace is \
                  named by machine_id and id together: machines made from one image share ids.",
             );
         }

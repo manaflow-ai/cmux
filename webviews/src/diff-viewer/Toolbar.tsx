@@ -5,9 +5,17 @@ import { BranchBasePicker, branchPickerStateKey, type BranchPickerPayload } from
 import { type DiffItem } from "../diff-stream";
 import { Icon, type IconName } from "../icons";
 import { type DiffViewerOptions } from "../pierre-options";
-import { FloatingToolbar, JumpToFilePalette, SourceMenu, ViewMenuButton } from "../DiffToolbar";
+import {
+  FloatingToolbar,
+  JumpToFilePalette,
+  OverflowMenuRow,
+  SourceMenu,
+  ViewMenuButton,
+  ViewMenuSubmenu,
+} from "../DiffToolbar";
 import {
   diffLineTotals,
+  displayMenuItems,
   jumpToFileShown,
   NO_HOST_CAPABILITIES,
   overflowMenuItems,
@@ -16,6 +24,7 @@ import {
   type PlainEnglishPill,
   toolbarPillButtons,
   type OverflowCapabilities,
+  type OverflowMenuItem,
   type OverflowMenuItemId,
   type PillButtonId,
   type SourceTarget,
@@ -199,8 +208,10 @@ export function DiffPill({
       onMenuItem={onMenuItem}
       viewMenu={
         <ViewOptionsMenuRows
+          displayItems={displayMenuItems(state.options, capabilities)}
           externalURL={externalURL}
           label={label}
+          onMenuItem={onMenuItem}
           onSetOption={onSetOption}
           onToggleHideViewed={() =>
             dispatch({ type: "set-file-filter", filter: { hideViewed: !state.fileFilter.hideViewed } })
@@ -213,17 +224,21 @@ export function DiffPill({
   );
 }
 
-/** View options the reference menu does not list, kept under a separator. */
+/** View actions and the grouped Display submenu, kept under a separator. */
 function ViewOptionsMenuRows({
+  displayItems,
   externalURL,
   label,
+  onMenuItem,
   onSetOption,
   onToggleHideViewed,
   state,
   viewedDetail,
 }: {
+  displayItems: OverflowMenuItem[];
   externalURL: string | null;
   label: DiffViewerLabelResolver;
+  onMenuItem: (id: OverflowMenuItemId) => void;
   onSetOption: (key: keyof DiffViewerOptions, value: any) => void;
   onToggleHideViewed: () => void;
   state: AppState;
@@ -248,47 +263,53 @@ function ViewOptionsMenuRows({
         label={label("hideViewedFiles")}
         onClick={onToggleHideViewed}
       />
-      <ViewMenuButton
-        checked={state.options.groupByKind}
-        icon="files"
-        label={label("groupFilesByKind")}
-        onClick={() => onSetOption("groupByKind", !state.options.groupByKind)}
-      />
-      <ViewMenuButton
-        checked={state.options.showBackgrounds}
-        icon="background"
-        label={label("showBackgrounds")}
-        onClick={() => onSetOption("showBackgrounds", !state.options.showBackgrounds)}
-      />
-      <ViewMenuButton
-        checked={state.options.lineNumbers}
-        icon="numbers"
-        label={label("showLineNumbers")}
-        onClick={() => onSetOption("lineNumbers", !state.options.lineNumbers)}
-      />
-      <div className="menu-item menu-segment">
-        <Icon name="bars" />
-        <span className="menu-label">{label("indicatorStyle")}</span>
-        <span className="menu-segment-controls">
-          {[
-            { value: "bars", icon: "bars", label: label("bars") },
-            { value: "classic", icon: "classic", label: label("classic") },
-            { value: "none", icon: "none", label: label("none") },
-          ].map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className="segment-button"
-              title={option.label}
-              aria-label={option.label}
-              aria-pressed={state.options.diffIndicators === option.value}
-              onClick={() => onSetOption("diffIndicators", option.value)}
-            >
-              <Icon name={option.icon as IconName} />
-            </button>
-          ))}
-        </span>
-      </div>
+      <ViewMenuSubmenu icon="background" id="display" label={label("display")}>
+        {displayItems.map((item) => (
+          <OverflowMenuRow key={item.id} item={item} label={label} onChoose={() => onMenuItem(item.id)} />
+        ))}
+        <ViewMenuButton
+          checked={state.options.lineNumbers}
+          icon="numbers"
+          label={label("showLineNumbers")}
+          onClick={() => onSetOption("lineNumbers", !state.options.lineNumbers)}
+        />
+        <ViewMenuButton
+          checked={state.options.showBackgrounds}
+          icon="background"
+          label={label("showBackgrounds")}
+          onClick={() => onSetOption("showBackgrounds", !state.options.showBackgrounds)}
+        />
+        <ViewMenuButton
+          checked={state.options.groupByKind}
+          icon="files"
+          label={label("groupFilesByKind")}
+          onClick={() => onSetOption("groupByKind", !state.options.groupByKind)}
+        />
+        <hr className="menu-separator" />
+        <div className="menu-item menu-segment">
+          <Icon name="bars" />
+          <span className="menu-label">{label("indicatorStyle")}</span>
+          <span className="menu-segment-controls">
+            {[
+              { value: "bars", icon: "bars", label: label("bars") },
+              { value: "classic", icon: "classic", label: label("classic") },
+              { value: "none", icon: "none", label: label("none") },
+            ].map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className="segment-button"
+                title={option.label}
+                aria-label={option.label}
+                aria-pressed={state.options.diffIndicators === option.value}
+                onClick={() => onSetOption("diffIndicators", option.value)}
+              >
+                <Icon name={option.icon as IconName} />
+              </button>
+            ))}
+          </span>
+        </div>
+      </ViewMenuSubmenu>
     </>
   );
 }

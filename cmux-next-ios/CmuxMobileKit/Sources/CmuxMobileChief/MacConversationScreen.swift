@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxSpinner
+import CmuxTelemetryUplink
 import Observation
 import SwiftUI
 
@@ -31,7 +32,9 @@ struct MacConversationScreen: View {
         return kept
     }
 
-    var body: some View {
+    var body: some View { screenBody.tracksFeatureUsage(.chat) }
+
+    @ViewBuilder private var screenBody: some View {
         Group {
             // One branch for the kept and the live session: the screen stays as it goes live.
             // A failed first open shows the conversation too (its title, what this phone kept and

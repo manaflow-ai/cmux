@@ -39,13 +39,18 @@ extension DaemonConnection {
     private func fetchSnapshot() async throws -> (tree: DaemonTree, barrier: UInt64) {
         guard let ready else { throw DaemonError.notConnected }
         DaemonLaunchTimings.shared.mark("daemon.snapshot_start")
-        defer { DaemonLaunchTimings.shared.mark("daemon.snapshot_end") }
+        treeFetchBegan()
+        defer {
+            DaemonLaunchTimings.shared.mark("daemon.snapshot_end")
+            treeFetchEnded()
+        }
         // Saved groups and personal state are their own reads, sent with
         // the tree in one round trip. Their changes emit `tree-changed` and
         // `personal-changed`, which trigger this snapshot again; an event
         // between the replies is past the tree's barrier, so it still applies.
         let savedGroups = identity?.supports(DaemonCapability.savedTabGroups.rawValue) == true
         let personal = identity?.supports(DaemonCapability.profiles.rawValue) == true
+        noteTreeRequest()
         var lines = [PipelinedLine(ListWorkspacesRequest())]
         if savedGroups { lines.append(PipelinedLine(ListSavedTabGroupsRequest())) }
         if personal { lines.append(PipelinedLine(ListPersonalRequest())) }
@@ -62,6 +67,9 @@ extension DaemonConnection {
         if personal {
             tree.personal = try WireCoding.decodeResponse(ListPersonalRequest.Response.self, from: replies.removeFirst().get().line)
         }
+        // The first tree of this connection also answers which kept tabs restart (`relaunchKeptTabs`): no second
+        // request for the whole tree. Read here, off the main thread, once per connection.
+        keptTabs.noteFirstTree(tree, serial: ready.serial)
         return (tree, DaemonEventEnvelope.sequence(serial: ready.serial, index: response.eventBarrier))
     }
 }

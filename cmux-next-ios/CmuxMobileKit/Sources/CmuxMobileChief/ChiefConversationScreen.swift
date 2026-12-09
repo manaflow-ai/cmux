@@ -6,6 +6,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import Observation
 import CmuxMobileSupport
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -92,7 +93,9 @@ public struct ChiefConversationScreen: View {
     }()
     #endif
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.chat) }
+
+    @ViewBuilder private var screenBody: some View {
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
                                     root: root, back: { if let root { root.openTeams() } else { dismiss() } }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a
@@ -883,23 +886,27 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// bar and the transcript still scrolls under it. The
     /// conversation's own (`additionalSafeAreaInsets` of the child): SwiftUI owns the safe area
     /// of the view it hosts. The keyboard is unchanged: it covers the bar, and the message box
-    /// rides its top. A pushed Chief (no tab bar) gets nothing.
+    /// rides its top. A pushed Chief (no tab bar) gets nothing, and so does a bar that is not
+    /// along the bottom edge (iPhone Duo's side bar, ``liesAlongBottom(_:viewHeight:)``).
     private func clearTabBar() {
         guard root != nil, conversation.isViewLoaded else { return }
         let content = conversation.view!
         var inset: CGFloat = 0
-        var barTop: CGFloat?
+        var barFrame: CGRect?
         let base = content.safeAreaInsets.bottom - conversation.additionalSafeAreaInsets.bottom
         if let bar = shownTabBar {
-            let top = bar.convert(bar.bounds, to: content).minY
-            barTop = top
-            inset = Self.tabBarInset(viewHeight: content.bounds.height, barTop: top, safeBottom: base)
+            let frame = bar.convert(bar.bounds, to: content)
+            barFrame = frame
+            inset = Self.tabBarInset(viewHeight: content.bounds.height, barFrame: frame, safeBottom: base)
         }
         if abs(conversation.additionalSafeAreaInsets.bottom - inset) > 0.5 { conversation.additionalSafeAreaInsets.bottom = inset }
         #if DEBUG
         guard Self.probesTabBar else { return }
-        tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barTop.map { "\(Int($0))" } ?? "-") "
-            + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height))"
+        let safe = content.safeAreaInsets
+        tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barFrame.map { "\(Int($0.minY))" } ?? "-") "
+            + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height)) width=\(Int(content.bounds.width)) "
+            + "bar=\(barFrame.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "-") "
+            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right))"
         #endif
     }
 
@@ -937,13 +944,23 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }()
     #endif
 
-    /// The extra bottom safe area that puts the message field ``tabBarGap`` above a tab bar whose
-    /// top is `barTop` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`; the
-    /// field rests `fieldDrop` below that safe area's edge).
-    static func tabBarInset(viewHeight: CGFloat, barTop: CGFloat, safeBottom: CGFloat,
+    /// The extra bottom safe area that puts the message field ``tabBarGap`` above a tab bar at
+    /// `barFrame` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`; the
+    /// field rests `fieldDrop` below that safe area's edge). Nothing for a bar that does not lie
+    /// along the bottom edge (``liesAlongBottom(_:viewHeight:)``): nothing under the field to clear.
+    static func tabBarInset(viewHeight: CGFloat, barFrame: CGRect, safeBottom: CGFloat,
                             fieldDrop: CGFloat = ConversationViewController.restingFieldDrop) -> CGFloat {
-        guard barTop < viewHeight else { return 0 }
-        return max(0, (viewHeight - barTop) - safeBottom + fieldDrop + tabBarGap)
+        guard liesAlongBottom(barFrame, viewHeight: viewHeight) else { return 0 }
+        return max(0, (viewHeight - barFrame.minY) - safeBottom + fieldDrop + tabBarGap)
+    }
+
+    /// Whether a tab bar at `frame` lies along the bottom edge of a view `viewHeight` tall: wider
+    /// than tall, its top above that edge and its bottom on it (or past it, while it slides off).
+    /// Every iPhone's bar does. iPhone Duo's side bar (taller than wide, from the window's top)
+    /// and a bar across the top of a wide display do not; measured from their top, the window's
+    /// whole height went into the bottom safe area and the field sat above the window.
+    static func liesAlongBottom(_ frame: CGRect, viewHeight: CGFloat) -> Bool {
+        frame.width > frame.height && frame.minY < viewHeight && frame.maxY >= viewHeight - 1
     }
 
     /// The back swipe from the left edge, as in Messages. On iOS 26 and later
@@ -1069,6 +1086,19 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         false
+    }
+}
+
+/// The Chief tab's root shares the rightward swipe with the team drawer (``TeamDrawerSwipe``): the
+/// transcript's own drags (the reply swipe on a message, an audio message's scrub) go first away
+/// from the left edge, and a swipe from the edge or from empty space opens Teams. The transcript's
+/// scroll pan, which also reveals the send times on a leftward drag, never holds the drawer back.
+/// A pushed conversation shares nothing: its rightward swipe from the edge is the back swipe.
+extension ChiefConversationContainer: TeamDrawerSwipeSharing {
+    public func takesRightwardDrags(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard root != nil, recognizer is UIPanGestureRecognizer, let view = recognizer.view,
+              view.isDescendant(of: conversation.view) else { return false }
+        return (view as? UIScrollView)?.panGestureRecognizer !== recognizer
     }
 }
 

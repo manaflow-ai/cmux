@@ -35,11 +35,6 @@ path = "tests/test_nightly_cargo_net_retry.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_cef_job_cache.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_cef_job_cache.py"
-
-[[test]]
 path = "tests/test_nightly_chief_cache_repair.py"
 lane = "linux-guard"
 
@@ -70,11 +65,6 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that generate-nightly-deltas checks out only scripts/ of the build ref and that the reel's apt install retries; run python3 tests/test_nightly_deltas_sparse_checkout.py yourself after changing either (about 1 s, no Mac)."
 
 [[test]]
-path = "tests/test_nightly_deltas_yield.py"
-lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that build-nightly-deltas waits for a quiet nightly-next loop before the keyed job asks for the signer Mac, and skips deltas the live feed has passed; run python3 tests/test_nightly_deltas_yield.py yourself after changing the yield script or the three delta jobs (about 1 s, no Mac)."
-
-[[test]]
 path = "tests/test_nightly_early_webviews.py"
 lane = "linux-guard"
 
@@ -95,7 +85,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_ffi_promotion.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_ffi_promotion.py"
 
 [[test]]
 path = "tests/test_nightly_ghostty_helper_cache.py"
@@ -103,6 +94,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_git_token_env.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_golden.py"
 lane = "linux-guard"
 
 [[test]]
@@ -148,11 +143,6 @@ lane = "linux-guard"
 path = "tests/test_nightly_next_artifact_check.py"
 lane = "manual"
 reason = "Run by hand with python3 when nightly_next_artifact_check.py or the canary and launch-smoke workflows change; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
-
-[[test]]
-path = "tests/test_nightly_next_build_floor_race.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_build_floor_race.py"
 
 [[test]]
 path = "tests/test_nightly_next_build_step_bound.py"
@@ -233,11 +223,6 @@ path = "tests/test_nightly_next_notary_handoff.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_next_notary_receipt.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_notary_receipt.py"
-
-[[test]]
 path = "tests/test_nightly_next_one_feed_readers.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Keeps scripts/ off the retired nightly-next/next/ feed; run python3 tests/test_nightly_next_one_feed_readers.py yourself after changing a script that reads the nightly feed (under 1 s, no Mac)."
@@ -282,6 +267,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests. Checks that retry-nightly-next's third failure in a row comments on (or opens) the nightly-next-feed-stale issue with the head, failing step and error line, and that the job may write issues; run python3 tests/test_nightly_next_retry_exhausted.py yourself after changing retry-ask-push-group.sh, nightly_next_retry_exhausted.py or the job's permissions (under 1 s, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_next_retry_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_ring.py"
 lane = "linux-guard"
 
@@ -292,6 +281,14 @@ reason = "Run by hand after changing nightly-next-rollback-drill.yml, nightly-ne
 
 [[test]]
 path = "tests/test_nightly_next_rolling_dmg_identity.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_next_same_sha.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_next_signer_admission.py"
 lane = "linux-guard"
 
 [[test]]
@@ -366,6 +363,10 @@ path = "tests/test_nightly_pr_list_publish.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_prebuild.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
@@ -375,7 +376,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_publish_gates.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_publish_gates.py"
 
 [[test]]
 path = "tests/test_nightly_publish_guard.py"
@@ -399,10 +401,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_release_product_reuse.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_report_cause.py"
 lane = "linux-guard"
 
 [[test]]
@@ -452,7 +450,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_status.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_status.py"
 
 [[test]]
 path = "tests/test_nightly_step_coverage.py"
@@ -465,11 +464,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_tree_marker_cutoff.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_tree_source_marker.py"
-lane = "manual"
-reason = "Portable source-contract test; run python3 tests/test_nightly_tree_source_marker.py through cmux-ci when tree observations change. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
 
 [[test]]
 path = "tests/test_nightly_trusted_routing.py"
@@ -509,8 +503,3 @@ reason = "Runs the warm nightly-next builder's checkout step from nightly.yml be
 [[test]]
 path = "tests/test_nightly_workflow_size.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_xcodebuild_stall_watchdog.py"
-lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Drives run-xcodebuild-with-diagnostics.sh and app-build-release.sh with a fake xcodebuild that hangs and a fake SWBBuildService that uses no CPU (run 43673773157's deadlock): the stall is sampled, only the build's own processes end, one retry, a second stall fails naming the samples; run python3 tests/test_nightly_xcodebuild_stall_watchdog.py yourself after changing either script (about 10 s, no Mac)."

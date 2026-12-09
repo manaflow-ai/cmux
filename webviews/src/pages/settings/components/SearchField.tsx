@@ -1,4 +1,5 @@
 import { useCallback, useId, useRef } from "react";
+import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Icon } from "../icons";
@@ -89,7 +90,8 @@ export function SearchField({
           }}
         />
         {query !== "" && (
-          <button
+          <Button
+            bare
             type="button"
             className="search-clear"
             aria-label={t("settingsPage.search")}
@@ -101,7 +103,7 @@ export function SearchField({
             }}
           >
             <Icon name="xmark" />
-          </button>
+          </Button>
         )}
       </label>
     </div>

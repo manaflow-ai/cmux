@@ -203,6 +203,36 @@ impl Holder {
     }
 }
 
+/// The kept port's listener, handed over by the daemon this one takes over from
+/// (`daemon/listener_handover.rs`): its queue never closed, and this start never waits for that
+/// daemon to exit to bind it. A daemon from before the hand-over sends none: [`bind_kept`] waits.
+#[cfg(unix)]
+fn handed(port: u16) -> Option<TcpListener> {
+    let listener = crate::daemon::listener_handover::take_mcp_gateway()?;
+    let addr = listener.local_addr().ok()?;
+    if addr.port() != port || !addr.ip().is_loopback() {
+        return None;
+    }
+    listener.set_nonblocking(true).ok()?;
+    TcpListener::from_std(listener).ok()
+}
+
+#[cfg(not(unix))]
+fn handed(_port: u16) -> Option<TcpListener> {
+    None
+}
+
+/// The accept loop of the gateway's kept-port listener, stopped once it is handed over.
+static KEPT_ACCEPT: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+
+/// Stop accepting on the kept port: the daemon that takes over serves its queue from here on.
+/// Connections already accepted go on until this process ends.
+pub fn stop_accepting() {
+    if let Some(accepting) = KEPT_ACCEPT.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        accepting.abort();
+    }
+}
+
 /// When `pid` started, where the platform can say (`process_identity` is Unix only). Without it
 /// no holder is recorded, so a successor waits for the kept port as before the holder existed.
 #[cfg(unix)]
@@ -576,6 +606,8 @@ pub async fn bind_at(
         None => bind_derived(home).await?,
     };
     let port = listener.local_addr()?.port();
+    #[cfg(unix)]
+    crate::daemon::listener_handover::offer_mcp_gateway(std::os::fd::AsFd::as_fd(&listener));
     // The record is one daemon's memory and can be short, stale or lost; the configs the daemon
     // wrote are what the live harnesses dial. Both, so a chat whose port fell off the record is
     // served again.
@@ -611,8 +643,12 @@ pub async fn bind_at(
         used: Arc::new(tokio::sync::Notify::new()),
         shared: Arc::default(),
     });
-    for listener in listeners {
-        gateway.scope.spawn_named("mcp gateway listener", serve(gateway.clone(), listener));
+    for (i, listener) in listeners.into_iter().enumerate() {
+        let accepting =
+            gateway.scope.spawn_named("mcp gateway listener", serve(gateway.clone(), listener));
+        if i == 0 {
+            *KEPT_ACCEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(accepting);
+        }
     }
     gateway.scope.spawn_named("mcp gateway idle stop", reap(gateway.clone(), reap_every));
     Ok(gateway)
@@ -708,6 +744,9 @@ pub(crate) fn derived_port(home: &Path) -> u16 {
 /// 2026-11-22: eight restarts, eight new ports, `ECONNREFUSED ... dialing
 /// http://127.0.0.1:41227/mcp/...` in a chat for the rest of its life).
 async fn bind_kept(port: u16, wait: Duration) -> std::io::Result<TcpListener> {
+    if let Some(listener) = handed(port) {
+        return Ok(listener);
+    }
     let deadline = Instant::now() + wait;
     loop {
         match TcpListener::bind(("127.0.0.1", port)).await {

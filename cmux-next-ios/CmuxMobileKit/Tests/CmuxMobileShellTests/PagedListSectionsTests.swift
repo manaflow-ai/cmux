@@ -206,6 +206,25 @@ import UIKit
         #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt when rows landed in a section above")
     }
 
+    /// When a window or section replacement leaves only one row from a multi-row anchor, that row
+    /// cannot prove it kept its place. It must not pull the reader back to the old window position.
+    @Test func aLoneSurvivorDoesNotRestoreTheOldWindowPosition() throws {
+        let host = Host()
+        defer { host.window.isHidden = true }
+        host.controller.update(sections: [PagedListSection("rows", items: (0 ... 199).map { Row(id: $0) })], edge: .end)
+        host.settle()
+        try host.scroll(toRow: 120)
+
+        host.controller.update(sections: [PagedListSection("rows", items: [Row(id: 120)])], edge: .end)
+        host.settle()
+
+        let top = try #require(host.top(120))
+        #expect(abs(host.list.contentOffset.y + host.list.adjustedContentInset.top) <= 0.5,
+                "the one-row window kept an old content offset of \(host.list.contentOffset.y)")
+        #expect(abs(top - host.list.convert(CGPoint(x: 0, y: host.list.adjustedContentInset.top), to: nil).y) <= 0.5,
+                "the lone survivor landed at \(top), away from the list's top edge")
+    }
+
     // MARK: The screen's rules
 
     /// A section with no rows still shows its header and footer (a Settings section whose rows are

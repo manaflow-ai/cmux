@@ -202,6 +202,17 @@ public final class ChiefSession {
     @ObservationIgnored private var foregroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var backgroundObserver: (any NSObjectProtocol)?
 
+    /// The bench Chief drives itself in this launch (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=2`):
+    /// it stays this session's Chief and the Chief tab's conversation, on a signed-in phone too.
+    /// DEBUG only; never true in a Production build.
+    public var holdsBenchPressure: Bool {
+        #if DEBUG
+        (backend as? ChiefBenchBackend)?.config.hasPressure == true
+        #else
+        false
+        #endif
+    }
+
     /// The kept transcript's key: the Chief this session shows. DEBUG's mock Chief (no Mac,
     /// no Cloud) keeps its own, so simulator runs show the same behavior.
     private var transcriptKey: String? {
@@ -234,6 +245,9 @@ public final class ChiefSession {
     /// Swaps the backend (offline to `ChiefDaemonBackend` once a Mac link is
     /// up, or to ``ChiefCloudBackend`` with the Cloud Chief's `identity`).
     public func use(_ backend: any ConversationBackend, identity: ChiefIdentity? = nil) {
+        // A bench Chief under pressure is this launch's Chief: a Mac link coming up or going
+        // away does not replace it (verify/chief-bench.md, "By hand on a phone").
+        guard !holdsBenchPressure else { return }
         // The old store's attempts in flight go with its link: the outbox holds them as waiting.
         outbox?.linkChanged(up: false)
         // Sends the old store never confirmed (still sending, waiting for the link, or Not
@@ -270,6 +284,10 @@ public final class ChiefSession {
         if hasLiveRun { hasLiveRun = false }
         answeredLiveStep = nil
         self.backend = backend
+        // A recording Chief names on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
+        if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
+            daemon.useMovies(.over(files))
+        }
         store = ConversationStore(backend: backend)
         attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control
@@ -401,7 +419,7 @@ public final class ChiefSession {
 
     /// Chief's message box with `text` and the keyboard up: in the Chief screen on screen now
     /// (``unsentTextSink``), else in the next one as it shows (``carryComposerText(_:focused:)``).
-    /// Message Chief and Send Message… open the Chief tab's root, which may already be up.
+    /// Message Chief and Mention in Chief… open the Chief tab's root, which may already be up.
     public func openComposer(with text: String) {
         if let sink = unsentTextSink, sink.takeComposer(text) { return }
         carryComposerText(text, focused: true)
@@ -884,7 +902,7 @@ public final class ChiefSession {
     /// connects. Memory only: a backend swap puts their text back in Chief's composer (``use(_:identity:)``).
     private var awaitingSender: [ConversationComposeMessage] = []
 
-    /// A text message (Send Message… on a workspace or a tab, with its link at the start).
+    /// A text message (Mention in Chief… on a workspace or a tab, with its link at the start).
     @discardableResult
     public func send(text: String) -> Bool {
         send(ConversationComposeMessage(text: text))
@@ -1005,6 +1023,8 @@ public final class ChiefSession {
         }
         guard newest > seen else { return }
         alertedSeq = newest
+        // The bench under pressure is not news: a burst would post an alert for each message.
+        guard !holdsBenchPressure else { return }
         for message in store.newestLoaded where (message.seq ?? 0) > seen && message.senderID == identity.chiefID {
             onAlert?(message)
             ChiefAlerts.shared.notify(message, title: store.info?.title ?? identity.title, conversationID: id, macID: macID,

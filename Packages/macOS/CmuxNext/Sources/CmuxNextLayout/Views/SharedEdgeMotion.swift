@@ -190,7 +190,7 @@ extension SharedEdgeMotion {
             case .left?, .right?: screen.bounds.width
             }
             func width(_ extent: CGFloat) -> DividerDragValue {
-                .width(id, ColumnStripGeometry.fraction(forPixelWidth: max(extent * sign, minimum), viewportWidth: viewport, gap: style.stripGap))
+                .width(id, ColumnStripGeometry.fraction(forPixelWidth: max(extent * sign, minimum), viewportWidth: viewport, gap: style.stripGap, outerGap: style.stripOuterGap))
             }
             return .caught(Caught(value: width(hold.drawn - base), valueAt: width, base: base, axis: axis, speedChange: -hold.velocity,
                                   placeChange: hold.drawn - hold.value, held: hold.drawn, catches: hold.moves))

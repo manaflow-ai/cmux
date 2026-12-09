@@ -655,7 +655,7 @@ async fn surface_over(transport: Transport, video_lane: bool) {
             json!({"t": "touch", "phase": "moved", "x": 0.5, "y": 0.5}),
             json!({"t": "touch", "phase": "ended", "x": 0.5, "y": 0.75}),
             json!({"t": "text", "text": "héllo"}),
-            json!({"t": "key", "key": "Enter", "down": true}),
+            json!({"t": "key", "key": "Enter", "down": true, "modifiers": 0}),
             json!({"t": "button", "button": "home"}),
         ]
     );

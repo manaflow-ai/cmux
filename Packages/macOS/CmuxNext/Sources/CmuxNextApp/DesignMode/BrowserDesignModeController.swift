@@ -10,11 +10,11 @@ import Foundation
 
 /// Design mode in browser panes (plans/cmux-next/design-mode-DESIGN.md): turns it on and off for a
 /// tab (`toggleBrowserDesignMode`: the toolbar button, the palette, Ctrl-Opt-Cmd-D and the CLI all
-/// run this one path), and sends each added pick (a click, its comment, Return) as one card to the
-/// Chief's Home composer shown in the browser's window, else as one annotation to the agent chat of
-/// the browser's workspace whose pane was focused last (``BrowserPickAnnotations``: its pin shows the
-/// chat's number). A pick the chat lets go of (its annotation removed, or sent) leaves the page, so
-/// the pins always match the chat.
+/// run this one path). Added picks (a click, its comment, Return) wait on the page until the dock's
+/// Send (or Command-Return), which sends them all to one target (Lucas, 2026-12-06): the chat the
+/// routing picks, or the visible chat, terminal or Chief the dock's caret chose
+/// (BrowserDesignModeController+Send.swift). A pick the chat lets go of (its annotation removed, or
+/// sent) leaves the page, so the pins always match the chat.
 ///
 /// Comment threads (cmuxterm-hq goals/all-surface-comments-round-trip.md): when the chat's session
 /// host keeps them (`diff-comments-threads-v1`), Command-Return in a pick's bubble sends the pick to that
@@ -23,12 +23,12 @@ import Foundation
 /// "Sent", then the agent's reply; Resolve deletes it. Without the capability the chip path stays.
 @MainActor
 final class BrowserDesignModeController {
-    private weak var services: AppServices?
+    weak var services: AppServices?
     private let script = BrowserDesignModeScript()
-    private let strings = BrowserDesignModeStrings()
+    let strings = BrowserDesignModeStrings()
     /// What each tab (by tab key) already sent, so a scroll or a repaint sends nothing.
     private var cards: [String: BrowserDesignModeCards] = [:]
-    private lazy var picks = BrowserPickAnnotations(relay: services?.agentTabs.paneShared.viewerAnnotations)
+    lazy var picks = BrowserPickAnnotations(relay: services?.agentTabs.paneShared.viewerAnnotations)
     /// The comment threads sent from picks, keyed by card id; each change is drawn on its pick's page.
     private lazy var threads: BrowserCommentThreads = {
         let threads = BrowserCommentThreads()
@@ -39,6 +39,12 @@ final class BrowserDesignModeController {
         return threads
     }()
 
+    /// Per tab key: the targets the dock last got (by id), the routing's pick, and their JSON, so an
+    /// unchanged list is not sent again.
+    var sendTargets: [String: (byID: [String: PaneSendTarget], fallback: String, json: String)] = [:]
+    /// The tab keys with a send running: another Send there waits for it, so a batch never goes twice.
+    var sending: Set<String> = []
+
     init(services: AppServices) { self.services = services }
 
     /// Turns design mode on or off for the browser tab `key` (its entry `entry`).
@@ -47,6 +53,7 @@ final class BrowserDesignModeController {
         modes.designMode.toggle()
         let on = modes.designMode, tab = entry.tab
         cards[key] = on ? BrowserDesignModeCards() : nil
+        if !on { sendTargets[key] = nil }
         if on { picks.follow(tab: key, numbers: { [weak tab] in let numbers = $0; Task { await tab?.setDesignModePinNumbers(numbers) } }, released: { [weak self] in self?.release($0) }) } else { picks.stop(tab: key) }
         _ = threads.offer(nil, on: key)
         Task { [weak self, state = entry.state] in
@@ -54,6 +61,7 @@ final class BrowserDesignModeController {
             do {
                 try await tab.enableDesignMode(self?.script ?? BrowserDesignModeScript())
                 self?.offerSend(on: tab, key: key)
+                self?.offerTargets(on: tab, key: key, force: true)
                 guard let self, let target = threadTarget(near: key), let url = tab.state.url else { return }
                 await threads.restore(url: url, tab: key, git: target.git, folder: target.folder, put: tab.restoreDesignModeThread)
             } catch {
@@ -74,55 +82,42 @@ final class BrowserDesignModeController {
         if let request = BrowserDesignModeCards.threadRequest(message) {
             return handle(request, tracker: tracker, page: page, key: key)
         }
+        if let request = BrowserDesignModeCards.sendRequest(message) {
+            switch request {
+            case .targets: offerTargets(on: page, key: key, force: true)
+            case .send(let target): send(unsent(tracker.all, page: page), to: target, page: page, key: key)
+            }
+            return
+        }
         offerSend(on: page, key: key)
+        offerTargets(on: page, key: key, force: false)
         let change = tracker.change(message, pageURL: page.state.url)
         cards[key] = tracker
         guard !change.cards.isEmpty || !change.removed.isEmpty else { return }
-        // The Chief's Home chat in the browser's window first (Home on the left, the page on the
-        // right), else the workspace's last-used agent chat. A variation pick is sent to Home at once
-        // through a304's `home.sendMessage`; other highlights wait in the composer.
-        let home = HomeNativeTranscriptView.shown(in: page.contentView.window).flatMap { $0.canAttach ? $0 : nil }
-        let near = home == nil ? self.chat(near: key) : nil, chat = near?.view
-        // A highlight removed on the page takes its card out of whichever composer holds it; a
-        // threaded pick removed on the page resolves its thread.
-        for id in change.removed {
-            if threads.threads[id] != nil { resolveThread(id) } else if let home { takeOut(id, home: home) } else { picks.remove(id: id, tab: key) }
-        }
-        // A pick sent as a thread has no chip: its thread card on the page holds it.
-        let made = change.cards.filter { threads.threads[$0.id] == nil }
-        guard !made.isEmpty else { return }
-        let deliveries = made.map { BrowserDesignModeDelivery($0, homeShown: home != nil, agentChat: chat != nil) }
-        if deliveries.contains(.nowhere) {
-            services.cache.existingBrowser(key)?.state.showNotice(strings.noAgentChat)
-            return
-        }
-        for case .sendToHome(let text) in deliveries {
-            services.registry.perform("home.sendMessage", invocation: ActionInvocation(arguments: ["text": .string(text)]))
-        }
-        let rest = zip(made, deliveries).filter { if case .sendToHome = $0.1 { return false } else { return true } }.map(\.0)
-        guard !rest.isEmpty else { return }
-        guard let home else {
-            // One annotation per pick in the chat's chip, with its element's crop; the same id replaces
-            // an edited pick's. A pick sent as a thread meanwhile (Command-Return) gets none.
-            let session = near?.tab.agentSession?.session
-            Task { [weak self, weak page] in
-                guard let page else { return }
-                let shot = await page.designModeSnapshot()
-                for card in rest where self?.threads.threads[card.id] == nil {
-                    let png: Data? = if let shot { await Task.detached(priority: .userInitiated) { card.crop(from: shot) }.value } else { nil }
-                    let taken = self?.picks.put(id: card.id, quote: card.quote, name: card.name, comment: card.comment, details: card.text,
-                                                selector: card.selector, url: page.state.url, png: png, tab: key, session: session) ?? true
-                    if !taken { self?.notice(self?.strings.noAgentChat ?? "", key); return }
-                }
+        // Picks wait on the page for Send; only a threaded pick removed on the page resolves its thread,
+        // and a gallery variation pick goes to Home at once.
+        for id in change.removed where threads.threads[id] != nil { resolveThread(id) }
+        let shownHome = HomeNativeTranscriptView.shown(in: page.contentView.window).flatMap { $0.canAttach ? $0 : nil }
+        for card in change.cards where threads.threads[card.id] == nil {
+            if case .sendToHome(let text) = BrowserDesignModeDelivery(card, homeShown: shownHome != nil, agentChat: false) {
+                services.registry.perform("home.sendMessage", invocation: ActionInvocation(arguments: ["text": .string(text)]))
             }
-            return
         }
-        Task { [weak self, weak home] in
-            // One file per pick: Home draws each file as its own chip, and two per pick (the text and
-            // the crop) was the clutter David Beyer pointed at. A pick sent as a thread meanwhile gets none.
-            for card in rest where self?.threads.threads[card.id] == nil {
-                if let home { await self?.attach(card, to: home) }
-            }
+    }
+
+    /// The page selectors of card `ids` on tab `key` (the picks a send took, so only they leave the page).
+    func selectors(of ids: [String], key: String) -> [String] {
+        ids.compactMap { cards[key]?.selector(of: $0) }
+    }
+
+    /// The picks Send takes: not one that went out as a comment thread, nor a gallery variation that
+    /// went to Home when it was picked.
+    private func unsent(_ all: [BrowserDesignModeCard], page: any BrowserTab) -> [BrowserDesignModeCard] {
+        let homeShown = HomeNativeTranscriptView.shown(in: page.contentView.window).map(\.canAttach) ?? false
+        return all.filter { card in
+            guard threads.threads[card.id] == nil else { return false }
+            if case .sendToHome = BrowserDesignModeDelivery(card, homeShown: homeShown, agentChat: false) { return false }
+            return true
         }
     }
 
@@ -148,37 +143,21 @@ final class BrowserDesignModeController {
     }
     #endif
 
-    /// The Home draft attachments each card added: an edit or a removal takes them back; a sent or removed chip frees its pick.
-    private var homePicks = BrowserDesignModeHomePicks()
-
-    /// Takes card `id` out of the Home composer (its attachments).
-    private func takeOut(_ id: String, home: HomeNativeTranscriptView) {
-        if let hashes = homePicks.take(id) { home.removeDraftAttachments(hashes) }
-    }
-
-    /// Where cards become files for the Home composer; each card's folder goes once Home has its
-    /// copy (``HomeNativeTranscriptView/attachmentsReady()``), the rest at quit.
+    /// Where Send writes each pick's text and crop for a terminal or Chief (they read files); the
+    /// folders go at quit.
     nonisolated static let tempFiles = BrowserDesignModeTempFiles(
         root: FileManager.default.temporaryDirectory.appendingPathComponent("cmux-design-mode", isDirectory: true))
-
-    /// Gives the Home composer `card` as files, through its own intake (as a drop), replacing what an
-    /// earlier version of the card added, then removes the files once the draft holds Home's copies.
-    private func attach(_ card: BrowserDesignModeCard, to home: HomeNativeTranscriptView) async {
-        if let old = homePicks.take(card.id) { home.removeDraftAttachments(old) }
-        home.onDraftAttachmentsChange = { [weak self] hashes in if let self { release(homePicks.released(keeping: hashes)) } }
-        let temp = Self.tempFiles, folder = temp.newFolder()
-        defer { temp.remove(folder) }
-        guard let files = try? BrowserDesignModeCardFiles(folder: folder).write(card, png: nil),
-              let added = await home.addDraftFiles(files.map(\.path)) else { return }
-        homePicks.record(card.id, added: added)
-    }
 
     /// The agent chat in the workspace of browser tab `key` whose pane was focused last, with its tab
     /// and the workspace that holds both.
     private func chat(near key: String) -> (view: AgentPaneView, tab: TabModel, workspace: WorkspaceModel)? {
-        guard let services, let (_, pane) = services.locateTabOnAnyMachine(key),
-              let chat = services.workspaceAgentChat(near: pane) else { return nil }
+        guard let services, let pane = browserPane(key), let chat = services.workspaceAgentChat(near: pane) else { return nil }
         return (chat.view, chat.tab, chat.workspace)
+    }
+
+    /// The pane that holds browser tab `key`, on whichever machine runs it.
+    func browserPane(_ key: String) -> PaneModel? {
+        services?.locateTabOnAnyMachine(key)?.1
     }
 }
 
@@ -248,7 +227,7 @@ extension BrowserDesignModeController {
         }
     }
 
-    private func notice(_ text: String, _ key: String) {
+    func notice(_ text: String, _ key: String) {
         services?.cache.existingBrowser(key)?.state.showNotice(text)
     }
 

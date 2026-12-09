@@ -116,11 +116,6 @@ path = "tests/test_ios_kit_sim_test_without_building.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_kit_step_inputs_cover_its_scripts.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_kit_step_inputs_cover_its_scripts.py"
-
-[[test]]
 path = "tests/test_ios_link_ffi_cache_seed.py"
 lane = "linux-guard"
 
@@ -154,6 +149,14 @@ path = "tests/test_ios_live_lease_owner.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_live_pair_device.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_live_pair_selfheal.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_mobile_core_linux_only.py"
 lane = "linux-guard"
 
@@ -164,6 +167,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_pair_mac_dd.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_perf_dashboard_collector.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_perf_dashboard_collector.py"
 
 [[test]]
 path = "tests/test_ios_placeholder_bounds.py"
@@ -219,16 +227,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ios_sim_kit_build_test_split.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ios_sim_linux_effects.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_linux_effects.py"
-
-[[test]]
-path = "tests/test_ios_sim_logic_xctestrun.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_logic_xctestrun.py"
 
 [[test]]
 path = "tests/test_ios_sim_one_build.py"

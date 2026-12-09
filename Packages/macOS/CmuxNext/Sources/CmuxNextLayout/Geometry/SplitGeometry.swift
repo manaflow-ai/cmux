@@ -51,7 +51,7 @@ public nonisolated enum SplitGeometry {
             let first = collectMinimums(a, style: style, into: &minimums, repeated: &repeated)
             let second = collectMinimums(b, style: style, into: &minimums, repeated: &repeated)
             if minimums.updateValue((first, second), forKey: id) != nil { repeated.insert(id) }
-            return combine(first, second, axis: axis, divider: style.dividerThickness)
+            return combine(first, second, axis: axis, divider: style.dividerThickness(for: axis))
         }
     }
 
@@ -70,7 +70,7 @@ public nonisolated enum SplitGeometry {
         case let .leaf(pane):
             result.panes[pane] = rect
         case let .split(id, axis, ratio, a, b):
-            let t = style.dividerThickness
+            let t = style.dividerThickness(for: axis)
             let extent = axis == .horizontal ? rect.width : rect.height
             let available = max(0, extent - t)
             let childMinimums = minimums[id] ?? (minimumSize(of: a, style: style), minimumSize(of: b, style: style))
@@ -110,7 +110,7 @@ public nonisolated enum SplitGeometry {
             return style.minimumPaneSize
         case let .split(_, axis, _, a, b):
             return combine(minimumSize(of: a, style: style), minimumSize(of: b, style: style), axis: axis,
-                           divider: style.dividerThickness)
+                           divider: style.dividerThickness(for: axis))
         }
     }
 
@@ -154,7 +154,7 @@ public nonisolated enum SplitGeometry {
     ) -> Double {
         let start = axis == .horizontal ? container.minX : container.minY
         let extent = axis == .horizontal ? container.width : container.height
-        let available = extent - style.dividerThickness
+        let available = extent - style.dividerThickness(for: axis)
         guard available > 0 else { return 0.5 }
         let leaf = style.minimumPaneSize.extent(along: axis)
         let minA = minimumA ?? leaf, minB = minimumB ?? leaf

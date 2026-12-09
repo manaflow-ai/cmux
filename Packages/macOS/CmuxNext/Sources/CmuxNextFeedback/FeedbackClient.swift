@@ -25,11 +25,11 @@ public nonisolated struct FeedbackClient: Sendable {
         try await CmuxEgress.shared(site: "CmuxNextFeedback.FeedbackClient").data(for: request)
     }
 
-    /// Sends the draft (call ``FeedbackDraft/problem(_:)`` first). Off the main thread: it reads and downsamples
-    /// the images before it posts.
+    /// Sends the draft (call ``FeedbackDraft/problem(_:)`` first). Off the main thread: it reads and compresses
+    /// the images and videos before it posts.
     @concurrent
     public func submit(_ draft: FeedbackDraft, metadata: FeedbackAppMetadata) async throws(FeedbackSubmissionError) {
-        let request = try makeRequest(draft, metadata: metadata)
+        let request = try await makeRequest(draft, metadata: metadata)
         let response: URLResponse
         do {
             (_, response) = try await transport(request)
@@ -42,18 +42,19 @@ public nonisolated struct FeedbackClient: Sendable {
         guard (200..<300).contains(http.statusCode) else { throw .rejected(statusCode: http.statusCode) }
     }
 
-    /// The POST: Classic's fields (email, message, then the app and Mac metadata) and the prepared images.
+    /// The POST: Classic's fields (email, message, then the app and Mac metadata) and the prepared attachments.
+    @concurrent
     func makeRequest(_ draft: FeedbackDraft, metadata: FeedbackAppMetadata,
-                     multipart: FeedbackMultipart = FeedbackMultipart()) throws(FeedbackSubmissionError) -> URLRequest {
+                     multipart: FeedbackMultipart = FeedbackMultipart()) async throws(FeedbackSubmissionError) -> URLRequest {
         guard let url = settings.endpointURL(environment: environment) else { throw .invalidEndpoint }
-        let images = try FeedbackImagePreparer(budget: settings.targetTotalAttachmentUploadBytes).prepare(draft.attachments)
+        let files = try await FeedbackImagePreparer(budget: settings.targetTotalAttachmentUploadBytes).prepare(draft.attachments)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = 60
         request.setValue(multipart.contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let fields = [("email", draft.trimmedEmail), ("message", draft.trimmedMessage)] + metadata.fields
-        request.httpBody = multipart.body(fields: fields, attachments: images)
+        request.httpBody = multipart.body(fields: fields, attachments: files)
         return request
     }
 }

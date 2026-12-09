@@ -64,6 +64,98 @@ extension CEFSparePageSuites {
             #expect(!tab.state.isLoading)
         }
 
+        /// A background tab opened via Cmd-Return joins its pane's live Chromium window without activating it or
+        /// taking the spare page, starts loading immediately, and finishes loading while still hidden.
+        @Test func startBackgroundLoadJoinsLivePaneWindowWithoutActivatingOrTakingSparePage() throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let (host, shown, _) = try Rig.liveHost(runtime)
+            let sparePage = try Rig.spareWithPage(runtime)
+
+            let background = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
+            host.add(background)
+            background.load(Rig.address)
+            CEFBackgroundLoad.start(background)
+
+            #expect(background.state.isLoading, "spinner starts immediately on Turn 0")
+            #expect(host.visibleTab === shown, "active tab stays unchanged")
+
+            host.createDeferred()
+            let added = try #require(SpareSpy.added.last)
+            #expect(added.anchor == 10 && added.url == Rig.address.absoluteString && added.activate == 0,
+                    "background tab joins pane window via tab_add with activate=0")
+            #expect(background.browserID != nil && background.browserID != sparePage,
+                    "background tab gets its own browser without consuming the spare page")
+            #expect(host.visibleTab === shown && !background.pendingFocus)
+            #expect(runtime.tabsByBrowser[sparePage] == nil, "spare page stays reserved for foreground opens")
+
+            let browser = try #require(background.browserID)
+            let url = Rig.address.absoluteString
+            runtime.handle(CEFShimEvent(kind: 7, browser: browser, request: 0, a: 1, b: 0, s1: url, s2: ""))
+            runtime.handle(CEFShimEvent(kind: 8, browser: browser, request: 0, a: 0, b: 0, s1: url, s2: ""))
+            runtime.handle(CEFShimEvent(kind: 9, browser: browser, request: 0, a: 200, b: 0, s1: "", s2: ""))
+            runtime.handle(CEFShimEvent(kind: 7, browser: browser, request: 0, a: 0, b: 0, s1: url, s2: ""))
+            #expect(!background.state.isLoading && background.state.phase == .finished)
+        }
+
+        /// A background tab opened from a pane with no live Chromium window yet (e.g. New Tab page) starts
+        /// Chromium creation and loading in the background without stealing focus or showing the host.
+        @Test func startBackgroundLoadCreatesHiddenWindowWhenPaneHasNoLiveBrowser() throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let (host, tab) = unshownTab(runtime)
+            tab.load(Rig.address)
+
+            CEFBackgroundLoad.start(tab)
+            CEFBackgroundLoad.start(tab) // idempotent
+            #expect(tab.state.isLoading)
+            #expect(host.deferredCreations.count == 1)
+
+            host.createDeferred()
+            #expect(SpareSpy.createdURLs == [Rig.address.absoluteString])
+            finishLoad(of: tab, runtime: runtime, request: try #require(runtime.pendingWindows.first { $0.value === host }?.key))
+            #expect(!tab.state.isLoading && tab.state.phase == .finished)
+            #expect(host.visibleTab == nil && !tab.pendingFocus)
+        }
+
+        /// Blank tabs and tabs closed before frame commit never start a background browser.
+        @Test func startBackgroundLoadSkipsBlankAndClosedTabs() throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let (host, blank) = unshownTab(runtime)
+            CEFBackgroundLoad.start(blank)
+            #expect(host.deferredCreations.isEmpty && !blank.state.isLoading)
+
+            let (host2, closing) = unshownTab(runtime)
+            closing.load(Rig.address)
+            CEFBackgroundLoad.start(closing)
+            closing.close()
+            host2.createDeferred()
+            #expect(SpareSpy.createdURLs.isEmpty)
+        }
+
+        /// An uncreated tab cached in an `ownTabHost` regroups into its pane's live Chromium window when
+        /// `CEFBackgroundLoad.start(_:inPane:)` runs, joining via `tab_add` instead of spawning a second window.
+        @Test func startBackgroundLoadRegroupsOwnTabHostIntoLivePaneHost() throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let (paneHost, shown, _) = try Rig.liveHost(runtime)
+            runtime.hosts[paneHost.key] = paneHost
+
+            let (_, cached) = unshownTab(runtime)
+            cached.load(Rig.address)
+            CEFBackgroundLoad.start(cached, inPane: paneHost.key.pane)
+
+            #expect(cached.host === paneHost, "background load moves uncreated own-tab host into pane host")
+            #expect(cached.state.isLoading && paneHost.visibleTab === shown)
+
+            paneHost.createDeferred()
+            #expect(SpareSpy.createWindowCalls == 1, "no second Chromium window spawned")
+            let added = try #require(SpareSpy.added.last)
+            #expect(added.anchor == 10 && added.url == Rig.address.absoluteString && added.activate == 0)
+            #expect(cached.browserID != nil && paneHost.visibleTab === shown)
+        }
+
         /// A tab made by `CEFEngine` before a pane names itself: a host of its own, no window, never presented.
         private func unshownTab(_ runtime: CEFRuntime) -> (CEFPaneHost, CEFTab) {
             let id = BrowserTabID.random()

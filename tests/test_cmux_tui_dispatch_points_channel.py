@@ -102,7 +102,9 @@ class KeeperWhilePublisherRuns(unittest.TestCase):
         repair = steps[checkout + 1]
         self.assertEqual(repair["name"], "Repair a reused self-hosted checkout")
         self.assertEqual(repair["if"], "runner.os == 'Linux'")
-        self.assertIn("cmux_tui_channel_keeper.py", steps[checkout + 2]["run"])
+        keeper = next(i for i, step in enumerate(steps)
+                      if "cmux_tui_channel_keeper.py" in step.get("run", ""))
+        self.assertGreater(keeper, checkout + 1)
         fx = Fixture()
         self.addCleanup(fx.close)
         git(fx.ws, "sparse-checkout", "set", "--cone", "a")

@@ -334,9 +334,11 @@ extension SidebarDocStore {
 
     /// Whether the document as the sidebar draws it (the confirmed document and the changes not yet echoed, the
     /// mirror's rows with no group folded) holds an item showing `ref` at any depth (a band, a group, a machine list).
-    /// Every window draws from this one document, whatever its own membership leaves out. Observable: an intent
-    /// moves `version`, a batch `records` too. One mirror call per change.
+    /// Every window draws from this one document, whatever its own membership leaves out. Observable per ref: a ref
+    /// other than a workspace reads its own cell (`SidebarDocPlacements`), which a workspace made, closed or moved
+    /// never wakes; a workspace ref still reads `version` and asks the mirror.
     public func placesItem(with ref: LayoutItemRef) -> Bool {
+        guard ref.kind == LayoutItemRef.workspaceKind else { return placements.places(ref, ask: drawnRefs) }
         _ = version
         guard let rows = rows(SidebarViewRequest(live: Array(lastLive))) else { return false }
         return rows.contains { row in

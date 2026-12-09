@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// T50 (Aziz, 2026-12-05): "when a tab I'm using or workspace I'm using closes while I'm using it on
@@ -280,7 +281,110 @@ final class ClosedUnderYouUITests: XCTestCase {
         }
     }
 
+    /// T64 (Aziz, 2026-12-07): "the symbol next to the top toast notification is better off being a
+    /// triangle /!\ as it's simpler and more familiar". Every close notice leads with the warning
+    /// triangle, read as "Warning" by VoiceOver (never the symbol's name), wherever it shows: a tab
+    /// on its page, the workspace on the list, a program that ended, one holding unsent text (Copy
+    /// Text), the overview grid, and the app's top toast over the Chief tab. Light and dark; each
+    /// saves the screen and a crop of the toast.
+    @MainActor func testEveryNoticeLeadsWithTheWarningTriangle() {
+        continueAfterFailure = true
+        let scenes: [(demo: String, name: String, line: String)] = [
+            ("closed-terminal-next", "tab", "“server” was closed on Mac Studio"),
+            ("closed-workspace-tab", "workspace", "“strip” was closed on Mac Studio"),
+            ("closed-terminal-exit", "program-exited", "“server” closed when its process exited"),
+            ("closed-terminal-draft", "copy-text", "“server” was closed on Mac Studio"),
+            ("closed-overview", "grid", "“server” was closed on Mac Studio"),
+            ("closed-agent-home", "app-toast", "“Claude” was closed on Mac Studio"),
+        ]
+        for scene in scenes {
+            for dark in [false, true] {
+                let name = "\(scene.name)-\(dark ? "dark" : "light")"
+                let app = launch(scene.demo, dark: dark)
+                // One query for the words: a notice with no unsent text goes after 6 s.
+                let said = text(app, scene.line)
+                guard said.waitForExistence(timeout: 20) else {
+                    XCTFail("\(name): says \(scene.line)\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                let notice = closeNotice(app)
+                let toast = notice.exists ? notice : said
+                attachToast(app, toast, "triangle-\(name)")
+                assertLeadsWithWarning(app, toast, name)
+                if scene.name == "copy-text" {
+                    XCTAssertTrue(app.buttons["closed.notice.copy"].exists, "\(name): Copy Text beside the triangle")
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    /// The other toasts that warn (T64), the same triangle read as "Warning": a chat's send that did
+    /// not go (it used a circle), Chief that could not start (a speech bubble), and a terminal whose
+    /// Mac is offline (already the triangle; now read as "Warning"). Light and dark, with crops.
+    @MainActor func testOtherWarningToastsLeadWithTheSameTriangle() {
+        continueAfterFailure = true
+        let scenes: [(demo: String, name: String, id: String, extra: [String])] = [
+            ("page-notice-agent-error", "chat-send-failed", "agentChat.clientError", []),
+            ("chief-unavailable", "chief-unavailable", "chief.unavailable", ["-cmuxMobile.chief.aiSharingConsent", "YES"]),
+            ("page-notice-terminal-offline", "terminal-mac-offline", "terminal.connectionLine", []),
+        ]
+        for scene in scenes {
+            for dark in [false, true] {
+                let name = "\(scene.name)-\(dark ? "dark" : "light")"
+                let app = launch(scene.demo, dark: dark, extra: scene.extra)
+                let toast = app.descendants(matching: .any)[scene.id].firstMatch
+                if !toast.waitForExistence(timeout: 12) { app.passFirstRunSetup(appearTimeout: 2) }
+                guard toast.waitForExistence(timeout: 30) else {
+                    XCTFail("\(name): the toast \(scene.id) shows\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                attachToast(app, toast, "triangle-\(name)")
+                assertLeadsWithWarning(app, toast, name)
+                app.terminate()
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    /// The toast's leading symbol is the triangle labeled "Warning": the toast that combines its
+    /// lines reads "Warning, …"; one with a button holds it as its own element; the app's one-line
+    /// toast puts it beside the text. No element reads the symbol's name.
+    @MainActor
+    private func assertLeadsWithWarning(_ app: XCUIApplication, _ toast: XCUIElement, _ name: String) {
+        let warning = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Warning", "Warning,")
+        let reads = toast.label.hasPrefix("Warning") || toast.descendants(matching: .any).matching(warning).firstMatch.exists
+            || app.images.matching(warning).firstMatch.exists
+        XCTAssertTrue(reads, "\(name): the toast leads with the triangle, read as Warning (toast: \(toast.label))\n\(app.debugDescription)")
+        let named = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "exclamation")).firstMatch
+        XCTAssertFalse(named.exists, "\(name): VoiceOver never reads the symbol's name")
+    }
+
+    /// The screen, and a full-width band of it around the toast (the toast in place, for the PR).
+    @MainActor
+    private func attachToast(_ app: XCUIApplication, _ toast: XCUIElement, _ name: String) {
+        // Past the toast's entrance (snappy, 0.35 s), well inside its 6 s.
+        Thread.sleep(forTimeInterval: 0.6)
+        let frame = toast.frame
+        let window = app.windows.firstMatch.frame
+        let shot = app.screenshot()
+        let screen = XCTAttachment(screenshot: shot)
+        screen.name = "\(name)-screen"
+        screen.lifetime = .keepAlways
+        add(screen)
+        guard let image = shot.image.cgImage, !frame.isEmpty, window.width > 0 else { return }
+        let scale = CGFloat(image.width) / window.width
+        let top = max(0, frame.minY - 16)
+        let band = CGRect(x: 0, y: top * scale, width: CGFloat(image.width), height: (min(window.maxY, frame.maxY + 16) - top) * scale).integral
+        guard let cropped = image.cropping(to: band) else { return }
+        let crop = XCTAttachment(image: UIImage(cgImage: cropped))
+        crop.name = "\(name)-toast"
+        crop.lifetime = .keepAlways
+        add(crop)
+    }
 
     @MainActor
     private func attachText(_ name: String, _ text: String) {

@@ -134,3 +134,44 @@ test("another chat's restored transcript (a fork onto Cloud) starts a thread of 
   expect(forked).not.toBe(threadId);
   expect(said(forked)[0]).toContain("<restored_transcript");
 });
+
+test("an explicitly bound chat (_meta.acpmux.chatId) rejoins its original thread even without <restored_transcript>", async () => {
+  const { sessionId, threadId, machineId } = await chatWithATurn("chat-bound-no-transcript");
+  const threads = app.control.listThreads().length;
+
+  // Simulate a detached replacement session that was later reopened after a daemon restart
+  // without `<restored_transcript>` in the prompt (the exact restart-after-fallback bug).
+  const b = bridge({ ACPMUX_SESSION_ID: "chat-bound-no-transcript" });
+  await init(b);
+  const fresh = await b.peer.request<{ sessionId: string }>("session/new", {
+    cwd: "/tmp",
+    mcpServers: [],
+    _meta: { acpmux: { chatId: "chat-bound-no-transcript" } },
+  });
+  expect(fresh.sessionId).not.toBe(sessionId);
+  b.stop();
+
+  // Reopen in a fresh bridge via `session/resume`, then prompt with NO `<restored_transcript>`.
+  const c = bridge({ ACPMUX_SESSION_ID: "chat-bound-no-transcript" });
+  await init(c);
+  await c.peer.request("session/resume", {
+    sessionId: fresh.sessionId,
+    cwd: "/tmp",
+    mcpServers: [],
+    _meta: { acpmux: { chatId: "chat-bound-no-transcript" } },
+  });
+  expect(threadOf(await prompt(c, fresh.sessionId, [{ type: "text", text: "two" }]))).toBe(threadId);
+  expect(said(threadId)).toEqual(["one", "two"]);
+  expect(app.control.getThread(threadId)!.machineId).toBe(machineId);
+  expect(app.control.listThreads()).toHaveLength(threads);
+
+  // A fork with its own explicit chatId still creates its own thread.
+  const d = bridge({ ACPMUX_SESSION_ID: "chat-bound-fork" });
+  await init(d);
+  const fork = await d.peer.request<{ sessionId: string }>("session/new", {
+    cwd: "/tmp",
+    mcpServers: [],
+    _meta: { acpmux: { chatId: "chat-bound-fork" } },
+  });
+  expect(threadOf(await prompt(d, fork.sessionId, [{ type: "text", text: "forked" }]))).not.toBe(threadId);
+});

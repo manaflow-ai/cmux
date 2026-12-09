@@ -23,7 +23,12 @@ const me = { host: "github.com", user: "octocat", active: true };
 
 /// The picker's host with a bridge that tells a chat in no folder `tells()` (each `_meta` in turn; an Error: the
 /// chat never starts) and answers each ask from `asks` (refused when there is none: no press to spend).
-function rig(tells: () => unknown[] | Error, on = true, answers?: (value: string) => unknown) {
+function rig(
+  tells: () => unknown[] | Error,
+  on = true,
+  answers?: (value: string) => unknown,
+  hostAnswers?: Record<string, unknown>,
+) {
   const asks: string[] = [];
   const hosted: string[] = [];
   let reads = 0;
@@ -45,6 +50,7 @@ function rig(tells: () => unknown[] | Error, on = true, answers?: (value: string
     },
     async (method) => {
       hosted.push(method);
+      if (hostAnswers && method in hostAnswers) return hostAnswers[method];
       return method === "github.status"
         ? { state: "not_connected", repos_scope: null }
         : { repos: [], truncated: false };
@@ -73,7 +79,7 @@ test("this Mac's gh login is the connection: ready with the account's name, one 
     repos: [repo("octocat/a", true), repo("octocat/b")],
     truncated: true,
   });
-  expect([r.reads(), r.asks, r.hosted]).toEqual([1, [], []]);
+  expect([r.reads(), r.asks, r.hosted]).toEqual([1, [], ["github.status"]]);
   // The menu's row says who, in the picker's own words.
   const state = {
     status: githubStatusFromReply(status),
@@ -153,7 +159,7 @@ test("no gh account, or the login not carried: not connected, saying what to do;
     code: "github.connect_failed",
     message: translate("cloudV2.github.noLogin"),
   });
-  expect(none.hosted).toEqual([]);
+  expect(none.hosted).toEqual(["github.status"]);
 
   const off = rig(() => [answer({ accounts: [me], carried: false })]);
   expect(await off.call("github.status", {})).toMatchObject({
@@ -163,6 +169,102 @@ test("no gh account, or the login not carried: not connected, saying what to do;
   await expect(off.call("github.connect", {})).rejects.toMatchObject({
     message: translate("cloudV2.github.notCarried"),
   });
+});
+
+test("cmux GitHub App connected while Mac gh proxy is off: delegates status, repos, and connect to host without spawning bridge", async () => {
+  const hosted: string[] = [];
+  let reads = 0;
+  const call = cloudV2GitHubCall(
+    {
+      on: () => true,
+      told: async (heard) => {
+        reads += 1;
+        heard(answer({ accounts: [me], carried: false })._meta);
+      },
+      ask: async () => {
+        throw new Error("should not ask bridge when App is active");
+      },
+    },
+    async (method) => {
+      hosted.push(method);
+      if (method === "github.status")
+        return { state: "ready", repos_scope: "selected", github_auth_mode: "app", use_my_github_login: false };
+      if (method === "github.repos.list") return { repos: [repo("manaflow-ai/cmux", true)], truncated: false };
+      if (method === "github.connect") return { opened: true };
+      return {};
+    },
+  );
+
+  expect(await call("github.status", {})).toMatchObject({
+    state: "ready",
+    repos_scope: "selected",
+    github_auth_mode: "app",
+    use_my_github_login: false,
+  });
+  expect(await call("github.repos.list", { query: null })).toEqual({
+    repos: [repo("manaflow-ai/cmux", true)],
+    truncated: false,
+  });
+  expect(await call("github.connect", {})).toEqual({ opened: true });
+  expect(reads).toBe(0);
+  expect(hosted).toEqual(["github.status", "github.repos.list", "github.connect"]);
+});
+
+test("first-time unset mode passes host github_auth_mode through for setup card and invalidates cache on setAuthMode", async () => {
+  let carried = false;
+  let reads = 0;
+  const call = cloudV2GitHubCall(
+    {
+      on: () => true,
+      told: async (heard) => {
+        reads += 1;
+        heard(answer({ accounts: [me], carried, repos: carried ? [repo("octocat/private", true)] : [] })._meta);
+      },
+      ask: async () => answer({ accounts: [me], carried }),
+    },
+    async (method, params) => {
+      if (method === "cloud.github.setAuthMode") {
+        if (params.use_my_github_login === true) carried = true;
+        return { ok: true, github_auth_mode: params.mode };
+      }
+      if (method === "github.status") {
+        return {
+          state: "not_connected",
+          repos_scope: null,
+          github_auth_mode: carried ? "local" : "unset",
+          use_my_github_login: carried,
+        };
+      }
+      if (method === "github.connect") return { opened: true };
+      return { repos: [], truncated: false };
+    },
+  );
+
+  // First open with default use_my_github_login=false surfaces host's `github_auth_mode: "unset"` with 0 bridge spawns.
+  expect(await call("github.status", {})).toMatchObject({
+    state: "not_connected",
+    github_auth_mode: "unset",
+    use_my_github_login: false,
+  });
+  // Choosing App connect opens the host GitHub App flow without spawning the bridge.
+  expect(await call("github.connect", {})).toEqual({ opened: true });
+  expect(reads).toBe(0);
+
+  // Choosing Local Mac gh login clears cached state and immediately lists repos from local gh in one bridge read!
+  await call("cloud.github.setAuthMode", { mode: "local", use_my_github_login: true });
+  expect(await call("github.status", {})).toEqual({
+    state: "ready",
+    repos_scope: "all",
+    own_login: true,
+    account: "octocat",
+    github_auth_mode: "local",
+    use_my_github_login: true,
+  });
+  expect(await call("github.repos.list", { query: null })).toEqual({
+    repos: [repo("octocat/private", true)],
+    truncated: false,
+  });
+  expect(reads).toBe(1);
 });
 
 test("Connect with an account reads again and opens nothing", async () => {
@@ -198,7 +300,93 @@ test("a bridge that tells nothing leaves the app's own picker; one that stops te
     repos: [repo("octocat/web")],
     truncated: false,
   });
-  expect(r.hosted).toEqual([]);
+  expect(r.hosted).toEqual(["github.status"]);
+});
+
+test("App-first: ready cmux GitHub App or opt-out local login never spawns a hidden bridge session", async () => {
+  // App connected: bridge is never asked; repos and connect stay on the host.
+  const app = rig(() => [answer({ accounts: [me], repos: [repo("octocat/local")] })], true, undefined, {
+    "github.status": { state: "ready", repos_scope: "selected", github_auth_mode: "app", use_my_github_login: false },
+    "github.repos.list": { repos: [repo("acme/app")], truncated: false },
+    "github.connect": { opened: true },
+  });
+  expect(await app.call("github.status", {})).toMatchObject({ state: "ready", repos_scope: "selected" });
+  expect(await app.call("github.repos.list", { query: null })).toEqual({ repos: [repo("acme/app")], truncated: false });
+  expect(await app.call("github.connect", {})).toEqual({ opened: true });
+  expect(app.reads()).toBe(0);
+
+  // Default opt-out (use_my_github_login: false): bridge is never asked; connect opens App install.
+  const optOut = rig(() => new Error("would hang 12s"), true, undefined, {
+    "github.status": {
+      state: "not_connected",
+      repos_scope: null,
+      github_auth_mode: "unset",
+      use_my_github_login: false,
+    },
+    "github.connect": { opened: true },
+  });
+  expect(await optOut.call("github.status", {})).toMatchObject({
+    state: "not_connected",
+    github_auth_mode: "unset",
+    use_my_github_login: false,
+  });
+  expect(await optOut.call("github.connect", {})).toEqual({ opened: true });
+  expect(optOut.reads()).toBe(0);
+});
+
+test("opting into local login via cloud.github.setAuthMode clears cooldown and reads bridge repos immediately", async () => {
+  let hostStatus: Record<string, unknown> = {
+    state: "not_connected",
+    repos_scope: null,
+    github_auth_mode: "unset",
+    use_my_github_login: false,
+  };
+  let bridgeReads = 0;
+  let clock = 1_000_000;
+  const call = cloudV2GitHubCall(
+    {
+      on: () => true,
+      told: async (heard) => {
+        bridgeReads += 1;
+        heard(answer({ accounts: [me], repos: [repo("octocat/mac-repo", true)] })._meta);
+      },
+      ask: async () => {
+        throw new Error("no press");
+      },
+    },
+    async (method, params) => {
+      if (method === "cloud.github.setAuthMode" && params.mode === "local") {
+        hostStatus = {
+          state: "not_connected",
+          repos_scope: null,
+          github_auth_mode: "local",
+          use_my_github_login: true,
+        };
+        return { ok: true };
+      }
+      if (method === "github.status") return hostStatus;
+      return { repos: [], truncated: false };
+    },
+    () => clock,
+  );
+  // First open: opt-out skips bridge completely.
+  expect(await call("github.status", {})).toMatchObject({ state: "not_connected", use_my_github_login: false });
+  expect(bridgeReads).toBe(0);
+
+  // User clicks "Use my Mac's GitHub login": immediately switches to bridge and loads repos.
+  await call("cloud.github.setAuthMode", { mode: "local", use_my_github_login: true });
+  expect(await call("github.status", {})).toMatchObject({
+    state: "ready",
+    own_login: true,
+    account: "octocat",
+    github_auth_mode: "local",
+    use_my_github_login: true,
+  });
+  expect(await call("github.repos.list", { query: null })).toEqual({
+    repos: [repo("octocat/mac-repo", true)],
+    truncated: false,
+  });
+  expect(bridgeReads).toBe(1);
 });
 
 test("GitHub's refusal with nothing read is the list's error, a rate limit by its code", async () => {

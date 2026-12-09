@@ -69,9 +69,13 @@ public struct SidebarDocMachines {
 
     /// Sends a move intent as one document move. False: not a move, or the
     /// document is not active (the older path handles it).
-    public func handle(_ intent: SidebarIntent, model: SidebarModel, pinTitle: String, unpinTitle: String, undoable: Bool = true) -> Bool {
+    public func handle(_ intent: SidebarIntent, model: SidebarModel, pinTitle: String, unpinTitle: String, undoable: Bool = true,
+                       onShownPatched: (@MainActor () -> Void)? = nil) -> Bool {
         guard let store = document(), let drag = drag() else { return false }
-        return store.handle(intent, model: model, drag: drag, pinTitle: pinTitle, unpinTitle: unpinTitle, undoable: undoable)
+        let before = store.shownChanges
+        let handled = store.handle(intent, model: model, drag: drag, pinTitle: pinTitle, unpinTitle: unpinTitle, undoable: undoable)
+        if handled, store.shownChanges != before { onShownPatched?() }
+        return handled
     }
 
     /// Places ids at the list position in the document in the same turn as their create.

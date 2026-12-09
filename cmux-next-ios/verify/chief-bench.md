@@ -43,6 +43,31 @@ To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=
 `/tmp/NAME.cmd` (`{"id":1,"op":"open"}`) and post the Darwin notification
 `dev.cmux.mobile.chief-bench.command`.
 
+### By hand on a phone: pressure
+
+Nothing outside the app can drive the bench on a real phone (the command file is a path on the
+simulator's host). `pressure=` makes the bench Chief drive itself instead: replies stream one after
+another and bursts of messages arrive on a timer, from launch until the app ends, while you scroll,
+type and open the keyboard yourself.
+
+```sh
+xcrun devicectl device process launch --device UDID --terminate-existing \
+  --environment-variables '{"CMUX_MOBILE_CHIEF_BENCH":"history=20000,pressure=2"}' BUNDLE_ID
+```
+
+| Level | Replies at once | Each reply | Burst |
+| --- | --- | --- | --- |
+| `pressure=1` | 1 | 120 words at 60 words/s | 3 messages every 8 s |
+| `pressure=2` | 4 | 200 words at 200 words/s | 40 messages every 5 s |
+| `pressure=3` | 12 | 300 words at 400 words/s | 500 messages every 6 s |
+
+`streams=`, `words=`, `wps=`, `burst=` and `burstEveryMs=` change one number of a level
+(`pressure=2,burst=0`: streaming only). For that launch the bench Chief is the Chief tab's
+conversation, on a signed-in phone too: the Mac's Chief and the Cloud Chief do not replace it, and
+it keeps its own history on the phone (never the real Chief's). Open the app again the usual way
+and the real Chief is back. Leave `fresh=1` out on a phone you use: it removes every kept Chief
+history at launch. A DEBUG build only.
+
 Chief's conversation is the Chief tab's root. The bench waits on Workspaces (the UI test launches with
 `-cmux-mobile-tab workspaces`, so the app has not built the conversation yet), `open` shows the Chief
 tab and `close` goes back to Workspaces. Before the tab became the conversation, `open` pushed it over
