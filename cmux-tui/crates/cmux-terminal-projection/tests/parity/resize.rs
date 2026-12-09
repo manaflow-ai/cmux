@@ -232,6 +232,26 @@ pub(super) fn resize_cases() -> Vec<ResizeCase> {
         note: "no redraw of its own: reflow of what it printed",
     });
 
+    // A row below the cursor's that holds only a background color (a
+    // program's erase in that color) has no text: it is no frame under the
+    // cursor, so more rows are blank rows below it and nothing comes out of
+    // the scrollback. The Mac's grid has the phone's rows at the first
+    // step, so no row is trimmed before the rows grow.
+    let mut shaded = String::new();
+    for i in 1..=40 {
+        shaded += &format!("line {i}\r\n");
+    }
+    shaded += "input\r\n\x1b[48;5;236m\x1b[K\x1b[0m\x1b[1A\r";
+    out.push(ResizeCase {
+        name: "background_row_below_the_cursor".into(),
+        host: (120, 20),
+        before: shaded.into_bytes(),
+        redraw: no_redraw(),
+        after: Vec::new(),
+        sequences: &[("keyboard hides", &[(52, 20), (52, 38)])],
+        note: "no redraw of its own: reflow of what it printed",
+    });
+
     // Every parity corpus and recording, as a byte stream a resize reflows
     // with no redraw of its own (output already printed). The Claude Code
     // recordings are here: its own SIGWINCH redraw of the live region is not
