@@ -75,8 +75,11 @@ def spill_for(workflow: str, job_id: str, name: object = None, *, vocab: dict | 
 def one_job(label: object) -> bool:
     """`label` is a one-job owned Linux label of the 4 vCPU class."""
     value = str(label or "")
+    import need_pools  # noqa: PLC0415  (scripts/ci)
+    # A pooled need (cmux-need-mac26-6c, cmux-need-windows-4c) is no owned runner: its .github/runners.json pool maps
+    # it to a carrier shape, so it has no owned queue to spill from.
     return (bool(ONE_JOB_LABEL.fullmatch(value)) and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
-            and not KEPT_WORD.search(value.removesuffix("-jit-x64")))
+            and not KEPT_WORD.search(value.removesuffix("-jit-x64")) and value not in need_pools.pools())
 
 
 # Queue-time routing is not here: on main no Linux runs-on reads a variable (#53905,

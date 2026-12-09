@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
+import need_pools  # noqa: E402
 import owned_pool_sources as sources  # noqa: E402
 
 # A Blacksmith macOS label, a MACOS_RUNNER_* variable (runner_label_policy.py keeps
@@ -157,7 +158,8 @@ def pinned_jobs(tree: sources.Tree) -> dict[tuple[str, str], str]:
     pinned = {}
     for path, workflow in workflows.items():
         for key, job in workflow.jobs.items():
-            runs_on = str(job.get("runs-on") or "")
+            # A need read counts as the label its .github/runners.json pool maps it to (need_pools.resolve_reads()).
+            runs_on = need_pools.resolve_reads(str(job.get("runs-on") or ""))
             if not PAID_MACOS.search(strip_fork_branches(runs_on)):
                 continue
             if workflow.why(runs_on, key, set()) or CMUX_MAC in runs_on:
