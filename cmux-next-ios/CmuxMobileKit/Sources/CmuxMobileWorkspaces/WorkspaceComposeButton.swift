@@ -227,7 +227,7 @@ private struct WorkspaceComposeHost: ViewModifier {
                     choose: choose
                 )
                 .frame(width: width)
-                .glassEffect(panelGlass, in: .rect(cornerRadius: WorkspaceCompose.radius))
+                .glassEffect(.regular, in: .rect(cornerRadius: WorkspaceCompose.radius))
                 .glassEffectID("compose", in: namespace)
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.12, anchor: .bottomTrailing).combined(with: .opacity))
                 .accessibilityAddTraits(.isModal)
@@ -239,18 +239,6 @@ private struct WorkspaceComposeHost: ViewModifier {
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.5, anchor: .bottomTrailing).combined(with: .opacity))
             }
         }
-    }
-
-    private var panelGlass: Glass {
-        #if DEBUG
-        switch UserDefaults.standard.string(forKey: "composeGlass") {
-        case "clear": return .clear
-        case "clearTint": return .clear.tint(Color(uiColor: .systemBackground).opacity(0.3))
-        case "clearTintLight": return .clear.tint(Color(uiColor: .systemBackground).opacity(0.15))
-        default: break
-        }
-        #endif
-        return .regular
     }
 
     private func setOpen(_ value: Bool) {

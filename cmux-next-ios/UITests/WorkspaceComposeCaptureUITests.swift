@@ -26,9 +26,6 @@ final class WorkspaceComposeCaptureUITests: UIStateCaptureCase {
             // Closed: the glass + above the tab bar, no New Workspace in the top bar.
             Scene(group: g, id: "closed", args: Self.list),
             Scene(group: g, id: "open", args: Self.list) { app in Self.open(app) },
-            Scene(group: g, id: "zz-glass-clear", args: Self.list + ["-composeGlass", "clear"]) { app in Self.open(app) },
-            Scene(group: g, id: "zz-glass-clearTint", args: Self.list + ["-composeGlass", "clearTint"]) { app in Self.open(app) },
-            Scene(group: g, id: "zz-glass-clearTintLight", args: Self.list + ["-composeGlass", "clearTintLight"]) { app in Self.open(app) },
             Scene(group: g, id: "open-by-hold", args: Self.list) { app in
                 C.steps([
                     { C.longPress(C.any(app, "workspaces.new"), "New Workspace button") },
