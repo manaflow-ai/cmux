@@ -6301,7 +6301,13 @@ function TranscriptView({
       if (!node || node.clientHeight === 0) return null;
       const { layout: placed, rows: shown } = latestLayout.current;
       const view = visibleLayoutRange(placed, layoutScrollTop(node), node.clientHeight, 0);
-      return shown.slice(view.first, view.last).map((row) => row.id);
+      // Only rows that take height: a row the live turn lays out with none (folded under its
+      // "Working for") is not on screen, and the end must not draw it as if the reader saw it.
+      const geometry = layoutGeometry(placed);
+      const ids: string[] = [];
+      for (let index = view.first; index < view.last; index += 1)
+        if (geometry.heightAt(index) > 0) ids.push(shown[index]!.id);
+      return ids;
     });
     return () => fillRef(onScreenNow, undefined);
   }, [onScreenNow]);
