@@ -3,7 +3,7 @@
 what counts as a regression, and when the one issue opens, comments and closes. Pure functions only (no
 network, no git). Run: python3 -I scripts/cmux-next/tests/test_perf_cron.py (not a CI job, Lawrence 2026-10-23,
 since lifted)."""
-import argparse, contextlib, datetime, hashlib, importlib.util, io, json, os, re, subprocess, tempfile, threading, time, unittest, urllib.error, urllib.request
+import argparse, contextlib, datetime, hashlib, importlib.util, io, json, os, re, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
 # tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
 # GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
@@ -15,6 +15,9 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "ci")))
+import gh_expressions  # noqa: E402
+
 spec = importlib.util.spec_from_file_location("perf_cron", os.path.join(HERE, "..", "perf-cron.py"))
 cron = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cron)
@@ -241,6 +244,28 @@ class DecideTests(unittest.TestCase):
         state["current"]["host"] = cron.BENCH_WORKER
         d = cron.decide(state, at(1), None, None, lambda sha: FLEET, busy)
         self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
+
+    def test_a_busy_github_fleet_sends_the_mac_parts_unpinned_when_the_bench_host_refuses(self):
+        # 2026-12-07 to 12-09: the only bench worker read "claim paused" (drained) while a nightly waited for a Mac at
+        # every tick; "only on the bench host" ran no Mac part anywhere, and no_host_for_tip ended each tip's Mac parts
+        # 2 h later (the memory-agents rows went stale).
+        busy = "nightly.yml waits for a runner"
+        refusing = {h: "claim paused" for h in cron.BENCH_HOSTS}
+        state = cron.empty_state(T0)
+        d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, controller_route=True, host_whys=refusing)
+        self.assertEqual((d["action"], d["worker"]), ("part", ""))
+        self.assertTrue(d["part"])
+        self.assertIn("bench host refusing", d["reason"])
+        self.assertNotIn("bench_asked", state["current"])
+        # A bench host that would take it keeps the part.
+        state = cron.empty_state(T0)
+        whys = {cron.BENCH_WORKER: "idle"}
+        d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, controller_route=True, host_whys=whys)
+        self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
+        # Without the controller route nothing yields to foreground work for the cron: the busy rule holds as before.
+        state = cron.empty_state(T0)
+        d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, host_whys=refusing)
+        self.assertNotEqual(d.get("worker"), "")
 
     def test_a_busy_github_fleet_asks_an_idle_bench_host_not_only_the_first(self):
         # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only cmux20-bench,
@@ -502,7 +527,8 @@ class DecideTests(unittest.TestCase):
         state = cron.empty_state(T0)
         state["part_stored"] = {n: {"at": stored_at} for n in todo}
         state["part_rows"] = {"chat_size.ratio_max@h": {"p95": 8.2, "at": stored_at},
-                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at}}
+                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at},
+                              "memory.app_agents.ratio_vs_empty@h": {"p95": 1.2, "at": stored_at}}
         batch = cron.batch_parts(state, {"parts_todo": todo}, "launch", at(6))
         goals = [n for n in todo if cron.PART_BY_NAME[n].get("goal")]
         self.assertEqual(batch[:1 + len(goals)], ["launch", *goals])
@@ -2082,8 +2108,10 @@ class WebUiTests(unittest.TestCase):
         import re
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
         wf = open(os.path.join(root, ".github", "workflows", "cmux-next-perf-budgets.yml")).read()
-        cond = re.search(r"- name: Install Rust\n\s+if: \$\{\{ (.+?) \}\}", wf)
-        self.assertTrue(cond)
+        lines = wf.splitlines()
+        rust = lines.index("      - name: Install Rust")
+        cond = gh_expressions.STRIPPED.fullmatch(lines[rust + 1].split(":", 1)[1].strip())
+        self.assertIsNotNone(cond)
         self.assertEqual(cond.group(1), "!startsWith(matrix.part, 'web-ui')")
         for p in cron.PARTS:
             if p.get("where") != "linux" or not p["name"].startswith("web-ui"):
@@ -5319,6 +5347,20 @@ class PartRowsStoredAtOnceTests(unittest.TestCase):
             self.assertEqual(state["part_stored"]["stress"]["sha"], "a" * 40)
             self.assertNotIn("motion", state["part_stored"])
 
+    def test_each_stored_row_names_the_step_that_measured_it(self):
+        # A paired idle GPU and disk capture counts only rows that name one run; a reader's copy (replay-results)
+        # stores with no run URL, so the step is the receipt.
+        for step_id, want in (("ab" * 12, "ab" * 12), ("../x", None), (None, None)):
+            with tempfile.TemporaryDirectory() as d:
+                state = self.state_with(["stress", "motion"])
+                result = {"state": "done", "worker": cron.BENCH_WORKER, "step_id": step_id}
+                state = self.report(d, state, [self.part_dir(d, "stress", result, self.STRESS)])
+                rows = state.get("part_rows") or {}
+                self.assertTrue(rows)
+                for value in rows.values():
+                    self.assertEqual(value.get("step"), want, step_id)
+                self.assertEqual(state["part_stored"]["stress"].get("step"), want)
+
     def test_an_incomplete_part_keeps_its_finished_benches_rows(self):
         # web-ui-god on 2026-11-24: transcript-replay-god timed out, the other benches measured (rest wakeups 0).
         report = {"rows": [{"name": "chat_switch.god.read_ahead.rest_wakeups", "p50": 0, "p95": 0, "unit": "count",
@@ -5413,9 +5455,14 @@ class LinuxMatrixTests(unittest.TestCase):
         """Every leg runs on, and its rows carry as host, the plan's linux_runner (the one cmux-linux label)."""
         wf = open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cmux-next-perf-budgets.yml")).read()
         self.assertFalse(any(p.get("runner") for p in cron.PARTS))
-        self.assertEqual(wf.count("needs.plan.outputs.linux_runner }}"), 3,
-                         "runs-on, RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
-        self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 2, "runs-on and RUNNER_CLASS")
+        self.assertEqual(wf.count("needs.plan.outputs.linux_runner }}"), 2,
+                         "RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
+        self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 1, "RUNNER_CLASS")
+        # runs-on inlines the plan's linux_runner expression (cmux#76467: no picker job), so it takes the same label.
+        plan_line = next(line for line in wf.splitlines()
+                           if line.lstrip().startswith("linux_runner:") and "${{" in line)
+        plan = gh_expressions.STRIPPED.fullmatch(plan_line.split(":", 1)[1].split("#", 1)[0].strip()).group(1)
+        self.assertIn(f"runs-on: ${{{{ inputs.linux_runner || ({plan}) }}}}", wf)
 
     def test_linux_class_changed_is_per_part(self):
         old, new = "blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404"
@@ -5700,7 +5747,8 @@ class StalePartFirstTests(unittest.TestCase):
                               "hot_swap.mac.focused_pane.p95_ms@h": dict(state["part_stored"]["hot-swap"]),
                               "infinite_tabs.mac.memory_vs_empty@h": dict(state["part_stored"]["infinite-tabs"]),
                               "chat_snappy.none.send_paint@h": dict(state["part_stored"]["chat-snappy"]),
-                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"])}
+                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"]),
+                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"])}
         return state, now
 
     def test_a_part_past_the_bound_runs_before_a_yielding_one(self):
@@ -6904,7 +6952,8 @@ class LinuxControllerRouteTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next' && inputs.tip_sha == '' && inputs.linux_matrix == '' }}", text)
         self.assertIn("    needs: [plan, measure, linux]\n    if: ${{ !cancelled() && needs.plan.result == 'success' }}", text)
         linux = text[text.index("\n  linux:\n"):text.index("\n  report:\n")]
-        cond = re.search(r"\n    if: \$\{\{ (.+) \}\}\n", linux).group(1)
+        cond_line = next(line for line in linux.splitlines() if line.strip().startswith("if:"))
+        cond = gh_expressions.STRIPPED.fullmatch(cond_line.split(":", 1)[1].strip()).group(1)
         for piece in ("!cancelled()", "inputs.linux_matrix != ''", "github.ref == 'refs/heads/feat-cmux-next'",
                       "needs.plan.result == 'success'"):
             self.assertIn(piece, cond)

@@ -167,6 +167,10 @@ path = "tests/test_ci_changed_test_files.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_changed_tests_full_tree.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_check_huge_files.py"
 lane = "linux-guard"
 
@@ -184,6 +188,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_checkout_network_diagnostics.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_checkout_widens_sparse.py"
 lane = "linux-guard"
 
 [[test]]
@@ -260,6 +268,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_delta_since_green.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_dispatch_ref_and_lipo_archs.py"
 lane = "linux-guard"
 
 [[test]]
@@ -791,6 +803,10 @@ path = "tests/test_ci_nightly_push_throttle.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_shelf_warm_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_source.py"
 lane = "linux-guard"
 
@@ -1058,6 +1074,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pr_size.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_slow_checks.py"
 lane = "linux-guard"
 
 [[test]]
