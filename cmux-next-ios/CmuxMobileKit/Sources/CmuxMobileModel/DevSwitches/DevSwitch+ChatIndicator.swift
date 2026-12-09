@@ -15,6 +15,7 @@ extension DevSwitch {
     /// Settings > Internal.
     public static let chatIndicator = DevSwitch("chat.indicator", title: "Chat Scroll Indicator", default: "app", [
         "app": "Drawn by cmux: the place in the whole chat (steady list)",
+        "scrub": "Drawn by cmux: a label while dragging, the list goes to the place when the finger rests",
         "length": "The system's, on a list as long as the whole chat (steady list)",
         "pages": "The system's: the place in the turns held",
     ])

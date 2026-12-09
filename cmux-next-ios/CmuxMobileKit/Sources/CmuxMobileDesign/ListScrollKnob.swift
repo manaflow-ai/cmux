@@ -36,6 +36,25 @@ public final class ListScrollKnob: NSObject {
     public var grabbed: (() -> Void)?
     public var released: (() -> Void)?
 
+    /// Scrub then land (the chat's `ChatIndicatorMode.scrub`): while a finger holds the indicator
+    /// the list is not sent after it. `scrubbed` is told each place the finger passes (the list
+    /// follows only inside the rows it holds), a label beside the indicator says where in the whole
+    /// chat the finger is (`bubbleText`), and `settle` is called once, when the finger slows to a
+    /// pause (`dwell`) or lets go: the list goes to the place in one move.
+    public var scrubs = false
+    public var scrubbed: ((CGFloat) -> Void)?
+    public var settle: ((CGFloat) -> Void)?
+    public var bubbleText: ((CGFloat) -> String?)?
+    /// How long the finger rests (moves less than `restless` of the track) before the list goes to
+    /// where it is.
+    public static let dwell: TimeInterval = 0.12
+    public static let restless: CGFloat = 0.004
+    private var lastPlace: CGFloat = 0
+    private var armedPlace: CGFloat = 0
+    private var dwellWaits = false
+    private let bubble = UIView()
+    private let bubbleLabel = UILabel()
+
     /// The app draws the indicator.
     public private(set) var isOn = false
     private var isShown = false
@@ -77,6 +96,23 @@ public final class ListScrollKnob: NSObject {
         bar.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.36) }
         view.addSubview(bar)
         list.addSubview(view)
+        bubble.isHidden = true
+        bubble.alpha = 0
+        bubble.isUserInteractionEnabled = false
+        bubble.isAccessibilityElement = false
+        bubble.layer.zPosition = 1001
+        bubble.layer.cornerRadius = 14
+        bubble.layer.cornerCurve = .continuous
+        bubble.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.18, alpha: 0.96) : UIColor(white: 1, alpha: 0.96) }
+        bubble.layer.shadowColor = UIColor.black.cgColor
+        bubble.layer.shadowOpacity = 0.18
+        bubble.layer.shadowRadius = 6
+        bubble.layer.shadowOffset = CGSize(width: 0, height: 2)
+        bubbleLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        bubbleLabel.textColor = .label
+        bubbleLabel.textAlignment = .center
+        bubble.addSubview(bubbleLabel)
+        list.addSubview(bubble)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = Self.hold
         press.delegate = self
@@ -92,6 +128,8 @@ public final class ListScrollKnob: NSObject {
         isOn = on
         if !on {
             drag = nil
+            cancelDwell()
+            bubble.isHidden = true
             hide(animated: false)
         }
     }
@@ -131,6 +169,38 @@ public final class ListScrollKnob: NSObject {
         if bar.frame != barFrame {
             bar.frame = barFrame
             bar.layer.cornerRadius = wide / 2
+        }
+        placeBubble(list: list, frame: frame, top: top, length: length, bounds: bounds, edges: edges)
+    }
+
+    /// The label of a scrub, beside the indicator at its height, inside the track.
+    private func placeBubble(list: UIScrollView, frame: CGRect, top: CGFloat, length: CGFloat, bounds: CGRect,
+                             edges: (top: CGFloat, left: CGFloat, right: CGFloat)) {
+        guard scrubs, drag != nil, let text = bubbleText?(lastPlace) else {
+            hideBubble()
+            return
+        }
+        if bubbleLabel.text != text { bubbleLabel.text = text }
+        let size = bubbleLabel.sizeThatFits(CGSize(width: 240, height: 40))
+        let width = size.width + 24, height: CGFloat = 30
+        bubbleLabel.frame = CGRect(x: 12, y: (height - size.height) / 2, width: size.width, height: size.height)
+        let leftToRight = list.effectiveUserInterfaceLayoutDirection == .leftToRight
+        let barSide = leftToRight ? frame.maxX - Self.reach.width + Self.edge : frame.minX + Self.reach.width - Self.edge
+        let x = leftToRight ? barSide - Self.heldWidth - 14 - width : barSide + Self.heldWidth + 14
+        let centre = bounds.minY + edges.top + top + length / 2
+        let y = min(max(centre - height / 2, bounds.minY + edges.top), bounds.maxY - height)
+        let target = CGRect(x: x, y: y, width: width, height: height)
+        if bubble.frame != target { bubble.frame = target }
+        guard bubble.isHidden || bubble.alpha < 1 else { return }
+        bubble.isHidden = false
+        move(0.12) { self.bubble.alpha = 1 }
+    }
+
+    private func hideBubble() {
+        guard !bubble.isHidden else { return }
+        move(0.15) { self.bubble.alpha = 0 } completion: { [weak self] _ in
+            guard let self, drag == nil else { return }
+            bubble.isHidden = true
         }
     }
 
@@ -208,6 +278,26 @@ public final class ListScrollKnob: NSObject {
 
     // MARK: A finger on it
 
+    /// The finger rests: the list goes to where it is (`settle`). Armed again by each move of
+    /// more than `restless` of the track.
+    private func armDwell() {
+        cancelDwell()
+        dwellWaits = true
+        perform(#selector(dwellNow), with: nil, afterDelay: Self.dwell, inModes: [.common])
+    }
+
+    private func cancelDwell() {
+        guard dwellWaits else { return }
+        dwellWaits = false
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(dwellNow), object: nil)
+    }
+
+    @objc private func dwellNow() {
+        dwellWaits = false
+        guard drag != nil, scrubs else { return }
+        settle?(lastPlace)
+    }
+
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
         guard isOn, let list, let geometry = geometry?() else { return }
         // On the track: the finger in the list's space, less how far the list is scrolled.
@@ -226,15 +316,33 @@ public final class ListScrollKnob: NSObject {
             list.panGestureRecognizer.isEnabled = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
+            lastPlace = geometry.place(barTop: top)
+            armedPlace = lastPlace
             move(0.15) { self.place() }
         case .changed:
             guard let grab = drag?.grab else { return }
             let top = min(max(y - grab, ListPlaceGeometry.pad), ListPlaceGeometry.pad + geometry.travel)
             drag = (grab, top)
-            seek?(geometry.place(barTop: top))
+            let at = geometry.place(barTop: top)
+            if scrubs {
+                lastPlace = at
+                scrubbed?(at)
+                if abs(at - armedPlace) > Self.restless {
+                    armedPlace = at
+                    armDwell()
+                }
+            } else {
+                seek?(at)
+            }
             place()
         case .ended, .cancelled, .failed:
             guard drag != nil else { return }
+            if scrubs, press.state == .ended {
+                cancelDwell()
+                settle?(lastPlace)
+            } else {
+                cancelDwell()
+            }
             drag = nil
             released?()
             move(0.15) { self.place() }
@@ -256,13 +364,22 @@ extension ListScrollKnob {
         drag = (0, top)
         stay()
         grabbed?()
-        seek?(geometry.place(barTop: top))
+        let at = geometry.place(barTop: top)
+        if scrubs {
+            lastPlace = at
+            armedPlace = at
+            scrubbed?(at)
+            armDwell()
+        } else {
+            seek?(at)
+        }
         place()
     }
 
     /// That finger lifts.
     public func releaseForBench() {
         guard drag != nil else { return }
+        cancelDwell()
         drag = nil
         released?()
         place()

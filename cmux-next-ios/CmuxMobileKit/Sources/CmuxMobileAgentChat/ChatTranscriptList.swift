@@ -784,6 +784,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The list is at the place asked for (false: at the end of the rows held on the way there,
     /// and the pages read toward it move it on).
     var placeReached = false
+    /// A scrub's finger is on a place outside the turns held and has not rested yet: the list is
+    /// left alone (`scrub(toPlace:)`).
+    var scrubWaits = false
     /// A finger took the app's indicator (the transcript controller stops following).
     var placeGrabbed: (() -> Void)?
     /// Steady: the turns in the list, always the newest ones (a turn above them goes in once every
@@ -863,8 +866,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let indicator: ChatIndicatorMode = source == nil && ChatListEngine.isSteady ? .chosen : .pages
         let length = indicator == .length && !UIAccessibility.isVoiceOverRunning ? ChatListLength() : nil
         self.length = length
-        placeMeasure = length ?? (indicator == .app ? ChatListLength() : nil)
-        knob = indicator == .app ? ListScrollKnob() : nil
+        placeMeasure = length ?? (indicator.drawsKnob ? ChatListLength() : nil)
+        knob = indicator.drawsKnob ? ListScrollKnob() : nil
+        knob?.scrubs = indicator == .scrub
         pace = source == nil ? ChatStreamPace() : nil
         let source = source ?? .chat(store)
         self.source = source

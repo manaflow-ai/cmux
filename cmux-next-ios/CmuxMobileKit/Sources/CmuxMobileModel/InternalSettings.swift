@@ -38,6 +38,7 @@ public enum InternalSettings {
     /// in the whole list. `length`: the system's own indicator, on a list as long as all its rows.
     public static let workspacesIndicators: [(value: String, title: String)] = [
         ("app", "Drawn by cmux"),
+        ("scrub", "Drawn by cmux, Lands on Rest"),
         ("length", "System, on the Full-Length List"),
     ]
 

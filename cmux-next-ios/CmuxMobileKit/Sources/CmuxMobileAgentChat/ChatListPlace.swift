@@ -32,12 +32,23 @@ extension ChatTranscriptList {
         }
         knob.geometry = { [weak self] in self?.placeGeometry() }
         knob.seek = { [weak self] place in self?.seek(toPlace: place) }
+        // Scrub then land (`ChatIndicatorMode.scrub`): the list follows the finger only inside the
+        // turns it holds, a label says where in the chat the finger is, and the list goes to the
+        // place in one move once the finger rests or lets go.
+        knob.scrubbed = { [weak self] place in self?.scrub(toPlace: place) }
+        knob.settle = { [weak self] place in
+            self?.scrubWaits = false
+            self?.seek(toPlace: place)
+        }
+        knob.bubbleText = { [weak self] place in self?.scrubLabel(place) }
         knob.grabbed = { [weak self] in self?.placeGrabbed?() }
         knob.released = { [weak self] in
             // The list is where it got to; a page on its way still lands at the place asked for.
             guard let self else { return }
-            if self.placePursues { self.endPursuit() }
-            guard !self.placeSeeks else { return }
+            let scrubs = self.knob?.scrubs == true
+            // A scrub's pages are read to the place the finger left it at, whether the finger is down or not.
+            if self.placePursues, !scrubs { self.endPursuit() }
+            guard !self.placeSeeks, !(scrubs && self.placePursues) else { return }
             self.wantedPlace = nil
         }
         refreshIndicator()
@@ -69,8 +80,11 @@ extension ChatTranscriptList {
         return geometry
     }
 
-    /// A finger holds the place asked for: on the indicator, or the bench's on the list.
-    private var placeIsHeld: Bool { knob?.isDragged == true || (wantedPlace != nil && collectionView.isTracking) }
+    /// A finger holds the place asked for: on the indicator, or the bench's on the list. A scrub's
+    /// pages go on being read toward its place after the finger lets go.
+    private var placeIsHeld: Bool {
+        knob?.isDragged == true || (knob?.scrubs == true && placePursues) || (wantedPlace != nil && collectionView.isTracking)
+    }
 
     private var placeOffsets: (lowest: CGFloat, highest: CGFloat) {
         let insets = collectionView.contentInset
@@ -84,6 +98,32 @@ extension ChatTranscriptList {
         let y = min(max(scrolled + lowest + layout.room.before, lowest), highest)
         // A plain offset: no scroll animation, and no end callbacks of one.
         if abs(y - collectionView.contentOffset.y) > 0.25 { UIView.performWithoutAnimation { collectionView.contentOffset.y = y } }
+    }
+
+    /// A scrub's finger is at `asked`: inside the turns held the list follows it (an offset, no
+    /// page), anywhere else nothing moves until the finger rests (`knob.settle`, `seek(toPlace:)`).
+    func scrub(toPlace asked: CGFloat) {
+        guard let geometry = placeGeometry(), geometry.scrolls, geometry.row > 0 else { return }
+        let place = min(max(asked, 0), 1)
+        let scrolled = place * geometry.range - geometry.row * CGFloat(geometry.before)
+        let inside = scrolled >= -0.5 && scrolled <= max(0, geometry.content - geometry.visible) + 0.5
+        if inside, loaded, !reloading, !placeSeeks, !placePursues {
+            scrubWaits = false
+            return seek(toPlace: place)
+        }
+        // Not among the turns held: remembered, and gone to when the finger rests.
+        wantedPlace = place
+        placeReached = false
+        scrubWaits = !placeSeeks && !placePursues
+    }
+
+    /// Where the finger is among all the chat's turns: "412 / 1,900".
+    func scrubLabel(_ place: CGFloat) -> String? {
+        guard let geometry = placeGeometry() else { return nil }
+        let total = geometry.before + geometry.held + geometry.after
+        guard total > 0 else { return nil }
+        let turn = 1 + Int((min(max(place, 0), 1) * CGFloat(total - 1)).rounded())
+        return "\(turn.formatted()) / \(total.formatted())"
     }
 
     /// Shows the list at `place` of the whole chat (0 its first turn, 1 its newest): where a
@@ -206,7 +246,7 @@ extension ChatTranscriptList {
     /// while a finger holds it there. A place reached is left alone (the reload held the reader's
     /// rows where they were), and without a finger the list is where it got to.
     func placeApplied() {
-        guard let wanted = wantedPlace, !placeSeeks else { return }
+        guard let wanted = wantedPlace, !placeSeeks, !scrubWaits else { return }
         guard placeIsHeld else {
             wantedPlace = nil
             return

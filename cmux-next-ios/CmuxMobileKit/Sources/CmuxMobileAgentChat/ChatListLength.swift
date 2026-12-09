@@ -9,10 +9,17 @@ enum ChatIndicatorMode: String {
     /// through the whole chat (`ChatTranscriptList.seek(toPlace:)`). The list keeps the turns it
     /// holds and its own length.
     case app
+    /// As `app`, but the list is not sent after the finger: a label says where in the whole chat
+    /// the finger is, the list follows only inside the turns it holds, and it goes to the place in
+    /// one move when the finger rests or lets go (`ListScrollKnob.scrubs`).
+    case scrub
     /// The system's, on a list as long as the whole chat (`ChatListLength`'s room).
     case length
     /// The system's, on the list as long as the turns it holds: the place in those.
     case pages
+
+    /// cmux draws the indicator (`app`, `scrub`).
+    var drawsKnob: Bool { self == .app || self == .scrub }
 
     static let standard: Self = .app
     /// The developer switch's name (`DevSwitch.chatIndicator`).
