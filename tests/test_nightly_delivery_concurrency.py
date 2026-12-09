@@ -106,9 +106,12 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
     # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the
     # build-only Xcode 27.2 verification dispatch (#69631) comes before it, run-scoped, so it never joins that group.
-    expressions = gh_expressions.EXPRESSION.findall(top)
-    parts = gh_expressions.EXPRESSION.split(top)
-    assert len(expressions) == 2 and parts == ["nightly-build-", "-", ""], top
+    matches = list(gh_expressions.EXPRESSION.finditer(top))
+    expressions = [match.group(1) for match in matches]
+    assert len(matches) == 2, top
+    assert top[:matches[0].start()] == "nightly-build-", top
+    assert top[matches[0].end():matches[1].start()] == "-", top
+    assert top[matches[1].end():] == "", top
     assert expressions[0].startswith(" github.ref_name == 'main' && 'nightly-shared' || github.ref_name "), top
     assert expressions[1].startswith(
         " inputs.verify_xcode_27_2 && github.run_id || github.ref == 'refs/heads/nightly-next' && "
