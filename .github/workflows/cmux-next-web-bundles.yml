@@ -70,7 +70,7 @@ jobs:
       - name: Build the web bundles twice and compare
         run: |
           set -euo pipefail
-          # Fails on a stale committed strings table or inspector page; never rewrites one.
+          # Fails on a stale committed strings table; never rewrites one. The inspector page is build output (RFD 0048).
           ./scripts/cmux-next/build-web-bundles.sh --force
           dirty="$(git status --porcelain --untracked-files=no)"
           [ -z "$dirty" ] || { echo "::error::the web bundle build modified tracked files"; echo "$dirty"; exit 1; }

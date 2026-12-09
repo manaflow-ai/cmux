@@ -37,11 +37,8 @@
 #     workflow's read-only webviews-fmt job (it installs webviews' packages,
 #     which never run next to the push token); a patch reaching outside
 #     webviews/, or into its package.json or lockfile, is not applied
-#     (with --webviews-fmt-patch PATCH). The base autofix's job also rebuilds the Chief memory
-#     inspector page (build-optchat-inspector-web.sh, which bundles webviews
-#     sources), so the patch may also carry
-#     Native/OptChat/optchat-chief/inspector/index.html (a stale page left after
-#     #22839 broke every webviews bundle build);
+#     (with --webviews-fmt-patch PATCH). The Chief memory inspector page is
+#     build output (RFD 0048), never committed, so no patch carries it;
 #   - cmux-tui tree inputs: reports each embed check_cmux_tui_tree_inputs.py
 #     finds missing;
 #   - the app FFI pin: reports a stale pin (Package.swift is frozen; the
@@ -575,18 +572,11 @@ if (( cloud_clients )) && [[ -f "$repo/$protocol/scripts/export-rust-client.ts" 
   done < <(printf '%s\n' "$(sort -u < <(printf '%s\n' "$changed"))")
 fi
 
-# 1h. Webviews formatting and the inspector page, from the read-only job's patch.
-inspector_page=Native/OptChat/optchat-chief/inspector/index.html
+# 1h. Webviews formatting, from the read-only job's patch.
 if [[ -n "$webviews_patch" && -s "$webviews_patch" ]]; then
   outside="" include=()
   while IFS=$'\t' read -r _ _ rel; do
-    if [[ "$rel" == "$inspector_page" ]]; then
-      if frozen "$rel"; then
-        echo "skipped (frozen): $rel (stale; scripts/cmux-next/build-optchat-inspector-web.sh)"
-      else
-        include+=("--include=$rel")
-      fi
-    elif [[ "$rel" != webviews/* || "$rel" == webviews/package.json || "$rel" == webviews/bun.lock || "$rel" == */node_modules/* ]]; then
+    if [[ "$rel" != webviews/* || "$rel" == webviews/package.json || "$rel" == webviews/bun.lock || "$rel" == */node_modules/* ]]; then
       outside+="$rel "
     elif frozen "$rel"; then
       echo "skipped (frozen): $rel (unformatted; vp fmt in webviews)"
@@ -599,11 +589,7 @@ if [[ -n "$webviews_patch" && -s "$webviews_patch" ]]; then
   elif (( ${#include[@]} )); then
     git -C "$repo" apply "${include[@]}" "$webviews_patch"
     for arg in "${include[@]}"; do
-      if [[ "${arg#--include=}" == "$inspector_page" ]]; then
-        echo "fixed: rebuilt $inspector_page"
-      else
-        echo "fixed: vp fmt ${arg#--include=}"
-      fi
+      echo "fixed: vp fmt ${arg#--include=}"
     done
   fi
 fi

@@ -136,8 +136,6 @@ main() {
       web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* \
         | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) ((actions_current)) ;;
       schemas/defaults/cmux-next.json) ((actions_current && settings_current)) ;;
-      # The Chief inspector page comes from the webviews patch.
-      Native/OptChat/optchat-chief/inspector/*) return 1 ;;
       cmux-tui/* | Native/OptChat/*) return 0 ;;
       *) return 1 ;;
     esac

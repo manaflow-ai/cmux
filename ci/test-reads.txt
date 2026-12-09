@@ -271,7 +271,6 @@ Assets.xcassets/AppIcon-Nightly.appiconset/**
 Native/DiffSidecar/Cargo.lock
 Native/DiffSidecar/src/server.rs
 Native/OptChat/chief-kernel/src/tools.rs
-Native/OptChat/optchat-chief/inspector/index.html
 Native/OptChat/optchat-chief/measure/first_turn_cost.py
 Native/OptChat/optchat-chief/src/acpmux_peer.rs
 Native/OptChat/optchat-chief/src/brain/media.rs

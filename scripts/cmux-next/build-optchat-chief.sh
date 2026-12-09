@@ -36,6 +36,9 @@ Environment:
                                  the source and Mac environment identities
   CMUX_NEXT_OPTCHAT_CHIEF_RESULT_FILE  file this writes "reused" or "built" to,
                                  so the nightly saves only an entry it rebuilt
+  CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE  a memory inspector page already generated from
+                                 this checkout; unset, a build generates it
+                                 (build-optchat-inspector-web.sh)
 USAGE
 }
 
@@ -229,6 +232,17 @@ mkdir -p "$cache_dir"
 # and any directory in a file's place, before anything is written. The entry
 # directories are not links (checked above), so this stays inside the cache.
 rm -rf "$cache_bin" "$cache_bin.ref"
+# The memory inspector page is build output (RFD 0048): generate it from this
+# checkout for this build, outside the tree, and hand cargo its path. The cache
+# key covers the generator's sources (optchat-chief-input-key.py).
+inspector_page="${CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE:-}"
+if [[ -z "$inspector_page" ]]; then
+  inspector_dir="$(mktemp -d "${TMPDIR:-/tmp}/optchat-inspector.XXXXXX")"
+  trap 'rm -rf "$inspector_dir"' EXIT
+  "$repo_root/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$inspector_dir" >&2
+  inspector_page="$inspector_dir/index.html"
+fi
+[[ -s "$inspector_page" ]] || { echo "error: no memory inspector page at $inspector_page" >&2; exit 1; }
 slices=()
 for target in "${targets[@]}"; do
   echo "==> building optchat-chief ($commit, $target)"
@@ -239,11 +253,11 @@ for target in "${targets[@]}"; do
     mkdir -p "$target_dir"
   fi
   # An app build never ships the inspector's placeholder page: build.rs fails
-  # when the page was not built (build-web-bundles.sh runs before this).
+  # when the page it is handed is missing.
   # A kept target dir that lost a build script's output fails every later
   # build the same way; it is wiped and built once more (scripts/lib/cargo-heal.sh).
   (cd "$crate" && cargo_build_healing "$target_dir" "$target_dir/$target" -- \
-    env OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 CARGO_TARGET_DIR="$target_dir" \
+    env OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 OPTCHAT_INSPECTOR_PAGE="$inspector_page" CARGO_TARGET_DIR="$target_dir" \
     cargo "+$toolchain" build --locked --release --bin optchat-chief --target "$target")
   slice="$target_dir/$target/release/optchat-chief"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }

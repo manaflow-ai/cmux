@@ -42,9 +42,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # Every path build-web-bundles.sh --from requires (its PANE, PAGES, ACTIVITY,
-# APP, the palette ranker and the inspector page). The inspector page stays
-# committed, but --from compares the handed-off copy with it (#25755), so a
-# hand-off without it is refused and every nightly-next built the bundles again.
+# APP, the palette ranker and the inspector page). The inspector page is build
+# output (RFD 0048) that --from installs, so a hand-off without it is refused
+# and every nightly-next built the bundles again (#25755).
 WEB_OUTPUTS = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane",
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages",

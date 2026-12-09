@@ -1,6 +1,9 @@
-//! The memory inspector page (`inspector/index.html`, built by
-//! scripts/cmux-next/build-optchat-inspector-web.sh) is compiled into the
-//! binary (inspect/http.rs). This copies it into OUT_DIR. When it is missing
+//! The memory inspector page, built by
+//! scripts/cmux-next/build-optchat-inspector-web.sh, is compiled into the
+//! binary (inspect/http.rs). It is build output, never committed (RFD 0048):
+//! OPTCHAT_INSPECTOR_PAGE names the file build-optchat-chief.sh generated for
+//! this build, else the checkout's `inspector/index.html` (ignored by git,
+//! written by build-web-bundles.sh) is read. This copies it into OUT_DIR. When it is missing
 //! (a checkout where nothing built the web bundles, a Testbox `cargo check`)
 //! a small placeholder page takes its place and the `optchat_inspector_placeholder`
 //! cfg is set, so the crate still builds and tests anywhere. An app or brain
@@ -14,10 +17,15 @@ const PLACEHOLDER: &str = "<!doctype html><meta charset=utf-8><title>Chief Memor
 into this binary (scripts/cmux-next/build-optchat-inspector-web.sh).</p>";
 
 fn main() {
-    let page =
-        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
-            .join("inspector")
-            .join("index.html");
+    println!("cargo:rerun-if-env-changed=OPTCHAT_INSPECTOR_PAGE");
+    let page = match std::env::var_os("OPTCHAT_INSPECTOR_PAGE") {
+        Some(path) if !path.is_empty() => PathBuf::from(path),
+        _ => PathBuf::from(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("inspector")
+        .join("index.html"),
+    };
     let out =
         PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("inspector.html");
     println!("cargo:rerun-if-changed={}", page.display());
@@ -28,8 +36,8 @@ fn main() {
         Err(error) => {
             if std::env::var("OPTCHAT_REQUIRE_INSPECTOR_PAGE").as_deref() == Ok("1") {
                 panic!(
-                    "the memory inspector page {} is missing ({error}); run scripts/cmux-next/build-web-bundles.sh \
-                     (or build-optchat-inspector-web.sh) before an app or brain build",
+                    "the memory inspector page {} is missing ({error}); build it with scripts/cmux-next/build-optchat-chief.sh, \
+                     which generates it (build-optchat-inspector-web.sh)",
                     page.display()
                 );
             }

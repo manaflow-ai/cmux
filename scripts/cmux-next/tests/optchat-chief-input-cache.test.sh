@@ -2,8 +2,8 @@
 # With CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1, build-optchat-chief.sh reuses the
 # binary of an earlier commit whose Chief inputs were the same, and rebuilds
 # when any input changed: a local crate in its path-dependency closure (also
-# through `workspace = true`), the workspace manifest it inherits from, a
-# regenerated tracked file (the inspector page) or the architectures. Without
+# through `workspace = true`), the workspace manifest it inherits from, the
+# sources of the inspector page it generates (RFD 0048) or the architectures. Without
 # the variable every commit builds, as before. A nightly-next build rebuilt the
 # Chief on every push (about 90 s of the warm build slot).
 # Fake cargo and rustup stand in for the toolchain.
@@ -36,7 +36,10 @@ cmux-chief = { path = "../../../cmux-tui/crates/cmux-chief" }
 [dev-dependencies]
 unrelated = { path = "../../../cmux-tui/crates/unrelated" }
 EOF
-echo 'page one' > "$chief/inspector/index.html"
+# The page is build output; a prebuilt copy stands in for the generator.
+echo 'page one' > "$TMP/inspector.html"
+mkdir -p "$src/webviews/src/optchat-inspector"
+echo 'export {};' > "$src/webviews/src/optchat-inspector/main.tsx"
 mkdir -p "$chief/src" "$chief/tests" "$src/schemas/chief-profile" "$src/mux"
 printf 'include!("../../../../schemas/chief-profile/generated.rs");\nconst TOOL: &str = include_str!("../../../../schemas/chief-profile/tool.json");\nconst PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/inspector.html"));\n' > "$chief/src/lib.rs"
 printf 'const CASES: &str = include_str!("../../../../mux/cases.json");\n' > "$chief/tests/corpus.rs"
@@ -82,7 +85,8 @@ chmod 755 "$TMP/bin/cargo" "$TMP/bin/rustup" "$TMP/bin/lipo"
 run() {
   env -i PATH="$TMP/bin:$python_dir:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CI=1 FAKE_CARGO_LOG="$TMP/cargo.log" \
     CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="${ARCHS_UNDER_TEST:-arm64}" CMUX_NEXT_OPTCHAT_CHIEF_CACHE="$TMP/cache" \
-    CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR="$TMP/target" CMUX_NEXT_OPTCHAT_CHIEF_RESULT_FILE="$TMP/result" "$@" "$src/scripts/cmux-next/build-optchat-chief.sh" --output "$TMP/out/optchat-chief"
+    CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR="$TMP/target" CMUX_NEXT_OPTCHAT_CHIEF_RESULT_FILE="$TMP/result" \
+    CMUX_NEXT_OPTCHAT_INSPECTOR_PAGE="$TMP/inspector.html" "$@" "$src/scripts/cmux-next/build-optchat-chief.sh" --output "$TMP/out/optchat-chief"
 }
 builds() { grep -c . "$TMP/cargo.log" || true; }
 keyed() { run CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1 >/dev/null 2>"$TMP/err" || fail "keyed build failed: $(cat "$TMP/err")"; }
@@ -137,12 +141,12 @@ keyed; expect_builds "$n" "inputs equal to an earlier commit's did not reuse its
 # A new file in a crate is an input.
 echo 'pub fn f() {}' > "$src/cmux-tui/crates/cmux-server-core/src/lib.rs"; git_q -C "$src" add -A; commit "new file"
 keyed; n=$((n + 1)); expect_builds "$n" "a new source file did not rebuild the Chief"
-# build-web-bundles.sh rewrites the tracked inspector page in place: the
-# working-tree content is the input, not the committed one.
-echo 'page two' > "$chief/inspector/index.html"
-keyed; n=$((n + 1)); expect_builds "$n" "a regenerated inspector page did not rebuild the Chief"
-git -C "$src" checkout -q -- Native/OptChat/optchat-chief/inspector/index.html
-keyed; expect_builds "$n" "restoring the committed page did not reuse its binary"
+# The inspector page is generated from webviews/src/optchat-inspector: a change
+# there is an input, committed or in the working tree.
+echo 'export const x = 1;' > "$src/webviews/src/optchat-inspector/main.tsx"
+keyed; n=$((n + 1)); expect_builds "$n" "a changed inspector page source did not rebuild the Chief"
+git -C "$src" checkout -q -- webviews/src/optchat-inspector/main.tsx
+keyed; expect_builds "$n" "restoring the committed page source did not reuse its binary"
 # Another architecture set is another binary.
 ARCHS_UNDER_TEST=x86_64 keyed; n=$((n + 1)); expect_builds "$n" "another architecture reused the arm64 binary"
 

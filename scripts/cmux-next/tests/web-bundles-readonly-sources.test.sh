@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# A web bundle build never modifies tracked sources (cx-t3e5). The optchat
-# memory inspector page is a generated file that stays committed. A build on a
-# commit whose committed copy is stale must fail and name the regenerate
-# command; it must not rewrite the file in the build tree, where a fleet or
-# nx-remote build would ship a source that no commit holds.
-# The strings tables (webviews/src/**/generated/) are build output since
-# #21946: the build writes them, ignored by git, from the commit's catalogs.
-# The case commits the stale file in a scratch worktree of HEAD (with this
-# checkout's build scripts copied in), runs a build with no stamp (a cache
-# miss), and checks the exit code, the message, the strings tables and
-# `git status --porcelain`.
+# A web bundle build never modifies tracked sources (cx-t3e5): a fleet or
+# nx-remote build that rewrote one would ship a source that no commit holds.
+# Everything it writes is build output, ignored by git: the strings tables
+# (webviews/src/**/generated/, since #21946) and the Chief memory inspector
+# page (Native/OptChat/optchat-chief/inspector/index.html, since RFD 0048; it
+# was committed before, and a stale copy turned every pull request red).
+# The case runs a build with no stamp (a cache miss) in a scratch worktree of
+# HEAD (with this checkout's build scripts copied in) and checks the exit code,
+# the strings tables, the inspector page and `git status --porcelain`.
 # Needs the pinned bun and node 22.18+ (the fleet hosts and the web bundles CI
 # job have both).
 set -euo pipefail
@@ -43,34 +41,25 @@ base=$(git -C "$src" rev-parse HEAD)
 STRINGS=webviews/src/pages/cloud/generated/strings.json
 INSPECTOR=Native/OptChat/optchat-chief/inspector/index.html
 
-# Commits a stale copy of the inspector page on top of $base, with no strings tables in the tree.
-stale_commit() {
+# A checkout of $base with no build output in it.
+fresh_checkout() {
   git_q -C "$src" checkout --force --detach "$base"
   git_q -C "$src" clean -ffdx -e webviews/node_modules
-  printf '<!-- stale -->\n' >> "$src/$INSPECTOR"
-  git_q -C "$src" commit -am "stale inspector"
   [[ ! -e "$src/$STRINGS" ]] || fail "fixture: $STRINGS is still in the scratch tree"
+  [[ ! -e "$src/$INSPECTOR" ]] || fail "fixture: $INSPECTOR is still in the scratch tree"
 }
 
-# run_case NAME COMMAND...: the build must fail loudly and leave the tree clean.
-run_case() {
-  local name="$1"; shift
-  local log="$TMP/$name.log"
-  if (cd "$src" && env CMUX_WEB_BUNDLES_TOOLS_OPTIONAL=0 "$@") >"$log" 2>&1; then
-    fail "$name: the build passed on a stale committed generated file" "$(tail -20 "$log")"
-  fi
-  grep -q "generated file is stale" "$log" || fail "$name: no 'generated file is stale' message" "$(tail -20 "$log")"
-  local dirty
-  dirty=$(git -C "$src" status --porcelain --untracked-files=no)
-  [[ -z "$dirty" ]] || fail "$name: the build modified tracked files:" "$dirty"
-}
-
-stale_commit
+fresh_checkout
 [[ ! -e "$src/.web-bundles.key" ]] || fail "the scratch tree has a stamp; the case would not be a cache miss"
-run_case bundles-inspector ./scripts/cmux-next/build-web-bundles.sh
-grep -q "$INSPECTOR" "$TMP/bundles-inspector.log" || fail "bundles-inspector: the message does not name $INSPECTOR"
-# The strings tables were written before the inspector check, fresh and ignored.
+log="$TMP/bundles.log"
+(cd "$src" && env CMUX_WEB_BUNDLES_TOOLS_OPTIONAL=0 ./scripts/cmux-next/build-web-bundles.sh) >"$log" 2>&1 \
+  || fail "the web bundle build failed" "$(tail -20 "$log")"
+dirty=$(git -C "$src" status --porcelain --untracked-files=no)
+[[ -z "$dirty" ]] || fail "the build modified tracked files:" "$dirty"
 (cd "$src/webviews" && node scripts/pages/gen-strings.mjs --check) || fail "the build did not write fresh strings tables"
 git -C "$src" check-ignore -q "$STRINGS" || fail "$STRINGS is not ignored"
+[[ -s "$src/$INSPECTOR" ]] || fail "the build did not write $INSPECTOR"
+git -C "$src" check-ignore -q "$INSPECTOR" || fail "$INSPECTOR is not ignored"
+! git -C "$src" ls-files --error-unmatch "$INSPECTOR" >/dev/null 2>&1 || fail "$INSPECTOR is committed; it is build output (RFD 0048)"
 
 echo "web-bundles-readonly-sources: ok"

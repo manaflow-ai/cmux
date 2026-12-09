@@ -30,7 +30,6 @@ App/main.swift
 Native/DiffSidecar/Cargo.lock
 Native/DiffSidecar/rust-toolchain.toml
 Native/OptChat/optchat-chief/Cargo.lock
-Native/OptChat/optchat-chief/inspector/index.html
 Packages/macOS/CmuxNext/Package.resolved
 Packages/macOS/CmuxNext/Package.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h

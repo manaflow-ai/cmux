@@ -1839,10 +1839,28 @@ jobs:
           restore-keys: |
             ${{ steps.chief-cache-key.outputs.restore_prefix }}
 
+      # Why: docs/ci/nightly-workflow-notes.md#note-13. Before the Chief build too:
+      # it generates the memory inspector page it compiles in (RFD 0048).
+      - &restore-bun-web-bundles
+        name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - &x26
+        name: Set up Bun (cmux-next web bundles)
+        if: *shared-if-2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+
       - &x24
         name: Build the OptChat Chief (cmux-next)
         id: chief-build
-        if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *shared-if-2
         run: bash scripts/ci/nightly-steps/chief-build.sh
 
       - &x25
@@ -1884,23 +1902,6 @@ jobs:
       - name: Sanitize Swift package cache
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && steps.release-derived-data.outputs.mode == ''
         run: python3 scripts/ci/sanitize-xcode-source-packages-cache.py .spm-cache
-
-      # Why: docs/ci/nightly-workflow-notes.md#note-13
-      - &restore-bun-web-bundles
-        name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: *shared-if-2
-        shell: bash
-        continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - &x26
-        name: Set up Bun (cmux-next web bundles)
-        if: *shared-if-2
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-03-build-nightly-app-x26node.md
       - &x26node
@@ -6997,10 +6998,10 @@ jobs:
       - *x21
       - *x22
       - *x23
-      - *x24
-      - *x25
       - *restore-bun-web-bundles
       - *x26
+      - *x24
+      - *x25
       - *x26node
       - *restore-node-web-bundles
       - *x27
@@ -7565,10 +7566,10 @@ jobs:
       - *x21
       - *x22
       - *x23
-      - *x24
-      - *x25
       - *restore-bun-web-bundles
       - *x26
+      - *x24
+      - *x25
       - *x26node
       - *restore-node-web-bundles
       - *x27
@@ -7750,10 +7751,10 @@ jobs:
       - *x21
       - *x22
       - *x23
-      - *x24
-      - *x25
       - *restore-bun-web-bundles
       - *x26
+      - *x24
+      - *x25
       - *x26node
       - *restore-node-web-bundles
       - *x27
