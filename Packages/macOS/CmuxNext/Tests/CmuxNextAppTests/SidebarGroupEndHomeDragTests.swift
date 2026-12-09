@@ -113,4 +113,43 @@ struct SidebarGroupEndHomeDragTests {
         Own.drop(list)
         #expect(drops.targets.isEmpty, "drops: \(drops.targets)")
     }
+
+    /// The rows change under the held drag (another session adds, closes or moves a row): the list drops the drag's
+    /// hit geometry and makes it again at the next move (`SidebarListView.reload`). The row from under the group,
+    /// up into it and back to the point it was pressed at, is under it again, and a release there sends nothing.
+    /// Seen with sessions running, 2026-12-08: the geometry made again did not know the rows' own place
+    /// (`SidebarListView.keepHome`), so the row stayed "last in the group" all the way back and a release moved it.
+    @Test func theRowUnderAGroupComesBackUnderItWhenTheRowsChangedUnderTheDrag() throws {
+        let drops = Own.Drops()
+        let (list, window) = Own.list(drops)
+        defer { window.close() }
+        let (start, distance) = try Self.joins(list)
+        let up = Own.down(-(distance + 4))
+        try Own.press(list, "w2", then: up)
+        #expect(list.drag?.docTarget == Self.joined, "at the turn: \(String(describing: list.drag?.docTarget))")
+        list.drag?.docGeometry = nil // what a reload does when the rows changed under the held drag
+        Own.move(list, from: start, to: Self.back(along: up))
+        let target = try #require(list.drag?.docTarget, "the drag holds no place")
+        #expect(target.parent == nil, "back where it was pressed: \(target)")
+        Own.drop(list)
+        #expect(drops.targets.isEmpty, "drops: \(drops.targets)")
+    }
+
+    /// The mirror, the same way: the group's last member, out after the group and back to the point it was pressed
+    /// at with the geometry made again on the way, is the last member again, and a release there sends nothing.
+    @Test func theLastMemberComesBackLastWhenTheRowsChangedUnderTheDrag() throws {
+        let drops = Own.Drops()
+        let (list, window) = Own.list(drops)
+        defer { window.close() }
+        let row = try #require(list.displayed.row(for: .workspace(WorkspaceID("m3"))))
+        let start = NSPoint(x: 120, y: row.y + row.height / 2)
+        let down = Own.down(row.height / 2 + list.displayed.rowSpacing + 4)
+        try Own.press(list, "m3", then: down)
+        #expect(list.drag?.docTarget?.parent == nil, "at the turn: \(String(describing: list.drag?.docTarget))")
+        list.drag?.docGeometry = nil // what a reload does when the rows changed under the held drag
+        Own.move(list, from: start, to: Self.back(along: down))
+        #expect(list.drag?.docTarget == Own.lastInGroup, "back where it was pressed: \(String(describing: list.drag?.docTarget))")
+        Own.drop(list)
+        #expect(drops.targets.isEmpty, "drops: \(drops.targets)")
+    }
 }
