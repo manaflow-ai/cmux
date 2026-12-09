@@ -23,6 +23,9 @@ final class SidebarListDrag {
     /// Rows the drag's look brought into the window still wait for a view (`SidebarListView.showLookRows`), and the
     /// pass that gives the drag's waiting rows their views is on its way (`SidebarListView.fillDragRows`).
     var lookRowsWait = false, fillScheduled = false
+    /// The drag's first look, its lift's, was shown. The rows that one brings into the window stand where the lifted
+    /// rows were drawn a frame before: they take those rows' views and are whole at once (`SidebarListView.showLookRows`).
+    var lookShown = false
     /// A workspace card's head row height (`head`, its first lifted row):
     /// the card may carry more rows below it, but drops resolve against the
     /// head alone, as for a one-row card, so its centre can still reach a
@@ -53,6 +56,9 @@ final class SidebarListDrag {
     /// (`ontoWorkspace`), the list keeps showing it, so nothing moves.
     private(set) var lastPosition: DropPosition?
     var lastWindowPoint: NSPoint = .zero
+    /// The list structure (`SidebarModel.sectionsRevision`) the pointer's last move read its drop against; nil before
+    /// the first move. A change of the rows under a still pointer leaves it behind (`SidebarListView.rebaseRowDrag`).
+    var readRevision: UInt64?
     /// A workspace drag's onto band (sticky edges).
     var band = SidebarGroupBand()
     /// Where the dragged workspaces started (what Cmd-Z puts them back to).
@@ -179,6 +185,11 @@ final class SidebarListDrag {
                                  fraction: hit.map { $0.height > 0 ? (y - $0.y) / $0.height : 0 },
                                  target: target.map { String(describing: $0) })
     }
+
+    /// The rows changed under the held drag (`SidebarListView.rebaseRowDrag`): nothing has turned back among the rows
+    /// the list shows now, so the read that follows meets no turning-back margin (the margin would keep a drop found
+    /// among the rows before).
+    func forgetTurn() { docTargetChangedUp = nil }
 
     @MainActor func isValid(in model: SidebarModel) -> Bool {
         switch payload {
