@@ -15,12 +15,27 @@ public struct TabRelaunch: Sendable, Hashable, Codable {
         self.onShow = onShow
     }
 
-    /// Whether the tab's shell waits until its workspace is shown: parked (``onShow``), or its
-    /// folder is privacy-protected (LAUNCH-NO-TCC-PROMPTS). A new shell in ~/Downloads reads it
-    /// at once, and macOS asks in cmux's name; a kept tab never does that at launch.
+    /// Whether the tab's shell waits until its workspace is shown. This remains true for the
+    /// legacy parked marker and for privacy-protected folders (LAUNCH-NO-TCC-PROMPTS).
     /// - Parameter home: the home folder the protected folders are in; nil: this user's.
     public func startsOnShow(home: String? = nil) -> Bool {
-        onShow || cwd.map { inProtectedFolder($0, home: home ?? NSHomeDirectory()) } == true
+        onShow || waitsForProtectedFolder(home: home)
+    }
+
+    /// Whether it is safe to start this shell during the app's background relaunch. Parked
+    /// records are now restored at connect; a protected folder still waits for the workspace's
+    /// first show so macOS does not issue a TCC prompt before the person sees the workspace.
+    public func startsInBackground(home: String? = nil) -> Bool {
+        !waitsForProtectedFolder(home: home)
+    }
+
+    /// The only records that still require an explicit workspace show are protected folders.
+    public func waitsForWorkspaceShow(home: String? = nil) -> Bool {
+        waitsForProtectedFolder(home: home)
+    }
+
+    private func waitsForProtectedFolder(home: String? = nil) -> Bool {
+        cwd.map { inProtectedFolder($0, home: home ?? NSHomeDirectory()) } == true
     }
 
     enum CodingKeys: String, CodingKey {
