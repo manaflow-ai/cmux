@@ -1,10 +1,13 @@
 @testable import CmuxNextBrowser
+import AppKit
 import CryptoKit
 import Foundation
 import Testing
+import WebKit
+import CmuxNextWakeupsTestSupport
 
 @MainActor
-@Suite struct SafeBrowsingTests {
+@Suite(.serialized) struct SafeBrowsingTests {
     private actor FakeBackend: SafeBrowsingBackend {
         var requests: [[Data]] = []
         var handler: @Sendable ([Data]) async throws -> SafeBrowsingSearchResult
@@ -170,6 +173,50 @@ import Testing
         service.isEnabled = false
         #expect(!service.isActive)
         #expect(!service.covers(other))
+    }
+
+    @Test func webKitDisablesBuiltInWarningsAcrossCreationSyncAndSpareAdoption() async throws {
+        let evilURL = try #require(URL(string: "https://webkit-async-unsafe.example/landing"))
+        let exactHash = try #require(SafeBrowsingURL(evilURL.absoluteString)?.fullHashes.first)
+        let backend = FakeBackend { _ in
+            try await Task.sleep(for: .milliseconds(10))
+            return SafeBrowsingSearchResult(
+                matches: [SafeBrowsingMatch(fullHash: exactHash, threats: [.malware])],
+                cacheDuration: .seconds(60)
+            )
+        }
+        let service = SafeBrowsingService(backend: backend)
+        let clock = ManualClock()
+        let spare = WebKitSpareTab(clock: clock, activity: { 0 }, isTrackingMenu: { false })
+        let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory(), spareTab: spare)
+        defer { spare.drop() }
+        engine.configureSafeBrowsing(service)
+
+        let otherProfile = BrowserProfileID(rawValue: UUID())
+        let regular = engine.makeWebKitTab(profile: otherProfile)
+        defer { regular.close() }
+        #expect(!regular.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        service.isEnabled = true
+        engine.syncSafeBrowsing()
+        #expect(!regular.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        service.isEnabled = false
+        engine.syncSafeBrowsing()
+        #expect(!regular.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        try await clock.waitForSleeper()
+        clock.advance(by: WebKitSpareTab.Policy().idleInput)
+        for _ in 0..<200 where spare.tab == nil { await Task.yield() }
+        let made = try #require(spare.tab)
+        made.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = true
+        service.isEnabled = true
+        let adopted = engine.makeWebKitTab()
+        defer { adopted.close() }
+        #expect(adopted === made)
+        #expect(!adopted.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        #expect(await service.verdict(evilURL, isMainFrame: true) == .unsafe(.malware))
+        #expect(await backend.requestCount() == 1)
     }
 
     @Test func frameOnlyMatchBlocksSubframesOnlyAndErrorsFailOpen() async throws {
