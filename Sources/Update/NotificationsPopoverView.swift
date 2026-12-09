@@ -56,7 +56,8 @@ struct NotificationsPopoverView: View {
     // UserDefaults.didChangeNotification, which wakes up every observer in the app.
     @State private var liveWidth: CGFloat?
     @State private var liveHeight: CGFloat?
-    @State private var loadedWorkspaceTitles: [UUID: String]?
+    @State private var workspacePresentation = NotificationWorkspacePresentation()
+    @LiveSetting(\.betaFeatures.remoteTmuxOriginColors) private var originColorsEnabled
     // While the popover is up, the workspace digit shortcuts open its rows instead; holding the
     // modifier numbers them, as it does the sidebar's workspaces. The popover never takes key,
     // so the monitor watches the window it hangs from.
@@ -64,6 +65,10 @@ struct NotificationsPopoverView: View {
     @LiveSetting(\.shortcuts.showModifierHoldHints) private var showModifierHoldHints
 
     var body: some View {
+        let input = NotificationWorkspacePresentation.Input(
+            workspaceIds: Set(notificationStore.notifications.map(\.tabId)),
+            originColorsEnabled: originColorsEnabled
+        )
         VStack(spacing: 0) {
             header
             Divider()
@@ -79,7 +84,6 @@ struct NotificationsPopoverView: View {
             resizeHandle
         }
         .onAppear {
-            refreshWorkspaceTitles()
             let anchorWindow = drawnRows.anchorWindowNumber.flatMap { NSApp.window(withWindowNumber: $0) }
             rowShortcutHintMonitor.setHostWindow(anchorWindow ?? NSApp.keyWindow)
             if showModifierHoldHints { rowShortcutHintMonitor.start() }
@@ -94,17 +98,10 @@ struct NotificationsPopoverView: View {
         .onChange(of: showModifierHoldHints) { _, enabled in
             if enabled { rowShortcutHintMonitor.start() } else { rowShortcutHintMonitor.stop() }
         }
-        .onChange(of: notificationStore.notifications.map(\.tabId)) { _, _ in
-            refreshWorkspaceTitles()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .workspaceTitleDidChange)) { notification in
-            refreshWorkspaceTitles(ifRelevantTo: notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .workspaceGroupNameDidChange)) { notification in
-            refreshWorkspaceTitles(ifRelevantTo: notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .workspaceOrderDidChange)) { notification in
-            refreshWorkspaceTitles(ifRelevantTo: notification)
+        .task(id: input) {
+            await input.observe { next in
+                if workspacePresentation != next { workspacePresentation = next }
+            }
         }
     }
 
@@ -302,15 +299,11 @@ struct NotificationsPopoverView: View {
                 subtitle: nil
             )
         } else {
-            // Snapshot the notifications array as an immutable value before the LazyVStack
-            // so the row closures don't reach back into the ObservableObject. Reading the
-            // store from inside the ForEach builder reintroduces a store dependency below
-            // the list boundary, which is the same anti-pattern CLAUDE.md flags for the
-            // sidebar/sessions panel (https://github.com/manaflow-ai/cmux/issues/2586).
+            // Snapshot the store as immutable values before the LazyVStack so row closures never
+            // read the ObservableObject below the list boundary (#2586).
             let snapshot = notificationStore.notifications
             let lastIndex = snapshot.count - 1
-            // One tabId -> title index per render, not an O(tabs) scan per row (#5794).
-            let titleSnapshot = loadedWorkspaceTitles ?? currentWorkspaceTitles()
+            let presentation = workspacePresentation
             let numbering = NotificationListShortcutDigit(rowCount: snapshot.count)
             let shortcutPrefix = rowShortcutPrefix
             let showsHints = showsRowShortcutHints
@@ -319,7 +312,8 @@ struct NotificationsPopoverView: View {
                     ForEach(Array(snapshot.enumerated()), id: \.element.id) { index, notification in
                         NotificationPopoverRow(
                             notification: notification,
-                            workspaceTitle: titleSnapshot[notification.tabId],
+                            workspaceTitle: presentation.titles[notification.tabId],
+                            workspaceColorHex: presentation.colors[notification.tabId],
                             shortcut: shortcutPrefix.flatMap { prefix in
                                 numbering.digit(forRowIndex: index).map { "\(prefix)\($0)" }
                             },
@@ -361,55 +355,6 @@ struct NotificationsPopoverView: View {
                 }
             }
         }
-    }
-
-    private func currentWorkspaceTitles() -> [UUID: String] {
-        let notificationWorkspaceIds = Set(notificationStore.notifications.map(\.tabId))
-        return AppDelegate.shared?.tabTitlesByTabId(for: notificationWorkspaceIds) ?? [:]
-    }
-
-    private func refreshWorkspaceTitles(ifRelevantTo notification: Notification? = nil) {
-        let notificationWorkspaceIds = Set(notificationStore.notifications.map(\.tabId))
-        guard let notification else {
-            let nextTitles = currentWorkspaceTitles()
-            guard loadedWorkspaceTitles != nextTitles else { return }
-            loadedWorkspaceTitles = nextTitles
-            return
-        }
-
-        guard let manager = notification.object as? TabManager else { return }
-        let changedWorkspaceIds: Set<UUID>
-        let changedTitles: [UUID: String]
-        switch notification.name {
-        case .workspaceTitleDidChange:
-            guard let workspaceId = notification.userInfo?[GhosttyNotificationKey.tabId] as? UUID else { return }
-            changedWorkspaceIds = [workspaceId]
-            changedTitles = manager.resolvedWorkspaceDisplayTitle(forWorkspaceId: workspaceId)
-                .map { [workspaceId: $0] } ?? [:]
-        case .workspaceGroupNameDidChange:
-            changedTitles = manager.resolvedWorkspaceDisplayTitles(for: notificationWorkspaceIds)
-            changedWorkspaceIds = Set(changedTitles.keys)
-        case .workspaceOrderDidChange:
-            changedWorkspaceIds = Set(
-                notification.userInfo?[WorkspaceOrderChangeNotificationKey.movedWorkspaceIds] as? [UUID] ?? []
-            )
-            changedTitles = manager.resolvedWorkspaceDisplayTitles(for: changedWorkspaceIds)
-        default:
-            return
-        }
-
-        let relevantIds = changedWorkspaceIds.intersection(notificationWorkspaceIds)
-        guard !relevantIds.isEmpty else { return }
-        var nextTitles = loadedWorkspaceTitles ?? currentWorkspaceTitles()
-        for workspaceId in relevantIds {
-            if let title = changedTitles[workspaceId] {
-                nextTitles[workspaceId] = title
-            } else {
-                nextTitles.removeValue(forKey: workspaceId)
-            }
-        }
-        guard loadedWorkspaceTitles != nextTitles else { return }
-        loadedWorkspaceTitles = nextTitles
     }
 
     private func emptyState(systemImage: String, title: String, subtitle: String?) -> some View {
