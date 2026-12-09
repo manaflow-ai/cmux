@@ -3566,6 +3566,47 @@ class SideLanes(unittest.TestCase):
                       log=lines.append)
         self.assertEqual(api.calls.count("rerun-failed"), 1, "\n".join(lines))
 
+    def test_a_hook_refusal_on_the_ci_v2_mac_label_is_rerun(self):
+        # Run 48239050150 (relay-tls.yml, workflow_dispatch on feat-cmux-next, 2026-12-09): diagnostic-presentation
+        # asked for CI v2's plain `cmux-mac` (no pool label) and glaeda's hook refused it in "Set up runner" on
+        # cmux38-glaeda-5 (JOB_DISK_PEAK_REFUSES: 80.0 GiB free, 91.2 needed). The sweeper found the failed run and
+        # stopped at "no job of the run asked for a persistent pool", so it stayed red at attempt 1.
+        steps = [{"name": "Set up job", "conclusion": "success"},
+                 {"name": "Set up runner", "conclusion": "failure"},
+                 {"name": "Run actions/checkout", "conclusion": "skipped"},
+                 {"name": "Complete runner", "conclusion": "success"},
+                 {"name": "Complete job", "conclusion": "success"}]
+        keychain = job("System-keychain", status="completed", labels=["macos-15"], runner="gh")
+        keychain.update(conclusion="success", started_at=stamp(0), completed_at=stamp(120),
+                        steps=[{"name": "Set up job", "conclusion": "success"}])
+        target = rescue.target_from_event(side_event(event="workflow_dispatch", pull_requests=[]),
+                                          "manaflow-ai/cmux")
+        for labels in (("cmux-mac",), ("cmux-mac", "xcode-26.6"), ("cmux-48239050150-1-mac",)):
+            refusal = refused_job("diagnostic-presentation", seconds=36, steps=steps, labels=labels)
+            self.assertTrue(rescue.refused(refusal), labels)
+            self.assertEqual(rescue.refusal_route(refusal), labels[0])
+            # CI v2's scheduler owns the label's queue: no queue or stall rescue counts it as an owned pool.
+            self.assertIsNone(rescue.job_pool(refusal))
+            clock = Clock()
+            api = FakeAPI(clock, lambda seconds, refusal=refusal: [refusal, keychain],
+                          finished=lambda seconds: True, conclusion="failure", rerun_jobs=lambda seconds: [])
+            lines: list[str] = []
+            outcome = rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                                    log=lines.append)
+            self.assertEqual(api.calls.count("rerun-failed"), 1, "\n".join(lines) + f"\n{outcome}")
+            self.assertTrue(any(f"refused by {labels[0]}" in line for line in lines), "\n".join(lines))
+        # A job on the label that ran its own steps and failed is still the code's, and a passed job is no refusal.
+        red = refused_job("diagnostic-presentation", seconds=600, labels=("cmux-mac",), steps=[
+            {"name": "Set up job", "conclusion": "success"}, {"name": "Set up runner", "conclusion": "success"},
+            {"name": "Verify", "conclusion": "failure"}])
+        self.assertFalse(rescue.refused(red))
+        clock = Clock()
+        api = FakeAPI(clock, lambda seconds: [red, keychain], finished=lambda seconds: True, conclusion="failure")
+        rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                      log=lambda text: None)
+        self.assertNotIn("rerun-failed", api.calls)
+        self.assertNotIn("rerun", api.calls)
+
     def test_a_refused_side_job_is_rerun(self):
         def jobs(seconds):
             return [refused_job("diagnostic-presentation", labels=(SIDE,)) if seconds >= 60 else

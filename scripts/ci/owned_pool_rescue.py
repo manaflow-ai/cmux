@@ -468,6 +468,7 @@ from pr_runner_pool import (  # noqa: E402
     MAX_QUEUE_ROUNDS, QUEUE_ROUND_MINUTES, RUNNER_LABEL_PREFIX, nightly_dedicated, parse_queue_rounds, persistent)
 from delivery_workflows import delivers, is_delivery_event, is_delivery_run  # noqa: E402
 import owned_pool_sources  # noqa: E402
+import mac_grants  # noqa: E402
 import pr_runner_pool  # noqa: E402
 import simple_pool_picker  # noqa: E402
 import ui_tests_dispatch  # noqa: E402
@@ -1001,6 +1002,25 @@ def job_pool(job: Mapping[str, Any]) -> str | None:
     return None
 
 
+def refusal_route(job: Mapping[str, Any]) -> str | None:
+    """The owned label a runner refusal of `job` counts on: an owned pool (job_pool()) or CI v2's plain Mac label.
+
+    A job on `cmux-mac` or its per-run label (mac_grants.MAC_LABEL, mac_grants.GRANT_LABEL) runs on the same owned
+    Macs and the same glaeda hook, which can refuse it in "Set up runner" (disk, capacity, a reservation). Its wait
+    belongs to the CI v2 scheduler, so job_pool() leaves it out of the queue and stall rescues, but a refusal is a
+    failed attempt no scheduler re-runs: refused() counts it here. Run 48239050150 (relay-tls.yml, 2026-12-09):
+    diagnostic-presentation on `[cmux-mac]` was refused on cmux38-glaeda-5 (JOB_DISK_PEAK_REFUSES) and the sweeper
+    stopped at "no job of the run asked for a persistent pool", leaving it red at attempt 1.
+    """
+    pool = job_pool(job)
+    if pool:
+        return pool
+    for label in job.get("labels") or []:
+        if str(label) == mac_grants.MAC_LABEL or mac_grants.is_grant_label(label):
+            return str(label)
+    return None
+
+
 # The nightly jobs whose wait for their reserved runner is never timed: the app build, which that runner is kept
 # for. Any other job pinned to it (main's prepare-nightly-variant legs, #26494, which take the trusted mini right
 # after its build when the picker saw it idle) moves after RESERVED_FOLLOWER_SECONDS: main's push nightlies run
@@ -1294,7 +1314,7 @@ DISK_FULL_SIGNATURE = "disk-full"
 def disk_full_candidate(job: Mapping[str, Any]) -> bool:
     """A finished, failed owned job that refused() does not already count and whose failed step is a workflow step:
     the only jobs whose log disk_full() reads (one read per job, GitHub.disk_full_evidence())."""
-    if not job_pool(job) or job.get("status") != "completed" or job.get("conclusion") != "failure" \
+    if not refusal_route(job) or job.get("status") != "completed" or job.get("conclusion") != "failure" \
             or not job.get("id") or job.get(DISK_FULL) or refused(job):
         return False
     return any(isinstance(step, Mapping) and step.get("conclusion") == "failure"
@@ -1315,8 +1335,8 @@ def disk_full(lines: Sequence[str]) -> str:
 
 
 def refused(job: Mapping[str, Any]) -> bool:
-    """An owned runner's setup or Xcode pin failure, or a lost runner."""
-    if not job_pool(job) or job.get("status") != "completed" or job.get("conclusion") != "failure":
+    """An owned runner's setup or Xcode pin failure, or a lost runner (refusal_route(): cmux-mac too)."""
+    if not refusal_route(job) or job.get("status") != "completed" or job.get("conclusion") != "failure":
         return False
     if job.get(DISK_FULL):
         # Its failed step ran the runner's disk out (GitHub.jobs() marks it from the job's log: disk_full()).
@@ -1766,9 +1786,11 @@ def assess(jobs: Sequence[Mapping[str, Any]], *, now: dt.datetime, budget_second
         names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
         full = [job for job in turned_away if job.get(DISK_FULL)]
         if full and len(full) == len(turned_away):
-            return Look("refused", f"{names} ran out of disk on {route(full[0])} ({full[0].get(DISK_FULL)}): "
+            return Look("refused", f"{names} ran out of disk on {route(full[0]) or refusal_route(full[0])} "
+                                   f"({full[0].get(DISK_FULL)}): "
                                    "the runner's fault, re-run on another runner")
-        return Look("refused", f"{names} refused by {route(turned_away[0])} at job start or Xcode selection")
+        return Look("refused", f"{names} refused by {route(turned_away[0]) or refusal_route(turned_away[0])} "
+                               "at job start or Xcode selection")
     lost = [job for job in jobs if stranded and unacquired(job)]
     if lost:
         names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in lost))
@@ -3122,7 +3144,8 @@ def watch(api: GitHub, target: Target, *, budget_seconds: int,
         if not on_persistent and target.side:
             # No picker: a job that asks for an owned label is the choice. A
             # gated job (cloud-machine-tests) appears once its Linux gate ends.
-            if any(job_pool(job) or target.path in PORTABLE_LIGHT_WORKFLOW_PATHS and portable_route(job)
+            # A refused job on CI v2's cmux-mac label (refusal_route()) counts too: no scheduler re-runs it.
+            if any(job_pool(job) or refused(job) or target.path in PORTABLE_LIGHT_WORKFLOW_PATHS and portable_route(job)
                    for job in jobs):
                 on_persistent = True
                 log("a side-lane job asked for a persistent pool" if target.path not in PORTABLE_LIGHT_WORKFLOW_PATHS
@@ -3149,7 +3172,7 @@ def watch(api: GitHub, target: Target, *, budget_seconds: int,
             # look that lists jobs does.
             late = next((job for job in jobs if job.get("name") == LATE_JOB
                          and not carried(job, target.attempt_started_at)), None)
-            if any(job_pool(job) for job in jobs):
+            if any(job_pool(job) or refused(job) for job in jobs):
                 on_persistent = True
                 log("a re-run job asked for a persistent pool")
             elif late is not None and late.get("status") == "completed":
@@ -3375,7 +3398,7 @@ def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: s
             # rescue() reads it (a queued sibling may still run meanwhile); a queue rescue would skip a
             # finished run. A ci.yml attempt-1 full re-run never gets here (repicks(), above).
             names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
-            return "refused", f"{names} refused by {job_pool(turned_away[0])} at job start", held
+            return "refused", f"{names} refused by {refusal_route(turned_away[0])} at job start", held
         past = past_wait_bound(target, looked, now(), seen, side_label=side_label)
         if past:
             log(f"moving past the owned wait bound ({OWNED_WAIT_BOUND_SECONDS // 60} min): {past}"
@@ -6283,7 +6306,7 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
             turned_away = [job for job in looked if refused(job) and not carried(job, target.attempt_started_at)]
             if turned_away and not any(job_running(job) for job in looked):
                 names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
-                outcome, reason = "refused", f"{names} refused by {job_pool(turned_away[0])} at job start"
+                outcome, reason = "refused", f"{names} refused by {refusal_route(turned_away[0])} at job start"
                 break
             sleep(STALL_RECHECK_SECONDS)
     if target.refusals_only and outcome != "refused" and not failover_now:
