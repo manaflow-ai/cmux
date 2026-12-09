@@ -118,8 +118,8 @@ extension TabStripView {
         // what it covers meanwhile is masked under its pill (`TabOcclusion`). A strip that does not scroll: as before.
         let scrolled = scrollMapping.offset(isPinned: false) - mappingBefore.offset(isPinned: false)
         var slides: TabID?
-        if let move, grows, keepsSelectedInView, abs(scrolled) > 0.5, let id = model.selectedID, id != dropped, starts[id] != nil,
-           let place = placed[id], cells[id]?.item.isPinned == false {
+        if let move, grows, keepsSelectedInView, abs(scrolled) > 0.5, let id = model.selectedID, id != dropped,
+           starts[id] != nil || isOpening(id), let place = placed[id], cells[id]?.item.isPinned == false {
             starts[id] = TabPlace(x: place.x - scrolled, width: place.width)
             // The tab that stood there for the scroll before this one (held Cmd-T) joins the slide under the new
             // tab's pill: on the edge of the tab before it, which was still sliding out from under it, at its slot's

@@ -17,7 +17,8 @@ import Testing
 /// each new tab stands whole at the end, and the tabs before it slide out from under it, each at its slot's width on
 /// the edge of the tab before it, with no strip between two of them; of a tab before the standing one only what is
 /// before its start draws (nothing under its pill, nothing between its pill's end and the strip's end). The same for
-/// a reopened tab and a duplicate: the same sync lists them.
+/// a reopened tab and a duplicate: the same sync lists them. A tab listed in one sync and selected in the next while
+/// it still opens (a reopened tab the daemon lists before the app selects it) stands the same way.
 ///
 /// The seam is `TabCloseMotionTests`': the strip in the app's pane content in no window, each 120 Hz tick read from
 /// the layers' animations at the move's begin plus k/120 s. What draws of a tab the pill covers is read the same way,
@@ -311,6 +312,59 @@ import Testing
                 }
             }
             #expect(unsettled.isEmpty, "\(unsettled.count) tabs do not end the slide at their slots:\n\(unsettled.joined(separator: "\n"))")
+        }
+    }
+
+    /// Reopen Closed Tab with no stand-in: the daemon lists the tab first, not selected, and the app selects it on the
+    /// reply, in the next sync, while the tab still opens. From that sync's first tick it stands whole at its place in
+    /// view, as a tab selected in the sync that lists it does, and the tab before it slides out from under it.
+    ///
+    /// 2026-12-09, Shift-Cmd-T in the app: the reopened tab came in cut by the strip's end and was whole only when the
+    /// scroll had settled. The selection alone scrolled to it on the reveal's spring.
+    ///
+    /// Not asked: a tab selected after its open ended. It scrolls in as any tab switch does.
+    @Test func aTabSelectedWhileItStillOpensStandsWholeInViewFromThatTick() throws {
+        try TabCloseMotionTests.withMotion(reduce: false) {
+            try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
+            let rig = try Self.rig(selected: Self.count - 1)
+            let strip = rig.strip, offset = strip.scrollOffset
+            let id = TabID("added")
+            rig.model.tabs.insert(Self.tab("added"), at: Self.count)
+            strip.syncFromModel()
+            rig.pane.layoutSubtreeIfNeeded()
+            let cell = try #require(strip.cells[id], "the listed tab has no cell")
+            let last = try #require(strip.cells[TabID("tab\(Self.count - 1)")], "the old last tab has no cell")
+            try #require(abs(strip.scrollOffset - offset) <= 0.5, "SETUP: the strip scrolled for a tab that is not selected")
+            let opens = strip.isOpening(id)
+            try #require(opens, "SETUP: the listed tab does not open (no strip move on it, or as wide as its slot at once)")
+
+            rig.model.selectedID = id
+            strip.syncFromModel()
+            rig.pane.layoutSubtreeIfNeeded()
+            try #require(abs(strip.scrollOffset - offset) > 0.5, "SETUP: the strip did not have to scroll for the selected tab (offset \(offset))")
+            let begun = TabCloseMotionTests.latestMoveBegin(Array(strip.cells.values))
+            let begin = try #require(begun, "the selection started no strip move")
+            let place = cell.frame, low = strip.scrollMapping.band, high = strip.viewportWidth
+            let placeInView = place.width > 20 && place.minX >= low - Self.edge && place.maxX <= high + Self.edge
+            try #require(placeInView, "SETUP: the tab's place (\(place)) is not in view (\(low) to \(high))")
+
+            let ticks = try Self.ticks(from: begin)
+            var off: [String] = []
+            for (k, time) in ticks.enumerated() {
+                let shown = TabCloseMotionTests.shown(cell, at: time), old = TabCloseMotionTests.shown(last, at: time)
+                var wrong: [String] = []
+                if abs(shown.x - place.minX) > Self.edge || abs(shown.width - place.width) > Self.edge {
+                    wrong.append(String(format: "the tab is at %.1f, %.1f pt wide", shown.x, shown.width))
+                }
+                if old.x + old.width < shown.x - Self.edge {
+                    wrong.append(String(format: "the tab before it ends %.1f pt before its start", shown.x - (old.x + old.width)))
+                }
+                if let drawn = Self.drawn(last, at: time), drawn.maxX > place.minX + Self.edge {
+                    wrong.append(String(format: "the tab before it draws %.1f pt past its start", drawn.maxX - place.minX))
+                }
+                if !wrong.isEmpty { off.append(String(format: "tick %2d: ", k) + wrong.joined(separator: "; ")) }
+            }
+            #expect(off.isEmpty, "the tab selected as it opens (at \(place.minX), \(place.width) pt wide, view \(low) to \(high)) is wrong on \(off.count) ticks:\n\(off.joined(separator: "\n"))")
         }
     }
 }
