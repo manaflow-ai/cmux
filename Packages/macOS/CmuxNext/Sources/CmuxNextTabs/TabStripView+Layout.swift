@@ -39,6 +39,13 @@ extension TabStripView {
                   keepsClosing: Bool = false) {
         let grows = growsAdded
         rowPasses.layouts &+= 1
+        // A selected new tab on a strip that still scrolls (held Cmd-T, a new tab during a reveal): that scroll ends
+        // where it shows now, as a wheel takes one over (`settleScroll`), so the strip slides from there on this
+        // change's one curve and neighbours stay edge to edge. Not beside a close: its frames are not written yet.
+        if grows, keepsSelectedInView, drag == nil, dying.isEmpty, scrollProbe.animationKeys()?.isEmpty == false {
+            settleScroll()
+            applyFrames()
+        }
         result = TabLayoutEngine.layout(
             items: layoutItems(),
             availableWidth: viewportWidth,
@@ -59,6 +66,7 @@ extension TabStripView {
         // two move in lockstep on the same tween and never overlap (the proof's open overlap and the
         // cx-4t1tc hit test: a slot-based start sat under the still-shrinking previous tab).
         var previousMaxX: CGFloat?, previousPinned = false
+        let dropped = pendingDrop?.id // read before the loop gives the drop its place
         var starts: [TabID: TabPlace] = [:]
         for slot in result.slots where slot.id != Self.placeholderID {
             defer { if grows { (previousMaxX, previousPinned) = (starts[slot.id]?.maxX ?? shownMaxX(slot.id, at: move?.begin) ?? slot.maxX, slot.isPinned) } }
@@ -99,6 +107,29 @@ extension TabStripView {
         if keepsSelectedInView, drag == nil, let slot = model.selectedID.flatMap({ result.slot($0) }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
                                                 margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
+        }
+        // On a strip that scrolls to show its selected new tab (Cmd-T, a reopened tab, a duplicate), the tab does not
+        // grow from nothing on the previous tab's edge: there it was cut by the strip's end until the scroll was over.
+        // It stands at its place on screen, whole, from its first frame, and the strip slides to it on the same tween;
+        // what it covers meanwhile is masked under its pill (`TabOcclusion`). A strip that does not scroll: as before.
+        let scrolled = scrollMapping.offset(isPinned: false) - mappingBefore.offset(isPinned: false)
+        if let move, grows, keepsSelectedInView, abs(scrolled) > 0.5, let id = model.selectedID, id != dropped, starts[id] != nil,
+           let place = placed[id], cells[id]?.item.isPinned == false {
+            starts[id] = TabPlace(x: place.x - scrolled, width: place.width)
+            // The tab that stood there for the scroll before this one (held Cmd-T) joins the slide under the new
+            // tab's pill: on the edge of the tab before it, which was still sliding out from under it, and no wider
+            // than the pill hides. Only on one curve (no scroll part of an earlier move left) and only from under the pill.
+            if let stood = standing, stood.id != id, starts[stood.id] == nil, scrollProbe.animationKeys()?.isEmpty != false,
+               let cell = cells[stood.id], cell.layer.animation(forKey: stood.key) != nil, let rest = placed[stood.id],
+               abs(TabStripMove.shownFrame(cell.layer, at: move.begin).minX - scrollMapping.viewX(place.x, isPinned: false)) < 1,
+               let at = result.slots.firstIndex(where: { $0.id == stood.id }) {
+                let before = at > 0 ? result.slots[at - 1].id : nil
+                let edge = before.flatMap { before in cells[before]?.layer ?? before.chipGroupID.flatMap { groups.chips[$0]?.layer } }
+                    .map { mappingBefore.contentX(TabStripMove.shownFrame($0, at: move.begin).maxX, isPinned: false) } ?? rest.x
+                let room = place.maxX - 2 * metrics.tabBackgroundInset - scrolled - edge
+                starts[stood.id] = TabPlace(x: edge, width: min(rest.width, max(0, room)))
+            }
+            standing = (id, "\(TabStripMove.keyPrefix)\(move.generation).position")
         }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
         // already given away, so it goes now too, one consistent frame.
