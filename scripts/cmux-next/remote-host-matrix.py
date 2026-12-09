@@ -22,6 +22,12 @@ else an ssh wrapper that refuses to dial for the cut) -> usable terminal, and wh
 server survive it; the localhost forward's 50 MB download throughput and the daemon's CPU during it; the
 median of 10 1 KiB request round trips over new forwarded streams.
 
+The chat lane (--no-chat skips it) starts a chat on the host's acpmux as the app does (new-conversation-tab
+on the host's registry, agent-session-trust, -start, -attach, -prompt) with the repo's fake ACP agent (no
+credentials, no model), runs a turn whose edit tool calls append to a host file, kills the carrier and then
+the client mid-turn, and checks the turn's log and the file. It writes a "fake" harness into the host's
+~/.acpmux/config.json (the link passes the daemon no environment) and restores that folder after.
+
 A Windows host has no `remote-link` today (the SSH link's host side is Unix-only), so on Windows the
 script records the connect failure and then checks the host side natively over plain SSH with
 --windows-binary (a local cmux-tui .exe it uploads): daemon start and survival of the SSH session's end,
@@ -305,6 +311,7 @@ class Link:
         self.proc: subprocess.Popen | None = None
         self.ssh_binary = args.ssh_binary
         self.cut_flag = workdir / "cut"
+        self.leaked: list[int] = []
 
     def start(self, install=True):
         cmd = [self.args.client_bin, "remote", "connect", f"ssh://{self.host.dest}", "--session", self.args.session,
@@ -367,12 +374,31 @@ class Link:
 
     def stop(self, sig=signal.SIGTERM):
         if self.proc and self.proc.poll() is None:
+            kids = self.ssh_children()
             self.proc.send_signal(sig)
             try:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(10)
+            for pid in kids:  # an ssh the dead client started and nobody ends: recorded, ended in cleanup
+                try:
+                    os.kill(pid, 0)
+                    self.leaked.append(pid)
+                except OSError:
+                    pass
+
+    def end_leaked(self) -> list[int]:
+        """End the ssh processes a killed client left running (PIDs recorded at the kill, no pattern match)."""
+        ended = []
+        for pid in self.leaked:
+            try:
+                os.kill(pid, signal.SIGTERM)
+                ended.append(pid)
+            except OSError:
+                pass
+        self.leaked = []
+        return ended
 
     def log_tail(self) -> str:
         try:
@@ -613,15 +639,22 @@ def summarize_workspaces(link) -> dict:
     return {"names": names, "tabs": tabs}
 
 
-def wait_ssh_back(host, t0: float, limit=900.0) -> float:
-    """Seconds until the host answers ssh again; each attempt blocks for its connect timeout."""
+def boot_id(host) -> str:
+    try:
+        return host.raw("cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime", timeout=30) \
+            .stdout.decode(errors="replace").strip()
+    except subprocess.TimeoutExpired:
+        return ""
+
+
+def wait_ssh_back(host, t0: float, before: str, limit=900.0) -> float:
+    """Seconds until the host answers ssh again from a NEW boot (an answer from the old boot, before the
+    reboot took effect, does not count); each attempt blocks for its connect timeout."""
     while mono() - t0 < limit:
-        try:
-            if host.raw("echo up", timeout=30).stdout.strip() == b"up":
-                return mono() - t0
-        except subprocess.TimeoutExpired:
-            pass
-    raise TimeoutError(f"host not back after {limit}s")
+        now = boot_id(host)
+        if now and now != before:
+            return mono() - t0
+    raise TimeoutError(f"host not back from a new boot after {limit}s")
 
 
 # ---------------------------------------------------------------- a chat on the host's acpmux, as the app runs it
@@ -717,6 +750,7 @@ def chat_lane(args, host: Host, res: Results, link: "Link", term: "Terminal", sc
 h="$HOME/.acpmux"; [ -e "$h" ] && echo existed=1 || echo existed=0
 if [ -S "$h/acpmux.sock" ] && "$py" -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' "$h/acpmux.sock" 2>/dev/null; then echo live=1; exit 0; fi
 [ -e "$h/config.json" ] && cp -p "$h/config.json" "{chat_dir}/config.json.before"
+[ -e "$h" ] && ls -A "$h" > "{chat_dir}/acpmux-before.txt"
 mkdir -p "$h" && chmod 700 "$h"
 printf '{{"harnesses":{{"fake":{{"argv":["env","FAKE_NO_MODES=1","%s","%s"],"family":"fake"}}}},"defaultHarness":"fake"}}' "$py" "{chat_dir}/fake_agent.py" > "$h/config.json"
 chmod 600 "$h/config.json"; echo py=$py''')
@@ -802,7 +836,9 @@ def chat_restore(args, host: Host, rb_sh: str):
         return
     host.sh(f'''h="$HOME/.acpmux"; env -u ACPMUX_HOME "{rb_sh}" acp daemon shutdown --end-agents >/dev/null 2>&1
 if [ -e "{r['dir']}/config.json.before" ]; then cp -p "{r['dir']}/config.json.before" "$h/config.json"; else rm -f "$h/config.json"; fi
-{'' if r['existed'] else 'case "$h" in */.acpmux) rm -rf "$h" ;; esac'}''')
+if [ -e "{r['dir']}/acpmux-before.txt" ]; then
+  ls -A "$h" | while IFS= read -r e; do grep -qxF "$e" "{r['dir']}/acpmux-before.txt" || rm -rf "$h/$e"; done
+else case "$h" in */.acpmux) rm -rf "$h" ;; esac; fi''')
 
 
 # ---------------------------------------------------------------- the POSIX (macOS, Linux) host matrix
@@ -842,6 +878,10 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             f"before: {before[0][:60]!r}; after: build {str(ident.get('build_commit'))[:12]} (client {client_build[:40]!r}); "
             f"ready in {first:.1f}s; daemon pid {ident.get('pid')}", first_connect_s=round(first, 2))
     daemon_pid = ident.get("pid")
+    # The daemon's socket: a daemon the link started under --remote-state-dir is not at the session's
+    # default socket, and cleanup must reach it to end its terminals.
+    sock_arg = re.search(r"--socket (\S+)", host.sh(f"ps -o args= -p {daemon_pid}")[1])
+    args.daemon_socket = sock_arg.group(1) if sock_arg else None
 
     # 2. A new terminal in a given folder.
     key = str(uuid.uuid4())
@@ -925,6 +965,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         chat_lane(args, host, res, link, t1, scratch.replace("$HOME", home), rb_sh)
         if args.chat_only:
             link.stop()
+            report_leaks(res, link)
             return
     else:
         res.add("SKIP", "chat-*", "--no-chat")
@@ -1136,10 +1177,11 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
     if args.reboot:
         try:
             before_ws = summarize_workspaces(link)
+            boot0 = boot_id(host)
             link.stop()
             host.sh("sudo -n shutdown -r now >/dev/null 2>&1 &", timeout=30)
             t0 = mono()
-            back = wait_ssh_back(host, t0)
+            back = wait_ssh_back(host, t0, boot0)
             starts, state = 0, {}
             while starts < 5 and state.get("state") != "connected":
                 starts += 1
@@ -1150,6 +1192,8 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                 except RuntimeError as e:  # sshd answers before it accepts sessions: the first connect exits
                     state = {"state": "exited", "reason": str(e)[-160:]}
             dt = mono() - t0
+            if state.get("state") != "connected":
+                raise RuntimeError(f"no link {dt:.0f}s after the reboot after {starts} client starts: {state}")
             after_ws = summarize_workspaces(link)
             c = handshake(link.sock)
             surface = find_surface(c, t1.terminal_id)
@@ -1179,11 +1223,22 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         res.add("SKIP", "enroll+doctor", "needs --doctor (installs a user service on the host)")
 
     link.stop()
+    report_leaks(res, link)
+
+
+def report_leaks(res: Results, link: Link):
+    """A killed client (an app crash) must not leave its ssh running on the client machine."""
+    leaked = sorted(set(link.leaked))
+    ended = link.end_leaked()
+    res.add("FAIL" if leaked else "PASS", "no-ssh-left-after-kill",
+            f"ssh processes alive after their client was killed: {leaked or 'none'}" + (f"; ended {ended}" if ended else ""))
 
 
 def doctor(args, host: Host, res: Results):
     name = f"matrix-{args.session}"
-    env = dict(os.environ, ACPMUX_HOME=str(Path(args.workdir) / "acpmux-client"))
+    home = Path(args.workdir) / "acpmux-client"
+    home.mkdir(mode=0o700, exist_ok=True)
+    env = dict(os.environ, ACPMUX_HOME=str(home))
     for verb, extra in (("enroll", ["--name", name, "--accept-new-host-key"]), ("doctor", [])):
         target = host.dest if verb == "enroll" else name
         done = subprocess.run([args.client_bin, "acp", "host", verb, target, *extra, "--json"], capture_output=True,
@@ -1215,15 +1270,20 @@ def windows_matrix(args, host: Host, res: Results, workdir: Path):
         doctor(args, host, res)
     if not args.windows_binary:
         res.add("SKIP", "native-host-checks", "needs --windows-binary")
+        res.add("SKIP", "chat-*", "no SSH link to a Windows host, so no agent tab of the host's registry over the link")
         return
     root = f"$env:LOCALAPPDATA\\cmuxnp-matrix-{args.session}"
     exe = f"{root}\\bin\\cmux-tui.exe"
     s = args.session
-    code, out = host.ps(f"New-Item -ItemType Directory -Force '{root}\\bin','{root}\\folder-a','{root}\\acpmux' | Out-Null; "
+    code, out = host.ps(f"New-Item -ItemType Directory -Force \"{root}\\bin\",\"{root}\\folder-a\",\"{root}\\acpmux\" | Out-Null; "
                         f"Write-Output \"$env:LOCALAPPDATA\"")
     local_appdata = out.strip().splitlines()[-1]
     rel = f"AppData/Local/cmuxnp-matrix-{s}"
     host.put(Path(args.windows_binary), f"{rel}/bin/cmux-tui.exe")
+    for helper in ("cmux-tui-host", "cmux-tui-hook"):  # the per-terminal host and hook helpers, when beside it
+        found = sorted(Path(args.windows_binary).parent.glob(f"{helper}*.exe"))
+        if found:
+            host.put(found[0], f"{rel}/bin/{helper}.exe")
     host.put(DEVSERVER, f"{rel}/devserver.py")
     folder = f"{local_appdata}\\cmuxnp-matrix-{s}\\folder-a"
     code, out = host.ps(f"& \"{exe}\" --version")
@@ -1292,6 +1352,7 @@ def windows_matrix(args, host: Host, res: Results, workdir: Path):
     code, out = host.ps(f"$env:ACPMUX_HOME='{root}\\acpmux'; & \"{exe}\" acp daemon start *> $null; & \"{exe}\" acp daemon status --json 2>&1")
     res.add("PASS" if code == 0 else "FAIL", "native-acp-daemon", f"status exit {code}: {out.strip()[:200]!r}")
     res.add("SKIP", "forward-*", "no SSH link to a Windows host (remote-link is Unix-only), so no loopback forward")
+    res.add("SKIP", "chat-*", "no SSH link to a Windows host, so no agent tab of the host's registry over the link")
 
 
 def cleanup(args, host: Host):
@@ -1306,9 +1367,11 @@ def cleanup(args, host: Host):
     rb = rb.replace("~/", "$HOME/", 1) if rb.startswith("~/") else rb
     sc = args.host_scratch
     chat_restore(args, host, rb)
+    sock = f" --socket {shlex.quote(args.daemon_socket)}" if getattr(args, "daemon_socket", None) else ""
+    state = f" --state-dir {shlex.quote(args.remote_state_dir)}" if args.remote_state_dir else ""
     host.sh(f'ACPMUX_HOME="{sc}/acpmux" "{rb}" acp daemon shutdown --end-agents >/dev/null 2>&1; '
-            f'"{rb}" --session {shlex.quote(args.session)} daemon stop --end-terminals --force >/dev/null 2>&1; '
-            f'"{rb}" remote-stop --session {shlex.quote(args.session)} >/dev/null 2>&1; '
+            f'"{rb}" --session {shlex.quote(args.session)}{sock} daemon stop --end-terminals --force >/dev/null 2>&1; '
+            f'"{rb}" remote-stop --session {shlex.quote(args.session)}{state} >/dev/null 2>&1; '
             f'case "{sc}" in *cmuxnp-matrix-*) rm -rf "{sc}" ;; esac')
 
 
