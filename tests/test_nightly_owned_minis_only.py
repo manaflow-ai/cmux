@@ -123,11 +123,10 @@ HOSTED_LOOP_JOBS = {
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
 }
-# The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
-# queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
-# decide's own route: the nightly-only pool, or in one-mini mode vars.CI_NIGHTLY_MINI with the rest of the run
-# (tests/test_nightly_runner_preflight.py). No nightly job waits on GitHub-hosted Ubuntu before publish.
-HOSTED_PREFLIGHT_JOBS: dict[str, str] = {}
+# Runner preflight and the nightly-next decision run in parallel on owned JIT Linux.
+# The decision retains its nightly-only Mac route for the other branches.
+HOSTED_PREFLIGHT_JOBS = ("runner-preflight",)
+NIGHTLY_NEXT_LINUX_JOBS = ("decide",)
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
 HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{JIT_LABEL}' }}}}"
 # A fork takes GitHub-hosted Ubuntu.
@@ -254,6 +253,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
         failures = {}
         for name, job in JOBS.items():
             if (name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in HOSTED_PREFLIGHT_JOBS
+                    or name in NIGHTLY_NEXT_LINUX_JOBS
                     or name in HOSTED_RESTORE_JOBS or job.get("uses")):
                 continue
             if name in HOSTED_DISPATCH_JOBS:
@@ -333,6 +333,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
         self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
+                         | set(NIGHTLY_NEXT_LINUX_JOBS)
                          | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
                          "a nightly job may not leave our minis")
         for name in sorted(off):
@@ -348,9 +349,17 @@ class EveryJobOnOurMinis(unittest.TestCase):
                         self.assertIn(f"'{JIT_LABEL}'", route)
         for name in HOSTED_PREFLIGHT_JOBS:
             with self.subTest(job=name):
+                self.assertEqual(workflow_jobs.runs_on_cells(JOBS[name]), [HOSTED_DISPATCH_RUNS_ON])
                 self.assertEqual(workflow_jobs.secret_names(JOBS[name]), set(), "the preflight holds no secret")
                 # issues: write only, for the nightly-next-failure notice (the job's GITHUB_TOKEN; no secret).
                 self.assertEqual(JOBS[name].get("permissions"), {"issues": "write"})
+        for name in NIGHTLY_NEXT_LINUX_JOBS:
+            with self.subTest(job=name):
+                self.assertEqual(workflow_jobs.runs_on_cells(JOBS[name]), [
+                    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                    f"github.ref == 'refs/heads/nightly-next' && '{JIT_LABEL}' || "
+                    "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+                ])
         for name in (*HOSTED_TAIL_JOBS, *HOSTED_LOOP_JOBS, *HOSTED_DISPATCH_JOBS):
             with self.subTest(job=name):
                 permissions = JOBS[name].get("permissions")
@@ -378,7 +387,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertEqual(resolved.environments_unresolved, set())
                 self.assertNotIn("pick-nightly-sign-runner", json.dumps(job))
                 # It stays in the loop run, which the next decide reads (tests/test_nightly_next_tail_off_push_group).
-                # nightly-next-variant-from-r2 runs before published-build, only after this run's own feed write.
+                # The R2 variant rebuild runs only after this run's own feed write.
                 if name in {"publish-nightly-next-github", "keep-published-dsyms"}:
                     self.assertIn("needs.published-build.outputs.cross_run != 'true'", str(job.get("if")))
                 elif name == "nightly-next-variant-from-r2":

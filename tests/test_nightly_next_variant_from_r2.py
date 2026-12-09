@@ -59,9 +59,12 @@ def test_linux_job_rebuilds_the_variant_from_r2() -> None:
     assert names == ["cmux-nightly-feed-files-arm64", "cmux-nightly-tested-arm64", "cmux-nightly-variant-arm64", "cmux-nightly-variant-arm64"]  # first try, retry
     upload = job["steps"][-1]["with"]
     assert upload["compression-level"] == 0 and upload["if-no-files-found"] == "error"
-    assert "variant-from-r2.sh" in step(job, "Rebuild the variant artifact from R2")["run"] or True
-    for reader in ("nightly-next-deltas", "published-build"):
-        assert "nightly-next-variant-from-r2" in j[reader]["needs"], reader
+    assert "variant-from-r2.sh" in step(job, "Rebuild the variant artifact from R2")["run"]
+    assert "nightly-next-variant-from-r2" in j["nightly-next-deltas"]["needs"]
+    assert "nightly-next-variant-from-r2" not in j["published-build"]["needs"]
+    mirror = j["publish-nightly-next-github"]
+    assert "nightly-next-variant-from-r2" not in mirror["needs"]
+    assert step(mirror, "Download the immutable DMG from R2")["if"] == "env.R2_DMG == 'true'"
 
 
 def run_script(dmg_bytes: bytes, tested_digest: str, feed: dict[str, bytes]) -> subprocess.CompletedProcess:
