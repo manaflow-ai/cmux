@@ -18478,12 +18478,20 @@ export class AcpmuxDirectClient {
           }
           if (
             error?.code === -32601 ||
+            error?.code === -32602 ||
             error?.code === "transport.intent_invalid" ||
-            /method not found|unknown method|unsupported/i.test(msg)
+            error?.data?.reason === "transcriptRead.remote" ||
+            (error?.code === -32000 && /does not handle/i.test(msg)) ||
+            /method not found|unknown method|unsupported|only from the local unix socket|transcriptRead\.remote/i.test(msg)
           ) {
             this.promptIndexEndpointSupported = false;
             const fallbackBefore = this.promptHistoryBefore(entry.sessionId);
             if (!fallbackBefore) {
+              if (this.attachLandedGeneration !== entry.generation) {
+                this.promptIndex = undefined;
+                settle(false);
+                return;
+              }
               finishWithHeads([], false, undefined);
               return;
             }

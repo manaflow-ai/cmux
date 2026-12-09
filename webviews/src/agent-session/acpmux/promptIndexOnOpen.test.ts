@@ -291,3 +291,73 @@ test("session_not_in_pane before attach settles retries immediately on attach la
     client.close?.();
   }
 }, 30_000);
+
+test("remote or unsupported prompt_index error (-32602 / -32000) before attach falls back cleanly once attach lands", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  for (const refusal of [
+    {
+      code: -32602,
+      message: "transcriptRead.remote: a chat's transcript is read only for the app or over the local unix socket",
+      data: { reason: "transcriptRead.remote" },
+    },
+    {
+      code: -32000,
+      message:
+        "approve this on the Mac app: _acpmux/prompt_index, a harness method acpmux does not handle, is accepted only from the cmux app",
+    },
+  ]) {
+    let target = "";
+    let endpointCalls = 0;
+    let fallbackReads = 0;
+    class RemoteOrOldSocket extends MockAcpmuxSocket {
+      constructor() {
+        super(() => Promise.resolve());
+        const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+        const answer = self.answer.bind(this);
+        self.answer = async (method, params) => {
+          if (method === "_acpmux/attach") {
+            target = params.sessionId;
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            const result = (await answer(method, params)) as Record<string, unknown>;
+            const events: EventRecord[] = [];
+            for (let seq = TOTAL - ATTACH + 1; seq <= TOTAL; seq += 1) events.push(recordAt(target, seq));
+            return { ...result, events, hasMore: true, lastSeq: TOTAL, pageThrough: TOTAL, turnOpener: null };
+          }
+          if (method === "_acpmux/prompt_index") {
+            endpointCalls += 1;
+            const err = new Error(refusal.message) as Error & { code?: number; data?: unknown };
+            err.code = refusal.code;
+            if (refusal.data) err.data = refusal.data;
+            throw err;
+          }
+          if (method === "_acpmux/events" && params.sessionId === target && params.promptIndex === true) {
+            fallbackReads += 1;
+            const events: EventRecord[] = [];
+            let seq = Math.floor((params.beforeSeq - 2) / TURN) * TURN + 1;
+            for (; seq >= 1 && events.length < INDEX_PAGE; seq -= TURN) events.unshift(recordAt(target, seq));
+            return { events, hasMore: (events[0]?.seq ?? 1) > 1, lastSeq: TOTAL };
+          }
+          return answer(method, params);
+        };
+      }
+    }
+    type Snapshot = { earlierPrompts?: { length: number }; promptIndexPending?: boolean };
+    let snapshot: Snapshot = {};
+    const client = await AcpmuxDirectClient.connect(
+      mockHost,
+      (next) => (snapshot = next as unknown as Snapshot),
+      undefined,
+      () => new RemoteOrOldSocket() as unknown as WebSocket,
+    );
+    try {
+      expect(
+        await settle(() => !snapshot.promptIndexPending && (snapshot.earlierPrompts?.length ?? 0) > 1000, 10_000),
+      ).toBe(true);
+      expect(endpointCalls).toBe(1);
+      expect(fallbackReads).toBeGreaterThan(10);
+    } finally {
+      client.close?.();
+    }
+  }
+}, 60_000);
