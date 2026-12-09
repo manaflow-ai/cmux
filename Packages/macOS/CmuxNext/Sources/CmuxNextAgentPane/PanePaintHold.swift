@@ -89,7 +89,7 @@ public final class PanePaintHold {
     private var release: ((NSView) -> Void)?
     private var ended: (() -> Void)?
     private var deadline: DemandTimer
-    /// Where the outgoing view shows in the container (``begin(outgoing:incoming:in:keepingPlaceIn:release:ended:)``).
+    /// Where the outgoing view shows in the container (``begin(outgoing:incoming:in:keepingPlaceIn:untilTold:release:ended:)``).
     private var place: KeptPlace?
     /// Work that waits for the kept view to stop showing (``afterHold(of:_:)``); it outlives a hand-off to the next hold.
     private var afterEnd: [() -> Void] = []
@@ -141,19 +141,28 @@ public final class PanePaintHold {
 
     /// Whether `view` replacing `hosted` waits for its first frame. Content
     /// that hid itself when withdrawn (an internal page) has nothing to keep.
-    public static func holds(_ view: NSView?, replacing hosted: NSView?) -> Bool {
+    /// `untilTold`: `hosted` stays whatever `view` has drawn (``begin(outgoing:incoming:in:keepingPlaceIn:untilTold:release:ended:)``).
+    public static func holds(_ view: NSView?, replacing hosted: NSView?, untilTold: Bool = false) -> Bool {
         guard let hosted, let view, hosted !== view, !hosted.isHidden else { return false }
-        return (view as? PaneFirstPaintGated)?.awaitsFirstPaint == true
+        return untilTold || (view as? PaneFirstPaintGated)?.awaitsFirstPaint == true
     }
+
+    /// Whether the hold in flight ends only when its owner ends it (``end(_:)``): it began `untilTold`.
+    public private(set) var endsOnlyWhenTold = false
 
     /// `incoming` (moved above `outgoing` in `host`) stays invisible until it
     /// paints or ``limit`` passes; `outgoing` stays shown until then.
     /// `release` takes `outgoing` away when the hold ends.
     /// `ended` runs when it ends, with or without an outgoing view left to release.
     /// `container`: `outgoing` keeps its place in it until the swap (``placeKept()``), whatever frame `host` takes.
-    public func begin(outgoing: NSView, incoming: NSView, in host: NSView, keepingPlaceIn container: NSView? = nil,
+    /// `untilTold`: the hold waits for no paint and has no limit. Its owner ends it (``end(_:)``) at a moment that is
+    /// bounded already: the pass that shows a layout change, for a pane whose shown tab a drop moved to the pane that
+    /// change brings in. `incoming` need not wait for a frame then: it is in, unseen, and draws at the size the change
+    /// gives its pane, while `outgoing` shows as it stood.
+    public func begin(outgoing: NSView, incoming: NSView, in host: NSView, keepingPlaceIn container: NSView? = nil, untilTold: Bool = false,
                       release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil) {
-        guard let gated = incoming as? PaneFirstPaintGated else { return }
+        let gated = incoming as? PaneFirstPaintGated
+        guard untilTold || gated != nil else { return }
         keepPlace(of: outgoing, in: host, container: container)
         token &+= 1
         let token = token
@@ -162,6 +171,7 @@ public final class PanePaintHold {
         holding = true
         self.release = release
         self.ended = ended
+        endsOnlyWhenTold = untilTold
         if incoming.superview === host {
             host.addSubview(incoming, positioned: .above, relativeTo: outgoing)
         }
@@ -177,6 +187,8 @@ public final class PanePaintHold {
         ChatOpenTrace.shared.mark(.holdBegin, view: incoming)
         journalBegin(incoming, gated)
         #endif
+        // Told when to end: a deadline of the hold this one replaces must not end it.
+        guard !untilTold, let gated else { return deadline.cancel() }
         gated.whenFirstPainted { [weak self] in self?.end(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
@@ -242,6 +254,7 @@ public final class PanePaintHold {
     public func handOff(remove: (NSView) -> Void) {
         guard holding else { return }
         holding = false
+        endsOnlyWhenTold = false
         deadline.cancel()
         release = nil
         ended = nil
@@ -271,7 +284,7 @@ public final class PanePaintHold {
 
     /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
     public func cancel() {
-        token &+= 1; holding = false; deadline.cancel()
+        token &+= 1; holding = false; endsOnlyWhenTold = false; deadline.cancel()
         release = nil; ended = nil; afterEnd = []
         releasePlace(); showUnseen()
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -285,6 +298,7 @@ public final class PanePaintHold {
     public func end(_ token: UInt64? = nil) {
         guard holding, token == nil || self.token == token else { return }
         holding = false
+        endsOnlyWhenTold = false
         deadline.cancel()
         let release = release
         let ended = ended
@@ -316,9 +330,9 @@ public final class PanePaintHold {
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `paint-hold begin owner=… view=… never_painted=0|1 unseen=0|1`: `unseen` says the incoming view draws out of sight
     /// for the hold (``PanePaintHoldUnseen``); 0 for a page that stays in place, where Chromium draws no frame of it.
-    private func journalBegin(_ incoming: NSView, _ gated: any PaneFirstPaintGated) {
+    private func journalBegin(_ incoming: NSView, _ gated: (any PaneFirstPaintGated)?) {
         guard let journal else { return }
-        let what = "owner=\(owner) view=\(type(of: incoming)) never_painted=\(gated.neverPainted ? 1 : 0) unseen=\(unseen == nil ? 0 : 1)"
+        let what = "owner=\(owner) view=\(type(of: incoming)) never_painted=\(gated?.neverPainted == true ? 1 : 0) unseen=\(unseen == nil ? 0 : 1)\(endsOnlyWhenTold ? " until_told=1" : "")"
         journalled = (ContinuousClock.now, what)
         journal("paint-hold begin \(what)")
     }
@@ -371,11 +385,12 @@ public final class PanePaintHold {
         if view.frame != target { view.frame = target }
     }
 
-    /// The kept view resizes with its host again.
+    /// The kept view resizes with its host again. One that another host took meanwhile (a moved tab's view, taken by
+    /// its new pane) keeps the sizing that host gave it.
     private func releasePlace() {
         guard let kept = place else { return }
         place = nil
-        kept.view?.autoresizingMask = kept.autoresizingMask
+        if let view = kept.view, view.superview === kept.host { view.autoresizingMask = kept.autoresizingMask }
     }
 }
 

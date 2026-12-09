@@ -73,7 +73,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
     var guestTerminal: (key: String, entry: TerminalEntry)?
     /// The notice shown for a tab whose one view another window draws, and the tab Show Here takes now.
     var elsewhereNotice: (key: String, view: TabShownElsewhereView)?
-    var takesHere: String?, takesAtPlace: String? // and the tab the pass that first places this pane takes now (`PaneController+PlaceEntry`)
+    var takesHere: String?, takesAtPlace: String?, dropHome: LayoutPaneID? // and the tab the pass that first places this pane takes now (`PaneController+PlaceEntry`)
     var leftEmptyByMove = false // another pane took the shown tab's view (`surfaceWasDisplaced`): the next first visit shows now (`presentSelection`)
     private var windowController: WindowController? { view.window?.delegate as? WindowController }
     #if DEBUG
@@ -370,7 +370,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // Members of a collapsed group are hidden (`hiddenTabs`): a closed selected tab's successor skips them while a shown tab survives (close-focus.md).
         let selected = state?.selection.resolve(pane: paneKey, tabs: snapshot.items.map(\.id.rawValue), defaultIndex: snapshot.defaultIndex, hidden: stripModel.hiddenTabs, groups: stripModel.tabGroups, replaced: stripModel.successors, closing: { daemon.store.closingTabIDs }, standIn: { daemon.store.creations.fate(ofStandIn: $0, in: pane) })
         setStripSelection(selected.map { StripTabID($0) })
-        let selectedID = stripModel.selectedID
+        let selectedID = stripModel.selectedID; holdForDrop(next: selected)
         sendTopologyIfChanged() // focus learns the selection before the show: the keyboard leaves the old tab first (showSelected)
         // A tab this window created shows now; a New Tab page with no view yet goes by the frame rule (decision 2026-11-16: no page for a tab no frame shows);
         // a close's neighbour presents; else the next frame shows it, coalescing transient selections (`pane_intents_after_apply`).
@@ -507,7 +507,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if pendingBrowser, let chrome = view.browserChrome.chrome {
             chrome.awaitNewTab(); if view.content !== chrome { _ = view.show(chrome) }
         } else { BenchSpans.measure("switch.view") { _ = view.show(presented?.view) } }
-        if let shownBefore { services.cache.owedHides.settle(shownBefore, while: { [weak view] in view.map { $0.paintHold.kept != nil && $0.paintHold.kept === $0.browserChrome.chrome } ?? false }) { hide in view.browserChrome.chrome.map { view.paintHold.afterHold(of: $0, hide) } ?? false } } // the hold keeps the chrome: its page goes when the chrome does, not before (the toolbar over an emptied page), through a run of switches that hands the hold on too; else in this turn, as before
+        if view.stripView.syncHold.holdsRow, !view.paintHold.endsOnlyWhenTold { view.stripView.syncHold.releaseRow(of: view.stripView) }; if let shownBefore { services.cache.owedHides.settle(shownBefore, while: { [weak view] in view.map { $0.paintHold.kept != nil && $0.paintHold.kept === $0.browserChrome.chrome } ?? false }) { hide in view.browserChrome.chrome.map { view.paintHold.afterHold(of: $0, hide) } ?? false } } // the hold keeps the chrome: its page goes when the chrome does, not before (the toolbar over an emptied page), through a run of switches that hands the hold on too; else in this turn, as before
         CATransaction.commit()
         morph?.run(in: view); showTerminalHistoryLink(in: presented) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key); syncGuestTerminal() // the first after its view left the pane

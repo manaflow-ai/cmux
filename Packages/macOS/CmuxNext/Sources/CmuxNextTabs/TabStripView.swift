@@ -181,7 +181,7 @@ public final class TabStripView: NSView {
     /// In a window and not hidden (`syncShown`).
     private(set) var isShownInWindow = false
     /// When the strip does not follow its model at once (out of sight, a pane that leaves), and the sync it owes then.
-    let syncHold = TabStripSyncHold()
+    public let syncHold = TabStripSyncHold()
     /// An appearance or scale change came while hidden; applied when shown.
     private var appearanceIsStale = false
     /// Group chips, bands, drag, and optimistic membership.

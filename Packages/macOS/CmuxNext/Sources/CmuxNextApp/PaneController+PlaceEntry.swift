@@ -1,3 +1,4 @@
+import CmuxNextBridge
 import CmuxNextLayout
 
 /// A tab that changes panes with a layout change does so in the pass that shows the change: its one view stays, whole, in the pane that shows it until then (`ScreenContentView+PlaceWork` has the why).
@@ -17,4 +18,9 @@ extension PaneController {
         takesAtPlace = key; showSelected(); takesAtPlace = nil
         if currentTabKey == key { services.presentation.cancel(self) } // shown: a show queued for the next frame has nothing left to do
     }
+    /// A drop on a pane's edge took the tab this pane shows to the pane that drop makes, and this pane keeps another (`next`): what it shows stays as it stood at the drop until the pass that first places the new pane. The tab's view stays over the next tab's, which goes in unseen and draws at the size the change gives this pane (`PanePaintHold.begin`, `untilTold`), and the tab row stays (`TabStripSyncHold.holdRow()`); that pass then shows this pane's next tab and the new pane with the dropped tab in one frame. Not for a web tab on either side.
+    func holdForDrop(next: String?) { guard !isSuspended, let shown = currentTabKey, let next, next != shown, services.cache.browsers[shown] == nil, !next.hasPrefix(LocalBrowserTab.prefix), pane.tabs.first(where: { $0.id == next })?.kind != .browser, let workspace, let home = daemon.store.tab(id: shown).flatMap(daemon.store.pane(holding:)).flatMap({ workspace.handles.paneIDs[$0.handle] }), home != layoutPaneID, workspace.panes[home] == nil ? workspace.isApplying && workspace.layoutModel.activeScreen?.contains(home) == true : workspace.layoutView.awaitsFirstPlace(home) else { return }; dropHome = home; view.stripView.syncHold.holdRow(); if !workspace.isApplying { armDropHold() } }
+    /// Keeps that hold's end for the pass that first places the new pane, as the pass's swap (after its take): no timer, the pass has the layout's own bound. An apply arms it at its end, once the new pane is made. No such pass is coming (the pane was not made, or is placed already): the hold ends now and this pane shows as it would without it.
+    func armDropHold() { guard let home = dropHome else { return }; dropHome = nil; if workspace?.layoutView.beforePlacing(home, .swap, { [weak self] in self?.endDropHold() }) != true { endDropHold() } }
+    private func endDropHold() { if view.paintHold.endsOnlyWhenTold { view.endPaintHold() } else { view.stripView.syncHold.releaseRow(of: view.stripView) } }
 }
