@@ -457,7 +457,8 @@ if (resumeOutsideLoop) {
 }
 core.notice(decisionReason);
 
-const shouldPublish = !seedOnly && (isTrackRef || isRcRef) && !buildOnly && !fastBuild;
+// launch RC branch: build, sign and notarize; publish nothing (no feed, no release).
+const shouldPublish = false;
 const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
 // NIGHTLY_NEXT_WRITER governs publication: a nightly-next run that
 // publishes builds only while the Mac is the writer. Runs that never
@@ -545,7 +546,7 @@ core.setOutput('import_paused', importPaused ? 'true' : 'false');
 core.setOutput('notary_test', notaryTest ? 'true' : 'false');
 // Kept name: the browser-data absence proof runs for this output.
 core.setOutput('notary_test_browser_data', browserDataOut ? 'true' : 'false');
-core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
+core.setOutput('no_publish', 'true');
 // NIGHTLY_NEXT_ONE_JOB=on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac (Leo, 2026-11-12).
 const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY)) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
 core.setOutput('one_job', oneJob ? 'true' : 'false');
