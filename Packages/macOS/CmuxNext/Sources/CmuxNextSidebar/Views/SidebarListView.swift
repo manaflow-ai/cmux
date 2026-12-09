@@ -53,23 +53,9 @@ final class SidebarListView: NSView {
     var legacyNestedRails = false
     var sections: [SectionID: SidebarSection] = [:]
     /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document,
-    /// as the list draws them now: the sidebar's own (`givenBlocks`), or those with their runs of item rows cut into
-    /// lines while a group is dragged (`lineBlocks`). Set: the sidebar's own.
-    var blocks: SidebarListBlocks? {
-        get { lineBlocks ?? givenBlocks }
-        set { givenBlocks = newValue }
-    }
-    /// The blocks as the sidebar gave them.
+    /// as the sidebar gave them. The list draws `blocks`: these, or these in lines (`SidebarListView+LineBlocks`).
     var givenBlocks: SidebarListBlocks? {
-        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move, on a base laid
-        // out with them (the drag's kept base holds the old blocks' heights, and no reload has to follow new blocks).
-        didSet {
-            guard givenBlocks != oldValue else { return }
-            // Lines are cut from the blocks they came with: new blocks are cut again while the group's drag lasts.
-            if lineBlocks != nil { lineBlocks = holdsGroupLines ? givenBlocks?.lined(skipping: lineSkips) : nil }
-            drag?.docGeometry = nil
-            drag?.base = nil
-        }
+        didSet { if givenBlocks != oldValue { givenBlocksChanged() } }
     }
     /// `givenBlocks` with each run of item rows cut into lines, from a group's lift until its card has landed
     /// (`SidebarListView+LineBlocks`); nil at any other time.
@@ -125,8 +111,8 @@ final class SidebarListView: NSView {
     /// Recycled row views by class; only rows near the viewport have views.
     var rowPool = SidebarRowViewPool()
     /// Keeps spare workspace row views (SidebarListView+SpareRow): the sidebar's list does, a space page's does not.
-    var keepsSpareRow = false
-    var spareRowScheduled = false
+    var keepsSpareRow = false, spareRowScheduled = false
+    var framesFollow: @MainActor () -> Bool = { NSApp?.isRunning ?? false } // the app's event loop runs, so frames follow this pass: a held drag leaves row views to them only then (`showLookRows`). Tests inject an answer.
     /// Whether `window` shows its lists now (spares are made only then): on screen and not fully covered. Tests inject an answer.
     var windowShowsRows: @MainActor (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     /// Runs work once the current pass committed its frame (`AfterFrameCommit`).
