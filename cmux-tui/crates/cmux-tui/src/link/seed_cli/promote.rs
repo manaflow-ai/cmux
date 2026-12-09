@@ -1,7 +1,7 @@
-//! `cmux link seed promote --socket PATH LOCAL_FOLDER REMOTE_FOLDER` keeps the Cloud copy as
-//! the folder's source when its source on this Mac is gone for good (RFD 0206 option 3, step 3;
-//! the coordinator, 12-06: "Yes to the promoted field. It is reversible: --undo, and a later
-//! record can clear it. Readers ignore unknown values.").
+//! `cmux link seed promote --socket PATH [--store PLATFORM|default] LOCAL_FOLDER REMOTE_FOLDER`
+//! keeps the Cloud copy as the folder's source when its source on this Mac is gone for good
+//! (RFD 0206 option 3, step 3; the coordinator, 12-06: "Yes to the promoted field. It is
+//! reversible: --undo, and a later record can clear it. Readers ignore unknown values.").
 //!
 //! It promotes only a candidate ([`rule::candidate`]): this Mac's seed record for the pair
 //! exists, its local path does not, and the machine's partial note says `source_missing`. It
@@ -15,9 +15,11 @@
 //!
 //! A promote, and a promote of a folder already promoted, keeps the pair's store root alive
 //! (step 4, `sync_cli::keep_root_alive`): the root a push of it last registered is registered
-//! again, so the Cloud copy's blobs outlive the 90-day expiry while the folder stays promoted. A
-//! refused push of a promoted pair refreshes it too. `--undo` does not: from then on the root
-//! lives only as long as the pushes that resume register it.
+//! again, so the Cloud copy's blobs outlive the 90-day expiry while the folder stays promoted.
+//! It needs the store a push names, `--store PLATFORM|default` with the cmux credential on stdin;
+//! without it the root is `no_store`. A refused push of a promoted pair, and `seed pull` or
+//! `seed fetch --adopt` given `--store`, refresh it too. `--undo` does not, and takes no
+//! `--store`: from then on the root lives only as long as the pushes that resume register it.
 //!
 //! Output: one JSON line, `{"ok":true,"promoted":bool,"unchanged":bool,"root":WHAT}`, exit 0,
 //! where WHAT is what the store root got (`registered`, `fresh`, `no_store`, `not_in_store`,
