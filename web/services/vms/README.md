@@ -435,6 +435,8 @@ Those are classic Cloud checks. NEXT Cloud's end-to-end check is the
 `Cloud journey (production, hourly)` Action
 (`.github/workflows/cloud-journey-prod.yml`): it creates a production machine,
 starts an agent, sends a chat, reads the reply back and deletes the machine.
+Both scheduled runs answer from a model stub on the machine, not a real model
+provider, so a green run does not show that production can reach the providers.
 
 Production migration runs staging migration first on the same commit, then waits on the protected production environment approval.
 
