@@ -201,7 +201,7 @@
     ]},
     {"case": "sendExpectForeground", "wire": "send-expect-foreground-v1", "tier": "optional", "doc": [
       "`expect_foreground` on `send`: the daemon writes only while that program is still the",
-      "terminal's foreground (the Chief pet's typed reply)."
+      "terminal's foreground (Run Last Command's typed command)."
     ]},
     {"case": "closeReason", "wire": "close-reason-v1", "tier": "optional", "doc": [
       "`reason` on `close-tabs` (`session_end`: not recorded in closed history)."

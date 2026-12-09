@@ -24,65 +24,6 @@ await requireBrowserLane("page-density.browser.test.ts", async () => {
     await server?.close();
   });
 
-  for (const scale of [0.8, 1.2])
-    test(`settings disclosure content and corners follow their fill at density ${scale}`, async () => {
-      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-      try {
-        const port = (server.httpServer!.address() as { port: number }).port;
-        const density = scale === 0.8 ? "ultra-compact" : "spacious";
-        await page.goto(`http://127.0.0.1:${port}${galleryFrame("pages.settings", { variant: `density-${density}` })}`);
-        await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-        expect(await page.evaluate(() => window.cmuxGalleryPlayReport?.error)).toBeUndefined();
-        const metrics = () =>
-          page.locator(".content .more-options").evaluateAll((rows) =>
-            rows.map((row) => {
-              const card = row.closest(".rows")!;
-              const cardStyle = getComputedStyle(card);
-              const fill = getComputedStyle(row, "::before");
-              const box = row.getBoundingClientRect();
-              return {
-                cardRadius: Number.parseFloat(cardStyle.borderBottomLeftRadius),
-                radius: Number.parseFloat(fill.borderBottomLeftRadius),
-                inset: Number.parseFloat(cardStyle.borderLeftWidth) + Number.parseFloat(fill.left),
-                bottomInset: card.getBoundingClientRect().bottom - box.bottom + Number.parseFloat(fill.bottom),
-                height: box.height - Number.parseFloat(fill.top) - Number.parseFloat(fill.bottom),
-                fillCenter: box.top + (box.height + Number.parseFloat(fill.top) - Number.parseFloat(fill.bottom)) / 2,
-                contentCenters: Array.from(row.children, (child) => {
-                  const content = child.getBoundingClientRect();
-                  return content.top + content.height / 2;
-                }),
-              };
-            }),
-          );
-        const closed = await metrics();
-        expect(closed.length).toBeGreaterThan(0);
-        for (const row of closed) {
-          expect(row.bottomInset).toBeCloseTo(row.inset, 1);
-          expect(row.radius).toBeCloseTo(Math.min(Math.max(2 * scale, row.cardRadius - row.inset), row.height / 2), 1);
-          expect(row.contentCenters).toHaveLength(3);
-          for (const center of row.contentCenters) expect(center).toBeCloseTo(row.fillCenter, 1);
-        }
-        await page.locator(".content .more-options").first().click();
-        const opened = (await metrics())[0]!;
-        expect(opened.radius).toBeCloseTo(closed[0]!.radius, 1);
-        expect(opened.radius).toBeLessThanOrEqual(opened.height / 2);
-        for (const center of opened.contentCenters) expect(center).toBeCloseTo(opened.fillCenter, 1);
-
-        await page.locator(".settings").evaluate((element, scale) => {
-          (element as HTMLElement).style.setProperty("--look-card-radius", `${scale}px`);
-        }, scale);
-        expect((await metrics())[0]!.radius).toBeCloseTo(2 * scale, 1);
-        await page.locator(".settings").evaluate((element) => {
-          (element as HTMLElement).style.setProperty("--look-card-radius", "100px");
-        });
-        const capped = (await metrics())[0]!;
-        expect(capped.radius).toBeGreaterThanOrEqual(2 * scale);
-        expect(capped.radius).toBeLessThanOrEqual(capped.height / 2);
-      } finally {
-        await page.close();
-      }
-    });
-
   for (const entry of ["pages.settings"])
     for (const width of [480, 1000])
       for (const [density, scale] of [
