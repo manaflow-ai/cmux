@@ -30,7 +30,8 @@ import Foundation
 ///   however many rows the flush maps and however long the sidebar (SidebarFlushSyncCallsTests, ask-5ad71ec59c).
 /// - `row_views_made`: row views a list made while it applied rows (none for a new workspace row while the list's spare
 ///   waits: `SidebarListView.makeSpareRow`).
-/// - `spare_row_views`: spare workspace row views made after a frame committed.
+/// - `spare_row_views`: spare workspace row views made after a frame committed, and the ones a quiet list makes for
+///   a group's first lift (`SidebarIdleRowViews`).
 /// - `row_frames`: row frames a list apply computed (`SidebarListView.frame(for:)` in `apply`): the rows it can draw
 ///   (realized, in the realization rect, or reopened), never every listed row (m23, sidebar row insert and remove).
 /// - `layout_rows`: rows `SidebarLayout.make` laid out (every listed row per full layout): a change that touches one row

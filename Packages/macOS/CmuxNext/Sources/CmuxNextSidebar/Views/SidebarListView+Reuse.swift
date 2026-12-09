@@ -8,6 +8,7 @@ extension SidebarListViewComponents {
     /// takes a spare before another row's view (`SidebarRowViewPool.take`).
     func dequeue(_ key: SidebarRowKey, rebinding: Bool = false, spareFirst: Bool = false) -> SidebarRowView {
         let view = rowPool.take(for: key, rebinding: rebinding, spareFirst: spareFirst)
+        rowPool.idle.noteWork() // the list works: no row view is made for later now (`SidebarIdleRowViews`)
         view.isHidden = false
         view.clearFoldClip() // a fold's mask belongs to the row it clipped
         wire(view, key: key)
