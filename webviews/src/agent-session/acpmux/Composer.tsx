@@ -166,6 +166,7 @@ import {
   useSendWhenOriginals,
 } from "./composer/attachmentIntakeModel";
 import { keepElsewhere, type KeptAttachments, useKeptAttachments } from "./composer/keptAttachments";
+import { holdGrowthStill } from "./composer/fieldGrowth";
 import { holdWebSwap, takeWebSwapFocus, WEB_SWAP_FOCUS, WEB_SWAP_KEPT_TEXT } from "../../pages/shared/webSwap";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
 import { markPastes, unmarkPastes } from "./composer/pasteMarks";
@@ -1699,7 +1700,32 @@ function ComposerFrame({
     setAttachments,
     keptAttachments,
     () => !suppressedAttachmentCarry.current && carryPrompt.current,
+    // Another chat's draft and chips coming in are not an edit: the field takes their height at once.
+    () => holdGrowthStill(field.current?.element()),
   );
+  // The chat's draft counts as settled (`onDraftSettled`, which the pane waits on before it draws the
+  // chat) once its text and its kept chips are both in: the chips' read answered after the text's,
+  // and the composer grew by a tile's height after the chat drew (Leo, 2026-12-08: "sometimes the
+  // composer jumps at the bottom when loading between sessions"; agent-pane-switch-composer-still.test.ts).
+  const textSettledFor = useRef<string | undefined>(undefined);
+  const settledFor = useRef<string | undefined>(undefined);
+  const keptReadFor = keptRead ? sessionId : undefined;
+  const tellSettled = useRef<() => void>(() => {});
+  useInsertionEffect(() => {
+    tellSettled.current = () => {
+      const chat = textSettledFor.current;
+      if (!chat || chat !== sessionId || keptReadFor !== chat || settledFor.current === chat) return;
+      settledFor.current = chat;
+      onDraftSettled?.(chat);
+    };
+  });
+  const draftTextSettled = (chat: string) => {
+    textSettledFor.current = chat;
+    // Told again for a later read of the same chat (a reconnect), as before.
+    if (settledFor.current === chat) settledFor.current = undefined;
+    tellSettled.current();
+  };
+  useEffect(() => tellSettled.current(), [keptReadFor, sessionId]);
   // Read later by the stash and the handle, from the committed render (a write during render
   // keeps the composer out of the React Compiler).
   useInsertionEffect(() => {
@@ -1760,7 +1786,7 @@ function ComposerFrame({
         if (request !== generation.n) return;
         // Settled once acpmux answered, or the page asked and it could not say (no drafts support, a
         // dropped read); not while no client can ask yet.
-        if (sessionId && (state || readsDurableDrafts())) onDraftSettled?.(sessionId);
+        if (sessionId && (state || readsDurableDrafts())) draftTextSettled(sessionId);
         // No answer from acpmux (action map missing, connection failed or dropped): its draft is
         // unknown, so the chat is not hydrated. Typed text stays in the remount cache and goes only
         // after a read answered and merged (the next action map version reruns this).
