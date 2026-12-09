@@ -332,6 +332,42 @@
       "members": [
         "blacksmith-4vcpu-windows-2025"
       ]
+    },
+    "cmux-need-mac15-6c-isolated": {
+      "why": "A cmux-need-* trait label with the isolated trait (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"): a one-job machine that is not self-hosted, what a fork pull request's branch and a job holding a secret or App key need. Members are vendor one-job VMs only: no owned label, no label the persistent Linux pool registers (tests/test_ci_need_pins.py). Those jobs read no variable, so they name the need as a literal pin ('<need>' && '<first member>', scripts/ci/need_pools.py pin --write). Same names and traits as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-6vcpu-macos-15"
+      ]
+    },
+    "cmux-need-mac26-6c-isolated": {
+      "why": "A cmux-need-* trait label with the isolated trait (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"): a one-job machine that is not self-hosted, what a fork pull request's branch and a job holding a secret or App key need. Members are vendor one-job VMs only: no owned label, no label the persistent Linux pool registers (tests/test_ci_need_pins.py). Those jobs read no variable, so they name the need as a literal pin ('<need>' && '<first member>', scripts/ci/need_pools.py pin --write). Same names and traits as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-6vcpu-macos-26"
+      ]
+    },
+    "cmux-need-mac26-12c-isolated": {
+      "why": "A cmux-need-* trait label with the isolated trait (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"): a one-job machine that is not self-hosted, what a fork pull request's branch and a job holding a secret or App key need. Members are vendor one-job VMs only: no owned label, no label the persistent Linux pool registers (tests/test_ci_need_pins.py). Those jobs read no variable, so they name the need as a literal pin ('<need>' && '<first member>', scripts/ci/need_pools.py pin --write). Same names and traits as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-12vcpu-macos-26"
+      ]
+    },
+    "cmux-need-maclatest-6c-isolated": {
+      "why": "A cmux-need-* trait label with the isolated trait (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"): a one-job machine that is not self-hosted, what a fork pull request's branch and a job holding a secret or App key need. Members are vendor one-job VMs only: no owned label, no label the persistent Linux pool registers (tests/test_ci_need_pins.py). Those jobs read no variable, so they name the need as a literal pin ('<need>' && '<first member>', scripts/ci/need_pools.py pin --write). Same names and traits as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-6vcpu-macos-latest"
+      ]
+    },
+    "cmux-need-windows-4c-isolated": {
+      "why": "A cmux-need-* trait label with the isolated trait (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"): a one-job machine that is not self-hosted, what a fork pull request's branch and a job holding a secret or App key need. Members are vendor one-job VMs only: no owned label, no label the persistent Linux pool registers (tests/test_ci_need_pins.py). Those jobs read no variable, so they name the need as a literal pin ('<need>' && '<first member>', scripts/ci/need_pools.py pin --write). Same names and traits as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-4vcpu-windows-2025"
+      ]
+    },
+    "cmux-need-arm64-4c-isolated": {
+      "why": "A cmux-need-* trait label with the isolated trait (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"): a one-job machine that is not self-hosted, what a fork pull request's branch and a job holding a secret or App key need. Members are vendor one-job VMs only: no owned label, no label the persistent Linux pool registers (tests/test_ci_need_pins.py). Those jobs read no variable, so they name the need as a literal pin ('<need>' && '<first member>', scripts/ci/need_pools.py pin --write). Same names and traits as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-4vcpu-ubuntu-2404-arm"
+      ]
     }
   }
 }

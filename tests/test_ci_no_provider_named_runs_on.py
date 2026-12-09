@@ -9,10 +9,13 @@ in a runs-on, a matrix runner or a runner-label value is refused here, so the cl
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import need_pools  # noqa: E402
 PROVIDER_NAMED = re.compile(
     r"(?<![A-Za-z0-9_.-])(?:cmux-gcp-[A-Za-z0-9_.-]+|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-(?:gcp|ovh|scw|hetzner)-[A-Za-z0-9_.-]+)",
     re.I)
@@ -37,66 +40,37 @@ KEPT = {
 # them into our traits/union"): they serve a job through the pool mappings (.github/runners.json pools,
 # .github/runner-vocabulary.json carriers, the RUNNER_POOLS variable), never through a label the workflow names itself.
 # A blacksmith-*, nscloud-* or namespace-profile-* label in a runs-on, matrix runner or runner-label value is refused
-# like a gcp one. VENDOR_BASELINE holds each file's count when this guard landed; it only shrinks, and a file not listed
-# may add none. What is left is held by main's other rules, not by habit: a fork pull request branch and a job holding a
-# secret take a literal label no variable can move (tests/test_ci_fork_runner_routing.py), a nightly publisher ends in a
-# literal (tests/test_ci_publisher_mac_jobs_move.py), and no literal cmux-need-* label reaches Blacksmith or Namespace
-# (they register only their own labels). Move a job to its cmux-need-* / size label or a RUNNER_POOLS need read, then
-# lower its count. The re-run spill rung
+# like a gcp one. VENDOR_BASELINE holds each file's count; it only shrinks, and a file not listed may add none.
+# A job that may read no variable (a fork pull request branch or a job holding a secret,
+# tests/test_ci_fork_runner_routing.py; a nightly publisher's last literal, tests/test_ci_publisher_mac_jobs_move.py; a
+# Linux PR gate, tests/test_ci_linux_runs_on_no_variable.py) names its need as a pin,
+# `'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26'`, which passes here while its label is a member of the
+# need's pool (tests/test_ci_need_pins.py). What is left: a bounded pick's label allowlist
+# (`contains(fromJSON('["blacksmith-..."]'), <pool read>)`, a literal list tests/test_ci_fork_runner_routing.py
+# _bounded_pick reads), the overflow probe's vendor shapes (it measures each vendor's health by name), fast-checks
+# admission (its exact text is pinned by tests/test_ci_fast_checks_failover.py) and cloud-command-deadlines' runner
+# choices (a fork-exercised runs-on reads the input as a label; the fork guard's parser refuses a computed index). The re-run spill rung
 # `github.run_attempt == 1 && 'cmux-need-*' || '<shape>'` passes: scripts/ci/owned_linux_spill.py writes it from the
 # vocabulary's smallest fitting shape and its own detector holds it.
 VENDOR_NAMED = re.compile(r"(?<![A-Za-z0-9_.-])(?:blacksmith|nscloud|namespace-profile)-[A-Za-z0-9_.-]+", re.I)
 SPILL_RUNG = re.compile(r"run_attempt\s*==\s*1\s*&&\s*'cmux-need-[a-z0-9-]+'\s*\|\|\s*'nscloud-[A-Za-z0-9_.-]+'")
 VENDOR_BASELINE: dict[str, int] = {
-    ".github/workflows/auth-refresh-tests.yml": 1,
-    ".github/workflows/auto-resume-nightly-notarization.yml": 5,
-    ".github/workflows/billing.yml": 1,
-    ".github/workflows/build-ghosttykit.yml": 3,
-    ".github/workflows/ci-cloud-overflow-probe.yml": 14,
-    ".github/workflows/ci-macos.yml": 10,
-    ".github/workflows/ci.yml": 3,
-    ".github/workflows/cloud-command-deadlines.yml": 3,
-    ".github/workflows/cloud-machine-tests.yml": 1,
-    ".github/workflows/cloud-mvp-nightly-readback.yml": 1,
-    ".github/workflows/cloud-task-local-tests.yml": 1,
-    ".github/workflows/cmux-next-cua-helper-dev-sign.yml": 1,
-    ".github/workflows/cmux-next-dev-daily.yml": 3,
-    ".github/workflows/coderouter-release.yml": 4,
-    ".github/workflows/command-palette-search-benchmarks.yml": 3,
+    ".github/workflows/build-ghosttykit.yml": 2,
+    ".github/workflows/ci-cloud-overflow-probe.yml": 13,
+    ".github/workflows/cloud-command-deadlines.yml": 2,
     ".github/workflows/fast-checks.yml": 3,
-    ".github/workflows/ios-app-store.yml": 2,
-    ".github/workflows/ios-appstore-upload.yml": 1,
-    ".github/workflows/ios-e2e.yml": 3,
-    ".github/workflows/ios-screenshots.yml": 2,
-    ".github/workflows/ios-streamed-validate.yml": 1,
-    ".github/workflows/iroh-release-gate.yml": 1,
-    ".github/workflows/iroh-v2.yml": 2,
-    ".github/workflows/language-boundaries.yml": 1,
-    ".github/workflows/nightly-next-canary.yml": 1,
-    ".github/workflows/nightly-next-feed-watch.yml": 1,
-    ".github/workflows/nightly-next-launch-smoke.yml": 1,
-    ".github/workflows/nightly-next-tick.yml": 2,
-    ".github/workflows/nightly-next-update-e2e.yml": 1,
-    ".github/workflows/nightly.yml": 14,
-    ".github/workflows/perf-activation.yml": 3,
-    ".github/workflows/plain-paste-worker.yml": 1,
-    ".github/workflows/rcodesign-parity-proof.yml": 2,
-    ".github/workflows/relay-tls.yml": 2,
-    ".github/workflows/release.yml": 1,
-    ".github/workflows/remote-daemon.yml": 1,
-    ".github/workflows/repair-v0-64-25-helper-rpaths.yml": 1,
-    ".github/workflows/resume-nightly-notarization.yml": 2,
-    ".github/workflows/seed-swiftpm-manifests.yml": 2,
-    ".github/workflows/stable-next-update-e2e.yml": 1,
-    ".github/workflows/terminal-hang-diagnostics.yml": 2,
-    ".github/workflows/test-e2e.yml": 4,
-    ".github/workflows/test-ios.yml": 1,
+    ".github/workflows/ios-app-store.yml": 1,
+    ".github/workflows/ios-e2e.yml": 2,
+    ".github/workflows/nightly.yml": 4,
+    ".github/workflows/seed-swiftpm-manifests.yml": 1,
 }
 
 
 def vendor_named(text: str) -> list[tuple[int, str]]:
-    """(line number, label) for each Blacksmith or Namespace label a runner-label value names outside a spill rung."""
-    return provider_named(SPILL_RUNG.sub("", text), VENDOR_NAMED)
+    """(line number, label) for each Blacksmith or Namespace label a runner-label value names outside a spill rung or
+    a need pin (`'cmux-need-X' && '<a member of X's pool>'`, scripts/ci/need_pools.py; tests/test_ci_need_pins.py
+    holds each pin to the mapping)."""
+    return provider_named(need_pools.asks(SPILL_RUNG.sub("", text)), VENDOR_NAMED)
 
 
 def workflow_files(root: Path = ROOT) -> list[Path]:

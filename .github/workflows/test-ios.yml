@@ -75,7 +75,7 @@ on:
         type: choice
         options:
           - auto
-          - blacksmith-6vcpu-macos-26
+          - cmux-need-mac26-6c
           - owned
       cache_backend:
         description: "Cache store for this run. default follows CI_CACHE_BACKEND."

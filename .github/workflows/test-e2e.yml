@@ -44,10 +44,10 @@ on:
         type: choice
         options:
           - auto
-          - blacksmith-6vcpu-macos-15
-          - blacksmith-6vcpu-macos-26
-          - blacksmith-12vcpu-macos-26
-          - blacksmith-6vcpu-macos-latest
+          - cmux-need-mac15-6c
+          - cmux-need-mac26-6c
+          - cmux-need-mac26-12c
+          - cmux-need-maclatest-6c
           - glaeda-std-xcode-27.2
 
 # run-name and the concurrency group cannot read job outputs, so they spell

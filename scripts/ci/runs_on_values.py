@@ -123,7 +123,9 @@ def unconditional(alternative: str) -> bool:
     alternatives = split_top(alternative, "||")
     if len(alternatives) > 1:
         return any(unconditional(part) for part in alternatives)
-    return re.fullmatch(r"'[^'\s]+'", alternative) is not None
+    # A conjunction of non-empty literals always yields its last one: a need pin ('cmux-need-X' && '<label>',
+    # scripts/ci/need_pools.py) is a literal label.
+    return all(re.fullmatch(r"'[^'\s]+'", term) is not None for term in conjuncts(alternative))
 
 
 def conjuncts(text: str) -> list[str]:
