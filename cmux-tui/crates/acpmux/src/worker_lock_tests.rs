@@ -86,3 +86,71 @@ fn a_poisoned_lock_still_answers() {
     assert!(lock.lock().is_err());
     drop(lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
 }
+
+/// A writer that waits for a long read with `write_after_reads` does not stand in the lock's
+/// queue meanwhile, so reads that come after it still get in (a queued `write` would hold them
+/// all until the long read ends), and the writer takes the lock once the long read is done.
+#[test]
+fn a_polite_writer_holds_no_reader_behind_it() {
+    let lock = Arc::new(super::RwLock::new(()));
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let long_read = std::thread::spawn({
+        let lock = lock.clone();
+        move || {
+            let _held = lock.read().unwrap();
+            held_tx.send(()).unwrap();
+            let _ = done_rx.recv_timeout(Duration::from_secs(30));
+        }
+    });
+    held_rx.recv_timeout(Duration::from_secs(10)).expect("the long read never took the lock");
+    let (wrote_tx, wrote_rx) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn({
+        let lock = lock.clone();
+        move || {
+            drop(lock.write_after_reads(Duration::from_secs(60)).unwrap());
+            wrote_tx.send(()).unwrap();
+        }
+    });
+    for _ in 0..40 {
+        assert!(lock.0.try_read().is_ok(), "a read queued behind the polite writer");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(wrote_rx.try_recv().is_err(), "the writer took the lock under the long read");
+    drop(done_tx);
+    long_read.join().unwrap();
+    wrote_rx.recv_timeout(Duration::from_secs(10)).expect("the writer never took the lock");
+    writer.join().unwrap();
+}
+
+/// Past its patience the writer queues as `write` does (new reads then wait behind it), so a
+/// stream of reads never starves it, and it takes the lock once the long read ends.
+#[test]
+fn a_polite_writer_queues_after_its_patience() {
+    let lock = Arc::new(super::RwLock::new(()));
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let long_read = std::thread::spawn({
+        let lock = lock.clone();
+        move || {
+            let _held = lock.read().unwrap();
+            held_tx.send(()).unwrap();
+            let _ = done_rx.recv_timeout(Duration::from_secs(30));
+        }
+    });
+    held_rx.recv_timeout(Duration::from_secs(10)).expect("the long read never took the lock");
+    let writer = std::thread::spawn({
+        let lock = lock.clone();
+        move || drop(lock.write_after_reads(Duration::from_millis(20)).unwrap())
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lock.0.try_read().is_ok() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let queued = lock.0.try_read().is_err();
+    drop(done_tx);
+    long_read.join().unwrap();
+    writer.join().unwrap();
+    assert!(queued, "the writer never queued after its patience");
+    assert!(lock.try_write().is_some());
+}

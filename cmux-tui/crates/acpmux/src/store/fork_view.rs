@@ -160,6 +160,13 @@ struct Refs {
 /// move or delete of its chat to end.
 const FORK_SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How long a delete, compaction or fork's write of `dropping` waits for the reads before it
+/// without standing in the lock's queue (`worker_lock::RwLock::write_after_reads`): a queued
+/// writer holds every chat's log read behind it, and a background checkpoint's scan of cold
+/// segments held a read for minutes on Leo's NIGHTLY (2026-12-09 04Z, attach p50 15 s).
+// timeout: not a deadline; past it the writer queues as before, so reads never starve it.
+const DROPPING_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A fork reserved and not saved yet, past [`FORK_SAVE_WAIT`]: its history has nowhere to go.
 #[derive(Debug)]
 struct ForkUnsaved;
@@ -244,7 +251,9 @@ impl ForkView {
         if self.dropping.write_would_wait() {
             super::log_sync::note(&NOTE_DROPPING_WAIT, "waits");
         }
-        Held::Exclusive(self.dropping.write().unwrap_or_else(|e| e.into_inner()))
+        Held::Exclusive(
+            self.dropping.write_after_reads(DROPPING_PATIENCE).unwrap_or_else(|e| e.into_inner()),
+        )
     }
 
     /// [`Self::exclusive`] if `dropping` is free now, else None: never waits. A writer that

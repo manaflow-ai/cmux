@@ -72,6 +72,38 @@ impl<T> RwLock<T> {
         }
     }
 
+    /// The write lock once no reader holds it, without standing in the queue meanwhile: it
+    /// tries now, then again after waits that grow from 1 ms to 50 ms, for `patience`, and
+    /// only then waits in the queue as [`Self::write`] does. A queued writer holds every new
+    /// reader behind it (module docs), so a writer that waits behind one slow read stalls every
+    /// other read with it: Leo's NIGHTLY, 2026-12-09 04Z, a chat's stop (`ForkView::delete`)
+    /// queued behind a background checkpoint's cold-segment scan, and every chat's log read,
+    /// `prompt_stop_set` and list row queued behind that stop (attach p50 15 s). Reads that keep
+    /// coming never starve the writer for longer than `patience`. The waits leave the runtime's
+    /// workers, as [`Self::write`]'s does.
+    pub(crate) fn write_after_reads(
+        &self,
+        patience: std::time::Duration,
+    ) -> LockResult<RwLockWriteGuard<'_, T>> {
+        match self.0.try_write() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Err(poisoned),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        crate::qos::off_worker(|| {
+            use cmux_tui_util::retry::{Attempt, Patience};
+            Patience::new("the reads before this write to end", patience)
+                .quiet()
+                .spaced(std::time::Duration::from_millis(1), std::time::Duration::from_millis(50))
+                .run(|| match self.0.try_write() {
+                    Ok(guard) => Ok(Ok(guard)),
+                    Err(TryLockError::Poisoned(poisoned)) => Ok(Err(poisoned)),
+                    Err(TryLockError::WouldBlock) => Err(Attempt::Retry(())),
+                })
+                .unwrap_or_else(|()| self.0.write())
+        })
+    }
+
     /// The write lock if no one holds the lock now (a poisoned one too), else None. Never
     /// waits, so it never stands in the queue that every new reader joins behind a waiting
     /// writer (module docs): what can be done on a later pass takes this.
