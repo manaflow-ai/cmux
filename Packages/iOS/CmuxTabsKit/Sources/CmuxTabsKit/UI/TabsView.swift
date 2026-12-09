@@ -87,10 +87,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var stripDrawerToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
-    /// The dock has been open for an update: the pages beside the one on screen take in what they
+    /// The dock has opened (`dockWakeDelay`): the pages beside the one on screen take in what they
     /// skipped (`TabsKitContentContext.isOffScreen`) after the frame that opened the dock, which
     /// already copies the screen and lays the dock out.
     @State private var dockPagesAwake = false
+    private static let dockWakeDelay: Duration = .milliseconds(300)
     /// The strip's finger is moving the page (`stripMoved`), until the release it ends with
     /// (`stripReleased`), or the strip going before it (`endStranded`).
     @State private var stripDragging = false
@@ -450,7 +451,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .onChange(of: quickPreviewsHeld, initial: true) { _, held in quickPreviews.held = held }
         .onChange(of: quickSlide.phase == .docking) { _, docking in
             guard docking else { return dockPagesAwake = false }
-            Task { @MainActor in dockPagesAwake = quickSlide.phase == .docking }
+            Task { @MainActor in
+                // After the dock's opening frames, which copy the screen and lay the dock out
+                // (pacing, not synchronization: a release before this wakes the pages itself,
+                // since the phase is then no longer `.docking`).
+                try? await Task.sleep(for: Self.dockWakeDelay)
+                dockPagesAwake = quickSlide.phase == .docking
+            }
         }
         // A strip gesture whose view went before it ended (the grid opened by a second finger, the
         // address field taking the bar) ends here, the one place that outlives both views.
@@ -654,8 +661,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             context.isActivePage = false
             // Beside the page on screen, the row is not moving and the dock is closed: nothing of
             // it is drawn, and nothing can bring it on screen before this changes. The dock opens
-            // over stills, so its pages wake one update after it opens (`dockPagesAwake`), not in
-            // the frame that opens it; any other quick slide wakes them at once.
+            // over stills, so its pages wake once it has opened (`dockPagesAwake`), not in the
+            // frames that open it; any other quick slide wakes them at once.
             let quickSliding = quickSlide.phase != .idle && (quickSlide.phase != .docking || dockPagesAwake)
             context.isOffScreen = !chrome.swiping && !quickSliding && stripTapTarget == nil
         }
