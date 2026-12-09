@@ -30,8 +30,12 @@ run-name: cmux-next web bundle publish ${{ inputs.pr && format('#{0}', inputs.pr
 # it branched off feat-cmux-next, under
 #   cmux-next-web/ref/<slug>/latest.json and .../<head>-<base>.json
 # where <slug> is the ref with `/` as `--` (`cmux customize use branch:NAME`,
-# `sha:SHA`). A fork's code never runs here: a commit that no branch of this
-# repository has is refused, and a fork publishes its own layer
+# `sha:SHA`).
+#
+# A push also writes cmux-next-web/head/<sha>.json ({head, key}): the pushed
+# commit's key by its sha, for `cmux app try dir:` of a clean checkout of it.
+#
+# A fork's code never runs here: a commit that no branch of this repository has is refused, and a fork publishes its own layer
 # (cmux-web-layer-fork.yml, run in the fork).
 on:
   push:
@@ -783,6 +787,27 @@ jobs:
           out="$(scripts/cmux-next/fetch-web-bundles.sh --key "$KEY" --out "$RUNNER_TEMP/web-bundles-fetched")"
           test -d "$out/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
           echo "published https://files.cmux.com/cmux-next-web/$KEY/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A pushed commit's key by its sha, written once its bundles are verified above: `cmux app try dir:` of a
+      # clean checkout of this commit (hot-verify.py head_web_key) reads it in one fetch instead of hashing the
+      # web inputs (6-11 s for a landed commit on a Mac, 2026-12-07, against a dev build's 5 s end to end).
+      # A push only: a pr or ref layer's tree is the change merged onto its base, a commit no checkout has.
+      - name: Upload the head's key pointer
+        if: github.event_name == 'push'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          KEY: ${{ needs.build.outputs.key }}
+        run: |
+          set -euo pipefail
+          [[ "$KEY" =~ ^[0-9a-f]{64}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf '{"head": "%s", "key": "%s", "schema": 1}\n' "$GITHUB_SHA" "$KEY" > "$RUNNER_TEMP/head-key.json"
+          python3 scripts/ci/upload-r2-object.py --write-once --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --cache-control "public, max-age=31536000, immutable" --file "$RUNNER_TEMP/head-key.json" \
+            --key "cmux-next-web/head/$GITHUB_SHA.json" --content-type application/json
+          echo "head ${GITHUB_SHA:0:12} -> $KEY: https://files.cmux.com/cmux-next-web/head/$GITHUB_SHA.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
