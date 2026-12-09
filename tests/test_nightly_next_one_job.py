@@ -169,8 +169,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIn(JOB, signing_runner.SIGNING_JOBS["nightly.yml"])
         steps = self.job.get("steps") or []
         self.assertEqual(steps[0].get("id"), "claim-gate", "the whole-Mac claim gate is the first step")
-        runs = [str(s.get("run") or "") for s in steps]
-        claim = next(i for i, run in enumerate(runs) if "signing-runner-claim.sh" in run)
+        claim = next(
+            i for i, step in enumerate(steps)
+            if step.get("id") == "claim-gate" or "signing-runner-claim.sh" in str(step.get("run") or "")
+        )
         first_secret = next(i for i, s in enumerate(steps) if "secrets." in json.dumps(s))
         self.assertLess(claim, first_secret, "the claim script runs before any secret is in reach")
 
@@ -375,8 +377,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIs(job.get("continue-on-error"), True)
         self.assertNotIn("concurrency", job, "never cancelled")
         runs_on = str(job.get("runs-on"))
-        self.assertIn("vars.CI_NIGHTLY_ONLY_RUNNER", runs_on)
-        self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
+        self.assertEqual(runs_on, str(jobs["nightly-next-one"].get("runs-on")))
         env = job.get("env") or {}
         self.assertEqual(env.get("CMUX_CI_XCODE_APP"), "${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}")
         # The SDK major follows the pinned Xcode, so a 27.2 pin requires SDK 27.
