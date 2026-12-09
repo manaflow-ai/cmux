@@ -86,8 +86,8 @@ import Testing
         let allow = try #require(Self.find(panel.contentView, id: id + ".allow") as? CmuxDialogButtonView)
         let deny = try #require(Self.find(panel.contentView, id: id + ".deny") as? CmuxDialogButtonView)
         #expect(Self.find(panel.contentView, id: id + ".showChat") is CmuxDialogButtonView)
-        #expect(allow.button.role == .default && allow.keyHint == nil && allow.keyEquivalent.isEmpty,
-                "Allow has the default look and no key: a consent prompt never allows on Return")
+        #expect(allow.button.role == .default && allow.keyHint == .return && allow.keyEquivalent.isEmpty,
+                "Allow shows the Return hint for hardware Enter while keeping keyEquivalent empty so synthetic presses never trigger it")
         #expect(deny.keyHint == .escape && deny.keyEquivalent == "\u{1b}", "Escape denies")
         consent.answer(.deny)
         #expect(await answer.value == .deny)

@@ -182,10 +182,26 @@ function TokenTuner({
       label={t("settingsPage.theme.edit.title", tokenLabel(token))}
       className="token-tuner"
     >
-      {/* Return in the hex field (its one text field) submits: it keeps the color, as Done does. */}
+      {/* Return in the hex field or on sliders submits: it keeps the color, as Done does. */}
       <form
         className="token-tuner-body"
         data-token-tuner={token}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Enter" &&
+            !event.defaultPrevented &&
+            !event.repeat &&
+            !event.nativeEvent.isComposing &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.shiftKey &&
+            !(event.target instanceof Element && event.target.closest("button, a[href]"))
+          ) {
+            event.preventDefault();
+            keep();
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           keep();
@@ -270,7 +286,7 @@ function TokenTuner({
           >
             {t("settingsPage.theme.edit.reset")}
           </Button>
-          <Button variant="solid" type="button" className="button button-primary" onClick={keep}>
+          <Button variant="solid" type="submit" className="button button-primary">
             {t("settingsPage.theme.edit.done")}
           </Button>
         </div>

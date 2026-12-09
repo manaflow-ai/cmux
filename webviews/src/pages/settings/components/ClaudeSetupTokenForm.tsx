@@ -94,6 +94,8 @@ export function ClaudeSetupTokenForm({
             type="button"
             className="button"
             variant="solid"
+            data-role="default"
+            aria-keyshortcuts="Enter"
             data-models-action="connectClaudeToken"
             disabled={busy || !!unavailable}
             onClick={() => void run({ action: "connectClaudeToken" })}

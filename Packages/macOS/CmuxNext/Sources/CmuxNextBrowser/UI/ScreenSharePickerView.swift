@@ -118,6 +118,18 @@ final class ScreenSharePickerView: NSView {
         invalidateIntrinsicContentSize()
     }
 
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if [36, 76].contains(event.keyCode), !event.isARepeat,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isDisjoint(with: [.option, .control]),
+           selectedID != nil {
+            onChoose?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     @objc private func rowPicked(_ sender: ScreenShareSourceRow) {
         selectedID = sender.id
         updateRows()

@@ -170,6 +170,21 @@ public class HomeSheetController: NSViewController {
     @objc func cancel(_ sender: Any?) { close(showing: nil) }
     @objc func primary(_ sender: Any?) { if canSubmit, !isRunning { submit() } }
 
+    /// Return inside any text field submits the sheet directly without dropping field focus on error; Escape cancels.
+    @objc(control:textView:doCommandBySelector:)
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            primary(nil)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            cancel(nil)
+            return true
+        default:
+            return false
+        }
+    }
+
     /// A themed text field with a placeholder; `boxed` gives it its field box.
     static func field(placeholder: String, identifier: String) -> ThemedTextField {
         let field = ThemedTextField()

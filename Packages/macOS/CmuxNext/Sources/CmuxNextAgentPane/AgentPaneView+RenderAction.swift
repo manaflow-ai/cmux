@@ -17,7 +17,7 @@ private final class RenderActionConfirmationPresenter {
          sources: EventSourceProcesses, activationDelay: TimeInterval) {
         let panel = CmuxFloatingDialogPanel(identifier: spec.identifier ?? AgentPaneView.renderActionRunCommandIdentifier)
         panel.anchor = anchor
-        panel.takesKeyboardOnShow = false
+        panel.takesKeyboardOnShow = NSApp.isActive
         panel.hidesWhenInactive = false
         let click = CmuxDialogPersonClick(activationDelay: activationDelay)
         let check = PersonInputCheck(sources: sources)

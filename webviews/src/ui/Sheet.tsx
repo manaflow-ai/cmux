@@ -1,5 +1,5 @@
-import type { ReactNode, RefObject } from "react";
-import { Dialog } from "./Dialog";
+import type { KeyboardEvent, ReactNode } from "react";
+import { Dialog, type DialogProps } from "./Dialog";
 import { cx } from "./cx";
 
 /** A modal sheet built on the shared dialog primitive. */
@@ -10,7 +10,8 @@ export interface SheetProps {
   side?: "top" | "bottom" | "leading" | "trailing";
   className?: string;
   backdropClassName?: string;
-  initialFocus?: RefObject<HTMLElement | null> | boolean;
+  initialFocus?: DialogProps["initialFocus"];
+  onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   children: ReactNode;
 }
 
@@ -23,6 +24,7 @@ export function Sheet({
   className,
   backdropClassName,
   initialFocus,
+  onKeyDown,
   children,
 }: SheetProps) {
   return (
@@ -33,6 +35,7 @@ export function Sheet({
       className={cx("ui-sheet", `ui-sheet-${side}`, className)}
       backdropClassName={cx("ui-sheet-backdrop", backdropClassName)}
       initialFocus={initialFocus}
+      onKeyDown={onKeyDown}
     >
       {children}
     </Dialog>

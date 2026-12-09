@@ -7,9 +7,10 @@
 // dialog over Settings, with steps) and `strip` (one line over the account list).
 // The code reaches only the visible text: no data attribute, label or log carries it. A pasted code
 // lives in this component's state until it is sent and is cleared then.
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { Dialog } from "../../../ui/Dialog";
+import { focusRoute } from "../../../ui/focusRoute";
 import { StatusGlyph } from "../../../ui/StatusGlyph";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { GitHubMark } from "../../../agent-session/acpmux/GitHubIcons";
@@ -122,6 +123,8 @@ function ActionButtons({
       variant={solid ? "solid" : "subtle"}
       className="signin-action"
       data-sign-in-action={action}
+      data-role={solid ? "default" : undefined}
+      aria-keyshortcuts={solid ? "Enter" : undefined}
       disabled={!onClick || (view.state === "waiting" && view.busy === true)}
       onClick={onClick}
     >
@@ -187,6 +190,10 @@ function PasteField({
   onSubmit(): void;
   busy: boolean;
 }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    focusRoute(inputRef.current, "person", "device sign-in code paste field", { preventScroll: true });
+  }, []);
   return (
     <form
       className="signin-paste"
@@ -196,6 +203,7 @@ function PasteField({
       }}
     >
       <input
+        ref={inputRef}
         className="field signin-paste-field"
         aria-label={strings.t("signIn.code.label")}
         placeholder={strings.t("signIn.code.label")}
@@ -275,6 +283,8 @@ function ChatGPTSignedIn({
       variant="solid"
       className="signin-action"
       data-sign-in-action="done"
+      data-role="default"
+      aria-keyshortcuts="Enter"
       disabled={!onDone}
       onClick={onDone}
     >
@@ -346,6 +356,7 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
   const { family, view, look = "inline" } = props;
   const strings = useSignInStrings();
   const titleId = useId();
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [code, setCode] = useState("");
   const [runningArm] = useState(() => experimentArm(chatgptSignedInLook));
   const chatgptArm = props.chatgptArm ?? runningArm;
@@ -447,6 +458,12 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
       <Dialog
         open
         label={title}
+        initialFocus={() =>
+          sectionRef.current?.querySelector<HTMLElement>("input:not(:disabled)") ??
+          sectionRef.current?.querySelector<HTMLElement>('button[aria-keyshortcuts="Enter"]:not(:disabled)') ??
+          sectionRef.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+          sectionRef.current
+        }
         onOpenChange={(open) => {
           if (open) return;
           if (view.state === "starting" || view.state === "waiting") props.onCancel?.();
@@ -454,7 +471,14 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
         }}
         className="ui-glass ui-glass-floats signin-sheet"
       >
-        <section className="signin" data-look="sheet" data-state={view.state} aria-labelledby={titleId}>
+        <section
+          ref={sectionRef}
+          tabIndex={-1}
+          className="signin"
+          data-look="sheet"
+          data-state={view.state}
+          aria-labelledby={titleId}
+        >
           {body}
         </section>
       </Dialog>

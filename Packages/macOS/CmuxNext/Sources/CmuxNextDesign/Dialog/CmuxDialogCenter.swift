@@ -47,6 +47,9 @@ public final class CmuxDialogCenter {
     public var host: any CmuxDialogHosting {
         didSet { rehost(from: oldValue) }
     }
+    /// Whether an event is the person's own hardware HID input (wired to `PersonInputCheck` in the app),
+    /// enabling hardware Return on ``CmuxDialogButton/personOnly`` consent dialogs while keeping posted input blocked.
+    public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
     private var entries: [Int: Entry] = [:]
     private var queue = CmuxDialogQueue<ScopeKey>()
     private var nextID = 1
@@ -145,12 +148,31 @@ public final class CmuxDialogCenter {
     /// Control chords keep their routes, Escape has the caller's missed-modal route, and a key while
     /// `keyWindow`'s keyboard is in the dialog itself is AppKit's to deliver. True when it took the key.
     public func answersMissedKey(_ event: NSEvent, in host: NSWindow, focusedArea: NSView?, keyWindow: NSWindow) -> Bool {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control]), event.keyCode != 53,
-              let id = dialogBlockingKeys(in: host, focusedArea: focusedArea), let dialog = entries[id]?.dialog else { return false }
-        if let view = dialog.view, let responder = keyWindow.firstResponder as? NSView,
-           responder === view || responder.isDescendant(of: view) { return false }
-        dialog.handle(event)
-        return true
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]), event.keyCode != 53 else { return false }
+        if let id = dialogBlockingKeys(in: host, focusedArea: focusedArea), let dialog = entries[id]?.dialog {
+            if let view = dialog.view, let responder = keyWindow.firstResponder as? NSView,
+               responder === view || responder.isDescendant(of: view) { return false }
+            dialog.handle(event)
+            return true
+        }
+        guard CmuxDialogPresentation.key(event) == .return,
+              let appID = visibleAppDialogID(),
+              let appDialog = entries[appID]?.dialog else { return false }
+        if let responder = keyWindow.firstResponder as? NSView,
+           entries.values.contains(where: { entry in
+               guard let view = entry.dialog?.view else { return false }
+               return responder === view || responder.isDescendant(of: view)
+           }) {
+            return false
+        }
+        return appDialog.handle(event)
+    }
+
+    private func visibleAppDialogID() -> Int? {
+        queue.order.first { item in
+            guard queue.isVisible(item.id), case .app? = entries[item.id]?.scope.live else { return false }
+            return true
+        }?.id
     }
 
     /// Ends dialog `id` as its cancel answer (tab closed, app quitting,
@@ -234,6 +256,7 @@ public final class CmuxDialogCenter {
             return
         }
         let dialog = CmuxDialogPresentation(id: id, spec: entry.spec, activeLook: scope.window?.backdropActiveLook)
+        dialog.isPersonEvent = isPersonEvent
         dialog.onPress = { [weak self, weak dialog] button in
             guard let self, let dialog else { return }
             self.cardPressed(dialog, button: button)

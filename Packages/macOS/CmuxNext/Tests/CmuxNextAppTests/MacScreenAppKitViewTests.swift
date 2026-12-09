@@ -342,7 +342,7 @@ struct MacScreenAppKitViewTests {
             #expect(lower.maxY <= upper.minY)
             #expect(lower.width == upper.width && lower.minX == upper.minX)
         }
-        #expect(buttons[0].keyHint == nil && buttons[2].keyHint == .escape && buttons[2].isQuiet)
+        #expect(buttons[0].keyHint == .return && buttons[2].keyHint == .escape && buttons[2].isQuiet)
         let card = try #require(prompt.panelFrame)
         #expect(abs(card.width - view.fittingSize.width) < 1 && card.height > 100)
     }

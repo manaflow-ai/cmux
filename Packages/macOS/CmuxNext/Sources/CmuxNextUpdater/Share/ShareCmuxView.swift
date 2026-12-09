@@ -90,10 +90,11 @@ public final class ShareCmuxView: NSView {
 
     public override func cancelOperation(_ sender: Any?) { onClose?() }
 
-    /// Return copies while Copy Link has the keyboard (Space presses it too);
-    /// in the message, Return types a line break.
+    /// Return copies from anywhere outside the multiline message editor and close button; in the message, Return types a line break.
     public override func keyDown(with event: NSEvent) {
-        if [36, 76].contains(event.keyCode), window?.firstResponder === copyButton {
+        if [36, 76].contains(event.keyCode), !event.isARepeat,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isDisjoint(with: [.option, .control]),
+           window?.firstResponder !== messageView, window?.firstResponder !== closeButton {
             copyMessage()
         } else {
             super.keyDown(with: event)

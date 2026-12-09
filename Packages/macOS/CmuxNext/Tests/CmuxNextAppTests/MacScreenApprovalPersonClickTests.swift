@@ -33,19 +33,33 @@ struct MacScreenApprovalPersonClickTests {
         #expect(panel.sharingType == .none, "a screenshot, a recording or an agent's capture never holds Allow")
     }
 
-    /// Return answers nothing, and no Allow shows a key; Escape still denies.
-    @Test func noKeyAllows() throws {
+    /// Synthetic Return answers nothing; the primary Allow shows the Return hint for the person's hardware Enter, and Escape still denies.
+    @Test func syntheticReturnDoesNotAllowButHardwareReturnDoes() throws {
         let (prompt, recorded) = Self.prompt()
         defer { prompt.update([]) }
+        let panel = try #require(prompt.approvalPanel)
         let card = try #require(prompt.dialogView)
         for choice in Self.allows {
             #expect(card.spec.buttons.first { $0.id == choice.rawValue }?.personOnly == true, "\(choice)")
-            #expect(card.buttonView(choice.rawValue)?.keyHint == nil, "\(choice) shows no key")
         }
+        #expect(card.buttonView(MacScreenApprovalChoice.alwaysFull.rawValue)?.keyHint == .return)
+        #expect(card.buttonView(MacScreenApprovalChoice.once.rawValue)?.keyHint == nil)
         #expect(!card.dialog.handle(.return, modifiers: []))
         #expect(recorded.choices.isEmpty)
+        let base = ProcessInfo.processInfo.systemUptime + 60
+        let returnKey = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: base,
+                                                      windowNumber: panel.windowNumber, context: nil, characters: "\r",
+                                                      charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        // Posted Return (isPersonEvent == false) still does not allow.
+        prompt.isPersonEvent = { _ in false }
+        panel.dispatch(returnKey) {}
+        #expect(recorded.choices.isEmpty)
+        // Hardware Return from the person confirms the primary Allow once.
+        prompt.isPersonEvent = { _ in true }
+        panel.dispatch(returnKey) {}
+        #expect(recorded.choices == [.alwaysFull])
         #expect(card.dialog.handle(.escape, modifiers: []))
-        #expect(recorded.choices == [.deny])
+        #expect(recorded.choices == [.alwaysFull, .deny])
     }
 
     /// Only the person's own click on an Allow answers it, once; presses and clicks the check refuses do not.

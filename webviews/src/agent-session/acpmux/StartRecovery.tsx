@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog, DialogDescription } from "../../ui/Dialog";
 import { DialogButton } from "../../ui/DialogButton";
 import { experimentArm } from "../../experiments/experiment";
@@ -33,11 +33,13 @@ export function StartRecovery(props: RecoveryProps) {
 function RecoveryDialog({ kind, sentence, label, onAction }: RecoveryProps) {
   const t = useT();
   const [open, setOpen] = useState(true);
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
   return (
     <Dialog
       open={open}
       onOpenChange={setOpen}
       label={label}
+      initialFocus={primaryRef}
       className="acpmux-start-recovery ui-glass ui-glass-floats"
       backdropClassName="acpmux-start-recovery-backdrop"
     >
@@ -55,7 +57,8 @@ function RecoveryDialog({ kind, sentence, label, onAction }: RecoveryProps) {
             {t("worktree.dismiss")}
           </DialogButton>
           <DialogButton
-            dialogKey={null}
+            ref={primaryRef}
+            dialogKey="return"
             className="ui-button ui-btn"
             data-variant="solid"
             data-size="md"

@@ -4,8 +4,9 @@
 // Accounts, the host sends every text and decides what each person may do (members get no Rename
 // or Delete); the page draws it and forwards `team.*` gestures. A typed name lives in the form's
 // own state until it is submitted.
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "../../../ui/Button";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";
 import type {
@@ -152,6 +153,13 @@ function TeamRow({ row }: { row: AccountsTeamRow }) {
 
 function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetails }) {
   const store = useStore();
+  const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
+  const confirmOpen = Boolean(detail.confirm);
+  useEffect(() => {
+    if (confirmOpen) {
+      focusRoute(confirmButtonRef.current, "person", "team delete confirmation opened", { preventScroll: true });
+    }
+  }, [confirmOpen]);
   const run = (action: string) => void store.runAccounts({ action, team });
   return (
     <div className="accounts-body accounts-team-body" data-team-detail={team}>
@@ -207,7 +215,32 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
       )}
       {detail.rename && <TeamNameForm form={detail.rename} team={team} />}
       {detail.confirm && (
-        <div className="accounts-form" data-team-confirm={team} role="alertdialog" aria-label={detail.confirm.confirm}>
+        <div
+          className="accounts-form"
+          data-team-confirm={team}
+          role="alertdialog"
+          aria-label={detail.confirm.confirm}
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              if (!detail.confirm?.busy) run("team.cancel");
+              return;
+            }
+            if (
+              event.key === "Enter" &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.shiftKey &&
+              !(event.target instanceof Element && event.target.closest("button, a[href]"))
+            ) {
+              event.preventDefault();
+              if (!detail.confirm?.busy) run("team.confirmDelete");
+            }
+          }}
+        >
           <span>{detail.confirm.text}</span>
           {detail.confirm.error && (
             <div className="row-error" role="alert">
@@ -216,9 +249,11 @@ function TeamDetails({ team, detail }: { team: string; detail: AccountsTeamDetai
           )}
           <div className="accounts-buttons">
             <Button
+              ref={confirmButtonRef}
               danger
               type="button"
               className="button danger"
+              aria-keyshortcuts="Enter"
               disabled={detail.confirm.busy}
               data-team-button="team.confirmDelete"
               onClick={() => run("team.confirmDelete")}
@@ -256,7 +291,8 @@ function TeamNameForm({ form, team }: { form: AccountsTeamForm; team?: string })
   };
   const cancel = () => void store.runAccounts({ action: "team.cancel" });
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       event.preventDefault();
       submit();
     } else if (event.key === "Escape") {

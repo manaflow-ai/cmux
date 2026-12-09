@@ -241,6 +241,55 @@ final class PromptBarView: NSView {
             FocusRoute(.system, "a page's prompt").moveKeyboard(in: window, to: inputField)
         } else if !userField.isHidden {
             FocusRoute(.system, "a page's sign-in prompt").moveKeyboard(in: window, to: userField)
+        } else if !picker.isHidden {
+            FocusRoute(.system, "a page's screen share prompt").moveKeyboard(in: window, to: picker)
+        } else {
+            FocusRoute(.system, "a page's prompt bar").moveKeyboard(in: window, to: self)
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if handlePromptKey(event) { return }
+        super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        cancelPrompt()
+    }
+
+    private func handlePromptKey(_ event: NSEvent) -> Bool {
+        guard !isHidden, prompt != nil, !event.isARepeat else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if [36, 76].contains(event.keyCode), flags.isDisjoint(with: [.option, .control]) {
+            if let focusedButton = window?.firstResponder as? PromptResponseButton, focusedButton.isEnabled, !focusedButton.isProminent {
+                respond(focusedButton)
+            } else {
+                confirmPrompt()
+            }
+            return true
+        }
+        if event.keyCode == 53, flags.isEmpty {
+            cancelPrompt()
+            return true
+        }
+        return false
+    }
+
+    private func confirmPrompt() {
+        if let prominent = buttons.arrangedSubviews.compactMap({ $0 as? PromptResponseButton }).last(where: { $0.isEnabled && $0.isProminent }) {
+            respond(prominent)
+        } else {
+            submit()
+        }
+    }
+
+    private func cancelPrompt() {
+        if let cancel = buttons.arrangedSubviews.compactMap({ $0 as? PromptResponseButton }).first(where: { $0.response == .cancel || $0.response == .deny }) {
+            respond(cancel)
+        } else {
+            prompt?.respond(.cancel)
         }
     }
 
@@ -286,6 +335,7 @@ final class PromptBarView: NSView {
     private func addButton(_ title: String, prominent: Bool, response: BrowserPromptResponse?) {
         let button = PromptResponseButton(title: title, prominent: prominent, action: #selector(respond(_:)), target: self)
         button.response = response
+        button.isProminent = prominent
         buttons.addArrangedSubview(button)
     }
 
@@ -311,4 +361,5 @@ extension PromptBarView: NSTextFieldDelegate {
 
 final class PromptResponseButton: ChromeTextButton {
     var response: BrowserPromptResponse?
+    var isProminent = false
 }

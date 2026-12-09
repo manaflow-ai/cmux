@@ -33,6 +33,8 @@ public final class CmuxDialogPersonClick {
     private var personDown: (event: NSEvent, allow: NSView)?
     /// The last mouse-up that answered Allow: each click answers once.
     private var spentUp: (number: Int, time: TimeInterval)?
+    /// The last Return key-down that answered Allow: each key press answers once.
+    private var spentKey: (time: TimeInterval, keyCode: UInt16)?
 
     /// - Parameter activationDelay: Chrome's guard against a click aimed at what was there before the
     ///   prompt; 0 takes a click at once (``shown(at:)`` is then not needed).
@@ -51,6 +53,7 @@ public final class CmuxDialogPersonClick {
     public func shown(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         shownAt = uptime
         personDown = nil
+        spentKey = nil
     }
 
     /// Runs `body` (the window's own dispatch of `event`) and returns true when `event` ended the person's
@@ -86,11 +89,35 @@ public final class CmuxDialogPersonClick {
         case .leftMouseUp:
             body()
             return endClick(event, allows: allows(), in: windowNumber)
+        case .keyDown:
+            personDown = nil
+            if let control = takePersonReturn(event, allows: allows(), in: windowNumber) {
+                return control
+            }
+            body()
+            return nil
         default:
             personDown = nil
             body()
             return nil
         }
+    }
+
+    /// SECURITY: whether `event` is the person's own hardware Return/Keypad Enter press (never a repeat,
+    /// posted event, or key within ``activationDelay``), confirming the primary enabled Allow control once.
+    private func takePersonReturn(_ event: NSEvent, allows: [NSControl], in windowNumber: Int) -> NSControl? {
+        guard event.type == .keyDown, !event.isARepeat, [36, 76].contains(event.keyCode) else { return nil }
+        if (NSApp.keyWindow?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true { return nil }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.isDisjoint(with: [.option, .control]) else { return nil }
+        guard event.windowNumber == windowNumber, isPersonEvent(event), settled(event) else { return nil }
+        if let spent = spentKey, spent.time == event.timestamp, spent.keyCode == event.keyCode { return nil }
+        let enabled = allows.filter(\.isEnabled)
+        guard let control = enabled.first(where: { ($0 as? CmuxDialogButtonView)?.button.role == .default })
+            ?? enabled.first(where: { ($0 as? CmuxDialogButtonView)?.button.role == .destructive })
+            ?? enabled.first else { return nil }
+        spentKey = (event.timestamp, event.keyCode)
+        return control
     }
 
     /// Whether `event` falls on `control`: of several Allows, the one the mouse-down is on holds it (a click

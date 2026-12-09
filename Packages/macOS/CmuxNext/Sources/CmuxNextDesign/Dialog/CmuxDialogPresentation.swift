@@ -140,31 +140,54 @@ public final class CmuxDialogPresentation {
     /// How long before the dialog showed a typed Return is still type-ahead (a close question's daemon read takes well under it).
     public static let typeAheadWindow: TimeInterval = 10
 
+    /// Whether an event is the person's own hardware HID input (``CmuxDialogCenter/isPersonEvent``): gates
+    /// keyboard Return on ``CmuxDialogButton/personOnly`` consent buttons so real hardware Enter confirms
+    /// while posted/synthetic keys remain blocked.
+    public var isPersonEvent: @MainActor (NSEvent) -> Bool = { _ in false }
+
     /// Runs the person's key-down `event` against this dialog (the card's keyboard, a key that missed it); true when
     /// the dialog used it. A typed-ahead Return (``isTypedAheadReturn(_:)``) is taken and presses nothing.
     @discardableResult
     public func handle(_ event: NSEvent) -> Bool {
         if isTypedAheadReturn(event) { return true }
         guard let key = Self.key(event) else { return false }
-        return handle(key, modifiers: Self.modifiers(event))
+        let modifiers = Self.modifiers(event)
+        if handle(key, modifiers: modifiers) { return true }
+        if key == .return, modifiers.isDisjoint(with: [.option, .control]),
+           let button = spec.personReturnButton, isPersonEvent(event),
+           event.timestamp == 0 || event.timestamp >= shownAt + NSEvent.doubleClickInterval {
+            press(button.id)
+            return true
+        }
+        return false
     }
 
     /// Runs `key` against this dialog; true when the dialog used it.
     @discardableResult
     public func handle(_ key: CmuxDialogKeys.Key, modifiers: CmuxDialogKeys.Modifiers) -> Bool {
-        guard let action = CmuxDialogKeys.action(for: key, modifiers: modifiers, in: spec) else { return false }
-        switch action {
-        case .press(let id): press(id)
-        case .focusNext: renderer?.dialogMoveFocus(self, backward: false)
-        case .focusPrevious: renderer?.dialogMoveFocus(self, backward: true)
+        if let action = CmuxDialogKeys.action(for: key, modifiers: modifiers, in: spec) {
+            switch action {
+            case .press(let id): press(id)
+            case .focusNext: renderer?.dialogMoveFocus(self, backward: false)
+            case .focusPrevious: renderer?.dialogMoveFocus(self, backward: true)
+            }
+            return true
         }
-        return true
+        if key == .return, modifiers.isDisjoint(with: [.option, .control]),
+           let button = spec.returnButton {
+            press(button.id)
+            return true
+        }
+        return false
     }
 
     /// The key that presses `button`, as the card shows it (`dialog.shownHint`); nil when none does or the layout draws no
     /// key glyphs.
     public func hint(for button: CmuxDialogButton) -> CmuxDialogKeyHint? {
-        DialogWireButtonInSpec(button, spec).hint("dialog.shownHint")
+        if let hint = DialogWireButtonInSpec(button, spec).hint("dialog.shownHint") { return hint }
+        guard spec.layout != .safeDefault else { return nil }
+        if spec.returnButton?.id == button.id || spec.personReturnButton?.id == button.id { return .return }
+        return nil
     }
 
     static func key(_ event: NSEvent) -> CmuxDialogKeys.Key? {

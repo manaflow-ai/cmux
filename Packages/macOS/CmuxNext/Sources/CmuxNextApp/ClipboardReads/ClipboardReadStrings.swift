@@ -43,14 +43,13 @@ enum ClipboardReadStrings {
         String(localized: "clipboardRead.deny", defaultValue: "Deny", table: "ClipboardReads", bundle: .module.inAppLanguage)
     }
 
-    /// Deny on Escape. Allow has no key: a Return typed into the terminal
-    /// as the dialog opens must never hand over the clipboard.
+    /// Deny on Escape. Return confirms Allow (typed-ahead Return before the dialog showed is still ignored).
     static func spec(terminal: String, host: String?) -> CmuxDialogSpec {
         CmuxDialogSpec(
             title: title, lines: [host.map { message(terminal: terminal, host: $0) } ?? unknownOriginMessage(terminal: terminal)],
             buttons: [
                 CmuxDialogButton(id: denyID, title: deny, role: .cancel),
-                CmuxDialogButton(id: allowID, title: allow, role: .normal),
+                CmuxDialogButton(id: allowID, title: allow, role: .default),
             ],
             identifier: identifier)
     }

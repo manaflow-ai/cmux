@@ -116,15 +116,14 @@ struct CmuxDialogStackedLayoutTests {
         for id in ["once", "alwaysView", "alwaysFull", "deny"] { #expect(view.buttonView(id)?.isEnabled == true) }
     }
 
-    /// SECURITY: a person-only button (a consent's Allow) shows no keycap and no key presses it: only the person's own
-    /// click answers it (``CmuxDialogPersonClick``).
-    @Test func aPersonOnlyButtonTakesNoKey() {
+    /// SECURITY: a person-only button (a consent's Allow) shows Return for hardware Enter, while synthetic keys never press it.
+    @Test func aPersonOnlyButtonTakesNoSyntheticKey() {
         let spec = CmuxDialogSpec(title: "Allow?", buttons: [
             CmuxDialogButton(id: "deny", title: "Deny", role: .cancel),
             CmuxDialogButton(id: "allow", title: "Allow", role: .default, key: "a", personOnly: true),
         ])
         let dialog = CmuxDialogPresentation(id: 1, spec: spec, activeLook: nil)
-        #expect(dialog.hint(for: spec.buttons[1]) == nil)
+        #expect(dialog.hint(for: spec.buttons[1]) == .return)
         #expect(dialog.hint(for: spec.buttons[0]) == .escape)
         var pressed: [String] = []
         dialog.onPress = { pressed.append($0) }

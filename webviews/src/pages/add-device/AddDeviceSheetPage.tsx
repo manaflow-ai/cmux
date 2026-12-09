@@ -140,7 +140,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     }
   }, [snapshot?.screen]);
 
-  // Global keyboard shortcuts: Escape closes, Cmd+[ goes back.
+  // Global keyboard shortcuts: Escape closes, Cmd+[ goes back, Return confirms the active screen's primary button.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -155,6 +155,32 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             event.preventDefault();
             void navigate("home");
           }
+        }
+        return;
+      }
+      if (
+        event.key === "Enter" &&
+        !event.repeat &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          target.closest('button, a[href], textarea, [role="button"], [role="link"], [role="switch"]')
+        ) {
+          return;
+        }
+        const primary = rootRef.current?.querySelector<HTMLButtonElement>(
+          'button[aria-keyshortcuts="Enter"]:not(:disabled)',
+        );
+        if (primary) {
+          event.preventDefault();
+          primary.click();
         }
       }
     };
@@ -205,7 +231,15 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
   };
 
   const onCodeKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (
+      event.key === "Enter" &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
       event.preventDefault();
       void submitCode();
     }
@@ -564,7 +598,13 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <Button variant="ghost" size="md" onClick={close}>
               Cancel
             </Button>
-            <Button variant="solid" size="md" disabled={busy || !invite.canApprove} onClick={() => void confirmPair()}>
+            <Button
+              variant="solid"
+              size="md"
+              aria-keyshortcuts="Enter"
+              disabled={busy || !invite.canApprove}
+              onClick={() => void confirmPair()}
+            >
               {confirmLabel}
             </Button>
           </footer>
@@ -600,7 +640,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           </div>
 
           <footer className="ad-foot ad-foot--clean ad-foot--end">
-            <Button variant="solid" size="md" onClick={close}>
+            <Button variant="solid" size="md" aria-keyshortcuts="Enter" onClick={close}>
               Done
             </Button>
           </footer>
@@ -645,6 +685,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <Button
               variant="solid"
               size="md"
+              aria-keyshortcuts="Enter"
               onClick={() => void client?.call(AddDeviceOps.signIn, {}).catch(() => undefined)}
             >
               Sign In
@@ -653,6 +694,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
             <Button
               variant="solid"
               size="md"
+              aria-keyshortcuts="Enter"
               onClick={() => void client?.call(AddDeviceOps.inviteNewCode, {}).catch(() => undefined)}
             >
               New Code
@@ -709,7 +751,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           <Button variant="ghost" size="md" onClick={() => void navigate("home")}>
             Back
           </Button>
-          <Button variant="solid" size="md" disabled={!ready} onClick={() => void submitCode()}>
+          <Button variant="solid" size="md" aria-keyshortcuts="Enter" disabled={!ready} onClick={() => void submitCode()}>
             Continue
           </Button>
         </footer>

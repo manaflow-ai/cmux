@@ -1,4 +1,6 @@
+import { useEffect, useRef } from "react";
 import { Button } from "../../../ui/Button";
+import { focusRoute } from "../../../ui/focusRoute";
 import type { SchemaRow } from "../schema";
 import { t, text } from "../strings";
 
@@ -31,12 +33,48 @@ export function ConsentPrompt({
   onAccept(): void;
   onCancel(): void;
 }) {
+  const acceptRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    focusRoute(acceptRef.current, "person", "settings consent prompt opened", { preventScroll: true });
+  }, []);
   return (
     <div className="accounts-body">
-      <div className="accounts-form" role="alertdialog" aria-labelledby={labelId} data-consent-prompt={row.key}>
+      <div
+        className="accounts-form"
+        role="alertdialog"
+        aria-labelledby={labelId}
+        data-consent-prompt={row.key}
+        tabIndex={-1}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onCancel();
+            return;
+          }
+          if (
+            event.key === "Enter" &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.shiftKey &&
+            !(event.target instanceof Element && event.target.closest("button, a[href]"))
+          ) {
+            event.preventDefault();
+            onAccept();
+          }
+        }}
+      >
         <span className="row-help">{text(row.help)}</span>
         <div className="accounts-buttons">
-          <Button type="button" className="button" data-consent-action="accept" onClick={onAccept}>
+          <Button
+            ref={acceptRef}
+            type="button"
+            className="button"
+            aria-keyshortcuts="Enter"
+            data-consent-action="accept"
+            onClick={onAccept}
+          >
             {t("settingsWindow.cloud.turnOn")}
           </Button>
           <Button type="button" className="button" data-consent-action="cancel" onClick={onCancel}>

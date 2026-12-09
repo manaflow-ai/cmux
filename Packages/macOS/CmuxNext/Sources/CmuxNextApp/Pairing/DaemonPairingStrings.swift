@@ -35,13 +35,13 @@ enum DaemonPairingStrings {
         String(localized: "daemonPairing.deny", defaultValue: "Deny", table: "DaemonPairing", bundle: .module.inAppLanguage)
     }
 
-    /// Deny on Escape. Approve has no key.
+    /// Deny on Escape. Return confirms Approve.
     static func spec(code: String, peer: String) -> CmuxDialogSpec {
         CmuxDialogSpec(usesTransientMaterial: true,
             title: title, lines: [message(code: code)] + (peer.isEmpty ? [] : [Self.peer(peer)]) + [detail],
             buttons: [
                 CmuxDialogButton(id: denyID, title: deny, role: .cancel),
-                CmuxDialogButton(id: approveID, title: approve, role: .normal),
+                CmuxDialogButton(id: approveID, title: approve, role: .default),
             ],
             identifier: identifier)
     }

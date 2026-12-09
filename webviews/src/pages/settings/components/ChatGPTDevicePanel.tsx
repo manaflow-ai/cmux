@@ -65,6 +65,8 @@ export function ChatGPTBrowserForm({
       <Button
         type="button"
         className="button"
+        data-role="default"
+        aria-keyshortcuts="Enter"
         data-models-action={error || failure ? "retryChatGPT" : "connectChatGPT"}
         disabled={busy}
         onClick={() => {

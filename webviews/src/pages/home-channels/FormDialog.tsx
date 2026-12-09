@@ -26,14 +26,25 @@ export function FormDialog({ title, lead, onClose, onSubmit, actions, busy, wide
   const first = useRef<HTMLElement | null>(null);
   const frame = (node: HTMLFormElement | null) => {
     first.current =
-      node?.querySelector<HTMLElement>("input:not([type=file]), textarea, .lg-form-actions button") ?? null;
+      node?.querySelector<HTMLElement>("input:not([type=file]), textarea") ??
+      node?.querySelector<HTMLElement>('.lg-form-actions button[type="submit"]') ??
+      node?.querySelector<HTMLElement>('.lg-form-actions button[aria-keyshortcuts="Enter"]') ??
+      node?.querySelector<HTMLElement>(".lg-form-actions button") ??
+      null;
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!busy) onSubmit?.();
   };
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !busy) {
+    if (
+      event.key === "Enter" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing &&
+      !busy
+    ) {
       event.preventDefault();
       onSubmit?.();
     }

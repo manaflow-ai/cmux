@@ -11,6 +11,7 @@ import CmuxNextCompat
 struct HomeGroupInfoView: View {
     @Bindable var model: HomeGroupInfoModel
     let colors: HomeGroupInfoColors
+    @State private var nameFocused = false
 
     private static let width: CGFloat = 420
 
@@ -60,7 +61,7 @@ struct HomeGroupInfoView: View {
     private var nameRow: some View {
         HStack(spacing: Metrics.space3) {
             ThemedField(text: $model.nameDraft, placeholder: HomeConversationStrings.infoName,
-                        identifier: "cmux.home.groupInfo.name", onSubmit: { model.rename() })
+                        isFocused: $nameFocused, identifier: "cmux.home.groupInfo.name", onSubmit: { model.rename() })
             CmuxDialogActionButton(HomeConversationStrings.infoRename, hint: nil) { model.rename() }
                 .disabled(!model.canRename)
                 .accessibilityIdentifier("cmux.home.groupInfo.rename")
@@ -127,7 +128,8 @@ struct HomeGroupInfoView: View {
             let chosen = model.addable.filter { model.isChosen($0.id) }.map(\.id)
             VStack(alignment: .leading, spacing: Metrics.space2) {
                 ThemedField(text: $model.search, placeholder: HomeConversationStrings.infoAddSearch, focusOnAppear: true,
-                            identifier: "cmux.home.groupInfo.search")
+                            identifier: "cmux.home.groupInfo.search",
+                            onSubmit: { if !chosen.isEmpty && !model.isRunning { model.addChosen() } })
                 if model.addable.isEmpty {
                     Text(HomeConversationStrings.infoNoOneToAdd)
                         .font(Font(Typography.caption))
@@ -145,8 +147,8 @@ struct HomeGroupInfoView: View {
                 }
                 HStack {
                     Spacer()
-                    CmuxDialogActionButton(HomeConversationStrings.cancel, hint: nil) { model.isAdding = false }
-                    CmuxDialogActionButton(HomeConversationStrings.infoAdd, hint: nil) { model.addChosen() }
+                    CmuxDialogActionButton(HomeConversationStrings.cancel, hint: .escape) { model.isAdding = false }
+                    CmuxDialogActionButton(HomeConversationStrings.infoAdd, hint: nameFocused ? nil : .return) { model.addChosen() }
                         .disabled(chosen.isEmpty || model.isRunning)
                         .accessibilityIdentifier("cmux.home.groupInfo.addChosen")
                 }
@@ -173,7 +175,7 @@ struct HomeGroupInfoView: View {
                     .accessibilityIdentifier("cmux.home.groupInfo.leave")
             }
             Spacer()
-            CmuxDialogActionButton(HomeConversationStrings.infoDone, hint: .escape) { model.close() }
+            CmuxDialogActionButton(HomeConversationStrings.infoDone, hint: (model.isAdding || nameFocused) ? nil : .return) { model.close() }
                 .accessibilityIdentifier("cmux.home.groupInfo.done")
         }
     }

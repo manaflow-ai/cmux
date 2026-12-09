@@ -164,8 +164,8 @@ test("the ask is short: how much more in its title, who may keep the data, where
   expect(doc.querySelector('[data-testid="inference-consent-models"]')?.textContent).toContain("Particle-1");
   expect(doc.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(doc.querySelector('[data-testid="inference-consent-team"]')).toBeNull();
-  // The default is "Not now": pressing it changes nothing.
-  expect(doc.activeElement).toBe(button("inference-consent-not-now"));
+  // Agree takes focus so Return confirms; clicking "Not now" still closes without changing anything.
+  expect(doc.activeElement).toBe(button("inference-consent-agree"));
   await act(async () => button("inference-consent-not-now").click());
   expect(on).toEqual({ closed: 1, agreed: [] });
   expect(sent).toEqual([]);

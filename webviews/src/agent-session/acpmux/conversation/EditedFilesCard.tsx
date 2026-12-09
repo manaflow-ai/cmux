@@ -15,7 +15,8 @@
 // cmux.json `agentPane.editedFiles.*` (turnChanges/settings.ts): `show` always or collapsed (the
 // card, its one row until the reader opens it) or never (the plain tool rows); `scope` turn, or
 // session (one card, at the session's latest edit).
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { focusRoute } from "../../../ui/focusRoute";
 import { commonDirectory, turnFiles, turnPathsOnly, type PathRef, type TurnFile } from "../diff";
 import { EditDiff } from "./EditDiff";
 import { cornerAction } from "./cornerActions";
@@ -441,11 +442,40 @@ function UndoConfirm({
   t: Translate;
 }) {
   const language = usePaneLanguage();
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    focusRoute(primaryRef.current, "person", "undo confirmation dialog opened", { preventScroll: true });
+  }, []);
   // Named from their shared directory, as the card's rows are: a/x.ts and b/x.ts, not x.ts twice.
   const base = commonDirectory([...kept]).length;
   const names = kept.map((path) => path.slice(base));
   return (
-    <div className="acpmux-edited-confirm" role="alertdialog" aria-label={t("edited.undo")}>
+    <div
+      className="acpmux-edited-confirm"
+      role="alertdialog"
+      aria-label={t("edited.undo")}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onCancel();
+          return;
+        }
+        if (
+          event.key === "Enter" &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey &&
+          !(event.target instanceof Element && event.target.closest("button, a[href]"))
+        ) {
+          event.preventDefault();
+          if (summary.undo > 0) onUndo();
+          else onCancel();
+        }
+      }}
+    >
       <div className="acpmux-edited-confirm-text">
         <div>
           {summary.undo === 0
@@ -478,11 +508,22 @@ function UndoConfirm({
           </div>
         )}
       </div>
-      <button type="button" className="acpmux-edited-cancel" onClick={onCancel}>
+      <button
+        type="button"
+        ref={summary.undo === 0 ? primaryRef : undefined}
+        className="acpmux-edited-cancel"
+        onClick={onCancel}
+      >
         {t("edited.cancel")}
       </button>
       {summary.undo > 0 && (
-        <button type="button" className="acpmux-edited-undo acpmux-edited-undo-confirm" onClick={onUndo}>
+        <button
+          type="button"
+          ref={primaryRef}
+          className="acpmux-edited-undo acpmux-edited-undo-confirm"
+          aria-keyshortcuts="Enter"
+          onClick={onUndo}
+        >
           {t("edited.undo")}
         </button>
       )}

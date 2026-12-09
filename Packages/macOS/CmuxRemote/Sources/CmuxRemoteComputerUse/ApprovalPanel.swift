@@ -61,6 +61,7 @@ final class ApprovalPanel {
         panel.setFrame(CGRect(x: area.maxX - size.width - 16, y: area.maxY - size.height - 16, width: size.width, height: size.height),
                        display: true)
         panel.orderFrontRegardless()
+        if NSApp.isActive { panel.makeKey() }
         // The question's own lifetime (2 minutes), replaced when the next question shows.
         expiry = Timer.scheduledTimer(withTimeInterval: Self.timeout, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.settle(current.id, .unavailable) }
@@ -75,8 +76,8 @@ final class ApprovalPanel {
     }
 
     static func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: ApprovalQuestionView.width, height: 160),
-                            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+        let panel = ApprovalWindow(contentRect: CGRect(x: 0, y: 0, width: ApprovalQuestionView.width, height: 160),
+                                   styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -192,6 +193,17 @@ final class ApprovalQuestionView: NSView {
         field.textColor = color
         if let width { field.preferredMaxLayoutWidth = width }
         return field
+    }
+}
+
+/// A borderless non-activating panel that can become key so Return confirms its default button.
+@MainActor
+private final class ApprovalWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !isKeyWindow { makeKey() }
+        super.sendEvent(event)
     }
 }
 

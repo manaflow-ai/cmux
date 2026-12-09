@@ -12,6 +12,7 @@ struct AutomationFormView: View {
     let strings: AutomationStrings
     @State private var tried = false
     @FocusState private var nameFocused: Bool
+    @FocusState private var taskFocused: Bool
 
     var body: some View {
         let _ = LiveCodeTick.observe()
@@ -35,6 +36,7 @@ struct AutomationFormView: View {
                         }
                         .labelsHidden().pickerStyle(.segmented).fixedSize()
                         TextEditor(text: binding.task)
+                            .focused($taskFocused)
                             .font(draft.isCommand ? Font(Typography.system(.monospaced, size: TypeScale.body)) : palette.body)
                             .scrollContentBackground(.hidden)
                             .padding(6).frame(minHeight: 72, maxHeight: 160)
@@ -50,7 +52,7 @@ struct AutomationFormView: View {
 
                 field(strings.formWhen, problem: problems.contains(.intervalTooShort) ? strings.problemInterval
                       : problems.contains(.cronMissing) ? strings.problemCron : nil) {
-                    ScheduleEditor(schedule: binding.schedule, strings: strings, palette: palette)
+                    ScheduleEditor(schedule: binding.schedule, strings: strings, palette: palette, onSubmit: save)
                 }
 
                 field(strings.formWhere, problem: nil) {
@@ -82,7 +84,7 @@ struct AutomationFormView: View {
                 }
                 HStack(spacing: 8) {
                     Button(page.saving ? strings.formSaving : (draft.editing == nil ? strings.formCreate : strings.formSave), action: save)
-                        .buttonStyle(.borderedProminent).disabled(page.saving)
+                        .buttonStyle(.borderedProminent).disabled(page.saving).keyboardShortcut(taskFocused ? nil : .defaultAction)
                     CmuxDialogActionButton(strings.cancel, hint: .escape) { page.actionError = nil; page.draft = nil }
                 }
                 .controlSize(.small)
@@ -114,6 +116,7 @@ private struct ScheduleEditor: View {
     @Binding var schedule: AutomationDraft.Schedule
     let strings: AutomationStrings
     let palette: AutomationsPalette
+    let onSubmit: () -> Void
 
     var body: some View {
         let _ = LiveCodeTick.observe()
@@ -147,6 +150,7 @@ private struct ScheduleEditor: View {
                 TextField("0 9 * * 1-5", text: Binding(get: { expr }, set: { schedule = .cron($0) }))
                     .labelsHidden().textFieldStyle(.roundedBorder).focusEffectDisabled()
                     .font(Font(Typography.system(.monospaced, size: TypeScale.body))).frame(width: 200)
+                    .onSubmit(onSubmit)
                 Text(strings.cronHelp).font(palette.caption).foregroundStyle(palette.tertiary)
             case .manual, .hourly, .unchanged:
                 EmptyView()
