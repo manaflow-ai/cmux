@@ -2539,3 +2539,27 @@
   height: 540px;
   background: #1e1e1e;
 }
+
+/* Draggable recordings (stage-windows.tsx): the desktop stays inert, only the
+   windows take the pointer. The window behind dims like an inactive macOS
+   window. */
+.sc-win-slot.has-windows .sc-win-drag {
+  position: absolute;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  transition: filter 160ms ease-out, box-shadow 160ms ease-out;
+}
+
+.sc-win-slot.has-windows .sc-win-drag:active {
+  cursor: grabbing;
+}
+
+.sc-win-slot.has-windows .sc-win-drag.is-back {
+  filter: brightness(0.78) saturate(0.9);
+}
+
+.sc-win-slot.has-windows .sc-win-drag:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}

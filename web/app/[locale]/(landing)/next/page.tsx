@@ -6,7 +6,6 @@ import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import {
   nextEditionHref,
   nextEditionLaunched,
-  nextEditionShortName,
   withNextEditionName,
 } from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
@@ -241,7 +240,7 @@ export default function NextLandingPage() {
   };
 
   const downloads = (location: string) => (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center justify-center gap-3">
       <DownloadButton location={location} macHref={CMUX_NEXT_DOWNLOAD_PATH} />
       <GitHubButton location="next" />
     </div>
@@ -255,14 +254,15 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader edition="next" hideLogo />
+      <SiteHeader edition="next" />
 
       <main className="mx-auto w-full max-w-2xl px-6 py-16 sm:py-24">
-        <div className="mb-10 flex items-center gap-4">
+        <div className="text-center">
+        <div className="mb-10 flex items-center justify-center gap-4">
           <BrandLogoLink className="shrink-0">
             <img src="/logo.png" alt="cmux icon" width={48} height={48} className="rounded-xl" />
           </BrandLogoLink>
-          <h1 className="text-2xl font-semibold tracking-tight">{`cmux ${nextEditionShortName()}`}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">cmux</h1>
         </div>
 
         {/* English cycles the blank in "The open-source ___ multiplexer for
@@ -281,7 +281,7 @@ export default function NextLandingPage() {
         )}
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
-          className="text-base leading-[1.75] text-muted text-pretty"
+          className="text-base leading-[1.75] text-muted text-balance"
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
@@ -292,6 +292,7 @@ export default function NextLandingPage() {
             {t("landing.docsLink")}
           </Link>
         </p>
+        </div>
 
         {/* The interactive cmux NEXT tour (#78178) and the demos bleed wider
             than the text column but stay inside the viewport with a 1.5rem

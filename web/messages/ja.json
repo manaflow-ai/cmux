@@ -5148,9 +5148,7 @@
         "use": {
           "title": "ブラウザとMacを使うエージェント",
           "body": "どのチャットでも @Browser Use か @Computer Use とメンションするだけ。エージェントはチャットの隣のブラウザ分割で、あるいはバックグラウンドで他のアプリを使って作業します。",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: エージェントがブラウザ分割でcmux.comを開き、ドキュメントを見つける",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: Computer Useがバックグラウンドで計算機を開き、9 + 10を計算",
           "points": {
             "chromium": {

@@ -3615,9 +3615,7 @@
         "use": {
           "title": "وكلاء يستخدمون متصفحك وجهاز Mac",
           "body": "اذكر ‎@Browser Use‎ أو ‎@Computer Use‎ في أي محادثة. يعمل الوكيل في تقسيم متصفح بجوار محادثته، أو في تطبيقاتك الأخرى في الخلفية.",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: وكيل يفتح cmux.com في تقسيم متصفح ويعثر على التوثيق",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: ‏Computer Use يفتح الآلة الحاسبة ويجمع 9 + 10 في الخلفية",
           "points": {
             "chromium": {

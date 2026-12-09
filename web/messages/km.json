@@ -3595,9 +3595,7 @@
         "use": {
           "title": "agent ដែលប្រើកម្មវិធីរុករក និង Mac របស់អ្នក",
           "body": "លើកឡើង @Browser Use ឬ @Computer Use ក្នុងការជជែកណាមួយ។ agent ធ្វើការក្នុងការបំបែកកម្មវិធីរុករកនៅក្បែរការជជែករបស់វា ឬក្នុងកម្មវិធីផ្សេងទៀតរបស់អ្នកនៅផ្ទៃខាងក្រោយ។",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: agent បើក cmux.com ក្នុងការបំបែកកម្មវិធីរុករក ហើយរកឃើញឯកសារ",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: Computer Use បើកម៉ាស៊ីនគិតលេខ ហើយបូក 9 + 10 នៅផ្ទៃខាងក្រោយ",
           "points": {
             "chromium": {

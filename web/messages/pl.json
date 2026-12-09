@@ -3618,9 +3618,7 @@
         "use": {
           "title": "Agenci, którzy korzystają z Twojej przeglądarki i Maca",
           "body": "Wspomnij @Browser Use lub @Computer Use w dowolnym czacie. Agent pracuje w podziale przeglądarki obok swojego czatu albo w tle w Twoich innych aplikacjach.",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: agent otwiera cmux.com w podziale przeglądarki i znajduje dokumentację",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: Computer Use otwiera Kalkulator i dodaje 9 + 10 w tle",
           "points": {
             "chromium": {

@@ -3602,9 +3602,7 @@
         "use": {
           "title": "เอเจนต์ที่ใช้เบราว์เซอร์และ Mac ของคุณ",
           "body": "กล่าวถึง @Browser Use หรือ @Computer Use ในแชตใดก็ได้ เอเจนต์จะทำงานในเบราว์เซอร์ที่แบ่งไว้ข้างแชต หรือในแอปอื่นของคุณในเบื้องหลัง",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: เอเจนต์เปิด cmux.com ในเบราว์เซอร์แบบแบ่งหน้าจอและค้นหาเอกสาร",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: Computer Use เปิดเครื่องคิดเลขและบวก 9 + 10 ในเบื้องหลัง",
           "points": {
             "chromium": {

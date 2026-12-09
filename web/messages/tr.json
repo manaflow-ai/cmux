@@ -3616,9 +3616,7 @@
         "use": {
           "title": "Tarayıcınızı ve Mac'inizi kullanan ajanlar",
           "body": "Herhangi bir sohbette @Browser Use veya @Computer Use'u anın. Ajan, sohbetinin yanındaki tarayıcı bölmesinde ya da arka planda diğer uygulamalarınızda çalışır.",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: bir ajan tarayıcı bölmesinde cmux.com'u açıp belgeleri buluyor",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: Computer Use arka planda Hesap Makinesi'ni açıp 9 + 10'u topluyor",
           "points": {
             "chromium": {

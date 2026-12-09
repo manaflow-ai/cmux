@@ -3617,9 +3617,7 @@
         "use": {
           "title": "會用瀏覽器和 Mac 的代理",
           "body": "在任何聊天中提及 @Browser Use 或 @Computer Use。代理會在聊天旁的瀏覽器分割中工作，或在背景使用你的其他 App。",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT：代理在瀏覽器分割中開啟 cmux.com 並找到文件",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT：Computer Use 在背景開啟計算機並計算 9 + 10",
           "points": {
             "chromium": {

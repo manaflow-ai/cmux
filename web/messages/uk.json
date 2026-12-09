@@ -3688,9 +3688,7 @@
         "use": {
           "title": "Агенти, що користуються вашим браузером і Mac",
           "body": "Згадайте @Browser Use або @Computer Use у будь-якому чаті. Агент працює у спліті браузера поруч зі своїм чатом або у фоні в інших ваших застосунках.",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: агент відкриває cmux.com у спліті браузера й знаходить документацію",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: Computer Use відкриває Калькулятор і додає 9 + 10 у фоні",
           "points": {
             "chromium": {

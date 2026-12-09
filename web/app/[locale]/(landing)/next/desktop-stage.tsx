@@ -14,6 +14,7 @@ export function DesktopStage({
   monetGlass = false,
   winClassName,
   desktopOverlay,
+  windows = false,
   children,
 }: {
   wallpaper: string;
@@ -22,6 +23,8 @@ export function DesktopStage({
   monetGlass?: boolean;
   winClassName?: string;
   desktopOverlay?: ReactNode;
+  /** Children are their own positioned, interactive windows (StageWindows). */
+  windows?: boolean;
   children: ReactNode;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
@@ -86,7 +89,7 @@ export function DesktopStage({
         </div>
       </div>
 
-      <div className="sc-win-slot" inert>
+      <div className={`sc-win-slot${windows ? " has-windows" : ""}`} inert={!windows}>
         <div
           className="sc-win-scaler"
           style={{
@@ -95,11 +98,15 @@ export function DesktopStage({
             transform: `translate(-50%, -50%) scale(${scale})`,
           }}
         >
-          <div
-            className={`sc-win${monetGlass ? " is-monet" : ""}${winClassName ? ` ${winClassName}` : ""}`}
-          >
-            {children}
-          </div>
+          {windows ? (
+            children
+          ) : (
+            <div
+              className={`sc-win${monetGlass ? " is-monet" : ""}${winClassName ? ` ${winClassName}` : ""}`}
+            >
+              {children}
+            </div>
+          )}
           {desktopOverlay}
         </div>
       </div>

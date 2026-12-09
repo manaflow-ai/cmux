@@ -3615,9 +3615,7 @@
         "use": {
           "title": "브라우저와 Mac을 쓰는 에이전트",
           "body": "어떤 채팅에서든 @Browser Use나 @Computer Use를 언급하세요. 에이전트가 채팅 옆 브라우저 분할에서, 또는 백그라운드에서 다른 앱으로 작업합니다.",
-          "browserCaption": "Browser Use",
           "browserLabel": "cmux NEXT: 에이전트가 브라우저 분할에서 cmux.com을 열고 문서를 찾음",
-          "computerCaption": "Computer Use",
           "computerLabel": "cmux NEXT: Computer Use가 백그라운드에서 계산기를 열고 9 + 10을 계산",
           "points": {
             "chromium": {
