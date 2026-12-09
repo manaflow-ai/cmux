@@ -5,7 +5,7 @@ name: cmux-next
 on:
   pull_request:
     # Why: note-412
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches: [feat-cmux-next]
     paths:
       - App/**

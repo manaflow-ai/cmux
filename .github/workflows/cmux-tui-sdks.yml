@@ -583,7 +583,9 @@ jobs:
             venv="$RUNNER_TEMP/python"
             if command -v uv >/dev/null 2>&1 && uv venv --seed --python 3.15 "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using uv's Python 3.15"
-            elif python3 -m venv "$venv" >/dev/null 2>&1; then
+            # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+            elif "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")" \
+                -m venv "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using the runner's $(python3 --version) in a venv"
             else
               # No venv module (no ensurepip): the runner's own Python, for this user.

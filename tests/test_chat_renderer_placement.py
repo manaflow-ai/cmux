@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -19,6 +20,38 @@ def page(browser, tab, *clients):
 
 def helper(client, pid):
     return {"client": client, "pid": pid}
+
+
+class SignedNightlyTests(unittest.TestCase):
+    def test_verifies_seal_and_developer_id_before_reading_code_hash(self):
+        app = Path("/Applications/cmux NIGHTLY.app")
+        cdhash = "abc1234567" * 4
+        display = SimpleNamespace(stderr=f"Identifier={PROBE.NIGHTLY_ID}\nTeamIdentifier={PROBE.NIGHTLY_TEAM}\nCDHash={cdhash}\n")
+        with patch.object(PROBE.subprocess, "run", side_effect=[Mock(), Mock(), display]) as run:
+            self.assertEqual(PROBE.signed_nightly(app), {"bundle_id": PROBE.NIGHTLY_ID, "team_id": PROBE.NIGHTLY_TEAM,
+                                                        "cdhash": cdhash})
+        args = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(args[0], ["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)])
+        self.assertEqual(args[1], ["/usr/bin/codesign", "--verify", "-R=" + PROBE.NIGHTLY_REQUIREMENT, str(app)])
+        self.assertTrue(all(call.kwargs["check"] for call in run.call_args_list))
+
+    def test_rejects_invalid_or_incomplete_signature(self):
+        with patch.object(PROBE.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "codesign", stderr="invalid seal")):
+            with self.assertRaisesRegex(RuntimeError, "invalid seal"):
+                PROBE.signed_nightly(Path("Nightly.app"))
+        with patch.object(PROBE.subprocess, "run", return_value=SimpleNamespace(stderr="Signature=adhoc\n")):
+            with self.assertRaisesRegex(RuntimeError, "no matching bundle ID"):
+                PROBE.signed_nightly(Path("Nightly.app"))
+
+    def test_rejects_different_signed_copy_before_launch(self):
+        signature = {"cdhash": "installed"}
+        source, root, copy = Path("original.app"), Path("scratch"), Path("scratch/original.app")
+        copier = Mock(return_value=copy)
+        with patch.object(PROBE, "signed_nightly", side_effect=[{"cdhash": "different"}, signature]) as verify:
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                PROBE.verify_copy(copier, source, root, signature)
+            self.assertEqual(PROBE.verify_copy(copier, source, root, signature), copy)
+        self.assertTrue(all(call.args == (copy,) for call in verify.call_args_list))
 
 
 class PlacementTests(unittest.TestCase):
@@ -136,7 +169,24 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual(snapshot.call_count, 2)
         self.assertEqual(evidence["startup"], {"before": before, "after": after})
 
-    def test_stage_without_focus_and_bracket_each_renderer_read(self):
+    def test_waits_for_the_exact_page_to_gain_a_live_renderer(self):
+        reports = [
+            {"pages": [page(1, "other", 10)], "helpers": [helper(10, 100)]},
+            {"pages": [page(2, "target", 20)], "helpers": [helper(20, 0)]},
+            {"pages": [page(2, "target", 20)], "helpers": [helper(20, 200)]},
+        ]
+        with patch.object(PROBE, "rpc", side_effect=reports) as read, patch.object(PROBE.time, "sleep"):
+            self.assertEqual(PROBE.wait_for_renderer("/scratch/socket", "long", "target"), 2)
+        self.assertEqual(read.call_count, 3)
+
+    def test_refuses_a_tab_that_never_gets_a_renderer(self):
+        reports = {"pages": [page(1, "other", 10)], "helpers": [helper(10, 100)]}
+        with patch.object(PROBE, "rpc", return_value=reports), patch.object(PROBE.time, "sleep"), \
+                patch.object(PROBE.time, "monotonic", side_effect=[0, 1, 2, 3]):
+            with self.assertRaisesRegex(RuntimeError, "long tab never reported a live renderer after focus"):
+                PROBE.wait_for_renderer("/scratch/socket", "long", "target", timeout=3)
+
+    def test_hydrates_each_tab_before_snapshot_and_returns_to_composer(self):
         chats = {role: {"session": role} for role in PROBE.ROLES}
         events = []
 
@@ -153,13 +203,24 @@ class StreamingTests(unittest.TestCase):
             events.append("peer snapshot")
             return {role: {"status": "running", "seq": len(events)} for role in PROBE.PEERS}
 
+        def wait_for_renderer(_path, role, tab):
+            self.assertEqual(role, tab)
+            events.append(("live", role))
+            return list(PROBE.ROLES).index(role) + 1
+
         receipt = {}
-        with patch.object(PROBE, "rpc", side_effect=rpc):
+        with patch.object(PROBE, "rpc", side_effect=rpc), \
+                patch.object(PROBE, "wait_for_renderer", side_effect=wait_for_renderer):
             PROBE.read_tabs("/scratch/socket", SimpleNamespace(find_tab=lambda result: result), chats, receipt,
                             lambda: events.append("start peers"), read_peers)
-        self.assertEqual(events, [("long", False), ("short", False), ("composer", False), ("composer", True),
-                                  "start peers", "peer snapshot", "renderer", "peer snapshot",
-                                  *((role, False) for role in PROBE.PEERS), "peer snapshot", "renderer", "peer snapshot"])
+        pair = ("long", "short", "composer")
+        pair_focus = [event for role in pair for event in ((role, True), ("live", role))]
+        peer_focus = [event for role in PROBE.PEERS for event in ((role, True), ("live", role))]
+        bracket = ["peer snapshot", "renderer", "peer snapshot"]
+        self.assertEqual(events, [*((role, False) for role in pair), *pair_focus, "start peers", *bracket,
+                                  *((role, False) for role in PROBE.PEERS), *peer_focus,
+                                  ("composer", True), ("live", "composer"), *bracket])
+        self.assertEqual(set(receipt["focused_browsers"]), set(PROBE.ROLES))
         self.assertTrue(receipt["pair"]["streams_advanced"])
         self.assertTrue(receipt["all_tabs"]["streams_advanced"])
 
