@@ -490,7 +490,8 @@ def resolve(
     """The runner label for a workflow run, from its inputs and variables."""
     requested = (requested or "").strip()
     # A cmux-need-* choice (the workflow's runner input) is the carrier label its pool maps to (need_pools).
-    requested = need_pools.resolves_to(requested) or requested
+    if requested.startswith("cmux-need-"):
+        requested = need_pools.resolves_to(requested) or requested
     if requested and requested != "auto":
         if requested not in BLACKSMITH_NO_UI:
             # An owned pool asked for by name still takes its root runners, as auto_runner() does: glaeda gives

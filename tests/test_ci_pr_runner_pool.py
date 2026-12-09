@@ -20,6 +20,11 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -4607,7 +4612,7 @@ class IOSWiring(unittest.TestCase):
             self.assertEqual(jobs[name]["env"]["CMUX_CI_XCODE_APP"], pin, name)
         # PyYAML reads the `on:` key as True.
         options = self.workflow("test-ios.yml")[True]["workflow_dispatch"]["inputs"]["runner"]["options"]
-        self.assertEqual(options, ["auto", "blacksmith-6vcpu-macos-26", "owned"])
+        self.assertEqual(options, ["auto", "cmux-need-mac26-6c", "owned"])
 
     def test_the_simulator_build_holds_no_secret_and_the_seed_preflight_runs_beside_it(self):
         # ios-simulator-build runs on ios_runner_pool.py's pick: an owned simulator

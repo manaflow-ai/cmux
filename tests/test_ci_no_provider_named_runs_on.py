@@ -48,7 +48,8 @@ KEPT = {
 # need's pool (tests/test_ci_need_pins.py). What is left: a bounded pick's label allowlist
 # (`contains(fromJSON('["blacksmith-..."]'), <pool read>)`, a literal list tests/test_ci_fork_runner_routing.py
 # _bounded_pick reads), the overflow probe's vendor shapes (it measures each vendor's health by name), fast-checks
-# admission (its exact text is pinned by tests/test_ci_fast_checks_failover.py) and cloud-command-deadlines' runner
+# admission (its exact text is pinned by tests/test_ci_fast_checks_failover.py), the background lane's fallback
+# (tests/test_ci_self_hosted_guard.sh check_background_macos_lane) and cloud-command-deadlines' runner
 # choices (a fork-exercised runs-on reads the input as a label; the fork guard's parser refuses a computed index). The re-run spill rung
 # `github.run_attempt == 1 && 'cmux-need-*' || '<shape>'` passes: scripts/ci/owned_linux_spill.py writes it from the
 # vocabulary's smallest fitting shape and its own detector holds it.
@@ -56,6 +57,7 @@ VENDOR_NAMED = re.compile(r"(?<![A-Za-z0-9_.-])(?:blacksmith|nscloud|namespace-p
 SPILL_RUNG = re.compile(r"run_attempt\s*==\s*1\s*&&\s*'cmux-need-[a-z0-9-]+'\s*\|\|\s*'nscloud-[A-Za-z0-9_.-]+'")
 VENDOR_BASELINE: dict[str, int] = {
     ".github/workflows/build-ghosttykit.yml": 2,
+    ".github/workflows/cmux-tui-artifacts.yml": 1,
     ".github/workflows/ci-cloud-overflow-probe.yml": 13,
     ".github/workflows/cloud-command-deadlines.yml": 2,
     ".github/workflows/fast-checks.yml": 3,

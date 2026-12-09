@@ -94,6 +94,8 @@ jobs:
             scripts/ci/simple_pool_picker.py
             scripts/ci/mac_grants.py
             .github/actions/app-token-spread/
+            scripts/ci/need_pools.py
+            .github/runners.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
 

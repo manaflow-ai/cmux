@@ -150,6 +150,25 @@ def unpin(text: str, path: Path = RUNNERS) -> str:
     return PIN.sub(lambda m: f"'{m.group(2)}'" if m.group(2) in table.get(m.group(1), []) else m.group(0), text)
 
 
+def read_workflows_unpinned() -> None:
+    """For a test that judges runner labels by workflow text: from here on, Path.read_text of a
+    .github/workflows/*.yml file returns it unpinned (unpin), the labels GitHub evaluates the pins to. The pins
+    themselves are judged by tests/test_ci_need_pins.py."""
+    if getattr(Path.read_text, "_unpinned", False):
+        return
+    original = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        text = original(self, *args, **kwargs)
+        parts = self.resolve().parts
+        if self.suffix in (".yml", ".yaml") and parts[-3:-1] == (".github", "workflows"):
+            return unpin(text)
+        return text
+
+    read_text._unpinned = True
+    Path.read_text = read_text
+
+
 def asks(text: str, path: Path = RUNNERS) -> str:
     """TEXT with each pin whose label is a member of its need's pool replaced by the need alone: what the job asks
     for, for a check that refuses vendor labels a workflow names itself (the vendor label of a valid pin is the

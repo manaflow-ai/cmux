@@ -21,6 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import classic_nightly_build_runner as picker  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
+
 POOL, RUNNER = "glaeda-trusted-std-xcode-26.6", "glaeda-runner-mini-a"
 NOW = dt.datetime(2026, 10, 27, 12, 0, tzinfo=dt.timezone.utc)
 

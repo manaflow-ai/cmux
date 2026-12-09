@@ -124,7 +124,7 @@ def workflow_files() -> list[Path]:
 # A literal runner label, or a literal label list: fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') names a Docker job's
 # labels with no variable in it (billing.yml, ci-web.yml, cloud-vm-guest-install.yml, web-validation.yml), the same
 # fallback that test_ci_linux_runs_on_no_variable.py's OVERFLOW_SWITCH accepts.
-LITERAL = r"(?:'[^']+'|fromJSON\('\[[^\]']*\]'\))"
+LITERAL = r"(?:'[^']+'(?:\s*&&\s*'[^']+')?|fromJSON\('\[[^\]']*\]'\))"  # a pin, 'cmux-need-X' && 'label', is literal
 
 
 def follows_with_literal_default(text: str, end: int) -> bool:
