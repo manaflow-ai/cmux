@@ -547,6 +547,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // The drawn surface follows the field in this same pass, so the keyboard's or the audio
         // stage's animation moves its rings with the field.
         fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
+        #if DEBUG
+        if Self.labBackdropOption != nil { _ = applyLabBackdropOption() }
+        #endif
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
         // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
         // undefined).
@@ -603,6 +606,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     /// picture behind it, which no drawn color can follow. The text view and everything in the
     /// glass's content view stay as they are, so the keyboard stays up through an appearance change.
     func updateFieldSurface() {
+        #if DEBUG
+        if applyLabBackdropOption() { return }
+        #endif
         let look = traitCollection.isOverConversationBackdrop ? nil : ComposerFieldLook.current(
             over: ConversationTheme.background.resolvedColor(with: traitCollection),
             reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
