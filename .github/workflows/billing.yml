@@ -689,6 +689,13 @@ jobs:
 
       - name: StoreKit Testing (iOS simulator)
         if: ${{ !cancelled() && env.STOREKIT_KIND != '' }}
+        # A project's XcodeGen is the pinned one, never `brew install`: fleet Macs run CI as separate users, and a
+        # job's user may not own /opt/homebrew. scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this
+        # user's cached, sha256-checked download; tests/test_workflow_fleet_mac_brew.py keeps the pin in step.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         # billing's pick puts this job on an iOS simulator host (an owned
         # glaeda-ios-sim mini or Blacksmith macOS 26); before it, a side-lane
         # Mac had no ready-made iPhone simulator (push run 44618497833 on
@@ -752,8 +759,8 @@ jobs:
               xcodebuild test -scheme "$package-Package" -only-testing:BillingStoreKitTests "${common[@]}" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log_path"
               ;;
             project)
-              command -v xcodegen >/dev/null || brew install xcodegen
-              xcodegen generate -q
+              xcodegen="$(bash "$GITHUB_WORKSPACE/scripts/ci/fetch-xcodegen.sh" "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+              "$xcodegen" generate -q
               if [[ "$STOREKIT_PATH" == cmux-next-ios ]]; then
                 xcodebuild test -project CmuxMobileApp.xcodeproj -scheme BillingStoreKitTests "${common[@]}" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log_path"
               else
