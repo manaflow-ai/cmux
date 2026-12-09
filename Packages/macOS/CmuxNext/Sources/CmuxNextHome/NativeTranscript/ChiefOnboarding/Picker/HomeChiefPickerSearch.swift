@@ -102,7 +102,7 @@ final class HomeChiefPickerSearchField: NSView, NSTextFieldDelegate {
         layer?.cornerCurve = .continuous
         layer?.cornerRadius = cornerRadius
         glyph.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+            .withSymbolConfiguration(.init(pointSize: 11, weight: TypeScale.regular))
         glyph.imageScaling = .scaleProportionallyUpOrDown
         glyph.setAccessibilityElement(false)
         addSubview(glyph)

@@ -343,7 +343,7 @@ final class HomeChiefOnboardingCard: NSView {
 
     private func applyFonts() {
         checkingLabel.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
-        tryLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: .medium)
+        tryLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: TypeScale.emphasis)
     }
 
     override func layout() {

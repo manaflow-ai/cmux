@@ -91,7 +91,7 @@ final class HomeChiefPickerRowView: NSView {
         title.stringValue = row.title
         detail.stringValue = row.detail ?? ""
         detail.isHidden = row.detail == nil
-        title.font = header ? .systemFont(ofSize: TypeScale.Base.caption, weight: .medium)
+        title.font = header ? .systemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.emphasis)
             : .systemFont(ofSize: row.valueLeads ? TypeScale.Base.detail : TypeScale.Base.body)
         detail.font = .systemFont(ofSize: row.valueLeads ? TypeScale.Base.body : TypeScale.Base.detail)
         mark.harness = row.mark

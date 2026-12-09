@@ -273,7 +273,7 @@ class HomeChiefPickerContentView: NSView, ReduceTransparencyFollower {
     static func makeCaption(_ text: String) -> ChromeLabel {
         let label = ChromeLabel(labelWithString: text)
         label.isSelectable = false
-        label.font = .systemFont(ofSize: TypeScale.Base.caption, weight: .medium)
+        label.font = .systemFont(ofSize: TypeScale.Base.caption, weight: TypeScale.emphasis)
         label.lineBreakMode = .byTruncatingTail
         return label
     }
