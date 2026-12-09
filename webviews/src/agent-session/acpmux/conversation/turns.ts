@@ -2860,10 +2860,12 @@ function shapeTurn(
             // quiet (Leo, 2026-10-29: replies keep their action row).
             ...(replies.has(row.id) && row !== said && !flat && { foldedReply: true }),
             // A folded run draws otherwise, so its version moves (memos compare versions).
-            ...(row.kind === "activity" && {
-              foldRun: true,
-              version: row.version * RUN_STATES + 3,
-            }),
+            // A call row the turn's end keeps (turnEndKeep.ts) draws as the live turn drew it until off screen.
+            ...(row.kind === "activity" &&
+              row.turnEndKept !== true && {
+                foldRun: true,
+                version: row.version * RUN_STATES + 3,
+              }),
             // A steered turn's run lines open with its Worked for (`runsOpen`): the open fold's state doubled,
             // so the run redraws without a sixth `RUN_STATES` (`OPEN_RUN_STATES`).
             ...(runsOpen &&
@@ -5328,7 +5330,10 @@ export function mergeShortNotes(
   edits = false,
   joinNotes = true,
 ): AcpmuxRow[] {
-  const run = (row: AcpmuxRow | undefined) => isRun(row) || (edits && row?.kind === "activity");
+  // A call row the turn that just ended keeps as its live turn drew it (turnEndKeep.ts) joins no run
+  // until it is off screen: the join took a line out from under the reader.
+  const run = (row: AcpmuxRow | undefined) =>
+    row?.turnEndKept !== true && (isRun(row) || (edits && row?.kind === "activity"));
   const out: AcpmuxRow[] = [];
   // The stretch being joined at `out`'s end: its calls and member ids grow in place and go on its row
   // once it ends, so a live turn copies each call once, not once per note.

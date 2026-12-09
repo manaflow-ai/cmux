@@ -48,9 +48,13 @@ import { createElement as h } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "/src/agent-session/acpmux/App.tsx";
-import { turnView } from "/src/agent-session/acpmux/conversation/turns.ts";
+import { turnViewFrom } from "/src/agent-session/acpmux/conversation/turns.ts";
 import { viewFolds, NO_FOLD_TOGGLES } from "/src/agent-session/acpmux/conversation/viewFolds.ts";
-import { shapeThoughts } from "/src/agent-session/acpmux/conversation/thoughts.ts";
+import { shapeThoughts, withTurnEndKept } from "/src/agent-session/acpmux/conversation/thoughts.ts";
+import { TurnEndKeep } from "/src/agent-session/acpmux/conversation/turnEndKeep.ts";
+import { foldsToHold, withHeldFolds } from "/src/agent-session/acpmux/conversation/turnEndHold.ts";
+const turnEndKeep = new TurnEndKeep();
+let lastShown;
 import { showsThoughts, transcriptViewOfDetail } from "/src/agent-session/acpmux/chatDetail.ts";
 import { setChatDetail } from "/src/agent-session/acpmux/conversation/chatDetailChoice.ts";
 import "/src/pages/shared/desktop.css";
@@ -86,10 +90,31 @@ window.__completion = {
     folds = viewFolds(transcriptViewOfDetail(level), expanded, NO_FOLD_TOGGLES);
   },
   show(rows, working, sync) {
-    const shaped = shapeThoughts(rows, working, showsThoughts(detail));
-    const shown = turnView(shaped, folds, { working });
+    // As App.tsx shapes them: what the turn end would take off screen stays (turnEndKeep.ts).
+    const kept = turnEndKeep.keptFor(SESSION, working, rows);
+    const shaped = shapeThoughts(withTurnEndKept(rows, kept), working, showsThoughts(detail));
+    // The folds the end holds join the pane's, as useTurnActions heldOpen does.
+    let shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
+    // The pass that saw the turn end holds each fold it would close over rows on screen, as
+    // pane/useTurnActions.ts does for a reader at the latest row (VirtualTranscript \`onScreenNow\`).
+    if (turnEndKeep.takeEnded()) {
+      const screen = [...document.querySelectorAll(".acpmux-row[data-row-id]")]
+        .filter((node) => {
+          const box = node.getBoundingClientRect();
+          return box.bottom > 0 && box.top < window.innerHeight && box.height > 0;
+        })
+        .map((node) => node.getAttribute("data-row-id"));
+      const worked = new Set();
+      const held = foldsToHold(shaped, shown.rows, lastShown?.rows, shown.reusedRows, screen, folds, worked);
+      if (held.length > 0 || worked.size > 0) {
+        const drawn = new Set(shown.rows.map((each) => each.id));
+        turnEndKeep.hold([...held, ...worked], screen.filter((id) => !drawn.has(id)));
+        shown = turnViewFrom(shaped, withHeldFolds(folds, turnEndKeep.folds), { working });
+      }
+    }
+    lastShown = shown;
     const element = h(VirtualTranscript, {
-      rows: shown,
+      rows: shown.rows,
       sessionId: SESSION,
       working,
       expanded: folds,
@@ -153,9 +178,10 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       plugins: [harnessPlugin()],
     });
     await vite.listen();
-    await warmViteServer(vite, PAGE);
+    // A cold runner transforms the whole pane (App.tsx alone is past 500 KB): the warm takes minutes.
+    await warmViteServer(vite, PAGE, { timeoutMs: 400_000 });
     for (const [name, type] of engines) browsers.set(name, await type.launch({ headless: true }));
-  }, 240_000);
+  }, 480_000);
   afterAll(async () => {
     for (const browser of browsers.values()) await browser.close();
     await vite?.close();
@@ -475,7 +501,8 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     await installPaintedFrames(page);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto(`http://127.0.0.1:${port}${PAGE}`);
-    await page.waitForFunction(() => "__completion" in window);
+    // A cold Vite load of the pane can pass 30 s on a busy runner.
+    await page.waitForFunction(() => "__completion" in window, undefined, { timeout: 120_000 });
     await page.evaluate(
       (level) => (window as unknown as { __completion: { detail(level: string): void } }).__completion.detail(level),
       detail,
@@ -504,8 +531,17 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           await frames(page, 2);
           const report = measure(await stop(page));
           console.log(`COMPLETION-NO-SHIFT ${JSON.stringify({ engine: name, detail, kind, ...report })}`);
-          expect(report.movers, `what the ${kind} completion moved (px)`).toEqual([]);
-          expect(report.maxDy).toBeLessThanOrEqual(SLACK_PX);
+          if (kind === "error") {
+            // A failed turn brings news the live turn could not draw: its error, under the reply. The
+            // followed view keeps its end in view, so every row moves up together by what was added, as
+            // a streamed line moves them (Chromium counts no layout shift); nothing moves within.
+            const by = report.movers.map((mover) => Number(mover.split(" ").at(-1)));
+            for (const dy of by) expect(Math.abs(dy - report.heightDelta)).toBeLessThanOrEqual(SLACK_PX);
+            expect(report.cls).toBe(0);
+          } else {
+            expect(report.movers, `what the ${kind} completion moved (px)`).toEqual([]);
+            expect(report.maxDy).toBeLessThanOrEqual(SLACK_PX);
+          }
           await page.close();
         });
 });

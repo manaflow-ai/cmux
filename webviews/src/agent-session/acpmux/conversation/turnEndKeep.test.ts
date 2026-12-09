@@ -10,7 +10,7 @@
 import { expect, test } from "bun:test";
 import { layoutConversation, type AcpmuxRow } from "../model";
 import { shapeThoughts, withTurnEndKept } from "./thoughts";
-import { liveThoughtRows, TurnEndKeep } from "./turnEndKeep";
+import { liveCallRows, liveThoughtRows, stoppedFoldClosed, TurnEndKeep } from "./turnEndKeep";
 
 const THOUGHT =
   "The user wants the jump gone. The thought stays where it was drawn until it leaves the screen, so nothing under it moves.";
@@ -120,4 +120,34 @@ test("a turn that ends with nothing to copy keeps the live line's slot until it 
   expect(
     pass(keep, [prompt, thinking(false), cancelled], false).find((each) => each.id === "s2")?.turnEndKept,
   ).toBeUndefined();
+});
+
+test("a stopped turn keeps its fold closed, as the live turn drew it, until its footer is off screen", () => {
+  const stopped = row("s9", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
+  expect(stoppedFoldClosed([prompt, reply, stopped])).toBe("closed:worked-p1");
+  expect(stoppedFoldClosed([prompt, reply, summary])).toBeUndefined();
+  const keep = new TurnEndKeep();
+  pass(keep, [prompt, thinking(true), reply], true);
+  pass(keep, [prompt, thinking(false), reply, stopped], false);
+  expect([...keep.folds]).toEqual(["closed:worked-p1"]);
+  expect(keep.release(["a1", "s9"])).toBe(false);
+  expect(keep.release(["p2"])).toBe(true);
+  expect([...keep.folds]).toEqual([]);
+});
+
+test("the turn's end keeps its calls on their own lines, as the live turn drew them, until off screen", () => {
+  const call = (id: string, at: number) =>
+    row(id, "activity", at, {
+      toolCount: 1,
+      items: [{ kind: "tool", text: id, tool: { id, kind: "execute", title: id, status: "completed" } }],
+    });
+  const live = [prompt, call("c1", 1_000), call("c2", 2_000), reply];
+  expect([...liveCallRows(live)].sort()).toEqual(["c1", "c2"]);
+  expect([...liveCallRows([call("c0", 0), prompt, reply])]).toEqual([]);
+  const keep = new TurnEndKeep();
+  keep.keptFor("chat", true, live);
+  const kept = keep.keptFor("chat", false, [...live, summary]);
+  expect([...kept].sort()).toEqual(["c1", "c2", "s1"]);
+  expect(keep.release(["c2", "a1"])).toBe(false);
+  expect(keep.release(["p2"])).toBe(true);
 });

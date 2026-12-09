@@ -12,7 +12,9 @@
 //     so the bottom lost the slot the live line held for the footer (transcriptGrid.ts
 //     MARK_FOOTER_SLOT);
 //   - the rows the end's folds close (turnEndFold.ts plays that fold as motion, but rows on screen
-//     still left, and the reply under them moved).
+//     still left, and the reply under them moved);
+//   - and the other way, the rows a stopped turn's fold opens (turns.ts `turnFoldOpensOpen`): the
+//     live turn drew it closed, and the end opened it over the reply.
 // A scrolled-up reader already kept the folds in place (turnEndHold.ts). Now every reader keeps all
 // three: whatever the end would take off the screen stays drawn as the live turn drew it (rows marked
 // `turnEndKept`, folds held open), and goes once it is off the screen, where a pinned bottom (or a
@@ -20,6 +22,7 @@
 // closes (Lucas, 2026-11-11), never under the reader's eyes.
 import type { AcpmuxRow } from "../model";
 import { isThought } from "./thoughts";
+import { CLOSED_TURN_FOLD, isStopped, WORKED } from "./turns";
 
 /// Rows of the running turn whose last thought the live view draws (thoughts.ts `keepLast`): the
 /// last row, and any row the turns mark `live`. The walk stops at the turn's prompt, so it is bounded
@@ -34,12 +37,41 @@ export function liveThoughtRows(rows: readonly AcpmuxRow[]): Set<string> {
   return ids;
 }
 
+/// The running turn's call rows, each drawn on its own line while it runs (turns.ts `codexRuns`):
+/// the end joins them into run lines (turns.ts `mergeShortNotes`, `foldRun`). The walk stops at the
+/// turn's prompt.
+export function liveCallRows(rows: readonly AcpmuxRow[]): Set<string> {
+  const ids = new Set<string>();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "user") break;
+    if (row.kind === "activity" && row.items?.some((item) => item.tool !== undefined)) ids.add(row.id);
+  }
+  return ids;
+}
+
 /// The last turn's footer (its `turnSummary`), if it came: the walk stops at the turn's prompt.
 export function endedFooter(rows: readonly AcpmuxRow[]): string | undefined {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
     if (row.kind === "user") return undefined;
     if (row.kind === "turnSummary") return row.id;
+  }
+  return undefined;
+}
+
+/// The key that keeps the last turn's fold closed when the turn stopped (cancelled or interrupted):
+/// a stopped turn's fold opens by default (turns.ts `turnFoldOpensOpen`), the live turn drew it
+/// closed. Undefined for any other end.
+export function stoppedFoldClosed(rows: readonly AcpmuxRow[]): string | undefined {
+  let stopped = false;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "user") return stopped ? `${CLOSED_TURN_FOLD}${WORKED}-${row.id}` : undefined;
+    if (row.kind === "turnSummary" && !stopped) {
+      if (!isStopped(row)) return undefined;
+      stopped = true;
+    }
   }
   return undefined;
 }
@@ -76,7 +108,7 @@ export class TurnEndKeep {
     if (working) {
       this.working = true;
       this.footerDue = false;
-      this.live = liveThoughtRows(rows);
+      this.live = new Set([...liveThoughtRows(rows), ...liveCallRows(rows)]);
       return this.kept;
     }
     if (this.working) {
@@ -91,6 +123,9 @@ export class TurnEndKeep {
       if (footer !== undefined) {
         this.footerDue = false;
         this.kept = new Set([...this.kept, footer]);
+        // A stopped turn's fold stays closed as the live turn drew it, while its footer is on screen.
+        const closed = stoppedFoldClosed(rows);
+        if (closed !== undefined) this.folds = new Set([...this.folds, closed]);
       }
     }
     return this.kept;
