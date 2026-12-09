@@ -10,8 +10,12 @@
 //!   client never finds the socket missing or refused;
 //! - the new owner accepts on the same listener and parks connections until
 //!   its session is restored (`restoring.rs`);
-//! - a connection the old owner's accept loop still takes goes to the new
-//!   owner over the side socket (`b"conn"`), never served by the old one;
+//! - a connection the old owner's accept loop takes while the takeover is
+//!   pending (between `shutdown-daemon` and the hand-over) waits unread, and
+//!   one it takes after goes to the new owner over the side socket
+//!   (`b"conn"`), never served by the old one, which would only refuse it
+//!   (the pending handoff refuses every request); a takeover that is cancelled
+//!   or whose listener could not be sent serves the waiting ones here;
 //! - when the old owner has released the session lease it says so
 //!   (`b"free"`), and the new owner opens the session at once instead of
 //!   waiting for the old process to be reaped.
@@ -71,13 +75,23 @@ impl std::str::FromStr for TakeOver {
     }
 }
 
-/// The old owner's half: a duplicate of its listener, where to hand it, and
-/// the side stream once handed.
+/// The old owner's half: a duplicate of its listener, the slot its accept
+/// loop routes to, and where the takeover is.
 pub(super) struct ListenerHandover {
     listener: OwnedFd,
-    target: Mutex<Option<PathBuf>>,
-    side: Mutex<Option<UnixStream>>,
+    slot: Arc<super::restoring::SessionSlot>,
+    phase: Mutex<Phase>,
     handed: AtomicBool,
+}
+
+enum Phase {
+    /// No takeover asked: this owner serves what it accepts.
+    Serving,
+    /// `shutdown-daemon` asked to hand the listener to `target`: what the
+    /// accept loop takes waits here, unread, for the outcome.
+    Pending { target: PathBuf, waiting: Vec<Box<dyn transport::Stream>> },
+    /// Handed: every connection goes to the new owner over `side`.
+    Handed { side: UnixStream },
 }
 
 /// Keyed by socket path: tests run several servers in one process.
@@ -92,16 +106,18 @@ fn entry(path: &Path) -> Option<Arc<ListenerHandover>> {
     lock(&HANDOVERS).get(path).cloned()
 }
 
-/// Make `listener` (bound at `path`) available to a takeover.
+/// Make `listener` (bound at `path`, its connections routed to `slot`)
+/// available to a takeover.
 pub(super) fn register(
     path: &Path,
     listener: &transport::Listener,
+    slot: Arc<super::restoring::SessionSlot>,
 ) -> Option<Arc<ListenerHandover>> {
     let listener = listener.try_clone_fd().ok()?;
     let handover = Arc::new(ListenerHandover {
         listener,
-        target: Mutex::new(None),
-        side: Mutex::new(None),
+        slot,
+        phase: Mutex::new(Phase::Serving),
         handed: AtomicBool::new(false),
     });
     lock(&HANDOVERS).insert(path.to_owned(), handover.clone());
@@ -123,36 +139,84 @@ pub(super) fn release(path: &Path) -> bool {
         lock(&HANDOVERS).remove(path);
         return false;
     }
-    if let Some(side) = lock(&handover.side).as_ref() {
+    if let Phase::Handed { side } = &*lock(&handover.phase) {
         let _ = descriptor::send(side, RELEASED_TAG, handover.listener.as_raw_fd());
     }
     true
 }
 
 /// Record where `shutdown-daemon` asked to hand the listener (or that it did
-/// not), under the handoff reservation.
+/// not), under the handoff reservation. From here until the hand-over or a
+/// cancel ([`cancelled`]) the accept loop holds what it takes.
 pub(super) fn set_target(mux: &Mux, target: Option<PathBuf>) {
     let Some(path) = mux.bound_socket_path.get() else { return };
     let Some(handover) = entry(path) else { return };
-    let target = target.filter(|target| target.parent() == path.parent());
-    *lock(&handover.target) = target;
+    let Some(target) = target.filter(|target| target.parent() == path.parent()) else {
+        return;
+    };
+    let mut phase = lock(&handover.phase);
+    if matches!(*phase, Phase::Serving) {
+        *phase = Phase::Pending { target, waiting: Vec::new() };
+    }
+}
+
+/// The handoff reservation was released without a commit: serve here what
+/// waited for the hand-over.
+pub(crate) fn cancelled(mux: &Mux) {
+    let Some(path) = mux.bound_socket_path.get() else { return };
+    let Some(handover) = entry(path) else { return };
+    let waiting = {
+        let mut phase = lock(&handover.phase);
+        if !matches!(*phase, Phase::Pending { .. }) {
+            return;
+        }
+        match std::mem::replace(&mut *phase, Phase::Serving) {
+            Phase::Pending { waiting, .. } => waiting,
+            _ => Vec::new(),
+        }
+    };
+    serve_here(&handover, waiting);
+}
+
+fn serve_here(handover: &ListenerHandover, streams: Vec<Box<dyn transport::Stream>>) {
+    for stream in streams {
+        if let Some((session, stream)) = handover.slot.route(stream) {
+            session.serve(stream);
+        }
+    }
 }
 
 /// After the handoff committed: send the listener to the requested side
-/// socket. On any failure the old owner shuts down as before (the new owner
-/// then binds the socket itself).
+/// socket, then every connection that waited for it. On any failure the old
+/// owner serves those and shuts down as before (the new owner then binds the
+/// socket itself).
 pub(super) fn hand_listener(mux: &Mux) -> bool {
     let Some(path) = mux.bound_socket_path.get() else { return false };
     let Some(handover) = entry(path) else { return false };
-    let Some(target) = lock(&handover.target).take() else { return false };
+    // Held through the send: the accept loop forwards nothing until the
+    // listener and the waiting connections are on the side socket, in order.
+    let mut phase = lock(&handover.phase);
+    let (target, waiting) = match std::mem::replace(&mut *phase, Phase::Serving) {
+        Phase::Pending { target, waiting } => (target, waiting),
+        other => {
+            *phase = other;
+            return false;
+        }
+    };
     match send_listener(&handover, &target) {
         Ok(side) => {
-            *lock(&handover.side) = Some(side);
+            let unsent: Vec<_> =
+                waiting.into_iter().filter_map(|stream| send_connection(&side, stream)).collect();
+            *phase = Phase::Handed { side };
             handover.handed.store(true, Ordering::Release);
+            drop(phase);
+            serve_here(&handover, unsent);
             true
         }
         Err(error) => {
+            drop(phase);
             eprintln!("cmux-tui: takeover: listener not handed to {}: {error}", target.display());
+            serve_here(&handover, waiting);
             false
         }
     }
@@ -166,19 +230,38 @@ fn send_listener(handover: &ListenerHandover, target: &Path) -> std::io::Result<
     Ok(side)
 }
 
-/// In the accept loop: once handed, send `stream` to the new owner instead of
-/// serving it here. Gives the stream back when this owner still serves.
+/// Send one accepted connection to the new owner; gives it back when that
+/// failed, so this owner answers it instead of dropping it unanswered.
+fn send_connection(
+    side: &UnixStream,
+    stream: Box<dyn transport::Stream>,
+) -> Option<Box<dyn transport::Stream>> {
+    let Some(fd) = stream.raw_fd() else { return Some(stream) };
+    match descriptor::send(side, CONNECTION_TAG, fd) {
+        Ok(()) => None,
+        Err(error) => {
+            eprintln!("cmux-tui: takeover: a connection not handed over: {error}");
+            Some(stream)
+        }
+    }
+}
+
+/// In the accept loop: while a takeover is pending, hold `stream` for its
+/// outcome; once handed, send it to the new owner instead of serving it here.
+/// Gives the stream back when this owner serves it.
 pub(super) fn forward(
     handover: Option<&ListenerHandover>,
     stream: Box<dyn transport::Stream>,
 ) -> Option<Box<dyn transport::Stream>> {
-    let Some(handover) = handover.filter(|handover| handover.handed.load(Ordering::Acquire)) else {
-        return Some(stream);
-    };
-    if let (Some(fd), Some(side)) = (stream.raw_fd(), lock(&handover.side).as_ref()) {
-        let _ = descriptor::send(side, CONNECTION_TAG, fd);
+    let Some(handover) = handover else { return Some(stream) };
+    match &mut *lock(&handover.phase) {
+        Phase::Serving => Some(stream),
+        Phase::Pending { waiting, .. } => {
+            waiting.push(stream);
+            None
+        }
+        Phase::Handed { side } => send_connection(side, stream),
     }
-    None
 }
 
 /// The new owner's half: the side stream from the old owner and whether the

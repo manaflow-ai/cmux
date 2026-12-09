@@ -399,6 +399,7 @@ impl Mux {
     /// called with the workspace registry locked.
     pub fn cancel_daemon_handoff(&self, requesting_client: u64) {
         if self.clients.cancel_daemon_handoff(requesting_client) {
+            crate::server::listener_handover_cancelled(self);
             self.settle_idle_stop_fence();
         }
     }

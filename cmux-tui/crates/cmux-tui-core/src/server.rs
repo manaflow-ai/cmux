@@ -3085,7 +3085,7 @@ mod listener_handed;
 mod restoring;
 #[cfg(unix)]
 mod takeover;
-pub(crate) use listener_handed::listener_handed;
+pub(crate) use listener_handed::{listener_handed, listener_handover_cancelled};
 #[cfg(unix)]
 pub use takeover::TakeOver;
 mod terminal_admission;
