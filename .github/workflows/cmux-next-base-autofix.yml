@@ -1312,8 +1312,8 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   # The CI target graph on its own Linux job, so it never waits for the Mac exports job: the
-  # graph is made from the package manifest alone (base-autofix-repair.sh dumps it in the Swift 6.2
-  # container). 2026-10-21: a push added a test target without the graph and every PR's Tier
+  # graph is made from the package manifest alone (base-autofix-repair.sh dumps it with the Swift 6.2
+  # toolchain from scripts/ci/ensure-swift.sh, no Docker). 2026-10-21: a push added a test target without the graph and every PR's Tier
   # routing was red for 90 minutes while autofix, which made it, waited for the Mac job. Autofix
   # still makes the graph too; whichever lands second finds it current.
   target-graph:
@@ -1690,7 +1690,7 @@ jobs:
 
       # scripts/cmux-next/base-autofix-repair.sh turns the areas into base-autofix.sh's repairs (including
       # the source-derived daemon capability export; it dumps
-      # the package manifest for the CI target graph in the Swift 6.2 container); the push step runs
+      # the package manifest for the CI target graph with scripts/ci/ensure-swift.sh's Swift 6.2); the push step runs
       # it again on a moved tip.
       - name: Repair
         env:

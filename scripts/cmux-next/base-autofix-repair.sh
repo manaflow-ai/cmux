@@ -7,7 +7,7 @@
 # ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, PHONEAPI, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
 # (EXPORTS_VERIFIED, SETTINGS_VERIFIED) and its exports (EXPORTS_DIR, when it made any); the
 # webviews-fmt job hands on WEBVIEWS_PATCH, and the clippy-fix job its cargo clippy --fix (CLIPPY_FIX_DIR). The CI target graph is dumped from REPO's own manifest
-# in the pinned Swift 6.2 Linux container (ci-target-graph.py).
+# with the pinned Swift 6.2 Linux toolchain from scripts/ci/ensure-swift.sh (ci-target-graph.py).
 #
 # CARGO_REPAIRS_DIR: the cargo-repairs job's result at this commit (cmux-next-base-autofix.yml): base-autofix.sh
 # --cargo-only's lines (cargo.txt) and edits (cargo.patch) for the cargo repairs the areas ask for (the locks, the
@@ -47,7 +47,9 @@
 #
 # Usage: scripts/cmux-next/base-autofix-repair.sh REPO
 # CMUX_BASE_AUTOFIX_SCRIPT: the repair (default: base-autofix.sh beside this one).
-# CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: the Swift container).
+# CMUX_BASE_AUTOFIX_DUMP: a command that prints REPO's package dump (default: swift_dump below).
+# CMUX_BASE_AUTOFIX_ENSURE_SWIFT: the toolchain script; its last stdout line is the bin directory
+# (default: scripts/ci/ensure-swift.sh).
 set -euo pipefail
 repo="$(cd "${1:?usage: $0 REPO}" && pwd)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,29 +58,20 @@ again="${CMUX_BASE_AUTOFIX_AGAIN:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-swift_image=docker.io/library/swift@sha256:eccc7a97f9b9881d9659e2e788081fd7675f86d39793b51200bfb178398b3784
-# A pull can fail partway through unpacking a layer on the runner's containerd ("failed to Lchown
-# .../usr/lib/liblldb.so.17.0.0 ... no such file or directory"): base autofix run 46298440468 failed
-# that way in both its CI target graph and autofix jobs, on two runners, with nothing wrong in the
-# base. A later pull unpacks the layer again, so the image is pulled first, at most
-# CMUX_BASE_AUTOFIX_PULL_TRIES times (default 3), each bounded at CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S
-# seconds (default 300), before the run that needs it.
-pull_swift_image() {
-  local tries="${CMUX_BASE_AUTOFIX_PULL_TRIES:-3}" timeout_s="${CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S:-300}" try
-  for ((try = 1; try <= tries; try++)); do
-    docker image inspect "$swift_image" >/dev/null 2>&1 && return 0
-    timeout "$timeout_s" docker pull -q "$swift_image" >/dev/null && return 0
-    echo "::warning::docker pull of the Swift 6.2 image failed (try $try of $tries)" >&2
-    ((try < tries)) && sleep $((try * 10))
-  done
-  echo "::error::could not pull the Swift 6.2 image after $tries tries: the CI target graph needs it" >&2
-  return 1
-}
-
-swift_dump() { # dump-package needs the Swift 6.2 tools. The checkout is mounted read-only at its
-  # own path: the manifest's local package dependencies resolve outside the package directory.
-  pull_swift_image
-  docker run --rm -v "$1:$1:ro" -w "$1/Packages/macOS/CmuxNext" "$swift_image" swift package dump-package
+# dump-package needs the Swift 6.2 tools. They come from scripts/ci/ensure-swift.sh (the owned-ci
+# image's baked copy, else the pinned swift.org tarball), not a Docker container: the runners have no
+# Docker access since fire 63, and base autofix run 48203340246 failed in both its CI target graph and
+# autofix jobs with "permission denied while trying to connect to the docker API" three times, then
+# "could not pull the Swift 6.2 image after 3 tries", with nothing wrong in the base. The scratch path
+# is in the temp dir, so the dump leaves no .build in REPO.
+swift_dump() {
+  local ensure="${CMUX_BASE_AUTOFIX_ENSURE_SWIFT:-$here/../ci/ensure-swift.sh}" bin
+  bin="$(bash "$ensure" | tail -n1)" || bin=
+  if [[ -z "$bin" || ! -x "$bin/swift" ]]; then
+    echo "::error::no Swift 6.2 toolchain from $ensure: the CI target graph needs it" >&2
+    return 1
+  fi
+  (cd "$1/Packages/macOS/CmuxNext" && "$bin/swift" package --scratch-path "$work/swift-scratch" dump-package)
 }
 
 args=(--app-host-committed-exports)

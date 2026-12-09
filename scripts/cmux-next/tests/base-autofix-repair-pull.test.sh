@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# base-autofix-repair.sh pulls the Swift 6.2 image again when a pull fails partway through unpacking a
-# layer. Base autofix run 46298440468 failed in its CI target graph and autofix jobs, on two runners,
-# with containerd's "failed to Lchown ... no such file or directory" from a single `docker run`, and
-# nothing wrong in the base.
+# base-autofix-repair.sh dumps the package with the Swift 6.2 toolchain from scripts/ci/ensure-swift.sh,
+# never Docker: the runners lost Docker access (fire 63) and base autofix run 48203340246 failed in its
+# CI target graph and autofix jobs with "permission denied while trying to connect to the docker API".
 # guard-inputs: scripts/cmux-next/base-autofix-repair.sh
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,28 +10,27 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-mkdir -p "$tmp/bin" "$tmp/repo"
-# A fake docker: no image is present until a pull succeeds; the first FAKE_PULL_FAILS pulls fail the
-# way the runner's did. run prints a package dump.
+mkdir -p "$tmp/bin" "$tmp/toolchain" "$tmp/repo/Packages/macOS/CmuxNext"
+# Docker is denied the way the runners deny it; the repair must not call it.
 cat > "$tmp/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
-echo "docker $1 $2" >> "$FAKE_CALLS"
-case "$1 $2" in
-  "image inspect") [[ -e "$FAKE_STATE/pulled" ]] ;;
-  "pull -q")
-    n=$(( $(cat "$FAKE_STATE/pulls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_STATE/pulls"
-    if (( n <= FAKE_PULL_FAILS )); then
-      echo 'failed to register layer: failed to Lchown "/var/lib/containerd/x/usr/lib/liblldb.so.17.0.0" for UID 0, GID 0: no such file or directory' >&2
-      exit 1
-    fi
-    touch "$FAKE_STATE/pulled" ;;
-  run*) [[ -e "$FAKE_STATE/pulled" ]] || { echo "docker: failed to extract layer" >&2; exit 125; }; echo '{"name":"CmuxNext"}' ;;
-esac
+echo "docker $*" >> "$FAKE_CALLS"
+echo 'permission denied while trying to connect to the docker API at unix:///var/run/docker.sock' >&2
+exit 1
 DOCKER
-cat > "$tmp/bin/sleep" <<'SLEEP'
+# A fake toolchain: swift records where and how it ran and prints a package dump.
+cat > "$tmp/toolchain/swift" <<'SWIFT'
 #!/usr/bin/env bash
-echo "sleep $*" >> "$FAKE_CALLS"
-SLEEP
+echo "swift $* in $PWD" >> "$FAKE_CALLS"
+echo '{"name":"CmuxNext"}'
+SWIFT
+# A fake ensure-swift.sh: progress lines, then the bin directory last (or nothing when FAKE_NO_SWIFT).
+cat > "$tmp/ensure" <<'ENSURE'
+#!/usr/bin/env bash
+echo "Swift 6.2 toolchain: using the tool cache"
+[[ -n "${FAKE_NO_SWIFT:-}" ]] && exit 1
+echo "$FAKE_BIN"
+ENSURE
 # The repair itself only records the package dump it was handed.
 cat > "$tmp/autofix" <<'AUTOFIX'
 #!/usr/bin/env bash
@@ -40,28 +38,24 @@ prev=
 for a; do [[ "$prev" == --package-dump ]] && cp "$a" "$FAKE_STATE/dump.json"; prev="$a"; done
 exit 0
 AUTOFIX
-chmod +x "$tmp/bin/docker" "$tmp/bin/sleep" "$tmp/autofix"
+chmod +x "$tmp/bin/docker" "$tmp/toolchain/swift" "$tmp/ensure" "$tmp/autofix"
 
-run() { # FAILS: pulls that fail before one succeeds
+run() {
   rm -rf "$tmp/state"; mkdir -p "$tmp/state"; : > "$tmp/calls"
-  PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" FAKE_STATE="$tmp/state" FAKE_PULL_FAILS="$1" \
-    GRAPH=true CMUX_BASE_AUTOFIX_SCRIPT="$tmp/autofix" "$script" "$tmp/repo" >"$tmp/out" 2>&1
+  PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" FAKE_STATE="$tmp/state" FAKE_BIN="$tmp/toolchain" \
+    GRAPH=true CMUX_BASE_AUTOFIX_SCRIPT="$tmp/autofix" CMUX_BASE_AUTOFIX_ENSURE_SWIFT="$tmp/ensure" \
+    "$script" "$tmp/repo" >"$tmp/out" 2>&1
 }
 
-run 2 || { cat "$tmp/out" >&2; fail "two failed pulls then a good one should dump the package"; }
+run || { cat "$tmp/out" >&2; fail "the dump with the ensured toolchain should pass"; }
 grep -q CmuxNext "$tmp/state/dump.json" || fail "the dump did not reach the repair"
-[[ "$(grep -c '^docker pull' "$tmp/calls")" == 3 ]] || fail "expected 3 pulls: $(cat "$tmp/calls")"
-grep -q 'try 2 of 3' "$tmp/out" || fail "each failed try should say so"
-grep -q '^sleep 10$' "$tmp/calls" || fail "the first retry should wait 10 s"
-grep -q '^sleep 20$' "$tmp/calls" || fail "the second retry should wait 20 s"
+grep -q "^swift package --scratch-path .* dump-package in $tmp/repo/Packages/macOS/CmuxNext\$" "$tmp/calls" \
+  || fail "swift dump-package should run in the CmuxNext package: $(cat "$tmp/calls")"
+grep -q '^docker' "$tmp/calls" && fail "the repair must not use Docker: $(cat "$tmp/calls")"
+[[ -e "$tmp/repo/Packages/macOS/CmuxNext/.build" ]] && fail "the dump should leave no .build in the checkout"
 
-run 0 || fail "a first good pull should pass"
-[[ "$(grep -c '^docker pull' "$tmp/calls")" == 1 ]] || fail "one pull expected when it works"
-grep -q '^sleep' "$tmp/calls" && fail "no wait when the pull works"
+if FAKE_NO_SWIFT=1 run; then fail "no toolchain should fail the repair"; fi
+grep -q 'no Swift 6.2 toolchain' "$tmp/out" || fail "the error should say the toolchain is missing"
+grep -q '^docker' "$tmp/calls" && fail "no Docker fallback"
 
-if run 3; then fail "three failed pulls should fail the repair"; fi
-grep -q 'could not pull the Swift 6.2 image after 3 tries' "$tmp/out" || fail "the final error should name the tries"
-grep -q '^docker run' "$tmp/calls" && fail "no docker run after the pull gave up"
-grep -q '^sleep 30$' "$tmp/calls" && fail "no wait after the last try"
-
-echo "ok: base-autofix-repair pulls the Swift image again after a failed unpack"
+echo "ok: base-autofix-repair dumps the package with ensure-swift.sh, no Docker"
