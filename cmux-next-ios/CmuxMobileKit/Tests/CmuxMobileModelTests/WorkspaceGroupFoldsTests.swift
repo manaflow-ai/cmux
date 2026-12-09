@@ -200,13 +200,14 @@ import Testing
     /// An empty group's fold is kept as any group's: across a relaunch, and when the Mac puts its
     /// first workspace in it (the row shows under the phone's fold, not the Mac's).
     @Test func anEmptyGroupsFoldOutlivesARelaunchAndItsFirstWorkspace() {
-        let defaults = UserDefaults(suiteName: "folds-empty-\(UUID().uuidString)")!
-        let (_, creator, recorder, mac) = setup(folds: WorkspaceGroupFolds(defaults: defaults))
+        let url = Self.file()
+        let database = WorkspaceMemoryDatabase(url: url)
+        let (_, creator, recorder, mac) = setup(folds: WorkspaceGroupFolds(database: database))
         let empty = MacWorkspaceGroup(id: "grp_e", name: "Empty", color: "blue")
         recorder.known = [red, empty]
         creator.setGroupCollapsed(creator.emptyGroups(on: mac)[0], on: mac, true)
 
-        let relaunched = AppStore.mock(tabMemory: .inMemory(), groupFolds: WorkspaceGroupFolds(defaults: defaults))
+        let relaunched = AppStore.mock(tabMemory: .inMemory(), groupFolds: Self.relaunch(database, url))
         relaunched.replaceWorkspaces(macID: mac, with: rows(mac: mac, group: red))
         let again = WorkspaceCreator(store: relaunched, backend: recorder,
                                      defaults: UserDefaults(suiteName: "folds-empty-creator-\(UUID().uuidString)")!)
@@ -222,12 +223,13 @@ import Testing
     /// Kill and relaunch: the next launch's store shows the fold the phone chose, whatever the
     /// Mac's list says.
     @Test func aFoldSurvivesARelaunch() {
-        let defaults = UserDefaults(suiteName: "folds-relaunch-\(UUID().uuidString)")!
-        let (store, creator, _, mac) = setup(folds: WorkspaceGroupFolds(defaults: defaults))
+        let url = Self.file()
+        let database = WorkspaceMemoryDatabase(url: url)
+        let (store, creator, _, mac) = setup(folds: WorkspaceGroupFolds(database: database))
         creator.setGroupCollapsed(red, on: mac, true)
         #expect(ws(store, "b").group?.isCollapsed == true)
 
-        let relaunched = AppStore.mock(tabMemory: .inMemory(), groupFolds: WorkspaceGroupFolds(defaults: defaults))
+        let relaunched = AppStore.mock(tabMemory: .inMemory(), groupFolds: Self.relaunch(database, url))
         relaunched.replaceWorkspaces(macID: mac, with: rows(mac: mac, group: red))
         #expect(relaunched.workspaces.first { $0.id == "b" }?.group?.isCollapsed == true)
         #expect(relaunched.workspaces.first { $0.id == "c" }?.group?.isCollapsed == true)
@@ -242,5 +244,47 @@ import Testing
         #expect(list.filter { $0.macID == "m1" && $0.group != nil }.allSatisfy { $0.group?.isCollapsed == true })
         #expect(list.filter { $0.macID == "m2" && $0.group != nil }.allSatisfy { $0.group?.isCollapsed == false })
         #expect(folds.isCollapsed(macID: "m2", groupID: "grp_r") == false)
+    }
+
+    /// The folds an older build kept in the preferences become rows of the database at the next
+    /// launch, and leave the preferences.
+    @Test func foldsAnOlderBuildKeptInThePreferencesMoveToTheDatabase() {
+        let defaults = UserDefaults(suiteName: "folds-older-\(UUID().uuidString)")!
+        defaults.set(["m1/grp_r": true, "m1/grp_b": false, "m2/grp/x": true], forKey: WorkspaceGroupFolds.olderKey)
+        let url = Self.file()
+        let database = WorkspaceMemoryDatabase(url: url)
+        let folds = WorkspaceGroupFolds(database: database, olderIn: defaults)
+        #expect(folds.isCollapsed(macID: "m1", groupID: "grp_r") == true)
+        #expect(folds.isCollapsed(macID: "m2", groupID: "grp/x") == true)
+        #expect(defaults.object(forKey: WorkspaceGroupFolds.olderKey) == nil, "the older map stayed in the preferences")
+
+        let relaunched = Self.relaunch(database, url)
+        #expect(relaunched.isCollapsed(macID: "m1", groupID: "grp_r") == true)
+        #expect(relaunched.isCollapsed(macID: "m1", groupID: "grp_b") == false)
+        #expect(relaunched.isCollapsed(macID: "m2", groupID: "grp/x") == true)
+    }
+
+    /// A group seen for the first time is a row of its own, and the preferences are never written.
+    @Test func aGroupSeenForTheFirstTimeIsKeptWithoutThePreferences() {
+        let defaults = UserDefaults(suiteName: "folds-learn-\(UUID().uuidString)")!
+        let url = Self.file()
+        let database = WorkspaceMemoryDatabase(url: url)
+        let folds = WorkspaceGroupFolds(database: database, olderIn: defaults)
+        var list = rows(mac: "m1", group: MacWorkspaceGroup(id: "grp_r", name: "Red", color: "red", isCollapsed: true))
+        folds.apply(to: &list)
+        #expect(Self.relaunch(database, url).isCollapsed(macID: "m1", groupID: "grp_r") == true)
+        #expect(defaults.object(forKey: WorkspaceGroupFolds.olderKey) == nil)
+    }
+
+    /// A database file only this test uses.
+    static func file() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "folds-\(UUID().uuidString)", directoryHint: .isDirectory)
+            .appending(path: "memory.sqlite")
+    }
+
+    /// A relaunch: the writes `database` was asked for reach the file, and a new store reads it.
+    static func relaunch(_ database: WorkspaceMemoryDatabase, _ url: URL) -> WorkspaceGroupFolds {
+        database.flush()
+        return WorkspaceGroupFolds(database: WorkspaceMemoryDatabase(url: url))
     }
 }

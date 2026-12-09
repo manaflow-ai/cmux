@@ -66,7 +66,6 @@ export const IN_FLOW: Record<string, string> = {
   "text-size-card": "a Settings group",
   "harness-update-card": "a Settings group",
   "density-preview": "Settings' density sample, in the page",
-  "chief-pet-preview": "Settings' pet sample, in the page",
   "keys-notice": "a notice line in the keybindings page",
   "pw-notice": "a notice line in the passwords page",
   "bm-notice": "a notice line in the bookmarks page",

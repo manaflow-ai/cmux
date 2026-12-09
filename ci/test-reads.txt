@@ -375,8 +375,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextBrowserAutomation/FrameTree.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/**
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/**
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
-Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudGitHubRepos.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineRules+Record.swift
@@ -482,6 +480,7 @@ ci/run
 ci/shell-guard-reads.txt
 ci/steps.d/**
 ci/steps.d/acpmux-skew-matrix.toml
+ci/steps.d/fast-gate-check-paths.toml
 ci/steps.toml
 ci/test-reads.txt
 cmux-next-ios/AGENTS.md
@@ -1153,7 +1152,6 @@ webviews/src/agent-session/acpmux/conversation/turns.ts
 webviews/src/agent-session/acpmux/direct.ts
 webviews/src/agent-session/acpmux/harnesses/harnesses.css
 webviews/src/agent-session/acpmux/managedBanner.css
-webviews/src/agent-session/acpmux/mascots/ChiefMascotFox.png
 webviews/src/agent-session/acpmux/mockFixture.ts
 webviews/src/agent-session/acpmux/native.ts
 webviews/src/agent-session/acpmux/newtab/projectListStore.ts
