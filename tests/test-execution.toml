@@ -2735,3 +2735,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cla_guard_lander_successor.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_shell_parses_on_macos_bash.py"
+lane = "linux-guard"

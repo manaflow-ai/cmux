@@ -94,6 +94,10 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: ./tests/test_ci_self_hosted_guard.sh
 
+      - name: Shell scripts parse under macOS bash 3.2
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 tests/test_ci_shell_parses_on_macos_bash.py
+
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_swift_incremental_diagnostics.py
