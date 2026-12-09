@@ -2,7 +2,6 @@ import "./app/env";
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
 import { withSentryConfig } from "@sentry/nextjs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { poweredByHeader, securityHeaderRules } from "./security-headers";
@@ -98,12 +97,6 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
-    // Build workers by the CPUs this process may run on, not the host's count. Next's default,
-    // os.cpus().length - 1, reads every host CPU: in a CI container pinned to 8 of a 192-thread
-    // host it started 191 page-generation workers of ~240 MB each and the job's own 48 GiB memory
-    // limit SIGKILLed one (main run 48253216412, web-tests test:instant). availableParallelism()
-    // follows the CPU affinity, and equals os.cpus().length wherever the two agree.
-    cpus: Math.max(1, os.availableParallelism() - 1),
     exposeTestingApiInProductionBuild: process.env.NEXT_INSTANT_TEST === "1",
     // Vercel restores .next/cache between deployments. Local and CI builds do
     // not have a durable cache, so avoid writing and compacting a large cache
