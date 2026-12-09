@@ -121,6 +121,7 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     "scripts/ci/run_ci_guards.py",
     "tests/test_ci_run_guards.py",
     "scripts/ci/notify-indexnow.py",
+    "scripts/ci/queue_janitor.py",
     "scripts/ci/r2-canary-cloudflare.py",
     "scripts/ci/r2_cache_census.py",
     "scripts/ci/r2_cache_prune.py",

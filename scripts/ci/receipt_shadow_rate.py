@@ -20,8 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 
-import fleet_config  # noqa: E402
-FEED = fleet_config.controller() + "/v1/github/timing/records"  # scripts/ci/fleet_config.py: read from private config at run time, never written here
+FEED = "http://100.89.225.106:18765/v1/github/timing/records"
 WORKFLOW = "cmux-next React Doctor"
 JOB = "React Doctor (changed React projects)"
 VERDICT = re.compile(r"would_skip=(true|false)")

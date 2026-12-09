@@ -125,10 +125,10 @@ NOTICES_CACHE_MAX_BYTES = 8 << 30
 
 def owned(runner: str) -> bool:
     # A Glaeda mini runner (<member>-glaeda[-K]) or the dedicated nightly-next
-    # builder (the nightly-next builder mini, plans/cmux-next/nightly-builder-DESIGN.md),
+    # builder (cmux22-nightly-next, plans/cmux-next/nightly-builder-DESIGN.md),
     # whose admission hook runs only this build. Without it the dedicated
     # builder compiled every head cold (425 cache misses, xcodebuild 505 s
-    # against 254 s on the signer Mac, run 39396919366).
+    # against 254 s on cmux15, run 39396919366).
     return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None
 
 
@@ -166,7 +166,7 @@ def flagged() -> bool:
     compilation cache in one tree per Mac, $HOME/Library/Caches/cmux-nightly-next/one-job (0700), whatever the
     runner's name, and builds from one fixed source path in it (one_job_host_root), never the Mac's shared
     host build root. The job holds glaeda's exclusive
-    whole-Mac claim, so one runs at a time; its lease (take_lease) makes a second one wait, bounded, all the same."""
+    whole-Mac claim, so one runs at a time; its lease (take_lease) refuses a second one all the same."""
     return os.environ.get(KEEP_STATE_FLAG) == '1'
 
 
@@ -210,76 +210,31 @@ def live_worker(pid: int) -> bool:
     return os.path.basename(command.split(' ', 1)[0]) == 'Runner.Worker'
 
 
-# Each job that takes the one-job tree, and its timeout-minutes in .github/workflows/nightly.yml: GitHub ends
-# the holder by then, so a second job waits for the tree no longer than that (tests read the workflow).
-LEASE_BOUND_MINUTES = {'nightly-next-prebuild': 45, 'nightly-next-one': 360}
-LEASE_BOUND_DEFAULT_MINUTES = 360
-# The waiter keeps this much of its own bound for its build.
-LEASE_WAIT_HEADROOM_SECONDS = 15 * 60
-LEASE_POLL_SECONDS = 10
-
-
-def lease_bound_seconds(job: str) -> int:
-    return 60 * LEASE_BOUND_MINUTES.get(job, LEASE_BOUND_DEFAULT_MINUTES)
-
-
 def take_lease(state: Path) -> None:
-    """Hold the one-job tree for this job, under an flock of the lease file, so the tree is never shared
-    concurrently; release_lease ends it. While another live job (its Runner.Worker still runs) holds it, wait
-    for it, up to the holder's own bound (the deadline its lease records: its start plus its job's
-    timeout-minutes) and never past this job's own bound less LEASE_WAIT_HEADROOM_SECONDS. A holder alive past
-    its deadline is hung, and a holder whose lease records no deadline (written before deadlines were) has no
-    bound to wait for: both are refused at once. Why: run 48282852235's nightly-next-prebuild failed at once on
-    run 48277063102's live prebuild, which ended 3 min later, and the fixed 900 s wait before this gave up on a
-    prebuild with up to 45 min left (2026-12-09)."""
+    """Hold the one-job tree for this job, under an flock of the lease file: refused while another live job
+    (its Runner.Worker still runs) holds it, so the tree is never shared concurrently. release_lease ends it."""
     import fcntl
-    job = os.environ.get('GITHUB_JOB', '')
-    started = time.time()
     me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
-          'worker': worker_pid(), 'job': job, 'deadline': int(started + lease_bound_seconds(job))}
-    own_end = started + max(0, lease_bound_seconds(job) - LEASE_WAIT_HEADROOM_SECONDS)
-    announced = False
-    while True:
-        holder: dict = {}
-        with open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8') as lease:
-            try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                busy = f'{state} is being taken by another job right now'
-            else:
-                lease.seek(0)
-                try:
-                    holder = json.loads(lease.read() or '{}')
-                except ValueError:
-                    holder = {}
-                if not isinstance(holder, dict):
-                    holder = {}
-                if not (holder and holder.get('tracking') != me['tracking']
-                        and live_worker(int(holder.get('worker') or 0))):
-                    if holder and holder.get('tracking') != me['tracking']:
-                        print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
-                    lease.seek(0)
-                    lease.truncate()
-                    lease.write(json.dumps(me, sort_keys=True))
-                    return
-                busy = f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")})'
-                if not isinstance(holder.get('deadline'), int):
-                    raise SystemExit(f'::error title=nightly build state::{busy}, whose lease records no bound; '
-                                     'nightly-next-one never shares its kept tree')
-        now = time.time()
-        deadline = holder.get('deadline')
-        if deadline is not None and now >= deadline:
-            raise SystemExit(f'::error title=nightly build state::{busy}, alive past its own bound '
-                             f'({time.strftime("%H:%M:%SZ", time.gmtime(deadline))}); nightly-next-one never '
-                             'shares its kept tree')
-        end = min(deadline, own_end) if deadline is not None else own_end
-        if now >= end:
-            raise SystemExit(f'::error title=nightly build state::{busy} after waiting {int(now - started)} s; '
+          'worker': worker_pid()}
+    with open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8') as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f'::error title=nightly build state::{state} is being taken by another job right now; '
                              'nightly-next-one never shares its kept tree')
-        if not announced:
-            print(f'{busy}; waiting for it until {time.strftime("%H:%M:%SZ", time.gmtime(end))}', flush=True)
-            announced = True
-        time.sleep(min(LEASE_POLL_SECONDS, max(1, end - now)))
+        lease.seek(0)
+        try:
+            holder = json.loads(lease.read() or '{}')
+        except ValueError:
+            holder = {}
+        if holder and holder.get('tracking') != me['tracking'] and live_worker(int(holder.get('worker') or 0)):
+            raise SystemExit(f'::error title=nightly build state::{state} is held by run {holder.get("run")} '
+                             f'(Runner.Worker {holder.get("worker")}); nightly-next-one never shares its kept tree')
+        if holder and holder.get('tracking') != me['tracking']:
+            print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
+        lease.seek(0)
+        lease.truncate()
+        lease.write(json.dumps(me, sort_keys=True))
 
 
 def release_lease(home: Path) -> bool:
@@ -588,7 +543,7 @@ def seed_packages(packages: Path, workspace: Path) -> None:
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
 HOST_CRASH_MARK = 'xcode-service-crashed'
-# Above this share of the data volume used, a host build drops its CAS and DerivedData first. One signer Mac ran at
+# Above this share of the data volume used, a host build drops its CAS and DerivedData first. ultra1 ran at
 # 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed, 2026-11-27.
 HOST_DISK_FULL_PERCENT = 90
 

@@ -319,11 +319,6 @@ def stopped_by_live_copy(bundle_id: str, status: int | None, elapsed: float, cra
 def copy_app(source: Path, root: Path) -> Path:
     dest = root / "app" / source.name
     dest.parent.mkdir(exist_ok=True)
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import apfs_clone
-    # One clonefile(2) of the app (0.03 s for an 833 MB app on a fleet Mac, against 0.46 s for ditto's per-file clone).
-    if apfs_clone.clone_directory(source, dest):
-        return dest
     if shutil.which("ditto"):
         subprocess.run(["ditto", str(source), str(dest)], check=True, timeout=600)
     else:
