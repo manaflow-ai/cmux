@@ -8,6 +8,7 @@
 // and records typing, selection, IME composition, and queued Enter submits for atomic handoff once
 // `NewTabScreen` hydrates.
 import { focusRoute } from "../../../ui/focusRoute";
+import { applyBootThemeColors, bootAgentTheme } from "../bootTheme";
 import { KEPT_TRUST_KEY, keptAnswerDrawsCard } from "../folderTrust";
 
 export type NewTabBootPendingSubmit = {
@@ -349,5 +350,8 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
+  // The pane's colors at HTML parse, before the boot composer's first frame (bootTheme.ts).
+  const theme = bootAgentTheme(window);
+  if (theme) applyBootThemeColors(theme, document.documentElement);
   initNewTabBoot(document, window);
 }

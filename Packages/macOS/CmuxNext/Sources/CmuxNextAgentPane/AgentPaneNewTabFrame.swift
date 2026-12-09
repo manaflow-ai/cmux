@@ -78,10 +78,14 @@ public final class AgentPaneNewTabFrame {
     ///
     /// `screen` is the context of the page that asks: only a picture of a page that drew the same screen answers. Nil
     /// (a caller with no page of its own: a test, a check that any picture is kept) asks for the newest of any screen.
-    public func picture(size: CGSize, appearance: NSAppearance.Name?, screen: AgentPaneNewTab? = nil) -> AgentPagePicture? {
+    ///
+    /// `theme`, when given, is the theme of the pane asked for (``AgentPaneView/themeKey(in:surface:)``): a picture
+    /// drawn in another one is never its cover.
+    public func picture(size: CGSize, appearance: NSAppearance.Name?, screen: AgentPaneNewTab? = nil, theme: String? = nil) -> AgentPagePicture? {
         guard size != .zero else { return nil }
         return frames.last {
             $0.generation == generation && $0.appearance == appearance && AgentPagePicture.sameSize(size, $0.picture.pane) && Self.sameScreen($0.screen, screen)
+                && AgentPagePicture.sameTheme($0.picture.theme, theme)
         }?.picture
     }
 
@@ -95,16 +99,16 @@ public final class AgentPaneNewTabFrame {
     /// ``picture(size:appearance:)`` for a caller that draws at its pane's top-left corner, or that works only with
     /// such pictures (the split prefetch): only a picture that fills its pane, so one taken under a row is never
     /// drawn a row too high.
-    public func image(size: CGSize, appearance: NSAppearance.Name?, screen: AgentPaneNewTab? = nil) -> NSImage? {
-        picture(size: size, appearance: appearance, screen: screen).flatMap { $0.fillsItsPane ? $0.image : nil }
+    public func image(size: CGSize, appearance: NSAppearance.Name?, screen: AgentPaneNewTab? = nil, theme: String? = nil) -> NSImage? {
+        picture(size: size, appearance: appearance, screen: screen, theme: theme).flatMap { $0.fillsItsPane ? $0.image : nil }
     }
 
     /// The picture a page that has not painted covers its pane with until it does: the kept one at `size` and
     /// `appearance` of the screen the page draws (`screen`, its context), with where it lies in the pane
     /// (``picture(size:appearance:screen:)``). Counted by whether there was one, so a bench reads how many opens
     /// found none, and how many of those found only another screen's.
-    public func cover(size: CGSize, appearance: NSAppearance.Name?, screen: AgentPaneNewTab? = nil) -> AgentPagePicture? {
-        let kept = picture(size: size, appearance: appearance, screen: screen)
+    public func cover(size: CGSize, appearance: NSAppearance.Name?, screen: AgentPaneNewTab? = nil, theme: String? = nil) -> AgentPagePicture? {
+        let kept = picture(size: size, appearance: appearance, screen: screen, theme: theme)
         if kept != nil { counts.coverKept += 1 } else {
             counts.coverNone += 1
             if screen != nil, picture(size: size, appearance: appearance) != nil { counts.coverScreen += 1 }
@@ -129,7 +133,9 @@ public final class AgentPaneNewTabFrame {
     func store(_ picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64, screen: AgentPaneNewTab? = nil, from source: AgentPaneModel? = nil) {
         counts.stores += 1
         let screen = screen?.screenKey
-        frames.removeAll { AgentPagePicture.sameSize($0.picture.pane, picture.pane) && $0.appearance == appearance && Self.sameScreen($0.screen, screen) }
+        frames.removeAll {
+            AgentPagePicture.sameSize($0.picture.pane, picture.pane) && $0.appearance == appearance && Self.sameScreen($0.screen, screen) && $0.picture.theme == picture.theme
+        }
         frames.append((picture, appearance, generation, screen, source.map { ObjectIdentifier($0) }))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
     }
@@ -199,9 +205,10 @@ public final class AgentPaneNewTabFrame {
                       view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model), screen = view.model.newTab
+                let theme = AgentPaneView.themeKey(in: host, surface: view.surfaceKind)
                 // The page fills `host` and its picture is its own area there, under its row (``AgentPaneView/pictureArea``).
                 let area = view.pictureArea
-                guard size != .zero, AgentPagePicture.sameSize(view.frame.size, size), before.0, self.picture(size: size, appearance: appearance, screen: screen) == nil else { return }
+                guard size != .zero, AgentPagePicture.sameSize(view.frame.size, size), before.0, self.picture(size: size, appearance: appearance, screen: screen, theme: theme) == nil else { return }
                 guard self.givesPicture(view.model) else { return }
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
@@ -210,8 +217,9 @@ public final class AgentPaneNewTabFrame {
                       let snapshot = await redraw.snapshot(), AgentPagePicture.sameSize(snapshot.size, area.size), view.snapshotKeepsClearAreas,
                       takenAt == self.generation, self.shows(view.model) == before, let screen, view.model.newTab?.drawsSameScreen(as: screen) == true,
                       self.givesPicture(view.model) else { return }
-                self.store(AgentPagePicture(image: snapshot, page: CGRect(origin: area.origin, size: snapshot.size), pane: size), appearance: appearance, generation: takenAt, screen: screen,
-                           from: view.model)
+                var picture = AgentPagePicture(image: snapshot, page: CGRect(origin: area.origin, size: snapshot.size), pane: size)
+                picture.theme = theme
+                self.store(picture, appearance: appearance, generation: takenAt, screen: screen, from: view.model)
             }
         }
     }
