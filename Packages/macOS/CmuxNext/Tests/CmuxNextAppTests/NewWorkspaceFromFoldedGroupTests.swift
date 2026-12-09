@@ -87,6 +87,11 @@ struct NewWorkspaceFromFoldedGroupTests {
         await RapidWorkspaceCreateTests.wait(within: .seconds(10)) { model.group(group.id)?.isCollapsed == true && !drawn().contains(members[0]) }
         try #require(model.group(group.id)?.isCollapsed == true, "the group folded")
         try #require(!drawn().contains(members[0]), "a folded group draws no member, the shown one neither: \(drawn())")
+        // The press comes once the document holds the fixture's own fold: one still on its way lands after the press's
+        // open and folds the group again, which is two writes racing (seen once on a loaded host), not this rule.
+        let store = try #require(services.sidebarDoc.store)
+        await RapidWorkspaceCreateTests.wait(within: .seconds(30)) { store.isSettled && store.groupFolds[store.item(group: group.id)] == true }
+        try #require(store.groupFolds[store.item(group: group.id)] == true, "the document holds the fixture's fold")
         return Folded(launched: launched, controller: controller, group: group.id, members: members)
     }
 
