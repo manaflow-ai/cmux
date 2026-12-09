@@ -85,6 +85,40 @@ import Testing
         #expect(Self.slot(Self.rule(.bottom, current: "c", nested: true), nested: true) == .endOfGroup(Self.live))
     }
 
+    /// A create's stand-in row resolves its slot against rows that carry no mark of the sidebar document yet (the
+    /// sidebar's model sets them when it arranges). The marks read at the press stand in, so the stand-in is drawn
+    /// where the workspace lands and not in the archived group for the moments before the daemon reports it.
+    @Test(arguments: [false, true])
+    func theMarksReadAtThePressStandInForRowsWithoutMarks(nested: Bool) {
+        let marked = Self.sections(nested: nested)
+        let unmarked = marked.map { section in
+            var section = section
+            section.nodes = section.nodes.map { node -> SidebarNode in
+                switch node {
+                case .workspace(var row): row.isArchived = false; return .workspace(row)
+                case .group(var group):
+                    group.isArchived = false
+                    group.workspaces = group.workspaces.map { var row = $0; row.isArchived = false; return row }
+                    return .group(group)
+                case .item: return node
+                }
+            }
+            return section
+        }
+        for placement in NewWorkspacePlacement.allCases {
+            let atThePress = NewWorkspaceDefaultSlot(placement: placement, current: "c", currentMachine: nil, shown: marked)
+            let withMarks = atThePress.slot(for: "n", section: Self.section, in: marked, home: nil)
+            let withoutMarks = atThePress.slot(for: "n", section: Self.section, in: unmarked, home: nil)
+            #expect(withoutMarks == withMarks, "\(placement), nested \(nested)")
+            #expect(withoutMarks?.position(moving: ["n"], section: Self.section, in: unmarked)?.group != Self.old, "\(placement), nested \(nested)")
+            // Without the press's marks the unmarked rows name the group: what the stand-in drew before.
+            let blind = NewWorkspaceDefaultSlot(placement: placement, current: "c")
+            #expect(blind.slot(for: "n", section: Self.section, in: unmarked, home: nil)?.position(moving: ["n"], section: Self.section, in: unmarked)?.group == Self.old)
+        }
+        // A current workspace in no archived group reads no mark at the press.
+        #expect(NewWorkspaceDefaultSlot(placement: .top, current: "b", currentMachine: nil, shown: marked).archivedAtPress.isEmpty)
+    }
+
     /// Controls: a member of a group that is not archived still keeps the new workspace in its group.
     @Test func aMemberOfALiveGroupStillKeepsTheNewWorkspaceInIt() {
         #expect(Self.slot(Self.rule(.top, current: "b")) == .top(anchor: "b"))

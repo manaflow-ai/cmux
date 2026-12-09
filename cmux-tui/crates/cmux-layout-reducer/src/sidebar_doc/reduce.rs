@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::archive::{archive, archived_side, unarchive, wake_groups_of};
+use super::archive::{archive, archived_side, place_adopted, unarchive, wake_groups_of};
 use super::check;
 use super::doc::{Doc, ListEntry};
 use super::model::*;
@@ -448,16 +448,7 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
             tx.remove_item(id);
             Ok(())
         }
-        Op::Adopt { refs, to } => {
-            adopt(tx, refs, to.as_ref())?;
-            let placed: Vec<ItemId> = refs
-                .iter()
-                .filter_map(|reference| {
-                    tx.doc.workspace_item(reference).map(|item| item.id.clone())
-                })
-                .collect();
-            wake_groups_of(tx, &placed)
-        }
+        Op::Adopt { refs, to } => adopt(tx, refs, to.as_ref()),
         Op::Close { refs } => {
             close(tx, refs);
             Ok(())
@@ -1014,7 +1005,7 @@ fn adopt(tx: &mut Tx, refs: &[WorkspaceRef], to: Option<&Target>) -> Result<(), 
         adopted.push(id);
     }
     if let Some(to) = to {
-        place(tx, &adopted, to)?;
+        place_adopted(tx, &adopted, to)?;
     }
     Ok(())
 }
