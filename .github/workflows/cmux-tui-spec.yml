@@ -759,8 +759,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
           {
             echo "target-prefix=$prefix"
@@ -1058,8 +1057,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
           {
             echo "target-prefix=$prefix"
@@ -1470,12 +1468,8 @@ jobs:
     if: ${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'acpmux-sim') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.acpmux_sim != 'false')) && (github.event_name != 'pull_request' || needs.changes.outputs.acpmux_own != 'false') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped') && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || vars.SIMS_ON_PULL_REQUESTS == 'on') }}
     # The same route as acpmux-tests: --features sim compiles the whole acpmux lib (its lib test rustc peaks at 18.3 GB at
     # CARGO_BUILD_JOBS=1). On a cmux-linux slot (8 GiB memory.max, run 47021425691) the kernel SIGKILLed the sim
-    # build's acpmux rustc and the job read as a compile error on feat-cmux-next. The one-job cmux-need-secret-nightly
-    # label it then took on base was sized from its measured rows, mostly warm-cache runs, so a cold build got a 4 GiB
-    # unit and was killed the same way. It holds no secret (its R2 reads are the public URL), so it asks the size word of
-    # its measured class (.github/job-size-classes.json: l, 14.8 GiB peak): the owned runners give an l job 8 cores and
-    # 32 GiB as its ceiling and admit it by its measured memory profile, and overflow picks the smallest shape holding l.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-l"]') }}
+    # build's acpmux rustc and the job read as a compile error on feat-cmux-next.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || 'cmux-need-build-l' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1537,8 +1531,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-spec-acpmux-tests-cargo-v1-$workspace-"
           {
             echo "target-prefix=$prefix"
@@ -2283,8 +2276,7 @@ jobs:
           set -euo pipefail
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           # v2: holds the frame work contracts' test build too (v1 entries are clippy-only and hit exactly, so never re-saved).
           prefix="cmux-tui-spec-clippy-cargo-v2-$workspace-"
           {

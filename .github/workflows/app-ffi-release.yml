@@ -699,7 +699,7 @@ jobs:
     # !cancelled(): the placement is an ancestor, and a failed placement must
     # not skip what follows a build that ran past it.
     if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     continue-on-error: true
     permissions:
@@ -718,15 +718,8 @@ jobs:
 
       - name: Install LLVM 19 and the cctools build dependencies
         run: |
-          need=(clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev)
-          if dpkg -s "${need[@]}" >/dev/null 2>&1; then
-            echo "${need[*]}: already installed"
-          elif sudo -n true 2>/dev/null; then
-            sudo -n apt-get update -qq && sudo -n apt-get install -y -qq "${need[@]}"
-          else
-            echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
-            exit 1
-          fi
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev
 
       - name: Init ghostty submodule
         run: git submodule update --init --depth 1 ghostty-next

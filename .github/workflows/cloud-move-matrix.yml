@@ -10,8 +10,8 @@ name: Cloud move matrix (signed in)
 # Leo, 2026-12-06: "but why run a script FROM THERE / A SCRIPT IS A SCRIPT".
 # Leo, 2026-12-05: "can we test thru cli and whatnot? to keep testing out various scenarios without needing to wait
 # for nightly/build?" and "SO? WHERE'S MOVE TO CLOUD AND BACK".
-#   gh workflow run cloud-move-matrix.yml --ref feat-cmux-next -f build=<NIGHTLY number> -f harness=claude,codex
-# Empty build tests the newest NIGHTLY.
+#   gh workflow run cloud-move-matrix.yml --ref feat-cmux-next -f build_at=<40-char sha> -f harness=claude,codex
+# Empty build_at and build test the newest NIGHTLY.
 
 on:
   # GitHub dispatches a workflow only once it is registered: from the default branch (main), or by a run of
@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       build_at:
-        description: "Refused: the fleet signs in only a published NIGHTLY (use build); kept so old dispatches get a clear answer"
+        description: "Build the app (daemon and acpmux too) at this 40-character commit sha, e.g. an unmerged PR's head; empty = a NIGHTLY"
         required: false
         default: ""
         type: string
@@ -147,9 +147,8 @@ jobs:
           CMUX_SIGNIN_STACK_CLIENT_KEY: pck_kzj80gx4mh2jrzn1cx6y5e8jk0kwa01vkevh2p9zd4twr
         run: |
           set -uo pipefail
-          if [ -n "$BUILD_AT" ]; then
-            echo "::error::build_at is refused: the fleet controller signs in only a published NIGHTLY (build=NUMBER), never a build of a commit (an unlanded build must not hold the session). Dispatch with -f build=NUMBER."
-            exit 2
+          if [ -n "$BUILD_AT" ] && ! printf '%s' "$BUILD_AT" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::error::build_at must be a 40-character commit sha"; exit 1
           fi
           if [ -n "$SCRIPT_AT" ] && ! printf '%s' "$SCRIPT_AT" | grep -Eqx '[0-9a-f]{40}'; then
             echo "::error::script_at must be a 40-character commit sha"; exit 1
@@ -189,8 +188,9 @@ jobs:
           fi
           # A pinned worker never moves: the run measures that Mac or waits for it (cmux-ci --pin-strict).
           if [ -n "$WORKER" ]; then args+=(--target-worker "$WORKER" --pin-strict); fi
-          if [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
-          args+=(--urgent --reason "Cloud move matrix (${BUILD:-newest NIGHTLY}): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          if [ -n "$BUILD_AT" ]; then args+=("--arg=build-at=$BUILD_AT")
+          elif [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
+          args+=(--urgent --reason "Cloud move matrix (${BUILD_AT:-${BUILD:-newest NIGHTLY}}): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
           # --measurement: the timing hosts (CMUX_CI_TIMING_HOSTS, the display minis that take measurements only) take
           # it too; without it the controller refused a pin to one (HTTP 422, run 47712481996) and their idle sessions sat out.
           status=0

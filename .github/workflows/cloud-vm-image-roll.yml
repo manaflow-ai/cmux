@@ -302,9 +302,6 @@ jobs:
       FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
       CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_UITEST_STACK_EMAIL }}
       CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_UITEST_STACK_PASSWORD }}
-      # The bake's relock-pr job records a measured base fingerprint drift in one lock pull request.
-      CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-      CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
 
   promote:
     needs: [plan, bake]

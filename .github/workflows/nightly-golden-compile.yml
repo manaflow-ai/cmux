@@ -49,11 +49,7 @@ jobs:
     # and the promote held nightly-next at 8e1a9c60 while feat-cmux-next moved on. Run 47460318684: the op-pin
     # check 01:21-01:31, then 20 min waiting for an app FFI release (01:31-01:51), then the FFI build and the
     # Swift compile, cut at 02:05. 75 min covers check + FFI build + compile with room.
-    # 2026-12-05: 75 min no longer did. The green run at 05:24Z took 57 min; the next two that reached the compile
-    # (08:38Z and 09:54Z) were cut at 75 min, so from 05:24Z to 11:09Z no feat-cmux-next commit got the status and
-    # nightly-next stood still while the branch moved. The job compiles cold (no "cacheable tasks" line) on the share
-    # of a mini its runner gives it. 120 min until the compile is warm and its time is measured again.
-    timeout-minutes: 120
+    timeout-minutes: 75
     permissions:
       # actions: write dispatches main's nightly-next tick the moment this commit is golden (the golden wake, below).
       actions: write

@@ -389,15 +389,7 @@ jobs:
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         run: |
           # wine64 alone: the tests are 64-bit console programs. lld links them (MinGW's ld is minutes slower).
-          need=(wine wine64 lld)
-          if dpkg -s "${need[@]}" >/dev/null 2>&1; then
-            echo "${need[*]}: already installed"
-          elif sudo -n true 2>/dev/null; then
-            sudo -n apt-get update -qq && sudo -n apt-get install -y -qq --no-install-recommends "${need[@]}"
-          else
-            echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
-            exit 1
-          fi
+          sudo apt-get install -y --no-install-recommends wine wine64 lld
 
       - name: Windows tests under Wine (platform, SDK, daemon client)
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
