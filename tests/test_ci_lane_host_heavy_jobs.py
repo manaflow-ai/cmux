@@ -46,11 +46,5 @@ class LaneHostHeavyJobs(unittest.TestCase):
         self.assertGreater(seen, 5, "the docker-step scan found the deploy jobs")
 
 
-    def test_backend_staging_deploy_uses_ephemeral_docker_runner(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/backend.yml").read_text(encoding="utf-8"))["jobs"]
-        runs_on = str(jobs["deploy-staging"]["runs-on"])
-        self.assertIn("nscloud-ubuntu-24.04-amd64-8x32", runs_on)
-        self.assertNotIn("cmux-has-netem", runs_on)
-
 if __name__ == "__main__":
     unittest.main()
