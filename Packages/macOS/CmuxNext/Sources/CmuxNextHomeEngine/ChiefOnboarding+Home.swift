@@ -38,7 +38,7 @@ extension ChiefOnboarding {
             Task { @MainActor [weak transcript] in
                 await chief?.untilResolved()
                 guard let transcript else { return }
-                await greet?(transcript.chiefOnboardingLines)
+                await greet?(transcript.chiefOnboardingLines(chief?.engine))
                 let texts = held.texts
                 held.texts = []
                 transcript.showChiefOnboardingHeld(nil)

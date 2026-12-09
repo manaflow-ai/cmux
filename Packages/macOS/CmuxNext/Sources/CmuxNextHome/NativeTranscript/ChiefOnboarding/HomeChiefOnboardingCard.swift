@@ -105,7 +105,7 @@ final class HomeChiefOnboardingCard: NSView {
         let engine = state.engine
         let checkingNow = isChecking
         spinner.spin(checkingNow)
-        for view in [spinner, checking] as [NSView] { view.isHidden = !checkingNow }
+        checking.isHidden = !checkingNow // the spinner shows and hides itself with spin(_:)
         for view in [detected, changeLabel, pill] as [NSView] { view.isHidden = checkingNow }
         capabilities.hasTail = checkingNow
         detected.text = Self.detectedLine(engine?.detected)

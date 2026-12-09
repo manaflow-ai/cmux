@@ -32,6 +32,7 @@ final class HomeChiefParticleOption: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        ReduceTransparency.shared.register(following: self)
         wantsLayer = true
         focusRingType = .none
         solid.wantsLayer = true
@@ -90,7 +91,7 @@ final class HomeChiefParticleOption: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let opaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let opaque = ReduceTransparency.shared.isEnabled
         glass.isHidden = opaque
         solid.isHidden = !opaque && !isHovered && !isPressed && !isFocused
         solid.layer?.backgroundColor = (opaque ? (isPressed ? ink.insetStrong : ink.raised) : isPressed ? ink.selection : ink.hover).cgColor
@@ -170,4 +171,8 @@ final class HomeChiefParticleOption: NSView {
         onClick()
         return true
     }
+}
+
+extension HomeChiefParticleOption: ReduceTransparencyFollower {
+    func reduceTransparencyChanged() { paint() }
 }

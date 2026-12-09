@@ -67,13 +67,14 @@ extension HomeNativeTranscriptView {
         }
     }
 
-    /// Chief's opening lines as the card shows them (the greeting, what it does, and what it runs on), to keep as
-    /// Chief's messages when the conversation starts. On Particle-1 (nothing signed in) its terms stay with them, as
-    /// the card shows them on its option: free, non-ZDR, shared for training.
-    public var chiefOnboardingLines: [String] {
-        let card = chiefOnboarding
-        let lines = [card.greeting.text, card.capabilities.text, card.detected.text]
-        guard !card.particle.isHidden else { return lines }
+    /// Chief's opening lines for `engine` (the greeting, what it does, and what it runs on), to keep as Chief's
+    /// messages when the conversation starts. Read from the engine, not the card's views, which follow it a turn
+    /// later. On Particle-1 (nothing signed in) its terms stay with them, as the card's option shows them: free,
+    /// non-ZDR, shared for training.
+    public func chiefOnboardingLines(_ engine: HomeChiefOnboardingEngine?) -> [String] {
+        let lines = [HomeChiefOnboardingStrings.greeting, HomeChiefOnboardingStrings.capabilities,
+                     HomeChiefOnboardingCard.detectedLine(engine?.detected)]
+        guard engine?.detected?.noneSignedIn == true else { return lines }
         return lines + ["\(HomeChiefOnboardingStrings.particle) · \(HomeChiefOnboardingStrings.particleSubtitle)"]
     }
 
