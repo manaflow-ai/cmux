@@ -35,7 +35,24 @@ extension MacLinkReport {
             localCandidate: reading.localCandidate, remoteCandidate: reading.remoteCandidate,
             rttMillis: reading.rttMillis, rttP50Millis: reading.rttP50Millis,
             echoMillis: reading.echoMillis, echoP50Millis: reading.echoP50Millis, echoSamples: reading.echoSamples,
-            sendBytesPerSecond: reading.sendBytesPerSecond, receiveBytesPerSecond: reading.receiveBytesPerSecond
+            sendBytesPerSecond: reading.sendBytesPerSecond, receiveBytesPerSecond: reading.receiveBytesPerSecond,
+            proof: Proof(reading.proof)
+        )
+    }
+}
+
+extension MacLinkReport.Proof {
+    public init(_ proof: LinkProofReading) {
+        func timing(_ series: LinkProofReading.Timing) -> Timing {
+            Timing(millis: series.millis, p50Millis: series.p50Millis, samples: series.samples)
+        }
+        self.init(
+            inputRoundTrip: timing(proof.inputRoundTrip), busyRoundTrip: timing(proof.busyRoundTrip),
+            afterPathChange: timing(proof.afterPathChange),
+            probes: proof.probes, probesLate: proof.probesLate, probesOnInputLane: proof.probesOnInputLane,
+            probesFailed: proof.probesFailed, heldUploadBytesPerSecond: proof.heldUploadBytesPerSecond,
+            peakSendBytesPerSecond: proof.peakSendBytesPerSecond, peakReceiveBytesPerSecond: proof.peakReceiveBytesPerSecond,
+            repairTurnOns: proof.repairTurnOns, repairRebuilt: proof.repairRebuilt
         )
     }
 }
