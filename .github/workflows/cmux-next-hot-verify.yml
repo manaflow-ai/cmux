@@ -272,8 +272,13 @@ jobs:
             done
             return 1
           }
+          # GitHub can leave an open PR with no refs/pull/N/head (refs/pull/N/merge only): every fetch of it failed
+          # "couldn't find remote ref refs/pull/78672/head" on all three tries and on a rerun (run 48388177307,
+          # 5 of 9097 open PRs on 2026-12-09). The head is then fetched by its commit, the head this event names.
+          pr_src="refs/pull/$PR/head"
+          timeout 60 git ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$HEAD_SHA"
           fetch_retry 600 -q --no-tags --filter=blob:none --shallow-since="$since" origin \
-            "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/$PR/head:refs/remotes/pr/head"
+            "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
           # The checkout's depth-1 fetch marks the base tip shallow, and --shallow-since does not deepen a tip
           # the clone already has: #43862's head then shared no history with it, and the plan failed at
           # `git merge-base` (5 of 9 looks, 2026-11-15T18:2xZ). Deepen until they meet, doubling each time: the
@@ -281,7 +286,7 @@ jobs:
           for depth in 200 400 800 1600 3200 6400 12800 25600; do
             git merge-base refs/remotes/pr/head "refs/remotes/origin/$BASE_REF" > /dev/null 2>&1 && break
             fetch_retry 120 -q --no-tags --filter=blob:none --deepen="$depth" origin \
-              "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+refs/pull/$PR/head:refs/remotes/pr/head"
+              "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head"
           done
           if [[ "$MERGED" != true && "$(git rev-parse refs/remotes/pr/head)" != "$HEAD_SHA" ]]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
