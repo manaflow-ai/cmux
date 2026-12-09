@@ -324,7 +324,7 @@ impl LinkGroup for SshLinkGroup {
                 &connect_timeout,
             )
             .await
-            .map_err(|error| ProviderError::Transport(error.to_string()))?;
+            .map_err(|error| master_open_error(&error, request.generation))?;
         extra_args.extend(connect_timeout);
         extra_args.extend(self.config.extra_args.iter().cloned());
         let mut command = Command::new(&self.config.ssh_binary);
@@ -658,6 +658,25 @@ fn validate_remote_word(value: &str) -> Result<(), ProviderError> {
         ));
     }
     Ok(())
+}
+
+/// The error of a shared SSH connection that did not open. On a redial (`generation` above 0) the
+/// route has worked before, so an `ssh` that exits before it authenticates is first of all a lost
+/// network: with no route `ssh` fails at once ("Network is unreachable", exit 255), which used to
+/// end the link for good. It is a carrier failure the link redials (on network events and capped
+/// backoff, showing the reason), never a configuration error. A first connect keeps it terminal:
+/// there a refused key or an unknown host is the likelier cause and a person must act.
+fn master_open_error(
+    error: &crate::ssh_control::SshConnectionError,
+    generation: u64,
+) -> ProviderError {
+    use crate::ssh_control::SshConnectionError;
+    match error {
+        SshConnectionError::Exited { .. } | SshConnectionError::Timeout if generation > 0 => {
+            ProviderError::Link(LinkError::Transport(error.to_string()))
+        }
+        _ => ProviderError::Transport(error.to_string()),
+    }
 }
 
 #[cfg(test)]

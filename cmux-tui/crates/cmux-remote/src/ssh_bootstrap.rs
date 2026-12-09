@@ -403,6 +403,17 @@ impl SshBootstrapper {
             Some(crate::ssh_artifacts::Payload::Published(published)) => {
                 Some(crate::ssh_artifacts::fetch_published(&published).await?)
             }
+            // No manifest beside this build (a published single binary, a DEV build): a Linux
+            // host of another CPU takes this commit's (or its tree's) signed Linux release, the
+            // pin a Cloud machine's update installs, checked against that pin before upload.
+            None if remote.os == "linux" && !local.compatible_with(&remote) => {
+                crate::ssh_artifacts::pinned_linux_payload(
+                    &remote.arch,
+                    &self.config.build_identity,
+                )
+                .await?
+                .map(|pinned| pinned.path)
+            }
             None => None,
         };
         if artifact.is_none() && !local.compatible_with(&remote) {
@@ -1045,8 +1056,20 @@ fn normalize_arch(value: &str) -> String {
     }
 }
 
+/// A Windows login shell refused a POSIX command: cmd.exe ("is not recognized as an internal
+/// or external command"), Windows PowerShell ("... as the name of a cmdlet", category
+/// CommandNotFoundException) or PowerShell 7 ("... as a name of a cmdlet"). PowerShell wraps
+/// its message at the console width, so whitespace runs count as one space.
 fn windows_command_shell_error(stderr: &str) -> bool {
-    stderr.to_ascii_lowercase().contains("is not recognized as an internal or external command")
+    let text = stderr.to_ascii_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    [
+        "is not recognized as an internal or external command",
+        "is not recognized as the name of a cmdlet",
+        "is not recognized as a name of a cmdlet",
+        "commandnotfoundexception",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
 }
 
 async fn read_bounded(
