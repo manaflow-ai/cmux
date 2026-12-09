@@ -324,6 +324,10 @@ final class ChatScrollBench: NSObject {
     @objc private func perfEvent(_ note: Notification) {
         guard let name = note.userInfo?["name"] as? String, let detail = note.userInfo?["detail"] as? String else { return }
         if name == "chat.seedMiss" { stats.seedMissKinds[detail, default: 0] += 1 }
+        if name == "chat.edgeBlock" {
+            emit(Self.line(["phase": "block", "change": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
+                            "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
+        }
         if name == "chat.composerPrimary" {
             primaryChanges += 1
             emit(Self.line(["phase": "primary", "state": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
@@ -410,6 +414,14 @@ final class ChatScrollBench: NSObject {
                     steps.append(Step(pass: name, name: "knobTo\(Int(place * 100))", drive: .knob(place: place), seconds: 20))
                     steps.append(Step(pass: name, name: "restAt\(Int(place * 100))", drive: .rest, seconds: 1.5))
                 }
+                continue
+            }
+            if name == "jumptop" {
+                // Jump to top from the newest row while older pages are still on the Mac: the jump goes on
+                // through each page to the chat's first turn.
+                steps.append(Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 12))
+                // The jump's own step ends when the list first comes to rest; the pages go on arriving.
+                steps.append(Step(pass: name, name: "throughPagesToFirstTurn", drive: .rest, seconds: edgeSeconds))
                 continue
             }
             if name == "toptap" {

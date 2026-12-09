@@ -223,6 +223,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         shownIdentity = ObjectIdentifier(store)
         super.init(nibName: nil, bundle: nil)
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
+        list.reloaded = { [weak self] in self?.keepTopIntent() }
         list.collectionView.willResizeContent = { [weak self] height in self?.transcriptWillResize(to: height) }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
@@ -1377,9 +1378,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         placedY = nil
         if scrollView.isTracking || scrollView.isDecelerating {
             surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil {
+        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed {
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
+            // Nor while the reader's ask for the top stands: a page that goes in above them moves
+            // the offset down by its height before this controller has the new content height, and
+            // in a list no taller than the page that read as "at the newest row", so the jump to
+            // the top ended at the bottom (the bench's `jumptop` pass, 2026-12-08).
             surface.following = true
         }
     }
@@ -1450,6 +1455,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// pass and the page before it is asked for, until the chat's first turn is shown. The
     /// reader's own drag, a jump to the newest row or another chat ends it.
     private var topIntent = false
+    /// `followTopIntent` put the reader at the top in a layout pass that may be inside a reload.
+    private var topOwed = false
     /// The oldest turn shown when the reader was last put at the top: an older page has landed
     /// when it is another (a streamed line below changes the content's height too, and must not
     /// cut the jump's own glide short).
@@ -1470,12 +1477,31 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
             lastOffsetY = scrollView.contentOffset.y
             updateJump()
+            // Owed until the reload this pass may be inside has ended (`keepTopIntent`), and no longer.
+            topOwed = true
+            Task { @MainActor [weak self] in self?.topOwed = false }
             #if DEBUG
             noteMotion("top", detail: String(format: "older page above: back to %.2f", top))
             #endif
         }
         topIntentOldest = oldest
         topIntent = list.readOlderForTop()
+    }
+
+    /// A reload ended while the reader's ask for the top stands. `followTopIntent` runs in the
+    /// list's layout pass, and when that pass is inside the reload's own update UIKit ends the
+    /// update by putting the offset back where the reader's rows were held, a page below the top:
+    /// the jump then stayed there (seen with the bench's `jumptop` pass, 2026-12-08). Here the
+    /// update is over, so the top holds.
+    private func keepTopIntent() {
+        guard topIntent || topOwed, !scrollView.isTracking, !scrollView.isDragging else { return }
+        topOwed = false
+        let top = list.topRest - pinnedTop
+        guard scrollView.contentOffset.y > top + 0.5 else { return }
+        scrollView.layer.removeAllAnimations()
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
+        lastOffsetY = scrollView.contentOffset.y
+        updateJump()
     }
 
     /// The list now holds the chat's first page (`ChatTranscriptList.showOldest`): the reader is

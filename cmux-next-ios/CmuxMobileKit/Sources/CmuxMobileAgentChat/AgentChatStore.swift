@@ -1446,6 +1446,16 @@ public final class AgentChatStore {
         loadEarlier()
     }
 
+    /// `CMUX_MOBILE_STRESS_DISK_DELAY_MS=N` (DEBUG): a page off this phone's disk takes that long, so
+    /// the bench can see what a slow disk read shows.
+    private static func benchDiskDelay() async {
+        #if DEBUG
+        if let ms = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_DISK_DELAY_MS"].flatMap(Int.init), ms > 0 {
+            try? await Task.sleep(for: .milliseconds(ms))
+        }
+        #endif
+    }
+
     /// The reader reached the oldest turn shown: the source reads the page before it.
     public func loadEarlier() {
         guard hasEarlierHistory, !isLoadingEarlier, !isSeeking else { return }
@@ -1455,6 +1465,7 @@ public final class AgentChatStore {
         if let spill, turnsOnDisk > 0 {
             isPoppingEarlier = true
             Task { @MainActor [weak self] in
+                await Self.benchDiskDelay()
                 let page = await spill.pop()
                 self?.restoreSpilled(page)
             }
@@ -1850,6 +1861,7 @@ public final class AgentChatStore {
         guard newerOnDisk > 0, !isLoadingNewer, !isPoppingEarlier, let newerSpill else { return }
         isLoadingNewer = true
         Task { @MainActor [weak self] in
+            await Self.benchDiskDelay()
             let page = await newerSpill.popBottom()
             self?.restoreNewer(page.reversed())
         }

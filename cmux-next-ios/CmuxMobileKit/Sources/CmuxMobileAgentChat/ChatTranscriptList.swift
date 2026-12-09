@@ -743,10 +743,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var committedTurns: Set<String> = []
     /// The spinners at the rows' top and bottom edges while a page is waited for (`placeEdgeSpinners`).
     let edgeSpinners = ChatEdgeSpinners()
+    /// Called at the end of each reload, after the reader's rows are held where they were.
+    var reloaded: (() -> Void)?
     /// An edge waits for a page: the spinners are placed again as the list scrolls.
     private var edgeWaits = false
     /// Steady: turns built but not in the list yet.
     private(set) var steadyWaitingTurns = 0
+    #if DEBUG
+    /// The block changed in this reload (the bench's `block` line): the room before, and the
+    /// reader's first row with where it was on screen.
+    private var edgeBlockChange: (before: CGFloat, after: CGFloat, row: String, y: CGFloat)?
+    #endif
     /// Steady: turns after the last one in the list that wait for their heights (a page of newer
     /// turns read back from disk).
     private(set) var steadyWaitingBelow = 0
@@ -1060,6 +1067,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// be held by: what is missing stays as room until a later reload can take it.
     func keepEdgeBlocks(older waitingAbove: Bool, newer waitingBelow: Bool, anchors: [(id: String, top: CGFloat)], offset: CGFloat) {
         guard steady != nil, source.pagesHistory else { return }
+        #if DEBUG
+        let was = layout.room
+        defer {
+            if loaded, layout.room != was, let held = anchors.first {
+                edgeBlockChange = (was.before, was.after, held.id, held.top - offset)
+            }
+        }
+        #endif
         let older = store.hasEarlierHistory || waitingAbove
         let newer = store.newerOnDisk > 0 || waitingBelow
         let first = layout.items.first?.gap ?? 0
@@ -1080,6 +1095,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         layout.room = room
     }
+
+    #if DEBUG
+    /// The reader's row after the reload that changed the block: where it is on screen now.
+    func noteEdgeBlockChange() {
+        guard let change = edgeBlockChange else { return }
+        edgeBlockChange = nil
+        let y = layout.top(of: change.row).map { $0 - collectionView.contentOffset.y }
+        ChatPerfSignal.event("chat.edgeBlock", String(format: "before %.0f>%.0f after %.0f>%.0f row %@ y %.1f>%@ first %@ atTop %d",
+                                                      change.before, layout.room.before, change.after, layout.room.after, change.row, change.y,
+                                                      y.map { String(format: "%.1f", $0) } ?? "gone", shownIDs.first ?? "-",
+                                                      collectionView.contentOffset.y <= topRest - collectionView.adjustedContentInset.top + 0.5 ? 1 : 0))
+    }
+    #endif
 
     /// Where the list rests at its top: the rows' top, with the paging block in sight above them
     /// while it is kept.
@@ -1792,6 +1820,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             break
         }
         #if DEBUG
+        noteEdgeBlockChange()
         let anchorShift = anchor.flatMap { held in layout.top(of: held.id).map { $0 - held.top } } ?? 0
         ChatMotionLog.note(String(format: "agent reload rows=%d changed=%d anchor=%.1f height=%.1f inh=%.3f", ids.count, changed.count,
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
@@ -1809,6 +1838,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // A reader on their way to a far place (over the room, or held at the rows' end while page
         // after page goes in): the pages behind them go to disk.
         if length != nil, store.turns.count > 2 * AgentChatStore.windowTrigger { spillAroundReader(factor: 2) }
+        reloaded?()
         placeEdgeSpinners()
         // After the layout pass that places what this reload put in.
         if (source.pagesHistory && store.hasEarlierHistory && !store.isLoadingEarlier) || source.earlier?.canLoad() == true
