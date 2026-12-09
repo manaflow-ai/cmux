@@ -5987,7 +5987,6 @@ button.menu-disclosure {
   color: color-mix(in srgb, currentColor 62%, transparent);
   font: inherit;
   font-size: var(--text-detail);
-  cursor: pointer;
 }
 
 .models-link-button:hover:not(:disabled) {
