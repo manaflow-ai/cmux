@@ -418,9 +418,6 @@ async function run(): Promise<Reading> {
       ws.on("close", () => consoleTail.push(`ws close: ${ws.url()}`.slice(0, 200)));
       ws.on("socketerror", (e) => consoleTail.push(`ws error: ${e}`.slice(0, 200)));
     });
-    page.on("response", (r) => {
-      if (r.status() >= 400) consoleTail.push(`http ${r.status()}: ${r.url()}`.slice(0, 300));
-    });
     await page.goto(url);
     try {
       await page.locator(PAINTER === "dom-floor" ? "#painter" : ".acpmux-scroll").waitFor({ timeout: 120_000 });
