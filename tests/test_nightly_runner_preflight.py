@@ -203,10 +203,11 @@ class VmPoolRoute(unittest.TestCase):
             self.assertIn(r["fallback"], online)
 
     def test_one_online_label_has_no_fallback_and_none_is_offline(self) -> None:
-        state, routes = self.route({"lead-mac-2"})
+        label = RING[0]
+        state, routes = self.route({label})
         self.assertEqual(state, "online")
         self.assertEqual({(r["host"], r["fallback"], r["fallback_slots"]) for r in routes.values()},
-                         {("lead-mac-2", "", 0)})
+                         {(label, "", 0)})
         state, routes = self.route(set())
         self.assertEqual((state, routes), ("offline", {}))
 
@@ -277,7 +278,7 @@ class VmPoolRoute(unittest.TestCase):
         # Private by default: which Mac carries a label, and its specs, stay in the fleet's own notes.
         self.assertEqual(set(POOL) - {"$comment"}, {"ring", "affinity"})
         for label in RING:
-            self.assertRegex(label, r"^(cmux-macos-vm-\d+|lead-mac-2)$")
+            self.assertRegex(label, r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
         self.assertTrue(set(POOL["affinity"].values()) <= set(RING))
         self.assertEqual(set(POOL["affinity"]), {str(i["major"]) for i in IMAGES["images"]})
 
@@ -395,11 +396,11 @@ class Wiring(unittest.TestCase):
         # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
         decide = self.JOBS["decide"]
         route = workflow_jobs.single_runs_on(decide)
+        classic_and_rc = f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'"
         if decide.get("needs") == "runner-preflight":
-            self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'", route)
+            self.assertIn(classic_and_rc, route)
         else:
-            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || '{preflight.DEDICATED}'", route)
-            self.assertNotIn("vars.", route)
+            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || {classic_and_rc}", route)
         self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 

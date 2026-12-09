@@ -223,13 +223,22 @@ def lease_bound_seconds(job: str) -> int:
     return 60 * LEASE_BOUND_MINUTES.get(job, LEASE_BOUND_DEFAULT_MINUTES)
 
 
-def take_lease(state: Path) -> None:
+def yield_tree(why: str) -> bool:
+    """take_lease's answer when it may not have the tree: this job builds from empty DerivedData in its own
+    workspace and leaves the kept tree and its lease alone. A held tree costs a cold build, never a red run."""
+    print(f'::warning title=nightly build state::{why}; this job builds from empty DerivedData in its own workspace '
+          '(nightly-next-one never shares its kept tree)', flush=True)
+    return False
+
+
+def take_lease(state: Path) -> bool:
     """Hold the one-job tree for this job, under an flock of the lease file, so the tree is never shared
     concurrently; release_lease ends it. While another live job (its Runner.Worker still runs) holds it, wait
     for it, up to the holder's own bound (the deadline its lease records: its start plus its job's
     timeout-minutes) and never past this job's own bound less LEASE_WAIT_HEADROOM_SECONDS. A holder alive past
     its deadline is hung, and a holder whose lease records no deadline (written before deadlines were) has no
-    bound to wait for: both are refused at once. Why: run 48282852235's nightly-next-prebuild failed at once on
+    bound to wait for: both are refused at once. Refused, or still held when the wait ends: False (yield_tree),
+    and the caller builds cold in its own workspace; True once this job holds the tree. Why: run 48282852235's nightly-next-prebuild failed at once on
     run 48277063102's live prebuild, which ended 3 min later, and the fixed 900 s wait before this gave up on a
     prebuild with up to 45 min left (2026-12-09)."""
     import fcntl
@@ -261,21 +270,18 @@ def take_lease(state: Path) -> None:
                     lease.seek(0)
                     lease.truncate()
                     lease.write(json.dumps(me, sort_keys=True))
-                    return
+                    return True
                 busy = f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")})'
                 if not isinstance(holder.get('deadline'), int):
-                    raise SystemExit(f'::error title=nightly build state::{busy}, whose lease records no bound; '
-                                     'nightly-next-one never shares its kept tree')
+                    return yield_tree(f'{busy}, whose lease records no bound')
         now = time.time()
         deadline = holder.get('deadline')
         if deadline is not None and now >= deadline:
-            raise SystemExit(f'::error title=nightly build state::{busy}, alive past its own bound '
-                             f'({time.strftime("%H:%M:%SZ", time.gmtime(deadline))}); nightly-next-one never '
-                             'shares its kept tree')
+            return yield_tree(f'{busy}, alive past its own bound '
+                              f'({time.strftime("%H:%M:%SZ", time.gmtime(deadline))})')
         end = min(deadline, own_end) if deadline is not None else own_end
         if now >= end:
-            raise SystemExit(f'::error title=nightly build state::{busy} after waiting {int(now - started)} s; '
-                             'nightly-next-one never shares its kept tree')
+            return yield_tree(f'{busy} after waiting {int(now - started)} s')
         if not announced:
             print(f'{busy}; waiting for it until {time.strftime("%H:%M:%SZ", time.gmtime(end))}', flush=True)
             announced = True
@@ -518,7 +524,12 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
         runner_state.mkdir(parents=True, exist_ok=True)
         for private in (home / STATE_ROOT, runner_state):
             private.chmod(0o700)
-        take_lease(runner_state)
+        if not take_lease(runner_state):
+            # Refused or held past the wait: no kept state, no host build root. main writes no
+            # CMUX_NIGHTLY_HOST_BUILD_ROOT, so the Release build uses the empty build-universal
+            # app-start-release-derived-data-empty.sh made; mark-built, release and finish-host find nothing of
+            # this job's to record.
+            return False
     derived = workspace / 'build-universal'
     remove(derived)
     identity = hashlib.sha256(f'{workspace.resolve()}\n{toolchain}'.encode()).hexdigest()[:32]

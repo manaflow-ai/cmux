@@ -124,6 +124,42 @@ def go_timeouts(lines) -> list[str]:
         elif text.startswith("ok  \t"):
             bound = None
     return found
+
+
+# go test's compile failure: `# PKG [PKG.test]` (or `# PKG`), the compiler's `FILE.go:L:C: MESSAGE` lines (a CI gate
+# may re-print each as `##[error]FILE.go:...`), and, anywhere in the log (go test prints the package verdicts in
+# order and the build output after them), `FAIL\tPKG [build failed]`. The package line names no test, so it read as
+# unnamed and was never excused, even when base failed to compile the same way: cmuxterm-hq#52519 at 78cc5e14
+# (2026-12-09, run 48314665884) and main both failed cmd/controller with `undefined: clientbundle.AgentHosts` at the
+# same two lines. Its failure is `PKG: build failed: ERRORS`, the compiler's lines sorted and joined whole (file, line,
+# column and message), so it is excused only when base printed exactly those lines for that package; a package line
+# with no compiler line under its header stays unnamed.
+GO_BUILD_HEADER = re.compile(r"^# (\S+)(?: \[\S+\])?\s*$")
+GO_COMPILE_ERROR = re.compile(r"^(?:##\[error\])?(\S+\.go:\d+(?::\d+)?: \S.*?)\s*$")
+GO_BUILD_FAILED = re.compile(r"^FAIL\t(\S+) \[build failed\]\s*$")
+
+
+def go_compile_errors(lines) -> dict[str, list[str]]:
+    """{PKG: the compiler's error lines under its `# PKG` header (GO_COMPILE_ERROR), sorted}, for each header."""
+    found: dict[str, set[str]] = {}
+    pkg = None
+    for text in lines:
+        if match := GO_BUILD_HEADER.match(text):
+            pkg = match.group(1)
+            continue
+        if pkg is not None and (match := GO_COMPILE_ERROR.match(text)):
+            found.setdefault(pkg, set()).add(match.group(1))
+            continue
+        pkg = None
+    return {name: sorted(errors) for name, errors in found.items()}
+
+
+def go_build_failures(lines) -> list[str]:
+    """`PKG: build failed: ERRORS`, once per `FAIL\tPKG [build failed]` line whose package printed compiler lines."""
+    lines = list(lines)
+    errors = go_compile_errors(lines)
+    return [f"{match.group(1)}: build failed: {'; '.join(errors[match.group(1)])}" for text in lines
+            if (match := GO_BUILD_FAILED.match(text)) and errors.get(match.group(1))]
 # Where a display-named Swift Testing failure recorded its issue: `✘ Test "name" recorded an issue [with N
 # arguments ...] at <File>.swift:<line>:<col>: <expectation text>`. A `@Test("...")` name prints with no suite,
 # and suites run interleaved (three were open at once in
@@ -586,6 +622,7 @@ def failed_names(lines: list[str]) -> set[str]:
         if match := XCRESULT_FAILED.match(text):
             found.add(f"{match.group(1)}.{match.group(2)}")
     found.update(go_timeouts(outer_lines(lines)))
+    found.update(go_build_failures(outer_lines(lines)))
     return found
 
 
@@ -741,6 +778,7 @@ def runner_unnamed(lines: list[str]) -> list[str]:
     listing = False
     cargo_listed: set | None = None  # the names under cargo's last `failures:` heading, while only names follow it
     go_timeout = False  # a go test deadline panic since the last package line (go_timeouts)
+    compiled = go_compile_errors(outer_lines(lines))  # they name a build failure's package line (go_build_failures)
     for text in outer_lines(lines):  # a failed cargo test's own output is not the job's (cargo_captured)
         if text.startswith(TAP_MARKER):
             continue
@@ -775,7 +813,9 @@ def runner_unnamed(lines: list[str]) -> list[str]:
             go_timeout = True  # the package line it ends is named by it (go_timeouts)
         elif GO_PACKAGE_FAILED.match(text):
             # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed.
-            if not since["go"] and not (go_timeout and GO_PACKAGE.match(text)):
+            built = GO_BUILD_FAILED.match(text)
+            if not since["go"] and not (go_timeout and GO_PACKAGE.match(text)) and \
+                    not (built and compiled.get(built.group(1))):
                 found.append(text)
             since["go"] = 0
             go_timeout = False
@@ -857,6 +897,7 @@ def failed_tests(lines: list[str], unnamed: list | None = None, steps: list[list
             continue
         counted.update(failed_names([text]))
     counted.update(go_timeouts(outer_lines(lines)))
+    counted.update(go_build_failures(outer_lines(lines)))
     bun = Result()
     read_bun(lines, bun, steps)  # STEPS: LINES split by step, so no bun state crosses one
     if unnamed is not None:
