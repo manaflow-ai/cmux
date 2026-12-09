@@ -1,102 +1,71 @@
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
-use cmux_pool_pod::slots::Output;
+use serde_json::{Value, json};
 
 use super::*;
 
-/// systemd's slice states (frozen or not) and the pod roots, the way a host keeps them.
-#[derive(Default)]
-struct Host {
-    slices: RefCell<BTreeMap<String, bool>>,
-    dirs: RefCell<BTreeSet<String>>,
-    files: RefCell<BTreeMap<String, Vec<u8>>>,
-    /// Each `run_env` call: its argv and the env it was handed.
-    env: RefCell<Vec<(Vec<String>, Vec<(String, String)>)>>,
+/// Each run the driver made: its request and the environment it handed the program.
+type Runs = Arc<Mutex<Vec<(Value, Vec<(String, String)>)>>>;
+
+/// A stand-in for the program: keeps slot states the way it reports them.
+fn fake(runs: Runs) -> Program {
+    let slots: Mutex<BTreeMap<String, &'static str>> = Mutex::default();
+    Box::new(move |request: &Value, env: &[(&str, &str)]| {
+        runs.lock().unwrap().push((
+            request.clone(),
+            env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+        ));
+        let mut slots = slots.lock().unwrap();
+        let slot = request["slot"].as_str().unwrap_or_default().to_owned();
+        let state = |s: &str| Ok(json!({ "state": s }));
+        match request["verb"].as_str().unwrap() {
+            "create" => state(slots.entry(slot).or_insert("running")),
+            "pause" => {
+                let to = if request["mode"] == "disk" { "stopped" } else { "paused" };
+                let Some(s) = slots.get_mut(&slot) else {
+                    return Ok(json!({ "error": "no slot" }));
+                };
+                if *s != "stopped" {
+                    *s = to;
+                }
+                state(s)
+            }
+            "resume" => {
+                slots.insert(slot, "running");
+                state("running")
+            }
+            "destroy" => {
+                slots.remove(&slot);
+                Ok(json!({}))
+            }
+            "list" => Ok(json!({
+                "slots": slots
+                    .iter()
+                    .map(|(n, s)| json!({ "name": n, "state": s }))
+                    .chain([json!({ "name": "-not-a-slot", "state": "running" })])
+                    .collect::<Vec<_>>(),
+            })),
+            other => panic!("unexpected verb {other}"),
+        }
+    })
 }
 
-impl HostRunner for &Host {
-    fn run_env(
-        &self,
-        argv: &[String],
-        stdin: &[u8],
-        env: &[(&str, &str)],
-    ) -> Result<Output, String> {
-        let pairs: Vec<(String, String)> =
-            env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-        self.env.borrow_mut().push((argv.to_vec(), pairs));
-        self.run(argv, stdin)
-    }
-
-    fn run(&self, argv: &[String], stdin: &[u8]) -> Result<Output, String> {
-        let ok = |out: String| Ok(Output { code: 0, stdout: out.into(), stderr: Vec::new() });
-        let a: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let set = |unit: &str, frozen: bool| {
-            if let Some(f) = self.slices.borrow_mut().get_mut(unit) {
-                *f = frozen;
-            }
-        };
-        match a.as_slice() {
-            ["systemd-run", rest @ ..] => {
-                let slice = rest.iter().find_map(|x| x.strip_prefix("--slice=")).unwrap();
-                self.slices.borrow_mut().insert(slice.to_owned(), false);
-                ok(String::new())
-            }
-            ["systemctl", "--user", "show", _, _holder, unit] => {
-                let block = match self.slices.borrow().get(*unit) {
-                    Some(true) => "ActiveState=active\nFreezerState=frozen\n",
-                    Some(false) => "ActiveState=active\nFreezerState=running\n",
-                    None => "ActiveState=inactive\n",
-                };
-                ok(format!("{block}\n{block}"))
-            }
-            ["systemctl", "--user", "freeze", unit] => {
-                set(unit, true);
-                ok(String::new())
-            }
-            ["systemctl", "--user", "thaw", unit] => {
-                set(unit, false);
-                ok(String::new())
-            }
-            ["systemctl", "--user", "stop", unit] => {
-                self.slices.borrow_mut().remove(*unit);
-                ok(String::new())
-            }
-            ["systemctl", "--user", "set-property", ..] => ok(String::new()),
-            ["test", "-d", dir] => Ok(Output {
-                code: i32::from(!self.dirs.borrow().contains(*dir)),
-                ..Output::default()
-            }),
-            ["cat", "--", path] => match self.files.borrow().get(*path) {
-                Some(b) => Ok(Output { code: 0, stdout: b.clone(), stderr: Vec::new() }),
-                None => Ok(Output { code: 1, ..Output::default() }),
-            },
-            ["sh", "-c", _, "sh", root, meta] => {
-                self.dirs.borrow_mut().insert((*root).to_owned());
-                self.files.borrow_mut().insert((*meta).to_owned(), stdin.to_vec());
-                ok(String::new())
-            }
-            ["rm", "-rf", "--", root, meta] => {
-                self.dirs.borrow_mut().remove(*root);
-                self.files.borrow_mut().remove(*meta);
-                ok(String::new())
-            }
-            ["ls", "-1", "--", dir] => ok(self
-                .dirs
-                .borrow()
-                .iter()
-                .filter_map(|d| d.strip_prefix(&format!("{dir}/")))
-                .map(|n| format!("{n}\n"))
-                .collect()),
-            other => panic!("unexpected {other:?}"),
-        }
-    }
+fn driver(runs: &Runs) -> PodsDriver {
+    let config = PodsConfig {
+        dir: "/srv/pods/".to_owned(),
+        init: Some(("acpmux".to_owned(), vec!["daemon".to_owned()])),
+        pass_env: vec!["ANTHROPIC_API_KEY".to_owned()],
+        binds: vec!["/opt/harness".to_owned()],
+        ..PodsConfig::default()
+    };
+    PodsDriver::with_program(config, fake(runs.clone()))
 }
 
 #[test]
 fn host_agent_verbs_drive_pods_and_list_reads_them_back() {
-    let host = Host::default();
-    let d = PodsDriver::new(PodSlots::new(&host, "/srv/pods"));
+    let runs = Runs::default();
+    let d = driver(&runs);
     let a = SlotName::parse("lane-a").unwrap();
     let spec = SlotSpec { vcpus: 1, memory_mib: 512, disk_gib: 40, join: None };
     assert_eq!(d.create(&a, &spec).unwrap(), SlotState::Running);
@@ -106,6 +75,7 @@ fn host_agent_verbs_drive_pods_and_list_reads_them_back() {
     assert_eq!(d.resume(&a).unwrap(), SlotState::Running);
     // No RAM image: a disk pause keeps the root and reports Stopped, never Saved.
     assert_eq!(d.pause(&a, PauseMode::Disk).unwrap(), SlotState::Stopped);
+    // A name the host agent cannot address is not one of its slots.
     let listed = d.list().unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].name.as_str(), listed[0].state), ("lane-a", SlotState::Stopped));
@@ -113,12 +83,49 @@ fn host_agent_verbs_drive_pods_and_list_reads_them_back() {
     d.destroy(&a).unwrap();
     d.destroy(&a).unwrap();
     assert!(d.list().unwrap().is_empty());
+
+    let runs = runs.lock().unwrap();
+    let create = &runs[0].0;
+    assert_eq!(
+        create,
+        &json!({
+            "dir": "/srv/pods",
+            "init": { "program": "acpmux", "args": ["daemon"] },
+            "passEnv": ["ANTHROPIC_API_KEY"],
+            "binds": ["/opt/harness"],
+            "verb": "create",
+            "slot": "lane-a",
+            "vcpus": 1,
+            "memoryMib": 512,
+            "env": [],
+        })
+    );
+    assert_eq!(runs[2].0["mode"], "memory");
+    assert_eq!(runs[4].0["mode"], "disk");
 }
 
 #[test]
-fn a_hub_minted_join_token_reaches_the_pods_init_by_name_only() {
-    let host = Host::default();
-    let d = PodsDriver::new(PodSlots::new(&host, "/srv/pods"));
+fn a_program_error_is_the_verbs_error() {
+    let runs = Runs::default();
+    let d = driver(&runs);
+    let err = d.pause(&SlotName::parse("lane-x").unwrap(), PauseMode::Memory).unwrap_err();
+    assert_eq!(err.to_string(), "no slot");
+}
+
+#[test]
+fn without_the_program_a_verb_fails_and_names_it() {
+    let d = PodsDriver::with_program(
+        PodsConfig { dir: "/srv/pods".to_owned(), ..PodsConfig::default() },
+        Box::new(|_, _| run_program_at("/nonexistent/cmux-pool-pod", &json!({}), &[])),
+    );
+    let err = d.list().unwrap_err();
+    assert!(format!("{err:#}").contains("cmux-pool-pod"), "{err:#}");
+}
+
+#[test]
+fn a_hub_minted_join_token_reaches_the_program_by_name_only() {
+    let runs = Runs::default();
+    let d = driver(&runs);
     let a = SlotName::parse("lane-j").unwrap();
     let join = crate::hypervisor::ChildJoin::new(
         "https://hub.example",
@@ -126,13 +133,11 @@ fn a_hub_minted_join_token_reaches_the_pods_init_by_name_only() {
     );
     let spec = SlotSpec { join: Some(join), ..SlotSpec::default() };
     assert_eq!(d.create(&a, &spec).unwrap(), SlotState::Running);
-    let sent = host.env.borrow();
-    assert_eq!(sent.len(), 1);
-    let (argv, env) = &sent[0];
-    let line = argv.join(" ");
-    assert!(line.starts_with("systemd-run "), "{line}");
-    assert!(line.contains("--setenv=CMUX_JOIN_TOKEN --setenv=CMUX_JOIN_HUB --"), "{line}");
-    assert!(!line.contains("cmj_child_secret"), "{line}");
+    let runs = runs.lock().unwrap();
+    assert_eq!(runs.len(), 1);
+    let (request, env) = &runs[0];
+    assert_eq!(request["env"], json!(["CMUX_JOIN_TOKEN", "CMUX_JOIN_HUB"]));
+    assert!(!request.to_string().contains("cmj_child_secret"), "{request}");
     assert_eq!(
         env,
         &vec![
