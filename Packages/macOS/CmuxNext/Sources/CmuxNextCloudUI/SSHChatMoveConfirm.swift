@@ -46,7 +46,8 @@ extension SSHChatMoveStrings {
 
 /// A lone chat's sidebar row's Move to <machine> (Leo, 2026-12-08: "do we want to eb able to do mac to mac transfers?"):
 /// one catalog row of `action` per place, on the chat's tab `tab` of `machine`; nil when there is nowhere to go.
-@MainActor public enum ChatMoveMenu {
+@MainActor public struct ChatMoveMenu {
+    public init() {}
     public static func item(_ registry: ActionRegistry, action: ActionID, tab: String, machine: String, rows: [(id: String, label: String)]) -> NSMenuItem? {
         guard !rows.isEmpty, let parent = registry.makeMenuItem(for: action) else { return nil }
         let menu = NSMenu()
