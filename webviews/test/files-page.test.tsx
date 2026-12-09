@@ -365,3 +365,140 @@ test("a copy failure that arrives after the selection moved or a newer copy bega
   await Promise.all([older, newer]);
   expect(store.getSnapshot().notice).toBeUndefined();
 });
+
+test("creates folders, opens initialFile on start, and applies git status badges", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const files = structuredClone(sampleTree);
+  const provider = new MockFilesProvider(files, {
+    folder: "/Users/you/code/app",
+    name: "app",
+    initialFile: "docs/setup.md",
+  });
+  provider.gitStatuses = {
+    "README.md": "M",
+    "src/main.ts": "A",
+    docs: "U",
+  };
+  const store = new FilesStore(provider);
+
+  await store.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(store.getSnapshot().activeFile?.path).toBe("docs/setup.md");
+  expect(store.getSnapshot().rows.find((row) => row.path === "README.md")?.git).toBe("M");
+  expect(store.getSnapshot().rows.find((row) => row.path === "docs/setup.md")?.git).toBe("U");
+
+  const created = await store.createFolder("src", "hooks");
+  expect(created).toBe(true);
+  expect(store.getSnapshot().selected).toBe("src/hooks");
+  expect(store.getSnapshot().rows.some((row) => row.path === "src/hooks" && row.kind === "directory")).toBe(true);
+
+  const duplicate = await store.createFolder("src", "hooks");
+  expect(duplicate).toBe(false);
+  expect(store.getSnapshot().notice).toBe("A folder with that name already exists.");
+});
+
+test("renders empty state when tab has no folder, opens chosen/recent folders, and triggers native drag", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { FilesPage } = await import("../src/pages/files/FilesPage");
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const { createStrings } = await import("../src/pages/shared/i18n");
+  const table = (await import("../src/pages/files/generated/strings.json")).default;
+  const provider = new MockFilesProvider(structuredClone(sampleTree), {
+    folder: null,
+    name: null,
+    home: "/Users/you",
+  });
+  provider.recentFolders = [
+    { path: "/Users/you/code/app", name: "app", openedAt: 2000 },
+    { path: "/Users/you/code/web", name: "web", openedAt: 1000 },
+  ];
+  provider.pickedFolder = { folder: "/Users/you/code/picked", name: "picked" };
+  const store = new FilesStore(provider);
+  act(() => root?.unmount());
+  root = createRoot(host);
+  act(() => root!.render(<FilesPage store={store} strings={createStrings(table)} />));
+  await act(() => store.start());
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
+  expect(host.querySelector(".fv-empty-title")?.textContent).toBe("Open a folder");
+  expect(host.textContent).toContain("Recent Folders");
+  expect(host.textContent).toContain("app");
+
+  await act(() => store.openFolder("/Users/you/code/app"));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/app");
+  expect(host.querySelector(".fv-sb-root")?.textContent).toBe("app");
+
+  const { FilesOps } = await import("../src/pages/files/types");
+  const baseCall = provider.call.bind(provider);
+  let resolveDrag: (() => void) | undefined;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.startDrag) {
+      await baseCall(op, params);
+      await new Promise<void>((resolve) => {
+        resolveDrag = resolve;
+      });
+      return { awaited: true };
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  act(() => store.startDrag("src"));
+  expect(store.getSnapshot().draggingPath).toBe("src");
+  expect(host.querySelector(".fv-root")?.getAttribute("data-dragging")).toBe("true");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resolveDrag?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(store.getSnapshot().draggingPath).toBeUndefined();
+  expect(host.querySelector(".fv-root")?.getAttribute("data-dragging")).toBeNull();
+
+  act(() => store.startDragFolder("/Users/you/code/web"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resolveDrag?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(provider.dragged).toEqual(["src", "/Users/you/code/web"]);
+
+  await act(() => store.chooseFolder());
+  expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/picked");
+});
+
+test("ranks visible search matches above dotfolders and navigates Back/Forward across opened folders", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(
+    {
+      ".acpmux": { "acpmux.bg-8f213de250e8.lock": null },
+      ".capy": { device: {} },
+      Desktop: {},
+      Developer: { "design-lab": {} },
+    },
+    { folder: "/Users/lucas", name: "lucas", home: "/Users/lucas" },
+  );
+  const store = new FilesStore(provider);
+  await store.start();
+  store.prefetchForSearch();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const hits = store.searchEntries("de").map((h) => h.path);
+  expect(hits.slice(0, 3)).toEqual(["Desktop", "Developer", "Developer/design-lab"]);
+  expect(hits).not.toContain(".acpmux/acpmux.bg-8f213de250e8.lock");
+
+  await store.openFolder("/Users/lucas/Developer");
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas/Developer");
+  expect(store.getSnapshot().canGoBack).toBe(true);
+
+  store.goBack();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas");
+  expect(store.getSnapshot().canGoForward).toBe(true);
+
+  store.goForward();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas/Developer");
+});

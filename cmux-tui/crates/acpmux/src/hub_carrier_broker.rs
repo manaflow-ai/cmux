@@ -101,6 +101,9 @@ const FIRST_LINE_WAIT: Duration = Duration::from_secs(60);
 /// small whatever a machine sends.
 const LANE_KEY_MAX: usize = 128;
 
+/// The longest a `fetch_id` is kept as a charge key (longer is cut).
+const FETCH_ID_MAX: usize = 64;
+
 /// The most caller rows (in-flight or in a rate window) kept before idle ones are dropped.
 const CALLER_ROWS_PRUNE_AT: usize = 1024;
 
@@ -242,6 +245,23 @@ struct Machine {
 struct Row {
     inflight: usize,
     started: VecDeque<Instant>,
+    /// The fetches charged in this window, each with when: a call of one already here is not
+    /// charged again. One `git fetch` through git-remote-lanegh is many `upload_pack` calls (an
+    /// advertisement, then a request per batch of wants); counted one by one, a machine's lazy
+    /// blob reads spent the 120-a-minute bulk count of its one lane key and its fetches got
+    /// "this lane's bulk calls this minute are spent" (2026-12-06 16:27Z).
+    fetches: VecDeque<(Instant, String)>,
+}
+
+impl Row {
+    fn age_out(&mut self, now: Instant) {
+        while self.started.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
+            self.started.pop_front();
+        }
+        while self.fetches.front().is_some_and(|(t, _)| now.duration_since(*t) >= WINDOW) {
+            self.fetches.pop_front();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -311,6 +331,20 @@ impl Budget {
         cost: Cost,
         now: Instant,
     ) -> Result<Admitted, Busy> {
+        self.admit_in(machine, lane, cost, None, now)
+    }
+
+    /// [`Self::admit`] for a call that is part of `fetch` (its `fetch_id`): the first call of a
+    /// fetch in a window counts toward the caller's minute, the rest of it do not. Every call
+    /// still holds a slot while it runs, so the in-flight caps are unchanged.
+    pub fn admit_in(
+        self: &Arc<Self>,
+        machine: &str,
+        lane: &str,
+        cost: Cost,
+        fetch: Option<&str>,
+        now: Instant,
+    ) -> Result<Admitted, Busy> {
         let l = &self.limits;
         let (slots, inflight_cap, per_min) = match cost {
             Cost::Cheap => (l.cheap_slots, l.caller_cheap_inflight, l.caller_cheap_per_min),
@@ -320,9 +354,7 @@ impl Budget {
         let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
         if table.callers.len() >= CALLER_ROWS_PRUNE_AT {
             table.callers.retain(|_, row| {
-                while row.started.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
-                    row.started.pop_front();
-                }
+                row.age_out(now);
                 row.inflight > 0 || !row.started.is_empty()
             });
         }
@@ -332,10 +364,10 @@ impl Budget {
         });
         let key = (machine.to_owned(), lane.clone(), cost);
         let row = table.callers.entry(key.clone()).or_default();
-        while row.started.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
-            row.started.pop_front();
-        }
-        let refuse = if row.started.len() >= per_min {
+        row.age_out(now);
+        let fetch: Option<String> = fetch.map(|f| f.chars().take(FETCH_ID_MAX).collect());
+        let charged = fetch.as_ref().is_some_and(|f| row.fetches.iter().any(|(_, g)| g == f));
+        let refuse = if !charged && row.started.len() >= per_min {
             let oldest = row.started.front().copied().unwrap_or(now);
             let wait = WINDOW.saturating_sub(now.duration_since(oldest)).as_secs_f64().ceil();
             Some(Busy { why: Refused::CallerRate, retry_after_s: (wait as u64).max(1) })
@@ -353,7 +385,12 @@ impl Budget {
             return Err(busy);
         }
         row.inflight += 1;
-        row.started.push_back(now);
+        if !charged {
+            row.started.push_back(now);
+            if let Some(fetch) = fetch {
+                row.fetches.push_back((now, fetch));
+            }
+        }
         let m = table.machines.entry(machine.to_owned()).or_default();
         match cost {
             Cost::Cheap => m.cheap += 1,
@@ -369,15 +406,19 @@ impl Budget {
 pub struct Classified {
     pub cost: Cost,
     pub lane: String,
+    /// The `fetch_id` the call names (git-remote-lanegh sends one per git fetch), if any.
+    pub fetch: Option<String>,
 }
 
 /// Classify a first request line: `{"op":"ping"}` and a `call` of a [`CHEAP_TOOLS`] tool are
 /// cheap; every other op, tool or line that does not parse is bulk.
 pub fn classify(first: &[u8]) -> Classified {
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(first) else {
-        return Classified { cost: Cost::Bulk, lane: String::new() };
+        return Classified { cost: Cost::Bulk, lane: String::new(), fetch: None };
     };
     let lane = v.get("lane").and_then(|l| l.as_str()).unwrap_or_default().to_owned();
+    let fetch =
+        v.get("fetch_id").and_then(|f| f.as_str()).filter(|f| !f.is_empty()).map(str::to_owned);
     let cheap = match v.get("op").and_then(|o| o.as_str()) {
         Some("ping") => true,
         Some("call") => {
@@ -385,7 +426,7 @@ pub fn classify(first: &[u8]) -> Classified {
         }
         _ => false,
     };
-    Classified { cost: if cheap { Cost::Cheap } else { Cost::Bulk }, lane }
+    Classified { cost: if cheap { Cost::Cheap } else { Cost::Bulk }, lane, fetch }
 }
 
 /// Read the stream until its first newline (the bytes read, including any past it), or `None`
@@ -419,8 +460,8 @@ where
 {
     let Some(first) = read_first_line(&mut client).await else { return };
     let line = first.split(|b| *b == b'\n').next().unwrap_or_default();
-    let Classified { cost, lane } = classify(line);
-    let _admitted = match budget.admit(&machine, &lane, cost, Instant::now()) {
+    let Classified { cost, lane, fetch } = classify(line);
+    let _admitted = match budget.admit_in(&machine, &lane, cost, fetch.as_deref(), Instant::now()) {
         Ok(admitted) => admitted,
         Err(busy) => {
             tracing::warn!(

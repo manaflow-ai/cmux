@@ -1,21 +1,24 @@
 # Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
 # Adding a label here needs a live runner behind it.
 cmux-fleet-linux-x64
-cmux-gcp-build-jit-x64
-cmux-gcp-deploy-jit-x64
-cmux-gcp-gate-jit-x64
-cmux-gcp-lane-build-x64
-cmux-gcp-nightly-jit-x64
-cmux-gcp-nightly-x64
-cmux-gcp-perf-jit-x64
-cmux-gcp-pr-control-jit-x64
-cmux-gcp-queue-jit-x64
-cmux-gcp-repair-jit-x64
-cmux-gcp-secret-jit-x64
+cmux-need-build-l
+cmux-need-secret-deploy
+cmux-need-gate
+cmux-need-l
+cmux-need-secret-nightly
+cmux-need-xl
+cmux-need-quiet-m
+cmux-need-gate-control
+cmux-need-gate-queue
+cmux-need-secret-repair
+cmux-need-secret
 cmux-has-netem
 cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
+# Size word l (.github/runner-vocabulary.json): cmux-ci owned_elastic_runners.py serves every size word (TIER_LABELS in
+# its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job.
+cmux-l
 cmux-mac
 cmux-macos-vm-1
 cmux-macos-vm-2

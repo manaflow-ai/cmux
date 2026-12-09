@@ -497,6 +497,113 @@ describe("start, stop, pause, resume", () => {
     expect(calls).toEqual(["admit", "release"]);
   });
 
+  describe("the start's slot ask beside the ownership read", () => {
+    const recording = (answer: () => Promise<{ admitted: true; waitedMs: number; inFlight: number; queued: number } | { admitted: false; reason: "queue_full"; waitedMs: number; inFlight: number; queued: number; retryAfterMs: number }>) => {
+      const calls: Array<string> = [];
+      return {
+        calls,
+        createAdmission: {
+          admit: async (holder: string, _background?: boolean, tenant?: string) => { calls.push(`admit ${holder.split(":")[0]} ${tenant}`); return answer(); },
+          release: async (holder: string) => { calls.push(`release ${holder.split(":")[0]}`); },
+        },
+      };
+    };
+    const granted = async () => ({ admitted: true as const, waitedMs: 0, inFlight: 1, queued: 0 });
+
+    it("asks for the slot while the ownership read is still open, and starts in it", async () => {
+      // The ownership read answers only once the slot was asked for: run in turn (read, then ask) this never answers.
+      let asked = (): void => {};
+      const slotAsked = new Promise<void>((resolve) => { asked = resolve; });
+      const calls: Array<string> = [];
+      const createAdmission = {
+        admit: async (holder: string, _background?: boolean, tenant?: string) => { calls.push(`admit ${holder.split(":")[0]} ${tenant}`); asked(); return { admitted: true as const, waitedMs: 0, inFlight: 1, queued: 0 }; },
+        release: async (holder: string) => { calls.push(`release ${holder.split(":")[0]}`); },
+      };
+      const t = await harness({ perRequest: withRequestConnection, createAdmission, ownershipFindWaits: () => slotAsked });
+      const { vmId } = t.addVm(TENANT_A, "stopped");
+      const key = await t.addKey(TENANT_A, ["vm:write"]);
+
+      const response = await action(t, key, vmId, "start");
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("server-timing")).toMatch(/^upstream;dur=\d+;desc="1 call", own;dur=\d+, rate;dur=\d+, read;dur=\d+, admit;dur=\d+$/);
+      // One slot, asked for as the caller's own tenant, used for the one provider start and given back.
+      expect(calls).toEqual([`admit start ${TENANT_A}`, "release start"]);
+      expect(t.upstream.callsTo("POST", /\/start$/)).toHaveLength(1);
+    });
+
+    it("gives the slot back when the VM is another tenant's, and never starts it", async () => {
+      let asked = (): void => {};
+      const slotAsked = new Promise<void>((resolve) => { asked = resolve; });
+      const { calls, createAdmission } = recording(async () => { asked(); return granted(); });
+      const t = await harness({ perRequest: withRequestConnection, createAdmission, ownershipFindWaits: () => slotAsked });
+      const { vmId } = t.addVm(TENANT_A, "stopped");
+      const keyB = await t.addKey(TENANT_B, ["vm:write"]);
+
+      expect((await action(t, keyB, vmId, "start")).status).toBe(404);
+      expect(calls).toEqual([`admit start ${TENANT_B}`, "release start"]);
+      expect(t.upstream.callsTo("POST", /\/start$/)).toHaveLength(0);
+    });
+
+    it("stops a slot ask still queued when ownership refuses the start", async () => {
+      const calls: Array<string> = [];
+      let asked = (): void => {};
+      const slotAsked = new Promise<void>((resolve) => { asked = resolve; });
+      const createAdmission = {
+        // A queue that never grants: the 404 must not wait on it, and the queued ask is left.
+        admit: () => { calls.push("admit"); asked(); return new Promise<never>(() => {}); },
+        release: async () => { calls.push("release"); },
+      };
+      const t = await harness({ perRequest: withRequestConnection, createAdmission, ownershipFindWaits: () => slotAsked });
+      const { vmId } = t.addVm(TENANT_A, "stopped");
+      const keyB = await t.addKey(TENANT_B, ["vm:write"]);
+
+      expect((await action(t, keyB, vmId, "resume")).status).toBe(404);
+      expect(calls).toEqual(["admit", "release"]);
+    });
+
+    it("never asks for a slot for a caller past the rate limit or without the scope", async () => {
+      const { calls, createAdmission } = recording(granted);
+      const t = await harness({ perRequest: withRequestConnection, createAdmission, ratePerMinute: { write: 1 } });
+      const { vmId } = t.addVm(TENANT_A, "stopped");
+      const key = await t.addKey(TENANT_A, ["vm:write"]);
+      const reader = await t.addKey(TENANT_A, ["vm:read"]);
+
+      expect((await action(t, reader, vmId, "start")).status).toBe(403);
+      expect(calls).toEqual([]);
+      expect((await action(t, key, vmId, "start")).status).toBe(200);
+      expect((await action(t, key, vmId, "start")).status).toBe(429);
+      expect(calls).toEqual([`admit start ${TENANT_A}`, "release start"]);
+    });
+
+    it("gives the slot back when a resume is refused after ownership (the VM is not paused)", async () => {
+      const { calls, createAdmission } = recording(granted);
+      const t = await harness({ perRequest: withRequestConnection, createAdmission });
+      const { vmId } = t.addVm(TENANT_A, "running");
+      const key = await t.addKey(TENANT_A, ["vm:write"]);
+
+      expect((await action(t, key, vmId, "resume")).status).toBe(409);
+      expect(calls).toEqual([`admit start ${TENANT_A}`, "release start"]);
+      expect(t.upstream.callsTo("POST", /\/start$/)).toHaveLength(0);
+    });
+
+    it("answers 404 for another tenant's VM though the queue refused the slot, and 503 for the caller's own", async () => {
+      const { calls, createAdmission } = recording(async () => ({ admitted: false as const, reason: "queue_full" as const, waitedMs: 0, inFlight: 2, queued: 0, retryAfterMs: 1_000 }));
+      const t = await harness({ perRequest: withRequestConnection, createAdmission });
+      const { vmId } = t.addVm(TENANT_A, "stopped");
+      const keyA = await t.addKey(TENANT_A, ["vm:write"]);
+      const keyB = await t.addKey(TENANT_B, ["vm:write"]);
+
+      expect((await action(t, keyB, vmId, "start")).status).toBe(404);
+      expect((await action(t, keyA, vmId, "start")).status).toBe(503);
+      expect(calls.filter((call) => call.startsWith("admit"))).toEqual([`admit start ${TENANT_B}`, `admit start ${TENANT_A}`]);
+      // A refused ask holds no slot, so the caller's own start gives nothing back. (The 404 may leave the queue while
+      // its ask is still unanswered, which is a release of nothing held.)
+      expect(calls.at(-1)).toBe(`admit start ${TENANT_A}`);
+      expect(t.upstream.callsTo("POST", /\/start$/)).toHaveLength(0);
+    });
+  });
+
   it("writes the audit row before the answer when nothing can keep the request alive", async () => {
     const t = await harness({ perRequest: withRequestConnection });
     const { vmId } = t.addVm(TENANT_A, "stopped");

@@ -100,7 +100,7 @@ public enum DaemonEvent: Sendable, Hashable {
     /// `client-attached/changed/detached/list-invalidated`.
     case client(name: String, payload: JSONValue)
     /// The subscription ended because this client fell behind. The connection
-    /// resubscribes; treat it like `treeChanged`.
+    /// subscribes again before it yields this; treat it like `treeChanged`.
     case overflow(String)
     case daemonShutdown
     case unknown(name: String, payload: JSONValue)

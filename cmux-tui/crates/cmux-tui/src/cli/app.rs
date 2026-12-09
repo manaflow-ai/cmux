@@ -67,6 +67,7 @@ mod settings;
 mod skew;
 mod space;
 mod try_cmd;
+mod ui_goto;
 mod version;
 pub(super) mod wait;
 mod web_cas;
@@ -254,6 +255,8 @@ pub(super) enum AppCommand {
     WebPieces(web_pieces::Command),
     /// `cmux app web-cas fetch`: a web update by cas/1 Range GETs (app/web_cas.rs).
     WebCas(web_cas::Command),
+    /// `cmux ui goto <route>`, `cmux ui routes`, `cmux ui where` (app/ui_goto.rs).
+    Ui(ui_goto::Command),
 }
 
 /// Classic `cmux identify`, answered by the pane (pane_identify.rs).
@@ -304,6 +307,8 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     match scope.as_str() {
         "nightly" => return nightly::parse(tail).map(|command| Some(AppCommand::Nightly(command))),
         "live" => return live::parse(tail).map(|command| Some(AppCommand::Live(command))),
+        // `cmux ui goto|routes|where`: put the app on one screen and state, and shoot it (app/ui_goto.rs).
+        "ui" => return ui_goto::parse(tail).map(|command| Some(AppCommand::Ui(command))),
         _ => {}
     }
     if let Some(command) = machine_ports::parse(args) {
@@ -1019,6 +1024,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
             return Ran::Done(phone::run(global, device.as_deref(), then));
         }
         AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, command)),
+        AppCommand::Ui(command) => return Ran::Done(ui_goto::run(global, command)),
         _ => {}
     }
     let mut stream = match connect_command(global) {
@@ -1197,6 +1203,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             return Ran::Done(phone::run(global, device.as_deref(), &then));
         }
         AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, &command)),
+        AppCommand::Ui(command) => return Ran::Done(ui_goto::run(global, &command)),
         AppCommand::Open { requests, stop_on_failure } => {
             let mut status = 0;
             for request in requests {
@@ -1270,9 +1277,10 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         .then(|| super::mac_screen_view::request_state(stream, None).ok())
         .flatten()
         .map(|state| super::mac_screen_view::keys(&state));
+    let began = Instant::now();
     let response = match wait::request(global, stream, method, &params, timeout)
         .and_then(|response| join_change(global, stream, method, &params, timeout, response))
-        .and_then(|response| settle_move(global, stream, method, &params, timeout, response))
+        .and_then(|response| settle_move(global, stream, method, &params, timeout, began, response))
     {
         Ok(response) => response,
         Err(error) => {
@@ -1381,6 +1389,7 @@ fn settle_move(
     method: &str,
     params: &Value,
     timeout: Option<Duration>,
+    began: Instant,
     response: Result<Value, Value>,
 ) -> Result<Result<Value, Value>, Value> {
     if !move_wait::waits(method, params) {
@@ -1390,7 +1399,9 @@ fn settle_move(
     move_wait::settle(
         response,
         move_wait::MOVE_LIMIT,
+        began,
         Instant::now,
+        std::thread::sleep,
         || match global.output {
             OutputMode::Human => eprintln!("{}", move_wait::note(params)),
             OutputMode::Json | OutputMode::JsonLines | OutputMode::Quiet => {}
