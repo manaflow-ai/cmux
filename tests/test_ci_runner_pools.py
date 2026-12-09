@@ -1194,8 +1194,9 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            now=now), 0)
         value = json.loads(switch.writes[0][1])
         self.assertEqual(value["linux_16"], "cmux-linux-16vcpu")
-        # linux_32 is [32, 16] vCPU, both stalled: it moves to the live tier label of the same size (RFD 0106).
-        self.assertEqual(value["linux_32"], "cmux-linux-32vcpu")
+        # linux_32 is [32, 16] vCPU, both stalled: it moves to the live 16 vCPU tier label. cmux-linux-32vcpu left
+        # its members on 2026-12-09: no runner carried it and a job waited 252 min on it (RFD 0106, RFD 0185).
+        self.assertEqual(value["linux_32"], "cmux-linux-16vcpu")
         self.assertIn("blacksmith-32vcpu-ubuntu-2404", value["_dead"])
         # linux is [4, 16] vCPU, both stalled: it moves to the live tier label of its first size, inside its members.
         self.assertEqual(value["linux"], "cmux-linux-4vcpu")
@@ -1206,7 +1207,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            switch=again, now=now + dt.timedelta(minutes=1)), 0)
         kept = json.loads(dict(again.writes).get("RUNNER_POOLS", switch.writes[0][1]))
         self.assertEqual((kept["linux_16"], kept["linux_32"]),
-                         ("cmux-linux-16vcpu", "cmux-linux-32vcpu"))
+                         ("cmux-linux-16vcpu", "cmux-linux-16vcpu"))
         self.assertEqual(runner_pools.main(["--check"], {"RUNNER_POOLS": switch.writes[0][1],
                                                          "LINUX_RUNNER": value["linux"]}), 0)
 
