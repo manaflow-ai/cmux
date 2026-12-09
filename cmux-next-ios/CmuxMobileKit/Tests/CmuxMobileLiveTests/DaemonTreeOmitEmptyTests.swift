@@ -163,7 +163,7 @@ import CmuxMobileModel
         // Every kind is in the model, so each was compared.
         let kinds = Set(full.workspaces.flatMap(\.tabs).map(\.kind))
         #expect(kinds == [.terminal, .browser, .agent, .simulator])
-        #expect(full.workspaces.flatMap(\.tabs).contains { $0.shellEnded })
+        #expect(full.workspaces.flatMap(\.tabs).contains { $0.shellEnded == true })
         #expect(full.workspaces.first?.branch == "main")
     }
 }
