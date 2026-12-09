@@ -182,7 +182,8 @@ NETWORKING_TYPES = re.compile(r"\b(URLRequest|URLSession\w*|HTTPURLResponse|URLR
 # Foundation API that swift-corelibs-foundation lacks: Darwin only, so Linux must not compile a use.
 DARWIN_ONLY_API = re.compile(
     r"\b(RelativeDateTimeFormatter|ListFormatter|CFNotificationCenter\w*|"
-    r"(?:start|stop)AccessingSecurityScopedResource|NSUbiquitous\w*)\b"
+    r"(?:start|stop)AccessingSecurityScopedResource|NSUbiquitous\w*|MarkdownParsingOptions|"
+    r"containerURL\(forSecurityApplicationGroupIdentifier)\b"
 )
 
 
@@ -196,6 +197,37 @@ def missing_foundation_api(source: Path) -> list[str]:
             found.append(f"{source.relative_to(ROOT)}:{number}: {m.group(1)} needs FoundationNetworking on Linux")
         if m := DARWIN_ONLY_API.search(text):
             found.append(f"{source.relative_to(ROOT)}:{number}: {m.group(1)} is Darwin-only")
+    return found
+
+
+TYPE_DECL = re.compile(r"^(?:public |internal |package |final |open )*(?:struct|enum|class|actor|protocol)\s+([A-Z][A-Za-z0-9_]*)")
+
+
+def projection_only_types() -> list[str]:
+    """Uses, in files Linux compiles, of a type a projected target declares only in a file Linux leaves out.
+
+    `project(...)` keeps a few files of a target; one of them naming a type from a dropped file (LinkController
+    on `LiveAPI.Failure`, after #73277 deleted the `LinkServiceFailure` seam) breaks only the Linux compile.
+    """
+    compiled = compiled_kit_files()
+    compiled_set = set(compiled)
+    declared_live: set[str] = set()
+    for source in compiled:
+        declared_live |= {m.group(1) for _, t in live_lines(source) if (m := TYPE_DECL.match(t))}
+    dropped: set[str] = set()
+    for directory in {source.parent for source in compiled if "Sources" in source.parts}:
+        for other in directory.rglob("*.swift"):
+            if other not in compiled_set:
+                dropped |= {m.group(1) for m in map(TYPE_DECL.match, other.read_text(encoding="utf-8").splitlines()) if m}
+    dropped -= declared_live
+    if not dropped:
+        return []
+    use = re.compile(r"\b(" + "|".join(sorted(dropped)) + r")\b")
+    found = []
+    for source in compiled:
+        for number, text in live_lines(source):
+            if (m := use.search(text)) and not re.search(r'"[^"]*\b' + m.group(1) + r'\b[^"]*"', text):
+                found.append(f"{source.relative_to(ROOT)}:{number}: {m.group(1)} is declared only in a file Linux leaves out")
     return found
 
 
@@ -226,6 +258,13 @@ class MobileKitLinuxProjectionImports(unittest.TestCase):
             "or drop the file from the Linux projection in Package.swift",
         )
 
+    def test_no_compiled_file_names_a_type_linux_leaves_out(self) -> None:
+        self.assertEqual(
+            projection_only_types(), [],
+            "add the declaring file to the target's project(...) list, or reach it through a protocol the "
+            "projected files declare (LinkServiceFailure), or guard the use",
+        )
+
     def test_every_compiled_foundation_api_exists_on_linux(self) -> None:
         bad = [hit for source in compiled_kit_files() for hit in missing_foundation_api(source)]
         self.assertEqual(
@@ -243,5 +282,7 @@ if __name__ == "__main__":
         for f in compiled_kit_files():
             for hit in unavailable_imports(f, avail) + missing_foundation_api(f):
                 print(hit)
+        for hit in projection_only_types():
+            print(hit)
         sys.exit(0)
     unittest.main()
