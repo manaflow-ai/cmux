@@ -318,7 +318,9 @@ def owned_prefix(listed: Sequence[object]) -> list[str]:
     return lead
 
 
-KEY = re.compile(r"^[a-z][a-z0-9_]*$")
+# A pool name is lower case with underscores (read as fromJSON(vars.RUNNER_POOLS).name), or a cmux-need-* trait label
+# (read as fromJSON(vars.RUNNER_POOLS)['cmux-need-mac26-6c']): the need names the job's shape, the pool its carrier.
+KEY = re.compile(r"^(?:[a-z][a-z0-9_]*|cmux-need-[a-z0-9]+(?:-[a-z0-9]+)*)$")
 # The retired outage override. cmux#45710 (2026-11-17) let CI_LINUX_HOSTED_RUNNER put GitHub-hosted Ubuntu first in
 # every x64 Linux pool during a Blacksmith outage. It stayed set: on 2026-11-19 14:00-20:10Z about 2,470 cmux jobs ran on
 # GitHub-hosted runners (the timing feed), median queue about 5.9 h. Leo, 2026-11-19: "Like, why the
@@ -425,7 +427,8 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
     for name, spec in pools.items():
         where = f"pools.{name}"
         if not KEY.match(name):
-            found.append(f"{where}: a pool name is lower case with underscores, so fromJSON(...).{name} reads it")
+            found.append(f"{where}: a pool name is lower case with underscores, so fromJSON(...).{name} reads it, "
+                         "or a cmux-need-* label, read as fromJSON(...)['cmux-need-...']")
         listed = spec.get("members")
         if not isinstance(listed, list) or not listed or not all(isinstance(m, str) and m for m in listed):
             found.append(f"{where}: members is a non-empty list of labels")
