@@ -482,22 +482,22 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): no thumb flashes, one transcript render a key, dropped frames in budget`, async () => {
         const dropped: number[] = [];
         for (let attempt = 0; attempt < RUNS; attempt++) {
-        const run = await measure(name, engine, throttle, prefill);
-        if (!run) return;
-        const result = report(`${name} ${draft}`, run);
-        dropped.push(result.dropped);
-        if (!prefill) expect(result.grew, "the card grew a line a key").toBeGreaterThan(0);
-        expect(result.viewThumbFlashes, "transcript thumb flashes with nothing scrolled by hand").toBe(0);
-        expect(result.viewMarkedScrolling, "transcript marked scrolling by a Shift-Return").toBe(0);
-        if (!prefill) {
-          expect(result.fieldThumbFlashes, "composer thumb flashes with nothing scrolled by hand").toBe(0);
-          expect(result.fieldMarkedScrolling, "composer marked scrolling by a growth it fits").toBe(0);
-        } else {
-          // A long draft's caret scrolls it: its thumb shows (scroller-send-no-flash.test.ts), once for keys a
-          // person presses three times a second, never off and on again between them.
-          expect(result.fieldThumbFlashes, "composer thumb off and on again between keys").toBeLessThanOrEqual(1);
-        }
-        expect(result.transcriptRenders, "transcript renders over the keys").toBeLessThanOrEqual(PRESSES * 2);
+          const run = await measure(name, engine, throttle, prefill);
+          if (!run) return;
+          const result = report(`${name} ${draft}`, run);
+          dropped.push(result.dropped);
+          if (!prefill) expect(result.grew, "the card grew a line a key").toBeGreaterThan(0);
+          expect(result.viewThumbFlashes, "transcript thumb flashes with nothing scrolled by hand").toBe(0);
+          expect(result.viewMarkedScrolling, "transcript marked scrolling by a Shift-Return").toBe(0);
+          if (!prefill) {
+            expect(result.fieldThumbFlashes, "composer thumb flashes with nothing scrolled by hand").toBe(0);
+            expect(result.fieldMarkedScrolling, "composer marked scrolling by a growth it fits").toBe(0);
+          } else {
+            // A long draft's caret scrolls it: its thumb shows (scroller-send-no-flash.test.ts), once for keys a
+            // person presses three times a second, never off and on again between them.
+            expect(result.fieldThumbFlashes, "composer thumb off and on again between keys").toBeLessThanOrEqual(1);
+          }
+          expect(result.transcriptRenders, "transcript renders over the keys").toBeLessThanOrEqual(PRESSES * 2);
         }
         const median = quantile(dropped, 0.5);
         console.log(
@@ -505,8 +505,9 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         );
         // A draft past the cap does not grow: its keys scroll the field, and nothing waits on the transcript.
         if (!prefill)
-          expect(median, `growth's dropped frames, median of ${dropped.length} (${dropped.join(", ")})`).toBeLessThanOrEqual(
-            DROPPED_BUDGET[name]!,
-          );
+          expect(
+            median,
+            `growth's dropped frames, median of ${dropped.length} (${dropped.join(", ")})`,
+          ).toBeLessThanOrEqual(DROPPED_BUDGET[name]!);
       });
 });
