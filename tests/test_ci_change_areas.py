@@ -6628,7 +6628,7 @@ PR_LANE_XCODE_PIN = (
     "${{ github.event_name == 'pull_request' "
     "&& (inputs.pr_xcode_app || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) "
     "&& vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) "
-    "|| vars.CMUX_CI_XCODE_APP_MACOS_15 }}"
+    "|| '' }}"
 )
 
 
@@ -6639,8 +6639,9 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # exits non-zero on a pinned path that is not installed, so a pin that does
     # not follow the same lane turns a routing change into a failed job rather
     # than a queued one. Require the pin to resolve through the pull-request
-    # escape hatch exactly as runs-on does, with the macos-15 pin as the default
-    # on both branches so an unset variable keeps today's behavior.
+    # escape hatch exactly as runs-on does, and no pin on main's default route:
+    # MACOS_RUNNER_15 and MACOS_RUNNER_DISPLAY move between pools of different
+    # macOS versions, so select-ci-xcode.sh picks by the booted macOS there.
     # Compile admission, and tests-build-and-lag which restates its route,
     # also send main's full-suite dispatch down the pull-request lane, where
     # seed-derived-data.yml builds the seed admission adopts
