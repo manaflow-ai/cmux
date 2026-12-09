@@ -9,7 +9,7 @@ import AppKit
 ///
 /// A row shown while the block is made (`lifting`) may ride on the list's own view of it, which draws the row
 /// already (`SidebarListView.lendRowView`): the lift then makes no row view. The list is owed a view of its own for
-/// each such row (`owed`, `SidebarListView.refillLiftRows`).
+/// each such row (`owed`, `SidebarListView.fillDragRows`).
 final class SidebarLiftBlockView: NSView {
     /// One row of the block: its frame in the block and what draws it. `lifting`: the block is being made, at the
     /// drag's lift, so the list's own view of the row may be taken; a row shown later gets a view of the card's own.
@@ -21,9 +21,8 @@ final class SidebarLiftBlockView: NSView {
     /// The block is being made (the lift's turn): `SidebarListLift.content` ends it.
     var lifting = true
     /// The rows whose views the card took from the list, top to bottom: the list has no view of them until it
-    /// gets one again, and whether its next one is on its way.
+    /// gets one again.
     var owed: [SidebarRowKey] = []
-    var refillScheduled = false
 
     /// The rows without a view yet, top to bottom.
     private var waiting: [Row] = []
