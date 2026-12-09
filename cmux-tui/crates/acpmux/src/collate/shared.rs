@@ -32,7 +32,7 @@ fn hex(key: &str) -> String {
 }
 
 /// The first 32 hex digits of `hex(key)`: a short, stable file-name key.
-fn hex32(key: &str) -> String {
+pub(super) fn hex32(key: &str) -> String {
     hex(key).chars().take(32).collect()
 }
 
