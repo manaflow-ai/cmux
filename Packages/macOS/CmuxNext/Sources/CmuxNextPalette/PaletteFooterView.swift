@@ -34,11 +34,16 @@ final class PaletteFooterView: NSView {
     private let closeLabel = PaletteText.label(PaletteLayout.rowFont, tone: nil)
     private let closeKeys = PaletteKeycapsView()
     /// The pill behind the buttons: Yab's Liquid Glass capsule (`FieldGlass(shape: Capsule())`), on the card's own
-    /// glass. Under Reduce Transparency the theme's hover fill with a hairline rim (`fillPill`) draws instead.
+    /// glass, with Raycast's lift and rim over it (`fillPill`, Lucas 2026-12-08: "more like liquid glass"; glass on
+    /// glass alone read flat on a dark card). Under Reduce Transparency the theme's hover fill with a hairline rim.
     private let glassPill = Glass.makePanel(style: .regular, cornerRadius: PaletteLayout.footPillHeight / 2) // radius-allow: Yab's foot capsule
     private let fillPill = NSView()
     private var pill: NSView { ReduceTransparency.shared.isEnabled ? fillPill : glassPill }
     private var menuOpen = false
+    /// The glass pill's lift and rim: the ink at these alphas (Raycast's foot, measured).
+    static let pillLift: CGFloat = 0.045
+    static let pillRim: CGFloat = 0.08
+
     /// How far the pill ends from the foot's right edge: the Actions panel anchors its right edge there.
     static var pillTrailing: CGFloat { PaletteLayout.footInset }
 
@@ -108,13 +113,22 @@ final class PaletteFooterView: NSView {
         let hairline = 1 / max(window?.backingScaleFactor ?? 2, 1)
         let opaque = ReduceTransparency.shared.isEnabled
         glassPill.isHidden = menuOpen || opaque
-        fillPill.isHidden = menuOpen || !opaque
+        fillPill.isHidden = menuOpen
+        for keys in [primaryKeys, closeKeys, actionsKeys] { keys.outlined = !opaque }
         performWithTheme {
             pageIcon.contentTintColor = Palette.textSecondary
             glassPill.tintColor = GlassLevel.chrome.tint(Palette.glassTint)
-            fillPill.layer?.backgroundColor = Palette.hoverFill.cgColor
-            fillPill.layer?.borderColor = Palette.separator.cgColor
-            fillPill.layer?.borderWidth = hairline
+            if opaque {
+                fillPill.layer?.backgroundColor = Palette.hoverFill.cgColor
+                fillPill.layer?.borderColor = Palette.separator.cgColor
+                fillPill.layer?.borderWidth = hairline
+            } else {
+                // Raycast's foot pill on its dark card (2x recording): the ink at 4.5 % over the glass lifts it 12
+                // levels, and a 1 pt rim at 8 % catches the light all round.
+                fillPill.layer?.backgroundColor = Palette.textPrimary.withAlphaComponent(Self.pillLift).cgColor
+                fillPill.layer?.borderColor = Palette.textPrimary.withAlphaComponent(Self.pillRim).cgColor
+                fillPill.layer?.borderWidth = 1
+            }
             if !hints.isEmpty {
                 // Set only on a change: a text field's value set on every pass asks for another one.
                 let font = PaletteLayout.headerFont, text = Self.hintText(hints)
