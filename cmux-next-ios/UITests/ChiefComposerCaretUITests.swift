@@ -1183,9 +1183,19 @@ private final class SystemKeyboardSettings {
         let row = inCell.exists ? inCell : settings.cells.matching(NSPredicate(format: "label BEGINSWITH 'Keyboards'")).firstMatch
         guard row.exists else { log.append("no Keyboards row"); return false }
         row.tap()
-        let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
-        guard add.waitForExistence(timeout: 5) else { log.append("no Add New Keyboard row"); return false }
+        guard addNewKeyboardRow(waiting: 5) != nil else { log.append("no Add New Keyboard row"); return false }
         return true
+    }
+
+    /// The Keyboards list's "Add New Keyboard" row, once it shows (nil when it does not within
+    /// `timeout`). A cell: on iOS 27.2 its identifier is "AddNewKeyboard" and its title a Button,
+    /// not a StaticText. Only the list has it as a cell; the add page has it as its title.
+    private func addNewKeyboardRow(waiting timeout: TimeInterval) -> XCUIElement? {
+        let add = NSPredicate(format: "identifier == 'AddNewKeyboard' OR label BEGINSWITH 'Add New Keyboard'")
+        let own = settings.cells.matching(add).firstMatch
+        if own.waitForExistence(timeout: timeout) { return own }
+        let holding = settings.cells.containing(add).firstMatch
+        return holding.exists ? holding : nil
     }
 
     /// Sets the Predictive (QuickType) switch. Returns it as it is after: "Predictive on" or "off",
@@ -1203,8 +1213,7 @@ private final class SystemKeyboardSettings {
     @discardableResult
     func addKeyboard(searching language: String) -> Bool {
         guard openKeyboardPage() else { return false }
-        guard showKeyboardsList() else { settings.terminate(); return false }
-        let add = settings.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")).firstMatch
+        guard showKeyboardsList(), let add = addNewKeyboardRow(waiting: 2) else { settings.terminate(); return false }
         if settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists {
             log.append("\(language) keyboard already there"); settings.terminate(); return true
         }
@@ -1225,9 +1234,7 @@ private final class SystemKeyboardSettings {
         }
         // Back on the Keyboards list (its "Add New Keyboard" row), not still on the search results,
         // which list the language too.
-        let addRow = NSPredicate(format: "label BEGINSWITH 'Add New Keyboard'")
-        let backOnList = settings.cells.containing(addRow).firstMatch.waitForExistence(timeout: 5)
-            || settings.cells.matching(addRow).firstMatch.exists
+        let backOnList = addNewKeyboardRow(waiting: 5) != nil
         let added = backOnList
             && (settings.cells.containing(NSPredicate(format: "label BEGINSWITH %@", language)).firstMatch.exists
                 || settings.staticTexts[language].exists)
@@ -1246,7 +1253,7 @@ private final class SystemKeyboardSettings {
         settings.cells.allElementsBoundByIndex.compactMap { cell -> String? in
             let text = cell.staticTexts.firstMatch
             let label = cell.label.isEmpty ? (text.exists ? text.label : "") : cell.label
-            return label.isEmpty || label.hasPrefix("Add New Keyboard") ? nil : label
+            return label.isEmpty || label.hasPrefix("Add New Keyboard") || cell.identifier == "AddNewKeyboard" ? nil : label
         }
     }
 
