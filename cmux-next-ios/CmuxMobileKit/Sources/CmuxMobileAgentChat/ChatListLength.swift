@@ -74,6 +74,8 @@ final class ChatListLength {
     static let guess: CGFloat = 400
     /// Turns in the list before their mean is taken.
     static let turnsToMeasure = 8
+    /// Turns read before the turns still on the Mac are estimated.
+    static let turnsToEstimate = 3
     /// A page of turns on disk (`AgentChatStore.makeSpill`): a seek lands within one of the place.
     static let pageTurns = 20
 
@@ -116,13 +118,18 @@ final class ChatListLength {
             estimatedAt = 0
             return 0
         }
-        if let share, share.isFinite, share > 0, seen >= Self.turnsToMeasure, total == nil || (!held && seen >= estimatedAt * 2) {
+        // The first estimate is taken from the chat's first turns read (a chat opens on a handful):
+        // without one the indicator covers only the turns held, and a drag on it goes nowhere.
+        if let share, share.isFinite, share > 0, seen >= Self.turnsToEstimate, total == nil || (!held && seen >= estimatedAt * 2) {
             total = seen + Int((Double(seen) * min(share, 10_000)).rounded())
             estimatedAt = seen
         }
         onMac = total.map { max($0 - seen, Self.pageTurns) } ?? 0
         return onMac
     }
+
+    /// Whether the turns still on the Mac have been estimated.
+    var isEstimated: Bool { total != nil }
 
     /// The room for `older` turns before the rows held and `newer` after them.
     func room(older: Int, newer: Int) -> (before: CGFloat, after: CGFloat) {
@@ -138,8 +145,12 @@ extension ChatTranscriptList {
     func keepRoom(turnsInList: Int, waitingAbove: Int, waitingBelow: Int) {
         guard let measure = placeMeasure, source.pagesHistory else { return }
         measure.measure(height: layout.rowsHeight, turns: turnsInList, width: layout.columnWidth)
+        let estimated = measure.isEstimated
         let onMac = measure.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac,
                                        held: collectionView.isTracking || collectionView.isDragging || knob?.isDragged == true)
+        // The chat's length was not known when the indicator was put where it is: the place asked
+        // for is gone to again, in the whole chat (`placeApplied`).
+        if !estimated, measure.isEstimated, wantedPlace != nil { placeReached = false }
         let pastWindow = store.newerOnDisk > 0 ? store.turns.count - store.shownTurns.count : 0
         placeTurns = (onMac + store.turnsOnDisk + waitingAbove, turnsInList, waitingBelow + store.newerOnDisk + pastWindow)
         // The app's indicator is placed from the counts alone: the list keeps its own length.
