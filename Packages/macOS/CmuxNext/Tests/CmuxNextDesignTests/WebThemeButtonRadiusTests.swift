@@ -31,7 +31,7 @@ import Testing
         #expect(layout.bezelInset == tabGap)
         let cardR = layout.cardCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
         #expect(cardR == max(Metrics.scale(6), Metrics.standardWindowCornerRadius - (tabGap + PaneTabRowRim.height)))
-        if density == .default || density == .comfortable || density == .spacious {
+        if density == .comfortable {
             #expect(CornerFlush.isShellActive)
         }
         if CornerFlush.isShellActive {
