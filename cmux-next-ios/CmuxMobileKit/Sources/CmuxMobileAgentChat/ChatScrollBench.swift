@@ -143,6 +143,10 @@ final class ChatScrollBench: NSObject {
         var worstShifts: [ShiftRecord] = []
         var resizes = 0
         var resizeWorst = 0.0
+        /// Frames where two drawn rows cover the same points (one row drawn over another).
+        var overlapFrames = 0
+        var overlapWorst = 0.0
+        var overlapAt = ""
         var blankFrames = 0
         var blankWorst = 0.0
         var blankAt = ""
@@ -1072,6 +1076,21 @@ final class ChatScrollBench: NSObject {
             if let last = layout.items.last?.id, rows.contains(where: { $0.id == last }) { bottom = min(bottom, height - layout.room.after) }
         }
         guard bottom - top > 40 else { return }
+        // Two rows drawn on the same points, on screen: one is drawn over the other.
+        var covered: CGFloat = 0
+        var under: (maxY: CGFloat, id: String)?
+        var pair = ""
+        for row in rows.filter(\.drawn).sorted(by: { $0.frame.minY < $1.frame.minY }) {
+            if let under, min(under.maxY, row.frame.maxY, offset + bandBottom) - max(row.frame.minY, offset + bandTop) > covered {
+                covered = min(under.maxY, row.frame.maxY, offset + bandBottom) - max(row.frame.minY, offset + bandTop)
+                pair = "\(under.id) over \(row.id)"
+            }
+            if under == nil || row.frame.maxY > under!.maxY { under = (row.frame.maxY, row.id) }
+        }
+        if covered > 2 {
+            stats.overlapFrames += 1
+            if Double(covered) > stats.overlapWorst { (stats.overlapWorst, stats.overlapAt) = (Double(covered), String(pair.suffix(120))) }
+        }
         var holes: CGFloat = 0
         var cursor = top
         // Where the frame's largest hole is: above the first row drawn, between two, or under the last.
@@ -1117,6 +1136,7 @@ final class ChatScrollBench: NSObject {
                       "toTop": stats.topFollowFrames] as [String: Any],
             "resize": ["frames": stats.resizes, "worstPt": num(stats.resizeWorst, 1)] as [String: Any],
             "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst), "at": stats.blankAt] as [String: Any],
+            "overlap": ["frames": stats.overlapFrames, "worstPt": num(stats.overlapWorst, 0), "at": stats.overlapAt] as [String: Any],
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
                        "paged": stats.heightPaged, "stream": stats.heightStream] as [String: Any],
             "slow": ["paged": stats.slowPaged, "working": stats.slowWorking, "held": stats.slowHeld, "asleep": stats.slowAsleep,
