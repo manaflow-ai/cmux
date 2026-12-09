@@ -873,9 +873,12 @@ PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
 PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
+# These jobs are measured over 8 GiB under their callers, so they read the L overflow label first (#78288).
 PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
                           + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
-PIPELINE_WEB_BROWSER_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                                + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
