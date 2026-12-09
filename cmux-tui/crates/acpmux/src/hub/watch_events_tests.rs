@@ -177,7 +177,8 @@ fn long_chat(id: &str, turns: usize, markers: bool) -> (Arc<Hub>, Arc<Session>) 
         if markers {
             hub.append(&session, "mux", "turn_started", json!({"turnId": format!("t{turn}")}));
         }
-        for _ in 0..300 {
+        // 200 records a turn: one turn fits a watch's 256-record page, five do not.
+        for _ in 0..200 {
             hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
         }
         let mut reply = chunk(&format!("reply {turn}"), 0);
