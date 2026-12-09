@@ -57,15 +57,26 @@ where
         .map(|pair| pair.as_ptr())
         .chain(std::iter::once(std::ptr::null()))
         .collect();
+    // Only the descriptors that are open: walking every number up to the
+    // table size cost 65,536 fcntl calls (about 7 ms) per exec on a host
+    // whose soft limit is 65,536, and every collate shim call execs.
+    let open: Option<Vec<libc::c_int>> = std::fs::read_dir("/dev/fd").ok().map(|dir| {
+        dir.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .filter(|fd| *fd > 2)
+            .collect()
+    });
     // SAFETY: getdtablesize and fcntl on descriptor numbers only; execve with
     // NUL-terminated arrays of valid C strings that outlive the call.
     unsafe {
-        let limit = libc::getdtablesize().clamp(3, 65_536);
-        for fd in 3..limit {
+        let mark = |fd: libc::c_int| {
             let flags = libc::fcntl(fd, libc::F_GETFD);
             if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
                 libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
             }
+        };
+        match open {
+            Some(fds) => fds.into_iter().for_each(mark),
+            None => (3..libc::getdtablesize().clamp(3, 65_536)).for_each(mark),
         }
         libc::execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
     }
