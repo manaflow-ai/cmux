@@ -62,6 +62,7 @@ extension SidebarListViewComponents {
         // The metrics and the model structure of that full layout, for the page kept from it.
         spacePages.showsFullLayout(metrics: plain == nil ? nil : metrics, structure: model.structureRevision)
         if let settled { landSettled(settled) } else { followLanding(); followPinFlight() }
+        if let drag { rebaseRowDrag(drag) } // the rows changed under a still pointer: its drop is read again, here
         inlineRename.follow()
         groupEditor.follow(groups)
         if let shown = groupEditor.shownGroup { (rowViews[.group(shown)] as? GroupHeaderRowView)?.isEditing = true }
@@ -688,10 +689,5 @@ extension SidebarListViewComponents {
         guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != stuckHeader?.key,
               inlineRename.session?.key != key, key != groupEditor.shownGroup.map(SidebarRowKey.group) else { return false }
         return true
-    }
-    /// The selectable rows in visual order (placeholders left out).
-    var visibleWorkspaceOrder: [WorkspaceID] {
-        let placeholders = Set(model.allWorkspaces.filter { $0.rowState == .placeholder }.map(\.id))
-        return displayed.rows.compactMap { if case let .workspace(id) = $0.key, !placeholders.contains(id) { id } else { nil } }
     }
 }
