@@ -1907,6 +1907,9 @@ function TranscriptView({
     dock.addEventListener("click", toggled, { capture: true });
     // The prompt field's growth motion (composer/fieldGrowth.ts), while it runs: the field, its end height, and the rows' move on its curve. The stack is measured as it will be once the field lands (drawn height plus what the field has yet to grow), so the motion's frames render nothing here: the room takes the end height once, at the start, and the rows go home on the compositor with the field.
     let growth: { field: HTMLElement; to: number } | undefined;
+    // Keep the first room read out of the field's ResizeObserver task. The list implementations do
+    // this in listDockMotion.ts; the legacy fallback must keep the same frame boundary.
+    let growthTask: ReturnType<typeof setTimeout> | undefined;
     let rowsMove: Animation | undefined;
     // The reader's input wins over the rise: the rows freeze where painted (the rise's part handed to the follow chase) and the card grows on over them, as `cardHold` does. Played on, the rise moved rows while the reader scrolled up. Two style reads, only while a rise plays. The stack's own moves (below) freeze the same way.
     const stackMoves = new Set<Animation>();
@@ -1994,7 +1997,8 @@ function TranscriptView({
       }
       const rows = thread.current;
       const ownClock = ownClockMoved();
-      if (!rows || growth || asksFolding() || ownClock) {
+      if (growth && growthTask) return;
+      if (!rows || asksFolding() || ownClock) {
         take();
         return;
       }
@@ -2052,34 +2056,39 @@ function TranscriptView({
         }
         detail.outside.claim();
       }
+      if (growthTask) clearTimeout(growthTask);
+      growthTask = undefined;
       growth = { field: target, to: detail.to };
       // After the edit's own task (ProseMirror update, composer render), before the frame.
       queueMicrotask(() => {
-        const rows = thread.current;
-        if (!rows || growth?.field !== target) return;
-        const before = rows.getBoundingClientRect().top;
-        rowsMove?.cancel();
-        rowsMove = undefined;
-        take();
-        // Where the rows lie against where they were drawn: they start there and go home.
-        const delta = before - rows.getBoundingClientRect().top;
-        if (Math.abs(delta) < 0.5) return;
-        // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
-        const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
-        if (tx?.active()) {
-          tx.move(delta, "field");
-          return;
-        }
-        const move = rows.animate(growthTranslate(detail, delta), {
-          duration: detail.duration,
-          easing: detail.progress ? "linear" : detail.easing,
-          composite: "add",
-        });
-        if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
-        rowsMove = move;
-        move.addEventListener("finish", () => {
-          if (rowsMove === move) rowsMove = undefined;
-        });
+        growthTask = setTimeout(() => {
+          growthTask = undefined;
+          const rows = thread.current;
+          if (!rows || growth?.field !== target) return;
+          const before = rows.getBoundingClientRect().top;
+          rowsMove?.cancel();
+          rowsMove = undefined;
+          take();
+          // Where the rows lie against where they were drawn: they start where drawn and go home.
+          const delta = before - rows.getBoundingClientRect().top;
+          if (Math.abs(delta) < 0.5) return;
+          // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
+          const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
+          if (tx?.active()) {
+            tx.move(delta, "field");
+            return;
+          }
+          const move = rows.animate(growthTranslate(detail, delta), {
+            duration: detail.duration,
+            easing: detail.progress ? "linear" : detail.easing,
+            composite: "add",
+          });
+          if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
+          rowsMove = move;
+          move.addEventListener("finish", () => {
+            if (rowsMove === move) rowsMove = undefined;
+          });
+        }, 0);
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
@@ -2099,6 +2108,8 @@ function TranscriptView({
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
+      if (growthTask) clearTimeout(growthTask);
+      growthTask = undefined;
       rowsMove?.cancel();
       for (const move of stackMoves) move.cancel();
       freezeGrowthRise.current = () => {};
