@@ -579,11 +579,11 @@ mod tests {
     #[test]
     fn a_remote_gateway_launcher_is_checked_not_its_codex_path() {
         let dir = tempfile::tempdir().unwrap();
-        let sr2 = dir.path().join("sr2");
-        std::fs::write(&sr2, "").unwrap();
+        let gateway = dir.path().join("gateway");
+        std::fs::write(&gateway, "").unwrap();
         let mut profile = HarnessProfile {
             kind: HarnessKind::Acp,
-            argv: vec![sr2.to_string_lossy().into_owned(), "codex".into(), "app-server".into()],
+            argv: vec![gateway.to_string_lossy().into_owned(), "codex".into(), "app-server".into()],
             env: [("CODEX_PATH".to_owned(), "/no/such/codex".to_owned())].into(),
             description: None,
             fallback: None,
@@ -594,8 +594,9 @@ mod tests {
             policy: None,
         };
         let cfg = crate::config::Config::default();
-        admit_remote_profile(&cfg, "codex-sr2", &mut profile, &Default::default(), None).unwrap();
-        assert_eq!(profile.argv[0], std::fs::canonicalize(&sr2).unwrap().to_string_lossy());
+        admit_remote_profile(&cfg, "remote-profile", &mut profile, &Default::default(), None)
+            .unwrap();
+        assert_eq!(profile.argv[0], std::fs::canonicalize(&gateway).unwrap().to_string_lossy());
     }
 
     fn acp_profile(program: &Path) -> HarnessProfile {
@@ -619,7 +620,7 @@ mod tests {
     #[test]
     fn admission_refuses_what_the_spawn_refuses() {
         let home = tempfile::tempdir().unwrap();
-        let program = home.path().join(".local/share/tools/r1/codex-wrapper");
+        let program = home.path().join(".local/bin/agent-wrapper");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, "").unwrap();
         let cfg = crate::config::Config::default();
@@ -672,7 +673,7 @@ mod tests {
     #[tokio::test]
     async fn restart_cwd_refuses_what_the_spawn_refuses() {
         let home = tempfile::tempdir().unwrap();
-        let program = home.path().join(".local/share/tools/r1/codex-wrapper");
+        let program = home.path().join(".local/bin/agent-wrapper");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, "").unwrap();
         let project = home.path().join("Projects/repo");
