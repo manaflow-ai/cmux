@@ -14,6 +14,31 @@ use crate::sidecar_census::{classify, unknowns, with_leader_configs};
 /// A refusal is logged at most this often per session.
 const REFUSAL_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
+/// How long an answer that came after its pass's budget stays usable. Past it a process may have
+/// started under the harness since, so the pass reads again.
+const LATE_FRESH: std::time::Duration = std::time::Duration::from_secs(90);
+
+type Late = std::collections::HashMap<(u32, bool), (std::time::Instant, Census)>;
+
+fn late_cache() -> &'static std::sync::Mutex<Late> {
+    static LATE: std::sync::OnceLock<std::sync::Mutex<Late>> = std::sync::OnceLock::new();
+    LATE.get_or_init(Default::default)
+}
+
+/// Keeps a census that finished after its budget, for the harness `pid`'s next pass.
+fn late_put(pid: u32, handing: bool, census: Census) {
+    let mut late = late_cache().lock().unwrap_or_else(|e| e.into_inner());
+    late.retain(|_, (at, _)| at.elapsed() <= LATE_FRESH);
+    late.insert((pid, handing), (std::time::Instant::now(), census));
+}
+
+/// The answer kept by [`late_put`] when it is still fresh; taken, so a pass uses it once.
+fn late_take(pid: u32, handing: bool) -> Option<Census> {
+    let mut late = late_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let (at, census) = late.remove(&(pid, handing))?;
+    (at.elapsed() <= LATE_FRESH).then_some(census)
+}
+
 impl Hub {
     /// Lists what runs under `pid`, the session's harness, against `sidecars`, within
     /// [`CENSUS_BUDGET`].
@@ -47,13 +72,28 @@ impl Hub {
                     None => Census::Clear,
                 })
             });
+            // A census that missed its budget (a loaded host: `ps` alone took longer) goes on in its
+            // task; its answer is kept for the session's next pass, so a host that never fits the
+            // budget still gets an answer after one more pass rather than none forever.
+            if let Some(late) = late_take(pid, handing) {
+                return late;
+            }
+            let mut census = census;
             return match tokio::time::timeout(
                 crate::sidecar_census::under_load(CENSUS_BUDGET),
-                census,
+                &mut census,
             )
             .await
             {
                 Ok(Ok(Some(census))) => census,
+                Err(_) => {
+                    tokio::spawn(async move {
+                        if let Ok(Some(done)) = census.await {
+                            late_put(pid, handing, done);
+                        }
+                    });
+                    Census::Unknown
+                }
                 _ => Census::Unknown,
             };
         }
