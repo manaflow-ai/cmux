@@ -544,7 +544,7 @@ function BringYourOwn({
     label: string,
     value: string,
     set: (value: string) => void,
-    extra: InputHTMLAttributes<HTMLInputElement> = {},
+    extra: Omit<InputHTMLAttributes<HTMLInputElement>, "size"> = {},
   ) => (
     <label className="ce-field">
       <span className="ce-label">{label}</span>
