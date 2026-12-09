@@ -23,7 +23,8 @@ public protocol TabsDataSource: AnyObject, Observable {
     var tabs: [TabsKitTab] { get }
     /// The tab on screen; nil only when there are no tabs.
     var activeTabID: TabsKitTab.ID? { get }
-    /// The (+) button's options. The first is the default kind.
+    /// The (+) button's options. The first is the default kind. Empty while no tab can be made
+    /// (no link to its backend, say): (+) stays where it is and a tap calls `newTabUnavailable()`.
     var newTabOptions: [TabsKitNewTabOption] { get }
 
     /// Makes `id` the active tab (a card tapped, a swipe, a suggestion).
@@ -171,6 +172,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     var notice: String? { get }
     /// The toast was tapped away or timed out (5 s).
     func clearNotice()
+    /// (+) was tapped (the strip's New Tab chip, the grid's (+)) while `newTabOptions` is empty:
+    /// say why no tab can be made, and what happens next. (+) is never hidden for it. Default: nothing.
+    func newTabUnavailable()
     /// The tabs the paged strip (`TabsKitToolbarStyle.pagedTabs`) shows while `id` is active, in
     /// order: every pane's tabs, pane by pane, each tab's `stripGroup` naming its pane (a divider
     /// stands between two panes). Default: all of `tabs`.
@@ -237,6 +241,7 @@ extension TabsDataSource {
     public func moveTab(_ id: TabsKitTab.ID, to index: Int) {}
     public var notice: String? { nil }
     public func clearNotice() {}
+    public func newTabUnavailable() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
     public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
 }

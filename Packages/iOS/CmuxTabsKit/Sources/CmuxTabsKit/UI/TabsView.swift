@@ -331,6 +331,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                                          newTabIsPage: newTabIsPage,
                                                          newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
+                                                         onNewTabUnavailable: refuseNewTabIfUnavailable,
                                                          restToken: stripRestToken, drawerToken: stripDrawerToken,
                                                          onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
                                                          follow: stripFollow) : nil)
@@ -1268,15 +1269,22 @@ struct TabsScreen<Source: TabsDataSource>: View {
         theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
     }
 
-    /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab when the
-    /// source can make one. A chip of another pane is a page like any other: a swipe crosses from
-    /// one pane into the next, and landing on it opens that tab.
+    /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab. A chip of
+    /// another pane is a page like any other: a swipe crosses from one pane into the next, and
+    /// landing on it opens that tab. New Tab is there whether or not the source can make a tab now
+    /// (Aziz, 2026-12-09: the + "often disappears when the connection isn't active"): with no
+    /// options, a tap on it says why (`TabsDataSource.newTabUnavailable`).
     private var stripEntries: [StripEntry] {
         guard let id = activeID else { return [] }
-        var entries = source.stripTabs(for: id).map(StripEntry.tab)
-        if !entries.contains(where: { $0.id == id }), let tab = activeTab { entries = [.tab(tab)] }
-        if !source.newTabOptions.isEmpty { entries.append(.newTab) }
-        return entries
+        return StripEntry.row(source.stripTabs(for: id), activeID: id, activeTab: activeTab)
+    }
+
+    /// Asked at the tap, never from a render (the source's options can change unobserved): with
+    /// no option, the source says why and the tap does nothing else.
+    private func refuseNewTabIfUnavailable() -> Bool {
+        guard source.newTabOptions.isEmpty else { return false }
+        source.newTabUnavailable()
+        return true
     }
 
     private var stripActiveIndex: Int { stripEntries.firstIndex { $0.id == activeID } ?? 0 }
@@ -1425,7 +1433,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 newTabMenuOpen = true
             }
         case .newTab:
-            guard let option = source.newTabOptions.first else { return }
+            guard let option = source.newTabOptions.first else {
+                stripRestToken += 1
+                return source.newTabUnavailable()
+            }
             Task {
                 let id = await source.createTab(option)
                 if id == nil { stripRestToken += 1 }
@@ -1561,6 +1572,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard let index = StripRelease.entry(index, count: entries.count,
                                              active: entries.firstIndex(where: { $0.id == activeID })) else {
             return endStripSwipe()
+        }
+        // New Tab with nothing to make: the row and the page go back to the tab, and the source
+        // says why. Nothing slides toward a page that never comes.
+        if entries[index].isNewTab, source.newTabOptions.isEmpty {
+            endStripSwipe()
+            stripRestToken += 1
+            source.newTabUnavailable()
+            return
         }
         let active = stripActiveIndex
         StripProbe.note { log, now in log.released(at: now) }

@@ -493,6 +493,25 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
         return out
     }
 
+    /// Why no tab opens on `macID` now, from the link and the Mac's list alone (nil: it opens).
+    /// Physical only: nothing here is a phone-side rule (T45).
+    public func newTabBlock(on macID: String) -> NewTabBlock? {
+        if canCreate(on: macID) { return nil }
+        return Self.newTabBlock(linkedHere: link.target?.macID == macID, phase: link.phase)
+    }
+
+    /// `newTabBlock` for a link to `macID` (`linkedHere`: the link targets it) in `phase`.
+    nonisolated static func newTabBlock(linkedHere: Bool, phase: LinkMachine.Phase) -> NewTabBlock {
+        guard linkedHere else { return .notConnected }
+        switch phase {
+        case .connected: return .loading
+        case .signedOut: return .signedOut
+        case .macOffline: return .offline
+        case .connecting, .waiting: return phase.isRedialing ? .reconnecting : .offline
+        case .idle: return .notConnected
+        }
+    }
+
     /// An older Mac (its hostd does not say `browser-stream-v1`).
     public static let browserUpdateReason = "Update cmux on your Mac to open browser tabs from your phone."
 
