@@ -111,9 +111,16 @@ pin_built_from_source() {
   store_dir="$store_dir/$last-${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}"
   store_zip="$store_dir/$asset"
   store_sum="$store_dir/checksum"
+  # The fleet-shared entry comes first: the read-only toolchain store every Mac has (converge in build-fleet/toolchain-manifest files
+  # <volume>/app-ffi-store/<key>/). A job never writes it; the per-host store above is the fallback.
+  vol_dir="${CMUX_TOOLCHAIN_STORE:-/Users/Shared/cmux-toolchain-store}/app-ffi-store/$last-${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}"
+  if [[ -f "$vol_dir/$asset" && -f "$vol_dir/checksum" \
+    && "$(tr -d '[:space:]' <"$vol_dir/checksum")" == "$(shasum -a 256 "$vol_dir/$asset" | awk '{print $1}')" ]]; then
+    store_zip="$vol_dir/$asset"; store_sum="$vol_dir/checksum"
+  fi
   if [[ -z "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" && -f "$store_zip" && -f "$store_sum" \
     && "$(tr -d '[:space:]' <"$store_sum")" == "$(shasum -a 256 "$store_zip" | awk '{print $1}')" ]]; then
-    echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} yet; reusing this host's keyed build $store_dir" >&2
+    echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} yet; reusing the keyed build $(dirname "$store_zip")" >&2
     printf 'zip %s\nchecksum %s\n' "$store_zip" "$(tr -d '[:space:]' <"$store_sum")" >"$build_out"
   else
     echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
