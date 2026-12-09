@@ -325,6 +325,7 @@ public final class SidebarRowFeed {
     /// sidebar-churn-typing.py).
     public func fill(_ sections: [SidebarSection]) -> [SidebarSection] {
         SidebarPerfCounters.add(.rebuilds)
+        SidebarPerfCounters.add(.rowsNamed, named.count)
         return SidebarPerfCounters.timed { fillNow(sections) }
     }
 

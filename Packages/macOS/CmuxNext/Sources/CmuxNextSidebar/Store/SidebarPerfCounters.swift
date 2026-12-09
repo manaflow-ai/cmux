@@ -7,6 +7,9 @@ import Foundation
 /// status tick shows as row patches and row configures, never as rebuilds.
 ///
 /// - `rebuilds`: structural sidebar rebuilds (the App maps every row again).
+/// - `rows_named`: rows the App's rows passes named (`SidebarRowFeed.row`: a listing asked, a mapping made, a look-up);
+///   over `rebuilds`, the rows one pass names: the workspaces that came since the last pass (none for a move or a
+///   close) at any list length, and every listed row with `CMUX_NEXT_SIDEBAR_PASS_BY_CHANGE=0`.
 /// - `section_sets`: structural `SidebarModel.setSections` calls (each arranges and compares every row).
 /// - `list_reloads`: full list layouts (`SidebarLayout.make` + apply).
 /// - `row_patches`: workspace rows updated in place.
@@ -69,6 +72,8 @@ import Foundation
 nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
         case rebuilds
+        /// Rows the rows passes named (`SidebarRowFeed.row`), added once a pass at its fill.
+        case rowsNamed = "rows_named"
         case sectionSets = "section_sets"
         case listReloads = "list_reloads"
         /// A group's fold drawn by splicing its rows (`SidebarListView.foldGroup`), no list reload.
