@@ -257,13 +257,14 @@ impl Hub {
                 *report.skipped.entry("shutdown").or_default() += 1;
                 break;
             }
-            let seen = match self.retainable(&session, cutoff, &hosted, req.unread_only, req.live_idle) {
-                Ok(seen) => seen,
-                Err(why) => {
-                    *report.skipped.entry(why).or_default() += 1;
-                    continue;
-                }
-            };
+            let seen =
+                match self.retainable(&session, cutoff, &hosted, req.unread_only, req.live_idle) {
+                    Ok(seen) => seen,
+                    Err(why) => {
+                        *report.skipped.entry(why).or_default() += 1;
+                        continue;
+                    }
+                };
             let staged = match self.store.stage_compaction(&session.id, mode) {
                 Ok(Some(staged)) => staged,
                 Ok(None) => {

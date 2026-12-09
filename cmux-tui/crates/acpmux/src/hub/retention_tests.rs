@@ -112,8 +112,9 @@ async fn a_chat_written_to_while_its_log_was_read_is_left_whole() {
     let session = hub.resolve("old").unwrap();
     let hosted = std::collections::HashSet::new();
     let cutoff = now_ms() + 1000;
-    let seen =
-        hub.retainable(&session, cutoff, &hosted, false, false).unwrap_or_else(|why| panic!("{why}"));
+    let seen = hub
+        .retainable(&session, cutoff, &hosted, false, false)
+        .unwrap_or_else(|why| panic!("{why}"));
     assert!(hub.untouched(&session, seen, cutoff, false, false), "nothing happened to it since");
     // While the pass read its log, it was reopened and closed again: each status write stamps
     // the chat before its record waits for the append lock the pass holds (`write_status`).
@@ -245,8 +246,9 @@ async fn a_chat_whose_close_is_not_logged_yet_is_left_whole() {
         m.status = SessionStatus::Closed;
         m.updated_at = now_ms();
     }
-    let seen =
-        hub.retainable(&session, cutoff, &hosted, false, false).unwrap_or_else(|why| panic!("{why}"));
+    let seen = hub
+        .retainable(&session, cutoff, &hosted, false, false)
+        .unwrap_or_else(|why| panic!("{why}"));
     assert!(!hub.untouched(&session, seen, cutoff, false, false), "its close is under way");
     // Its record logged after the pass looked: the log is new again.
     hub.store.append("c", &record(2)).unwrap();
