@@ -1,4 +1,5 @@
 import CmuxConnectivityTelemetry
+import struct CmuxMobileModel.WorkspaceListLoad
 import CmuxMobileTransport
 import CmuxTelemetryUplink
 import Foundation
@@ -67,8 +68,19 @@ struct LinkConnectivityEvents: Sendable {
             fields["ms_\(Self.word(step))"] = .number(ms.rounded())
             latency.record(surface: .dial, op: Self.word(step), ms: ms, context: .init(transport: transport.map(LatencyRecorder.Transport.init)))
         }
+        // The marks count from the dial's start, so the WireGuard handshake is the time between its
+        // initiation and the Mac's response: `dial` `wg_handshake` (OBSERVABILITY.md).
+        if let handshake = Self.handshakeMs(timings) {
+            fields["ms_wg_handshake"] = .number(handshake.rounded())
+            latency.record(surface: .dial, op: "wg_handshake", ms: handshake,
+                           context: .init(transport: transport.map(LatencyRecorder.Transport.init)))
+        }
         telemetry.record(.link, "dial_ok", outcome: .success, fields: fields)
     }
+
+    /// The WireGuard handshake's duration from a dial's cumulative marks (the list load's own
+    /// measure, ``WorkspaceListLoad/handshakeMs(_:)``).
+    static func handshakeMs(_ timings: [(String, Double)]) -> Double? { WorkspaceListLoad.handshakeMs(timings) }
 
     /// The failure's code for telemetry: the Rust link's own code when it is one short word, else a fixed word.
     static func errorCode(_ error: any Error) -> String {

@@ -1,0 +1,157 @@
+{
+  "kind": "workspace_list_fetch",
+  "version": 1,
+  "description": "One load of one Mac's Workspaces list (WorkspaceListLoad: the same measurement the phone's Performance page and the fetch benches read), sent when the load ends. link_up_ms and channel_open_ms are milliseconds from the attempt's origin (attempt: the launch, or the return to the front). Every other *_ms is from the load's start, the setup batch's send on the Mac's new daemon channel: first_row_ms to the first rows on screen, whole_ms to the whole list live, updating_ms to the top 'Updating...' going away (it shows over saved rows after 10 s). Bytes are the load's daemon replies (setup, list pages, list-personal, sidebar reads): wire_bytes as they crossed the channel (compressed with deflate-v1), text_bytes after inflating. deflate/omit_empty/slim/paged are the capability words the phone and the Mac both spoke. No name, path or id.",
+  "fields": {
+    "load": {
+      "type": "code",
+      "values": [
+        "cold",
+        "reconnect",
+        "refresh"
+      ]
+    },
+    "attempt": {
+      "type": "code",
+      "values": [
+        "launch",
+        "foreground"
+      ]
+    },
+    "outcome": {
+      "type": "code",
+      "values": [
+        "complete",
+        "partial",
+        "failed",
+        "refused"
+      ]
+    },
+    "reason_code": {
+      "type": "code"
+    },
+    "rows": {
+      "type": "number",
+      "max": 1000000
+    },
+    "pages": {
+      "type": "number",
+      "max": 100000
+    },
+    "replies": {
+      "type": "number",
+      "max": 1000000
+    },
+    "wire_bytes": {
+      "type": "number"
+    },
+    "text_bytes": {
+      "type": "number"
+    },
+    "deflate": {
+      "type": "flag"
+    },
+    "omit_empty": {
+      "type": "flag"
+    },
+    "slim": {
+      "type": "flag"
+    },
+    "paged": {
+      "type": "flag"
+    },
+    "link_up_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "channel_open_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "handshake_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "first_row_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "whole_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "updating_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "setup_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "page_wait_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "page_transfer_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "apply_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "reads_ms": {
+      "type": "number",
+      "max": 3600000
+    },
+    "biggest_phase": {
+      "type": "code",
+      "values": [
+        "connect",
+        "channel",
+        "setup",
+        "pages",
+        "apply",
+        "reads",
+        "updating"
+      ]
+    },
+    "sample_rate": {
+      "type": "number"
+    },
+    "dropped_before": {
+      "type": "number"
+    },
+    "transport": {
+      "type": "code",
+      "values": [
+        "wireguard",
+        "webrtc",
+        "tailscale",
+        "websocket",
+        "unknown"
+      ]
+    },
+    "path": {
+      "type": "code",
+      "values": [
+        "direct",
+        "lan",
+        "tailnet",
+        "turn",
+        "turn_tls",
+        "relay",
+        "unknown"
+      ]
+    },
+    "network": {
+      "type": "code",
+      "values": [
+        "wifi",
+        "cellular",
+        "other",
+        "none"
+      ]
+    }
+  }
+}

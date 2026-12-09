@@ -67,6 +67,8 @@ public final class ConnectTimeline: @unchecked Sendable {
     public static func followApplicationState() {
         _ = shared
         TelemetryLifecycle.start()
+        // Each Workspaces list load (WorkspaceListLoad) as a `workspace_list_fetch` record and `ttu` samples.
+        WorkspaceListLoadTelemetry.shared.start()
     }
 
     /// What the next `launch` record will say about the phone.
@@ -125,6 +127,9 @@ public final class ConnectTimeline: @unchecked Sendable {
         switch step {
         case "workspace_row_cached": op = "cached_rows"
         case "link_connected": op = "link_connected"
+        // The Mac's daemon channel opened on the link, and its setup (the list's first page) answered.
+        case "daemon_channel_open": op = "daemon_channel_open"
+        case "first_daemon_response": op = "first_daemon_response"
         case "workspace_row_live":
             op = "usable"
             usable = true

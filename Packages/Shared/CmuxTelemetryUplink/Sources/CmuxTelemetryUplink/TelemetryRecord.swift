@@ -25,6 +25,8 @@ public struct TelemetryRecord: Sendable, Equatable, Codable {
         case launch
         /// One raw connectivity step worth keeping on its own (every failure; successes sampled).
         case linkEvent = "link_event"
+        /// One read of a Mac's whole Workspaces list: its time to first and last row, bytes and capabilities.
+        case workspaceListFetch = "workspace_list_fetch"
     }
 
     /// A field value: a fixed word, a number, a flag or a histogram. No free text.
