@@ -46,14 +46,25 @@ extension HomeNativeTranscriptView {
     /// Whether a message waits on the card for the startup check.
     public var isChiefOnboardingHolding: Bool { !chiefOnboarding.held.isHidden }
 
-    /// Sends `text` to Chief through the message box, as if typed: the held message once the check ended, or a prompt.
-    /// - Returns: The box's send result (nil: sent).
-    @discardableResult
-    public func sendChiefOnboardingMessage(_ text: String) -> String? {
+    /// Sends `texts` to Chief through the message box, in order, as if typed: the held messages once the check ended,
+    /// or a prompt. A box the person already typed in or attached to is never replaced and its files never ride
+    /// along: the messages go back into the box ahead of the person's words, to send when they choose.
+    public func sendChiefOnboardingMessages(_ texts: [String]) {
+        guard !texts.isEmpty else { return }
+        guard transcript.draftText.isEmpty, transcript.draftAttachments.isEmpty else {
+            transcript.setDraft((texts + [transcript.draftText]).filter { !$0.isEmpty }.joined(separator: "\n\n"))
+            return
+        }
         sendingChiefOnboardingHeld = true
         defer { sendingChiefOnboardingHeld = false }
-        transcript.setDraft(text)
-        return transcript.sendDraft()
+        for (index, text) in texts.enumerated() {
+            transcript.setDraft(text)
+            // Refused (the owner cannot take it): this one and the rest stay in the box, nothing lost.
+            if transcript.sendDraft() != nil {
+                transcript.setDraft(texts[index...].joined(separator: "\n\n"))
+                return
+            }
+        }
     }
 
     /// Chief's opening lines as the card shows them (the greeting, what it does, and what it runs on), to keep as

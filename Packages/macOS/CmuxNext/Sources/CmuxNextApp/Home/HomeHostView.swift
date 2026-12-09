@@ -554,10 +554,11 @@ extension HomeHostView {
     private static let computerPopupTop: CGFloat = 60
     private static let computerPopupInset: CGFloat = 12
 
-    /// Home left its window or hid: the popover closes, so it never stays over the next pane, and the
+    /// Home left its window or hid: the popover and the model picker close, so neither stays over the next pane, and the
     /// computer's live view goes (the next turn brings it back).
     private func closeChiefSurfaces() {
         card.close()
+        transcript.chiefPicker.close()
         computerPopup?.follow(working: false)
         computerPopup?.removeFromSuperview()
         computerPopup = nil

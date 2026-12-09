@@ -27,10 +27,13 @@ public final class HomeChiefPickerHost {
             if action == .moreSettings { return onMoreSettings() }
             self.view?.onChiefOnboarding(action)
         }
-        picker.onClose = { [weak view] in
+        picker.onClose = { [weak self, weak view] in
             guard let view else { return }
             let card = view.chiefOnboarding
             card.pill.isOpen = false
+            // Closed because the person left (another app, another window): the keys stay where they went.
+            let key = NSApp.keyWindow
+            guard NSApp.isActive, key == nil || key === view.window || key === self?.picker.panelWindow else { return }
             // The keys go back where the picker was opened from: the inline pill while Meet Chief shows, else the box.
             if !card.isHidden, card.state != nil {
                 view.window?.makeFirstResponder(card.pill)

@@ -29,10 +29,8 @@ public struct HomeChannelActions {
     public func bind(into registry: ActionRegistry) {
         let actions = self
         registry.bindEffect("home.createChannel", unavailable: {
-            if !HomeTunables.multipleChiefs.value { return HomeMessagingPolicy.multipleChiefsDisabledMessage }
-            return HomeTunables.peopleMessaging.value ? nil : HomeMessagingPolicy.peopleMessagingDisabledMessage
+            HomeTunables.peopleMessaging.value ? nil : HomeMessagingPolicy.peopleMessagingDisabledMessage
         }, effect: { invocation in
-            guard HomeTunables.multipleChiefs.value else { return .refused(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
             guard HomeTunables.peopleMessaging.value else { return .refused(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
             let (title, members, chief) = (invocation["title"]?.stringValue ?? "", invocation["members"]?.stringValue ?? "", invocation["chief"]?.stringValue)
             let shows = invocation.origin == .user

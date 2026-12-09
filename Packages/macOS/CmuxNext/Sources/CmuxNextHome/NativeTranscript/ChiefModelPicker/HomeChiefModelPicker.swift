@@ -23,7 +23,7 @@ final class HomeChiefModelPicker {
     var onAction: (HomeChiefOnboardingAction) -> Void = { _ in }
     /// The picker closed, by any rule.
     var onClose: () -> Void = {}
-    /// Control-Option-1 to 4 while it shows: the design picked.
+    /// DEV builds: Control-Option-1 to 4 while it shows: the design picked.
     var onVariant: (ChiefPickerVariant) -> Void = { _ in }
 
     init() {
@@ -59,7 +59,7 @@ final class HomeChiefModelPicker {
         view.onClose = { [weak self] in self?.close() }
         let surface = Glass.makeMenuPanel(content: view, cornerRadius: variant.cornerRadius)
         panel.adoptPopupStyle(card: surface).cornerRadius = variant.cornerRadius
-        panel.setAccessibilityLabel(variant.title)
+        panel.setAccessibilityLabel(HomeChiefOnboardingStrings.models)
         content = view
         view.show(snapshot)
         // A reopen during the close starts from where the fade is, so it never flashes.
@@ -76,9 +76,9 @@ final class HomeChiefModelPicker {
         animateOpen(from: fadeFrom)
     }
 
-    /// Control-Option-1 to 4 while it shows (the panel has the keys; the chat's window too, for a click back there).
+    /// DEV builds: Control-Option-1 to 4 while it shows (the panel has the keys; the chat's window too, for a click back there).
     private func watchKeys() {
-        guard keyMonitor == nil else { return }
+        guard keyMonitor == nil, HomeChiefOnboardingDevBar.isAvailable else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, isShown, event.window === panel || event.window === anchor?.window,
                   event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.control, .option],

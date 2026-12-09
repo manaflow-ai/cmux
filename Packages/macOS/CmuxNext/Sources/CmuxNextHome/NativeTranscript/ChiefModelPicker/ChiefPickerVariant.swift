@@ -52,8 +52,15 @@ enum ChiefPickerVariant: Int, CaseIterable, Identifiable {
     private static let defaultsKey = "cmux.dev.chiefPickerVariant"
 
     /// The variant the pill opens: the last one picked in the DEV bar, else the lens.
+    /// The design in use: the one the DEV bar or Control-Option-1 to 4 picked in a dev build; Lens in a release.
     static var stored: ChiefPickerVariant {
-        get { ChiefPickerVariant(rawValue: UserDefaults.standard.integer(forKey: defaultsKey)) ?? .lens }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey) }
+        get {
+            guard HomeChiefOnboardingDevBar.isAvailable else { return .lens }
+            return ChiefPickerVariant(rawValue: UserDefaults.standard.integer(forKey: defaultsKey)) ?? .lens
+        }
+        set {
+            guard HomeChiefOnboardingDevBar.isAvailable else { return }
+            UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
+        }
     }
 }

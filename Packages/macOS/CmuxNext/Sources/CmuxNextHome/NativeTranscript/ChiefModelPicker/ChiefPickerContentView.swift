@@ -131,7 +131,7 @@ final class ChiefPickerContentView: NSView, NSTextFieldDelegate {
         for view in hiddenParts { view.isHidden = true }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(variant.title)
+        setAccessibilityLabel(HomeChiefOnboardingStrings.models)
     }
 
     required init?(coder: NSCoder) { nil }

@@ -93,6 +93,12 @@ extension HomeChiefOnboardingChief {
             }
             live = nil
             simulatedMode = nil
+            // The live check ended unseen while a simulation showed (its answer was dropped): check again, so the
+            // spinner and any held message do not wait forever.
+            if detection == .checking {
+                check(autoApply: false)
+                return
+            }
             return show()
         }
         accounts = Self.simulatedAccounts(simulation)

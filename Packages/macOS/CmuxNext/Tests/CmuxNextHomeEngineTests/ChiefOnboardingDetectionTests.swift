@@ -67,4 +67,68 @@ import Testing
         #expect(HomeChiefOnboardingChief.simulatedAccounts(.cleanSignedOut).filter { $0.id != "cmux" }.allSatisfy { $0.installed && !$0.ready })
         #expect(HomeChiefOnboardingChief.simulatedAccounts(.cleanMissing).filter { $0.id != "cmux" }.allSatisfy { !$0.installed })
     }
+
+    /// A pick made while the check runs wins: the check applies no default over it (review of cmux#78251).
+    @Test func aPickDuringTheCheckWinsOverTheDefault() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "ChiefOnboardingDetectionTests.\(UUID().uuidString)"))
+        let gate = HealthGate(), health = try Self.health(claude: "signedIn", antigravity: nil, codex: "signedIn")
+        let chief = HomeChiefOnboardingChief(source: RecordingChief(), catalog: { try? Self.json(Self.catalog) },
+                                             health: { await gate.wait(); return health }, rename: { _ in nil }, defaults: defaults)
+        let check = chief.check(autoApply: true)
+        chief.pickHarness("codex")
+        gate.release()
+        await check.value
+        #expect(chief.engine?.harness == "codex")
+        #expect(!defaults.bool(forKey: HomeChiefOnboardingChief.autoAppliedKey))
+    }
+
+    /// Back to live from a DEV simulation started during the check: the check runs again and ends, so a held
+    /// message is not stuck behind a spinner that never stops (review of cmux#78251).
+    @Test(.timeLimit(.minutes(1))) func leavingASimulationDuringTheCheckChecksAgain() async throws {
+        let gate = HealthGate(), health = try Self.health(claude: "signedIn", antigravity: nil, codex: nil)
+        let chief = HomeChiefOnboardingChief(source: RecordingChief(), health: { await gate.wait(); return health },
+                                             rename: { _ in nil }, defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+        chief.check(autoApply: false)
+        chief.simulate(.codex)
+        chief.simulate(.live)
+        #expect(chief.detection == .checking)
+        gate.release()
+        await chief.untilResolved()
+        #expect(chief.detection == .resolved)
+        #expect(chief.accounts.contains { $0.id == "claude" && $0.ready })
+    }
+}
+
+/// Holds the health answer until the test lets it go.
+@MainActor private final class HealthGate {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var open = false
+
+    func wait() async {
+        guard !open else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func release() {
+        open = true
+        let all = waiting
+        waiting = []
+        for continuation in all { continuation.resume() }
+    }
+}
+
+/// A Chief on Particle-1 that takes every write.
+private final class RecordingChief: HomeChiefEngineSource, @unchecked Sendable {
+    var harness = "cmux"
+    var isLocal: Bool { true }
+    var place: String? { nil }
+
+    func read() async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+        HomeChiefSnapshot(harness: harness, model: nil, effort: nil, avatar: nil, turns: [])
+    }
+
+    func set(_ fields: [String: String?]) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+        if case let value?? = fields["harness"] { harness = value }
+        return try await read()
+    }
 }

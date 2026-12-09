@@ -117,7 +117,7 @@ public final class HomeChiefOnboardingChief {
     @discardableResult
     public func check(autoApply: Bool) -> Task<Void, Never> {
         checkID += 1
-        let id = checkID
+        let id = checkID, pickedAtStart = picked
         detection = .checking
         show()
         checkLimit.schedule(after: Self.checkTimeout) { @MainActor [weak self] in
@@ -134,15 +134,18 @@ public final class HomeChiefOnboardingChief {
             let readID = newest, source = source
             let snapshot: HomeChiefSnapshot?
             do throws(HomeChiefEngineError) { snapshot = try await source.read() } catch { snapshot = nil }
-            guard checkID == id, detection == .checking else { return }
+            guard checkID == id else { return }
             if newest == readID, let snapshot { shown = snapshot }
             let found = rows.map(Self.accounts(from:))
             live?.accounts = found ?? []
             if simulation == .live { accounts = found ?? [] }
+            // A late answer (the check ran out first) still fills the sign-ins the picker lists, and applies nothing.
+            guard detection == .checking else { return show() }
             // No sign-ins read (the health op failed): nothing is applied, Chief says what runs now.
             guard let found else { return resolve(applied: nil) }
             let winner = Self.winner(found, catalog: catalog, shown: shown)
-            let apply = autoApply && simulation == .live && !defaults.bool(forKey: Self.autoAppliedKey)
+            // A pick the person made while the check ran wins over the default.
+            let apply = autoApply && simulation == .live && picked == pickedAtStart && !defaults.bool(forKey: Self.autoAppliedKey)
             if apply {
                 defaults.set(true, forKey: Self.autoAppliedKey)
                 pick(winner)

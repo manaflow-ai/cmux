@@ -27,19 +27,22 @@ extension ChiefOnboarding {
         // it as sent), then Chief's opening lines are stored as its messages and the message goes after them: the
         // conversation keeps the greeting, and the first message ends Meet Chief. Reopened (the chat has history),
         // it goes at once.
+        // Every message sent while the check runs waits, in order: none is dropped.
+        let held = HeldChiefMessages()
         let send: (String) -> Bool = { [weak self, weak transcript] text in
             guard let self, let transcript, !reopened else { return false }
-            // One message waits at a time: a second one sent in the same few seconds is dropped (known limit).
-            guard !transcript.isChiefOnboardingHolding else { return true }
-            transcript.showChiefOnboardingHeld(text)
-            // task-owner: one held message; the check it waits on is bounded (HomeChiefOnboardingChief.checkTimeout)
+            held.texts.append(text)
+            transcript.showChiefOnboardingHeld(held.texts.joined(separator: "\n\n"))
+            guard held.texts.count == 1 else { return true }
+            // task-owner: the held messages; the check they wait on is bounded (HomeChiefOnboardingChief.checkTimeout)
             Task { @MainActor [weak transcript] in
                 await chief?.untilResolved()
-                if let transcript {
-                    await greet?(transcript.chiefOnboardingLines)
-                    transcript.showChiefOnboardingHeld(nil)
-                    transcript.sendChiefOnboardingMessage(text)
-                }
+                guard let transcript else { return }
+                await greet?(transcript.chiefOnboardingLines)
+                let texts = held.texts
+                held.texts = []
+                transcript.showChiefOnboardingHeld(nil)
+                transcript.sendChiefOnboardingMessages(texts)
             }
             return true
         }
@@ -59,7 +62,7 @@ extension ChiefOnboarding {
             case .rename(let name): chief?.rename(to: name)
             // The Chief's settings card, where its photo changes (the header's name pill opens it too).
             case .editPhoto: transcript?.onNamePill()
-            case .starter(let prompt): if !send(prompt) { transcript?.sendChiefOnboardingMessage(prompt) }
+            case .starter(let prompt): if !send(prompt) { transcript?.sendChiefOnboardingMessages([prompt]) }
             case .signIn(let id): chief?.signIn(id)
             case .install(let id): chief?.install(id)
             case .simulate(let simulation): chief?.simulate(simulation)
@@ -134,4 +137,10 @@ extension ChiefOnboarding {
         return ["shows": "\(shows)", "decided": "\(decided)", "step": self.step.rawValue, "mode": mode.rawValue,
                 "auto_route": "\(autoRoute)", "write_failed": "\(writeFailed)"]
     }
+}
+
+/// Meet Chief's messages waiting for the startup check, oldest first.
+@MainActor
+private final class HeldChiefMessages {
+    var texts: [String] = []
 }
