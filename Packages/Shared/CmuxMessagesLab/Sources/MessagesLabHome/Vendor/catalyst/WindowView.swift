@@ -1575,9 +1575,13 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             // A reply re-derives its root and the message above it: a root's first reply moves the root into its
             // own thread (RowBuilder: the gap above the root, and the tail of the bubble above).
             // cmux: and the root's other replies (each quote of the root counts its replies, RowDrawing).
-            if let m = msgs.last, let r = m.replyTo, let i = index(r.messageId) {
-                local.append(i); local.append(max(0, i - 1))
-                for (j, x) in msgs.enumerated().dropFirst(i + 1).dropLast() where x.replyTo?.messageId == r.messageId { local.append(j) }
+            if let m = msgs.last, let r = m.replyTo {
+                if let i = index(r.messageId) {
+                    local.append(i); local.append(max(0, i - 1))
+                    for (j, x) in msgs.enumerated().dropFirst(i + 1).dropLast() where x.replyTo?.messageId == r.messageId { local.append(j) }
+                } else {
+                    for (j, x) in msgs.enumerated().dropLast() where x.replyTo?.messageId == r.messageId { local.append(j) }
+                }
             }
         case .typing, .setNotice: idx.append(max(0, msgs.count - 1))
         // A stream's rows follow the newest loaded message (which may lose its tail to it); a final message is new.

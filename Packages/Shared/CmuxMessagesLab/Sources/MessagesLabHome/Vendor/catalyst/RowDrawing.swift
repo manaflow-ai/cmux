@@ -88,9 +88,9 @@ enum RowDraw {
             }
             return uncut(a, p.size.width) && uncut(b, q.size.width)
         case let (.replies(n, root, o), .replies(m, root2, o2)):
-            return !o && !o2 && n == m && root == root2
+            return !o && !o2 && n == m && root == root2 && a.cmuxIndent == b.cmuxIndent
         case let (.label(t, o, c), .label(t2, o2, c2)):
-            return !o && !o2 && t == t2 && c == c2
+            return !o && !o2 && t == t2 && c == c2 && a.cmuxIndent == b.cmuxIndent
         case let (.threadPreview(x), .threadPreview(y)):
             return !x.outgoing && x == y
         default:

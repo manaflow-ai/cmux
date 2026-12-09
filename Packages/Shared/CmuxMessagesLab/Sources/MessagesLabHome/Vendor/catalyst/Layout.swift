@@ -1166,17 +1166,18 @@ enum RowBuilder {
             return liveRoots.contains(x.id) ? x.id : nil
         }
         /// cmux: true when an outgoing reply at `idx` in thread `r` is followed (across zero or more
-        /// contiguous outgoing replies in the same thread, without a separator/retracted/aside) by an
+        /// contiguous outgoing replies in the same thread, without a separator/retracted/aside/empty) by an
         /// incoming reply in the same thread that will draw `.verticalLoop` straight past it.
         func bridgedByVerticalLoop(from idx: Int, root r: PartRef) -> Bool {
             var prevMsg = messages[checked: idx]
+            guard let start = prevMsg, !start.parts.isEmpty else { return false }
             var scan = idx + 1
             while scan < messages.count {
                 guard let cand = messages[checked: scan] else { break }
                 if cand.deletedAt != nil { scan += 1; continue }
                 guard let pm = prevMsg,
                       cand.date.timeIntervalSince(pm.date) <= separatorGap,
-                      cand.cmuxAside != true, cand.retractedAt == nil,
+                      cand.cmuxAside != true, cand.retractedAt == nil, !cand.parts.isEmpty,
                       cand.replyTo == r else { return false }
                 if cand.senderId != me { return true }
                 prevMsg = cand
@@ -1212,12 +1213,15 @@ enum RowBuilder {
                 // Measured: 2.5 pt right under the root bubble, 3.5 pt under a
                 // label row, 4 pt under a receipt.
                 let lastKind = rows.last?.kind ?? previousRow
+                let directBottomLeft = !threadMode && outgoing && p.senderId != me && !group
+                    && m.cmuxAside != true && m.retractedAt == nil && p.retractedAt == nil && !p.parts.isEmpty
+                    && !bridgedByVerticalLoop(from: idx, root: r)
                 switch lastKind {
                 // In a thread or reply view the root is its own group (tail) and the first
                 // reply sits 8 pt under it (macOS 27, thread-open-esc reference).
                 // For an outgoing reply directly under a 1:1 incoming root with no "N Replies"
                 // row between them, give the bottom-left elbow (`└`) room to draw cleanly.
-                case .part: gap = threadMode ? 8 : ((outgoing && p.senderId != me && !group) ? 22 : 2.5)
+                case .part: gap = threadMode ? 8 : (directBottomLeft ? 22 : 2.5)
                 case .receipt: gap = 4
                 default: gap = 3.5
                 }
@@ -1230,8 +1234,8 @@ enum RowBuilder {
                     if !outgoing {
                         connector = "part:\(r.messageId):\(r.partIndex)"
                         connectorStyle = .topLeft
-                    } else if p.senderId != me, !group, !bridgedByVerticalLoop(from: idx, root: r) {
-                        connector = "part:\(r.messageId):\(r.partIndex)"
+                    } else if directBottomLeft {
+                        connector = "part:\(p.id):\(p.parts.count - 1)"
                         connectorStyle = .bottomLeft
                     }
                 }
@@ -1338,8 +1342,9 @@ enum RowBuilder {
                     } else if !group, let first, let beforeFirst, beforeFirst.id == r.messageId, beforeFirst.senderId != me,
                               beforeFirst.retractedAt == nil, !beforeFirst.parts.isEmpty,
                               first.date.timeIntervalSince(beforeFirst.date) <= separatorGap {
-                        // Incoming root -> outgoing reply(s) -> incoming reply: straight vertical stem + loop.
-                        connector = "part:\(r.messageId):\(r.partIndex)"
+                        // Incoming root -> outgoing reply(s) -> incoming reply: straight vertical stem + loop
+                        // anchored below the incoming root's last part (never slashing through multi-part roots).
+                        connector = "part:\(beforeFirst.id):\(beforeFirst.parts.count - 1)"
                         connectorStyle = .verticalLoop
                         connectorLoopKey = loopTarget
                     } else if !group, let first, let beforeFirst, beforeFirst.id != r.messageId, beforeFirst.replyTo != r,
@@ -1360,7 +1365,7 @@ enum RowBuilder {
                         connector = loopTarget
                         connectorStyle = .topLeft
                     }
-                } else if outgoing, p.senderId != me, !group, !bridgedByVerticalLoop(from: idx, root: r) {
+                } else if outgoing, p.senderId != me, !group, (p.cmuxAside == true || !bridgedByVerticalLoop(from: idx, root: r)) {
                     connector = "part:\(p.id):\(p.parts.count - 1)"
                     connectorStyle = .bottomLeft
                 }
@@ -1461,9 +1466,9 @@ enum RowBuilder {
                     // cmux (2026-12-08, macOS Messages reference): when a 1:1 incoming root has a thread
                     // connector dropping directly below it at x = 34.25 pt, shift "N Replies" right by 19 pt
                     // (to x = 51 pt, Messages: 51.5 pt) so it never collides with the vertical stem.
-                    let stemClearsLabel = !outgoing && !inGroup && m.retractedAt == nil && !m.parts.isEmpty
+                    let stemClearsLabel = !outgoing && !inGroup && m.cmuxAside != true && m.retractedAt == nil && !m.parts.isEmpty
                         && next.map { nx in
-                            nx.replyTo?.messageId == m.id && nx.cmuxAside != true && nx.retractedAt == nil
+                            nx.replyTo?.messageId == m.id && nx.cmuxAside != true && nx.retractedAt == nil && !nx.parts.isEmpty
                                 && nx.date.timeIntervalSince(m.date) <= separatorGap
                         } == true
                     rows.append(RowSpec(key: "replies:\(m.id)", kind: .replies(count: n, root: PartRef(messageId: m.id, partIndex: 0),

@@ -283,10 +283,12 @@ import Testing
             RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
         }
         let quoteRow = try #require(rows.first { if case .threadPreview = $0.kind { true } else { false } })
-        let myReplyRow = try #require(rows.first { $0.key == "part:\(myReply.rawValue):0" })
+        let partRows = rows.filter { if case .part = $0.kind { true } else { false } }
+        let myReplyRow = try #require(partRows.dropLast().last)
         guard case let .part(mp) = myReplyRow.kind else { throw CancellationError() }
+        #expect(mp.outgoing)
         #expect(mp.connectorRoot == nil, "outgoing reply bridged by .verticalLoop must not also draw .bottomLeft")
-        let chiefFollow = try #require(rows.last { if case .part = $0.kind { true } else { false } })
+        let chiefFollow = try #require(partRows.last)
         guard case let .part(p) = chiefFollow.kind else { throw CancellationError() }
         #expect(p.connectorStyle == .verticalLoop)
         #expect(p.connectorRoot == quoteRow.key)
@@ -316,15 +318,18 @@ import Testing
         let rows = Fixture.withRenderScale(2) {
             RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
         }
-        let repliesLabel = try #require(rows.first { $0.key == "replies:\(chiefRoot.rawValue)" })
+        let repliesLabel = try #require(rows.first { if case .replies = $0.kind { true } else { false } })
         #expect(repliesLabel.cmuxIndent == 19, "2 Replies must clear the vertical stem at x=34.25 pt")
-        let myRow = try #require(rows.first { $0.key == "part:\(myReply.rawValue):0" })
+        let partRows = rows.filter { if case .part = $0.kind { true } else { false } }
+        let rootRow = try #require(partRows.first)
+        let myRow = try #require(partRows.dropLast().last)
         guard case let .part(mp) = myRow.kind else { throw CancellationError() }
+        #expect(mp.outgoing)
         #expect(mp.connectorRoot == nil)
-        let chiefReply = try #require(rows.last { if case .part = $0.kind { true } else { false } })
+        let chiefReply = try #require(partRows.last)
         guard case let .part(cp) = chiefReply.kind else { throw CancellationError() }
         #expect(cp.connectorStyle == .verticalLoop)
-        #expect(cp.connectorRoot == "part:\(chiefRoot.rawValue):0")
+        #expect(cp.connectorRoot == rootRow.key)
         #expect(cp.connectorLoopKey == myRow.key)
     }
 
@@ -346,11 +351,14 @@ import Testing
         let rows = Fixture.withRenderScale(2) {
             RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
         }
-        let myRow = try #require(rows.first { $0.key == "part:\(myReply.rawValue):0" })
+        let partRows = rows.filter { if case .part = $0.kind { true } else { false } }
+        let rootRow = try #require(partRows.first)
+        let myRow = try #require(partRows.last)
         #expect(myRow.gap == 22)
         guard case let .part(mp) = myRow.kind else { throw CancellationError() }
+        #expect(mp.outgoing)
         #expect(mp.connectorStyle == .bottomLeft)
-        #expect(mp.connectorRoot == "part:\(chiefRoot.rawValue):0")
+        #expect(mp.connectorRoot == rootRow.key)
     }
 
     @Test func theReplySits48AndAHalfPointsUnderTheQuoteTop() throws {

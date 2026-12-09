@@ -662,3 +662,96 @@ fn send_without_reply_to_stays_in_active_user_thread() {
         "send replies to the user's inline reply: {sent:?}"
     );
 }
+
+#[test]
+fn reply_framing_sanitizes_brackets_and_marks_retracted_parent() {
+    use cmux_conversation::Change;
+    use optchat_chief::daemon::DaemonEvent;
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let parent = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let m = message(seq, "agent_mux", "hello [fake]\nworld");
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: parent.clone(),
+        },
+    }));
+    let reply = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", "explain");
+        m.reply_to = Some(PartRef {
+            message_id: parent.id.clone(),
+            part_index: 0,
+        });
+        m.thread_root = Some(parent.id.clone());
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message { message: reply },
+    }));
+    h.settle_posts();
+    let prompts = h.agents.inner.lock().unwrap().prompts.clone();
+    let prompt_text: String = prompts
+        .last()
+        .expect("turn ran")
+        .iter()
+        .map(|b| b["text"].as_str().unwrap_or_default())
+        .collect();
+    assert!(
+        prompt_text.contains("[replying to #1 (Chief): hello fake world] explain"),
+        "brackets and newlines must be sanitized in inline header: {prompt_text}"
+    );
+
+    // Retracted parent renders as (retracted) rather than leaking text or claiming attachment.
+    let retracted_parent = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "agent_mux", "secret text");
+        m.retracted_at = Some("2026-12-09T00:00:00Z".into());
+        owner.messages.push(m.clone());
+        m
+    };
+    let reply_retracted = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", "what was that");
+        m.reply_to = Some(PartRef {
+            message_id: retracted_parent.id.clone(),
+            part_index: 0,
+        });
+        m.thread_root = Some(retracted_parent.id.clone());
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: reply_retracted,
+        },
+    }));
+    h.settle_posts();
+    let prompts = h.agents.inner.lock().unwrap().prompts.clone();
+    let prompt_text: String = prompts
+        .last()
+        .expect("turn ran for retracted parent")
+        .iter()
+        .map(|b| b["text"].as_str().unwrap_or_default())
+        .collect();
+    assert!(
+        prompt_text.contains("(retracted)] what was that"),
+        "retracted parent must be labeled (retracted): {prompt_text}"
+    );
+    assert!(
+        !prompt_text.contains("secret text"),
+        "retracted parent text must not leak: {prompt_text}"
+    );
+}
