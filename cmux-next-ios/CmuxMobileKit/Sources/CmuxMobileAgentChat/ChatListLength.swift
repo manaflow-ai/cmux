@@ -156,7 +156,6 @@ extension ChatTranscriptList {
         // The app's indicator is placed from the counts alone: the list keeps its own length.
         guard length != nil else { return }
         layout.room = measure.room(older: placeTurns.older, newer: placeTurns.newer)
-        layout.room.before += lineRoom
         ChatPerfSignal.gauge("chat.roomBefore", Double(layout.room.before))
         ChatPerfSignal.gauge("chat.roomAfter", Double(layout.room.after))
     }
@@ -167,7 +166,7 @@ extension ChatTranscriptList {
     func screensToRows(_ direction: PagedListDirection) -> CGFloat {
         let screens = collectionView.pagedScreensToEdge(direction)
         let screen = collectionView.bounds.height
-        guard length != nil, screens.isFinite, screen > 0 else { return screens }
+        guard screens.isFinite, screen > 0 else { return screens }
         let room = direction == .up ? layout.room.before : layout.room.after
         return max(0, screens - room / screen)
     }
@@ -223,8 +222,7 @@ extension ChatTranscriptList {
         let room = layout.room
         guard room.before > 0 || room.after > 0 else { return }
         let offset = collectionView.contentOffset.y
-        // The session line's place, kept while its page waits (`lineRoom`), is part of the rows.
-        let top = room.before - lineRoom - collectionView.adjustedContentInset.top
+        let top = room.before - collectionView.adjustedContentInset.top
         let bottom = layout.contentHeight - room.after - collectionView.bounds.height + collectionView.adjustedContentInset.bottom
         if room.before > 0, offset < top - 0.5 {
             UIView.performWithoutAnimation { collectionView.contentOffset.y = top }
