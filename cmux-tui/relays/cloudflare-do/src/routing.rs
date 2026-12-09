@@ -28,14 +28,8 @@ pub(crate) async fn route(request: Request, env: Env) -> Result<Response> {
     }
     if path == "/version" {
         let revision = env.var(SOURCE_REVISION_VAR).map(|value| value.to_string()).ok();
-        let manifest_url = env
-            .var(EDGE_MANIFEST_URL_VAR)
-            .map(|value| value.to_string())
-            .ok();
-        let manifest_sha256 = env
-            .var(EDGE_MANIFEST_SHA256_VAR)
-            .map(|value| value.to_string())
-            .ok();
+        let manifest_url = env.var(EDGE_MANIFEST_URL_VAR).map(|value| value.to_string()).ok();
+        let manifest_sha256 = env.var(EDGE_MANIFEST_SHA256_VAR).map(|value| value.to_string()).ok();
         return Response::from_json(&version_body(
             revision.as_deref(),
             manifest_url.as_deref(),
@@ -116,12 +110,9 @@ fn version_body(
     manifest_sha256: Option<&str>,
 ) -> serde_json::Value {
     let revision = revision.filter(|value| is_commit_sha(value)).unwrap_or("unknown");
-    let manifest_url = manifest_url
-        .filter(|value| is_edge_manifest_url(value, revision))
-        .unwrap_or("unknown");
-    let manifest_sha256 = manifest_sha256
-        .filter(|value| is_sha256(value))
-        .unwrap_or("unknown");
+    let manifest_url =
+        manifest_url.filter(|value| is_edge_manifest_url(value, revision)).unwrap_or("unknown");
+    let manifest_sha256 = manifest_sha256.filter(|value| is_sha256(value)).unwrap_or("unknown");
     serde_json::json!({
         "service": "cmux-remote-relay",
         "source_revision": revision,
@@ -139,9 +130,7 @@ fn is_sha256(value: &str) -> bool {
 }
 
 fn is_edge_manifest_url(value: &str, revision: &str) -> bool {
-    value == format!(
-        "https://files.cmux.com/cmux-relay/{revision}/cloudflare/manifest.json"
-    )
+    value == format!("https://files.cmux.com/cmux-relay/{revision}/cloudflare/manifest.json")
 }
 
 fn authorized_at_edge(
