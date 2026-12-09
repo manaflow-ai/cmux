@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("overmac_shell", ROOT / "scripts/ci/overmac-shell.py")
@@ -63,8 +65,34 @@ class OvermacShell(unittest.TestCase):
                 runs_on.index("overmac_jobs"),
                 runs_on.index("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"),
             )
-            self.assertIn("shell: python3 scripts/ci/overmac-shell.py {0}", block)
+            self.assertIn("shell: python3 ${{ github.workspace }}/scripts/ci/overmac-shell.py {0}", block)
             self.assertIn(f"contains(needs.macos-placement.outputs.overmac_jobs, ' {job} ')", block)
+
+    def test_default_shell_scripts_are_anchored_when_steps_change_directory(self):
+        # A relative script in a job default shell resolves against each step's
+        # working-directory, so a step under Packages/... cannot find it.
+        offenders = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            doc = yaml.safe_load(path.read_text()) or {}
+            for name, job in (doc.get("jobs") or {}).items():
+                run_defaults = ((job or {}).get("defaults") or {}).get("run") or {}
+                shell = str(run_defaults.get("shell") or "")
+                # An expression such as ${{ github.workspace }} anchors what follows it.
+                anchored = re.sub(r"\$\{\{.*?\}\}", "/", shell)
+                relative = [
+                    token for token in anchored.split()
+                    if re.search(r"\.(py|sh|rb|js)$", token)
+                    and not token.startswith(("/", "$", "~", "%"))
+                ]
+                if not relative:
+                    continue
+                moved = run_defaults.get("working-directory") or any(
+                    step.get("working-directory") and not step.get("shell")
+                    for step in job.get("steps") or []
+                )
+                if moved:
+                    offenders.append(f"{path.name}:{name}: {shell}")
+        self.assertEqual(offenders, [], "anchor the script, e.g. ${{ github.workspace }}/scripts/...")
 
 
 if __name__ == "__main__":
