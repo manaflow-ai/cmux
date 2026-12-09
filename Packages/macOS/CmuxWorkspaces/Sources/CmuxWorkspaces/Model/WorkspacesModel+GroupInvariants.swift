@@ -139,7 +139,7 @@ extension WorkspacesModel {
     /// didSet hook. No-op when the workspace is ungrouped or its group is already expanded.
     public func expandWorkspaceGroupForSelectionIfNeeded() {
         guard let selectedTabId,
-              let groupId = tabs.first(where: { $0.id == selectedTabId })?.groupId,
+              let groupId = tabsById[selectedTabId]?.groupId,
               let index = workspaceGroups.firstIndex(where: { $0.id == groupId }),
               workspaceGroups[index].isCollapsed else {
             return
