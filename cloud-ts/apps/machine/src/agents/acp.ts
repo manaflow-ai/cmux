@@ -362,6 +362,17 @@ export class AcpHost implements AgentHost {
     }
   }
 
+  /**
+   * The entries of a start's env that its process does not already have. A machine passes its own machine env with
+   * every start, and the agent was launched with that same env: such a start has nothing of its own, so it takes
+   * the warm session as it is instead of making a new one (a whole `session/new`, the bulk of a resumed start).
+   */
+  private ownEnv(env: Record<string, string> | undefined): Record<string, string> | undefined {
+    if (!env) return undefined;
+    const own = Object.entries(env).filter(([k, v]) => this.env[k] !== v);
+    return own.length ? Object.fromEntries(own) : undefined;
+  }
+
   private takeWarm(): Warm | undefined {
     let w: Warm | undefined;
     while ((w = this.warm.shift()) && w.acp.exited) {}
@@ -371,7 +382,8 @@ export class AcpHost implements AgentHost {
   async start(opts: StartOpts, emit: Emit): Promise<{ session: AgentSession; warmHit: boolean }> {
     // Env is fixed at spawn, so a start with its own env needs its own process: unless the adapter takes a new
     // session's env (`sessionEnvMeta`). A loaded or resumed session is not a new one, so it keeps its own process.
-    const ownProcess = !!opts.env && (!this.harness.sessionEnvMeta || !!opts.load || !!opts.resume);
+    const env = this.ownEnv(opts.env);
+    const ownProcess = !!env && (!this.harness.sessionEnvMeta || !!opts.load || !!opts.resume);
     let w = ownProcess ? undefined : this.takeWarm();
     if (!w && !ownProcess && this.making.length) {
       // The warm instance is still being made (a machine's first moments): wait for it, do not start a second.
@@ -397,11 +409,11 @@ export class AcpHost implements AgentHost {
         return { session, warmHit: !!w };
       }
       let live: Live;
-      if (w && (sessionless(w) || opts.env || (opts.cwd && resolve(opts.cwd) !== resolve(w.cwd)))) {
+      if (w && (sessionless(w) || env || (opts.cwd && resolve(opts.cwd) !== resolve(w.cwd)))) {
         // Its own folder or its own env, or a warm process with no session yet: a session of its own on it.
         const cwd = opts.cwd ?? (sessionless(w) ? join(this.chatsDir, opts.sessionId) : w.cwd);
         mkdirSync(cwd, { recursive: true });
-        live = await this.newSession(w.acp, cwd, opts.env);
+        live = await this.newSession(w.acp, cwd, env);
         // The warm session's own folder goes only when the chat did not take it.
         this.discard(w.acp, w.acpSessionId, resolve(cwd) === resolve(w.cwd || cwd) ? undefined : w.cwd);
       } else if (w) live = w;
