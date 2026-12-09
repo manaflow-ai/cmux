@@ -363,7 +363,7 @@ class Dispatch:
             print(f"Stopping the dispatch: {reason}.", flush=True)
             try:
                 os.killpg(process.pid, signal.SIGINT)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             if self.dispatched and self.reused:
                 print(f"Leaving run {self.dispatched} running: it was already in flight for another caller.", flush=True)
@@ -378,7 +378,7 @@ class Dispatch:
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
                 process.wait()
             reader.join(timeout=5)

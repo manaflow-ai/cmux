@@ -27,6 +27,12 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "CI workflow run ID dispatched by the controller webhook gate"
+        required: true
+        type: string
 
 env:
   # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
@@ -41,7 +47,7 @@ concurrency:
   # One report at a time per branch, never cancelled halfway (between the
   # re-run and the comment that says so). A report takes seconds, and one for
   # a head the pull request has moved past only marks the comment pending.
-  group: ci-failure-attribution-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  group: ci-failure-attribution-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', inputs.run_id) || format('{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
   cancel-in-progress: false
 
 jobs:
@@ -54,8 +60,8 @@ jobs:
     # runs only when it could write, or when this could not tell (any output but `false`). A red or cancelled run
     # never asks: attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
     # completion. (tests/test_ci_classify_failures.py AttributionGate)
-    if: ${{ vars.CI_QUOTA_HOLD != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    if: ${{ vars.CI_QUOTA_HOLD != '1' && vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 4
     permissions:
       contents: read
@@ -85,8 +91,8 @@ jobs:
     needs: gate
     # Skipped only when the gate said need=false; a skipped (red run, switch off), failed or cancelled gate leaves
     # need empty and attribute runs as before.
-    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: write token; the re-run must follow CI within a minute
+    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && ((github.event_name == 'workflow_dispatch' && inputs.run_id != '') || (vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: write token; the re-run must follow CI within a minute
     timeout-minutes: 10
     permissions:
       actions: write
@@ -175,7 +181,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
           READ_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || steps.glaeda-token.outputs.token }}
-        run: python3 scripts/ci/classify_failures.py act
+          DISPATCH_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [ -n "${DISPATCH_RUN_ID:-}" ]; then
+            python3 scripts/ci/classify_failures.py act --run-id "$DISPATCH_RUN_ID"
+          else
+            python3 scripts/ci/classify_failures.py act
+          fi
 
       - name: Log the glaeda-route App budget after
         if: ${{ !cancelled() && (steps.glaeda-token.outputs.token) != '' }}

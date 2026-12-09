@@ -13,6 +13,7 @@ describe("account token eligibility", () => {
       store: { accountTokenForUser: async () => "3f1b0a8e-7f6c-4d6e-9b1a-0c2d3e4f5a6b" },
       goPlanEnabled: async () => true,
       hasActiveStripeSubscription: async () => false,
+      activeStripeNextPlan: async () => null,
       billedThroughTeam: async () => false,
       planStatus: (async () => ({
         planId: "free", isPro: false, billingManagement: "none", billingSource: "none", manageUrl: null,
@@ -71,6 +72,17 @@ describe("account token eligibility", () => {
       .toMatchObject({ eligible: false, reason: "stripe_subscription_active" });
     expect(await appleAccountTokenResponse(user, app("com.cmux.app"), deps({ billedThroughTeam: async () => true })))
       .toMatchObject({ eligible: false, reason: "team_billing" });
+  });
+
+  test("a Stripe cmux NEXT subscriber cannot buy NEXT in the App Store, but can still buy a classic plan", async () => {
+    const nextOnStripe = deps({ activeStripeNextPlan: async () => "next_pro" });
+    expect(await appleAccountTokenResponse(user, app("com.cmux.app"), nextOnStripe))
+      .toMatchObject({ eligible: false, reason: "stripe_subscription_active" });
+    // Classic and NEXT are separate plans held side by side: a NEXT web plan does not stop a classic App Store one.
+    const classic = await appleAccountTokenResponse(user, app("dev.cmux.app.beta"), nextOnStripe);
+    const baseline = await appleAccountTokenResponse(user, app("dev.cmux.app.beta"), deps());
+    expect(classic.reason).toBe(baseline.reason);
+    expect(classic.eligible).toBe(baseline.eligible);
   });
 
   test("an Apple subscriber gets the App Store manage URL", async () => {

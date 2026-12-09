@@ -23,11 +23,12 @@ def step(job: dict, step_id: str) -> dict:
 
 
 class DecideMain(unittest.TestCase):
-    def test_decide_main_runs_on_the_secret_jit_label(self) -> None:
-        # It holds the route App key, so no variable may move it off the one-job secret JIT VM; the only
-        # branch is the fork's (actionlint reads a bare custom label as unknown).
+    def test_decide_main_runs_on_the_nightly_jit_label(self) -> None:
+        # It holds the route App key, so no variable may move it off a one-job JIT VM; the only branch is the fork's
+        # (actionlint reads a bare custom label as unknown). The nightly's own label, ranked first by the scaler: on
+        # the secret JIT label it waited p50 45.9 min behind PR jobs (2026-12-06) and every tick was cancelled.
         self.assertEqual(jobs()["decide-main"]["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
 
     def test_decide_holds_no_secret(self) -> None:
         body = yaml.safe_dump(jobs()["decide"], width=100000)

@@ -172,15 +172,15 @@ class WatchdogStepTests(unittest.TestCase):
         self.assertIn("no routing token was minted", self.body_of(create))
 
     def test_a_jit_sweep_label_reads_no_roster_and_names_the_variable(self) -> None:
-        # The sweep runs on the one-job repair VM cmux-gcp-repair-jit-x64 by default (GitHub-hosted Ubuntu starts
+        # The sweep runs on the one-job repair VM cmux-need-secret-repair by default (GitHub-hosted Ubuntu starts
         # nothing in manaflow-ai). A JIT label has no standing roster: the scaler mints a VM per queued job, so an
         # idle roster read would always say starved; the alert names the variable instead.
-        done = self.run_step(label="cmux-gcp-repair-jit-x64", repo_runners=[runner(1)])
+        done = self.run_step(label="cmux-need-secret-repair", repo_runners=[runner(1)])
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertEqual([call for call in self.calls() if call["args"][:1] == ["api"] and "runner" in call["args"][1]], [])
         [create] = self.issue_writes("create")
         body = self.body_of(create)
-        self.assertIn("Runner label starved: cmux-gcp-repair-jit-x64", create)
+        self.assertIn("Runner label starved: cmux-need-secret-repair", create)
         self.assertIn("one-job JIT label", body)
         self.assertIn("dispatched one real sweep with `on_fleet=true`", body)
         self.assertNotIn("roster", body)
@@ -198,7 +198,7 @@ class WatchdogStepTests(unittest.TestCase):
 
     def test_an_unread_snapshot_age_warns_and_files_nothing(self) -> None:
         # 36 of 69 watchdog runs in a day failed on a spent workflow-token hour and went green on the rerun.
-        for label in (LABEL, "cmux-gcp-repair-jit-x64"):
+        for label in (LABEL, "cmux-need-secret-repair"):
             done = self.run_step(artifacts_fail=True, label=label)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertIn("Janitor snapshot unread", done.stdout)

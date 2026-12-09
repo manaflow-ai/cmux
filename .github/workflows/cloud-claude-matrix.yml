@@ -22,8 +22,8 @@ on:
   workflow_dispatch:
     inputs:
       auth:
-        description: comma-separated rows (sr2,subscription,api-key,team-key)
-        default: sr2,subscription,api-key,team-key
+        description: comma-separated rows (subscription,api-key,team-key; the SR2 row is not run in CI)
+        default: subscription,api-key,team-key
       models:
         description: comma-separated models (opus,sonnet,haiku)
         default: opus,sonnet,haiku
@@ -43,7 +43,7 @@ jobs:
   matrix:
     if: github.repository_owner == 'manaflow-ai' && (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
     # A job holding secrets runs where no variable can move it (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 75
     environment: cmux-next-cloud-journey
     steps:
@@ -66,7 +66,7 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          AUTH: ${{ inputs.auth || 'sr2,subscription,api-key,team-key' }}
+          AUTH: ${{ inputs.auth || 'subscription,api-key,team-key' }}
           MODELS: ${{ inputs.models || 'opus,sonnet,haiku' }}
         run: |
           set -uo pipefail

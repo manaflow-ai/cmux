@@ -199,12 +199,17 @@ workflow_dispatch on main) is watched exactly like a pull request run:
 pr_runner_pool.py may put it on an owned pool like a pull request, and its
 `changes` job uploads the
 same marker. It has no pull request, so in place of the pull request head it
-checks main's HEAD: once main has moved past the run's commit, a stuck run is
-cancelled but not re-run, because its completion makes
-ci-main-full-suite.yml dispatch the newer HEAD, and a re-run would only queue
-the older commit behind it in main's CI concurrency group. A refused job's
-failed jobs are re-run whether or not main moved, so a fleet refusal never
-leaves main's run red.
+checks main's HEAD, and main moving is not enough to drop the run: main moves
+all day, and a stuck main run cancelled for it left main with no finished full
+suite at all (five runs in a row on 2026-12-09, each cancelled while its macOS
+legs waited for a runner). Main runs are the verdict, and each dispatch has a
+concurrency group of its own (ci.yml's `-dispatch-<run_id>` suffix), so a
+re-run queues behind nothing. A stuck run is therefore cancelled and re-run like
+a pull request run; it is cancelled without a re-run only once a newer main
+dispatch of ci.yml has already finished with a verdict (any conclusion but
+cancelled), the newer verdict standing in for it (newer_main_verdicts()). A
+refused job's failed jobs are re-run whether or not main moved, so a fleet
+refusal never leaves main's run red.
 
 Dispatches of test-ios.yml and ios-screenshots.yml are watched exactly like an
 E2E run (DISPATCH_WORKFLOW_PATHS). Their `runner` job runs ios_runner_pool.py,
@@ -468,6 +473,7 @@ from pr_runner_pool import (  # noqa: E402
     MAX_QUEUE_ROUNDS, QUEUE_ROUND_MINUTES, RUNNER_LABEL_PREFIX, nightly_dedicated, parse_queue_rounds, persistent)
 from delivery_workflows import delivers, is_delivery_event, is_delivery_run  # noqa: E402
 import owned_pool_sources  # noqa: E402
+import mac_grants  # noqa: E402
 import pr_runner_pool  # noqa: E402
 import simple_pool_picker  # noqa: E402
 import ui_tests_dispatch  # noqa: E402
@@ -698,6 +704,9 @@ UNRESCUED_WORKFLOW_PATHS = {
         "feat-cmux-next only; a push-time cache seed for the iOS link FFI whose Mac fallback job takes the side "
         "lane (vars.CI_SIDE_LANE_LABELS) and nothing waits on; every restoring job still builds on a miss, and the "
         "next FFI input change seeds again",
+    ".github/workflows/cmux-next-live-code-seed.yml":
+        "feat-cmux-next only; the live-code cache seed uses the same owned route on every attempt, and a cold "
+        "live-code build proceeds on a cache miss; a later push or a manual dispatch can seed again",
     ".github/workflows/seed-derived-data.yml":
         "a cache seed on the trusted pool that nothing waits on; the next main push seeds again from the newest "
         "earlier seed",
@@ -998,6 +1007,25 @@ def job_pool(job: Mapping[str, Any]) -> str | None:
     return None
 
 
+def refusal_route(job: Mapping[str, Any]) -> str | None:
+    """The owned label a runner refusal of `job` counts on: an owned pool (job_pool()) or CI v2's plain Mac label.
+
+    A job on `cmux-mac` or its per-run label (mac_grants.MAC_LABEL, mac_grants.GRANT_LABEL) runs on the same owned
+    Macs and the same glaeda hook, which can refuse it in "Set up runner" (disk, capacity, a reservation). Its wait
+    belongs to the CI v2 scheduler, so job_pool() leaves it out of the queue and stall rescues, but a refusal is a
+    failed attempt no scheduler re-runs: refused() counts it here. Run 48239050150 (relay-tls.yml, 2026-12-09):
+    diagnostic-presentation on `[cmux-mac]` was refused on cmux38-glaeda-5 (JOB_DISK_PEAK_REFUSES) and the sweeper
+    stopped at "no job of the run asked for a persistent pool", leaving it red at attempt 1.
+    """
+    pool = job_pool(job)
+    if pool:
+        return pool
+    for label in job.get("labels") or []:
+        if str(label) == mac_grants.MAC_LABEL or mac_grants.is_grant_label(label):
+            return str(label)
+    return None
+
+
 # The nightly jobs whose wait for their reserved runner is never timed: the app build, which that runner is kept
 # for. Any other job pinned to it (main's prepare-nightly-variant legs, #26494, which take the trusted mini right
 # after its build when the picker saw it idle) moves after RESERVED_FOLLOWER_SECONDS: main's push nightlies run
@@ -1291,7 +1319,7 @@ DISK_FULL_SIGNATURE = "disk-full"
 def disk_full_candidate(job: Mapping[str, Any]) -> bool:
     """A finished, failed owned job that refused() does not already count and whose failed step is a workflow step:
     the only jobs whose log disk_full() reads (one read per job, GitHub.disk_full_evidence())."""
-    if not job_pool(job) or job.get("status") != "completed" or job.get("conclusion") != "failure" \
+    if not refusal_route(job) or job.get("status") != "completed" or job.get("conclusion") != "failure" \
             or not job.get("id") or job.get(DISK_FULL) or refused(job):
         return False
     return any(isinstance(step, Mapping) and step.get("conclusion") == "failure"
@@ -1312,8 +1340,8 @@ def disk_full(lines: Sequence[str]) -> str:
 
 
 def refused(job: Mapping[str, Any]) -> bool:
-    """An owned runner's setup or Xcode pin failure, or a lost runner."""
-    if not job_pool(job) or job.get("status") != "completed" or job.get("conclusion") != "failure":
+    """An owned runner's setup or Xcode pin failure, or a lost runner (refusal_route(): cmux-mac too)."""
+    if not refusal_route(job) or job.get("status") != "completed" or job.get("conclusion") != "failure":
         return False
     if job.get(DISK_FULL):
         # Its failed step ran the runner's disk out (GitHub.jobs() marks it from the job's log: disk_full()).
@@ -1763,9 +1791,11 @@ def assess(jobs: Sequence[Mapping[str, Any]], *, now: dt.datetime, budget_second
         names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
         full = [job for job in turned_away if job.get(DISK_FULL)]
         if full and len(full) == len(turned_away):
-            return Look("refused", f"{names} ran out of disk on {route(full[0])} ({full[0].get(DISK_FULL)}): "
+            return Look("refused", f"{names} ran out of disk on {route(full[0]) or refusal_route(full[0])} "
+                                   f"({full[0].get(DISK_FULL)}): "
                                    "the runner's fault, re-run on another runner")
-        return Look("refused", f"{names} refused by {route(turned_away[0])} at job start or Xcode selection")
+        return Look("refused", f"{names} refused by {route(turned_away[0]) or refusal_route(turned_away[0])} "
+                               "at job start or Xcode selection")
     lost = [job for job in jobs if stranded and unacquired(job)]
     if lost:
         names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in lost))
@@ -2747,6 +2777,18 @@ class GitHub:
                       if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
                       and run.get("event") == "push" and run.get("conclusion") != "cancelled")
 
+    def newer_main_verdicts(self, path: str, run_id: int) -> list[int]:
+        """Ids of `path`'s workflow_dispatch runs on main newer than `run_id` that finished with a verdict (any
+        conclusion but cancelled), oldest first (one request): the only thing that makes a stuck main full-suite
+        run moot once main moved (pull_moved())."""
+        workflow = path.rsplit("/", 1)[-1]
+        data = self.request("GET", f"/actions/workflows/{workflow}/runs?branch={MAIN_BRANCH}"
+                                   "&event=workflow_dispatch&status=completed&per_page=20")
+        return sorted(int(run.get("id") or 0) for run in (data or {}).get("workflow_runs") or []
+                      if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
+                      and run.get("event") == "workflow_dispatch" and run.get("status") == "completed"
+                      and run.get("conclusion") not in (None, "", "cancelled"))
+
     def newer_head_runs(self, path: str, run_id: int, head_sha: str) -> list[tuple[int, int]]:
         """(id, attempt) of `path`'s pull request and dispatch runs at `head_sha` newer than `run_id`, not cancelled
         and no delivery run (never_fails_over()), finished or not, oldest first (one request): the runs that may
@@ -3119,7 +3161,8 @@ def watch(api: GitHub, target: Target, *, budget_seconds: int,
         if not on_persistent and target.side:
             # No picker: a job that asks for an owned label is the choice. A
             # gated job (cloud-machine-tests) appears once its Linux gate ends.
-            if any(job_pool(job) or target.path in PORTABLE_LIGHT_WORKFLOW_PATHS and portable_route(job)
+            # A refused job on CI v2's cmux-mac label (refusal_route()) counts too: no scheduler re-runs it.
+            if any(job_pool(job) or refused(job) or target.path in PORTABLE_LIGHT_WORKFLOW_PATHS and portable_route(job)
                    for job in jobs):
                 on_persistent = True
                 log("a side-lane job asked for a persistent pool" if target.path not in PORTABLE_LIGHT_WORKFLOW_PATHS
@@ -3146,7 +3189,7 @@ def watch(api: GitHub, target: Target, *, budget_seconds: int,
             # look that lists jobs does.
             late = next((job for job in jobs if job.get("name") == LATE_JOB
                          and not carried(job, target.attempt_started_at)), None)
-            if any(job_pool(job) for job in jobs):
+            if any(job_pool(job) or refused(job) for job in jobs):
                 on_persistent = True
                 log("a re-run job asked for a persistent pool")
             elif late is not None and late.get("status") == "completed":
@@ -3372,7 +3415,7 @@ def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: s
             # rescue() reads it (a queued sibling may still run meanwhile); a queue rescue would skip a
             # finished run. A ci.yml attempt-1 full re-run never gets here (repicks(), above).
             names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
-            return "refused", f"{names} refused by {job_pool(turned_away[0])} at job start", held
+            return "refused", f"{names} refused by {refusal_route(turned_away[0])} at job start", held
         past = past_wait_bound(target, looked, now(), seen, side_label=side_label)
         if past:
             log(f"moving past the owned wait bound ({OWNED_WAIT_BOUND_SECONDS // 60} min): {past}"
@@ -3998,10 +4041,16 @@ def pull_moved(api: GitHub, target: Target, sleep: Callable[[float], None],
     if (target.e2e or target.side) and not target.pr_number:
         return ""  # a dispatch or schedule has no head to move
     if target.main:
+        # Main moving alone never makes main's run moot: main moves all day, so that rule left main with no
+        # finished full suite (coordinator, 2026-12-09: "Main runs are the verdict"). Each dispatch has its own
+        # concurrency group, so a re-run queues behind nothing; only a newer finished verdict replaces this one.
         head = read(lambda: api.branch_head(MAIN_BRANCH), sleep, log)
-        if head != target.head_sha:
-            return (f"{MAIN_BRANCH} has moved on, and ci-main-full-suite.yml dispatches its new HEAD "
-                    "once this run completes")
+        if head == target.head_sha:
+            return ""
+        verdicts = read(lambda: api.newer_main_verdicts(target.path, target.run_id), sleep, log)
+        if verdicts:
+            return (f"{MAIN_BRANCH} has moved on, and a newer full-suite run on it ({verdicts[-1]}) "
+                    "already finished with a verdict")
         return ""
     pull = read(lambda: api.pull(target.pr_number), sleep, log)
     if pull.get("state") != "open":
@@ -4260,6 +4309,27 @@ class NightlyBusy(Aborted):
 # still replaces a nightly that waits pending in nightly.yml's group: GitHub does that, never this rescue.
 NIGHTLY_NEVER_CANCELLED = ("not rescued: a nightly run is never cancelled; it waits for the nightly mini, and only "
                            "GitHub's concurrency group replaces a nightly that has not started")
+
+
+# rescue()'s answer for started delivery work it keeps (a nightly or DEV run whose delivery jobs began): such work is
+# never cancelled, so while it runs no later look of the same run can act.
+DELIVERY_KEPT = "started delivery work is never cancelled"
+# Why a dispatched watch ends at that answer instead of polling to its limit (delivery_hold_ends_watch()).
+DELIVERY_KEPT_STOP = ("a dispatched watch ends here: no later look can act while it runs, and a refused job's re-run "
+                      "is the sweeper's once the run finishes")
+
+
+def delivery_hold_ends_watch(target: Target, result: str) -> bool:
+    """Whether a dispatched per-run watch (Target.dispatched: starved_labels.py's rescue dispatch) ends at `result`.
+
+    A NIGHTLY_BUSY answer that keeps started delivery work (DELIVERY_KEPT) holds the run as it is until that work
+    ends, so every later look answers the same. Run 47712602602 (2026-12-06 23:06Z, watching 47602609986's
+    nightly-next launch smoke) held a runner 61 minutes for that, looking every 45 s and ending at "watch limit
+    reached" with nothing done, and the queue janitor dispatched the same three runs' watches three times that day.
+    Leo, 2026-12-07, asked why everything runs on every build. The sweeper still re-runs a refused job once the run
+    finishes (sweep(): nightly_runs() and the side-lane failure pass), and the janitor dispatches a fresh watch after
+    RESCUE_REPEAT if the label is still starved."""
+    return target.dispatched and result.startswith(NIGHTLY_BUSY) and DELIVERY_KEPT in result
 
 
 def nightly_left(result: str) -> bool:
@@ -5314,11 +5384,11 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
             return f"not rescued: {moved}"
         busy = started_delivery_work(api, target, sleep, log)
         if busy:
-            return f"{NIGHTLY_BUSY} ({busy}); {moved}, but started delivery work is never cancelled"
+            return f"{NIGHTLY_BUSY} ({busy}); {moved}, but {DELIVERY_KEPT}"
         try:
             nightly_cancel(api, target, sleep, log)
         except NightlyBusy as busy_now:
-            return f"{NIGHTLY_BUSY} ({busy_now}); {moved}, but started delivery work is never cancelled"
+            return f"{NIGHTLY_BUSY} ({busy_now}); {moved}, but {DELIVERY_KEPT}"
         return f"cancelled run {target.run_id}, not re-run: {moved}"
     if moved:
         return f"not rescued: {moved}"
@@ -5415,11 +5485,11 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
             return f"not rescued: a DEV feed compile started on {slot}; a started dev build is never cancelled"
     busy = started_delivery_work(api, target, sleep, log)
     if busy:
-        return f"{NIGHTLY_BUSY} ({busy}); started delivery work is never cancelled"
+        return f"{NIGHTLY_BUSY} ({busy}); {DELIVERY_KEPT}"
     try:
         nightly_cancel(api, target, sleep, log, before_cancel)
     except NightlyBusy as busy_now:
-        return f"{NIGHTLY_BUSY} ({busy_now}); it started just before the cancel, and started delivery work is never cancelled"
+        return f"{NIGHTLY_BUSY} ({busy_now}); it started just before the cancel, and {DELIVERY_KEPT}"
     except StallCleared as cleared:
         return f"not rescued: {cleared}; the stall cleared before the cancel"
     except OpenHeadStarted as started_now:
@@ -6186,6 +6256,8 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
                                             deadline=rescue_deadline, sign_seen=sign_seen,
                                             workflow_text=sign_text[0] if sign_text else None)
             log(result)
+            if delivery_hold_ends_watch(target, result):
+                return outcome, reason, held, f"stopped: {result}; {DELIVERY_KEPT_STOP}"
             # The run changed since the look (a job started, a sibling came back, a nightly job began running
             # just before the cancel): watch on, the next look decides.
             if not (result.startswith(SIGN_NOT_YET) or nightly_left(result)):
@@ -6257,7 +6329,7 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
             turned_away = [job for job in looked if refused(job) and not carried(job, target.attempt_started_at)]
             if turned_away and not any(job_running(job) for job in looked):
                 names = ", ".join(sorted(str(job.get("name") or job.get("id")) for job in turned_away))
-                outcome, reason = "refused", f"{names} refused by {job_pool(turned_away[0])} at job start"
+                outcome, reason = "refused", f"{names} refused by {refusal_route(turned_away[0])} at job start"
                 break
             sleep(STALL_RECHECK_SECONDS)
     if target.refusals_only and outcome != "refused" and not failover_now:
@@ -6315,6 +6387,8 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
         # wait (long_owned_wait()) only OWNED_REPLACE_SECONDS into the watch. Run 44018861106's dispatched watch
         # (2026-11-17 15:46Z) answered "not rescued: PR #44757 is open at the run's head" at its first look and ended.
         open_head_left = target.dispatched and OPEN_HEAD_RULE in result and REFUSAL_LEFT not in result
+        if delivery_hold_ends_watch(target, result):
+            return f"stopped: {result}; {DELIVERY_KEPT_STOP}"
         if nightly_left(result) or result.startswith(PUSH_TIP_LEFT) or open_head_left or (
                 outcome == "refused" and REFUSAL_LEFT in result and clock() < deadline):
             # A sibling started after the look: watch on, as before, until nothing else runs or the watch ends.

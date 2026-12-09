@@ -87,7 +87,7 @@ jobs:
       fail-fast: false
       matrix:
         environment: [Sandbox, Production]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 15
     environment: billing-nightly
     permissions:
@@ -171,7 +171,7 @@ jobs:
   apple-api:
     name: apple-api
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 10
     environment: billing-nightly
     permissions:
@@ -256,7 +256,7 @@ jobs:
   apple-post-release:
     name: apple-post-release
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.post_release_check
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 50
     environment: billing-nightly
     permissions:
@@ -325,13 +325,19 @@ jobs:
     # No secrets: it only dispatches this workflow on feat-cmux-next.
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 20
+    # Long enough to wait out a whole hour's installation budget (GH_BUDGET_WAIT_MAX_SECONDS below): the job only
+    # sleeps while it waits, two API calls in all.
+    timeout-minutes: 75
     permissions:
       actions: write # dispatch billing-nightly.yml on feat-cmux-next
       contents: read
     env:
-      # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
-      GH_BUDGET_WAIT_MAX_SECONDS: "900"
+      # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh). An hour and a
+      # bit: the installation budget resets hourly, and a wait shorter than the reset gives up at once
+      # (gh_budget_wait.sh fails a refusal whose reset is past this). Run 47309009196 (2026-12-04 09:44Z) read
+      # feat-cmux-next's file while the hour was spent, reset 54 min out, past the old 900 s: it failed in 1 s, never
+      # dispatched, and feat-cmux-next's Billing nightly kept the day before's red.
+      GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
@@ -372,7 +378,7 @@ jobs:
     name: alert
     needs: [suite, apple-delivery, apple-api, apple-post-release, storekit]
     if: ${{ always() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 5
     environment: billing-nightly
     permissions:
