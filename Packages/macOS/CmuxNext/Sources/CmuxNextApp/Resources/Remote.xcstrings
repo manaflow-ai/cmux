@@ -14021,6 +14021,268 @@
           }
         }
       }
+    },
+    "remote.install.commitNotPublished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build's cmux-tui (commit %@) is not published, so it cannot be installed on the machine. Use a build whose cmux-tui is published."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُنشر cmux-tui الخاص بهذا الإصدار (الإيداع %@)، لذا لا يمكن تثبيته على الجهاز. استخدم إصدارًا نُشر cmux-tui الخاص به."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui ove verzije (commit %@) nije objavljen, pa se ne može instalirati na mašinu. Koristite verziju čiji je cmux-tui objavljen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne builds cmux-tui (commit %@) er ikke udgivet, så den kan ikke installeres på maskinen. Brug en build, hvis cmux-tui er udgivet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das cmux-tui dieses Builds (Commit %@) ist nicht veröffentlicht und kann daher nicht auf dem Rechner installiert werden. Verwende einen Build, dessen cmux-tui veröffentlicht ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El cmux-tui de esta compilación (commit %@) no está publicado, así que no se puede instalar en la máquina. Usa una compilación cuyo cmux-tui esté publicado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le cmux-tui de cette build (commit %@) n’est pas publié, il ne peut donc pas être installé sur la machine. Utilisez une build dont le cmux-tui est publié."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il cmux-tui di questa build (commit %@) non è pubblicato, quindi non può essere installato sulla macchina. Usa una build il cui cmux-tui è pubblicato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このビルドの cmux-tui（コミット %@）は公開されていないため、マシンにインストールできません。cmux-tui が公開されているビルドを使ってください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui របស់ការស្ថាបនានេះ (commit %@) មិនទាន់បានបោះពុម្ពផ្សាយទេ ដូច្នេះមិនអាចដំឡើងលើម៉ាស៊ីនបានទេ។ សូមប្រើការស្ថាបនាដែល cmux-tui របស់វាត្រូវបានបោះពុម្ពផ្សាយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 빌드의 cmux-tui(커밋 %@)가 게시되지 않아 머신에 설치할 수 없습니다. cmux-tui가 게시된 빌드를 사용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui for denne builden (commit %@) er ikke publisert, så den kan ikke installeres på maskinen. Bruk en build der cmux-tui er publisert."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui tej kompilacji (commit %@) nie jest opublikowany, więc nie można go zainstalować na maszynie. Użyj kompilacji, której cmux-tui jest opublikowany."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux-tui desta build (commit %@) não está publicado, então não pode ser instalado na máquina. Use uma build cujo cmux-tui esteja publicado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui этой сборки (коммит %@) не опубликован, поэтому его нельзя установить на машину. Используйте сборку с опубликованным cmux-tui."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui ของบิลด์นี้ (คอมมิต %@) ยังไม่ได้เผยแพร่ จึงติดตั้งบนเครื่องไม่ได้ ใช้บิลด์ที่เผยแพร่ cmux-tui แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu derlemenin cmux-tui’si (commit %@) yayımlanmadı, bu yüzden makineye kurulamaz. cmux-tui’si yayımlanmış bir derleme kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui цієї збірки (коміт %@) не опубліковано, тому його не можна встановити на машину. Використайте збірку з опублікованим cmux-tui."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui của bản dựng này (commit %@) chưa được phát hành nên không thể cài đặt trên máy. Hãy dùng bản dựng có cmux-tui đã phát hành."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此构建的 cmux-tui（提交 %@）尚未发布，因此无法安装到该机器。请使用 cmux-tui 已发布的构建。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此建置的 cmux-tui（提交 %@）尚未發佈，因此無法安裝到該機器。請使用 cmux-tui 已發佈的建置。"
+          }
+        }
+      }
+    },
+    "remote.install.publishedBuildBehind": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The machine already runs cmux-tui %1$@, the published build this app installs, and it lacks features this app needs. This app's own cmux-tui (commit %2$@) is not published, so nothing was installed. Use a build whose cmux-tui is published."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يشغّل الجهاز بالفعل cmux-tui %1$@، وهو الإصدار المنشور الذي يثبّته هذا التطبيق، وتنقصه ميزات يحتاجها هذا التطبيق. لم يُنشر cmux-tui الخاص بهذا التطبيق (الإيداع %2$@)، لذا لم يُثبَّت شيء. استخدم إصدارًا نُشر cmux-tui الخاص به."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na mašini već radi cmux-tui %1$@, objavljena verzija koju ova aplikacija instalira, i nedostaju joj funkcije koje ova aplikacija treba. Vlastiti cmux-tui ove aplikacije (commit %2$@) nije objavljen, pa ništa nije instalirano. Koristite verziju čiji je cmux-tui objavljen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maskinen kører allerede cmux-tui %1$@, den udgivne build, som denne app installerer, og den mangler funktioner, som denne app har brug for. Denne apps egen cmux-tui (commit %2$@) er ikke udgivet, så intet blev installeret. Brug en build, hvis cmux-tui er udgivet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem Rechner läuft bereits cmux-tui %1$@, der veröffentlichte Build, den diese App installiert, und ihm fehlen Funktionen, die diese App braucht. Das eigene cmux-tui dieser App (Commit %2$@) ist nicht veröffentlicht, daher wurde nichts installiert. Verwende einen Build, dessen cmux-tui veröffentlicht ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La máquina ya ejecuta cmux-tui %1$@, la compilación publicada que instala esta app, y le faltan funciones que esta app necesita. El cmux-tui propio de esta app (commit %2$@) no está publicado, así que no se instaló nada. Usa una compilación cuyo cmux-tui esté publicado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La machine exécute déjà cmux-tui %1$@, la build publiée que cette app installe, et il lui manque des fonctions dont cette app a besoin. Le cmux-tui propre à cette app (commit %2$@) n’est pas publié, donc rien n’a été installé. Utilisez une build dont le cmux-tui est publié."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La macchina esegue già cmux-tui %1$@, la build pubblicata che questa app installa, e le mancano funzioni di cui questa app ha bisogno. Il cmux-tui proprio di questa app (commit %2$@) non è pubblicato, quindi non è stato installato nulla. Usa una build il cui cmux-tui è pubblicato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マシンではすでに、このアプリがインストールする公開ビルドの cmux-tui %1$@ が動いていますが、このアプリに必要な機能がありません。このアプリ自身の cmux-tui（コミット %2$@）は公開されていないため、何もインストールしませんでした。cmux-tui が公開されているビルドを使ってください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ម៉ាស៊ីនកំពុងដំណើរការ cmux-tui %1$@ រួចហើយ ដែលជាការស្ថាបនាបានបោះពុម្ពផ្សាយដែលកម្មវិធីនេះដំឡើង ប៉ុន្តែវាខ្វះមុខងារដែលកម្មវិធីនេះត្រូវការ។ cmux-tui ផ្ទាល់របស់កម្មវិធីនេះ (commit %2$@) មិនទាន់បានបោះពុម្ពផ្សាយទេ ដូច្នេះគ្មានអ្វីត្រូវបានដំឡើងទេ។ សូមប្រើការស្ថាបនាដែល cmux-tui របស់វាត្រូវបានបោះពុម្ពផ្សាយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "머신에서 이미 이 앱이 설치하는 게시된 빌드인 cmux-tui %1$@가 실행 중이지만, 이 앱에 필요한 기능이 없습니다. 이 앱 자체의 cmux-tui(커밋 %2$@)가 게시되지 않아 아무것도 설치하지 않았습니다. cmux-tui가 게시된 빌드를 사용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maskinen kjører allerede cmux-tui %1$@, den publiserte builden denne appen installerer, og den mangler funksjoner denne appen trenger. Appens egen cmux-tui (commit %2$@) er ikke publisert, så ingenting ble installert. Bruk en build der cmux-tui er publisert."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na maszynie działa już cmux-tui %1$@, opublikowana kompilacja, którą instaluje ta aplikacja, i brakuje jej funkcji potrzebnych tej aplikacji. Własny cmux-tui tej aplikacji (commit %2$@) nie jest opublikowany, więc nic nie zainstalowano. Użyj kompilacji, której cmux-tui jest opublikowany."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A máquina já executa o cmux-tui %1$@, a build publicada que este app instala, e faltam a ela recursos de que este app precisa. O cmux-tui próprio deste app (commit %2$@) não está publicado, então nada foi instalado. Use uma build cujo cmux-tui esteja publicado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На машине уже работает cmux-tui %1$@ — опубликованная сборка, которую устанавливает это приложение, и в ней нет функций, нужных этому приложению. Собственный cmux-tui этого приложения (коммит %2$@) не опубликован, поэтому ничего не установлено. Используйте сборку с опубликованным cmux-tui."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เครื่องนี้รัน cmux-tui %1$@ อยู่แล้ว ซึ่งเป็นบิลด์ที่เผยแพร่ที่แอปนี้ติดตั้ง แต่ขาดฟีเจอร์ที่แอปนี้ต้องใช้ cmux-tui ของแอปนี้เอง (คอมมิต %2$@) ยังไม่ได้เผยแพร่ จึงไม่ได้ติดตั้งอะไร ใช้บิลด์ที่เผยแพร่ cmux-tui แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makinede zaten bu uygulamanın kurduğu yayımlanmış derleme olan cmux-tui %1$@ çalışıyor ve bu uygulamanın ihtiyaç duyduğu özellikler onda yok. Bu uygulamanın kendi cmux-tui’si (commit %2$@) yayımlanmadı, bu yüzden hiçbir şey kurulmadı. cmux-tui’si yayımlanmış bir derleme kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На машині вже працює cmux-tui %1$@ — опублікована збірка, яку встановлює ця програма, і в ній немає функцій, потрібних цій програмі. Власний cmux-tui цієї програми (коміт %2$@) не опубліковано, тому нічого не встановлено. Використайте збірку з опублікованим cmux-tui."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy đã chạy cmux-tui %1$@, bản dựng đã phát hành mà ứng dụng này cài đặt, nhưng nó thiếu tính năng ứng dụng này cần. cmux-tui riêng của ứng dụng này (commit %2$@) chưa được phát hành nên không có gì được cài đặt. Hãy dùng bản dựng có cmux-tui đã phát hành."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该机器已在运行 cmux-tui %1$@（此应用安装的已发布构建），但它缺少此应用需要的功能。此应用自己的 cmux-tui（提交 %2$@）尚未发布，因此未安装任何内容。请使用 cmux-tui 已发布的构建。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該機器已在執行 cmux-tui %1$@（此 App 安裝的已發佈建置），但它缺少此 App 需要的功能。此 App 自己的 cmux-tui（提交 %2$@）尚未發佈，因此未安裝任何內容。請使用 cmux-tui 已發佈的建置。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

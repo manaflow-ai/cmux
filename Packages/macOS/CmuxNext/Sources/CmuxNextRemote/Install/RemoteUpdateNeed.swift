@@ -7,6 +7,23 @@ public struct RemoteUpdateNeed: Sendable, Equatable {
     /// `older`, `none` or `newer`.
     public let need: String
     public let reason: String
+
+    /// The machine lacks a capability the app's own cmux-tui serves (`older` by `capabilities`), not
+    /// only an older build time.
+    public var lacksOwnCapabilities: Bool { need == "older" && reason == "capabilities" }
+}
+
+extension RemoteInstallPlan {
+    /// Why this plan must not run on the machine `probe` describes, or nil. It refuses only a no-op that
+    /// hides a wrong build: the machine already runs this plan's build while the update rule (`need`)
+    /// says that build lacks capabilities the app's own cmux-tui (`own` commit) serves. The plan then
+    /// resolved to a published build that is not the app's own (the app's cmux-tui is not published, or
+    /// its build stamp names another source), and reinstalling it would leave the machine as it is.
+    /// A tree build published by an earlier commit serves the same capabilities, so it is never refused.
+    public func refusal(on probe: RemoteProbe, need: RemoteUpdateNeed, own: String) -> RemoteInstallError? {
+        guard need.lacksOwnCapabilities, probe.buildIdentity?.lowercased() == commit else { return nil }
+        return .publishedBuildBehind(own: own.lowercased(), published: commit)
+    }
 }
 
 extension RemoteProbe {

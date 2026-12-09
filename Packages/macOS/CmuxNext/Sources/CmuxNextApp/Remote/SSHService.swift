@@ -382,7 +382,12 @@ final class SSHService {
             return
         }
         autoUpdated.done(tried)
-        do { try await install(session, automatic: probe.buildIdentity ?? "") } catch {
+        do { try await install(session, automatic: probe.buildIdentity ?? "", check: checked) } catch {
+            // The app resolves to the build the machine already runs: a retry resolves the same one.
+            if case .publishedBuildBehind? = error as? RemoteInstallError {
+                logger.error("update of \(session.host.destination.description, privacy: .public) refused: \(String(describing: error), privacy: .public)")
+                return
+            }
             autoUpdated.retry(tried, after: .seconds(120))
             logger.error("automatic update of \(session.host.destination.description, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -393,7 +398,12 @@ final class SSHService {
     /// Installs the app's cmux-tui build on the machine and reconnects.
     /// `automatic` (cx-3r9mt): the remote `build_identity` the update was decided for; that build
     /// is skipped, a changed binary refused, and the link never shown as failed.
-    func install(_ session: SSHMachineSession, automatic: String? = nil) async throws {
+    /// `check`: the machine's update check (``SSHHost/updateCheck(binary:environment:)``) when the caller
+    /// has one; a person's install reads it itself when the machine has a cmux-tui. A plan that resolves
+    /// to the build the machine already runs while that build lacks this app's capabilities is refused
+    /// (``RemoteInstallPlan/refusal(on:need:own:)``), never reinstalled.
+    func install(_ session: SSHMachineSession, automatic: String? = nil,
+                 check: (probe: RemoteProbe, need: RemoteUpdateNeed)? = nil) async throws {
         if policyDisabled { throw ActionFailure(message: RefusalStrings.turnedOffByOrganization) }
         guard let binary else { throw ActionFailure(message: RemoteStrings.noClient) }
         guard let commit = await BundledCmuxTUI.commit(binary: binary) else { throw ActionFailure(message: RemoteStrings.noPinnedBuild) }
@@ -417,6 +427,9 @@ final class SSHService {
             session.installPhase = .manifest
             var plan = try await installer.plan(commit: commit, treeKey: BundledCmuxTUI.treeKey(binary: binary), platform: platform,
                                                 remoteBinary: host.remoteBinary)
+            var check = check
+            if check == nil, case .installed? = report?.binary { check = await host.updateCheck(binary: binary, environment: environment) }
+            if let check, let refusal = plan.refusal(on: check.probe, need: check.need, own: commit) { throw refusal }
             if let automatic {
                 session.installPhase = nil
                 guard plan.commit != automatic.lowercased() else {
@@ -444,6 +457,11 @@ final class SSHService {
         } catch {
             if let lockedPlan { await installer.releaseLock(lockedPlan, on: host, environment: environment) }
             session.installPhase = nil
+            if automatic != nil, case .publishedBuildBehind? = error as? RemoteInstallError {
+                // Nothing ran on the machine: say why it stays behind (the status detail), keep the link.
+                session.lastError = RemoteStrings.installFailure(error)
+                throw error
+            }
             if automatic != nil {
                 // The machine keeps its old build and its link; the restart may have run, so link again.
                 reconnect(session)
