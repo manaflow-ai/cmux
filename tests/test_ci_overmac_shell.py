@@ -63,7 +63,7 @@ class OvermacShell(unittest.TestCase):
                 runs_on.index("overmac_jobs"),
                 runs_on.index("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"),
             )
-            self.assertIn("shell: python3 scripts/ci/overmac-shell.py {0}", block)
+            self.assertIn('shell: python3 \"${{ github.workspace }}/scripts/ci/overmac-shell.py\" {0}', block)
             self.assertIn(f"contains(needs.macos-placement.outputs.overmac_jobs, ' {job} ')", block)
 
 
