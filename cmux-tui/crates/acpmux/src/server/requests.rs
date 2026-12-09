@@ -111,9 +111,8 @@ fn attach_shows(conn: &Conn, params: &Value) -> bool {
     }
 }
 
-/// A create's admission ask (`hub/admission.rs`): `_meta.acpmux.forceAdmit`
-/// (`acpmux new --force-admit`), and whether the person asks here (proven, or
-/// this host's app pane; a peer's `via: app` is its client's word, not proof).
+/// A create's admission ask (`hub/admission.rs`): `forceAdmit`, the Chief's tag
+/// (`chief_asked`), whether the person asks (proven, or this app's pane).
 pub(super) fn ask<'a>(
     conn: &'a Conn,
     params: &Value,
@@ -122,7 +121,8 @@ pub(super) fn ask<'a>(
     let can_force = can_force(conn.origin);
     let force = can_force && force_asked(params);
     let person = person_asks(conn);
-    // A Web client, here or through a peer, learns no host name or path.
+    let chief = can_force && crate::hub::admission::chief_asked(params);
+    // A Web client, here or via a peer, learns no host name or path.
     let web =
         super::remote_guard::control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
     let name = create_name(params);
@@ -138,13 +138,14 @@ pub(super) fn ask<'a>(
             conn.send(&Message::notification(method::MUX_ADMISSION_WAITING, note));
         }) as crate::hub::admission::Waiting<'a>
     });
-    // The harness it asks for, as `session/new` reads it; none: the default harness.
+    // The harness it asks for, as `session/new` reads it; none: the default.
     let harness = mux_meta(params).and_then(|m| m.get("harness")).and_then(Value::as_str);
     let harness = harness.map(str::to_owned);
     crate::hub::admission::Ask {
         force,
         can_force,
         person,
+        chief,
         who,
         local: !web,
         peers,
