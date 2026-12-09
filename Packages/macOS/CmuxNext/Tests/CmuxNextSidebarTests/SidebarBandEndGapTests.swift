@@ -2,12 +2,12 @@ import CoreGraphics
 @testable import CmuxNextSidebar
 import Testing
 
-/// The room between a band's last row (Pinned, a custom section) and the first row under it is the list's row
-/// spacing, whatever the two rows are: a pinned workspace (the band's block, or a run under a pinned group) or a
-/// pinned group (open, folded, with no member) over a loose workspace or a group (open, folded). A band that ended
-/// in a group's rows stood a section gap further from the list than one that ended in a pinned workspace (user
+/// The room between the last row of a band of the top region (the pinned range) and the first row under it is the
+/// list's row spacing, whatever the two rows are: a pinned workspace (the band's block, or a run under a pinned group)
+/// or a pinned group (open, folded, with no member) over a loose workspace or a group (open, folded). A band that
+/// ended in a group's rows stood a section gap further from the list than one that ended in a pinned workspace (user
 /// 2026-12-08: "a weird extra gap when a pinned group is the at the end of the pinned range and the first row after
-/// pinned range is a group too").
+/// pinned range is a group too"). A custom section of another region ends as it did: its section gap is a shipped look.
 struct SidebarBandEndGapTests {
     typealias Band = SidebarBandOrderLayoutTests
 
@@ -55,7 +55,7 @@ struct SidebarBandEndGapTests {
     }
 
     /// The band over one computer's list: `start`, then two loose workspaces.
-    static func sections(_ groups: [SidebarGroup], start: Start) -> [SidebarSection] {
+    static func sections(_ groups: [SidebarGroup], start: Start, region: SidebarRegion = .top) -> [SidebarSection] {
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         var list: [SidebarNode] = []
         switch start {
@@ -64,19 +64,19 @@ struct SidebarBandEndGapTests {
         case .foldedGroup: list.append(.group(group("lg", members: 2, folded: true)))
         }
         list += (0..<2).map { SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("loose-\($0)"), title: "loose \($0)")) }
-        return [SidebarSection(kind: .custom(SidebarCustomSection(id: Band.pinned, region: .top)), nodes: groups.map { .group($0) }),
+        return [SidebarSection(kind: .custom(SidebarCustomSection(id: Band.pinned, region: region)), nodes: groups.map { .group($0) }),
                 SidebarSection(kind: .machine(machine), nodes: list)]
     }
 
     /// The list laid out with the options the list view gives the layout for this band (`SidebarBandRuns.cut`).
     static func layout(_ end: End, _ start: Start, metrics: SidebarLayoutMetrics = SidebarBandEndGapTests.metrics,
-                       change: (inout SidebarLayoutOptions) -> Void = { _ in }) -> SidebarLayout {
+                       region: SidebarRegion = .top, change: (inout SidebarLayoutOptions) -> Void = { _ in }) -> SidebarLayout {
         let shape = Self.shape(end)
         let cut = SidebarBandRuns.cut([Band.layoutSection(shape.items)], orders: [Band.pinned: shape.order],
                                       groups: [Band.pinned: Set(shape.groups.map(\.id.rawValue))])
         var options = Band.options(cut)
         change(&options)
-        return SidebarLayout.make(sections: sections(shape.groups, start: start), metrics: metrics, options: options)
+        return SidebarLayout.make(sections: sections(shape.groups, start: start, region: region), metrics: metrics, options: options)
     }
 
     /// The band's last row, the list's first row, and the room between them.
@@ -117,6 +117,18 @@ struct SidebarBandEndGapTests {
             let layout = Self.layout(end, start, metrics: .standard)
             let gap = try Self.line(layout).gap
             #expect(abs(gap - layout.rowSpacing) < 0.01, "\(end.rawValue) over \(start.rawValue): \(gap) pt for \(layout.rowSpacing) pt")
+        }
+    }
+
+    /// Only the top region's bands end that way. A custom section of another region that ends in a group's rows keeps
+    /// the section gap over the next section, and one that ends in a run or in its block is followed by the row spacing,
+    /// as both were before.
+    @Test(arguments: [SidebarRegion.middle, .bottom])
+    func aSectionOfAnotherRegionEndsAsItDid(_ region: SidebarRegion) throws {
+        let (row, section) = (Self.metrics.rowSpacing, Self.metrics.sectionSpacing)
+        for (end, kept) in [(End.foldedGroup, row + section), (.openGroup, row + section), (.groupAlone, row + section), (.run, row), (.block, row)] {
+            let gap = try Self.line(Self.layout(end, .foldedGroup, region: region)).gap
+            #expect(abs(gap - kept) < 0.01, "\(region.rawValue), \(end.rawValue): \(gap) pt, it was \(kept) pt")
         }
     }
 
