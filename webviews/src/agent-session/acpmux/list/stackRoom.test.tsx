@@ -363,6 +363,24 @@ function fieldGrows(field: HTMLElement, to: number) {
     }),
   );
 }
+/// The field's growth starts, and the list takes its room in the task after (listDockMotion.ts `grew`:
+/// never in the key's own frame). Until then the rows lead on a transform (`LEAD`).
+const growsAndTakes = (field: HTMLElement, to: number) =>
+  act(async () => {
+    fieldGrows(field, to);
+    // The growth's microtask arms the take's timer first: this one fires after it.
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+/// The rows' lead by `room` px on the field's curve (fieldGrowthEvent.ts `growthLead`), before the list takes it.
+const LEAD = (room: number) => ({
+  from: "0 0px",
+  to: `0 ${-room}px`,
+  duration: 60,
+  easing: "ease-out",
+  composite: "add",
+  startTime: 1234,
+});
 /// The field's motion ended.
 const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
@@ -1000,12 +1018,31 @@ for (const list of ["shipped", "anchored"] as const) {
       try {
         const rest = chat.gap();
         const before = chat.tops();
+        // The anchored list leads the room on the field's curve and takes it the task after
+        // (listDockMotion.ts `grew`); the shipped list takes it in the key's task, as it did.
+        const anchored = list === "anchored";
+        const lead = (room: number) => (anchored ? [LEAD(room)] : []);
+        let keyTask: string[] = ["not read"];
+        let keyPlays: unknown[] = [];
         // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
-        await act(async () => fieldGrows(chat.stack.field, 62));
+        await act(async () => {
+          fieldGrows(chat.stack.field, 62);
+          await Promise.resolve();
+          keyTask = moved(before, chat.tops());
+          keyPlays = [...plays.list];
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        if (anchored) {
+          // The key's own task places no row: the rows lead the room, a transform
+          // (keystroke-renders-only-the-composer.md rule 4).
+          expect(keyTask).toEqual([]);
+          expect(keyPlays).toEqual([LEAD(22)]);
+        }
         const placed = chat.tops();
         // The rows are placed over the stack as it is once the field lands, and start where they were drawn.
         expect(new Set(moved(before, placed).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
         expect(plays.list).toEqual([
+          ...lead(22),
           { from: "0 22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
         ]);
         // A frame of the motion: the field draws taller, and nothing is placed again.
@@ -1017,9 +1054,10 @@ for (const list of ["shipped", "anchored"] as const) {
         expect(moved(placed, chat.tops())).toEqual([]);
         expect(chat.gap()).toBeCloseTo(rest, 0);
         // A line deleted: the same, down.
-        await act(async () => fieldGrows(chat.stack.field, 40));
+        await growsAndTakes(chat.stack.field, 40);
         expect(new Set(moved(placed, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["22px"]));
-        expect(plays.list.slice(1)).toEqual([
+        expect(plays.list.slice(anchored ? 2 : 1)).toEqual([
+          ...lead(-22),
           { from: "0 -22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
         ]);
       } finally {
@@ -1046,11 +1084,18 @@ for (const list of ["shipped", "anchored"] as const) {
           markGrowthPending(field, false);
           chat.stack.draw(88);
           fieldGrows(field, 62);
+          // The anchored list takes the growth's room in the task after.
+          await Promise.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 0));
         });
         // Taken at the text's height, the rows led the field by the line for a frame.
         expect(early).toEqual([]);
         expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
-        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 22px", "0 0px"]]);
+        // The stack's change waited for the growth, so the anchored list's rows led its room first.
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([
+          ...(list === "anchored" ? [["0 0px", "0 -22px"]] : []),
+          ["0 22px", "0 0px"],
+        ]);
       } finally {
         markGrowthPending(field, false);
         plays.stop();
@@ -1123,12 +1168,19 @@ for (const list of ["shipped", "anchored"] as const) {
     if (list === "anchored") {
       // The hold: paused, and at the time it showed at the wheel (a pause alone takes a frame later).
       const HELD = ["pause", "at 30"];
+      /// The field grows and the list takes the room in the task after: the rows' lead goes, the rise plays
+      /// (listDockMotion.ts `grew`). From here `calls` reads what the list does to the rise.
+      const growsToRise = async (chat: { stack: { field: HTMLElement } }, plays: { list: Play[]; calls: string[] }) => {
+        await growsAndTakes(chat.stack.field, 62);
+        expect(plays.list.length).toBe(2);
+        expect(plays.calls).toEqual(["cancel"]);
+        plays.calls.length = 0;
+      };
       test("the reader's wheel up holds the rows' rise with the field, and back at the latest row it plays on", async () => {
         const chat = await mount("rise-held", { card: 88 }, { rows: history });
         const plays = playsOnThread();
         try {
-          await act(async () => fieldGrows(chat.stack.field, 62));
-          expect(plays.list.length).toBe(1);
+          await growsToRise(chat, plays);
           await chat.wheelBy(-600);
           expect(plays.calls).toEqual(HELD);
           // More of the same scroll holds it on.
@@ -1147,7 +1199,7 @@ for (const list of ["shipped", "anchored"] as const) {
         const chat = await mount("rise-held-rest", { card: 88 }, { rows: history });
         const plays = playsOnThread();
         try {
-          await act(async () => fieldGrows(chat.stack.field, 62));
+          await growsToRise(chat, plays);
           await chat.wheelBy(-600);
           const before = chat.tops();
           // The field lands, and the stack reports its height once more.
@@ -1165,7 +1217,7 @@ for (const list of ["shipped", "anchored"] as const) {
         const chat = await mount("rise-quiet", { card: 88 }, { rows: history });
         const plays = playsOnThread();
         try {
-          await act(async () => fieldGrows(chat.stack.field, 62));
+          await growsToRise(chat, plays);
           await chat.wheelBy(-600);
           const before = chat.tops();
           // fixed-wait: the quiet window itself (HELD_RISE_QUIET_MS) is the input under test.
@@ -1188,7 +1240,7 @@ for (const list of ["shipped", "anchored"] as const) {
         const before = chat.tops();
         const place = () => [chat.scroller().scrollTop, chat.scroller().scrollHeight];
         const was = place();
-        await act(async () => fieldGrows(chat.stack.field, 62));
+        await growsAndTakes(chat.stack.field, 62);
         fieldRests(chat.stack.field);
         await chat.stack.set({ card: 110 });
         await chat.stack.set({ ask: 60 });

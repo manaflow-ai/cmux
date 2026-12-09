@@ -56,3 +56,24 @@ export function growthTranslate(detail: FieldGrowthDetail, delta: number): Keyfr
   const progress = detail.progress ?? [0, 1];
   return progress.map((value) => ({ translate: `0 ${delta * (1 - value)}px` }));
 }
+
+/// 0 to `-room` px on the growth's curve: rows whose room is not drawn yet, moved as if it were
+/// (listDockMotion.ts `grew`, the frames before the list takes the room).
+export function growthLead(detail: FieldGrowthDetail, room: number): Keyframe[] {
+  const progress = detail.progress ?? [0, 1];
+  return progress.map((value) => ({ translate: `0 ${-room * value}px` }));
+}
+
+/// The growth's progress (0 to 1, as its keyframes read it) on `doc`'s clock now, for a growth started
+/// at `start`: what a move on its curve and clock draws in the next frame. Null when that clock or the
+/// curve can't be read here (a pending start, an eased two-point move): the caller reads the field.
+export function curveAt(detail: FieldGrowthDetail, start: number | null, doc: Document): number | null {
+  const clock = doc.timeline?.currentTime;
+  if (start === null || typeof clock !== "number" || !(detail.duration > 0)) return null;
+  const time = Math.min(1, Math.max(0, (clock - start) / detail.duration));
+  const progress = detail.progress ?? (detail.easing === "linear" ? [0, 1] : undefined);
+  if (!progress || progress.length < 2) return null;
+  const at = time * (progress.length - 1);
+  const index = Math.min(progress.length - 2, Math.floor(at));
+  return progress[index] + (progress[index + 1] - progress[index]) * (at - index);
+}

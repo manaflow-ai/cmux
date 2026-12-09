@@ -5,9 +5,11 @@
 // on top of the engine's final layout: no height the engine reads changes, and nothing here writes an offset.
 // - The prompt field's growth (composer/fieldGrowth.ts): the field draws from the height it showed to
 //   its text's height on its own short motion. The stack is measured as it is once the field lands,
-//   once, as the motion starts, and the rows start where they were drawn and go home on the field's
-//   curve and clock. So the rows rest the same distance over the composer on every frame, and no
-//   frame of the motion measures or renders again. A typed edit's growth can start in the field's own
+//   once, in the task after the frame the motion starts in, and the rows go home on the field's
+//   curve and clock. In that frame they lead by the room on the same curve, a transform with no
+//   render: the key's task renders nothing outside the composer (keystroke-renders-only-the-composer.md
+//   rule 4; chat-render-pipeline.md stage 7, R6, R11). So the rows rest the same distance over the
+//   composer on every frame, and no other frame of the motion measures or renders. A typed edit's growth can start in the field's own
 //   observer, after the stack's observer heard of the field at its text's height: taken then, the
 //   rows led the field by a line for one frame (agent-pane-queue-scroll-bottom, "a new line in the
 //   composer": a gap of 78.75 px against the 56 px rest gap). The stack's observer leaves a change a
@@ -24,8 +26,10 @@
 // Scrolled up, the room stays as it was (listStackRoom.ts), so no row moved and nothing plays.
 
 import {
+  curveAt,
   FIELD_GROWTH_EVENT,
   type FieldGrowthEvent,
+  growthLead,
   growthPendingIn,
   growthTranslate,
 } from "../composer/fieldGrowthEvent";
@@ -46,13 +50,16 @@ export type DockMotion = { resized: () => void; toGrow: () => number; stop: () =
 
 /**
  * Watches `dock` for what moves the rows of `view` with it. `measure(toGrow)` measures the stack and
- * draws the list over it before it returns (useListView.ts `useListDock`).
+ * draws the list over it before it returns (useListView.ts `useListDock`). `roomAhead(toGrow)`: the
+ * room the stack will take once the field has grown `toGrow` px more, against the room drawn, read
+ * with no render.
  */
 export function watchDockMotion(
   dock: HTMLElement,
   view: HTMLElement,
   measure: (toGrow: number) => void,
   list?: DockMotionView,
+  roomAhead?: (toGrow: number) => number,
 ): DockMotion {
   const thread = () => view.querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread");
   /// Reads where the rows are drawn: the top of the last row drawn, the one the room under the rows
@@ -148,8 +155,20 @@ export function watchDockMotion(
     return moved;
   };
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
+  /// The growth whose room the list has yet to take, and its timer (`grew`).
+  let taking: { timer: ReturnType<typeof setTimeout>; take: () => void; lead?: Animation } | undefined;
+  /// Takes a growth's room now: one that is pending when another starts, the stack resizes for
+  /// another reason, or the list stops.
+  const takeNow = () => {
+    const pending = taking;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.take();
+  };
   let waited = 0;
   const resized = () => {
+    // A growth's room is still to take: its take measures the stack as it is then.
+    if (taking) return;
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then.
     if (!growth && growthPendingIn(dock)) {
@@ -176,31 +195,73 @@ export function watchDockMotion(
     // A send cleared the prompt: nothing here claims its shrink, so the field lands at once, and the
     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
     if (detail.outside) return;
+    takeNow();
     growth = { field: target, to: detail.to };
-    // After the edit's own task (the editor's update, the composer's render), before the frame.
+    const options = {
+      duration: detail.duration,
+      easing: detail.progress ? "linear" : detail.easing,
+      composite: "add",
+    } as const;
+    // perf-hot: the key's task (the field's observer, the round after the edit's layout). Budget: two
+    // rects and one animation, no render (chat-render-pipeline.md stage 7, R11). The list rendering
+    // the room here cost 30 to 50 ms a key on a 4x throttled Chromium, in the frame the growth starts
+    // in (composer-shift-enter-load.test.ts SHIFT_ENTER_CPU_PROFILE).
     queueMicrotask(() => {
       const rows = thread();
       if (!rows || growth?.field !== target) return;
-      // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
-      release(false);
-      const top = drawnAt(rows);
-      const before = top();
-      rise?.cancel();
-      rise = undefined;
-      measure(toGrow());
-      // Where the rows lie against where they were drawn: they start there and go home.
-      const delta = before - top();
-      if (Math.abs(delta) < 0.5 || typeof rows.animate !== "function") return;
-      const move = rows.animate(growthTranslate(detail, delta), {
-        duration: detail.duration,
-        easing: detail.progress ? "linear" : detail.easing,
-        composite: "add",
-      });
-      if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
-      rise = move;
-      move.addEventListener("finish", () => {
-        if (rise === move) rise = undefined;
-      });
+      // Where the field starts: its progress when the list takes the room is read against it.
+      const from = target.getBoundingClientRect().height;
+      // Followed, the room moves the rows by what it grows. The rows lead by that on the field's
+      // curve and clock, a transform with no layout, until the list draws the room. Scrolled up the
+      // room stays as it was (listStackRoom.ts): no row moves, so none leads.
+      const ahead = roomAhead && list?.follows() ? roomAhead(toGrow()) : 0;
+      // The growth's clock, kept: by the take the field may move on in an animation of its own on the
+      // same clock (fieldGrowth.ts), and this one reads no start time. A move with none waits for its
+      // next frame and draws the rows where it starts, a line off the field (transcript-composer-grow-anchor).
+      const start = detail.animation.startTime;
+      let lead: Animation | undefined;
+      if (Math.abs(ahead) >= 0.5 && typeof rows.animate === "function") {
+        lead = rows.animate(growthLead(detail, ahead), options);
+        if (start !== null) lead.startTime = start;
+      }
+      // The list takes the room in one render after the frame the growth starts in, never in the
+      // key's task (keystroke-renders-only-the-composer.md rule 4, cmux#45791).
+      const take = () => {
+        taking = undefined;
+        if (!rows.isConnected) {
+          lead?.cancel();
+          return measure(toGrow());
+        }
+        // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
+        release(false);
+        const top = drawnAt(rows);
+        const before = top();
+        // How far the growth has come on its curve: the rows go home over what is left of it. Read on
+        // the clock the lead ran on and the move runs on; the field's box can still show its first
+        // frame (fieldGrowth.ts holdFirstFrame) when a late task takes the room, and a move scaled to
+        // that box drew the rows 3 px off the field in the next frame (transcript-composer-grow-anchor).
+        const at = detail.animation.startTime ?? start;
+        const now = target.getBoundingClientRect().height;
+        const span = detail.to - from;
+        const done =
+          curveAt(detail, at, target.ownerDocument) ??
+          (Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - from) / span)));
+        lead?.cancel();
+        rise?.cancel();
+        rise = undefined;
+        measure(toGrow());
+        // Where the rows lie against where they were drawn: they start there and go home.
+        const delta = before - top();
+        if (Math.abs(delta) < 0.5 || done >= 1 || typeof rows.animate !== "function") return;
+        // Keyframes over the whole curve that reach `delta` at the progress the clock shows now.
+        const move = rows.animate(growthTranslate(detail, delta / (1 - done)), options);
+        if (at !== null) move.startTime = at;
+        rise = move;
+        move.addEventListener("finish", () => {
+          if (rise === move) rise = undefined;
+        });
+      };
+      taking = { timer: setTimeout(take, 0), take, lead };
     });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
@@ -214,6 +275,9 @@ export function watchDockMotion(
       clearTimeout(held?.timer);
       held = undefined;
       if (waited) cancelAnimationFrame(waited);
+      if (taking) clearTimeout(taking.timer);
+      taking?.lead?.cancel();
+      taking = undefined;
       rise?.cancel();
       growth = undefined;
     },

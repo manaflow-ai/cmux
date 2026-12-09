@@ -185,11 +185,16 @@ export function useListDock(
     }
     let last = NO_DOCK;
     /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink).
-    const measure = (fromObserver: boolean, toGrow = 0) => {
+    /// How far the stack reaches over the view's foot once the field has grown `toGrow` px more: two
+    /// rects, no render.
+    const reach = (toGrow: number) => {
       const stack = targetDock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       const drawn = stack.height > 0 ? Math.max(0, Math.min(stack.height, box.bottom - stack.top)) : 0;
-      const space = drawn > 0 ? drawn + toGrow : 0;
+      return { stack, box, drawn, space: drawn > 0 ? drawn + toGrow : 0 };
+    };
+    const measure = (fromObserver: boolean, toGrow = 0) => {
+      const { stack, box, drawn, space } = reach(toGrow);
       const holes = drawn > 0 ? dockClearStops(dockClearSpans(targetDock, box.bottom)) : "";
       const height = Math.max(0, stack.height) + toGrow;
       // Its parts are read only while it reaches over the view: in the page's flow it is no room.
@@ -212,7 +217,10 @@ export function useListDock(
       shown.queue = undefined;
     };
     if (typeof ResizeObserver === "undefined") return unmounted;
-    const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list);
+    // The room the growth will take, against the room drawn: what the rows lead by before the list
+    // renders it (listDockMotion.ts `grew`).
+    const roomAhead = (yet: number) => reach(yet).space - last.space;
+    const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list, roomAhead);
     toGrow = motion.toGrow;
     const stackObserver = new ResizeObserver(motion.resized);
     stackObserver.observe(targetDock);
