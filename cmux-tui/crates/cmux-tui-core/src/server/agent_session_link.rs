@@ -202,7 +202,13 @@ pub(crate) fn mac_rules(mux: &crate::mux::Mux, client: u64) -> Result<(), NotMac
 pub(crate) fn phone_on_in_the_store(mux: &crate::mux::Mux, client: u64) -> bool {
     let Some(device) = mux.control_clients().phone_lane_device(client) else { return false };
     let Some(own) = AcpmuxSocket::own(mux) else { return false };
-    let Ok(link) = AcpmuxLink::connect(own.path(), |_| {}) else { return false };
+    device_on_in_the_store(own.path(), &device)
+}
+
+/// [`phone_on_in_the_store`] for the phone `device` (its link id, as the daemon recorded it), read
+/// on the daemon's own link to the acpmux socket at `path`.
+pub(crate) fn device_on_in_the_store(path: &Path, device: &str) -> bool {
+    let Ok(link) = AcpmuxLink::connect(path, |_| {}) else { return false };
     let Ok(list) = link.call("_acpmux/pair_list", json!({}), CONNECT_TIMEOUT) else { return false };
     let device = device.to_lowercase();
     let id = device.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(74);

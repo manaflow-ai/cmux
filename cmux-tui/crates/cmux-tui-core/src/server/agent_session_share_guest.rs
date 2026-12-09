@@ -4,10 +4,12 @@
 //! A Drive role a paired phone's lane granted ([`Invitee::granted_by`]) needs that phone's Full
 //! access as it is now, as the grant did (Rule 4, T45): while acpmux refuses the phone the Mac
 //! app's rules (switched off, removed), the guest binds and sends as Talk, its prompts waiting for
-//! the owner's approval. While acpmux does not say (not answering, older than the lane, the
-//! phone's record pending), a bound guest keeps the role it bound with and a guest binding reads
-//! as Talk. The person's own invites, from the Mac app or any connection that is not a phone's
-//! lane, are unaffected.
+//! the owner's approval. An acpmux older than the lane cannot say, and serves the phone by this
+//! Mac's pairing store, so the store says instead: Full access on holds the role; off, removed or
+//! without the setting is refused. While acpmux does not say (not answering, the phone's record
+//! pending), a bound guest keeps the role it bound with and a guest binding reads as Talk. The
+//! person's own invites, from the Mac app or any connection that is not a phone's lane, are
+//! unaffected.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -24,7 +26,9 @@ use super::{
     tab_session, valid_id,
 };
 use crate::mux::Mux;
-use crate::server::agent_session_attach::agent_session_link::{AcpmuxSocket, NotMac};
+use crate::server::agent_session_attach::agent_session_link::{
+    AcpmuxSocket, NotMac, device_on_in_the_store,
+};
 
 /// How long acpmux's answer for a granting phone stands: a guest's frames that come together ask
 /// once (each ask is a link of its own, which may wait seconds), and a phone switched off takes
@@ -34,11 +38,13 @@ const GRANT_FRESH: Duration = Duration::from_secs(3);
 /// What acpmux says, now, of the phone that granted a Drive role.
 #[derive(Clone, Copy)]
 enum Grant {
-    /// It serves the phone as the Mac app: the role holds.
+    /// It serves the phone as the Mac app, or (older than the lane) the pairing store has the
+    /// phone's Full access on: the role holds.
     Holds,
-    /// It holds the phone to the Web's rules, or the phone was removed.
+    /// It holds the phone to the Web's rules, or the phone was removed; or (older than the lane)
+    /// the pairing store has the phone off, removed, or without the setting.
     Refused,
-    /// It did not say: not answering, older than the lane, or the phone's record pending.
+    /// It did not say: not answering, or the phone's record pending.
     Unknown,
 }
 
@@ -60,7 +66,10 @@ fn grant(path: PathBuf, phone: String) -> Grant {
     let grant = match socket.serves_as_the_mac() {
         Ok(()) => Grant::Holds,
         Err(NotMac::Refused) => Grant::Refused,
-        Err(_) => Grant::Unknown,
+        // Older than the lane, acpmux serves the phone by its pairing record, which says.
+        Err(NotMac::Outdated) if device_on_in_the_store(&key.0, &key.1) => Grant::Holds,
+        Err(NotMac::Outdated) => Grant::Refused,
+        Err(NotMac::Pending | NotMac::Unavailable) => Grant::Unknown,
     };
     let mut grants = lock(&GRANTS);
     grants.retain(|_, (at, _)| at.elapsed() < GRANT_FRESH);
@@ -81,8 +90,9 @@ pub(super) fn drive_granted_by(share: &LinkShare, guest: &Guest) -> Option<Strin
 
 /// `author` with the role it has now: a Drive role granted `by` a phone's lane reads as Talk
 /// (with the owner's approval, as [`super::author_of`] writes one) while acpmux refuses that phone
-/// the Mac app's rules. While acpmux does not say, a guest `bound` as Drive keeps it, and one
-/// binding (no `bound`) reads as Talk. Asked on a link of its own, never under the shares lock.
+/// the Mac app's rules, or, older than the lane, its pairing store has the phone off. While acpmux
+/// does not say, a guest `bound` as Drive keeps it, and one binding (no `bound`) reads as Talk.
+/// Asked on a link of its own, never under the shares lock.
 fn as_granted(mux: &Mux, mut author: Value, by: Option<String>, bound: Option<&Value>) -> Value {
     let Some(phone) = by else { return author };
     let socket: Option<PathBuf> = mux.control_clients().agent_sessions.socket();

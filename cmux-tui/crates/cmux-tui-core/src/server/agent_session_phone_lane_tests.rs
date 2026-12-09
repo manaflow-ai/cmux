@@ -1070,15 +1070,14 @@ fn a_bound_drive_guest_binds_again_as_talk_once_the_granting_phone_is_off() {
 }
 
 /// A bound Drive guest loses its role only when acpmux refuses the granting phone the Mac app's
-/// rules (switched off, removed): while acpmux does not say (it does not answer, is older than the
-/// lane, or the phone's record is pending), the guest keeps the role it bound with, Drive or Talk,
-/// and its prompt runs as that.
+/// rules (switched off, removed): while acpmux does not say (it does not answer, or the phone's
+/// record is pending), the guest keeps the role it bound with, Drive or Talk, and its prompt runs
+/// as that. An acpmux older than the lane is read by this Mac's pairing store (the next test).
 #[test]
 fn a_bound_guest_keeps_its_role_until_acpmux_refuses_the_granting_phone() {
     let off = Served::Off { roots: vec!["/".into()] };
     for (case, bound_as, now, kept) in [
         ("silent", Served::On, Served::Silent, Some("drive")),
-        ("outdated", Served::On, Served::Outdated, Some("drive")),
         ("pending", Served::On, Served::Pending, Some("drive")),
         ("closed", Served::On, Served::Closed, Some("drive")),
         ("talk, silent", off.clone(), Served::Silent, Some("talk")),
@@ -1107,6 +1106,45 @@ fn a_bound_guest_keeps_its_role_until_acpmux_refuses_the_granting_phone() {
         assert_eq!(prompts.len(), 1, "{case}: {prompts:?}");
         let author = &prompts[0]["params"]["_meta"]["acpmux"]["author"];
         assert_eq!(author["role"], json!(role), "{case}: {author}");
+    }
+}
+
+/// An acpmux older than the lane does not say how it serves the granting phone, so the daemon
+/// reads this Mac's pairing store on its own link (`_acpmux/pair_list`), by which such an acpmux
+/// serves the phone (Rule 4): Full access on there, a bound Drive guest keeps Drive and binds again
+/// as Drive; off, or a store without the setting, its next frame is refused and it binds again as
+/// Talk (its prompts wait for the owner's approval). Never kept by an acpmux that cannot say.
+#[test]
+fn an_outdated_acpmux_holds_a_phones_drive_guest_to_the_pairing_store() {
+    for (store, role) in [(Some(true), "drive"), (Some(false), "talk"), (None, "talk")] {
+        let mut mac = mac("lane-drive-outdated", Served::On);
+        mac.mark_phone(PHONE);
+        let surface = agent_tab(&mac.mux, Some(SESSION));
+        let (share, guest) = drive_guest(&mac.mux, &mut mac.client, surface);
+        let (mut drive, _) = bound_guest(&mac, &share, &guest, surface);
+        mac.door.serve(vec![Served::Outdated]);
+        mac.door.store(store);
+        expire_grants(&mac.door.socket);
+        let prompt = json!({"cmd":"agent-session-prompt", "surface":surface, "client_id":"c1",
+            "text":"run it"});
+        if role == "drive" {
+            let reply = drive.request(prompt);
+            assert_eq!(reply["ok"], json!(true), "{store:?}: {reply}");
+            let prompts = named(&mac.sent(), "session/prompt");
+            assert_eq!(prompts.len(), 1, "{store:?}: {prompts:?}");
+            let author = &prompts[0]["params"]["_meta"]["acpmux"]["author"];
+            assert_eq!(author["role"], json!("drive"), "{store:?}: {author}");
+        } else {
+            drive.send(prompt);
+            assert!(drive.ends_within(PROMPT), "{store:?}: the connection closes to bind again");
+            let frames = mac.sent();
+            assert!(named(&frames, "session/prompt").is_empty(), "{store:?}: {frames:?}");
+        }
+        expire_grants(&mac.door.socket);
+        let (_, author) = bound_guest(&mac, &share, &guest, surface);
+        assert_eq!(author["role"], json!(role), "{store:?}: {author}");
+        let approval = if role == "talk" { json!("owner") } else { Value::Null };
+        assert_eq!(author["approval"], approval, "{store:?}: {author}");
     }
 }
 
