@@ -110,7 +110,10 @@ impl Apps {
     /// A connection with no hello: the daemon derives origin agent.
     pub(crate) fn agent(&self) -> Client {
         let stream = UnixStream::connect(&self.socket).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+        // A hang bound, not a speed check: on a loaded nightly runner one
+        // reply here took past 12 s and the App Store shelf went red
+        // (WouldBlock in `rpc`, run 48296630961, 2026-12-09).
+        stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         Client { reader: BufReader::new(stream), next: 100 }
     }
 
@@ -168,7 +171,11 @@ impl Client {
         writeln!(self.reader.get_mut(), "{request}").unwrap();
         loop {
             let mut line = String::new();
-            assert_ne!(self.reader.read_line(&mut line).unwrap(), 0, "the daemon closed");
+            let read = self
+                .reader
+                .read_line(&mut line)
+                .unwrap_or_else(|error| panic!("no reply to {request}: {error}"));
+            assert_ne!(read, 0, "the daemon closed");
             let reply: Value = serde_json::from_str(&line).unwrap();
             if reply["id"] == json!(self.next) {
                 return reply;
