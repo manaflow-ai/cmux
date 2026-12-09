@@ -333,6 +333,11 @@ enum TabLifecycle {
             // No URL given: a blank tab on the New Tab page, never an address the selected tab
             // shows (#37384: a terminal's or a chat's localhost link looked like the last closed tab
             // coming back). Only Reopen Closed Tab brings a closed tab's address back.
+            // From a terminal or chat of another computer, the tab takes that computer, its page made in that computer's store first.
+            if engine != BrowserEngineTag.webkit.rawValue, let machine = ctx.services.machineLinks.newTabMachine(source: ctx.services.paneController(for: invoked)?.selectedTab, holder: controller.daemon) {
+                ctx.services.machineLinks.makePage(url, machine: machine, profile: controller.signInProfile().engine) { [then] page in controller.newBrowserTab(engine: BrowserEngineTag.cef.rawValue, adopting: page, background: background, profile: controller.signInProfile().wire, placementOwner: homePlacement, then: then) }
+                return
+            }
             controller.newBrowserTab(url: url, engine: engine, background: background, placementOwner: homePlacement, then: then)
             return
         }

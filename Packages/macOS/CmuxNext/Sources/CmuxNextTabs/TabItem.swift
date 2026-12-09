@@ -79,6 +79,8 @@ public struct TabItem: Identifiable, Hashable, Sendable {
     public var presence: TabPresence?
     /// A browser tab playing sound, or muted: a speaker after the title.
     public var audio: TabAudio?
+    /// A terminal whose program listens: its port, a click opens it (TabCell+PortMark).
+    public var portMark: TabPortMark?
     /// An agent chat's count for `experiments.agentBadges` (taste build 5): its unread agent messages plus its
     /// pending approvals, drawn as a neutral count pill while the experiment is on (TabCell+CountPill). Nil for a
     /// tab that is no agent chat: it reserves no pill slot. 0: an agent chat with nothing to count, which keeps

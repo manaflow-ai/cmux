@@ -235,20 +235,21 @@ final class LinkOpener {
     /// `reusesTab` (an agent chat's links and cards): a page the pane on the right already shows is
     /// selected there instead of opened again; a terminal's Cmd-click stays a new, fresh tab.
     /// `revealing` (a terminal program's link, ``LinkRouter/openProgramLink``): a `background` tab still shows where it lands, selected in the pane on the right or made in its new split, and the keyboard stays in `source`. `shownHere` (a sign-in page, ``openSignInPage(_:beside:)``): a tab that lands in `source`'s own pane is selected and focused there, never hidden, and `shownHere` hears its surface.
+    /// `sourceTab`: the tab whose program printed the link (nil: the pane's shown tab). The page opens on that program's computer (``MachineLinks``).
     @discardableResult
-    func openWeb(_ url: URL, from source: PaneController?, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
+    func openWeb(_ url: URL, from source: PaneController?, sourceTab: String? = nil, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
                  adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
-        let from = source ?? services?.windows.active?.focusedPane, (url, forcedEngine) = RemoteLoopbackClick.route(url, from: from, adopting: page, services: services)
+        let from = source ?? services?.windows.active?.focusedPane, link = from.flatMap { services?.machineLinks.route(url, sourceTab: sourceTab ?? $0.currentTabKey, holder: $0.daemon, adopting: page != nil) }, (url, forcedEngine) = (link?.url ?? url, link?.engine)
         // The person's intent: an agent's open in flight (AgentBesidePlacement) yields to it.
         if !background { _ = from?.workspace?.beginFocusIntent() }
         // The same link clicked again (a chat's PR link or card): the pane on the right selects the
         // tab it already has for that page instead of piling up another (Austin 2026-10-25, eleven
         // tabs of one PR). Any pane of the right column counts, not only the one this open would use
         // (LinkOpenPlacement.reusePanes). A tab in the source's own pane stays Chrome's: each click is a new tab.
-        if reusesTab, !background, let from, let content = from.workspace,
+        if reusesTab || link?.reuses == true, !background, let from, let content = from.workspace,
            let found = LinkOpenPlacement<LayoutPaneID>.reusePanes(target: target(from: from, kind: .browser), column: Self.rightPanes(beside: from.layoutPaneID, in: content),
                                                                   source: from.layoutPaneID)
-               .lazy.compactMap({ id in content.panes[id].flatMap { pane in self.browserTab(showing: url, in: pane).map { (pane: pane, tab: $0) } } }).first {
+               .lazy.compactMap({ id in content.panes[id].flatMap { pane in self.browserTab(showing: url, in: pane, machine: link?.reuses == true ? link?.machine : nil).map { (pane: pane, tab: $0) } } }).first {
             let (pane, shown) = (found.pane, found.tab)
             // As for a new tab clicked open there: its close, emptying that pane, gives the focus back.
             returnFocus(of: shown.surface, to: from.layoutPaneID, in: content)
@@ -256,6 +257,7 @@ final class LinkOpener {
             return true
         }
         if CloudChatFocus.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
+        if let from, let link, let opened = services?.machineLinks.open(link, from: from, background: background) { return opened }
         let split = page == nil && (!background || revealing) ? browserSplit(url, engine: forcedEngine, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }
@@ -311,10 +313,10 @@ final class LinkOpener {
     }
 
     /// A browser tab of `pane` showing `url`'s page (``BrowserTabMatch/samePage(_:_:)``) at the same
-    /// fragment, so a link to a comment still opens at it: the live page first, else the daemon's record.
-    func browserTab(showing url: URL, in pane: PaneController) -> TabModel? {
+    /// fragment, so a link to a comment still opens at it: the live page first, else the daemon's record. `machine`: only a tab whose localhost is that machine's.
+    func browserTab(showing url: URL, in pane: PaneController, machine: String? = nil) -> TabModel? {
         pane.pane.tabs.first { tab in
-            guard tab.kind == .browser, !ProvisionalTab.isProvisional(tab.id),
+            guard tab.kind == .browser, !ProvisionalTab.isProvisional(tab.id), machine == nil || services?.machineLinks.machine(ofBrowserTab: tab) == machine,
                   let shown = services?.cache.existingBrowser(tab.id)?.tab.state.url ?? tab.url.flatMap(URL.init(string:)) else { return false }
             return BrowserTabMatch.samePage(shown, url) && shown.fragment == url.fragment
         }

@@ -37,6 +37,8 @@ extension PaneController {
         case .toggleAudioMute(let id):
             _ = services.registry.perform(BrowserTabAudio.toggleActionID,
                                           invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id.rawValue), origin: .user))
+        // A port mark's click opens the port's page where a Cmd-click on its printed address opens it.
+        case .openPort(let id): _ = services.terminalPorts.mark(forTab: id.rawValue).map { services.linkOpener.openWeb($0.url, from: self, sourceTab: id.rawValue, background: false) }
         // A tab's double-click runs Toggle Pane Zoom on this pane, Cmd-Shift-Return's one path.
         case .toggleZoom:
             _ = services.registry.perform(PaneToolbar.zoom, invocation: Self.zoomInvocation(pane: paneKey, machineID: daemon.machineID))

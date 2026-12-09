@@ -20,7 +20,7 @@ package final class ChatMachineSignInTab {
     private let localhost: RemoteLocalhostService
     private let chromiumAvailable: @MainActor () -> Bool
     private let approvalProfile: @MainActor () -> BrowserProfileID?
-    private let makePage: @MainActor (BrowserTabConfiguration) async throws -> any BrowserTab
+    package let makePage: @MainActor (BrowserTabConfiguration) async throws -> any BrowserTab
     private let requestClose: @MainActor (any BrowserTab) -> Void
     private let closeTab: @MainActor (String) -> Void
 

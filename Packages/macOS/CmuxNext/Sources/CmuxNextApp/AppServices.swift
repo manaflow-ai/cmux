@@ -528,6 +528,13 @@ final class AppServices {
         requestClose: { [weak self] in self?.cache.pageRequests.browserTab($0, didRequest: .close) },
         closeTab: { [weak self] in self?.cache.pageRequests.closeTab($0) }
     )
+    /// Web links open on the computer of the program that printed them; terminals show the ports their programs listen on.
+    private(set) lazy var machineLinks = MachineLinks(
+        localhost: remoteLocalhost, chromiumUnavailable: { [weak self] in self?.cache.browserTabs.cefUnavailableReason() },
+        makePage: chatSignIn.makePage,
+        place: { [weak self] url, page, host, background, profile in (host as? PaneController).map { self?.linkOpener.openWeb(url, from: $0, background: background, adopting: page, profile: profile) == true } ?? false },
+        refuse: { [weak self] in self?.registry.refuse($0) }, reroute: { [weak self] in self?.cache.reroute($0, to: $1) })
+    private(set) lazy var terminalPorts = TerminalPortMarks(machines: machines)
     /// Which machines run browser tabs there, and their runtimes (cx-2cob slice 2).
     private(set) lazy var machineBrowserHosts = MachineBrowserHosts(machines: machines, localhost: remoteLocalhost)
     var chromiumLikelyObservations: [Task<Void, Never>] = []

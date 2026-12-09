@@ -295,12 +295,12 @@ public final class RemoteLocalhostService {
     }
 
     /// The route of a tab bound to daemon `machine`: that machine's, as for a tab of its own tree
-    /// (the person's per-workspace choice aside); a machine no longer here is not reached.
+    /// (the person's per-workspace choice aside), This Mac's for a tab bound here; a machine no longer here is not reached.
     private func boundRoute(_ machine: String, engine: BrowserEngineKind) -> RemoteLocalhostRoute {
         if let proxied = proxyMachines[machine] {
             return engine == .cef ? .machine(proxied.name) : .thisMacInstead(proxied.name, .webKit)
         }
-        guard let daemon = machines.daemon(machine: machine), !daemon.isLocal else { return .thisMacInstead(machine, .updateMachine) }
+        guard let daemon = machines.daemon(machine: machine) else { return .thisMacInstead(machine, .updateMachine) }
         return route(daemon: daemon, workspace: nil, engine: engine)
     }
 
@@ -350,7 +350,7 @@ public final class RemoteLocalhostService {
         guard let url, LoopbackHost(url: url)?.isLoopback == true else { return nil }
         switch route(for: tab, engine: engine, url: url, known: known) {
         case .thisMac:
-            return nil
+            return LinkMachineStrings.localChip(bound: boundTabs[tab.id]?.machine, local: machines.local.machineID)
         case .machine(let name):
             return (name, RemoteLocalhostStrings.helpMachine(name))
         case .thisMacInstead(let name, let reason):
