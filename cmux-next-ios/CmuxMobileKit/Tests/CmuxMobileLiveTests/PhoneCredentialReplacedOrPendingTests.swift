@@ -307,20 +307,29 @@ import Testing
         #expect(asked == 1)
     }
 
-    /// Still refused past the last pause: the start's own refusal, never the Mac's English.
-    @Test func aStartStillPendingPastTheLastPauseSaysTheStartsOwnRefusal() async throws {
+    /// Still refused past the last pause: the Mac is still setting up this iPhone's access, in the
+    /// phone's words naming the Mac (or "the Mac" when the phone knows no name), never the Mac's
+    /// English nor a bare "The Mac didn't start the chat" (T45, fourth review).
+    @Test func aStartStillPendingPastTheLastPauseSaysTheMacIsStillSettingUpThisIPhone() async throws {
         var asked = 0
         let reply = try await LiveWorkspaceCreationBackend.askedWhilePending(pauses: [.seconds(1), .seconds(2)], sleep: { _ in }) {
             asked += 1
             return Self.pending
         }
         #expect(asked == 3)
-        do {
-            _ = try LiveWorkspaceCreationBackend.appTabStartResult(reply, cwd: "/Users/me/app", bound: nil, mac: "Studio Mac")
-            Issue.record("a start still pending started")
-        } catch let error as WorkspaceCreationError {
-            #expect(error.message == "The Mac didn't start the chat")
-            #expect(error.isForPerson)
+        let cases: [(mac: String?, said: String)] = [
+            ("Studio Mac", "Studio Mac is still setting up this iPhone's access; try again in a moment."),
+            (nil, "The Mac is still setting up this iPhone's access; try again in a moment."),
+        ]
+        for (mac, said) in cases {
+            let error = #expect(throws: WorkspaceCreationError.self, "\(mac ?? "no name")") {
+                try LiveWorkspaceCreationBackend.appTabStartResult(reply, cwd: "/Users/me/app", bound: nil, mac: mac)
+            }
+            #expect(error?.message == said, "\(mac ?? "no name")")
+            #expect(error?.message == AgentStartCopy.pending(mac), "\(mac ?? "no name")")
+            #expect(error?.isForPerson == true, "\(mac ?? "no name")")
+            #expect(error?.message.contains("didn't start the chat") == false, "\(mac ?? "no name")")
+            #expect(error?.message.contains("pairing on this Mac") == false, "\(mac ?? "no name"): the Mac's English")
         }
     }
 }
