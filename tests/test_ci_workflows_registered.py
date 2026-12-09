@@ -10,15 +10,11 @@ from #58074 (2026-11-26) on, every post-merge tick logged "hourly full tier kick
 Such a workflow gets a push trigger on feat-cmux-next limited to its own path (the push that adds it registers
 it). REGISTERED: dispatch-only workflows GitHub already listed on 2026-11-26 (GET /actions/workflows), frozen.
 UNREGISTERED: dispatch-only workflows it did not list then; each dispatch 404s until it gains that push. Both
-lists only shrink: an UNREGISTERED one that gained a push fails until removed. An entry whose file is gone needs no
-edit (a deleted workflow is never dispatched, so it cannot 404): it is printed so the next edit can drop it. A cmux
-PR that deletes a listed workflow would otherwise need this copy (cmux-infra) edited and synced first, and that
-edit fails cmux's base until the PR merges (cmux#76002 deleting cmux-api-prod-logs.yml, 2026-12-08).
+lists only shrink: an entry whose file is gone, or an UNREGISTERED one that gained a push, fails until removed.
 """
 
 from __future__ import annotations
 
-import sys
 import unittest
 from pathlib import Path
 
@@ -86,12 +82,11 @@ class WorkflowsRegisteredTests(unittest.TestCase):
 
     def test_the_lists_only_shrink(self) -> None:
         self.assertFalse(REGISTERED & UNREGISTERED)
-        gone = sorted(name for name in REGISTERED | UNREGISTERED if not (WORKFLOWS / name).exists())
-        if gone:
-            print(f"listed workflows that are gone (drop them at the next edit): {gone}", file=sys.stderr)
+        for name in sorted(REGISTERED | UNREGISTERED):
+            with self.subTest(workflow=name):
+                path = WORKFLOWS / name
+                self.assertTrue(path.exists(), f"{name} is gone: drop it from the list")
         for name in sorted(UNREGISTERED):
-            if not (WORKFLOWS / name).exists():
-                continue
             with self.subTest(workflow=name):
                 on = triggers(WORKFLOWS / name)
                 self.assertFalse(registers_itself(WORKFLOWS / name, on),

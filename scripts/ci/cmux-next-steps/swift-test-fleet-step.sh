@@ -7,7 +7,7 @@
 # It runs the job's own steps, in the job's order, with the same scripts and limits:
 #   sidebar layout reducer cargo test, bundle-server-helper script tests, web bundles
 #   (scripts/ci/ensure-web-bundles.sh), swift build --build-tests, string catalogs, the main-thread-heavy
-#   finder, the broad pass, spilled shards, commit-boundary audit, main-thread-heavy suites,
+#   finder, the broad pass, spilled shards, CloudBringBack, commit-boundary audit, main-thread-heavy suites,
 #   control tests, CLI parity, state-resource regressions.
 # Not here, so the workflow only routes a run here when they do not apply: the generated-files fold
 # (path_route generated_host == swift-test), the same-inputs reuse lookup and the artifact uploads.
@@ -99,6 +99,14 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
     [[ "$SWIFT_TARGETS" == all || "$SWIFT_TARGETS" == *CmuxNextDaemonTests* ]] && daemon=1
     sampler=../../../scripts/cmux-next/swift-test-with-hang-sampler.sh
     if [[ "$app" == 1 ]]; then
+      CMUX_NEXT_TEST_HANG_SECONDS=300 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
+        step "Run CloudBringBack cases in fresh processes" "$pkg" 40 \
+        bash -e ../../../scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh || true
+      if [[ -n "${CLOUD_BRING_BACK_NO_VERDICT:-}" ]]; then
+        # shellcheck disable=SC2016 # expanded by the step's own bash
+        step "CloudBringBack cases gave no verdict" . 1 \
+          bash -c 'echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1' || true
+      fi
       CMUX_NEXT_TEST_HANG_SECONDS=300 step "Run the commit-boundary audit in its own process" "$pkg" 10 \
         "$sampler" --skip-build --no-parallel --filter CommitBoundaryAppKitTests || true
     fi

@@ -104,8 +104,6 @@ STAPLED_DMG_NAME="$(basename "${DMG_IMMUTABLE%.dmg}")-stapled-app.dmg"
 CONTINUE_STATE="${CMUX_NOTARY_CONTINUE_STATE:-}"
 # shellcheck source=lib/notary-auth.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
-# shellcheck source=lib/signing-runtime-guard.sh
-source "$ROOT_DIR/scripts/ci/lib/signing-runtime-guard.sh"
 # shellcheck source=lib/notarization-ticket.sh
 source "$ROOT_DIR/scripts/ci/lib/notarization-ticket.sh"
 # shellcheck source=lib/notary-wait-recover.sh
@@ -222,7 +220,7 @@ package_signed_dmg() {
   fi
   # Apple's wait can pass the CI keychain's short idle lock.
   "$SIGNING_KEYCHAIN_TOOL" unlock
-  CMUX_CODESIGN_TOOL="$CODESIGN_TOOL" "$CODESIGN_RETRY_TOOL" --force --timestamp --keychain "$(cmux_signing_keychain_name)" \
+  CMUX_CODESIGN_TOOL="$CODESIGN_TOOL" "$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain \
     --sign "$APPLE_SIGNING_IDENTITY" \
     "$out"
   "$CODESIGN_TOOL" --verify --verbose=2 "$out"

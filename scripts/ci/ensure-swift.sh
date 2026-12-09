@@ -35,7 +35,6 @@ if [ "${#missing[@]}" -gt 0 ] && [ -n "$sudo" ] && ! sudo -n true 2>/dev/null; t
   missing=()
 fi
 if [ "${#missing[@]}" -gt 0 ]; then
-  # Through scripts/ci/timeout.sh, not a bare `timeout`: macOS has none (CiScriptsCallPortableTimeout).
   bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh")
   for try in 1 2 3; do
     "${bound[@]}" 80 $sudo apt-get update -qq -o Acquire::Retries=3 && \

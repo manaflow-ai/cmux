@@ -241,10 +241,7 @@ def main(argv: list[str]) -> int:
         print('Swift package artifacts: dropped the artifact state; the build resolves it again')
         return 0
     print(f'Swift package artifacts: resolving again: {" ".join(resolve_cmd)}', flush=True)
-    started = time.monotonic()
     status = subprocess.run(resolve_cmd).returncode
-    print(f'Swift package artifacts: resolve including extraction elapsed_seconds={time.monotonic() - started:.3f} '
-          f'status={status}', flush=True)
     still = problems(source_packages, args.resolved, roots)
     if status != 0 or still:
         for problem in still:

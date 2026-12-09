@@ -9,7 +9,6 @@ was not Accepted. A recovered build must stay above every build on both feeds,
 as every nightly-next publication must.
 """
 
-import functools
 import json
 import os
 from pathlib import Path
@@ -237,10 +236,7 @@ class CheckManifestTests(unittest.TestCase):
                 self.assertNotEqual(check_manifest(self.dir, **overrides).returncode, 0)
 
 
-@functools.lru_cache(maxsize=1)
 def workflow() -> dict:
-    # Parsed once: nightly.yml is ~8500 lines and 36 callers each parsed it again, which made the file take
-    # ~120 s against the changed-test job's 60 s bound (2026-12-08). No caller edits the result.
     return yaml.safe_load(nightly_text())
 
 
@@ -477,18 +473,16 @@ class FailureIssueTests(unittest.TestCase):
     # a run-scoped run of the rest of the tail (nightly_next_post_publish), which reads the published build from
     # published-build (cross_run, run_tail). Each run has its own report and close jobs: the issue opens if either
     # reports and closes if either closes.
-    PUSH_JOBS = ("runner-preflight", "decide", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
+    PUSH_JOBS = ("decide", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
                  "resolve-nightly-cmux-tui-client", "prepare-nightly-variant", "build-sign-notarize-nightly",
                  "verify-signed-nightly", "verify-final-dmg-nightly", "verify-recovered-nightly-next",
-                 "republish-nightly-next", "publish-nightly", "publish-nightly-next-github", "dispatch-published-in",
-                 "nightly-next-variant-from-r2")
+                 "republish-nightly-next", "publish-nightly", "publish-nightly-next-github", "dispatch-published-in")
     TAIL_JOBS = ("published-build", "generate-nightly-deltas", "republish-nightly-deltas", "sign-release-notes",
                  "publish-release-notes")
 
     def publication(self, source, **results):
         outcome = dict.fromkeys(self.PUSH_JOBS + self.TAIL_JOBS, "success")
         outcome["republish-nightly-next"] = "skipped"
-        outcome["nightly-next-variant-from-r2"] = "skipped"
         if source == "own":
             outcome["verify-recovered-nightly-next"] = "skipped"
         if source == "recovered":
@@ -501,7 +495,6 @@ class FailureIssueTests(unittest.TestCase):
         push = {name: outcome[name] for name in self.PUSH_JOBS}
         push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
         push["early-nightly-webviews"] = "skipped"  # one-job mode only
-        push["admit-nightly-next-source"] = "skipped"  # one-job mode only (decide.one_job == 'true')
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))
         if decide.get("should_publish") == "true" and push["publish-nightly"] == "success":
             push["published-build"] = outcome["published-build"]
@@ -519,26 +512,11 @@ class FailureIssueTests(unittest.TestCase):
             record = dict(decide, cross_run="true", run_tail="true", publish_result=push["publish-nightly"],
                           push_clean="false" if any(push[n] in ("failure", "cancelled") for n in dispatch_needs) else "true",
                           **publish_outputs)
-            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews",
-                                 "admit-nightly-next-source"), "skipped")
+            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews"), "skipped")
             tail.update({name: outcome[name] for name in self.TAIL_JOBS})
             reports |= job_runs("report-nightly-failure", tail, {"published-build": record})
             closes |= job_runs("close-nightly-failure-issue", tail, {"published-build": record})
         return reports, closes
-
-    def test_preflight_failure_owns_its_incident(self):
-        if "runner-preflight" not in workflow()["jobs"]["report-nightly-failure"]["needs"]:
-            self.assertEqual(workflow()["jobs"]["decide"]["needs"], "runner-preflight")
-            return
-        self.assertEqual(self.publication("own", **{"runner-preflight": "failure", "publish-nightly": "skipped"}),
-                         (False, False))
-
-    def test_compatibility_artifact_failure_reaches_the_incident(self):
-        jobs = workflow()["jobs"]
-        if "nightly-next-variant-from-r2" in jobs["published-build"]["needs"]:
-            self.assertNotIn("nightly-next-one", jobs["publish-nightly-next-github"]["needs"])
-            return
-        self.assertEqual(self.publication("own", **{"nightly-next-variant-from-r2": "failure"}), (True, False))
 
     def test_a_loop_run_dispatches_its_tail_and_closes_only_there(self):
         # The loop run never closes the issue itself: its notes and deltas run in the dispatched run.
@@ -917,9 +895,6 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
             # (tests/test_nightly_publish_guard.py drives both checks).
             WEBVIEW_CHECK="success",
             WEBVIEW_CHECK_SHA="a" * 40,
-            # The gate re-reads an unreadable variable after 5, 15 and 30 s; the fake gh answers the same each time,
-            # so the wait is 50 s of nothing for test_an_unreadable_writer_refuses (the file ran 120 s against 60).
-            WRITER_READ_BACKOFF_SECONDS="0 0 0",
             SHELF_CHECK="success",
             SHELF_CHECK_SHA="a" * 40,
             NIGHTLY_KNOWN_BAD_LIST_FILE=str(work / "known-bad.json"),

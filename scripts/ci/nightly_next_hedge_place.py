@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gh_http  # noqa: E402
+import deadline_http  # noqa: E402
 import nightly_next_signer_pick as pick  # noqa: E402
 from github_refusal import describe  # noqa: E402
 from signing_runner import SIGNER_LABEL, member  # noqa: E402
@@ -124,9 +124,7 @@ def reader(token: str) -> Callable[[str], Any]:
         request = urllib.request.Request(f"https://api.github.com/{path}", headers={
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-nightly-next-hedge-place"})
-        # One read a poll: wait_for_one asks again (MAX_FAILED_READS), so gh_http does not (tries=1, budget_s=0).
-        _, body, _ = gh_http.request(request, pick.READ_TIMEOUT, follow_redirects=False, raise_errors=True, tries=1,
-                                     budget_s=0)
+        _, body, _ = deadline_http.request(request, pick.READ_TIMEOUT, follow_redirects=False, raise_errors=True)
         return json.loads(body)
     return get
 

@@ -48,8 +48,7 @@ ALLOWED: dict[tuple[str, str], str] = {
         "reads one setup-bun pin to compare with devEngines: a cut leaves `${{`, which is neither "
         "`${{ steps.X.outputs.version }}` nor the pin, so the test goes red",
     ("tests/test_nightly_delivery_concurrency.py",
-     r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
-     r"github\.ref == 'refs/heads/nightly-next' && "):
+     r"nightly-build-\$\{\{[^}]*\}\}-\$\{\{ github\.ref == 'refs/heads/nightly-next' && "):
         "asserts the concurrency group is this exact text: a `}` inside the first expression makes it not match, "
         "so the assertion fails rather than passes",
 }
@@ -139,7 +138,7 @@ class GuardScripts(unittest.TestCase):
 
 
     def test_fork_routing_names_a_line_whose_expression_does_not_end(self) -> None:
-        routing = importlib.import_module("fork_runner_routing")
+        routing = importlib.import_module("test_ci_fork_runner_routing")
         line = "    runs-on: ${{ format('{0}}}', matrix.pr_runner) }}"
         self.assertIsNotNone(routing.fork_pull_request_gate_error(line))
         self.assertIsNotNone(routing.fork_pull_request_gate_error("    runs-on: ${{ matrix.pr_runner ||"))

@@ -102,12 +102,6 @@ def say(message: str) -> None:
     print(f"swiftpm prefetch: {message}", flush=True)
 
 
-def report_timing(phase: str, started: float) -> None:
-    # Download workers can finish together. Emit each record with one write.
-    sys.stdout.write(f"swiftpm prefetch: timing phase={phase} elapsed_seconds={time.monotonic() - started:.3f}\n")
-    sys.stdout.flush()
-
-
 def command_env(command: str) -> dict[str, str]:
     """The NAME=VALUE assignments before the SwiftPM word of `command` (after an optional `env`): a manifest
     that reads one (CMUX_TERMINAL_CLIENT_MODEL_ONLY) is evaluated as the command will evaluate it."""
@@ -409,23 +403,17 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
                   fetch=github_download) -> None:
     """Download `url`, through the controller's release proxy first when the worker names one; then GitHub
     (the job's token through the API when it has one, else anonymously)."""
-    started = time.monotonic()
-    try:
-        proxied = release_proxy_url(url, environ)
-        if proxied:
-            try:
-                # Two retries, not four: GitHub is the fallback.
-                proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg
-                              for i, arg in enumerate(CURL_ARGS)]
-                run(proxy_args + ["--output", str(destination), proxied],
-                    check=True, timeout=1800)
-                return
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
-                warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
-        fetch(url, destination, environ, run)
-    finally:
-        # Record transport and retries when this worker finishes, before the checksum and cache install.
-        report_timing("archive_download", started)
+    proxied = release_proxy_url(url, environ)
+    if proxied:
+        try:
+            # Two retries, not four: GitHub is the fallback.
+            proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg for i, arg in enumerate(CURL_ARGS)]
+            run(proxy_args + ["--output", str(destination), proxied],
+                check=True, timeout=1800)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+            warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
+    fetch(url, destination, environ, run)
 
 
 def stored_artifact(url: str, checksum: str, store: Path, download=curl_download) -> Path:
@@ -595,7 +583,6 @@ def seed_lock(store: Path, wait: float = SEED_LOCK_WAIT_SECONDS):
 def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", download=curl_download,
          collect=graph_artifacts, env: dict[str, str] | None = None) -> int:
     """Seed the cache for every package; returns how many artifacts did not make it (warned, not fatal)."""
-    started = time.monotonic()
     artifacts: dict[str, str] = {}
     for package in packages:
         if not (package / "Package.swift").is_file():
@@ -605,21 +592,15 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
             artifacts.update(collect(package, store, swift, env))
         except Exception as error:  # noqa: BLE001 - SwiftPM fetches whatever is not seeded
             warn(f"could not list {package}'s binary artifacts: {error}")
-    report_timing("manifest_lookup", started)
     missed = 0
-    started = time.monotonic()
     with seed_lock(store):
-        report_timing("seed_lock", started)
         # Every missing artifact downloads at once (curl, not SwiftPM, so the parallel-download crash above
         # does not apply). One after another, a cold store on an office Mac took 33 min for 11 zips at GitHub's
         # per-connection speed and held the NIGHTLY slot (nightly-next run 47727630581, 2026-12-07).
         # Leo, 2026-12-06: "bro it's been like 30 minutes ... but still no nightly!"
         items = sorted(artifacts.items())
-        started = time.monotonic()
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(SEED_DOWNLOAD_WORKERS, len(items)))) as pool:
             futures = [pool.submit(stored_artifact, url, checksum, store, download) for url, checksum in items]
-        report_timing("archive_store", started)
-        started = time.monotonic()
         for (url, checksum), future in zip(items, futures):
             try:
                 entry = link_into_cache(future.result(), cache, url)
@@ -627,7 +608,6 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
             except Exception as error:  # noqa: BLE001 - SwiftPM downloads it as before
                 missed += 1
                 warn(f"left {url} for SwiftPM to download: {error}")
-        report_timing("cache_install", started)
     say(f"{len(artifacts) - missed} of {len(artifacts)} binary artifacts are in {cache}")
     return missed
 

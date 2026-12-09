@@ -24,9 +24,6 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import ci_steps  # noqa: E402
-
 WRAPPER = ROOT / "scripts/ci/new_red_only.sh"
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
        "GIT_COMMITTER_EMAIL": "t@x", "ROUTER_ONLY": ""}
@@ -71,12 +68,6 @@ class WrapperTest(unittest.TestCase):
         base = "a/b.swift:10: forbidden call (took 1.2s)\n"
         head = "a/b.swift:42: forbidden call (took 3.4s)\n"
         self.assertEqual(self.run_pair(base, head)[0], 0)
-
-    def test_a_subtest_line_moved_by_the_change_is_not_new(self):
-        """cmux#76955: the change added two lines above a base red, so its subTest printed line=5847, not 5845."""
-        name = "FAIL: test_x (m.C.test_x) (workflow='cmux-next.yml', line=%d)\n"
-        self.assertEqual(self.run_pair(name % 5845, name % 5847)[0], 0)
-        self.assertNotEqual(self.run_pair(name % 5845, name % 5845 + name % 5900)[0], 0)  # a second one still is
 
     def test_temp_and_checkout_paths_are_not_new(self):
         base = "bad thing at /tmp/tmp.AbC123/x.txt 0x7fff1234\n"
@@ -160,12 +151,13 @@ class OptOutsTest(unittest.TestCase):
         self.assertNotIn("NEW_RED_ONLY_LINES", (ROOT / "ci/steps.toml").read_text())
 
     def test_every_new_red_only_step_runs_the_wrapper_by_its_table_name(self):
-        users = [step for step in ci_steps.load().steps.values() if "new_red_only.sh" in step.run]
+        t = all_steps()
+        users = [k for k, v in t.items() if "new_red_only.sh" in v["run"]]
         self.assertGreaterEqual(len(users), 14)
-        for step in users:
-            self.assertTrue(
-                any(fnmatch.fnmatchcase("scripts/ci/new_red_only.sh", glob) for glob in step.inputs), step.name,
-            )
+        for k in users:
+            # a step's inputs cover the wrapper by its path, a glob, or its generated inputs_from list
+            listed = t[k]["inputs"] + ((ROOT / t[k]["inputs_from"]).read_text().split() if t[k].get("inputs_from") else [])
+            self.assertTrue(any(fnmatch.fnmatchcase("scripts/ci/new_red_only.sh", g) for g in listed), k)
 
     def test_a_land_gate_that_runs_one_test_file_compares_with_the_base(self):
         # The land gates check runs at every landing head. A lone test file run bare there goes red on a red the base

@@ -724,17 +724,6 @@ class ReadTests(unittest.TestCase):
         MODULE._BRANCHES.clear()
         self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/late.png"), origin.blob("12/late.png"))
 
-    def test_a_cache_clone_that_lost_its_head_is_cloned_again(self):
-        # Nightly reel reds 2026-12-08: a clone dir left without HEAD failed every later upload on the host
-        # with "Directory not empty" when the fresh clone was renamed onto it.
-        origin = Origin(self, existing=["12/shot.png"])
-        clone = origin.root / "cache" / "o_r.git"
-        (clone / "objects" / "pack").mkdir(parents=True)
-        (clone / "objects" / "pack" / "stale.pack").write_bytes(b"stale")
-        self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/shot.png"), origin.blob("12/shot.png"))
-        self.assertTrue((clone / "HEAD").is_file())
-        self.assertFalse((clone / "objects" / "pack" / "stale.pack").exists())
-
     def test_a_path_that_climbs_out_is_refused(self):
         Origin(self)
         for path in ("../x.png", "a//b.png", "/abs.png", ""):

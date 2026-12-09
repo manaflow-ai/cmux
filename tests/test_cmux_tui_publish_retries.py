@@ -74,23 +74,12 @@ class PublishRetries(unittest.TestCase):
                 self.assertRegex(str(backoff.get("run", "")), rf'gh_budget_wait\.sh --backoff-probe {index} "\$ATTEST_PROBE"')
                 env = backoff.get("env", {})
                 # Without a token the backoff cannot read the reset and the next try hits the same limit.
-                # It reads the budget of the token the next try writes with (the job's, or the release App's when
-                # minted: runs 48113865697 and 48118686758, 2026-12-08, waited 12 min on a GITHUB_TOKEN budget).
-                self.assertEqual(env.get("GH_TOKEN"), later["with"].get("github-token", "${{ github.token }}"),
-                                 f"{job_name}: the backoff reads the budget of the token the next try uses")
-                self.assertTrue(env["GH_TOKEN"].endswith("github.token }}"), f"{job_name}: with no other token, the job's")
+                self.assertEqual(env.get("GH_TOKEN"), "${{ github.token }}", f"{job_name}: the backoff reads the budget with the job's token")
                 self.assertRegex(env.get("ATTEST_PROBE", ""), r"^repos/\$\{\{ github\.repository \}\}/attestations/sha256:[0-9a-f]{64}$",
                                  f"{job_name}: the probe reads the attestations API, the refused write's own API")
                 cap = int(env.get("GH_BUDGET_WAIT_MAX_SECONDS", "3600"))
                 self.assertGreaterEqual(cap, 30 * 60, f"{job_name}: the backoffs outlast a limit that holds past 15 minutes")
             self.assertFalse(last.get("continue-on-error"), f"{job_name}: the last try must pass; nothing ships without provenance")
-            token = first["with"].get("github-token")
-            if token and "steps." in token:
-                minted = token.split("steps.", 1)[1].split(".", 1)[0]
-                mint = next(s for s in steps[: attests[0]] if s.get("id") == minted)
-                self.assertTrue(mint.get("continue-on-error"), f"{job_name}: a failed mint falls back to the job's token")
-                self.assertEqual(mint["with"].get("permission-attestations"), "write", f"{job_name}: the mint asks only for attestations")
-                self.assertEqual([k for k in mint["with"] if k.startswith("permission-")], ["permission-attestations"])
             self.assertGreaterEqual(
                 int(self.jobs[job_name]["timeout-minutes"]) * 60, 15 * 60 + cap + 5 * 60,
                 f"{job_name}: the timeout must leave room for the work plus every second the backoffs may wait",

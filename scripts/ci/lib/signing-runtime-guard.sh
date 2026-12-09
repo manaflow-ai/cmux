@@ -21,39 +21,6 @@ cmux_signing_keychain_state_dir() {
   fi
 }
 
-# The signing keychain's name for this job. A runner runs one job at a time,
-# so a name per runner is a name per live job: two signing jobs packed on one
-# Mac (glaeda SIGNING_PACK) never share, create over or delete each other's
-# keychain. Run 48218940652 (2026-12-09, a signer runner): sign-live-code-variant's
-# signing-runner-claim.sh deleted nightly-next-one's build.keychain as a
-# leftover 8 s before its codesign. CMUX_SIGNING_KEYCHAIN overrides; outside a
-# runner it stays build.keychain.
-cmux_signing_keychain_name() {
-  if [ -n "${CMUX_SIGNING_KEYCHAIN:-}" ]; then
-    printf '%s\n' "$CMUX_SIGNING_KEYCHAIN"
-  elif [ -n "${RUNNER_NAME:-}" ]; then
-    printf 'cmux-signing-%s.keychain\n' "$(printf '%s' "$RUNNER_NAME" | LC_ALL=C tr -c 'A-Za-z0-9_-' '-')"
-  else
-    printf 'build.keychain\n'
-  fi
-}
-
-# Signing keychain names every runner shared before cmux_signing_keychain_name.
-# A job on an older tree may still hold one, so cleanup removes such a file only
-# once it is older than any signing job runs (CMUX_LEGACY_KEYCHAIN_MAX_AGE_MIN,
-# default 360).
-CMUX_LEGACY_SIGNING_KEYCHAINS=(build.keychain cmux-next-dev-daily.keychain)
-
-# Exit 0 when the keychain file NAME in DIR exists and is older than the legacy bound.
-cmux_signing_keychain_is_old() {
-  local dir="$1" name="$2" age="${CMUX_LEGACY_KEYCHAIN_MAX_AGE_MIN:-360}" file
-  for file in "$dir/$name-db" "$dir/$name"; do
-    [ -e "$file" ] || continue
-    [ -n "$(find "$file" -maxdepth 0 -mmin +"$age" 2>/dev/null)" ] && return 0
-  done
-  return 1
-}
-
 # Prints the names of the signing keychains this job still holds.
 cmux_signing_keychains_present() {
   local state_dir entry

@@ -60,9 +60,9 @@ SwiftPM judges up to date, as on one slot.
 
 A scratch directory in use is held by a flock on STORE/spm-scratch/<fingerprint>.lock
 (shared for `link`, exclusive for a leased root): a small holder process keeps it
-until the runner ends the job (the runner kills a job's leftover processes) or the
-job's Runner.Worker is gone (a runner that died mid-job), and HOLD_SECONDS at most,
-past the longest job that holds one. Before linking, both keep the whole mini's scratch within the free
+until the runner ends the job (the runner kills a job's leftover processes), or
+HOLD_SECONDS at most, past the job's timeout, should the runner die mid-job and
+leave it. Before linking, both keep the whole mini's scratch within the free
 space above glaeda's reserve (scratch_cap: the manifest's disk.min_free_gib plus
 disk.job_growth_gib), dropping the least recently used directories first,
 whatever runner or Xcode left them, and skipping any another job holds; a mini
@@ -134,16 +134,8 @@ ADMISSION = ".admission"
 # A measured root larger than this is used instead.
 ROOT_BYTES_UNMEASURED = 14 * 1024**3
 HELD = "held"
-# The holder's bound: past it, the job is gone. It was 65 min (swift-package-tests' 60), but cmux-next.yml's
-# swift-test job runs up to 180 min on its linked scratch: at 65 min its hold lapsed, and a later job's prune on
-# the same mini renamed its live .build to .trash-* mid-run, so every later shard died on "Failed to open test
-# bundle ... (no such file)" (run 48091979185: built 16:35, bundles gone 17:21). A GitHub job runs at most 6 h, so
-# 6 h 5 min outlives every job; the holder also ends within WATCH_SECONDS once the job's Runner.Worker is gone,
-# so a lost runner frees its scratch at once, not at the bound.
-HOLD_SECONDS = 365 * 60
-WATCH_SECONDS = 30
-# The runner's per-job process: a holder outliving it belongs to a job the runner lost.
-JOB_WORKER = "Runner.Worker"
+# swift-package-tests' timeout-minutes is 60: a holder outliving it belongs to a job the runner lost.
+HOLD_SECONDS = 65 * 60
 WARM_START_FILE = "glaeda-warm-start.json"
 WARM_START_SCHEMA = "cmux-warm-start/v1"
 
@@ -360,55 +352,13 @@ def evict(store: Path = DEFAULT_STORE) -> list[str]:
 HOLDERS: list[subprocess.Popen[str]] = []
 
 
-def job_worker_pid(pid: int | None = None) -> int:
-    """The pid of the Runner.Worker this process runs under (its nearest such ancestor), or 0 outside a runner."""
-    pid = os.getpid() if pid is None else pid
-    for _ in range(64):
-        try:
-            out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
-                                 timeout=10, check=True).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            return 0
-        fields = out.split(None, 1)
-        parent, command = (fields + ["", ""])[:2]
-        if Path(command.strip()).name == JOB_WORKER:
-            return pid
-        if not parent.isdigit() or int(parent) <= 1:
-            return 0
-        pid = int(parent)
-    return 0
-
-
-def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def keep_while_job_runs(worker: int) -> None:
-    """The holder's life: until it is killed, WORKER (the job's Runner.Worker, 0 for none) ends, or HOLD_SECONDS."""
-    signal.alarm(HOLD_SECONDS)
-    while True:
-        if worker and not alive(worker):
-            return
-        if worker:
-            time.sleep(WATCH_SECONDS)
-        else:
-            signal.pause()
-
-
 def hold(lock: Path, fd: int | None = None) -> subprocess.Popen[str]:
     """Start a process holding a shared lock on LOCK until it is killed (the runner's orphan cleanup at job end).
     With FD, an open descriptor of LOCK that already holds it (exclusively, for a shared root), the process
     keeps that descriptor's lock instead: flock belongs to the open file, which the holder inherits."""
-    worker = str(job_worker_pid())
-    argv = [sys.executable, str(Path(__file__).resolve()), "hold", str(lock), worker]
+    argv = [sys.executable, str(Path(__file__).resolve()), "hold", str(lock)]
     if fd is not None:
-        argv = [*argv[:2], "keep", str(fd), worker]
+        argv = [*argv[:2], "keep", str(fd)]
     holder = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               text=True, start_new_session=True, pass_fds=() if fd is None else (fd,))
     if holder.stdout is None or holder.stdout.readline().strip() != HELD:
@@ -1159,11 +1109,12 @@ def report(verdict: dict[str, object]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) in (3, 4) and argv[1] == "keep":
+    if len(argv) == 3 and argv[1] == "keep":
         os.fstat(int(argv[2]))  # the inherited descriptor holds the lock; keep it open
         print(HELD, flush=True)
-        keep_while_job_runs(int(argv[3]) if len(argv) == 4 and argv[3].isdigit() else 0)
-        return 0
+        signal.alarm(HOLD_SECONDS)
+        while True:
+            signal.pause()
     if len(argv) in (3, 4) and argv[1] == "lease":
         workspace = Path(argv[2]).resolve()
         store = Path(argv[3]) if len(argv) == 4 else DEFAULT_STORE
@@ -1211,13 +1162,14 @@ def main(argv: list[str]) -> int:
                 verdict["reason"] = "roots busy"
             report(verdict)
         return 0
-    if len(argv) in (3, 4) and argv[1] == "hold":
+    if len(argv) == 3 and argv[1] == "hold":
         handle = open(argv[2], "a")
         fcntl.flock(handle, fcntl.LOCK_SH)
         print(HELD, flush=True)
         # Bounded: a runner that dies mid-job never kills its leftovers, and the lock would last until reboot.
-        keep_while_job_runs(int(argv[3]) if len(argv) == 4 and argv[3].isdigit() else 0)
-        return 0
+        signal.alarm(HOLD_SECONDS)
+        while True:
+            signal.pause()
     if len(argv) in (3, 4) and argv[1] == "link":
         store = Path(argv[3]) if len(argv) == 4 else DEFAULT_STORE
         verdict: dict[str, object] = {}

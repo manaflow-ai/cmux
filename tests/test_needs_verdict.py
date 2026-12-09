@@ -58,14 +58,6 @@ TABLE = (
 
 # Steps that read needs results but are not a merge gate's summary, each with why the rule does not apply.
 NOT_MERGE_GATES = {
-    ("backend.yml", "vitest-affected-shadow"): "a measurement shadow: it always exits 0 and only writes the step summary",
-    ("cmux-next-fast-gates.yml", "merged-past-red"): "a kick: when a merged PR's gates went red it dispatches the "
-                                                     "post-merge batch; it judges nothing",
-    ("cmux-next-post-merge.yml", "judge"): "its needs read only picks which suites to skip (judge-early success); the "
-                                           "verdict is post_merge_batch.py judge's own, so its job `if:` on "
-                                           "needs.plan.result skips no verdict",
-    ("cmux-tui-artifacts.yml", "notify-unpublished-tree"): "a tree-key hand-off to a deferred run "
-                                                           "(cmux_tui_tree_handoff.py --fault-result), not a gate",
     ("ci-macos.yml", "macos-status"): "classic main CI only (called from ci.yml); classic is frozen",
     ("ci.yml", "macos-admission-gate"): "an admission, not a verdict: only a concluded failure declines",
     ("ci.yml", "linux-preflight"): "classic main CI only; skips feat-cmux-next",

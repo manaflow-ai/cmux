@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from runs_on_labels import pool_members  # noqa: E402
 
-from fork_runner_routing import parse_expression  # noqa: E402
+from test_ci_fork_runner_routing import parse_expression  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
