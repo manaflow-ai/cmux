@@ -451,7 +451,7 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     ], dependencies: ["CmuxMobileModel"])
     try project("CmuxMobileLiveTests", directory: "Tests/CmuxMobileLiveTests", sources: [
         "AwakeDeadline.swift", "BackgroundDiscoveryTests.swift", "ConnectionContractScenarioTests.swift", "ConnectivityMatrixTests.swift", "LinkRecoveryTests.swift",
-        "LinkClockDriver.swift", "LinkTestClock.swift", "TickRandom.swift",
+        "LinkClockDriver.swift", "LinkTestClock.swift", "TickRandom.swift", "WaitUntil.swift",
         // PairingRetryTests names `LinkPairing` (since the 11-22 tree), which Linux does not compile;
         // it runs on Apple only.
     ], dependencies: ["CmuxMobileLive", "CmuxMobileModel", "CmuxMobileTransport"])
