@@ -262,7 +262,7 @@ import Testing
         card.apply(Self.state(setup: .checking, engine: nil))
         #expect(card.shape == .checking)
         #expect(!card.spinner.isHidden && !card.checkingLabel.isHidden && card.pill.isHidden && card.engineBubble.isHidden)
-        #expect(card.starters.allSatisfy(\.isHidden))
+        #expect(card.starters.allSatisfy { $0.isHidden })
         let checking = card.height(for: 480)
         #expect(checking > 0)
 
@@ -291,7 +291,7 @@ import Testing
         var state = Self.state(setup: clean)
         #expect(state.needsConnection && state.engineLine == HomeChiefOnboardingStrings.cleanLine)
         card.apply(state)
-        #expect(card.shape == .clean && card.pill.isHidden && card.starters.allSatisfy(\.isHidden))
+        #expect(card.shape == .clean && card.pill.isHidden && card.starters.allSatisfy { $0.isHidden })
         #expect(card.engineBubble.text
             == "I didn\u{2019}t find Claude Code, Antigravity, or Codex signed in on this Mac yet. Start right away with Particle-1 (Free), or connect your own coding agent:")
         #expect(!card.particleOption.isHidden && !card.offerList.isHidden)
