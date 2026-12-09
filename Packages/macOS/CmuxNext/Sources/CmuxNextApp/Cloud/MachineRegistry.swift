@@ -34,6 +34,9 @@ final class MachineRegistry {
     private static let nonCloudIDPrefixes = [SSHHost.machineIDPrefix, ServerReach.machineIDPrefix]
 
     let local: DaemonService
+    /// Direct lookup from a tab model's indexed store identity to its daemon. The map avoids
+    /// re-hashing ``SurfaceID`` on every observation pass (field hang 47bfe1c161).
+    @ObservationIgnored private var daemonsByStoreID: [ObjectIdentifier: DaemonService] = [:]
     @ObservationIgnored let reopenCoordinator = ReopenCoordinator()
     /// The account's Cloud plan limits from `cloud.plan.get`.
     var cloudLimits: CloudMachineLimits?
@@ -57,6 +60,7 @@ final class MachineRegistry {
     init(local: DaemonService, updates: DaemonUpdateBoard = DaemonUpdateBoard()) {
         self.local = local
         self.updates = updates
+        daemonsByStoreID[ObjectIdentifier(local.store)] = local
     }
 
     /// Local first, then Cloud machines, then SSH machines, then servers.
@@ -161,8 +165,13 @@ final class MachineRegistry {
     /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).
     func daemon(forPane pane: PaneModel) -> DaemonService { local.store.pane(pane.handle) === pane ? local : firstRemote { $0.store.pane(pane.handle) === pane } ?? local }
 
-    /// The daemon holding `tab` (by identity), the same way; observation state closures ask per tab (field hang 08eb54bd9c).
-    func daemon(forTab tab: TabModel) -> DaemonService { local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local }
+    /// The daemon holding `tab` by the model's indexed owner. A tab that is not indexed (or whose
+    /// owner has left the registry) takes the identity fallback, but the steady-state observation
+    /// path does no ``SurfaceID`` dictionary lookup (field hang 47bfe1c161).
+    func daemon(forTab tab: TabModel) -> DaemonService {
+        if let owner = tab.storeOwnerID, let daemon = daemonsByStoreID[owner] { return daemon }
+        return local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local
+    }
 
     /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts; it builds no array.
     func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? {
@@ -199,10 +208,12 @@ final class MachineRegistry {
     func add(_ session: SSHMachineSession) {
         guard sshSession(session.machineID) == nil else { return }
         ssh.append(session, key: session.machineID)
+        daemonsByStoreID[ObjectIdentifier(session.daemon.store)] = session.daemon
     }
 
     func removeSSH(_ machineID: String) -> SSHMachineSession? {
         guard let removed = ssh.remove(key: machineID) else { return nil }
+        daemonsByStoreID[ObjectIdentifier(removed.daemon.store)] = nil
         onDaemonRemoved?(removed.daemon)
         return removed
     }
@@ -212,10 +223,12 @@ final class MachineRegistry {
     func add(_ session: ServerMachineSession) {
         guard server(session.machineID) == nil else { return }
         servers.append(session, key: session.machineID)
+        daemonsByStoreID[ObjectIdentifier(session.daemon.store)] = session.daemon
     }
 
     func removeServer(_ machineID: String) -> ServerMachineSession? {
         guard let removed = servers.remove(key: machineID) else { return nil }
+        daemonsByStoreID[ObjectIdentifier(removed.daemon.store)] = nil
         onDaemonRemoved?(removed.daemon)
         return removed
     }
