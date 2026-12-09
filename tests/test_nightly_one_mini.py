@@ -43,9 +43,9 @@ MINI, BUILDER, SIGN = "glaeda-nightly-mini", "glaeda-nightly-mini-builder", "gla
 MODE = {"vars.CI_NIGHTLY_MINI": MINI, "vars.CI_NIGHTLY_MINI_BUILDER": BUILDER, "vars.CI_NIGHTLY_SIGN_RUNNER": SIGN}
 # glaeda scripts/glaeda-cmux-runner-hook SIGNING_JOBS, nightly.yml entries: the jobs that take the whole Mac.
 SIGNING = {"promote-nightly-next", "build-sign-notarize-nightly", "recover-nightly-next-notarization",
-           "publish-nightly", "sign-nightly-identity-legacy", "generate-nightly-deltas",
+           "publish-nightly", "sign-nightly-identity-legacy",
            "promote-nightly-next-acked", "republish-nightly-deltas", "nightly-next-one",
-           "sign-live-code-variant",
+           "sign-live-code-variant", "sign-nightly-deltas",
            # RFD 0134 cut 2 (#54859): the .pkg build and sign, on the signer label with the rest.
            "nightly-next-pkg",
            # The deltas hold the Sparkle key, so they take the signer label as nightly-next-one does: no runner

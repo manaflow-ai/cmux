@@ -374,12 +374,10 @@ def twin_failures(jobs: dict, name: str, owned_reads: list[str], workflow: str =
     return failures
 
 
-# Shared nightly delta jobs retain their Sparkle signing key so they can publish
-# asynchronously, but deliberately do not take the exclusive signing-Mac claim.
+# The keyless nightly delta preparation job runs on shared capacity without the
+# exclusive signing-Mac claim; the keyed signing job remains exclusive.
 SHARED_NIGHTLY_SPARKLE_JOBS: dict[tuple[str, str], str] = {
     ("nightly.yml", "generate-nightly-deltas"):
-        "runs on shared nightly build capacity and intentionally has no whole-Mac claim",
-    ("nightly.yml", "nightly-next-deltas"):
         "runs on shared nightly build capacity and intentionally has no whole-Mac claim",
 }
 
