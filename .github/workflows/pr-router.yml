@@ -396,6 +396,8 @@ jobs:
           DESC: ${{ steps.route.outputs.land_status_description }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           LAND_STATUS_RETRY_S: '20'
+          # Keep one transient retry; land-tier-status owns the reset wait and its two-round retry.
+          LAND_STATUS_ROUNDS: '2'
         run: &land-tier-post |
           if [ -n "${DESC:-}" ]; then
             # The router's own reason (a head with nothing to compile carries success at once, saying so).
