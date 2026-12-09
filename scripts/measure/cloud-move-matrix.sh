@@ -153,12 +153,20 @@ if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; the
   codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
   if [[ -x "$codex_bin" ]]; then
     # No real model and no real login in CI (Leo, 11-30): the codex rows answer from the model stub, as in
-    # cloud-journey's --model stub. Here: a stub on this Mac and a CODEX_HOME of the profile's own (the worker's
-    # ~/.codex is untouched); cloud-move-matrix.py --codex-stub sets up the same on the machine it makes.
+    # cloud-journey's --model stub. Here: a stub on this Mac and the profile's CODEX_HOME (below);
+    # cloud-move-matrix.py --codex-stub sets up the same on the machine it makes.
+    # A move reads and restores a Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts findTranscript),
+    # not under the profile's CODEX_HOME: run 48225688660 failed every codex move "no codex transcript for session
+    # ... under $HOME" with the stub's Codex in $work/codex-home. A cmux-ci step's HOME is its own folder, so the
+    # stub's Codex goes in $HOME/.codex there; a HOME whose ~/.codex holds a login or config (a person's Mac) keeps
+    # it, and the stub gets the run's own folder (its moves then fail the same way, said in the report).
+    codex_home="$work/codex-home"
+    if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+    echo "CMM codex home: $codex_home"
     codex_home_arg=()
-    if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/codex-home" "$out" 2>"$out/codex-stub.err")"; then
+    if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then
       codex_stub_pid="${stub##* }"
-      codex_home_arg=(--home "$work/codex-home")
+      codex_home_arg=(--home "$codex_home")
       echo "CMM codex stub: $stub"
     else
       echo "CMM codex stub refused: $(tail -n 1 "$out/codex-stub.err")"
@@ -181,11 +189,15 @@ claude_stub_arg=()
 # Leo, 2026-12-08: "i have told you all to ffucking stub shit forever". The claude rows answer from the same model stub
 # as the codex rows (Anthropic Messages): a profile whose endpoint is the stub on this Mac, and on the machine the
 # Claude Code settings the python rig writes (--claude-stub). claude-model=real keeps the cmux models profile.
+# The models are Claude Code's own aliases, which the stub answers like any name: a move sets the chat's model on the
+# Cloud machine, and Claude Code checks a name it does not know with a model call there, which went to the team model
+# plane and 403'd ("could not set model stub-sonnet: API error: 403 verify this Mac", runs 48225688660, 48239098361).
+# An alias is taken without a call; the laps run no turn in Cloud.
 if [[ ",$harness," == *",claude,"* && "$claude_model" == stub ]]; then
   if cstub="$(python3 -I scripts/measure/codex-stub-home.py local "$work/claude-home" "$out" 2>"$out/claude-stub.err")"; then
     claude_stub_pid="${cstub##* }"; claude_port="$(printf "%s\n" "$cstub" | sed -n 's/^port \([0-9]*\) .*/\1/p')"
     if printf 'cmm-stub-key\n' | "$cli" acp harness add cmm-claude --example anthropic-endpoint --base-url "http://127.0.0.1:$claude_port" \
-        --model stub-sonnet,stub-sonnet,stub-sonnet --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
+        --model sonnet,sonnet,haiku --name "Claude (stub)" --key --force >"$out/claude-stub-profile.log" 2>&1; then
       claude_profile=(--claude-profile cmm-claude); claude_stub_arg=(--claude-stub)
       echo "CMM claude runs on the model stub (profile cmm-claude, port $claude_port)"
     else
@@ -265,6 +277,10 @@ else
 fi
 if [[ "$status" != 0 ]]; then
   while IFS= read -r log; do [[ -f "$log" ]] && tail -n 400 "$log" >"$out/$(basename "$log")"; done < <("$side" logs "$name")
+  # The copy's agent daemon: why a turn never ended or a move was refused (run 48251194150 kept the app's logs only).
+  for log in "$HOME"/.acpmux/builds/*"$name"*/daemon.log; do
+    [[ -f "$log" ]] && tail -n 600 "$log" >"$out/acpmux-$(basename "$(dirname "$log")").log"
+  done
 fi
 rm -f "$out/token-store-path"
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
