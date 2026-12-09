@@ -910,9 +910,7 @@ impl Hub {
         let s = session.clone();
         let c = child.clone();
         let incarnation = incarnation.to_owned();
-        // Owned by the hub's scope (check-spawn-owner): a wait for the person's answer, so the
-        // hub's close drops it, and the next start recovers the still-pending elicitation again.
-        self.scope.spawn_until_cancelled("elicitation-recovered-answer", async move {
+        tokio::spawn(async move {
             let mut outcome = rx.await.unwrap_or_else(|_| json!({"outcome": "cancelled"}));
             let answered_by =
                 outcome.as_object_mut().and_then(|o| o.remove(super::person::ANSWERED_BY_SLOT));
