@@ -1065,6 +1065,10 @@ path = "tests/test_ci_pr_router_areas.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_router_fix_title_edit.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_router_handoff_queue.py"
 lane = "linux-guard"
 

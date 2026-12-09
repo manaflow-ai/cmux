@@ -53,7 +53,7 @@
  */
 import { spawn } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, join } from "node:path"
 
 export const DEV_PLATFORM = "https://cmux-platform-development.debussy.workers.dev"
 export const DEV_API = "https://cmux-api-development.debussy.workers.dev"
@@ -953,7 +953,7 @@ export async function runE2E(
     }
     viewerStarted = true
     // The viewer's own display.
-    const socket = `/tmp/.X11-unix/X${VIEWER_DISPLAY.slice(1)}`
+    const socket = join("/tmp", ".X11-unix", `X${VIEWER_DISPLAY.slice(1)}`)
     const isSocket = async () => (await deps.run(asViewerIn(sh, sh.viewerHome, ["test", "-S", socket]), { env: childEnv, timeoutMs: 10_000 })).code === 0
     if (await isSocket()) throw new Failed(`share: the display ${VIEWER_DISPLAY} is already taken`)
     live()

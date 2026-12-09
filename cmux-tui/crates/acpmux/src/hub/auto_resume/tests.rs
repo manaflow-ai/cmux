@@ -332,6 +332,7 @@ async fn automatic_restart_retry_shutdown_preserves_the_durable_schedule() {
                     prompt_id: "retry-root",
                     turn_id: "retry-turn",
                     control: Control::Local,
+                    device: None,
                     trust_gate: false,
                     error: "HTTP 503",
                     not_before: None,
@@ -392,6 +393,7 @@ async fn exact_prompt_stop_fences_waiting_and_late_retry_without_touching_person
                 prompt_id: "workflow",
                 turn_id: "workflow-turn",
                 control: Control::Local,
+                device: None,
                 trust_gate: false,
                 error: "HTTP 503",
                 not_before: None,
@@ -848,5 +850,57 @@ async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
     assert_eq!(logged[0]["manual"], true);
     assert_eq!(logged[0]["ended"], true);
     assert!(logged[0].get("attempt").is_none(), "{logged:?}");
+    hub.shutdown_all().await;
+}
+
+/// Review of #77642 at 1810c8a7, F5: the continuation a compaction sends comes straight here
+/// (`compact_first.rs` `compaction_ended`), past the phone check that ran before the compaction.
+/// When the Full access of the phone that sent the cut turn ended meanwhile, at the rate limit's
+/// reset its words fold into no turn: it is refused, and the hold of the cut turn, past its reset,
+/// ends, so what the Mac app queued runs alone.
+#[tokio::test]
+async fn a_continuation_after_a_compaction_whose_phone_ended_folds_nothing() {
+    let (hub, session) = live_retry_chat().await;
+    let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+    let limit =
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit";
+    // The reset came: the continuation decides (`rate_hold_due`); the Mac app's prompt waits.
+    hub.hold_for_rate_limit(&session, "cut", crate::store::now_ms(), true);
+    // The compaction's turn ended; its continuation answers for it (`compaction_ended`).
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "compacted", "promptId": "p-cut~compact-1", "status": "completed"
+    }));
+    hub.set_waiting_for_test(&session, "compacted", RetryReason::RateLimit);
+    let mac = json!({"text": "from-the-mac", "client": "test", "promptId": "q-mac",
+        "turnId": "t-mac", "prompt": [{"type": "text", "text": "from-the-mac"}],
+        "control": "local", "trustGate": false});
+    hub.append(&session, "mux", "queued", mac);
+    hub.restore_queue(&session);
+    assert_eq!(session.queue().len(), 1, "the Mac app's prompt waits");
+    // The phone's Full access ends while the compaction runs.
+    drop(hub.pairing.set_full_access(&phone.id, false).unwrap());
+    let cut = CutTurn {
+        from: None,
+        prompt_id: "p-cut",
+        turn_id: "compacted",
+        control: Control::Local,
+        device: Some(phone.id.as_str()),
+        trust_gate: false,
+        error: limit,
+        not_before: None,
+        slash: None,
+    };
+    hub.auto_resume(&session, cut, 1, None).await;
+    let log = hub.events(&session.id, 0, 10_000).unwrap();
+    let skips = log.iter().filter(|e| e.kind == "auto_resume_skipped");
+    let skipped: Vec<Value> = skips.map(|e| e.msg["skipped"].clone()).collect();
+    assert_eq!(skipped, [json!("refused")], "its words folded into the Mac app's turn");
+    let refused = log.iter().find(|e| e.kind == "prompt_refused").expect("the refusal");
+    assert_eq!(refused.msg["data"]["reason"], "remote.full_access_ended", "{}", refused.msg);
+    assert!(Hub::take_rate_note(&session).is_none(), "its words wait for the next turn");
+    assert!(!Hub::rate_held(&session), "the hold outlived its reset: nothing would lift it");
+    let lifted: Vec<&EventRecord> = log.iter().filter(|e| e.kind == "rate_limit_lifted").collect();
+    assert_eq!(lifted.len(), 1, "{lifted:?}");
+    assert_eq!(lifted[0].msg["why"], "reset", "{lifted:?}");
     hub.shutdown_all().await;
 }
