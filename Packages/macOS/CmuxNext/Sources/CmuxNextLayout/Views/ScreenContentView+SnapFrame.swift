@@ -190,6 +190,12 @@ extension ScreenContentView {
             guard let host = context.hosts[pane], host.superview === self else { continue }
             host.content.notifyPaneMotionSettled()
         }
+        // Last, with every pane placed: a surface that presents its own picture does so in this step, so no commit
+        // can show its pane's new frame without it (``PaneCommitSurface/commitDidShow()``).
+        for pane in resizedPanes {
+            guard let host = context.hosts[pane], host.superview === self else { continue }
+            for surface in host.content.paneCommitSurfaces() { surface.commitDidShow() }
+        }
     }
 
     /// Each pane host of this screen lets a size drawn ahead go that no placement took (``PaneHostView/snapDidShow()``):

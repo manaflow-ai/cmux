@@ -444,8 +444,13 @@ impl Mux {
             Some(emptied) => emptied.was_active && !projected.workspaces.is_empty(),
             None => selection_before != active_tree_selection(&projected),
         };
+        // Only the workspaces that the detach changed are projected (the ones that held a view
+        // of the terminal, and the ones whose focus moved), so the hold and the record of an
+        // exit follow their size. The full projection stays for a detach that closed the
+        // workspace it emptied. Each exit took it before: at 1,500 workspaces it read the whole
+        // stored topology and stated each live value of the session under both locks.
         let mut projection =
-            self.resource_effect_projection_locked(registry, &mut projected, json!({}))?;
+            self.changed_state_projection_locked(registry, state, &mut projected, json!({}))?;
 
         let mut preserved_terminal = false;
         projection.patch.changes.retain(|change| match change {
@@ -501,6 +506,8 @@ impl Mux {
             changed_screens,
             selection_resync,
             workspace_close: workspace_close.map(|emptied| emptied.close),
+            restates_all: projection.restates_all,
+            restated: projection.restated,
         }))
     }
 
