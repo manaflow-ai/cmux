@@ -23,7 +23,6 @@ afterEach(() => {
 const render = async (models: ModelsState, path = "/settings/cloud", modelsRetry?: ModelsRetry) => {
   page = await renderPage({
     path,
-    closedMore: true,
     modelsRetry,
     setup: (provider) => {
       provider.models = structuredClone({
@@ -103,7 +102,6 @@ test.each([
   const fixture = modelsGallery.variants[name]!;
   const rendered = (page = await renderPage({
     path: "/settings/cloud",
-    closedMore: true,
     mock: fixture.options,
     setup: (provider) => {
       provider.models = structuredClone(fixture.models ?? null);
