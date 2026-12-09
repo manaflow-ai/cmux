@@ -132,7 +132,8 @@ public final class WorkspaceListLoadTelemetry: Sendable {
             return !state.started
         }
         guard first else { return }
-        recorder.addObserver { [weak self] load in self?.observe(load) }
+        // Held for as long as the recorder: `shared` lives for the process, and a test's instance as long as its recorder.
+        recorder.addObserver { load in self.observe(load) }
     }
 
     func observe(_ load: WorkspaceListLoad) {
