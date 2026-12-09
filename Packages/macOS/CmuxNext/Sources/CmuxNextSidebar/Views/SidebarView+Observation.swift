@@ -71,8 +71,6 @@ extension SidebarViewComponents {
         var leadingColumn: SidebarLeadingColumnLook
         /// What a pinned row with its own icon leads with (`sidebar.pinnedRowLeading`): every row lays out again.
         var pinnedRowLeading: SidebarPinnedRowLeading
-        /// How a working + unread row or collapsed group draws (`sidebar.busyUnreadMark`).
-        var busyUnreadMark: SidebarBusyUnreadMark
         /// The Sidebar Row Tuner's overrides (`SidebarRowTuning`): a change lays every row out again, live.
         var rowTuning: [String]
         /// A waiting row's badge or glow (`notifications.attention.mark`) and whether the glow breathes (loops on):
@@ -138,7 +136,6 @@ extension SidebarViewComponents {
             noColorBlocks = SidebarNoColorGroupLook.tunable.value != .plain
             leadingColumn = SidebarLeadingColumnLook.tunable.value
             pinnedRowLeading = SidebarPinnedRowLeading.tunable.value
-            busyUnreadMark = SidebarBusyUnreadMark.tunable.value
             rowTuning = SidebarRowTuning.signature
             needsYouMark = design.attention.mark
             animatesLoops = Motion.indicators.animatesLoops
@@ -212,7 +209,7 @@ extension SidebarViewComponents {
         guard state != lastState else { return }
         let chromeChanged = lastState?.metrics != state.metrics || lastState?.fontSize != state.fontSize
             || lastState?.titlebarHeight != state.titlebarHeight || lastState?.leadingColumn != state.leadingColumn
-            || lastState?.pinnedRowLeading != state.pinnedRowLeading || lastState?.busyUnreadMark != state.busyUnreadMark
+            || lastState?.pinnedRowLeading != state.pinnedRowLeading
             || lastState?.rowTuning != state.rowTuning
             || lastState?.needsYouMark != state.needsYouMark || lastState?.animatesLoops != state.animatesLoops
             || lastState?.tabShape != state.tabShape || lastState?.rowFlows != state.rowFlows

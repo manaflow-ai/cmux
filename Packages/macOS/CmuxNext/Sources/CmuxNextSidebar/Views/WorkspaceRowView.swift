@@ -319,7 +319,7 @@ final class WorkspaceRowView: SidebarRowView {
         var fontSize: CGFloat
         var iconSize: CGFloat
         var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant
-        var rowBadge: SidebarRowBadgeStyle, stackLimit: Int, busyUnreadMark: SidebarBusyUnreadMark
+        var rowBadge: SidebarRowBadgeStyle, stackLimit: Int
         var rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool
         var agentBadges: AgentBadgesExperiment
         /// The badge or glow (`notifications.attention.mark`) and the glow's breath (WorkspaceRowView+NeedsYouGlow).
@@ -329,7 +329,7 @@ final class WorkspaceRowView: SidebarRowView {
         var signature: SidebarAgentSignature?
     }
 
-    func configure(_ ws: SidebarWorkspace, row: SidebarRow, badgeStyle: SidebarRowBadgeStyle? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil) {
+    func configure(_ ws: SidebarWorkspace, row: SidebarRow, badgeStyle: SidebarRowBadgeStyle? = nil) {
         lastConfiguration = (ws, row, badgeStyle)
         let tunables = observedTunables()
         // Off: no lookup, no request (`SidebarAgentSignatures` returns nil before touching anything).
@@ -337,7 +337,7 @@ final class WorkspaceRowView: SidebarRowView {
         let content = Content(
             ws: ws, group: row.group,
             fontSize: SidebarStyle.titleFont.pointSize, iconSize: SidebarStyle.leadingGlyphSide,
-            agentMark: tunables.agentMark, presenceDots: tunables.presenceDots, driveIndicator: tunables.driveIndicator, rowBadge: badgeStyle ?? tunables.rowBadge, stackLimit: tunables.stackCap.limit, busyUnreadMark: busyUnreadMark ?? tunables.busyUnreadMark,
+            agentMark: tunables.agentMark, presenceDots: tunables.presenceDots, driveIndicator: tunables.driveIndicator, rowBadge: badgeStyle ?? tunables.rowBadge, stackLimit: tunables.stackCap.limit,
             rowTitle: tunables.rowTitle, rowTitleSingleChat: tunables.rowTitleSingleChat,
             agentBadges: tunables.agentBadges,
             row: row.content, signature: signatureGlyph
@@ -440,7 +440,7 @@ final class WorkspaceRowView: SidebarRowView {
         statusHeight = statusBlock.isHidden ? 0 : SidebarLayoutMetrics.standard.statusHeight(shown)
         rowBadgeStyle = content.rowBadge
         statusLeads = shown.statusLeads
-        configureBadges(ws, shown: shown, style: content.rowBadge, stackLimit: content.stackLimit, busyUnreadMark: content.busyUnreadMark)
+        configureBadges(ws, shown: shown, style: content.rowBadge, stackLimit: content.stackLimit)
         if pill != nil {
             shownBadges = (ws.id, [])
             rowBadge.configure([], look: .plain)
