@@ -2500,6 +2500,10 @@ path = "tests/test_ci_rust_cache_runner_cargo_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_cache_saves_only_built_output.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_dev_publish_supersede.py"
 lane = "linux-guard"
 
@@ -2738,4 +2742,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_provider_named_runs_on.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_shell_parses_on_macos_bash.py"
 lane = "linux-guard"
