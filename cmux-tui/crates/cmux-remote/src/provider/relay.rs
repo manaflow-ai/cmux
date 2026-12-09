@@ -1078,10 +1078,13 @@ impl FrameLink for RelayCircuitLink {
                             self.publish_terminal(error.clone());
                             return Err(error);
                         }
-                        Ok(RelayControl::Error { retryable: true, .. }) => {
-                            return Err(LinkError::Transport(
-                                "relay circuit became unavailable".into(),
-                            ));
+                        Ok(RelayControl::Error { code, retryable: true, .. }) => {
+                            // The relay's code (circuit-timeout, peer-disconnected, ...) says why, so a
+                            // reader can tell an idle close from a dropped peer.
+                            return Err(LinkError::Transport(format!(
+                                "relay circuit became unavailable ({})",
+                                sanitize_relay_code(&code)
+                            )));
                         }
                         Ok(RelayControl::Error { retryable: false, .. }) => {
                             return Err(LinkError::Protocol(
