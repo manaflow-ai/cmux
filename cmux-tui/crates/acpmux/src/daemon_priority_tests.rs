@@ -83,3 +83,21 @@ fn only_daemon_run_is_the_daemon() {
     assert!(!is_daemon_run(&os(&["ls"])));
     assert!(!is_daemon_run(&os(&[])));
 }
+
+#[test]
+fn a_cli_call_joins_the_daemon_only_where_it_weighs_more() {
+    let agent = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux-s1.scope";
+    let unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service";
+    // An agent's hook at weight 50, the daemon's unit at 1000: it moves.
+    assert!(join_target(agent, Some("50\n"), unit, Some("1000\n")));
+    // No cpu controller where the call runs: it counts as the default 100.
+    assert!(join_target(agent, None, unit, Some("1000")));
+    // Already there, or the daemon no heavier, or its weight unknown: it stays.
+    assert!(!join_target(unit, Some("1000"), unit, Some("1000")));
+    assert!(!join_target(agent, Some("100"), unit, Some("100")));
+    assert!(!join_target(agent, Some("50"), unit, None));
+    assert!(!join_target(agent, Some("50"), unit, Some("garbage")));
+    // Never the root cgroup, never an empty path.
+    assert!(!join_target(agent, Some("50"), "/", Some("1000")));
+    assert!(!join_target(agent, Some("50"), "", Some("1000")));
+}

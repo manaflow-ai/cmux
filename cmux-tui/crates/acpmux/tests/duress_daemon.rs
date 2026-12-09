@@ -131,6 +131,8 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     // The CPU shares arm (`cpu_weights`) and the cgroup its hogs go in.
     "ACPMUX_DURESS_CPU_WEIGHTS",
     "ACPMUX_DURESS_HOG_CGROUP",
+    "ACPMUX_DURESS_HOGS_HERE",
+    "ACPMUX_DURESS_CLI_KEEP_CGROUP",
     // How `systemd-run --user` reaches the user's manager, for the bigchat leg's memory ceiling.
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
@@ -205,6 +207,15 @@ const MEMORY_HIGH: &str = "768M";
 /// sibling holds this bench and its daemon at the unit's); else a user-manager scope; else nice.
 fn cpu_weights() -> bool {
     std::env::var("ACPMUX_DURESS_CPU_WEIGHTS").is_ok_and(|v| v == "1")
+}
+
+/// `ACPMUX_DURESS_HOGS_HERE=1`: the CPU hogs stay in this bench's own cgroup, beside its CLI
+/// calls, as an agent's busy work sits in the scope its hook's `acpmux ls` starts in; the runner
+/// puts the bench in a scope at the agents' weight. The calls then reach the daemon's weight only
+/// by joining its cgroup (`daemon_priority::cli_join_daemon`), which
+/// `ACPMUX_DURESS_CLI_KEEP_CGROUP=1` turns off for the arm without it.
+fn hogs_here() -> bool {
+    std::env::var("ACPMUX_DURESS_HOGS_HERE").is_ok_and(|v| v == "1")
 }
 
 /// An agent session scope's `CPUWeight=` (`session_budget::CPU_WEIGHT`).
@@ -985,6 +996,9 @@ impl Cli {
             .env("ACPMUX_LOGIN_ENV", "0")
             .env("CLAUDE_CONFIG_DIR", &self.claude)
             .current_dir(&self.cwd);
+        if std::env::var("ACPMUX_DURESS_CLI_KEEP_CGROUP").is_ok_and(|v| v == "1") {
+            cmd.env(acpmux::daemon_priority::KEEP_CGROUP_ENV, "1");
+        }
         run_command(cmd)
     }
 }
@@ -1675,7 +1689,12 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     if stress.cpu && !(stress.bigchat && bigchat_off("cpu")) {
         let count = k.cpu_x * cores();
         let hog_cgroup = std::env::var("ACPMUX_DURESS_HOG_CGROUP").ok().filter(|_| cpu_weights());
-        let script = if let Some(dir) = hog_cgroup {
+        let script = if hogs_here() {
+            stress_json.insert("cpuWeights".into(), json!("hogs beside the CLI calls"));
+            let keep = std::env::var("ACPMUX_DURESS_CLI_KEEP_CGROUP").is_ok_and(|v| v == "1");
+            stress_json.insert("cliJoinsDaemon".into(), json!(!keep));
+            cpu_script(count)
+        } else if let Some(dir) = hog_cgroup {
             stress_json.insert("cpuWeights".into(), json!(format!("hogs in {dir}")));
             format!("echo $$ > {dir}/cgroup.procs && exec /bin/sh -c '{}'", cpu_script(count))
         } else if cpu_weights() && memory_high.is_some() {
