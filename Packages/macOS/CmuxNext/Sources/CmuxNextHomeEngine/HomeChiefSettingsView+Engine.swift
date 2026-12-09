@@ -184,9 +184,16 @@ extension HomeChiefSettingsView {
     func fillHarness(_ snapshot: HomeChiefSnapshot, _ shown: HomeChiefEngineTitles) {
         let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
         let list: [HomeChiefBackendList.Backend] = if source.isLocal, let listedAnswer {
-            HomeChiefBackendList.parse(listedAnswer) { titles[$0] ?? $0 }
+            HomeChiefBackendList.parse(listedAnswer) { id in
+                HomeChiefBackendList.displayName(id, given: titles[id], fallback: { id.chiefHarnessName })
+            }
         } else {
-            shown.harnesses.map { pick in HomeChiefBackendList.Backend(id: pick.value, name: HomeChiefBackendList.displayName(pick.value) { _ in pick.title }) }
+            shown.harnesses.map { pick in
+                HomeChiefBackendList.Backend(
+                    id: pick.value,
+                    name: HomeChiefBackendList.displayName(pick.value, given: pick.title, fallback: { pick.value.chiefHarnessName })
+                )
+            }
         }
         let menu = HomeChiefBackendList.options(list, setUp: source.isLocal ? setUp : nil, harness: snapshot.harness)
         harness.removeAllItems()
@@ -195,7 +202,7 @@ extension HomeChiefSettingsView {
             let item = NSMenuItem(title: row.unavailable == nil ? row.name : HomeEngineStrings.backendUnavailable(row.name),
                                   action: nil, keyEquivalent: "")
             item.representedObject = row.id
-            item.toolTip = row.unavailable
+            item.toolTip = row.unavailable ?? (row.name == row.id ? nil : row.id)
             harness.menu?.addItem(item)
         }
         harness.menu?.addItem(.separator())
