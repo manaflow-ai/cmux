@@ -14550,25 +14550,6 @@ export class AcpmuxDirectClient {
   /// it to `sessionId`), then sends the prompt; a refused answer ends it. Returns the new chat.
   /// `picks` (offer/offerChoice.ts): agent is the offer's, else the picks', else default; a picked
   /// effort or mode goes under its own gesture ticket first, and a refusal ends the start.
-  /// A repo tour's first task (repoTour/TourCard.tsx Start) starts the same with no offer; with
-  /// `side`, acpmux tags it a side chat and `opened` shows it first. Trust restarts a trust question.
-  async startTask(
-    cwd: string,
-    prompt: string,
-    { harness, side, opened }: { harness?: string; side?: string; opened?: (sessionId: string) => unknown } = {},
-  ): Promise<string> {
-    const again = () => void this.startTask(cwd, prompt, { harness, side, opened }).catch(() => undefined);
-    const child = (await this.newSession(newSessionParams({ cwd }, harness, false), again))?.sessionId;
-    if (!child) throw new Error(translate("tour.startFailedUnknown"));
-    const sessionId = String(child);
-    if (side) {
-      // Refused tag: plain listed chat; still runs.
-      await this.markSide(sessionId, side).catch(() => undefined);
-      await Promise.resolve(opened?.(sessionId)).catch(() => undefined);
-    }
-    void this.promptUnseen(sessionId, prompt);
-    return sessionId;
-  }
   async startOffer(sessionId: string, offer: AcpmuxSessionOffer, cwd: string, picks: OfferPicks = {}): Promise<string> {
     const params = newSessionParams({ cwd }, offer.harness ?? picks.harness, false, picks.model ?? offer.model);
     // Trust starts the offer again.

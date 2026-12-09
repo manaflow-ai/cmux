@@ -306,10 +306,6 @@
 {"file":"agent-session/acpmux/replay/replay.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/replay/ReplayScreen.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/replay/ReplayScreen.tsx","kind":"title-attribute","count":3}
-{"file":"agent-session/acpmux/repoTour/TourCard.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/repoTour/TourOffer.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/repoTour/TourOffer.tsx","kind":"title-attribute","count":1}
-{"file":"agent-session/acpmux/repoTour/TourOfferDesigns.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/RulesNotice.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/run-board/RunBoard.tsx","kind":"raw-button","count":5}
 {"file":"agent-session/acpmux/run-board/variants/compare/CompareRunBoard.tsx","kind":"raw-button","count":7}

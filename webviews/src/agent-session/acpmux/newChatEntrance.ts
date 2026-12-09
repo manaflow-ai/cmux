@@ -39,8 +39,6 @@ export const NEW_CHAT_STAGGER_MS = 40;
 
 /** What moves, top to bottom; the composer is outside the hero, in the pane's dock. */
 const PARTS = {
-  // The plain new chat's repo tour offer (EmptyState.tsx), when its folder has one.
-  title: ".acpmux-empty-title-anchor",
   sub: ".acpmux-empty-choose",
 } as const;
 const DOCK_PARTS = {
@@ -55,7 +53,6 @@ const rest: Keyframe = { opacity: 1, transform: "none" };
 /** The parts `style` moves, read from the hero and the pane around it. */
 export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntrance, "off">): Part[] {
   const pane = hero.closest(".acpmux-main") ?? hero.parentElement?.parentElement ?? undefined;
-  const title = hero.querySelector(PARTS.title);
   const sub = hero.querySelector(PARTS.sub);
   const home = pane?.querySelector(DOCK_PARTS.home) ?? null;
   const composer = pane?.querySelector(DOCK_PARTS.composer) ?? null;
@@ -67,29 +64,24 @@ export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntran
   // The composer is never drawn invisible: a key typed at frame 0 shows in it at once.
   const composerFrom: Keyframe = { opacity: 0.4, transform: "translateY(8px)" };
   if (style === "rise") {
-    add(title, 0, { opacity: 0, transform: "translateY(10px) scale(0.985)" });
     add(sub, step, { opacity: 0, transform: "translateY(10px)" });
     add(home, step * 2, { opacity: 0, transform: "translateY(10px)" });
     add(composer, step * 2, composerFrom);
   } else if (style === "bloom") {
-    // The question grows from its center, then the rest follows on the same spring.
-    add(title, 0, { opacity: 0, transform: "scale(0.92)" });
+    // A smaller rise than `rise`, on the same spring.
     add(sub, step * 2, { opacity: 0, transform: "translateY(6px)" });
     add(home, step * 2, { opacity: 0, transform: "translateY(6px)" });
     add(composer, step * 2, composerFrom);
   } else {
     // Out of focus to sharp: a blur on the hero only (the composer's text stays sharp to type into).
-    add(
-      title,
-      0,
-      { opacity: 0, filter: "blur(8px)", transform: "scale(1.02)" },
-      { opacity: 1, filter: "blur(0)", transform: "none" },
-    );
     add(sub, step, { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0)" });
     add(home, step * 2, { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0)" });
     add(composer, step * 2, composerFrom);
   }
-  return parts;
+  // The first part that moves starts at once: with no part over the composer (the repo tour offer was
+  // the title, gone since Lawrence, 2026-12-04), the composer waited two staggers for nothing.
+  const first = Math.min(...parts.map((part) => part.delay));
+  return parts.map((part) => ({ ...part, delay: part.delay - first }));
 }
 
 /** The chats (by key) whose entrance this document already played: a hero mounted again is at rest. */

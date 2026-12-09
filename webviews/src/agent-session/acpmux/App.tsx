@@ -253,8 +253,6 @@ import { chatAccessGrants } from "./header/grantsMenu";
 import { SIGN_IN_REQUIRED } from "./startRefusal";
 import { type EmptyStateProjects } from "./EmptyState";
 import { isNewChat, projectName } from "./emptyStateModel";
-import type { TourOfferActions } from "./repoTour/TourOffer";
-import { dismissTour, isTourDismissed, offersTour, TOUR_PROMPT, type TourTask } from "./repoTour/tourModel";
 import { useCloudChatRecovery } from "./useCloudChatRecovery";
 import { cloudChatAsleep, cloudSleepingMachine, cloudWakeAsksAgain } from "./cloudSleep";
 import { useMachineLink } from "./machineLink";
@@ -7274,9 +7272,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     supportsBtwGuest(directClient.current?.capabilities);
   const remoteRef = useRef(remoteChat);
   remoteRef.current = remoteChat;
-  // The repo tour's offer and Start (repoTour/) only for a chat on this Mac: not a peer's or Cloud
-  // chat, nor one whose page talks to another machine's acpmux (chatMachine.ts `elsewhere`).
-  const tourHere = !remoteChat && snapshot.origin !== "remote" && snapshot.origin !== "peer";
   // The one-time share nudge (share/shareNudgeModel.ts): the first chat on this Mac, its first reply.
   const shareNudgeTipsOn = useFeatureTipsOn();
   const shareNudge = useShareNudge(
@@ -11122,67 +11117,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (heroShown !== undefined) acpmuxPerf.noteStartState(heroShown);
   });
-  // The repo tour (repoTour/): a new chat in a folder no chat on this Mac has used offers it under
-  // the hero's question; Take the tour sends the tour prompt first, × closes the offer for that folder.
-  const [tourDismissed, setTourDismissed] = useState<ReadonlySet<string>>(() => new Set());
-  const tourCwd = composerSnapshot.summary?.cwd;
-  const tourOffered = useMemo(
-    () =>
-      Boolean(heroPicker) &&
-      tourHere &&
-      !cloudPicked &&
-      sandbox.mode !== "sandboxed" &&
-      offersTour({
-        cwd: tourCwd,
-        local: !composerSnapshot.summary?.peer && composerSnapshot.summary?.hostKind !== "cloud",
-        listed: composerSnapshot.listedSessions === true,
-        sessions: newTabSessions,
-        sessionId: snapshot.sessionId,
-        dismissed: (folder) => tourDismissed.has(folder) || isTourDismissed(folder),
-      }),
-    [
-      heroPicker,
-      tourHere,
-      cloudPicked,
-      sandbox.mode,
-      tourCwd,
-      composerSnapshot.summary?.peer,
-      composerSnapshot.summary?.hostKind,
-      composerSnapshot.listedSessions,
-      newTabSessions,
-      snapshot.sessionId,
-      tourDismissed,
-    ],
-  );
-  const tourOffer = useMemo<TourOfferActions | undefined>(
-    () =>
-      tourOffered && tourCwd
-        ? {
-            onTake: () => void callNative("chat.send", { text: TOUR_PROMPT }).catch(() => undefined),
-            onDismiss: () => {
-              dismissTour(tourCwd);
-              setTourDismissed((folders) => new Set(folders).add(tourCwd.replace(/(.)\/+$/, "$1")));
-            },
-          }
-        : undefined,
-    [tourOffered, tourCwd],
-  );
-  // A tour task's Start (repoTour/TourCard.tsx): a new worktree of the chat's folder, then a tagged
-  // chat there opened as this chat's side chat before its prompt goes. The prompt is the agent's
-  // words, so it never runs in the person's checkout: no worktree means no task, and the card says why.
-  const startTourTask = useCallback(async (task: TourTask) => {
-    const client = directClient.current;
-    const summary = snapshotRef.current?.summary;
-    const origin = snapshotRef.current?.origin;
-    if (!client || !summary?.cwd || origin === "remote" || origin === "peer")
-      throw new Error(translate("error.notOpen"));
-    const { root } = await newWorktree(callNative, summary.cwd, () => undefined);
-    return client.startTask(root, task.prompt, {
-      harness: summary.harness,
-      side: summary.sessionId,
-      opened: (sessionId) => postNative("chat.sideChat", { sessionId }),
-    });
-  }, []);
   // Stable: memoized transcript rows compare it.
   const toggleActivity = useCallback((id: string, covers?: readonly string[]) => {
     const view = chatViewRef.current;
@@ -12997,13 +12931,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     githubRepository,
     sandboxView,
     sandboxHoldsChat,
-    tourOffer,
     chatTones,
     chatAgentNames,
     chatAgentOpen,
     backgroundTaskOutput,
-    tourHere,
-    startTourTask,
     transcript,
     displayAnchor,
     setDisplayAnchor,
