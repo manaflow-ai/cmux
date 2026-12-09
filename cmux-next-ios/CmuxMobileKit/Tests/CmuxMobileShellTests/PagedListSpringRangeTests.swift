@@ -56,7 +56,13 @@ import UIKit
     @Test func aSteadyTargetSlidesTheSameWithTheRange() {
         let unlimited = slide(goal: { 800 }, limited: false, frames: 240)
         let limited = slide(goal: { 800 }, limited: true, frames: 240)
-        #expect(unlimited.applied == limited.applied)
+        // Within 0.01 pt, not equal: `run` stamps its start from the clock, so each slide's first frame
+        // differs by the microseconds between two runs (about 1e-4 pt on a fleet Mac, kit run a5e2e7a3).
+        #expect(unlimited.applied.count == limited.applied.count)
+        for (a, b) in zip(unlimited.applied, limited.applied) {
+            #expect(abs(a - b) < 0.01, "the range moved a steady slide: \(a) vs \(b)")
+        }
+        #expect(limited.applied.last == 800, "the slide ends at the newest end")
     }
 }
 #endif
