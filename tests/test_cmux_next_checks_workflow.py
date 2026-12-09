@@ -1254,14 +1254,14 @@ class PathRoutingStructure(unittest.TestCase):
                 self.assertFalse(any(key.startswith("permission-") and value == "write"
                                      for key, value in step["with"].items()))
 
-    def test_push_head_preflight_skips_superseded_macos_jobs(self):
+    def test_push_head_preflight_gates_macos_jobs(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
         preflight = jobs["push-head-preflight"]
         # tip-swift-admission runs first since cmux#73232; the head check is the step with id `head`.
         head = next(step for step in preflight["steps"] if step.get("id") == "head")
         self.assertIn("github.sha", head["env"]["SHA"])
-        self.assertIn("git", head["run"])
-        self.assertIn("ls-remote", head["run"])
+        # A started feat-cmux-next push run finishes (#74900): the step no longer looks up a newer head.
+        self.assertNotIn("ls-remote", head["run"])
         self.assertIn("current", preflight["outputs"])
         for job_id in ("macos-placement", "swift-test", "daemon-test", "generated-files", "release-compile", "cmux-scheme-compile"):
             job = jobs[job_id]
@@ -1446,16 +1446,23 @@ class PathRoutingStructure(unittest.TestCase):
         self.assertNotIn("next-batch", jobs["request-nightly-next"]["if"])
         self.assertNotIn("next-batch", jobs["request-cmux-next-dev-publish"]["if"])
 
-    def test_branch_lookup_uses_git_https_basic_auth_and_a_timeout(self):
+    def test_preflights_look_up_no_newer_head(self):
+        """A feat-cmux-next push run is never superseded by a newer head (#74900, #76246), so neither
+        preflight asks the remote for the branch's head."""
         for filename, job_id, step_id in (("cmux-next.yml", "push-head-preflight", "head"),
                                           ("cmux-tui-artifacts.yml", "tree-preflight", "inspect")):
             document = load_yaml((WORKFLOW.parent / filename).read_text())
             script = preflight_step(document, job_id, step_id)["run"]
             with self.subTest(workflow=filename):
-                self.assertIn("Authorization: Basic", script)
-                self.assertIn("x-access-token:%s", script)
-                self.assertIn("timeout 15 git", script)
-                self.assertNotIn("Authorization: Bearer", script)
+                self.assertNotIn("ls-remote", script)
+
+    def test_tree_fetch_uses_git_https_basic_auth_and_a_timeout(self):
+        document = load_yaml((WORKFLOW.parent / "cmux-tui-artifacts.yml").read_text())
+        script = preflight_step(document, "tree-preflight", "inspect")["run"]
+        self.assertIn("Authorization: Basic", script)
+        self.assertIn("x-access-token:%s", script)
+        self.assertRegex(script, r"timeout --kill-after=\d+ \"\$1\" bash -c '\n\s+git ")
+        self.assertNotIn("Authorization: Bearer", script)
 
 
 class SwiftCanaryFleetCoverage(unittest.TestCase):
@@ -1694,8 +1701,9 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
     def test_current_push_keeps_native_compile(self):
         self.assertEqual(self.run_preflight()["current"], "true")
 
-    def test_superseded_push_is_not_current(self):
-        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "false")
+    def test_a_newer_head_does_not_supersede_a_push(self):
+        # Leo: "stop superseding a push just because it is outdated" (#74900).
+        self.assertEqual(self.run_preflight(remote="b" * 40)["current"], "true")
 
     def test_ref_lookup_failure_keeps_current_compile_enabled(self):
         self.assertEqual(self.run_preflight(remote="")["current"], "true")
@@ -1730,10 +1738,10 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
         self.assertEqual(output["run_macos"], "true")
         self.assertEqual(output["superseded"], "false")
 
-    def test_same_tree_superseded_push_skips_complete_tree_build(self):
+    def test_a_newer_head_skips_a_complete_tree_build_without_superseding(self):
         output = self.run_preflight(artifacts=True, remote="b" * 40, published=True)
         self.assertEqual(output["run_macos"], "false")
-        self.assertEqual(output["superseded"], "true")
+        self.assertEqual(output["superseded"], "false")
 
     def test_distinct_tree_superseded_push_keeps_missing_tree_build(self):
         output = self.run_preflight(artifacts=True, remote="b" * 40, remote_tree_key="3" * 40)
@@ -2059,7 +2067,7 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
 
     @staticmethod
     def tier_run(job: dict) -> str:
-        return next(step["run"] for step in job["steps"] if "scripts/cmux-next/fast-tier.py" in step.get("run", ""))
+        return next(step["run"] for step in job["steps"] if "python3 -I scripts/cmux-next/fast-tier.py" in step.get("run", ""))
 
     def test_the_cargo_job_can_build_cmux_tui_core(self):
         """cmux-tui-core's ghostty-vt-sys builds libghostty-vt from the ghostty-next gitlink with
