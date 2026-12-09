@@ -8,14 +8,16 @@ import os
 /// short-lived leases (`cmuxanon_…`, about 120 s) on demand against cmux-platform's `/v1/inference/anon/*`:
 ///
 /// - `POST challenge {key_id}` -> `{challenge, expires_at}`
-/// - `POST enroll {challenge, key_id, attestation, device_token}` -> `{device_id, status}`; 403
-///   `inference.device.blocked` is a Mac the service refuses.
+/// - `POST enroll {challenge, key_id, device_token}` + exactly one proof over SHA-256(challenge): `attestation` for a new
+///   key, `assertion` to enroll a known key again (after `inference.anon.not_enrolled`, the 72 h expiry; App Attest
+///   attests a key once) -> `{device_id, status}`; 403 `inference.device.blocked` is a Mac the service refuses.
 /// - `POST lease {key_id, timestamp, assertion}` -> `{token, expires_at}`; the assertion signs
 ///   SHA-256("cmux-anon-lease-v1\n" + key_id + "\n" + timestamp).
 ///
 /// Nothing runs at launch: the first ``lease()`` makes and enrolls the key. One lease is shared by every caller
 /// while it has at least `minimumRemaining` left, and one request at a time fetches the next, so a burst of turns
-/// asks the server once. Every route answers 404 while the server's flag is off: that and an unsupported device
+/// asks the server once. Every `generateAssertion` (re-enroll and lease share the key's one counter) runs inside that
+/// one fetch, so two never race. Every route answers 404 while the server's flag is off: that and an unsupported device
 /// read as ``Outcome/unavailable``, and the signed-in path stays the only one. A failure waits before the next try
 /// (15 s, doubling to 10 min), so a refusing or skewed server never sees a request (or a new key) per turn. The actor
 /// also keeps the person's agreement to the free tier's terms (``agreed()``), so no file is touched on the main thread.
@@ -213,13 +215,14 @@ public actor AnonInferenceLease {
         return .refused
     }
 
-    /// Makes an App Attest key (or takes `existing`, whose enrollment expired), attests it against a fresh challenge
-    /// and enrolls it with a new DeviceCheck token; keeps the key id on success. The server checks an attestation on
-    /// every enrollment, and App Attest may refuse to attest a key twice: then, as for an `invalidKey` attestation or a
-    /// refused enrollment, one more key is made.
+    /// Enrolls a new key with an attestation, or (`existing`, whose enrollment expired) the same key again with an
+    /// assertion, each over SHA-256 of a fresh challenge and with a new DeviceCheck token; keeps the key id on success.
+    /// A key App Attest lost, or a re-enrollment the server answers `not_enrolled`, `replay` or `invalid`, becomes one
+    /// new attested key; an `invalidKey` attestation or a refused enrollment makes one more; a used or expired
+    /// challenge is asked again once.
     private func enroll(regenerated: Bool, existing: String? = nil) async -> Step<String> {
-        var regenerated = regenerated, reuse = existing
-        for _ in 0..<3 {
+        var regenerated = regenerated, reuse = existing, challengeRetried = false
+        for _ in 0..<4 {
             let keyID: String
             if let reuse {
                 keyID = reuse
@@ -239,33 +242,42 @@ public actor AnonInferenceLease {
             case .end(let outcome): return .end(outcome)
             case .newKey, .reenroll: return .end(.refused)
             }
-            let attestation: Data, deviceToken: Data
+            let hash = Data(SHA256.hash(data: Data(challenge.utf8)))
+            let proof: (field: String, value: Data), deviceToken: Data
             do {
-                attestation = try await device.attestKey(keyID, clientDataHash: Data(SHA256.hash(data: Data(challenge.utf8))))
+                if reuse != nil {
+                    proof = ("assertion", try await device.generateAssertion(keyID, clientDataHash: hash))
+                } else {
+                    proof = ("attestation", try await device.attestKey(keyID, clientDataHash: hash))
+                }
                 deviceToken = try await device.deviceCheckToken()
-            } catch let error where reuse != nil && !(error is CancellationError)
-                        && (error as? HardwareAttestDeviceError) != .unsupported {
+            } catch HardwareAttestDeviceError.invalidKey where reuse != nil {
                 reuse = nil
-                logger.info("anon enroll: the expired key was not attested again; making a new one")
+                logger.info("anon re-enroll: App Attest no longer has the key; making a new one")
                 continue
             } catch HardwareAttestDeviceError.invalidKey where !regenerated {
                 regenerated = true
                 logger.info("anon enroll: the new key is invalid; making another")
                 continue
             } catch {
-                return .end(deviceFailure(error, step: "attest"))
+                return .end(deviceFailure(error, step: reuse != nil ? "reenroll_assert" : "attest"))
             }
             let payload = ["challenge": challenge, "key_id": keyID,
-                           "attestation": attestation.base64EncodedString(), "device_token": deviceToken.base64EncodedString()]
-            switch await post("/v1/inference/anon/enroll", payload, step: "enroll") {
+                           proof.field: proof.value.base64EncodedString(), "device_token": deviceToken.base64EncodedString()]
+            switch await post("/v1/inference/anon/enroll", payload, step: reuse != nil ? "reenroll" : "enroll") {
             case .done:
                 saveKey(keyID)
-                logger.info("anon enroll: this Mac is enrolled")
+                logger.info("anon enroll: this Mac is enrolled (\(proof.field, privacy: .public))")
                 return .done(keyID)
+            case .end(.failed("challenge_refused")) where !challengeRetried:
+                challengeRetried = true
+                logger.info("anon enroll: the challenge was used or expired; asking a new one")
             case .end(let outcome): return .end(outcome)
+            case .newKey where reuse != nil, .reenroll where reuse != nil:
+                reuse = nil
+                logger.info("anon re-enroll refused; enrolling a new key")
             case .newKey where !regenerated:
                 regenerated = true
-                reuse = nil
                 logger.info("anon enroll refused; making another key")
             case .newKey, .reenroll: return .end(.refused)
             }
