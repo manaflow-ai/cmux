@@ -124,22 +124,26 @@ struct ControlSnapshotTitlesOutsideTrackingTests {
                 "a change only a chat's title reads woke the publisher's tracking (\(small.publisherWakes) at 10, \(large.publisherWakes) at 1,000): the titles were built inside it")
     }
 
-    /// With the titles outside the publisher's tracking, their own tracking still schedules the publish: the title
-    /// cache's stale hop asks for a frame, and that frame publishes the new title.
-    @Test func aTitleChangeIsPublishedOnAFrame() async throws {
+    /// With the titles outside the publisher's tracking, their own tracking still marks the snapshot stale: the read
+    /// after a title change builds the snapshot and answers with the new title. No frame publishes it with no reader
+    /// (a publish on the frame after every change built the topology on each display frame while agents streamed).
+    @Test func aTitleChangeReachesTheNextRead() async throws {
         let rig = Self.rig(workspaces: 10)
         defer { rig.publisher.stop() }
         let chat = try #require(rig.store.tab(surface: Self.changed))
-        func published() -> String? { rig.router.snapshots.current.tabSearch.titles[chat.id] }
-        let before = published()
+        let before = rig.router.snapshots.current.tabSearch.titles[chat.id]
+        let builds = rig.publisher.builds
         Self.showNewTabPage(on: chat, rig)
         let wanted = TabSearchFactsBuilder.titles(rig.store.workspaces, TabTitleResolver(services: rig.services))[chat.id]
         try #require(wanted != before, "fixture: the change did not reach the chat's title")
-        // The hop the change queued, then the frame it asked for: a bounded number of turns, never a wait for time.
-        for _ in 0..<50 where published() != wanted {
+        // The hop the change queued and any frame it asked for: a bounded number of turns, never a wait for time.
+        for _ in 0..<8 {
             for _ in 0..<8 { await Task.yield() }
             rig.frames.fire()
         }
-        #expect(published() == wanted, "the chat's new title was not published: nothing scheduled a publish for it")
+        #expect(rig.publisher.builds == builds, "\(rig.publisher.builds - builds) snapshot builds for a title change with no reader (want 0)")
+        let read = await rig.router.snapshots.fresh()
+        #expect(read.tabSearch.titles[chat.id] == wanted, "the read after the change answers with the old title: nothing marked the snapshot stale for it")
+        #expect(rig.publisher.builds - builds == 1, "\(rig.publisher.builds - builds) builds for one read after the change (want 1)")
     }
 }

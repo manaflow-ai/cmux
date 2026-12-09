@@ -161,6 +161,9 @@ struct NewChatTabWakesDoNotGrowWithSessionTests {
         let probes = try SharedReads(rig)
         try await step()
         await settle(rig)
+        // The control publish the next read would ask for: a change no read asks about builds no snapshot, so the
+        // step's publish is made here, once, to keep its cost counted (chat titles built, workspaces visited).
+        rig.publisher.publishNow()
         let cost = Cost(linkPlaceNamings: rig.named.values.reduce(0, +), namedWorkspaces: rig.named.count,
                         titleBuilds: rig.publisher.workspaceInfos.tabTitles.workspaceBuilds - titles,
                         topologyVisits: rig.publisher.workspaceInfos.workspaceVisits - visits, sharedReads: probes.fired.sorted())

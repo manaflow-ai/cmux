@@ -43,8 +43,7 @@ struct DebugMouseSnapshotTests {
         #expect(!router.snapshots.isStale, "the moves left the snapshot stale: the next read maps the topology again")
     }
 
-    /// Frames that never run: the publisher's own next-frame publish never comes, so only the snapshot's stale mark
-    /// can make a read see a change.
+    /// Frames that never run: only the snapshot's stale mark can make a read see a change.
     struct NeverFrames: ControlFrameSource {
         func scheduleFrame(_ work: @escaping @MainActor @Sendable () -> Void) {}
     }
