@@ -24,8 +24,8 @@ extension WebKitTab: WKNavigationDelegate {
             return
         }
 
-        let isUserLinkClick = navigationAction.navigationType == .linkActivated
-        if isUserLinkClick, Self.isWebScheme(url) {
+        let isLinkActivation = navigationAction.navigationType == .linkActivated
+        if isLinkActivation, Self.isWebScheme(url) {
             switch LinkClick(navigationAction, in: self) {
             case .pageDefault, .navigate: break
             case .open(let disposition):
@@ -44,7 +44,8 @@ extension WebKitTab: WKNavigationDelegate {
             // own scheme) goes to the app itself, and the flow's tab closes.
             if navigationAction.targetFrame?.isMainFrame ?? true {
                 let history = webView.backForwardList, first = (history.backList.first ?? history.currentItem)?.initialURL
-                BrowserExternalApps.shared.open(url, from: navigationAction.sourcePage, userGesture: isUserLinkClick, firstPage: first,
+                let userGesture = isLinkActivation && navigationAction.hasTrustedUserGesture
+                BrowserExternalApps.shared.open(url, from: navigationAction.sourcePage, userGesture: userGesture, firstPage: first,
                                                 tab: ObjectIdentifier(self), close: { [weak self] in self?.emit(.close) }, ask: enqueuePrompt)
             }
             return
@@ -235,6 +236,18 @@ extension WebKitTab: WKNavigationDelegate {
         case "http", "https", "file", "about", "data", "blob": true
         default: false
         }
+    }
+}
+
+private extension WKNavigationAction {
+    /// A link activation can come from page script. Use WebKit's gesture
+    /// signal for external app consent and ask when the signal is unavailable.
+    var hasTrustedUserGesture: Bool {
+        // crash-allow: WebKit navigation SPI, called only after responds(to:) (no unknown-selector exception).
+        let selector = NSSelectorFromString("_isUserInitiated")
+        guard responds(to: selector) else { return false }
+        typealias ReadGesture = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(method(for: selector), to: ReadGesture.self)(self, selector)
     }
 }
 

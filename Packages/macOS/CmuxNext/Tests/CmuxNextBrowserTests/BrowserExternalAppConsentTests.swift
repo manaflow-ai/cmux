@@ -12,16 +12,61 @@ struct BrowserExternalAppConsentTests {
         let site = "https://example.test"
 
         for scheme in ["slack", "zoommtg", "zoom", "mailto", "tel", "vscode", "custom"] {
-            #expect(!apps.canOpenWithoutPrompt(scheme, for: site, engine: .cef, userGesture: true))
+            #expect(!apps.canOpenWithoutPrompt(scheme, for: site, userGesture: true))
+            #expect(!apps.canOpenWithoutPrompt(scheme, for: site, userGesture: false))
         }
-        #expect(apps.canOpenWithoutPrompt("slack", for: site, engine: .webkit, userGesture: true))
-        #expect(!apps.canOpenWithoutPrompt("custom", for: site, engine: .webkit, userGesture: true))
 
         defaults.set([site: ["slack"]], forKey: "CmuxNextBrowser.externalSchemes")
-        #expect(apps.canOpenWithoutPrompt("slack", for: site, engine: .cef, userGesture: true))
-        #expect(!apps.canOpenWithoutPrompt("slack", for: site, engine: .cef, userGesture: false))
-        #expect(!apps.canOpenWithoutPrompt("slack", for: "https://elsewhere.test", engine: .cef, userGesture: true))
-        #expect(!apps.canOpenWithoutPrompt("mailto", for: site, engine: .cef, userGesture: true))
+        #expect(apps.canOpenWithoutPrompt("slack", for: site, userGesture: true))
+        #expect(!apps.canOpenWithoutPrompt("slack", for: site, userGesture: false))
+        #expect(!apps.canOpenWithoutPrompt("slack", for: "https://elsewhere.test", userGesture: true))
+        #expect(!apps.canOpenWithoutPrompt("mailto", for: site, userGesture: true))
+    }
+
+    @Test func externalAppLaunchWaitsForApprovalAndReusesOnlyRememberedConsent() throws {
+        let suite = "BrowserExternalAppConsentTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var launched: [URL] = []
+        let apps = BrowserExternalApps(
+            defaults: defaults, ownSchemes: [],
+            appFor: { _ in URL(fileURLWithPath: "/Applications/Mail.app") },
+            openExternalURL: { launched.append($0) }
+        )
+        let link = try #require(URL(string: "mailto:test@example.test"))
+        let page = try #require(URL(string: "https://example.test/inbox"))
+        var answer: ((BrowserPromptResponse) -> Void)?
+
+        func click(from source: URL, userGesture: Bool = true) {
+            answer = nil
+            apps.open(link, from: source, userGesture: userGesture) { _, _, reply in answer = reply }
+        }
+
+        click(from: page)
+        #expect(launched.isEmpty)
+        try #require(answer)(.cancel)
+        #expect(launched.isEmpty)
+
+        click(from: page)
+        try #require(answer)(.allowOnce)
+        #expect(launched == [link])
+
+        click(from: page)
+        #expect(launched == [link])
+        try #require(answer)(.allow)
+        #expect(launched == [link, link])
+
+        click(from: page)
+        #expect(answer == nil)
+        #expect(launched == [link, link, link])
+
+        click(from: page, userGesture: false)
+        #expect(answer != nil)
+        #expect(launched == [link, link, link])
+
+        click(from: try #require(URL(string: "https://elsewhere.test")))
+        #expect(answer != nil)
+        #expect(launched == [link, link, link])
     }
 
     @Test func ownSchemesComeFromTheInfoPlist() {
@@ -174,20 +219,20 @@ struct BrowserExternalAppNoAppTests {
         let page = URL(string: "https://login.example.test/cb")
 
         // A click on a link no app opens does nothing, as in Chrome (external-schemes-live.py).
-        apps.open(back, from: page, engine: .cef, userGesture: true) { kind, site, _ in asked.append((kind, site)) }
+        apps.open(back, from: page, userGesture: true) { kind, site, _ in asked.append((kind, site)) }
         #expect(asked.isEmpty)
 
         // A redirect or script return tells the person, in either engine.
-        apps.open(back, from: page, engine: .cef, userGesture: false) { kind, site, _ in asked.append((kind, site)) }
+        apps.open(back, from: page, userGesture: false) { kind, site, _ in asked.append((kind, site)) }
         #expect(asked.count == 1)
         #expect(asked.first?.0 == .noAppForScheme(scheme: "vscode"))
         #expect(asked.first?.1 == "https://login.example.test")
 
         // A page retrying in a loop is not a stack of notices; a later try is told again.
-        apps.open(back, from: page, engine: .webkit, userGesture: false) { kind, site, _ in asked.append((kind, site)) }
+        apps.open(back, from: page, userGesture: false) { kind, site, _ in asked.append((kind, site)) }
         #expect(asked.count == 1)
         clock += 6
-        apps.open(back, from: page, engine: .webkit, userGesture: false) { kind, site, _ in asked.append((kind, site)) }
+        apps.open(back, from: page, userGesture: false) { kind, site, _ in asked.append((kind, site)) }
         #expect(asked.count == 2)
         #expect(BrowserPrompt(kind: .noAppForScheme(scheme: "vscode"), origin: "", completion: { _ in }).dismissalResponse == .cancel)
     }
@@ -221,7 +266,7 @@ struct BrowserExternalAppNoAppTests {
         let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [],
                                        appFor: { _ in URL(fileURLWithPath: "/Applications/Visual Studio Code.app") })
         var asked: [BrowserPromptKind] = []
-        apps.open(try #require(URL(string: "vscode://auth?code=1")), from: nil, engine: .cef, userGesture: false) { kind, _, _ in asked.append(kind) }
+        apps.open(try #require(URL(string: "vscode://auth?code=1")), from: nil, userGesture: false) { kind, _, _ in asked.append(kind) }
         #expect(asked == [.openExternalApp(app: "Visual Studio Code", scheme: "vscode")])
     }
 }
