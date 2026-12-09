@@ -37,9 +37,10 @@ extension BrowserContextMenuItem {
             50192: "browser.selection.search", // IDC_CONTENT_CONTEXT_SEARCHWEBFORNEWTAB
         ]
 
-        /// Rows the page menu leaves out for every right-click, with no cmux row at their place: Create QR
-        /// Code stays in the palette (`browser.createQRCode`), and the cmux rows after the engine's menu
-        /// hold Tools ▸ Inspect Element (`inspectBrowserElement`).
+        /// Rows a browser tab's page menu leaves out, with no cmux row at their place. Create QR Code
+        /// stays in the palette (`browser.createQRCode`). Inspect opened DevTools on the element under
+        /// the pointer; the cmux rows after the engine's keep Toggle Developer Tools and Tools ▸
+        /// Inspect Element (the element picker).
         static let leftOut: Set<Int> = [
             51034, // IDC_CONTENT_CONTEXT_GENERATE_QR_CODE
             50162, // IDC_CONTENT_CONTEXT_INSPECTELEMENT
@@ -66,21 +67,26 @@ extension BrowserContextMenuItem {
         ChromiumCommand.replaced(for: target)
     }
 
-    /// Pure: the Chromium command ids the page menu leaves out for every right-click (Create QR Code,
-    /// Inspect); no cmux row replaces them.
-    public static var leftOutChromiumRows: Set<Int> { ChromiumCommand.leftOut }
-
     /// Pure: Chromium's top-level `items` without the rows the cmux link,
     /// image and selection rows replace for `target` (a row is dropped only
-    /// when the cmux row that replaces it shows) and without the rows the
-    /// page menu leaves out (``leftOutChromiumRows``), with no leading,
-    /// trailing or doubled separators. Extension, spelling, canvas and every
+    /// when the cmux row that replaces it shows), with no leading, trailing
+    /// or doubled separators. Extension, spelling, Inspect, canvas and every
     /// other row stay.
     public static func withoutHitItems(_ items: [BrowserContextMenuItem], for target: BrowserContextMenuTarget) -> [BrowserContextMenuItem] {
-        let dropped = ChromiumCommand.replaced(for: target)
-        let leftOut = ChromiumCommand.leftOut
+        leavingOut(Set(ChromiumCommand.replaced(for: target).keys), from: items)
+    }
+
+    /// Pure: the Chromium command ids a browser tab's page menu leaves out for every right-click (Create
+    /// QR Code, Inspect). Only the menu that ends with the cmux page rows drops them
+    /// (``BrowserContextMenuBuilder/present(_:in:leading:extra:leavingOut:)``): a popup, a sign-in window
+    /// and a tab with no host show Chromium's rows alone and keep them.
+    public static var leftOutChromiumRows: Set<Int> { ChromiumCommand.leftOut }
+
+    /// Pure: top-level `items` without the rows whose id is in `ids`, with no leading, trailing or
+    /// doubled separators.
+    public static func leavingOut(_ ids: Set<Int>, from items: [BrowserContextMenuItem]) -> [BrowserContextMenuItem] {
         var result: [BrowserContextMenuItem] = []
-        for item in items where !(item.kind != .separator && (dropped[item.id] != nil || leftOut.contains(item.id))) {
+        for item in items where !(item.kind != .separator && ids.contains(item.id)) {
             if item.kind == .separator, result.last.map({ $0.kind == .separator }) ?? true { continue }
             result.append(item)
         }
