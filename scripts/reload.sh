@@ -39,6 +39,9 @@ NATIVE_ARCH=""
 TAG=""
 LAUNCH=0
 BUILD_ONLY=0
+# 1: a tagged Debug --launch loads its web UI from this checkout's dev server (--no-live-web: 0).
+LIVE_WEB="${CMUX_RELOAD_LIVE_WEB:-1}"
+LIVE_WEB_URL=""
 KEEP_APP=""
 CMUX_DEBUG_LOG=""
 CMUX_DEV_PORT=""
@@ -738,6 +741,14 @@ Options:
                          so macOS launches the freshly-built binary on cmd-click or --launch.
   --launch               Launch the app after building. Without this flag, the script
                          builds and prints the app path but does not open it.
+  --no-live-web          Launch on the bundled web UI. By default a tagged Debug
+                         --launch starts this checkout's webviews dev server in the
+                         background while it builds (scripts/cmux-next/dev-live-web.sh,
+                         one per checkout) and launches the app pointed at it
+                         (CMUX_NEXT_PAGES_DEV_URL, CMUX_NEXT_AGENT_PANE_DEV_URL):
+                         a save under webviews/src/ shows in the running app in
+                         about a second, no rebuild. Off in fleet steps and CI;
+                         CMUX_RELOAD_LIVE_WEB=0 turns it off too.
   --build-only           Build and validate a tagged app without replacing or
                          stopping the running tagged app, daemon, or tag state.
                          Cannot be combined with --launch.
@@ -937,14 +948,20 @@ measurement_derived_data_path() {
   echo "$(cd "$SCRIPT_DIR/.." && pwd -P)/.build/DerivedData/cmux-measure"
 }
 
-# The command that builds: xcodebuild. A measurement step's kept DerivedData can hold a module of the app
-# FFI that is older than its header, and that build fails with exit 65 ("has been modified since the module
-# file ... was built"), so its xcodebuild runs through stale-module-second-build.sh: after that failure it
-# clears the folder's build state and builds one more time. The helper runs inside the xcodebuild lock.
+# The command that builds: xcodebuild. CI builds also go through the diagnostics wrapper so a transient Xcode
+# build-service crash gets the one retry that the log explicitly requests. A measurement step's kept DerivedData
+# can hold a module of the app FFI that is older than its header, and that build fails with exit 65 ("has been
+# modified since the module file ... was built"), so its xcodebuild runs through stale-module-second-build.sh:
+# after that failure it clears the folder's build state and builds one more time. The helper runs inside the
+# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot.
 set_xcodebuild_command() {
-  XCODEBUILD_COMMAND=(xcodebuild)
+  local build_command=(xcodebuild)
+  if [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
+    build_command=("$SCRIPT_DIR/ci/run-xcodebuild-with-diagnostics.sh" -- xcodebuild)
+  fi
+  XCODEBUILD_COMMAND=("${build_command[@]}")
   if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
-    XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" xcodebuild)
+    XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" "${build_command[@]}")
   fi
 }
 
@@ -1211,6 +1228,14 @@ while [[ $# -gt 0 ]]; do
       LAUNCH=1
       shift
       ;;
+    --live-web)
+      LIVE_WEB=1
+      shift
+      ;;
+    --no-live-web)
+      LIVE_WEB=0
+      shift
+      ;;
     --build-only)
       BUILD_ONLY=1
       shift
@@ -1443,6 +1468,10 @@ if [[ -n "$TAG" ]]; then
     exec python3 "$SCRIPT_DIR/lib/tagged-reload-lock.py" \
       "$TAG_SLUG" "$0" "${RELOAD_ORIGINAL_ARGS[@]}"
   fi
+  # The lock's pids are new on every reload, and nothing this script starts reads them. Left exported,
+  # they reached xcodebuild, which hands its whole environment to SwiftPM, which keys its manifest cache
+  # by it: every reload re-evaluated every package manifest and planned a new build description.
+  unset CMUX_RELOAD_TAG_LOCK_OWNER CMUX_RELOAD_TAG_LOCK_WATCHER
   if [[ "$NAME_SET" -eq 0 ]]; then
     APP_NAME="cmux DEV ${TAG_SLUG}"
   fi
@@ -1628,6 +1657,21 @@ if [[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]]; then
   "$PWD/scripts/cmux-next/build-web-bundles.sh" || exit 1
 fi
 
+# The live web UI of a tagged Debug launch (--no-live-web turns it off): this checkout's webviews
+# dev server starts now, beside the compile, and the app launches pointed at it. After the bundle
+# build, so the two never install webviews/node_modules at once. A server the caller named
+# (CMUX_NEXT_PAGES_DEV_URL) wins; Release builds never read the variables (PageDevServer).
+if [[ "$LIVE_WEB" == 1 && "$LAUNCH" -eq 1 && -n "${TAG_SLUG:-}" && "$BUILD_CONFIGURATION" == Debug \
+      && -z "${CMUX_NEXT_PAGES_DEV_URL:-}" && -z "${CMUX_CI_STEP_CLASS:-}" && -z "${CI:-}" && -z "${NX_REMOTE:-}" \
+      && -x "$PWD/scripts/cmux-next/dev-live-web.sh" ]] && command -v bun >/dev/null 2>&1; then
+  if LIVE_WEB_PORT="$("$PWD/scripts/cmux-next/dev-live-web.sh" port 2>/dev/null)"; then
+    LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
+    LIVE_WEB_LOG="${TMPDIR:-/tmp}/cmux-dev-live-web-${TAG_SLUG}.log"
+    echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
+    nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+  fi
+fi
+
 CMUX_DEV_PORT="$(choose_cmux_dev_port)"
 CMUX_DEV_PORT_RANGE="$(choose_cmux_dev_port_range)"
 CMUX_DEV_PORT_END="$(choose_cmux_dev_port_end "$CMUX_DEV_PORT" "$CMUX_DEV_PORT_RANGE")"
@@ -1713,6 +1757,11 @@ reload_finalize() {
     # Sharing a build means a line, not a zipped bundle (docs/cmux-next/hot-reload.md, "Share your build").
     echo "Share it with a teammate (one line to send; a SHA when the commit is merged):"
     echo "  cmux app share --app $(printf '%q' "$APP_PATH")"
+  fi
+  if [[ -n "${LIVE_WEB_URL:-}" ]]; then
+    echo
+    echo "Live web UI (edits under webviews/src/ show in this app in about a second, no rebuild):"
+    echo "  $LIVE_WEB_URL   status: scripts/cmux-next/dev-live-web.sh status   off: --no-live-web"
   fi
   if [[ -n "${CMUX_DEV_ORIGIN:-}" ]]; then
     echo
@@ -1836,6 +1885,25 @@ fi
 if [[ "${CMUX_DISABLE_AUTOMATIC_PACKAGE_RESOLUTION:-}" == "1" ]]; then
   XCODEBUILD_ARGS+=(-disableAutomaticPackageResolution)
 fi
+# A Debug reload skips SwiftPM's resolve and fetch when nothing it reads changed since the last
+# build that resolved here: every Package.swift and Package.resolved, the project's package
+# references and the Xcode version, keyed by content (scripts/lib/package-resolution-key.sh).
+# Any change, missing checkouts or CMUX_PACKAGE_RESOLUTION_ALWAYS=1 resolves as before.
+PACKAGE_RESOLUTION_STAMP=""
+PACKAGE_RESOLUTION_KEY=""
+if [[ "$BUILD_CONFIGURATION" == Debug && -n "$DERIVED_DATA" && "${CMUX_PACKAGE_RESOLUTION_ALWAYS:-0}" != 1 ]]; then
+  # shellcheck source=scripts/lib/package-resolution-key.sh
+  source "$SCRIPT_DIR/lib/package-resolution-key.sh"
+  PACKAGE_RESOLUTION_STAMP="$DERIVED_DATA/.cmux-package-resolution.key"
+  PACKAGE_RESOLUTION_KEY="$(cmux_package_resolution_key "$SCRIPT_DIR/..")" || PACKAGE_RESOLUTION_KEY=""
+  if cmux_package_resolution_current "$PACKAGE_RESOLUTION_STAMP" "$PACKAGE_RESOLUTION_KEY" \
+      "${CMUX_SOURCE_PACKAGES_DIR:-$DERIVED_DATA/SourcePackages}"; then
+    echo "==> Package graph unchanged since the last resolve (${PACKAGE_RESOLUTION_KEY:0:12}); skipping package resolution"
+    XCODEBUILD_ARGS+=(-disableAutomaticPackageResolution -skipPackageUpdates)
+  else
+    rm -f "$PACKAGE_RESOLUTION_STAMP"
+  fi
+fi
 if [[ -z "$TAG" ]]; then
   XCODEBUILD_ARGS+=(
     INFOPLIST_KEY_CFBundleName="$APP_NAME"
@@ -1942,6 +2010,7 @@ if [[ "${CMUX_SWIFT_INCREMENTAL_DIAGNOSTICS:-0}" == "1" ]]; then
 else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
+[[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
 if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # A dev build runs the app; nothing imports its Swift module (only cmuxTests,
   # which reload never builds) and no Objective-C includes its generated header.
@@ -1979,12 +2048,27 @@ fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi
+# Extra build settings for this one build, space-separated SETTING=VALUE words (no spaces inside a value):
+# scripts/measure/dev-loop/debug_link.sh A/Bs Debug link and compile settings through it on one Mac.
+if [[ -n "${CMUX_RELOAD_XCODEBUILD_SETTINGS:-}" ]]; then
+  read -ra _reload_extra_settings < <(printf '%s\n' "$CMUX_RELOAD_XCODEBUILD_SETTINGS")
+  for _setting in "${_reload_extra_settings[@]}"; do
+    if [[ "$_setting" != *=* ]]; then
+      echo "error: CMUX_RELOAD_XCODEBUILD_SETTINGS: '$_setting' is not SETTING=VALUE" >&2
+      exit 1
+    fi
+    XCODEBUILD_ARGS+=("$_setting")
+  done
+  echo "==> extra build settings: $CMUX_RELOAD_XCODEBUILD_SETTINGS"
+fi
 XCODEBUILD_ARGS+=(build)
 
+# The last build's app stays in place: Xcode updates it incrementally. Removing it before every
+# build made a one-line Swift edit recopy every resource and framework, re-run every script
+# phase and re-sign (137 s against 71 s on a no-change reload). A failed build still removes it
+# (reload_finalize), so a stale app never outlives one.
 if [[ -n "$BUILD_PRODUCTS_DEBUG_DIR" ]]; then
   mkdir -p "$BUILD_PRODUCTS_DEBUG_DIR"
-  cleanup_incomplete_xcodebuild_outputs
-  XCODEBUILD_CLEANED_OUTPUTS=0
 fi
 
 # One lock dir per user whatever the caller's environment: an ssh session has no
@@ -2272,6 +2356,9 @@ if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
 fi
 validate_app_bundle "$APP_PATH" "$APP_EXECUTABLE_NAME"
 XCODEBUILD_OUTPUT_VALID=1
+if [[ -n "$PACKAGE_RESOLUTION_STAMP" && -n "$PACKAGE_RESOLUTION_KEY" ]]; then
+  printf '%s\n' "$PACKAGE_RESOLUTION_KEY" > "$PACKAGE_RESOLUTION_STAMP"
+fi
 
 if [[ "${SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE:-0}" -eq 1 ]]; then
   incremental_receipt="${RELOAD_LOG}.incremental.json"
@@ -2662,6 +2749,11 @@ if [[ "$LAUNCH" -eq 1 ]]; then
   # ... and every other page from the `bun run dev:pages` server (PageDevServer).
   if [[ -n "${CMUX_NEXT_PAGES_DEV_URL:-}" ]]; then
     TAG_LAUNCH_ENV+=(CMUX_NEXT_PAGES_DEV_URL="$CMUX_NEXT_PAGES_DEV_URL")
+  elif [[ -n "$LIVE_WEB_URL" ]]; then
+    # The live web UI above: one server for the pages and the agent chat. A page or chat opened
+    # before it answers gets its bundled files, and the next open gets the server's.
+    TAG_LAUNCH_ENV+=(CMUX_NEXT_PAGES_DEV_URL="$LIVE_WEB_URL")
+    [[ -n "${CMUX_NEXT_AGENT_PANE_DEV_URL:-}" ]] || TAG_LAUNCH_ENV+=(CMUX_NEXT_AGENT_PANE_DEV_URL="$LIVE_WEB_URL")
   fi
   if [[ -n "$AUTH_CREDENTIALS_FILE" ]]; then
     TAG_LAUNCH_ENV+=(CMUX_AUTH_CREDENTIALS_FILE="$AUTH_CREDENTIALS_FILE")
