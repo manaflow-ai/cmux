@@ -757,11 +757,29 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(fleet({"Rust the app links (FFI): the app's release is not the change's": ["pin.json"]}))
         self.assertTrue(fleet({"Rust the app links (FFI), in the commits the app lacks": ["lib.rs"]}))
         self.assertTrue(fleet({"web ABI": ["the change's web needs ABI 5, the app has 4"]}))
+        # cmux#78616: a bundled helper's source the app builds from Native/ (optchat-chief's inspector page).
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Native/DiffSidecar/src/lib.rs"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/run.sh"]}))
         # What changes what the app is, or has no NIGHTLY before, stays a build.
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/Info.plist"]}))
         self.assertFalse(fleet({"Swift, resources or manifests": ["Resources/cmux.entitlements"]}))
         self.assertFalse(fleet({"Swift": ["App.swift"], "unrelated history": ["x"]}))
         self.assertFalse(fleet({"Swift": []}))
+
+    def test_a_fleet_app_covers_a_regenerated_web_bundle_output(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-12-09, cmux#78596's plan: only the regenerated Chief inspector page, which every app build rebuilds
+        # (web-bundle-key.py OUTPUTS); it was refused a look, so cmux/ui-proof stayed pending.
+        page = "Native/OptChat/optchat-chief/inspector/index.html"
+        self.assertIn(page, hv.web_bundle_outputs())
+        self.assertTrue(fleet({"Swift, resources or manifests": [page]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Resources/markdown-viewer/webviews-app/index.html"]}))
+        # A neighbour of an output is not one, and an app-defining file beside the page still needs a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/x.sh"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": [page, "Resources/Info.plist"]}))
 
     def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
         for code in (3, 1):
