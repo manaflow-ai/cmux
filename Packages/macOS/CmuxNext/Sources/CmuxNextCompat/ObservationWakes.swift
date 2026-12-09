@@ -10,7 +10,7 @@ internal import os
 ///
 /// Only will-sets that run inside the change (synchronously, in the task the counter is set for) are counted. A direct
 /// `withObservationTracking` outside these wrappers is counted only when its site records itself, in the main-actor
-/// hop its `onChange` queued (the hop has the task-local values of the write: `BrowserHostProvider.observeTabs()`).
+/// hop its `onChange` queued (the hop has the task-local values of the write: `SingleArmedTracking`).
 /// With no counter set (the app), `record()` reads one task local and does nothing else.
 ///
 /// ```swift

@@ -22,6 +22,9 @@ let package = Package(
         .executable(name: "cmux-ui-cloud", targets: ["UiCloudHost"]),
         .executable(name: "cmux-ui-actions", targets: ["UiActionsHost"]),
         .executable(name: "cmux-ui-accounts", targets: ["UiAccountsHost"]),
+        // Every host's scenes in one app: a sidebar of each screen and panel in its named states, window-size
+        // presets, light/dark (docs/cmux-next/ui-gallery.md). gallery.sh builds it and swaps it in on each save.
+        .executable(name: "cmux-ui-gallery", targets: ["UiGallery"]),
     ],
     dependencies: [
         .package(path: "../../Packages/macOS/CmuxNext"),
@@ -33,85 +36,149 @@ let package = Package(
                 .product(name: "CmuxNextUiLayerPreview", package: "CmuxNext"),
                 // The UI shell's scenes (--shoot): the modules' own playground windows.
                 .product(name: "CmuxNextUiShellModules", package: "CmuxNext"),
+                "UiShellScenes",
                 "UiShellShootKit",
             ],
             path: "Sources/UiLayerHost"
+        ),
+        // The leaf shell's scenes (tabs, the sidebar, themes, keycaps, toasts), shared with the gallery.
+        .target(
+            name: "UiShellScenes",
+            dependencies: [
+                .product(name: "CmuxNextUiShellModules", package: "CmuxNext"),
+                "UiShellShootKit",
+            ],
+            path: "Sources/UiShellScenes"
+        ),
+        .executableTarget(
+            name: "UiGallery",
+            dependencies: [
+                "UiShellScenes", "UiHomeScenes", "UiLayoutScenes", "UiBrowserScenes", "UiAgentPaneScenes",
+                "UiScreenScenes", "UiSettingsScenes", "UiCloudScenes", "UiActionsScenes", "UiAccountsScenes",
+                "UiShellShootKit",
+            ],
+            path: "Sources/UiGallery"
         ),
         // --shoot's core (options, receipt, the draw into PNG): AppKit only, shared by every scene host.
         .target(name: "UiShellShootKit", path: "Sources/UiShellShootKit"),
         .executableTarget(
             name: "UiHomeHost",
+            dependencies: ["UiHomeScenes", "UiShellShootKit"],
+            path: "Sources/UiHomeHost"
+        ),
+        .target(
+            name: "UiHomeScenes",
             dependencies: [
                 .product(name: "CmuxNextUiHomeModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiHomeHost"
+            path: "Sources/UiHomeScenes"
         ),
         .executableTarget(
             name: "UiLayoutHost",
+            dependencies: ["UiLayoutScenes", "UiShellShootKit"],
+            path: "Sources/UiLayoutHost"
+        ),
+        .target(
+            name: "UiLayoutScenes",
             dependencies: [
                 .product(name: "CmuxNextUiLayoutModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiLayoutHost"
+            path: "Sources/UiLayoutScenes"
         ),
         .executableTarget(
             name: "UiBrowserHost",
+            dependencies: ["UiBrowserScenes", "UiShellShootKit"],
+            path: "Sources/UiBrowserHost"
+        ),
+        .target(
+            name: "UiBrowserScenes",
             dependencies: [
                 .product(name: "CmuxNextUiBrowserModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiBrowserHost"
+            path: "Sources/UiBrowserScenes"
         ),
         .executableTarget(
             name: "UiAgentPaneHost",
+            dependencies: ["UiAgentPaneScenes", "UiShellShootKit"],
+            path: "Sources/UiAgentPaneHost"
+        ),
+        .target(
+            name: "UiAgentPaneScenes",
             dependencies: [
                 .product(name: "CmuxNextUiAgentPaneModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiAgentPaneHost"
+            path: "Sources/UiAgentPaneScenes"
         ),
         .executableTarget(
             name: "UiScreenHost",
+            dependencies: ["UiScreenScenes", "UiShellShootKit"],
+            path: "Sources/UiScreenHost"
+        ),
+        .target(
+            name: "UiScreenScenes",
             dependencies: [
                 .product(name: "CmuxNextUiScreenModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiScreenHost"
+            path: "Sources/UiScreenScenes"
         ),
         .executableTarget(
             name: "UiSettingsHost",
+            dependencies: ["UiSettingsScenes", "UiShellShootKit"],
+            path: "Sources/UiSettingsHost"
+        ),
+        .target(
+            name: "UiSettingsScenes",
             dependencies: [
                 .product(name: "CmuxNextUiSettingsModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiSettingsHost"
+            path: "Sources/UiSettingsScenes"
         ),
         .executableTarget(
             name: "UiCloudHost",
+            dependencies: ["UiCloudScenes", "UiShellShootKit"],
+            path: "Sources/UiCloudHost"
+        ),
+        .target(
+            name: "UiCloudScenes",
             dependencies: [
                 .product(name: "CmuxNextUiCloudModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiCloudHost"
+            path: "Sources/UiCloudScenes"
         ),
         .executableTarget(
             name: "UiActionsHost",
+            dependencies: ["UiActionsScenes", "UiShellShootKit"],
+            path: "Sources/UiActionsHost"
+        ),
+        .target(
+            name: "UiActionsScenes",
             dependencies: [
                 .product(name: "CmuxNextUiActionsModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiActionsHost"
+            path: "Sources/UiActionsScenes"
         ),
         .executableTarget(
             name: "UiAccountsHost",
+            dependencies: ["UiAccountsScenes", "UiShellShootKit"],
+            path: "Sources/UiAccountsHost"
+        ),
+        .target(
+            name: "UiAccountsScenes",
             dependencies: [
                 .product(name: "CmuxNextUiAccountsModules", package: "CmuxNext"),
                 "UiShellShootKit",
             ],
-            path: "Sources/UiAccountsHost"
+            path: "Sources/UiAccountsScenes"
         ),
         .executableTarget(name: "UiLayerSourceWatcher", path: "Sources/UiLayerSourceWatcher"),
-        .testTarget(name: "UiLayerHostTests", dependencies: ["UiLayerHost", "UiShellShootKit"]),
+        .testTarget(name: "UiLayerHostTests", dependencies: ["UiLayerHost", "UiShellScenes", "UiShellShootKit"]),
     ]
 )

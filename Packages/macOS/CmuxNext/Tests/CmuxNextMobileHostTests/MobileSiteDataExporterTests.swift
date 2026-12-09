@@ -29,7 +29,8 @@ struct MobileSiteDataExporterTests {
         return try MobileSiteDataExporter(model: model, currentModel: { isCurrent() ? model : nil },
             page: { _ in page }, identity: { $0 },
             snapshot: { _, page in .init(profileID: BrowserProfileRecord.wireID(for: page.profileID), incognito: incognito, agentsProfile: agentsProfile,
-                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading) },
+                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading,
+                commits: page.state.commits) },
             readCookies: { _ in try await readCookies() },
             evaluate: { page, script, world, gesture in
                 #expect(world == .isolated)
@@ -63,6 +64,19 @@ struct MobileSiteDataExporterTests {
         #expect(result.localStorage.first?.items == [["theme", "dark"]])
     }
 
+    /// The mock's reload completes at once, as a fast reload can between two samples: URL, active navigation (nil)
+    /// and isLoading read as before, and only the document count moves. Before `commits` was in the snapshot, both
+    /// same-URL reload tests below returned the export (red on feat-cmux-next since #58953).
+    @Test func aCompletedSameURLReloadMovesOnlyTheDocumentCount() {
+        let page = page()
+        let before = page.state
+        page.reload()
+        #expect(page.state.url == before.url)
+        #expect(page.state.activeNavigation == nil && before.activeNavigation == nil)
+        #expect(page.state.isLoading == before.isLoading)
+        #expect(page.state.commits == before.commits + 1)
+    }
+
     @Test func sameURLReloadDuringCookieReadDiscardsTheExport() async throws {
         let page = page()
         let exporter = try makeExporter(page: page, incognito: false, agentsProfile: false,
@@ -84,7 +98,8 @@ struct MobileSiteDataExporterTests {
         let exporter = try MobileSiteDataExporter(model: model, currentModel: { model },
             page: { _ in currentPage }, identity: { $0 },
             snapshot: { _, page in .init(profileID: BrowserProfileRecord.wireID(for: page.profileID), incognito: false, agentsProfile: false,
-                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading) },
+                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading,
+                commits: page.state.commits) },
             readCookies: { _ in currentPage = self.page(); return [] },
             evaluate: { try await $0.evaluate($1, world: $2, gesture: $3) })
         await #expect(throws: MobileSiteDataExportError.pageChanged) { try await exporter.read(request) }
