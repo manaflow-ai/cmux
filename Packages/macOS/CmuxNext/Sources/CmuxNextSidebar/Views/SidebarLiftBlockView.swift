@@ -2,16 +2,27 @@ import AppKit
 
 /// The lifted content of a block drag: a group's header and member rows, each at its offset from the block's top.
 ///
-/// The card is cut to its header and three rows while it is held (`DragLiftView.cap`), and the list's window shows
-/// only part of a tall group at its lift and its landing. A row gets its view when it can first be seen
+/// The card is cut to its header and three rows from the frame it lifts in until it lands (`DragLiftView.cap`), and
+/// the list's window shows only part of a tall group at its landing. A row gets its view when it can first be seen
 /// (`show(first:)`, `show(_:)`), so a lift costs the rows on screen, not the group's members (Aziz 2026-12-07: a
 /// group's drag "took a few seconds after the start of the drag gesture to get moving"). A view made stays.
+///
+/// A row shown while the block is made (`lifting`) may ride on the list's own view of it, which draws the row
+/// already (`SidebarListView.lendRowView`): the lift then makes no row view. The list is owed a view of its own for
+/// each such row (`owed`, `SidebarListView.fillDragRows`).
 final class SidebarLiftBlockView: NSView {
-    /// One row of the block: its frame in the block and what draws it.
+    /// One row of the block: its frame in the block and what draws it. `lifting`: the block is being made, at the
+    /// drag's lift, so the list's own view of the row may be taken; a row shown later gets a view of the card's own.
     struct Row {
         var frame: NSRect
-        var make: @MainActor () -> NSView?
+        var make: @MainActor (_ lifting: Bool) -> NSView?
     }
+
+    /// The block is being made (the lift's turn): `SidebarListLift.content` ends it.
+    var lifting = true
+    /// The rows whose views the card took from the list, top to bottom: the list has no view of them until it
+    /// gets one again.
+    var owed: [SidebarRowKey] = []
 
     /// The rows without a view yet, top to bottom.
     private var waiting: [Row] = []
@@ -62,7 +73,7 @@ final class SidebarLiftBlockView: NSView {
     }
 
     private func add(_ row: Row) {
-        guard let view = row.make() else { return }
+        guard let view = row.make(lifting) else { return }
         view.frame = row.frame
         view.autoresizingMask = [.width]
         if let above, above.superview === self {

@@ -246,7 +246,7 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onRefreshFeatureFlags: (@MainActor () -> Void)?
     @ObservationIgnored public var onRecordFeatureFlagExposure: (@MainActor (ImmersiveStage) -> Void)?
     @ObservationIgnored public var onOpenBilling: (@MainActor (String?) -> Void)?
-    @ObservationIgnored public var onSignInToCmux: (@MainActor () -> Void)?
+    @ObservationIgnored public var onSignInToCmux: (@MainActor () -> Void)?; @ObservationIgnored public var onTrackAnalyticsEvent: (@MainActor (String, [String: String]) -> Void)?
 
     @ObservationIgnored private var tourTask: Task<Void, Never>?
     @ObservationIgnored private var splashPreviewTask: Task<Void, Never>?
@@ -414,7 +414,7 @@ public final class ImmersiveOnboardingState {
             }
         }
 
-        recordExposureIfGated(stage)
+        recordStageTransition(to: stage, isStart: true)
         onStageChange?(stage, tourBeat)
     }
 
@@ -548,7 +548,7 @@ public final class ImmersiveOnboardingState {
         tourStatusHint = nil
         nudgeMessage = nil
         sound.play(.tourBeat1)
-        onStageChange?(.tour, .chat)
+        recordStageTransition(to: .tour, isStart: false); onStageChange?(.tour, .chat)
 
         expansionTask = Task { [weak self] in
             guard let self else { return }
@@ -687,7 +687,7 @@ public final class ImmersiveOnboardingState {
             splashPreviewTask = nil
         }
 
-        recordExposureIfGated(target)
+        recordStageTransition(to: target, isStart: false)
         onStageChange?(stage, tourBeat)
     }
 
@@ -921,7 +921,7 @@ public final class ImmersiveOnboardingState {
         expansionTask?.cancel(); expansionTask = nil
         tourTask?.cancel(); tourTask = nil
         if completed { sound.play(.finale) }
-        onRequestClose?(completed)
+        recordFinish(completed: completed); onRequestClose?(completed)
     }
 
     private func runCurrentTourBeat(playEntrySound: Bool = true) {
