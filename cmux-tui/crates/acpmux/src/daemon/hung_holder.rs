@@ -122,11 +122,13 @@ impl Bounds {
     /// it bounds one dial, not the judgment.
     pub(crate) fn for_load(load: Option<f64>, cores: usize) -> Bounds {
         let stretch = load_stretch(load, cores);
-        let Bounds { serving, starting, probe } = Bounds::DEFAULT;
+        let Bounds { serving, starting, probe, busy_cap } = Bounds::DEFAULT;
         Bounds {
             serving: serving.mul_f64(stretch),
             starting: starting.mul_f64(stretch).min(MAX_STARTING_STALL),
             probe,
+            // A starved host stretches a busy holder's restore as much as its answers.
+            busy_cap: busy_cap.mul_f64(stretch),
         }
     }
 
