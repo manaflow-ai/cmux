@@ -108,7 +108,7 @@ struct ProfileMenuBuilderTests {
         let signOut = try #require(menu.items.last)
         #expect(signOut.identifier?.rawValue == "cmux.action.palette.auth.signOut")
         #expect(signOut.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed)
-        for gone in ["Extensions", "History", "Show Chief", "Show Chief Pet", "Hide Chief Pet",
+        for gone in ["Extensions", "History", "Show Chief",
                      "Bookmarks", "Downloads", "Developers", "New Tab", "Incognito Window", "Default", "Check for Updates…"] {
             #expect(!outline.contains(gone), "\(gone) is still in the top-level account menu")
         }

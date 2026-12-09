@@ -161,8 +161,10 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             x = magnifier.frame.maxX + gap
         }
         if !chips.isHidden {
+            // Line the scope chip's leading icon directly up with the rows' icon column (`PaletteLayout.gutter`).
+            let chipX = style == .token ? max(PaletteLayout.listInset, PaletteLayout.gutter - Metrics.space3) : PaletteLayout.gutter
             let width = min(chips.fittingWidth(height: bounds.height), bounds.width / 2)
-            chips.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
+            chips.frame = NSRect(x: chipX, y: 0, width: width, height: bounds.height)
             x = chips.frame.maxX + gap
         }
         if !tokens.isHidden {
