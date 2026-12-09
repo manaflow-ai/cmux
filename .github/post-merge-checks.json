@@ -116,6 +116,10 @@
       "kind": "publish",
       "why": "dispatches full-tier suites on merged commits and reports failures to their owners"
     },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "saves the base commit's live code DerivedData seed to the NEXT cache bucket (scripts/live-code/seed.sh); a publish to a live store, no verdict on a change"
+    },
     "pinned-files-mirror.yml": {
       "kind": "publish",
       "why": "publishes the pinned file blobs to the download mirror"
