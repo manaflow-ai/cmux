@@ -1,6 +1,8 @@
 # cmux NEXT for Intel Macs, ON DEMAND ONLY: a person dispatches it (Actions > "cmux NEXT Intel build" >
-# Run workflow, or `gh workflow run cmux-next-intel-build.yml --ref BRANCH`). It has no push, pull_request,
-# schedule or workflow_run trigger, and no other workflow calls it.
+# Run workflow, or `gh workflow run cmux-next-intel-build.yml --ref BRANCH`). It has no pull_request,
+# schedule or workflow_run trigger, and no other workflow calls it. Its one push trigger fires only when this
+# file changes on feat-cmux-next, so GitHub registers it (a dispatch of a never-run workflow answers 404,
+# tests/test_ci_workflows_registered.py); every job is gated to workflow_dispatch, so that push run builds nothing.
 #
 # Leo, 2026-12-04: "we can EVENTUALLY look into getting intel stuff to work. i just dont want it to be a
 # regular build job" and "i think we should have it built in time and such for dec 7 so let's see if there
@@ -21,6 +23,9 @@
 name: cmux NEXT Intel build
 
 on:
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cmux-next-intel-build.yml]
   workflow_dispatch:
     inputs:
       launch_seconds:
@@ -38,6 +43,8 @@ concurrency:
 jobs:
   build:
     name: universal app (arm64 + x86_64), on demand
+    # The push trigger only registers this workflow; a build runs on a dispatch alone.
+    if: github.event_name == 'workflow_dispatch'
     # A hosted macOS 26 VM: an on-demand run takes no owned fleet Mac from the regular jobs.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 180
