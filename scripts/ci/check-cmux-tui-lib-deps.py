@@ -27,6 +27,12 @@ ONLY_IN_BIN = {
     ("dependencies", "", "cmux-tui-lib"),
     ("dev-dependencies", "", "cmux-tui-test-modules"),
     ("dependencies", "", "cmux-build-identity"),
+    # The binary installs acpmux's build id at start, so a new stamp recompiles neither acpmux nor
+    # the library (#77250); only src/bin/cmux-tui.rs names it.
+    ("dependencies", "", "acpmux-build-id"),
+    # The bench-only `mimalloc-mac` allocator is the binary's global allocator (src/bin/cmux-tui.rs,
+    # #71104), a feature of the cmux-tui package; the library never names it.
+    ("dependencies", 'cfg(target_os = "macos")', "mimalloc"),
 }
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
