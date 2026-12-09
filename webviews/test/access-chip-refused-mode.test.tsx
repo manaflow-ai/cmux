@@ -205,8 +205,8 @@ test("full access managed off: its row is disabled, says so, and cannot be picke
   await render(reported("s1", "default"), (modeId) => void picked.push(modeId));
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(true);
-  expect(caption("Bypass permissions")).toBe("Managed by your organization");
+  expect(disabled("Full access")).toBe(true);
+  expect(caption("Full access")).toBe("Managed by your organization");
   expect(disabled("Manual")).toBe(false);
   await act(async () => item("Bypass permissions")!.click());
   const menu = dom.window.document.querySelector(".acpmux-access-menu")!;
@@ -222,8 +222,8 @@ test("an answer without the managed field leaves full access as it was", async (
   await render(reported("s1", "default"), (modeId) => void picked.push(modeId));
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(false);
-  expect(caption("Bypass permissions")).toBe("Accepts all permissions");
+  expect(disabled("Full access")).toBe(false);
+  expect(caption("Full access")).toBe("Bypass permissions · Accepts all permissions");
   await act(async () => item("Bypass permissions")!.click());
   await flush();
   expect(picked).toEqual(["bypassPermissions"]);
@@ -255,8 +255,8 @@ test("an older answer that arrives after a newer ask failed does not change full
   await render(reported("s1", "default"), () => undefined);
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(true);
-  expect(caption("Bypass permissions")).toBe("Managed by your organization");
+  expect(disabled("Full access")).toBe(true);
+  expect(caption("Full access")).toBe("Managed by your organization");
 });
 
 test("an older answer that arrives after a newer one does not change full access", async () => {
@@ -283,8 +283,8 @@ test("an older answer that arrives after a newer one does not change full access
   await render(reported("s1", "default"), () => undefined);
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(true);
-  expect(caption("Bypass permissions")).toBe("Managed by your organization");
+  expect(disabled("Full access")).toBe(true);
+  expect(caption("Full access")).toBe("Managed by your organization");
 });
 
 test("a daemon that predates start_mode clears what the previous daemon said", async () => {
@@ -300,7 +300,7 @@ test("a daemon that predates start_mode clears what the previous daemon said", a
   await render(reported("s1", "default"), () => undefined);
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(false);
+  expect(disabled("Full access")).toBe(false);
 });
 
 test("a refusal other than method-not-found keeps the managed mark", async () => {
@@ -316,8 +316,8 @@ test("a refusal other than method-not-found keeps the managed mark", async () =>
   await render(reported("s1", "default"), () => undefined);
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(true);
-  expect(caption("Bypass permissions")).toBe("Managed by your organization");
+  expect(disabled("Full access")).toBe(true);
+  expect(caption("Full access")).toBe("Managed by your organization");
 });
 
 test("a full-access pick the agent refused says managed once full access is managed off", async () => {
@@ -333,8 +333,8 @@ test("a full-access pick the agent refused says managed once full access is mana
   await flush();
   await answer({ harness: "claude", modeId: null, fullAccess: "managed" });
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(true);
-  expect(caption("Bypass permissions")).toBe("Managed by your organization");
+  expect(disabled("Full access")).toBe(true);
+  expect(caption("Full access")).toBe("Managed by your organization");
 });
 
 test("the managed mark is this Mac's: a peer's or another host's chat keeps its full access", async () => {
@@ -355,8 +355,8 @@ test("the managed mark is this Mac's: a peer's or another host's chat keeps its 
   ] as const) {
     await render(summary, () => undefined, where);
     await act(async () => void openPicker("Mode"));
-    expect(disabled("Bypass permissions")).toBe(false);
-    expect(caption("Bypass permissions")).toBe("Accepts all permissions");
+    expect(disabled("Full access")).toBe(false);
+    expect(caption("Full access")).toBe("Bypass permissions · Accepts all permissions");
     act(() => root?.unmount());
     root = undefined;
   }
@@ -396,8 +396,8 @@ for (const [why, first] of [
     expect(asked).toBe(2);
     const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
     await act(async () => void openPicker("Mode"));
-    expect(disabled("Bypass permissions")).toBe(true);
-    expect(caption("Bypass permissions")).toBe("Managed by your organization");
+    expect(disabled("Full access")).toBe(true);
+    expect(caption("Full access")).toBe("Managed by your organization");
   });
 }
 
@@ -454,7 +454,7 @@ test("a chat in full access whose narrower mode was refused keeps its menu once 
   await answer({ harness: "claude", modeId: null, fullAccess: "managed" });
   expect(trigger()).not.toBeNull();
   await act(async () => void openPicker("Mode"));
-  expect(caption("Bypass permissions")).toBe("Managed by your organization");
+  expect(caption("Full access")).toBe("Managed by your organization");
 });
 
 test("a new connection forgets the managed mark, and a late answer from the old one changes nothing", async () => {
@@ -479,7 +479,7 @@ test("a new connection forgets the managed mark, and a late answer from the old 
   await render(reported("s1", "default"), () => undefined);
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   await act(async () => void openPicker("Mode"));
-  expect(disabled("Bypass permissions")).toBe(false);
+  expect(disabled("Full access")).toBe(false);
   await act(async () => {
     startMode.setStartModeSource(undefined);
   });
@@ -506,7 +506,7 @@ test("a chat whose policy approves every request reads as full access, not Manua
 
 test("a full-access mode and an asking policy keep the agent's own name", async () => {
   await render({ ...reported("s1", "bypassPermissions"), enforcement: approveAll }, () => undefined);
-  expect(chipText()).toBe("Bypass permissions");
+  expect(chipText()).toBe("Full access");
   await render({ ...reported("s2", "default"), enforcement: { ...approveAll, policy: "ask" } }, () => undefined);
   expect(chipText()).toBe("Manual");
   expect(host.querySelector(".acpmux-mode")!.classList.contains("acpmux-unrestricted")).toBe(false);

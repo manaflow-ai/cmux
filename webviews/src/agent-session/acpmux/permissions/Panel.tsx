@@ -22,11 +22,11 @@ import { useHoldToApprove, type HoldControl } from "./useHoldToApprove";
 import { holdApplies, holdSettings } from "./holdToApprove";
 import type { HoldScope } from "./holdToApprove.experiment";
 
-/// Each answer's label and card key, as the single card's (Unified C2): Deny with Esc, Always allow with
+/// Each answer's label and card key, as the single card's (Unified C2): Deny with Esc, Allow for this chat with
 /// no keycap, Allow with ⌘↩.
 const ANSWERS: Record<PermissionDecision, { label: StringKey; key: typeof DENY_KEY }> = {
   allow_once: { label: "permission.allow", key: ALLOW_KEY },
-  allow_chat: { label: "permission.alwaysAllow", key: ALWAYS_KEY },
+  allow_chat: { label: "permission.allowChat", key: ALWAYS_KEY },
   deny: { label: "permission.deny", key: DENY_KEY },
 };
 

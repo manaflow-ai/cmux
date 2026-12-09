@@ -163,7 +163,7 @@ test("a Cloud chat before its first send has started it can pick a permission mo
   expect(trigger()).not.toBeNull();
   await openMenu();
   expect(rows().length).toBeGreaterThan(0);
-  await act(async () => row("Bypass permissions")!.click());
+  await act(async () => row("Full access")!.click());
   await settle(() => calls.some((call) => call.method === "chat.mode"));
   expect(calls.filter((call) => call.method === "chat.mode")).toEqual([
     { method: "chat.mode", params: { modeId: "bypassPermissions" } },
