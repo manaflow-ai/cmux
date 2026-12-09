@@ -104,7 +104,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
                         job["env"]["CI_CACHE_R2_BUCKET"] = "cmux-ci-cache"
                     workflow_path.write_text(yaml.safe_dump(workflow))
                 action_path.write_text(yaml.safe_dump(action))
-                result = subprocess.run(["python3", str(fixture / "tests/test_ci_pull_request_caches_are_read_only.py")], capture_output=True, text=True)
+                result = subprocess.run(["python3", str(fixture / "tests/test_ci_pull_request_caches_are_read_only.py")], capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 with self.subTest(mutation=mutation):
                     self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
                     if mutation and mutation.startswith("next_writer_"):
@@ -158,7 +158,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
             env = {**os.environ, "GITHUB_OUTPUT": str(directory / "output"),
                    "GITHUB_STEP_SUMMARY": str(directory / "summary"),
                    "GITHUB_ACTION_PATH": str(ROOT / ".github/actions/cache-restore")}
-            subprocess.run(["bash", "-e", "-c", start["run"]], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", start["run"]], env=env, check=True, stdin=subprocess.DEVNULL)
             timestamp = (directory / "output").read_text().strip().split("=", 1)[1]
             values = {"inputs.backend": "warp", "inputs.key": "xcode-cas-quote'\n```$never_execute",
                       "steps.receipt-clock.outputs.started_ns": timestamp}
@@ -168,7 +168,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
                 values[f"steps.{route}.outputs.cache-matched-key"] = "xcode-cas-prior" if route == "github" else ""
             for name, expression in report["env"].items():
                 env[name] = values[expression.removeprefix("${{ ").removesuffix(" }}")]
-            output = subprocess.check_output(["bash", "-e", "-c", report["run"]], env=env, text=True)
+            output = subprocess.check_output(["bash", "-e", "-c", report["run"]], env=env, text=True, stdin=subprocess.DEVNULL)
             record = json.loads(output.removeprefix("CMUX_CACHE_RESTORE "))
             self.assertEqual(record["action_route"], "github-cache")
             self.assertEqual(record["requested_backend"], "warp")
