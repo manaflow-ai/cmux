@@ -147,6 +147,8 @@ nonisolated enum CmuxFeatureFlagsWire {
     struct EvalPayload: Encodable, Sendable {
         let distinctId: String
         let installId: String
+        let crashInstallId: String?
+        let commit: String?
         let channel: String
         let platform: String
         let appVersion: String
@@ -165,9 +167,12 @@ nonisolated enum CmuxFeatureFlagsWire {
     struct ExposureBatch: Encodable, Sendable {
         let distinctId: String
         let installId: String
+        let crashInstallId: String?
+        let commit: String?
         let channel: String
         let platform: String
         let appVersion: String
+        let flags: [String: CmuxEvaluatedFlag.Value]
         let exposures: [ExposureEntry]
     }
 
@@ -212,6 +217,7 @@ nonisolated enum CmuxFeatureFlagsWire {
 
     static func sendExposure(
         base: URL,
+        token: String?,
         batch: ExposureBatch,
         transport: CmuxFeatureFlagsTransport
     ) async {
@@ -220,6 +226,9 @@ nonisolated enum CmuxFeatureFlagsWire {
         request.httpMethod = "POST"
         request.timeoutInterval = 5
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         request.httpBody = body
         _ = try? await transport.send(request)
     }

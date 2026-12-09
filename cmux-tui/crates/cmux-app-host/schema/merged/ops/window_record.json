@@ -9,12 +9,12 @@
     "window_record.list": {
       "source": "local",
       "class": "read",
-      "digest": "208918165ecb774b"
+      "digest": "0ff0382b06c43371"
     },
     "window_record.put": {
       "source": "local",
       "class": "mutation",
-      "digest": "b862729e6e8cd5d5"
+      "digest": "aa3bdbfa7718571b"
     }
   }
 }
