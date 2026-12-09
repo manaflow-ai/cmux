@@ -244,6 +244,11 @@ pub struct Tracker {
     /// The newest call older than the window a read passed over, parsed at the read's end.
     #[serde(skip)]
     old_context: Option<Vec<u8>>,
+    /// The newest `compact_boundary` with `postTokens` older than the window, applied after
+    /// `old_context` so the assistant call's model/window are preserved alongside post-compaction
+    /// `context_tokens`.
+    #[serde(skip)]
+    old_compaction: Option<Vec<u8>>,
     /// Since when (unix ms) the last refresh's reads cover every file, each read to its end:
     /// None when one was not. A count whose window starts before it is lower than the truth,
     /// so it reads as unknown; the previous UTC hour needs only that hour covered, not the day.
@@ -547,6 +552,13 @@ impl Tracker {
             }
             if main && reply && !contains(line, b"\"isSidechain\":true") && at >= self.context_at {
                 self.old_context = Some(line.to_vec());
+            } else if main
+                && contains(line, b"\"type\":\"system\"")
+                && contains(line, b"\"subtype\":\"compact_boundary\"")
+                && (contains(line, b"\"postTokens\"") || contains(line, b"\"post_tokens\""))
+                && at >= self.context_at
+            {
+                self.old_compaction = Some(line.to_vec());
             }
             return;
         }
@@ -558,6 +570,10 @@ impl Tracker {
     fn settle_context(&mut self, tail: &mut Tail, now: u64, models: &Models) {
         if let Some(line) = self.old_context.take() {
             // Its id is remembered already (`claude_line`): it is the call, not a repeat of it.
+            let class = classify(Harness::Claude { main: true }, &line, &Tail::default());
+            self.take(class, tail, now, models);
+        }
+        if let Some(line) = self.old_compaction.take() {
             let class = classify(Harness::Claude { main: true }, &line, &Tail::default());
             self.take(class, tail, now, models);
         }
@@ -597,9 +613,17 @@ impl Tracker {
             Class::Counted { at, counts } => (at, counts),
         };
         match counts {
-            Counts::Compaction => {
+            Counts::Compaction { post_tokens } => {
                 if let Some(b) = self.bucket(at, now) {
                     b.compactions = b.compactions.saturating_add(1);
+                }
+                if let Some(post) = post_tokens
+                    && at >= self.context_at
+                {
+                    // Update context_tokens from postTokens so a compacted chat does not retain
+                    // its stale pre-compaction context size across retries or warnings.
+                    self.context_tokens = Some(post);
+                    self.context_at = at;
                 }
             }
             Counts::Spawn => {
@@ -750,7 +774,7 @@ enum Class {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Counts {
-    Compaction,
+    Compaction { post_tokens: Option<u64> },
     Spawn,
     Tokens(Tokens),
 }
@@ -760,7 +784,7 @@ impl Counts {
     fn key(&self) -> Key {
         match self {
             Counts::Tokens(t) => t.key.clone(),
-            Counts::Compaction | Counts::Spawn => Key::None,
+            Counts::Compaction { .. } | Counts::Spawn => Key::None,
         }
     }
 }
@@ -832,7 +856,11 @@ fn classify(harness: Harness, line: &[u8], tail: &Tail) -> Class {
         Harness::Claude { main } => match field(&record, "type").as_str() {
             Some("system") if field(&record, "subtype") == "compact_boundary" => {
                 if main {
-                    counted(Counts::Compaction)
+                    let post_tokens = record
+                        .pointer("/compactMetadata/postTokens")
+                        .or_else(|| record.pointer("/compact_metadata/post_tokens"))
+                        .and_then(Value::as_u64);
+                    counted(Counts::Compaction { post_tokens })
                 } else {
                     Class::Uncountable
                 }
@@ -886,7 +914,7 @@ fn classify(harness: Harness, line: &[u8], tail: &Tail) -> Class {
                     (Some(_), Some(model)) => Class::Model { model: model.to_owned() },
                     _ => Class::Uncountable,
                 },
-                (Some("compacted"), _) => counted(Counts::Compaction),
+                (Some("compacted"), _) => counted(Counts::Compaction { post_tokens: None }),
                 (Some("response_item"), Some("function_call" | "custom_tool_call"))
                     if field(payload, "name") == "spawn_agent" =>
                 {
@@ -1173,145 +1201,11 @@ pub fn launcher(argv: &[String]) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Whether nothing the person set decides a Claude Code session's autocompact: no
-/// `--autocompact` in its argv, no `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or
-/// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` in its env, and no settings file (its own settings.json, a
-/// project's `.claude/settings.json` or `settings.local.json` in its folder or above) that names
-/// `autoCompactWindow` or either key in its `env`. acpmux then starts it with its own
-/// window when the settings name one (`harness_limits::claude_autocompact_window`). False when
-/// its argv is not this
-/// daemon's, or settings.json cannot be read.
-pub fn claude_autocompact_unset(source: &Source) -> bool {
-    const KEYS: [&str; 2] = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"];
-    let Some(argv) = source.argv.as_deref() else { return false };
-    let env = |k: &str| source.env.get(k).cloned().or_else(|| std::env::var(k).ok());
-    if flag(argv, "--autocompact").is_some() || KEYS.iter().any(|k| env(k).is_some()) {
-        return false;
-    }
-    let Some(home) = source.home() else { return false };
-    // Its own settings, then a project's in the chat's folder or above it.
-    let project = source.cwd.ancestors().flat_map(|d| {
-        ["settings.json", "settings.local.json"].map(|name| d.join(".claude").join(name))
-    });
-    std::iter::once(home.join("settings.json")).chain(project).all(|path| {
-        let settings = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
-        };
-        let Ok(settings) = serde_json::from_slice::<Value>(&settings) else { return false };
-        field(&settings, "autoCompactWindow").is_null()
-            && KEYS.iter().all(|k| field(field(&settings, "env"), k).is_null())
-    })
-}
-
-/// Whether the harness's autocompact is capped, and at how many tokens when that is known.
-/// Claude Code: `--autocompact N`, else `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else
-/// `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` of the window, else `autoCompactWindow` in its
-/// settings.json. Codex: `-c model_auto_compact_token_limit=N`, else that key in its
-/// config.toml. Unknown when its argv is not this daemon's, or a value or file that would
-/// decide it cannot be read; `auto` and an absent setting are no cap.
-pub fn autocompact(source: &Source, window: Option<u64>) -> (Autocompact, Option<u64>) {
-    let capped =
-        |n: Option<u64>| n.map_or((Autocompact::Unknown, None), |n| (Autocompact::Capped, Some(n)));
-    let value = |text: &str| match text.trim().trim_matches('"') {
-        t if t.eq_ignore_ascii_case("auto") => (Autocompact::Uncapped, None),
-        t => capped(tokens(t)),
-    };
-    let Some(argv) = source.argv.as_deref() else { return (Autocompact::Unknown, None) };
-    let env = |k: &str| source.env.get(k).cloned().or_else(|| std::env::var(k).ok());
-    // A file the harness reads at start: absent is no setting; unreadable is unknown.
-    let read = |name: &str| match source.home().map(|h| std::fs::read(h.join(name))) {
-        Some(Ok(bytes)) => Ok(Some(bytes)),
-        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        _ => Err(()),
-    };
-    match source.family.as_str() {
-        "claude" => {
-            if let Some(v) = flag(argv, "--autocompact") {
-                return value(&v);
-            }
-            if let Some(v) = env("CLAUDE_CODE_AUTO_COMPACT_WINDOW") {
-                return value(&v);
-            }
-            if let Some(pct) = env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE") {
-                return match pct.trim().parse::<f64>().ok().filter(|p| *p > 0.0 && *p < 100.0) {
-                    Some(pct) => {
-                        (Autocompact::Capped, window.map(|w| whole_tokens(w as f64 * pct / 100.0)))
-                    }
-                    None => (Autocompact::Unknown, None),
-                };
-            }
-            let Ok(settings) = read("settings.json") else { return (Autocompact::Unknown, None) };
-            let Some(settings) = settings else { return (Autocompact::Uncapped, None) };
-            let Ok(settings) = serde_json::from_slice::<Value>(&settings) else {
-                return (Autocompact::Unknown, None);
-            };
-            match field(&settings, "autoCompactWindow") {
-                Value::Null => (Autocompact::Uncapped, None),
-                Value::Number(n) => capped(n.as_u64()),
-                Value::String(s) => value(s),
-                _ => (Autocompact::Unknown, None),
-            }
-        }
-        "codex" => {
-            const KEY: &str = "model_auto_compact_token_limit";
-            let from_argv = argv.windows(2).rev().find_map(|w| {
-                let [flag, value] = w else { return None };
-                let value = (flag == "-c" || flag == "--config").then_some(value)?;
-                let (key, value) = value.split_once('=')?;
-                (key.trim() == KEY).then(|| value.trim().to_owned())
-            });
-            if let Some(v) = from_argv {
-                return capped(tokens(&v));
-            }
-            let Ok(config) = read("config.toml") else { return (Autocompact::Unknown, None) };
-            let Some(config) = config else { return (Autocompact::Uncapped, None) };
-            let Ok(config) = String::from_utf8(config) else { return (Autocompact::Unknown, None) };
-            // Top-level keys only: the first `[table]` ends them.
-            let set =
-                config.lines().take_while(|l| !l.trim_start().starts_with('[')).find_map(|l| {
-                    let (key, value) = l.split_once('=')?;
-                    (key.trim() == KEY).then(|| value.split('#').next().unwrap_or("").to_owned())
-                });
-            set.map_or((Autocompact::Uncapped, None), |v| capped(tokens(&v)))
-        }
-        _ => (Autocompact::Unknown, None),
-    }
-}
-
-/// The value of `--name V` or `--name=V`, the last one given.
-fn flag(argv: &[String], name: &str) -> Option<String> {
-    let mut found = None;
-    for (i, arg) in argv.iter().enumerate() {
-        if arg == name {
-            found = argv.get(i.saturating_add(1)).cloned();
-        } else if let Some(v) = arg.strip_prefix(name).and_then(|r| r.strip_prefix('=')) {
-            found = Some(v.to_owned());
-        }
-    }
-    found
-}
-
-/// A token count as the harnesses take one: `200000`, `200k`, `1M`, `1_000_000`; `auto` and
-/// anything else is None.
-fn tokens(text: &str) -> Option<u64> {
-    let t = text.trim().trim_matches('"').replace('_', "").to_ascii_lowercase();
-    let (digits, scale) = match t.strip_suffix('k') {
-        Some(d) => (d, 1_000.0),
-        None => t.strip_suffix('m').map_or((t.as_str(), 1.0), |d| (d, 1_000_000.0)),
-    };
-    let n = digits.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0)?;
-    Some(whole_tokens(n * scale))
-}
-
-/// A token count from a computed one: its whole part, saturating at the ends.
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "f64 to u64 `as` drops the fraction and saturates; a token count wants just that"
-)]
-fn whole_tokens(n: f64) -> u64 {
-    n as u64
-}
+#[path = "usage_stats_autocompact.rs"]
+mod autocompact_cfg;
+#[cfg(all(test, acpmux_tests_rest))]
+use autocompact_cfg::tokens;
+pub use autocompact_cfg::{autocompact, claude_autocompact_unset};
 
 /// A record's `"timestamp":"…"` found without parsing the line: Claude Code writes it on
 /// every line, after the message, so the last one is the record's own.

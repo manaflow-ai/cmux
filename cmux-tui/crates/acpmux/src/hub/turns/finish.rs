@@ -198,9 +198,14 @@ impl Hub {
         // A turn its agent genuinely ended well clears the chat's rate-limit strikes
         // (`rate_hold.rs`) and prior exit line (`exit_reason.rs`). Evaluated after in-band
         // harness failure promotion so an Antigravity or Codex in-band 429 never resets strikes.
+        // Auto-resume's own pre-continuation `/compact` turn (`compact_first`) must not clear
+        // strikes: if the gateway admits `/compact` while still rejecting the continuation,
+        // resetting strikes defeats rate-hold backoff and causes an infinite retry loop.
         if matches!(&result, Ok(v) if v.get("stopReason").and_then(Value::as_str) != Some("cancelled"))
         {
-            self.rate_turn_ok(session);
+            if !Self::is_compaction_turn(session, turn_id, prompt_id) {
+                self.rate_turn_ok(session);
+            }
             session.exit_line.lock().unwrap_or_else(|e| e.into_inner()).turn_ended_well();
         }
         // The agent messages that went in with it go back before anything here waits, so one sent

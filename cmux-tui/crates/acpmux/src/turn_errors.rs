@@ -32,10 +32,14 @@ pub fn is_limit_error(message: &str) -> bool {
 pub(crate) fn is_usage_limit_error(message: &str) -> bool {
     let m = message.to_lowercase();
     // The gateway's whole pool was spent ("Request rejected (429) · no non-exhausted claude
-    // accounts available"): capacity, whatever status it carries, not this account's limit.
-    // Read as a rate limit, a Cloud chat's first turn ended `chat.turn_failed` instead of being
-    // waited out (probe cloud-chat-replies-production, 2026-11-29 11:30Z, 12:42Z).
-    if is_capacity_error(message) && m.contains("no non-exhausted") {
+    // accounts available", or "Request rejected (429) · Background budget spent: ..."):
+    // capacity, whatever status it carries, not this account's limit. Read as a rate limit,
+    // a Cloud chat's first turn ended `chat.turn_failed` instead of being waited out (probe
+    // cloud-chat-replies-production, 2026-11-29 11:30Z, 12:42Z), and background-budget 429s
+    // triggered `compact_first` loops instead of waiting for capacity (2026-12-04).
+    if is_capacity_error(message)
+        && (m.contains("no non-exhausted") || m.contains("background budget spent"))
+    {
         return false;
     }
     (m.contains("reached your") && m.contains("limit"))

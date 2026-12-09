@@ -43,6 +43,7 @@ export function isCapacity(message: string): boolean {
     m.includes("overloaded") ||
     m.includes("at capacity") ||
     m.includes("no non-exhausted") ||
+    m.includes("background budget spent") ||
     m.includes("at its call limit")
   );
 }

@@ -35,6 +35,9 @@ pub fn is_capacity(message: &str) -> bool {
         || m.contains("overloaded")
         || m.contains("at capacity")
         || m.contains("no non-exhausted")
+        // SR2 gateway background-budget refusal (429): pool-level pacing to protect interactive
+        // reserve, not an individual account's rate limit.
+        || m.contains("background budget spent")
         // The cmux-platform worker gateway's own ceiling (2026-11-23): "502 the gateway is at
         // its call limit; retry". Capacity, not a dropped connection.
         || m.contains("at its call limit")
@@ -100,7 +103,7 @@ mod tests {
             assert_eq!(retry_after(message), wait, "retry_after({message})");
             rows += 1;
         }
-        assert_eq!(rows, 12, "cases.tsv rows");
+        assert_eq!(rows, 13, "cases.tsv rows");
     }
 
     #[test]

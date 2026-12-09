@@ -126,6 +126,7 @@ const CAPACITY: &[&str] = &[
     "API Error: 503 no non-exhausted claude accounts available. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (sr2-gateway.tail137216.ts.net:4016). (error type server_error, HTTP 503 Service Unavailable)",
     "API Error: 503 no non-exhausted claude accounts available, next account frees up in 50m (retry after 2401s). This is a server-side issue, usually temporary. Try again in a moment.",
     "API Error: 503 no non-exhausted claude accounts available, next account frees up in 7m (retry after 429s).",
+    "API Error: 429 · Background budget spent: reserving the pool for interactive chats; retry after 300s (retry_after_ms=60000, queue_eta=300s)",
     "API Error: 502 the gateway is at its call limit; retry",
     "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
     "Selected model is at capacity.",

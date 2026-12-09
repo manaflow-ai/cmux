@@ -113,6 +113,52 @@ fn a_claude_transcript_counts_each_message_once_and_reads_only_what_was_appended
 }
 
 #[test]
+fn a_claude_compact_boundary_with_post_tokens_updates_context_tokens() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    let now = ms("2026-10-30T12:00:00Z");
+    append(
+        &path,
+        &[
+            assistant("msg_big", "2026-10-30T11:00:00Z", usage(10, 0, 260_000, 100), false),
+            json!({"type": "system", "subtype": "compact_boundary", "timestamp": "2026-10-30T11:30:00Z",
+                "compactMetadata": {"trigger": "manual", "preTokens": 260_010, "postTokens": 15_450}}),
+        ],
+    );
+    let mut tracker = Tracker::default();
+    let stats = tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(stats.context_tokens, Some(15_450));
+    assert_eq!(stats.compactions24h, Some(1));
+
+    // A later assistant call updates context_tokens from the post-compaction baseline.
+    append(
+        &path,
+        &[assistant("msg_after", "2026-10-30T11:45:00Z", usage(50, 0, 18_000, 100), false)],
+    );
+    let stats = tracker.refresh(&source, now, &models()).unwrap();
+    assert_eq!(stats.context_tokens, Some(18_050));
+
+    // Older-than-24h fast path: a compact_boundary with postTokens updates context_tokens while
+    // keeping the earlier assistant call's model/window, and a user line quoting those keys does
+    // not clobber context_tokens.
+    let home_old = tempfile::tempdir().unwrap();
+    let (source_old, path_old) = claude(home_old.path());
+    append(
+        &path_old,
+        &[
+            assistant("msg_old", "2026-10-28T11:00:00Z", usage(10, 0, 300_000, 100), false),
+            json!({"type": "system", "subtype": "compact_boundary", "timestamp": "2026-10-28T11:30:00Z",
+                "compactMetadata": {"trigger": "auto", "preTokens": 300_010, "postTokens": 19_200}}),
+            json!({"type": "user", "timestamp": "2026-10-28T11:31:00Z",
+                "message": {"content": "quoted compact_boundary with \"postTokens\": 999"}}),
+        ],
+    );
+    let stats_old = Tracker::default().refresh(&source_old, now, &models()).unwrap();
+    assert_eq!(stats_old.context_tokens, Some(19_200));
+    assert_eq!(stats_old.context_window, Some(1_000_000));
+}
+
+#[test]
 fn transcripts_outside_their_folder_are_found_through_one_shared_listing() {
     // Claude: the cwd's folder has none; another project folder has it, plain or compressed.
     let home = tempfile::tempdir().unwrap();
@@ -834,7 +880,7 @@ fn every_record_kind_is_classified_the_same_timed_or_not() {
         Class::Uncountable => "uncountable",
         Class::Duplicate => "duplicate",
         Class::Lost { .. } => "lost",
-        Class::Counted { counts: Counts::Compaction, .. } => "compaction",
+        Class::Counted { counts: Counts::Compaction { .. }, .. } => "compaction",
         Class::Counted { counts: Counts::Spawn, .. } => "spawn",
         Class::Counted { counts: Counts::Tokens(_), .. } => "tokens",
     };
