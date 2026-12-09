@@ -123,6 +123,55 @@ struct ClosedTabLooksTests {
         #expect(store.mirrorViolations.isEmpty)
     }
 
+    /// A terminal tab the person named. The daemon lists the reopened tab without the name and renames it one event
+    /// later (cmux-tui `closed_history.rs`: the tab is made, then `restore_tab_details`), so the tab that took the
+    /// stand-in's place showed the new shell's title for that event (tab-close/reopen-keeps-name).
+    @Test func aNamedTerminalTabComesBackUnderItsNameInTheApplyThatListsIt() throws {
+        let store = DaemonStore()
+        let named = ResourceID(rawValue: "tab_6")
+        var closedRecord = Self.tab(Self.notes)
+        closedRecord.name = "Build log"
+        store.apply(snapshot: Self.tree([Self.tab(Self.first), Self.tab(Self.page), closedRecord]))
+        try #require(store.intendClose([Self.notes]) != nil, "setup: the close found no tab")
+        store.apply(snapshot: Self.tree(afterTheClose: true, [Self.tab(Self.first), Self.tab(Self.page)]))
+        let item = ClosedItem(id: "closed_3", kind: .tab, paneID: Self.paneResource, index: 2,
+                              screens: [ClosedItem.Screen(tabs: [ClosedItem.Tab(kind: "terminal")])])
+        let look = try #require(store.closedLook(of: item), "setup: the store kept no record of the closed terminal tab")
+        try #require(look.snapshot.name == "Build log", "setup: the kept record's name is \(look.snapshot.name ?? "none")")
+        // The stand-in, as `ReopenedTabCommand` makes it: the closed tab's title and name.
+        let standIn = ProvisionalTab(), transaction = ClientTransactionID.generate()
+        var record = standIn.terminal(TerminalID.generate(), cwd: nil)
+        record.title = look.snapshot.title
+        record.name = look.snapshot.name
+        store.intend(.createTab(pane: Self.pane, provisional: record), transaction: transaction)
+        store.reopens(look, by: transaction)
+        let pane = try #require(store.pane(Self.pane), "the store has no pane")
+        let before = pane.tabs.first { $0.surface == standIn.surface }?.displayTitle
+        try #require(before == "Build log", "setup: the stand-in shows \(before ?? "nothing"), not the name")
+
+        // The daemon's tab under the closed tab's id as it is first listed: a new shell's title, no name.
+        let made = SurfaceID(rawValue: 9)
+        let listed = TabSnapshot(surface: made, tabResourceID: named, kind: .pty, title: "~")
+        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .tabAdded(TabDelta(
+            workspace: WorkspaceHandle(rawValue: 1), screen: ScreenID(rawValue: 2), pane: Self.pane, surface: made,
+            index: 2, entity: listed, clientTransactionID: nil)))])
+        let inPane = try Self.tabs(store)
+        #expect(inPane == [Self.first, Self.page, made], "the pane lists \(inPane): want the daemon's tab alone, at its index")
+        let shown = store.tab(surface: made)?.displayTitle
+        #expect(shown == "Build log", "the reopened tab shows \(shown ?? "nothing") in the apply that lists it: want the name it closed with")
+
+        // The daemon's rename, one event later, says the same name: nothing changes.
+        var renamed = listed
+        renamed.name = "Build log"
+        _ = store.apply(batch: [DaemonEventEnvelope(sequence: 2, event: .tabRenamed(TabDelta(
+            workspace: WorkspaceHandle(rawValue: 1), screen: ScreenID(rawValue: 2), pane: Self.pane, surface: made,
+            index: 2, entity: renamed, clientTransactionID: nil)))])
+        let after = store.tab(surface: made)?.displayTitle
+        #expect(after == "Build log", "after the daemon's rename the tab shows \(after ?? "nothing")")
+        #expect(store.reopenLanded(transaction, tab: named, through: 2) == made)
+        #expect(store.mirrorViolations.isEmpty)
+    }
+
     @Test func aTabUnderAnotherIdIsPairedByTheReply() throws {
         let store = Self.store()
         let (standIn, transaction) = try Self.reopening(store)
