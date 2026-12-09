@@ -882,6 +882,11 @@ path = "tests/test_mobile_live_tests_guard_ios_only_types.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_mobilekit_linux_os_import_guarded.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_mobilekit_linux_os_import_guarded.py"
+
+[[test]]
 path = "tests/test_move_inline_tests.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_move_inline_tests.py"
