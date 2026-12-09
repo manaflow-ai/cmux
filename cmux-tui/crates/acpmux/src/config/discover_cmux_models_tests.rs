@@ -13,8 +13,9 @@ fn signed_in_cmux_models_are_built_in_on_the_platform_the_app_runs_against() {
     add_cmux_models(&mut found, Some("/bin/claude".into()), "/App/bin/cmux", prod());
     let cmux = &found[CMUX_MODELS_PROFILE];
     assert_eq!(cmux.kind, HarnessKind::ClaudeStdio);
-    // The profile Settings' cmux models add writes: Claude Code with only the helper as settings.
-    let helper = byo_endpoint::cmux_models_helper("/App/bin/cmux");
+    // Claude Code with only the helper as settings: Settings' add's helper with `--inference`, so a signed-out
+    // Mac gets its free lease from the app.
+    let helper = cmux_models_inference_helper("/App/bin/cmux");
     assert_eq!(
         cmux.argv,
         vec![
@@ -23,12 +24,12 @@ fn signed_in_cmux_models_are_built_in_on_the_platform_the_app_runs_against() {
             byo_endpoint::cmux_models_settings(&helper)
         ]
     );
-    assert!(cmux.argv[2].contains("auth token"), "{:?}", cmux.argv);
+    assert!(cmux.argv[2].contains("auth token --inference"), "{:?}", cmux.argv);
     let base = byo_endpoint::cmux_models_base(Backend::Production.platform());
     assert!(byo_endpoint::is_cmux_models_url(&base));
     assert_eq!(cmux.env["ANTHROPIC_BASE_URL"], base);
     assert_eq!(cmux.env["ANTHROPIC_MODEL"], CMUX_MODELS_DEFAULT_MODEL);
-    assert_eq!(cmux.env[byo_endpoint::CMUX_HELPER_TTL_ENV], byo_endpoint::CMUX_HELPER_TTL_MS);
+    assert_eq!(cmux.env[byo_endpoint::CMUX_HELPER_TTL_ENV], CMUX_MODELS_HELPER_TTL_MS);
     // An endpoint harness: no family or global route rewrites it, and the picker reads it as cmux.
     assert_eq!(byo_endpoint::Kind::of_env(&cmux.env), Some(byo_endpoint::Kind::Anthropic));
     assert_eq!(cmux.model.as_deref(), Some("particle-ai/particle-1"));

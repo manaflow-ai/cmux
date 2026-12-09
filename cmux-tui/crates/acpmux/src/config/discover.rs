@@ -45,6 +45,17 @@ pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
 pub const CMUX_MODELS_DEFAULT_MODELS: &[(&str, &str)] =
     &[(CMUX_MODELS_DEFAULT_MODEL, "Particle-1")];
 
+/// The built-in harness's `apiKeyHelper`: Settings' cmux models helper with `--inference`
+/// (`cmux auth token --inference`), which the app answers like the plain one signed in and, signed out,
+/// with this Mac's free Particle lease (about two minutes) when it offers one.
+pub fn cmux_models_inference_helper(cmux: &str) -> String {
+    format!("{} --inference", crate::byo_endpoint::cmux_models_helper(cmux))
+}
+
+/// How long the built-in harness's Claude Code keeps a token: under the free lease's two minutes, so a
+/// cached lease is never sent after it ends (the app hands one out only with more than this left).
+pub const CMUX_MODELS_HELPER_TTL_MS: &str = "60000";
+
 /// The cmux platform origin for the built-in `cmux` models harness:
 /// 1. `CMUX_PLATFORM_ORIGIN` / `CMUX_PLATFORM_URL` (`platform_origin_from`), else
 /// 2. `CMUX_NEXT_CLOUD_BACKEND` matched as a known owner API, platform origin, or backend name, else
@@ -113,9 +124,10 @@ pub fn add_cmux_models(
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
             .collect();
-    env.insert(byo::CMUX_HELPER_TTL_ENV.to_owned(), byo::CMUX_HELPER_TTL_MS.to_owned());
+    // `--inference`: signed out, the app answers with this Mac's free Particle lease when it offers one.
+    env.insert(byo::CMUX_HELPER_TTL_ENV.to_owned(), CMUX_MODELS_HELPER_TTL_MS.to_owned());
     env.insert(byo::OWN_ENDPOINT_KEY.to_owned(), byo::Kind::Anthropic.marker().to_owned());
-    let settings = byo::cmux_models_settings(&byo::cmux_models_helper(cmux_cli));
+    let settings = byo::cmux_models_settings(&cmux_models_inference_helper(cmux_cli));
     found.insert(
         CMUX_MODELS_PROFILE.to_owned(),
         HarnessProfile {
