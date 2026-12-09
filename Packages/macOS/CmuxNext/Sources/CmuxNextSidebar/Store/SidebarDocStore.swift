@@ -86,6 +86,8 @@ public final class SidebarDocStore {
     @ObservationIgnored public internal(set) var shownVersion: UInt64 = 0
 
     @ObservationIgnored let mirror: SidebarMirror
+    /// The `marks` op's answers for the rows an arrange listed (`SidebarDocProjection.arrange`), kept across sets.
+    @ObservationIgnored let marks = RustSidebarDocMarks()
     @ObservationIgnored private let remote: (any SidebarDocRemote)?
     /// Why the person's own change was refused or failed (the refusal HUD); a change nobody here made is only logged.
     @ObservationIgnored public var onRefused: @MainActor (String) -> Void = { _ in }
