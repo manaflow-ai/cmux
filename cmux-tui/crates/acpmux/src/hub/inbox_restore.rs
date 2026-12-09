@@ -347,35 +347,9 @@ impl Hub {
         session: &Session,
         prompt_id: &str,
     ) -> Option<super::super::queue::Answer> {
-        let names = |m: &Value| {
-            let ids = m.get("promptIds").and_then(Value::as_array);
-            ids.is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(prompt_id)))
-        };
-        let (mut found, mut removed, mut noticed) = (false, false, false);
-        let mut surge_thread = None;
-        let mut answer: Option<super::super::queue::Answer> = None;
-        let kinds = INBOX_ANSWER_KINDS;
-        // Only the records naming it are read whole: by `promptId`, or in a list of prompts
-        // (`promptIds`, which the head holds: a coordinator's every resend read all its notices).
-        let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
-            h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
-        };
-        let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut |e: EventRecord| {
-            let own = e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id);
-            match e.kind.as_str() {
-                "inbox" if own => {
-                    found = true;
-                    if e.msg.get("surgeHeld") == Some(&Value::Bool(true)) {
-                        surge_thread = e.msg.get("threadId").cloned();
-                    }
-                }
-                "inbox_removed" if own => removed = true,
-                "inbox_noticed" if names(&e.msg) => noticed = true,
-                "inbox_answered" if names(&e.msg) => answer = answered_record(&e.msg).map(|a| a.1),
-                _ => {}
-            }
-            true
-        });
+        // Read past the records an earlier resend of the chat read only (`inbox_ledger.rs`).
+        let super::ledger::Facts { found, removed, noticed, surge_thread, answer } =
+            self.inbox_facts(session, prompt_id);
         if !found {
             return None;
         }

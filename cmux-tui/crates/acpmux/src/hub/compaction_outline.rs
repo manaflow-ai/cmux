@@ -118,12 +118,21 @@ impl Hub {
     }
 
     /// The `compaction_outline` record for the summary at `summary_seq`.
-    fn compaction_outline_record(
+    pub(in crate::hub) fn compaction_outline_record(
         &self,
         session: &Session,
         summary_seq: u64,
     ) -> anyhow::Result<Value> {
         let store = self.pack_store(&session.id)?;
+        // A pack short of the summary is sealed on first (`pack_as_it_grows.rs`): a trusted pack
+        // reads only the log's records past its last sealed segment, where packing through the
+        // summary read the whole log again on every compaction of a long chat. An untrusted pack
+        // or a log rewritten since (its stamp) packs whole there, as here before. Before the
+        // turn: the seal takes it.
+        let short = pack::Manifest::load(&store, &session.id).ok().flatten();
+        if short.is_none_or(|m| packed_through(&m) < summary_seq) {
+            let _ = self.seal_pack(&session.id);
+        }
         let work = scratch_dir("outline");
         let _turn = PackTurn::take(&session.id);
         // A pack that already holds the summary (a `fresh` read packed past it) is kept: packing
@@ -356,6 +365,17 @@ impl Hub {
         })?;
         Ok(found)
     }
+}
+
+/// [`outline_record`] of the pack `manifest` names, for the pack tests.
+#[cfg(test)]
+pub(in crate::hub) fn outline_record_for_tests(
+    store: &pack::Store,
+    manifest: pack::Manifest,
+    session: &str,
+    summary_seq: u64,
+) -> Value {
+    outline_record(&pack::Pack::with_manifest(store, manifest), session, summary_seq).unwrap()
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
