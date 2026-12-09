@@ -872,6 +872,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func show(store: AgentChatStore) {
         guard store !== self.store else { return }
         topJump = nil
+        firstPageAsked = false
         seekLands = false
         layout.room = (0, 0)
         self.store.hidden(by: self)
@@ -973,7 +974,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             return
         }
         // Newer turns on disk come back the same way, toward the reader scrolling down.
-        if steady != nil, readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.newerOnDisk > 0,
+        if steady != nil, readsAhead, source.pagesHistory, loaded, !surface.holdsTranscript, store.hasNewerHistory,
            !store.isLoadingNewer, steadyWaitingBelow == 0 {
             let screensBelow = screensToRows(.down)
             if screensBelow.isFinite, screensBelow < AgentChatStore.readAheadScreens { store.loadNewer() }
@@ -1022,7 +1023,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     /// Whether newer turns wait on disk below the last row (the list's end is not the chat's).
-    var endsBeforeNewest: Bool { source.pagesHistory && store.newerOnDisk > 0 }
+    var endsBeforeNewest: Bool { source.pagesHistory && store.hasNewerHistory }
 
     /// The reader goes to the newest turn (Jump to bottom): with newer turns on disk, the list
     /// becomes the newest turns at once, and what the reader left is older history.
@@ -1043,9 +1044,32 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// called when it is in. False: the first turn is in memory (or still on the Mac), and the
     /// list scrolls there.
     func showOldest(_ landed: @escaping () -> Void) -> Bool {
-        guard steady != nil, source.pagesHistory, loaded, store.collapseToOldest() else { return false }
+        guard steady != nil, source.pagesHistory, loaded, store.collapseToOldest() || store.showFirstPage() else { return false }
         topJump = landed
         return true
+    }
+
+    /// Whether turns before the first one in the list are elsewhere (on disk, on the Mac) and a
+    /// jump to the top can show the chat's first page in their place (`showOldest`), now or once
+    /// it is read. False: the first turn is in the list, or this list pages another way.
+    var pagesToTop: Bool { steady != nil && source.pagesHistory && loaded && store.hasEarlierHistory }
+
+    /// The chat's first page is read ahead once the chat has been open for a moment
+    /// (`AgentChatStore.readFirstPageAhead`), so a jump to the top has it.
+    private var firstPageAsked = false
+    static let firstPageDelay: Duration = .milliseconds(1500)
+
+    private func readFirstPageAheadOnce() {
+        guard !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
+        #if DEBUG
+        // The bench's jump before the first page is read: `CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`.
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return }
+        #endif
+        firstPageAsked = true
+        Task(priority: .utility) { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.firstPageDelay)
+            self?.store.readFirstPageAhead()
+        }
     }
 
     // MARK: Edge spinners
@@ -1088,7 +1112,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         #endif
         let older = store.hasEarlierHistory || waitingAbove
-        let newer = store.newerOnDisk > 0 || waitingBelow
+        let newer = store.hasNewerHistory || waitingBelow
         let first = layout.items.first?.gap ?? 0
         let before = older ? ChatEdgeSpinners.block - first : 0
         let after = newer ? max(0, ChatEdgeSpinners.blockBottom - layout.trailingGap) : 0
@@ -1158,7 +1182,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             top = .phone
         }
         var bottom = ChatEdgeSpinners.Wait.none
-        if (store.isLoadingNewer && !(store.isSeeking && overBefore)) || steadyWaitingBelow > 0 { bottom = .phone }
+        if store.isLoadingNewerFromMac {
+            bottom = .mac
+        } else if (store.isLoadingNewer && !(store.isSeeking && overBefore)) || steadyWaitingBelow > 0 {
+            bottom = .phone
+        }
 
         let side = ChatEdgeSpinners.side, inner = ChatEdgeSpinners.inner
         var topCenter: CGPoint?
@@ -1420,6 +1448,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
             _ = store.newerOnDisk
+            _ = store.onFirstPage
             _ = store.startLabels
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
@@ -1490,10 +1519,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         // A reader back on the newest turn (a prompt sent, a chat opened again) with newer turns
         // on disk: the window they were reading becomes older history (`collapseToNewest`).
-        if source.pagesHistory, surface.following, store.newerOnDisk > 0 { store.collapseToNewest() }
+        if source.pagesHistory, surface.following, store.hasNewerHistory { store.collapseToNewest() }
         // Jump to top is reading the chat's first page off disk: the rows the reader left stay
         // until it lands, so the page changes once and never shows empty.
-        if source.pagesHistory, store.newerOnDisk > 0, store.isLoadingNewer, store.shownTurns.isEmpty { return }
+        if source.pagesHistory, store.hasNewerHistory, store.isLoadingNewer, store.shownTurns.isEmpty { return }
         var turns = source.turns()
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
@@ -1501,7 +1530,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                  || ChatStreamPace.reducesMotion)
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
-        let endsEarly = source.pagesHistory && store.newerOnDisk > 0
+        let endsEarly = source.pagesHistory && store.hasNewerHistory
         let buildStart = CACurrentMediaTime()
         var built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
                                   askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
@@ -1844,6 +1873,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         #endif
         loaded = true
+        readFirstPageAheadOnce()
         if seekLands, !ids.isEmpty, !store.isSeeking { seekLands = false }
         if let landed = topJump, !ids.isEmpty {
             topJump = nil

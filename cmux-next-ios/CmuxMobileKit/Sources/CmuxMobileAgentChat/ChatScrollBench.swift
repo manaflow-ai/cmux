@@ -52,6 +52,8 @@ final class ChatScrollBench: NSObject {
         /// Jump to top is still going on to the chat's first turn: each older page that goes in
         /// above puts the reader on its first row.
         var goesToTop: () -> Bool
+        /// Jump to top's one-screen motion is running, or the jump waits for the chat's first page.
+        var topBusy: () -> Bool
     }
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
@@ -163,6 +165,9 @@ final class ChatScrollBench: NSObject {
         /// The `knob` pass: where the indicator was put, and what showed there.
         var knob: [String: Any]?
         var landedOnFirstTurn: Bool?
+        /// Where the chat's first page was when Jump to top was asked: `disk` (this phone's),
+        /// `kept` (read ahead from the Mac), `wait` (still on the Mac), `memory` (in the list).
+        var topRoute: String?
         /// After a jump or a status-bar tap, by the rows as drawn (a row on screen in two frames running):
         /// frames they moved, how far in all, the times they turned back, frames with no row in common
         /// (a cut), and when they last moved.
@@ -719,6 +724,9 @@ final class ChatScrollBench: NSObject {
                 jumpAt = now
                 landRun = 0
                 landAt = nil
+                if toTop {
+                    stats.topRoute = store.oldestOnDisk ? "disk" : store.firstPageHeld ? "kept" : store.hasEarlierHistory ? "wait" : "memory"
+                }
                 // Tapped while the fling before it still runs, when there was one.
                 port.jump(toTop)
                 scrollView.benchTracking = false
@@ -728,7 +736,7 @@ final class ChatScrollBench: NSObject {
                 if abs(offset - lastOffset) > 0.01 { lastDelta = offset - lastOffset }
                 noteRowMotion(rows, offset: offset, elapsedMs: (now - jumpAt) * 1000)
                 let landed = toTop
-                    ? firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
+                    ? !port.topBusy() && firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom)
                     // A streaming answer grows under the reader, and the follow rises to it over a few
                     // frames: within a line or two of the end is landed.
                     : (surface.following && abs(offset - maxOffset) < (store.isRunning ? 60 : 1) && !list.endsBeforeNewest)
@@ -1142,6 +1150,7 @@ final class ChatScrollBench: NSObject {
                                        "lastMoveMs": num(stats.lastMoveMs, 0)]
             if let ms = stats.landMs { jump["landMs"] = num(ms, 0) }
             if toTop, let first = stats.landedOnFirstTurn { jump["firstTurn"] = first }
+            if toTop, let route = stats.topRoute { jump["firstPage"] = route }
             if let end = stats.endFromTopPt { jump["endFromTopPt"] = num(end, 0) }
             if let following = stats.endFollowing { jump["endFollowing"] = following }
             if let route = stats.tapRoute { jump["route"] = route }

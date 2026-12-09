@@ -5,17 +5,23 @@ import Testing
 import UIKit
 @testable import CmuxMobileAgentChat
 
-/// Jump to top with turns before the first one shown still on the Mac. The jump landed on the
-/// first row loaded; the older page then went in above it, held in place, so the reader who asked
-/// for the top was left a page short of it, once per page (2026-12-06, the hitch loop's open
-/// items). The jump now goes on: each older page that lands puts the reader on its first row and
-/// the page before it is asked for, until the chat's first turn is shown. A jump to the newest
-/// row ends it.
+/// Jump to top with turns before the first one shown still on the Mac. The jump used to go on
+/// through each older page as it landed (2026-12-06), which read and laid out every page of the
+/// chat on the way and looked forced (Aziz, 2026-12-08). Now the chat's first page is read on its
+/// own (`AgentSessionSource.loadFirstPage`), and the jump shows it in one step: no older page is
+/// asked for, the turns the reader left stay held after it, and the turns between are read
+/// forward only as the reader scrolls down. A jump to the newest row puts the turns held back.
 @MainActor
 @Suite(.serialized) struct ChatJumpToTopOlderPageTests {
     final class Paging: AgentSessionSource {
         let summary = AgentSessionSummary(id: "s", name: "S", harness: "codex", agentName: "Codex", cwd: "~", workspaceTitle: "w", macName: "m")
         var asks = 0
+        var firstPageAsks = 0
+        var forwardAsks = 0
+        var left = 0
+        func loadFirstPage() { firstPageAsks += 1 }
+        func loadAfterFirstPage() { forwardAsks += 1 }
+        func leaveFirstPage() { left += 1 }
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}
         func loadEarlierHistory() { asks += 1 }
@@ -69,52 +75,66 @@ import UIKit
         return chat
     }
 
-    @Test func theJumpGoesOnThroughEachOlderPageToTheChatsFirstTurn() async throws {
-        let chat = try await chat()
-        defer { chat.window.isHidden = true }
-        chat.controller.scrollTranscript(toTop: true, animated: false)
-        await chat.frames(6)
-        #expect(chat.fromTop < 2, "the jump lands on the first row loaded: \(chat.fromTop) pt from the top")
-        #expect(chat.source.asks >= 1, "the jump asks for the page before the first turn shown")
-
-        // The page before it lands: the reader is put on its first row, and the next is asked for.
-        var asked = chat.source.asks
-        var height = chat.scroll.contentSize.height
-        chat.store.apply(.earlierPage((30..<60).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
-        await chat.until(taller: height + 1500)
-        await chat.frames(6)
-        try #require(chat.scroll.contentSize.height >= height + 1500, "the older page went in: \(height) -> \(chat.scroll.contentSize.height)")
-        #expect(chat.store.turns.first?.id == "t30")
-        #expect(chat.fromTop < 2, "after the older page the reader is \(chat.fromTop) pt below the top")
-        #expect(chat.source.asks > asked, "the page before that one is asked for")
-
-        // The chat's first page lands: the reader is on the chat's first turn, and nothing more is asked.
-        asked = chat.source.asks
-        height = chat.scroll.contentSize.height
-        chat.store.apply(.earlierPage((0..<30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: false))
-        await chat.until(taller: height + 1500)
-        await chat.frames(6)
-        try #require(chat.scroll.contentSize.height >= height + 1500, "the first page went in: \(height) -> \(chat.scroll.contentSize.height)")
-        #expect(chat.store.turns.first?.id == "t0")
-        #expect(chat.fromTop < 2, "on the chat's first turn the reader is \(chat.fromTop) pt below the top")
-        #expect(chat.source.asks == asked, "nothing is before the chat's first turn")
+    /// Frames until `done`.
+    func until(_ chat: Chat, _ done: () -> Bool) async {
+        for _ in 0 ..< 400 where !done() { await chat.frames() }
     }
 
-    /// The jump to the newest row ends it: an older page that lands later goes in above the
-    /// reader, who stays on the rows being read (the list's hold), not at the top.
-    @Test func aJumpToTheNewestRowEndsIt() async throws {
+    @Test func theJumpShowsTheFirstPageInOneStepAndAsksForNoOlderPage() async throws {
         let chat = try await chat()
         defer { chat.window.isHidden = true }
+        // Not read ahead yet: the jump asks for the first page, and for no older page.
         chat.controller.scrollTranscript(toTop: true, animated: false)
         await chat.frames(6)
-        chat.controller.scrollTranscript(toTop: false, animated: false)
-        await chat.frames(30)
-        let height = chat.scroll.contentSize.height
-        chat.store.apply(.earlierPage((30..<60).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
-        await chat.until(taller: height + 1500)
+        #expect(chat.source.firstPageAsks >= 1, "the jump asks for the chat's first page")
+        #expect(chat.source.asks == 0, "no older page is asked for on the way")
+        #expect(chat.store.turns.first?.id == "t60", "the turns held stay until the first page is here")
+
+        chat.store.apply(.firstPage((0..<8).flatMap { SmoothChatTests.turn($0) }))
+        await until(chat) { chat.store.onFirstPage && chat.fromTop < 2 && chat.scroll.contentSize.height > 200 }
         await chat.frames(6)
-        try #require(chat.scroll.contentSize.height >= height + 1500)
-        #expect(chat.fromTop > 1500, "the reader stayed \(chat.fromTop) pt below the top, on the rows being read")
+        #expect(chat.store.onFirstPage)
+        #expect(chat.store.turns.first?.id == "t0", "the window starts at the chat's first turn")
+        #expect(!chat.store.hasEarlierHistory, "nothing is before the chat's first turn")
+        #expect(chat.fromTop < 2, "the reader is \(chat.fromTop) pt below the top")
+        #expect(chat.source.asks == 0, "no older page was read to get there")
+        #expect(chat.store.turnsSeen == 68, "the 60 turns the reader left are held after the first page")
+
+        // The turns between are read forward, and meet the ones held: the chat is whole here.
+        chat.store.loadNewer()
+        #expect(chat.source.forwardAsks >= 1)
+        chat.store.apply(.forwardPage((8..<60).flatMap { SmoothChatTests.turn($0) }, done: true, failed: false))
+        #expect(!chat.store.onFirstPage)
+        #expect(!chat.store.hasEarlierHistory)
+        #expect(chat.store.turnsSeen == 120)
+        #expect(chat.store.shownTurns.first?.id == "t0")
+        #expect(chat.store.shownTurns.last?.id == "t59", "the turns read forward end where the ones held start")
+    }
+
+    /// The jump to the newest row leaves the first page: the turns held are the chat again, an
+    /// older page goes in above the reader as before, and the first page is still kept, so the
+    /// next jump to the top shows it at once.
+    @Test func aJumpToTheNewestRowLeavesTheFirstPageAndTheNextJumpHasIt() async throws {
+        let chat = try await chat()
+        defer { chat.window.isHidden = true }
+        chat.store.apply(.firstPage((0..<8).flatMap { SmoothChatTests.turn($0) }))
+        chat.controller.scrollTranscript(toTop: true, animated: false)
+        await until(chat) { chat.store.onFirstPage && chat.fromTop < 2 }
+        try #require(chat.store.onFirstPage)
+        chat.controller.scrollTranscript(toTop: false, animated: false)
+        await until(chat) { !chat.store.onFirstPage && chat.store.turns.first?.id != "t0" && chat.fromTop > 1500 }
+        await chat.frames(30)
+        #expect(!chat.store.onFirstPage)
+        #expect(chat.source.left >= 1)
+        #expect(chat.store.hasEarlierHistory, "older history is on the Mac again")
+        #expect(chat.store.turnsSeen == 60, "the first page's turns left the window: \(chat.store.turnsSeen)")
+        #expect(chat.fromTop > 1500, "the reader is on the newest rows, \(chat.fromTop) pt below the top")
+
+        chat.controller.scrollTranscript(toTop: true, animated: false)
+        await until(chat) { chat.store.onFirstPage && chat.fromTop < 2 }
+        #expect(chat.store.onFirstPage, "the first page was kept")
+        #expect(chat.store.turns.first?.id == "t0")
+        #expect(chat.source.asks == 0)
     }
 }
 #endif
