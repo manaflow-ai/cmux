@@ -1,0 +1,10 @@
+# Duration-balanced part 4 of the linux-guard Python readers. See the detector test for the partition invariant.
+[step.python-tests-reading-changes-4]
+job = "linux"
+land_gate = true
+timeout = 900
+title = "Python tests that read a changed file 4 of 4, judged against the base"
+about = "part 4 of 4 (balanced by scripts/ci/python-test-lane-seconds.json) of the linux-guard Python tests that name, import or read a path this change edits; fails only on a red the base passes"
+inputs = ["ci/steps.d/python-tests-reading-changes-4.toml", "scripts/ci/new_red_only.sh"]
+inputs_from = "ci/test-reads.txt"
+run = "scripts/ci/new_red_only.sh python-tests-reading-changes-4 -- python3 scripts/ci/python_tests_reading_changes.py --shard 4/4"

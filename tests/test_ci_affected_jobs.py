@@ -940,4 +940,8 @@ class ReplayOwnCrateTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # This long registry suite is fanned out by run_python_test_lane when the lane has parallel workers.
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    unittest_shard.main()
