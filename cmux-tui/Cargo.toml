@@ -33,6 +33,7 @@ members = [
     "crates/cmux-tailnet-front",
     "crates/cmux-tailnet-local",
     "crates/acpmux-build-id",
+    "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
     "crates/cmux-history",
@@ -42,7 +43,6 @@ members = [
     "crates/cmux-chat-index",
     "crates/cmux-apps",
     "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-cloud-environment",
     "crates/cmux-conversation",
     "crates/cmux-sync",
@@ -99,9 +99,8 @@ members = [
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
+    "crates/cmux-voice",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
@@ -132,7 +131,6 @@ members = [
     "crates/cmux-files-host",
     "crates/cmux-projection",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
@@ -266,11 +264,11 @@ default-members = [
     "crates/acpmux-list-types",
     "crates/acpmux-team-space",
     "crates/acpmux-build-id",
+    "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
     "crates/cmux-apps",
     "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-conversation",
     "crates/cmux-sync",
     "crates/cmux-live-sync",
@@ -316,8 +314,6 @@ default-members = [
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
@@ -340,7 +336,6 @@ default-members = [
     "crates/cmux-tag-cache",
     "crates/cmux-install-check",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
@@ -458,10 +453,10 @@ exclude = [
 
 [workspace.package]
 # The cmux-next version: the one source of truth for every version surface
-# (bundled CLIs, app CFBundleShortVersionString, nightly 1.0.0-nightly.<build>).
+# (bundled CLIs, app CFBundleShortVersionString, nightly 2.0.0-nightly.<build>).
 # Read by scripts/ci/nightly_version.py next-base; checked on every built app by
 # scripts/cmux-next/check-version-surfaces.sh.
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
@@ -517,7 +512,6 @@ cmux-web-route = { path = "crates/cmux-web-route" }
 cmux-projection = { path = "crates/cmux-projection" }
 cmux-bytes = { path = "crates/cmux-bytes" }
 cmux-deadline = { path = "crates/cmux-deadline" }
-cmux-cloud-phone-acp = { path = "crates/cmux-cloud-phone-acp" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
@@ -539,8 +533,6 @@ cmux-bookmarks-ops = { path = "crates/cmux-bookmarks-ops" }
 cmux-cloud-start-core = { path = "crates/cmux-cloud-start-core" }
 cmux-lifeline = { path = "crates/cmux-lifeline" }
 cmux-cloud-machine = { path = "crates/cmux-cloud-machine" }
-cmux-auto-session = { path = "crates/cmux-auto-session" }
-cmux-cloud-tasks = { path = "crates/cmux-cloud-tasks" }
 cmux-cloud-config = { path = "crates/cmux-cloud-config" }
 cmux-cloud-handlers = { path = "crates/cmux-cloud-handlers" }
 cmux-window-rules = { path = "crates/cmux-window-rules" }
@@ -768,6 +760,10 @@ quick-xml = { version = "0.41", default-features = false }
 # Ed25519 verification of the signed channel manifest (cmux-server-core).
 # ring is already in the graph through rustls; this adds no new code.
 ring = "0.17"
+# ML-DSA-87 (FIPS 204) for the hybrid signed envelope (cmux-signed-envelope src/hybrid.rs) and
+# ML-KEM. AWS-LC is FIPS 140-3 validated, ML-DSA and ML-KEM included; no aws-lc-sys bindgen,
+# the C build uses cc (no cmake or nasm on macOS or Linux).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # TCP keepalive on accepted daemon WebSocket sockets (cmux-tui-core).
 socket2 = { version = "0.6", features = ["all"] }
 snow = "0.10"
@@ -910,6 +906,16 @@ lto = "off"
 # cold, with cold builds 360 s -> 251 s). Use `debug = true` locally to step
 # through locals in a debugger.
 debug = "line-tables-only"
+
+# Proc-macro and build-script dylibs keep their symbols in dev and test builds too (see
+# [profile.release.build-override]): a host config that turns debuginfo off, such as
+# `[profile.test] debug = 0` in ~/.cargo/config.toml, makes cargo strip debuginfo
+# implicitly, and macOS 27 then refuses the macro (`E0463 can't find crate`).
+[profile.dev.build-override]
+strip = false
+
+[profile.test.build-override]
+strip = false
 
 [profile.dev.package."*"]
 opt-level = 3

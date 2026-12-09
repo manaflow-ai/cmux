@@ -7,6 +7,7 @@ import CmuxNextAgentPane
 import CmuxNextAppCore
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextCookieImport
 import CmuxNextDaemon
@@ -33,7 +34,17 @@ final class OnboardingService {
     private let presenter: OnboardingWindowPresenter
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
-    private var immersiveHost: ImmersiveOnboardingHostImpl?
+    private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
+    private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
+    /// Whether the launch's immersive onboarding already finished or was skipped during this process.
+    private(set) var immersiveFinishedThisLaunch = false
+    /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
+    private var immersiveFinishWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The empty launch workspace created by `WindowManager.restore()`, if any, so an in-onboarding classic
+    /// import can replace it cleanly just as `migrateClassicAtLaunch` does.
+    var launchFirstWorkspaceID: String?
+    /// UserDefaults for `FirstLaunchOnboarding` (injectable for tests; defaults to `.standard`).
+    var firstLaunchDefaults: UserDefaults = .standard
     let opticalScalerRegistry = OpticalScalerRegistry()
     weak var immersivePinnedController: WindowController?
     var immersiveCursorDemo = AgentCursorDemo()
@@ -232,18 +243,65 @@ final class OnboardingService {
     }
 
     func showImmersiveOnboarding(startingAt stage: ImmersiveStage = .splash, beat: TourBeat = .chat, showDevBar: Bool = false, initialBackdropAlpha: Double = 1, savedPresentationOptions: NSApplication.PresentationOptions? = nil) {
+        services.featureFlags.refreshInBackground()
         if let existing = immersiveController, existing.isPresented {
-            if showDevBar { existing.state.showDevBar = true }
+            if showDevBar { existing.state.showDevBar = true }; existing.state.isSignedInToCmux = services.cloud.isSignedIn
             existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
         }
-        let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry)
+        let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry, defaults: firstLaunchDefaults)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
-        immersiveHost = host; immersiveController = controller
+        controller.keepsAppWindowFrame = launchFirstWorkspaceID == nil || immersiveFinishedThisLaunch // only a new person's first window takes the walk's own size
+        immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
+        immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
+            read: { [weak self] in self.map { OnboardingFeatureFlags(pricingWall: $0.services.featureFlags.peekBool(.onboardingPricingWall), mobileQR: $0.services.featureFlags.peekBool(.onboardingMobileQR), cloud: $0.services.featureFlags.peekBool(.onboardingCloud)) } ?? OnboardingFeatureFlags() },
+            isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
+            refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
+            observe: { services.featureFlags.observeUpdates($0) },
+            recordExposure: { [weak self] s in _ = s == .mobileQR ? self?.services.featureFlags.bool(.onboardingMobileQR) : s == .pricingWall ? self?.services.featureFlags.bool(.onboardingPricingWall) : s == .cloud ? self?.services.featureFlags.bool(.onboardingCloud) : nil },
+            openBilling: { [weak self] plan in guard let self else { return }; Task { await self.services.paidPlanUpgrade(open: { NSWorkspace.shared.openInForeground($0) }).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) } }, // task-owner: one upgrade start
+            signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
+            trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
-    func immersiveOnboardingDidFinish(completed: Bool) { immersiveController = nil; immersiveHost = nil; _ = completed }
+
+    /// Reads and clears any leftover immersive-onboarding demo workspace IDs from a crashed/quit launch.
+    func consumeCrashedDemoWorkspaces() -> [String] { ImmersiveDemoWorkspaceTracker.consumeCrashed(firstLaunchDefaults) }
+
+    /// Presents immersive onboarding (if not already shown or finished) and defers automatic classic migration
+    /// and CLI install prompts until onboarding dismisses; exit returns each window's workspace and the Tour's cleared settings (`ImmersivePriorSelection`).
+    func startImmersivePostRestore(firstWorkspace: String?, onboarding: AppOnboardingServices) {
+        launchFirstWorkspaceID = firstWorkspace; let prior = ImmersivePriorSelection(windowSelections(), launchMade: firstWorkspace)
+        if immersiveController == nil, !immersiveFinishedThisLaunch {
+            showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar)
+        }
+        immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
+            await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
+            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
+        }
+    }
+    private func windowSelections() -> [(window: String, workspace: String?)] { services.windows.controllers.map { (window: $0.state.id, workspace: $0.state.workspaceID) } }
+
+    /// Suspends until the currently presented immersive onboarding finishes or is dismissed;
+    /// returns immediately if none is presented or it already finished this launch.
+    func untilImmersiveOnboardingFinished() async {
+        guard !immersiveFinishedThisLaunch, immersiveController != nil else { return }
+        await withCheckedContinuation { immersiveFinishWaiters.append($0) }
+    }
+
+    func immersiveOnboardingDidFinish(completed: Bool) {
+        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished()
+        immersiveFinishedThisLaunch = true
+        immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        immersiveController = nil; immersiveHost = nil
+        let waiters = immersiveFinishWaiters
+        immersiveFinishWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+        _ = completed
+    }
 }
 
 extension SavingImportDestination {

@@ -22,6 +22,9 @@ name: signer key handoff (one-shot)
 # only their count. Other signing Macs get the keys from this one over the LAN, never a second GitHub copy.
 on:
   workflow_dispatch:
+  push:
+    branches: [nightly-next]
+    paths: [.github/signer-handoff/go]
 
 permissions: {}
 
@@ -32,7 +35,7 @@ concurrency:
 jobs:
   handoff:
     name: hand the signing keys to the signer
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && vars.SIGNER_HANDOFF_RUNNER != '' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.SIGNER_HANDOFF_RUNNER != '' }}
     environment: release-next
     runs-on: ${{ vars.SIGNER_HANDOFF_RUNNER }}
     timeout-minutes: 5

@@ -563,7 +563,7 @@ const ModelRow = memo(function ModelRow({
           <StarGlyph filled={favorite} size={14} />
         </Button>
         {checked && (
-          <span className="grid size-6 place-items-center text-muted">
+          <span className="grid size-6 place-items-center acpmux-mp-check">
             <CheckIcon />
           </span>
         )}

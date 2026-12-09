@@ -176,6 +176,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The document's own background, 0xAARRGGBB, once read (nil: Chromium's
     /// white); counts for resize gaps (`CEFTab+ResizeBackdrop`).
     @ObservationIgnored var pageBackdropARGB: UInt32?
+    /// The website's top chrome/theme color, 0xAARRGGBB, observable by `BrowserChromeView` so the omnibar matches the page.
+    public internal(set) var pageChromeARGB: UInt32?
+    /// Per-tab origin and visibility state for live website header sampling (`PageChromeSamplingState`).
+    @ObservationIgnored var pageChromeSampling = PageChromeSamplingState()
     /// The last read found no background of the document's own and a dark color scheme: Blink paints its dark canvas
     /// (over a white page base), which the resize gap and a closing pane show.
     @ObservationIgnored var pageCanvasDark = false
@@ -888,6 +892,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // A page view syncs its visibility when it is parked or taken back (`PageWebView.setChromiumVisibility`): its
         // page window leaves the window while the view lies outside it (`CEFLayerHosting.isParkedAway`).
         if host.visibleTab === self { host.hostView.layerHosting.placementChanged() }
+        if visible, !isOccluded, pastFirstRealPage, documentSettled, !pageChromeSampling.sampledWhileVisible, !pageChromeSampling.samplingInFlight {
+            samplePageBackdrop()
+        }
         guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
         isOccluded = !visible
         // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim),
@@ -907,6 +914,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         devToolsController.views?.host.isHidden = !visible || devToolsController.closing
         if visible { grantPendingFocusIfShown() }
         if visible, host.visibleTab === self { reloadOwedAfterExit() }
+        if visible, pastFirstRealPage, documentSettled, !pageChromeSampling.sampledWhileVisible, !pageChromeSampling.samplingInFlight { samplePageBackdrop() }
         hiddenHangChanged()
     }
 

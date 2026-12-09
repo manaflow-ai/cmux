@@ -675,6 +675,36 @@ test("a stretch of the machine agent's own work is not taken for a resume from p
   expect(paused[0]).toBeGreaterThan(200);
 });
 
+test("a parked machine agent sees its resume within one short tick, and the tick follows the state", async () => {
+  const { watchResume } = await import("../apps/machine/src/boot.ts");
+  const busy = (ms: number) => {
+    for (const end = performance.now() + ms; performance.now() < end; );
+  };
+  // Parked (a pause is next): the tick is short, so a gap (the freeze) is seen soon after the process runs again.
+  let parked = true;
+  const seen: number[] = [];
+  let ranAgain = 0;
+  const stopParked = watchResume(
+    () => 100,
+    () => seen.push(performance.now() - ranAgain),
+    () => (parked ? 20 : 250),
+    () => 0,
+  );
+  await Bun.sleep(30);
+  busy(300); // the freeze: no timer runs, no processor time counted
+  ranAgain = performance.now();
+  await Bun.sleep(80);
+  expect(seen.length).toBe(1);
+  expect(seen[0]).toBeLessThan(60); // seen within the parked tick, not the 250 ms one
+  // Unparked, the tick goes back to the long one: a short gap of 150 ms is inside it, not a resume.
+  parked = false;
+  await Bun.sleep(30);
+  busy(150);
+  await Bun.sleep(300);
+  stopParked();
+  expect(seen.length).toBe(1);
+});
+
 test("an answer is filled in the order of the walk the machine sees: all of it depth first, or one level across", async () => {
   const f = join(dir, "walks");
   for (const top of ["a", "b", "c"]) for (const mid of ["x", "y"]) {

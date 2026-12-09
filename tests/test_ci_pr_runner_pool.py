@@ -721,15 +721,12 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
-        late_jobs = [job["steps"] for job in late["jobs"].values()
-                     if any(step.get("id") == "route-token" for step in job.get("steps") or [])]
-        self.assertTrue(late_jobs)
-        for late_steps in late_jobs:
-            late_ids = [step.get("id") for step in late_steps]
-            self.assertEqual(late_steps[late_ids.index("route-token")]["with"]
-                             ["permission-organization-self-hosted-runners"], "read")
-            self.assert_repo_fallback_mint(late_steps, "read")
-            self.assertEqual(late_steps[late_ids.index("place")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
+        # Placement is routed before ci-macos runs; its retired pickers must not mint tokens.
+        for name, job in late["jobs"].items():
+            with self.subTest(job=name):
+                ids = [step.get("id") for step in job.get("steps") or []]
+                self.assertNotIn("route-token", ids)
+                self.assertNotIn("route-token-repo", ids)
         ios = yaml.safe_load((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
         ios_ids = [step.get("id") for step in ios]
         self.assertEqual(ios[ios_ids.index("route-token")]["with"]
@@ -2697,8 +2694,9 @@ class Wiring(unittest.TestCase):
         # CMUX_PRODUCT_RUNNER); its consumers follow its root label.
         text = (WORKFLOWS / "ci-macos.yml").read_text()
         self.assertEqual(text.count("fromJSON(inputs.pr_admission_runner)"), 4)
-        self.assertNotIn("admission-placement", text)
-        self.assertNotIn("late-placement", text)
+        jobs = self.workflow("ci-macos.yml")["jobs"]
+        self.assertNotIn("admission-placement", jobs)
+        self.assertNotIn("late-placement", jobs)
 
     def test_admission_uploads_its_warm_keys(self):
         steps = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
@@ -3598,8 +3596,9 @@ class IOSRouting(unittest.TestCase):
     def test_matrix_phone_job_is_a_simulator_job(self):
         # The phone cells hold the simulator only while they run, like the kit's job; read as a
         # build, a finished phone job kept one runner and one simulator charged until the run ended.
+        # The matrix has no picker job any more (CI v2 grant), but a run still in flight is read the same way.
         workflow = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
-        self.assertEqual(workflow["jobs"]["runner"].get("name", "runner"), ios_pool.PICKER_JOB)
+        self.assertNotIn("runner", workflow["jobs"])
         matrix = {"id": 1, "path": ".github/workflows/ios-reliability-matrix.yml", "run_attempt": 1}
         job = {"name": workflow["jobs"]["ios"]["name"], "labels": [MINI, IOS_SIM],
                "status": "in_progress", "runner_name": "mini-a-glaeda"}
@@ -3612,13 +3611,10 @@ class IOSRouting(unittest.TestCase):
     def test_matrix_picks_with_the_phone_cells_lane_and_only_the_phone_job_reads_it(self):
         # glaeda's sim-first runner takes only simulator-class jobs; the phone cells are one, and
         # the matrix's runs_on serves that job alone, so its lane may take the sim-first label.
+        # The matrix itself now takes a per-run simulator grant (CI v2), so no job of it reads a pick.
         workflow = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
-        pick = next(step for step in workflow["jobs"]["runner"]["steps"] if step.get("id") == "pool")
-        self.assertIn("--lane phone-cells", pick["run"])
+        self.assertIn("cmux-sim-1", str(workflow["jobs"]["ios"]["runs-on"]))
         self.assertIn("phone-cells", ios_pool.SIM_FIRST_LANES)
-        readers = [name for name, job in workflow["jobs"].items()
-                   if "needs.runner.outputs.runs_on" in str(job.get("runs-on", ""))]
-        self.assertEqual(readers, ["ios"])
         # The kit workflow's runs_on serves only kit-tests, a simulator-step job: its lane may take the label.
         kit = yaml.safe_load((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
         kit_pick = next(step for step in kit["jobs"]["runner"]["steps"] if step.get("id") == "pool")
@@ -3676,15 +3672,6 @@ class IOSRouting(unittest.TestCase):
         self.assertTrue(live(1, 1, "iphone").persistent)
         self.assertFalse(live(0, 0, "iphone").persistent)
 
-    def test_matrix_nightly_dispatch_may_take_the_owned_pool(self):
-        # The nightly arrives as a workflow_dispatch from main's copy (cmux#40397): GitHub fires
-        # `schedule` only from the default branch, so this file's own cron never runs.
-        steps = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())["jobs"]["runner"]["steps"]
-        mint = next(step for step in steps if step.get("id") == "route-token")
-        pick = next(step for step in steps if step.get("id") == "pool")
-        for event in ("workflow_dispatch", "push"):
-            self.assertIn(f"github.event_name == '{event}'", mint["if"], event)
-            self.assertIn(f"github.event_name == '{event}'", pick["env"]["PR_XCODE_APP"], event)
 
     def test_live_placements_reads_markers_again_after_a_picker_finishes(self):
         title = "iOS tests · main · simulator · full suite · both · iOS default · on auto"
@@ -4519,10 +4506,6 @@ class IOSWiring(unittest.TestCase):
     PLAIN_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 "
                      "&& needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on) }}")
     BOT = "contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)"
-    # Only the rescue bot's re-run takes the picker's Blacksmith retry; a person's re-run keeps the
-    # run's pick (RFD 0165).
-    SCREENSHOTS_RUNS_ON = PLAIN_RUNS_ON.replace("fromJSON(github.run_attempt > 1 ",
-                                                f"fromJSON(github.run_attempt > 1 && {BOT} ")
     # test-ios: a bot's re-run takes the picker's Blacksmith route, a person's the lane's
     # (tests/test_ci_ios_bot_rerun_route.py).
     TEST_IOS_RUNS_ON = PLAIN_RUNS_ON.replace(
@@ -4582,28 +4565,22 @@ class IOSWiring(unittest.TestCase):
         options = self.workflow("test-ios.yml")[True]["workflow_dispatch"]["inputs"]["runner"]["options"]
         self.assertEqual(options, ["auto", "cmux-mac", "owned"])  # #68244: the owned label for the retired Blacksmith one
 
-    def test_screenshots_take_the_runner_jobs_pool_without_actions_read(self):
+    def test_screenshots_take_a_simulator_grant_without_actions_read(self):
         workflow = self.workflow("ios-screenshots.yml")
         jobs = workflow["jobs"]
-        self.assertEqual(runs_on_of(jobs["screenshots"]), self.SCREENSHOTS_RUNS_ON)
+        # CI v2: the controller grants a per-run simulator Mac; no picker job, no pick-dependent Xcode.
+        self.assertNotIn("runner", jobs)
+        self.assertIn("cmux-sim-1", runs_on_of(jobs["screenshots"]))
+        self.assertNotIn("needs.runner", str(jobs["screenshots"]))
         # release.yml calls this with `contents: read` only (#12149).
-        self.assertNotIn("permissions", jobs["runner"])
         self.assertEqual(workflow["permissions"], {"contents": "read"})
-        step = self.picker_step(jobs["runner"])
-        self.assertIn("--lane screenshots", step["run"])
-        self.assertEqual(step["env"]["UPLOAD"], "${{ inputs.upload }}")
-        self.assertEqual(step["env"]["CALLED"],
-                         "${{ !contains(github.workflow_ref, '/.github/workflows/ios-screenshots.yml@') }}")
-        self.assertNotIn("GH_TOKEN", step["env"])
         screenshots = jobs["screenshots"]
-        self.assertEqual(env_of(screenshots)["CMUX_CI_XCODE_APP"],
-                         "${{ startsWith(needs.runner.outputs.label, 'glaeda-') && vars.CMUX_CI_XCODE_APP_PR || '' }}")
         capture = next(step for step in screenshots["steps"] if step.get("name") == "Capture screenshots")
         self.assertEqual(capture["env"]["SNAPSHOT_DERIVED_DATA_PATH"],
                          "${{ runner.temp }}/cmux-ios-snapshot-derived-data")
 
     def test_a_persistent_pick_publishes_the_rescue_marker(self):
-        for name in ("test-ios.yml", "ios-screenshots.yml"):
+        for name in ("test-ios.yml",):
             steps = self.workflow(name)["jobs"]["runner"]["steps"]
             mark = next(step for step in steps if step.get("id") == "marker")
             self.assertEqual(mark["if"], "${{ steps.pool.outputs.persistent == 'true' && github.run_attempt == 1 }}")

@@ -15,6 +15,11 @@ final class OmnibarPillView: NSView {
     /// fade here kept the focusing click's editing fill from showing for
     /// several frames after the press (omnibar mouse-down latency).
     var state: State = .idle { didSet { if oldValue != state { refresh(animated: false) } } }
+    /// Frameless omnibar inside the rounded shell whenever the bar sits in its own row below the tabs.
+    private var isFramelessShell: Bool {
+        look.material == .off && look.backgroundOpacity == 0
+            && !BrowserTabRowField.isInTabRow(self) && CornerFlush.isShellActive
+    }
     /// At rest a browser chrome's bar takes this share of the selected tab's fill, and the tab's corners: the whole
     /// fill in its own row under the tabs (Lucas 2026-12-04: the tab drew #212327 and the bar #25272B, "make sure that
     /// all of these are the same colour"), and in the tab row the share the tabs keep in a window that is not main.
@@ -28,7 +33,7 @@ final class OmnibarPillView: NSView {
     /// Where the pointer is now (`OmnibarPointer`): a hide, a tab switch or
     /// a window change under a still pointer clears it.
     private var hover: PointerHover?
-    private var isHovering: Bool { hover?.isHovering ?? false }
+    var isHovering: Bool { hover?.isHovering ?? false }
     /// The bar shows again and has not been laid out since: its frame is the one it left with (a field that left the
     /// tab row is across the pane's top, under the tabs), so it reads no hover from it.
     private var awaitsLayout = false
@@ -78,7 +83,16 @@ final class OmnibarPillView: NSView {
         hover?.isHoverable = { [weak self] in self?.awaitsLayout == false }
         lookLoop = ObservationLoop { [weak self] in
             let next = OmnibarGlassLook.current
-            self?.look = next
+            _ = OmnibarPlacement.current
+            _ = DesignSettings.shared.chromeStyle
+            _ = CornerFlush.current
+            _ = TabLayoutStyle.current
+            guard let self else { return }
+            if self.look != next {
+                self.look = next
+            } else {
+                self.refresh(animated: false)
+            }
         }
     }
 
@@ -181,7 +195,7 @@ final class OmnibarPillView: NSView {
     /// The ring inset inside the bar's own bounds while editing: out of editing it leaves the layer,
     /// so a bar that blurs, moves to another pane or hides leaves no ring behind.
     private func placeRing(radius: CGFloat) {
-        guard state == .editing, window != nil, let hostLayer = layer else {
+        guard state == .editing, !isFramelessShell, window != nil, let hostLayer = layer else {
             ringLayer.removeFromSuperlayer()
             return
         }
@@ -200,25 +214,27 @@ final class OmnibarPillView: NSView {
         // rounder top corners (`OmnibarStyle.cardCornerRadius`).
         // In the tab row the bar is a tab: the tab's radius and its corner curve (`TabStripMetrics.cornerRadius`).
         // A radius the person set for the bar (`browser.omnibar.cornerRadius`) wins over the tab's.
-        let asTab = tabFillShare != nil && state != .card && look.cornerRadius == nil
+        let framelessCard = isFramelessShell && state == .editing
+        let asTab = tabFillShare != nil && state != .card && !framelessCard && look.cornerRadius == nil
         let height = bounds.height > 0 ? bounds.height : OmnibarStyle.barHeight
-        let radius = state == .card ? OmnibarStyle.cardCornerRadius
+        let radius = (state == .card || framelessCard) ? OmnibarStyle.cardCornerRadius
             : asTab ? OmnibarStyle.tabCornerRadius(height: height)
             : look.resolvedCornerRadius(barHeight: height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for shape in [layer, ringLayer] { shape?.cornerCurve = asTab ? Metrics.tabCornerCurve : .continuous }
+        let curve: CALayerCornerCurve = framelessCard ? .circular : (asTab ? Metrics.tabCornerCurve : .continuous)
+        for shape in [layer, ringLayer] { shape?.cornerCurve = curve }
         layer?.cornerRadius = radius
         glass?.cornerRadius = radius
         placeRing(radius: radius)
-        if look.shadow && drawsGlass && state != .card {
+        if (look.shadow && drawsGlass && state != .card) || framelessCard {
             // The raised elevation step (PopupStyle.elevation2), as every floating surface.
             let elevation = PopupStyle.elevation2
             layer?.shadowOpacity = Float(elevation.alpha)
             layer?.shadowRadius = elevation.layerRadius
             layer?.shadowOffset = elevation.layerOffset()
             layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        } else {
+        } else if !applyShellCompactShadow(radius: radius) {
             layer?.shadowOpacity = 0
             layer?.shadowPath = nil
         }
@@ -229,12 +245,14 @@ final class OmnibarPillView: NSView {
     /// state change (editing, card) eases. The fill eases in and out
     /// (`ChromeHover.paint`).
     func refresh(animated: Bool, fade: MotionFade? = .hover) {
-        let ring = state == .editing ? OmnibarStyle.ringWidth : 0
+        let frameless = isFramelessShell
+        let ring = state == .editing && !frameless ? OmnibarStyle.ringWidth : 0
         let glassy = drawsGlass && state != .card
         glass?.isHidden = !glassy
         Motion.feedback.transaction(animated ? fade : nil) {
             performWithTheme {
                 let fill: NSColor
+                var borderWidth: CGFloat = 0
                 if glassy {
                     // The glass draws the surface; the layer adds only the
                     // hover lift over it.
@@ -250,16 +268,29 @@ final class OmnibarPillView: NSView {
                     case .editing: .clear
                     case .card: OmnibarStyle.cardFill
                     }
-                } else if look.backgroundOpacity == 0 {
-                    // Bare / borderless flat bar: transparent on the New Tab page, active-tab fill on browser pages,
-                    // elevated fill while editing, and card fill when the suggestion dropdown is open.
-                    fill = switch state {
+                } else if frameless {
+                    // Bare / borderless omnibar in Shell and Connected Tab Sheet: fully transparent at rest so it
+                    // matches the toolbar row background, subtle hover lift, unified 1 pt card when editing.
+                    switch state {
                     case .idle:
-                        if isInNewTabRow {
-                            (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear
-                        } else {
-                            (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.pressedFill : (tabFill ?? Palette.selectionFill)
-                        }
+                        fill = (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear
+                    case .editing:
+                        fill = OmnibarStyle.cardFill
+                        borderWidth = Metrics.lineWidth(1)
+                        layer?.borderColor = OmnibarStyle.cardBorder.cgColor
+                        layer?.shadowColor = Palette.shadow.cgColor
+                    case .card:
+                        // OmnibarCardTopView directly underneath draws the unified fill, shadow and 3-sided border.
+                        fill = .clear
+                    }
+                } else if isShellCompactTab {
+                    let s = shellCompactStyle()
+                    (fill, borderWidth) = (s.fill, s.borderWidth)
+                    layer?.borderColor = s.borderColor
+                    if let shadow = s.shadowColor { layer?.shadowColor = shadow }
+                } else if look.backgroundOpacity == 0 {
+                    fill = switch state {
+                    case .idle: isInNewTabRow ? ((isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear) : ((isHovering && DesignSettings.shared.showsHoverFills) ? Palette.pressedFill : (tabFill ?? Palette.selectionFill))
                     case .editing: Palette.elevatedBackground
                     case .card: OmnibarStyle.cardFill
                     }
@@ -273,6 +304,7 @@ final class OmnibarPillView: NSView {
                 // shows at once with the card.
                 if let layer {
                     ChromeHover.paint(layer, fill.alphaComponent > 0 ? fill : nil, animated: animated && state != .card, clearing: .hover)
+                    layer.borderWidth = borderWidth
                 }
                 ringLayer.borderColor = OmnibarStyle.ring.cgColor
             }
@@ -289,6 +321,9 @@ final class OmnibarPillView: NSView {
 /// only, the rows above.
 final class OmnibarCardTopView: NSView {
     let card = CALayer()
+    private let shadowClip = CALayer()
+    private let shadowCaster = CALayer()
+    private let borderLayer = CAShapeLayer()
     /// The rows sit above the bar.
     var opensUpward = false {
         didSet { if opensUpward != oldValue { needsLayout = true } }
@@ -298,14 +333,27 @@ final class OmnibarCardTopView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
+        shadowClip.masksToBounds = true
+        shadowClip.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        shadowCaster.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull(), "shadowColor": NSNull()]
+        let elevation = PopupStyle.elevation2
+        for target in [card, shadowCaster] {
+            target.shadowOpacity = Float(elevation.alpha)
+            target.shadowRadius = elevation.layerRadius
+            target.shadowOffset = elevation.layerOffset()
+        }
+        shadowClip.addSublayer(shadowCaster)
         card.cornerCurve = .continuous
         card.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        // The one popup shadow (PopupStyle), as the panel of rows below.
-        let elevation = PopupStyle.elevation2
-        card.shadowOpacity = Float(elevation.alpha)
-        card.shadowRadius = elevation.layerRadius
-        card.shadowOffset = elevation.layerOffset()
+        card.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "shadowOpacity": NSNull()]
+        borderLayer.fillColor = nil
+        borderLayer.lineCap = .butt
+        borderLayer.lineJoin = .round
+        borderLayer.zPosition = 2
+        borderLayer.actions = ["path": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull()]
+        layer?.addSublayer(shadowClip)
         layer?.addSublayer(card)
+        layer?.addSublayer(borderLayer)
         refresh()
     }
 
@@ -318,15 +366,40 @@ final class OmnibarCardTopView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let unified = OmnibarStyle.drawsUnifiedCardBorder
+        let radius = OmnibarStyle.cardCornerRadius
         card.frame = bounds
-        card.cornerRadius = OmnibarStyle.cardCornerRadius
+        card.cornerCurve = unified ? .circular : .continuous
+        card.cornerRadius = radius
         // The corners away from the rows (the layer's y points up).
         card.maskedCorners = opensUpward ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        // Extend the shadow shape past the seam toward the rows, so no line shows
-        // between the two halves (the panel of rows casts no shadow of its own).
-        let shape = CGRect(x: 0, y: opensUpward ? 0 : -40, width: bounds.width, height: bounds.height + 40)
-        card.shadowPath = CGPath(roundedRect: shape, cornerWidth: OmnibarStyle.cardCornerRadius, cornerHeight: OmnibarStyle.cardCornerRadius, transform: nil)
+        if unified {
+            card.shadowOpacity = 0
+            card.shadowPath = nil
+            let bleed: CGFloat = 48
+            shadowClip.isHidden = false
+            shadowClip.frame = opensUpward
+                ? CGRect(x: -bleed, y: -bleed, width: bounds.width + 2 * bleed, height: bounds.height + bleed)
+                : CGRect(x: -bleed, y: 0, width: bounds.width + 2 * bleed, height: bounds.height + bleed)
+            shadowCaster.frame = opensUpward
+                ? CGRect(x: bleed, y: bleed, width: bounds.width, height: bounds.height + 40)
+                : CGRect(x: bleed, y: -40, width: bounds.width, height: bounds.height + 40)
+            shadowCaster.shadowPath = CGPath(roundedRect: shadowCaster.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            let lineWidth = Metrics.lineWidth(1)
+            borderLayer.frame = bounds
+            borderLayer.lineWidth = lineWidth
+            borderLayer.path = OmnibarStyle.openSeamBorderPath(in: bounds, radius: radius, lineWidth: lineWidth, openBottom: !opensUpward)
+        } else {
+            shadowClip.isHidden = true
+            borderLayer.path = nil
+            card.shadowOpacity = Float(PopupStyle.elevation2.alpha)
+            // Extend the shadow shape past the seam toward the rows, so no line shows
+            // between the two halves (the panel of rows casts no shadow of its own).
+            let shape = CGRect(x: 0, y: opensUpward ? 0 : -40, width: bounds.width, height: bounds.height + 40)
+            card.shadowPath = CGPath(roundedRect: shape, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        }
         CATransaction.commit()
+        refresh()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -337,6 +410,8 @@ final class OmnibarCardTopView: NSView {
     private func refresh() {
         performWithTheme {
             card.backgroundColor = OmnibarStyle.cardFill.cgColor
+            shadowCaster.shadowColor = Palette.shadow.cgColor
+            borderLayer.strokeColor = OmnibarStyle.cardBorder.cgColor
         }
     }
 }

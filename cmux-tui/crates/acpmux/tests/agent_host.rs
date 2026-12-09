@@ -65,6 +65,7 @@ fn spec(dir: &Path, session: &str) -> SpawnSpec {
         translator: None,
         codex_bridge: false,
         codex_prompt_suggestions: false,
+        codex_broker_cache: None,
         socket: agent_host::socket_path(&hosts, session),
         hosts_dir: hosts,
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,

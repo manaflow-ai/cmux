@@ -2420,6 +2420,7 @@ body {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  /* motion-allow: the 40ms is the pointer's wait before the outline opens (--md-outline-open-delay), not a motion */
   transition:
     transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
     opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),

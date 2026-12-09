@@ -1930,6 +1930,10 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
+      # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
+      # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -1938,8 +1942,8 @@ jobs:
       # takes too (MUSL_BUILT_ONCE). scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
       target_set: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.linux_target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
-      # main and rc/** keep cmux-tui/Cargo.toml's release profile; every other ref (feat-cmux-next, nightly-next,
-      # lanes) builds `nightly` (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
+      # Every ref, main and rc/** included (release_profile_main), builds `nightly`
+      # (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
       # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
       release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # cmux-rd for the files.cmux.com channel, on the Linux legs (the join line installs it).
@@ -2164,6 +2168,10 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
+      # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
+      # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       # Raw R2 artifacts are not npm releases and must never claim that an
       # older published package can reproduce their source contents.
       version: 0.0.0-r2.sha-${{ github.sha }}
@@ -2183,8 +2191,8 @@ jobs:
       # scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
       target_set: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
-      # main and rc/** keep cmux-tui/Cargo.toml's release profile; every other ref (feat-cmux-next, nightly-next,
-      # lanes) builds `nightly` (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
+      # Every ref, main and rc/** included (release_profile_main), builds `nightly`
+      # (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
       # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
       release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # cmux-rd for the files.cmux.com channel, on the Linux legs (the join line installs it).
@@ -2197,6 +2205,9 @@ jobs:
       # the published tree always says which builder made it. Fallback: commit
       # `mac` to that file.
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
+      # COLD_DARWIN_REROUTE (RFD 0021): on the nightly path a cold owned aarch64 macOS leg stops before its build
+      # and darwin-fallback-plan rebuilds it on the warm route.
+      cold_darwin_reroute: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') }}
       linux_runner: cmux-linux
       # LINUX_RETRY_OFF_POOL: a nightly-path leg that failed on cmux-linux retries on the nightly's one-job
       # on-demand JIT label, never the pool that just failed it (cmux-tui-build-package.yml). Not
@@ -2291,6 +2302,10 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
+      # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
+      # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -2361,6 +2376,8 @@ jobs:
       recovered: ${{ steps.plan.outputs.recovered }}
       builder: ${{ steps.plan.outputs.builder || 'mac' }}
       stubs_ref: ${{ steps.plan.outputs.stubs_ref }}
+      # COLD_DARWIN_REROUTE: a leg stopped cold on an owned runner; build-darwin-fallback takes the warm route.
+      cold: ${{ steps.plan.outputs.cold }}
     steps:
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
@@ -2521,14 +2538,16 @@ jobs:
           # with no failed step (a lost runner), or with a shutdown signal in its log. A
           # cancelled leg (a timeout), a failed link or later step, a jobs read that fails, and
           # every attempt after the first still rebuild on a Mac, so a Linux retry happens once.
-          builder=mac; stubs_ref=""; compile_error=""
+          builder=mac; stubs_ref=""; compile_error=""; cold=""
           if [[ -n "$set" && "$BUILD_RESULT" == failure && "$RUN_ATTEMPT" == 1 ]]; then
             darwin_legs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select((.name | test("^build / build .*-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1)] | @tsv' 2>/dev/null || true)"
+              --jq '.jobs[] | select((.name | test("^build / build .*-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1), ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")] | @tsv' 2>/dev/null || true)"
             if [[ -n "$darwin_legs" ]]; then
               builder=linux
-              while IFS=$'\t' read -r job conclusion failures failed build_step; do
+              while IFS=$'\t' read -r job conclusion failures failed build_step failed_name; do
                 if [[ "$conclusion" == failure && ( "$failures" == 0 || ( "$failed" -ge 0 && "$build_step" -gt 0 && "$failed" -lt "$build_step" ) ) ]]; then
+                  # COLD_DARWIN_REROUTE (RFD 0021): stopped before a cold owned build; rebuild on the warm route.
+                  [[ "$failed_name" == "Hand a cold owned macOS leg to the warm route" ]] && cold=1
                   continue
                 fi
                 if [[ "$conclusion" == failure && "$build_step" -gt 0 && "$failed" == "$build_step" ]]; then
@@ -2566,6 +2585,12 @@ jobs:
           fi
           echo "builder=$builder" >> "$GITHUB_OUTPUT"
           echo "stubs_ref=$stubs_ref" >> "$GITHUB_OUTPUT"
+          if [[ -n "$set" && "$builder" == linux && -n "$cold" ]]; then
+            echo "cold=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=macOS target to the warm route::an owned leg had no warm tree and no R2 cargo entry (a 50+ min cold build); rebuilding target_set=$set on the warm route (RFD 0021)"
+          else
+            echo "cold=false" >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$set" && "$builder" == linux && -n "$stubs_ref" ]]; then
             echo "::warning title=macOS targets relinked on Linux::the Linux link failed on a symbol the base branch's stubs hold; rebuilding target_set=$set on Linux with scripts/ci/macos-stubs from ${stubs_ref:0:12} merged in. Rebase to take them for good."
           elif [[ -n "$set" && "$builder" == linux ]]; then
@@ -2647,9 +2672,11 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          # Literal, so tests/test_base_red_excuse.py reads the context this step posts (base_red_excuse LINUX_CROSS_STATUS).
+          CONTEXT: cmux-tui/linux-cross
         run: |
           set -euo pipefail
-          context=cmux-tui/linux-cross
+          context="$CONTEXT"
           # The commit's statuses, newest first: the first of the context is its current state, with the url of the
           # run that posted it (the red names its failed job's page or its run, both under /actions/runs/<id>/).
           latest="$(gh api "repos/$REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" \
@@ -2687,14 +2714,20 @@ jobs:
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
       nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
+      # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
+      # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
+      # COLD_DARWIN_REROUTE (RFD 0021): a leg the owned runner would have built cold takes the warm route
+      # (vars.CMUX_TUI_FAT_RUNNER, whose sticky disk keeps the feat-cmux-next tree), not the owned label again.
+      linux_fat_runner: ${{ needs.darwin-fallback-plan.outputs.cold == 'true' && vars.CMUX_TUI_FAT_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64' || '' }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
       include_windows: false
       target_set: ${{ needs.darwin-fallback-plan.outputs.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
-      # main and rc/** keep cmux-tui/Cargo.toml's release profile; every other ref (feat-cmux-next, nightly-next,
-      # lanes) builds `nightly` (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
+      # Every ref, main and rc/** included (release_profile_main), builds `nightly`
+      # (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
       # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
       release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # mac, or linux for a leg that never reached its link (FALLBACK_RETRIES_LOST_LEGS_ON_LINUX).
@@ -5538,25 +5571,31 @@ jobs:
           rm -rf assets/windows
 
       - name: Publish the complete tree with the trusted helper
+        id: publish-tree-key
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          KEY_V2: ${{ needs.tree-preflight.outputs.key }}
-          LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
-        run: |
+          TREE_KEY: ${{ needs.tree-preflight.outputs.key }}
+          TREE_KEY_VERSION: v2
+        run: &publish-tree-key |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           # This run's downloaded build, kept apart: a call that completes an
           # existing publication overwrites assets/tree with that commit's
           # binaries, and the next call must start from this run's again.
-          rm -rf assets/run
-          cp -R assets/tree assets/run
-          # fetch's read-once copies of write-once commit objects (below): a new
-          # directory for each run of this step, so nothing read by another run
-          # (or another step on a reused runner) is ever served from it.
-          r2_read="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/r2-read.XXXXXX")"
+          if [[ "$TREE_KEY_VERSION" == v2 ]]; then
+            rm -rf assets/run
+            cp -R assets/tree assets/run
+            # Keep the exact run's read-once commit objects for the compatibility
+            # pass, in a fresh directory on this runner.
+            r2_read="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/r2-read.XXXXXX")"
+            echo "read_cache=$r2_read" >> "$GITHUB_OUTPUT"
+          else
+            r2_read="$TREE_R2_READ_CACHE"
+            [[ -d "$r2_read" ]]
+          fi
           # A binary of this commit's prefix that this run built with the
           # bytes the prefix serves: the commit's manifest (read from R2 first)
           # names this run's file's SHA-256, so the file is the object R2 holds
@@ -5797,16 +5836,16 @@ jobs:
             exit "$status"
           fi
           }
-          publish_tree "$KEY_V2" v2
-          if [[ -n "$LEGACY_KEY" && "$LEGACY_KEY" != "$KEY_V2" ]]; then
-            publish_tree "$LEGACY_KEY" v2-legacy
-          fi
+          publish_tree "$TREE_KEY" "$TREE_KEY_VERSION"
 
       - name: Verify the tree publication
+        id: verify-tree-key
+        # A readback failure still lets the compatibility upload finish below,
+        # then fails the job before any same-tree notifications or handoffs.
+        continue-on-error: true
         env:
           KEY: ${{ needs.tree-preflight.outputs.key }}
-          LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
-        run: |
+        run: &verify-tree-key |
           set -euo pipefail
           # Reads through files.cmux.com, as users read the tree. curl's --retry
           # never retries a transfer error (exit 92, an HTTP/2 reset, run
@@ -5905,10 +5944,62 @@ jobs:
             echo "Verified: $base/$name"
           }
           verify_tree "$KEY"
-          # CMUX-TUI-TREE-KEY-V2: the v2-legacy publication too, until B2.
-          if [[ -n "$LEGACY_KEY" && "$LEGACY_KEY" != "$KEY" ]]; then
-            verify_tree "$LEGACY_KEY"
-          fi
+
+      # This commit's tree-commit marker, the one nightly-next promotion
+      # needs, written here after verifying the current key and before the legacy
+      # publish. The later mark-tree-commits job also covers earlier commits.
+      # Only this commit (--window 1); mark-tree-commits still walks the last
+      # 40 from here and from the tip, and the markers are write-once, so a
+      # second write of the same marker is a no-op. A failure here only
+      # leaves the marker to that job.
+      - name: Mark this commit's tree as ready for nightly-next
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.verify-tree-key.outcome == 'success'
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: scripts/cmux-next/tree-commit-marker.sh write --window 1
+
+      # Ask main's nightly-next tick now that this commit is promotable. Its
+      # workflow_run trigger fires only when this whole run ends, after the
+      # Windows legs, the daemon tests and the macOS cross checks (20-40 min
+      # later on 2026-10-28). The tick's own group keeps one running and the
+      # newest waiting, and it promotes only a commit that moves nightly-next
+      # forward, so an extra ask costs one short job.
+      - name: Ask the nightly-next tick to promote this commit
+        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && steps.verify-tree-key.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+      # CMUX-TUI-TREE-KEY-V2: still publish and verify the v2-legacy copy
+      # for older clients. Only the verified v2 key gates Nightly.
+      - name: Publish the compatibility tree
+        if: needs.tree-preflight.outputs.legacy_key != '' && needs.tree-preflight.outputs.legacy_key != needs.tree-preflight.outputs.key
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          TREE_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
+          TREE_KEY_VERSION: v2-legacy
+          TREE_R2_READ_CACHE: ${{ steps.publish-tree-key.outputs.read_cache }}
+        run: *publish-tree-key
+
+      - name: Fail if the current tree did not verify
+        if: steps.verify-tree-key.outcome == 'failure'
+        run: |
+          echo "::error title=Tree verification failed::The current tree did not pass CDN readback."
+          exit 1
+
+      - name: Verify the compatibility tree publication
+        if: needs.tree-preflight.outputs.legacy_key != '' && needs.tree-preflight.outputs.legacy_key != needs.tree-preflight.outputs.key
+        env:
+          KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
+        run: *verify-tree-key
 
       # cmux-next runs that probed this tree before it was published left a
       # cmux-next-tree-wait-<key> marker and skipped their tree jobs (no runner
@@ -5944,36 +6035,6 @@ jobs:
           path: ${{ runner.temp }}/tree-notify-pending/pending.json
           retention-days: 3  # retention-class: report
           overwrite: true
-
-      # This commit's tree-commit marker, the one nightly-next promotion
-      # needs, written here as soon as the tree is verified instead of one
-      # more runner queue later in mark-tree-commits (1-7 min on 2026-10-28).
-      # Only this commit (--window 1); mark-tree-commits still walks the last
-      # 40 from here and from the tip, and the markers are write-once, so a
-      # second write of the same marker is a no-op. A failure here only
-      # leaves the marker to that job.
-      - name: Mark this commit's tree as ready for nightly-next
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        continue-on-error: true
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: scripts/cmux-next/tree-commit-marker.sh write --window 1
-
-      # Ask main's nightly-next tick now that this commit is promotable. Its
-      # workflow_run trigger fires only when this whole run ends, after the
-      # Windows legs, the daemon tests and the macOS cross checks (20-40 min
-      # later on 2026-10-28). The tick's own group keeps one running and the
-      # newest waiting, and it promotes only a commit that moves nightly-next
-      # forward, so an extra ask costs one short job.
-      - name: Ask the nightly-next tick to promote this commit
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
 
       # RFD 0166 step 2: the smaller acpmux update files beside the tree's
       # binaries, which `acpmux machine self-update` reads before the raw
@@ -6100,11 +6161,11 @@ jobs:
           LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
         run: scripts/ci/cmux-tui-mark-daemon-tested.sh "$KEY_V2" "$LEGACY_KEY"
 
-      # The feat-cmux-next channel moves here, right after the marker, not in point-feat-channel's own job: that
-      # job's runner setup and checkout took about 2.5 of its 3 minutes on the path from a merge to every Linux
-      # host (run 45557717558: marker 06:37:09Z, channel written 06:40:37Z; goal fleet-core-skew, RFD 0178:
-      # "fixes hot-swap to every session on merge"). The same script, so the same daemon-tested check, forward-only
-      # compare-and-swap and git fallback. A failed point here leaves `pointed` unset and point-feat-channel tries.
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
       - name: Point the feat-cmux-next channel at this tree
         id: point
         if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
@@ -6114,6 +6175,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: |
@@ -6201,20 +6264,7 @@ jobs:
             echo "::warning title=Team-signed tree not requested::gh workflow run cmux-tui-team-signed.yml --ref nightly-next failed (the file may not be on nightly-next yet); dispatch it by hand with -f commit=$SHA"
           fi
 
-  # Linux hosts keep their daemon on the newest feat-cmux-next build by
-  # themselves (`acpmux host self-update`, run by their acpmux-update.timer):
-  # they read cmux-tui/channels/feat-cmux-next.json, the tree key, commit and
-  # acpmux sha256s of the newest feat-cmux-next push whose tree is published
-  # and daemon-tested. Every such push points it there, also one whose tree
-  # another run tested (publish-tree-tested is then skipped); the script
-  # checks the marker and moves the pointer only forward, failing closed. No
-  # concurrency group: GitHub would replace a pending job with the next one to
-  # queue, which may be an older push's. Runs that overlap are safe because the
-  # write is a compare-and-swap (tests/test_cmux_tui_point_channel.py).
-  # A tested tree from an earlier run can advance the channel while this window's publisher is
-  # still building/testing. Keep this independent of coalesce and publish-tree-tested: otherwise
-  # every skipped push waits for the same window that stranded the channel (2026-11-27).
-  # The marker job still points immediately on a pass; point-feat-channel remains its fallback.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
   keep-feat-channel:
     name: keep the feat-cmux-next channel on the newest tested tree
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
@@ -6245,12 +6295,16 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at any tested tree it skipped
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
 
@@ -6268,13 +6322,7 @@ jobs:
       group: cmux-tui-point-feat-${{ github.ref }}
       cancel-in-progress: false
     needs: [tree-preflight, publish-tree-tested]
-    # A dispatch on feat-cmux-next points too (Leo, 2026-11-25: "really accelerate efficiency improvements
-    # dev builds etc. they cannot be slow. do not catch-22 yourselves."): pushes coalesce into one build an hour, so a
-    # merged acpmux fix waited up to an hour (or a failed hour, two) before Linux hosts could install it. The script
-    # records GITHUB_SHA, the commit this run checked out, and moves only forward past the channel's commit, only
-    # to a daemon-tested tree, so a dispatch of an older or untested commit leaves the channel as it is.
-    # A run that wrote the marker already pointed in publish-tree-tested (outputs.pointed): this job runs for a
-    # tree another run tested (publish-tree-tested skipped) or when that point step failed.
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && needs.tree-preflight.result == 'success' && needs.publish-tree-tested.result != 'failure' && needs.publish-tree-tested.outputs.pointed != 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
@@ -6300,21 +6348,21 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at this tree once it is daemon-tested
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: scripts/ci/cmux-tui-point-channel.sh feat-cmux-next "$KEY"
 
-      # The in-between, owned: any run on feat-cmux-next points the channel at the newest published,
-      # daemon-tested tree it skipped, whichever run published or tested it. Before, only that tree's
-      # own run could point at it, so a tested tree whose run never pointed (62687afe550b at 3cd71dcc6bb2,
-      # 2026-11-23) held the channel 170+ commits behind until a later tree passed. Leo, 2026-11-23:
-      # "but why is it a job. we own/should own the in-between. like ci v2. we own the end to end."
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
       - name: Point the channel at any tested tree it skipped (channel keeper)
         if: ${{ !cancelled() }}
         env:
@@ -6322,27 +6370,20 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/cmux_tui_channel_keeper.py drive --point-only --limit 300
 
-  # The Windows join line (cmux-tui/scripts/machine-join.ps1) installs acpmux
-  # from cmux-tui/channels/windows-feat-cmux-next.json: the tree key, commit and
-  # Windows acpmux sha256 of the newest feat-cmux-next dispatch with
-  # include_windows whose Windows build reached the tree (pushes never build
-  # Windows). The same forward-only compare-and-swap as point-feat-channel.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/channel-pointing.md
   point-windows-channel:
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the windows-feat-cmux-next channel at this tree
-    # One waiting point per channel: a newer commit's point replaces a pending one (the point is a
-    # forward-only compare-and-swap, so only the newest tree matters). With none, every commit queued
-    # its own point on the one-job label: 31 stale ones waited there on 2026-11-20.
     concurrency:
       group: cmux-tui-point-windows-${{ github.ref }}
       cancel-in-progress: false
-    # After publish-tree-tested, whatever its result: the script points only at a tree with its
-    # daemon-tests marker, and a dispatch is the only run that builds Windows to point at.
     needs: [tree-preflight, publish-tree-windows, publish-tree-tested]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.publish-tree-windows.result == 'success' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -6367,12 +6408,16 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the Windows channel at this tree
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: scripts/ci/cmux-tui-point-channel.sh windows-feat-cmux-next "$KEY"
@@ -6466,6 +6511,9 @@ jobs:
         # published late (more than 40 commits behind the tip by then) is marked by the next run.
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # Commits that share a published tree and built nothing (their run adopted an earlier commit's tree)
       # get a signed cmux-tui/<sha>/release.json: an alias of tree/<key>/release.json, which the run that
       # published the tree signed (point-machine-channel). The only step given the signing key here; this
@@ -6480,6 +6528,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/linux-release-aliases"
@@ -6758,6 +6808,10 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
+
       - name: Sign and upload the Linux release file
         continue-on-error: true
         env:
@@ -6766,6 +6820,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           LINUX_RELEASE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_RELEASE_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
           LINUX_RELEASE_ARTIFACTS: ${{ runner.temp }}/linux-release-artifacts
@@ -6852,6 +6908,9 @@ jobs:
         timeout-minutes: 12  # the check is bounded at 10 (scripts/ci/timeout.sh 600)
         run: scripts/ci/cmux-machine-channel-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/machine-channel-skew.txt"
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Sign and upload the channel
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6859,6 +6918,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           # The dedicated Linux release key (linux-signed-packages.md section 3): signs the Linux release
           # files beside SIGNING_KEY once web-update-keys.json lists it; unset, they carry SIGNING_KEY's alone.
           LINUX_RELEASE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_RELEASE_SIGNING_KEY }}
@@ -6929,6 +6990,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           LINUX_RELEASE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_RELEASE_SIGNING_KEY }}
         run: scripts/ci/cmux-linux-nightly-follow.sh "$RUNNER_TEMP/linux-nightly"
 
@@ -6944,6 +7007,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
           LINUX_RELEASE_SIGNING_KEY: ${{ secrets.CMUX_LINUX_RELEASE_SIGNING_KEY }}
         run: scripts/ci/cmux-linux-nightly-follow.sh "$RUNNER_TEMP/linux-stable" stable
 
@@ -7049,6 +7114,9 @@ jobs:
             fi
           fi
 
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
       # cmuxterm-hq docs/design/nightly-live-updates.md step 1: cmux-tui/<sha>/mac-live.json (written once; `cmux app
       # try SHA` takes it live) and cmux-tui/channels/mac-live.json (forward only), the same envelope and key with
       # purpose cmux-mac-live-update. It names the commit's darwin daemon binaries from the manifest (the Cloud
@@ -7066,6 +7134,8 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
         run: |
           set -euo pipefail
           ml="$RUNNER_TEMP/mac-live"
@@ -7419,7 +7489,7 @@ jobs:
   # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, coalesce-ended, next-feat-build, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff]
+    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, coalesce-ended, next-feat-build, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff, clear-linux-cross]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.

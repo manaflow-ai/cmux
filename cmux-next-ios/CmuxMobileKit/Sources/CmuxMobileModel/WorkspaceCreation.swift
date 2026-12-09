@@ -1146,7 +1146,10 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     public func options(on macID: String) -> WorkspaceCreationOptions {
         let agents = offersAgents ? (offersAgentChats ? ["", "claude", "codex"] : ["claude", "codex"]) : []
-        return WorkspaceCreationOptions(directories: true, agents: agents, browser: true, cloneFromGit: false)
+        // A Mac that starts agent chats starts them in any of its folders (a live Mac with the app
+        // tab start): Browse Folders… offers New Agent Chat there.
+        return WorkspaceCreationOptions(directories: true, agents: agents, browser: true, cloneFromGit: false,
+                                        agentsInAnyFolder: offersAgents && offersAgentChats)
     }
 
     public func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace {

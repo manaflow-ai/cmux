@@ -19,6 +19,13 @@ extension HomeChiefProfileView {
         if let hidden = shown.buttonHidden { gateButton.isHidden = hidden }
         // The pinned FFI's rule still names Try Again for an unread plan; the tab reads it again on its own (``planRetry``).
         if shown.button == .retryPlan { gateButton.isHidden = true }
+        let symbol = switch gate {
+        case .paywall?: "lock"
+        case .notSetUp?, .noComputer?, .needsCloudChief?: "cloud"
+        case .planUnreadable?: "exclamationmark.triangle"
+        case .machine?, nil: "desktopcomputer"
+        }
+        gateGlyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 
     /// The note's words, with the Chief's name.

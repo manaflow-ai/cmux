@@ -20,8 +20,77 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
         let bridge = cloud_v2_bridge(env(CLOUD_V2_BRIDGE_ENV), beside, &which, &|p| p.is_file());
         let cli = crate::login_env::cmux_cli().to_string_lossy().into_owned();
         add_cloud_v2(&mut found, bridge, &cli, env(CLOUD_V2_TOKEN_ENV).is_some());
+        add_cmux_models(
+            &mut found,
+            which("claude"),
+            &cli,
+            cmux_cloud_client::backend::platform_origin_env(),
+        );
     }
     found
+}
+
+/// The profile name of the built-in cmux models harness: Claude Code on cmux's own model router,
+/// signed in as the person's cmux account. The picker shows it as the cmux entry (webviews acpmux
+/// `cloudV2Inference.ts` `isLocalCmuxId`), under Antigravity and over OpenCode in the rail.
+pub const CMUX_MODELS_PROFILE: &str = "cmux";
+
+/// The model the built-in cmux models harness starts on: Particle-1, free for everyone signed in
+/// (cmux-platform `SignedInFree.ts`; cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
+pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
+
+/// Adds `cmux`: the cmux models endpoint (`byo_endpoint`'s cmux models) built in, so a person
+/// signed in to cmux has cmux's own models on this Mac with nothing to add (Austin, 2026-12-08:
+/// "particle must also be able to run on cmux as well... also on local"). It is the profile
+/// Settings > Agents > Add > Endpoint > cmux models writes: Claude Code (`claude` on PATH, `None`:
+/// nothing added) at `<platform>/v1/inference`, each request signed with a short-lived cmux access
+/// token through `cmux auth token` (`apiKeyHelper`), so no key or token is in the profile, an env
+/// or on disk; a signed-out person's turn is refused with the sign-in fix, and the router admits
+/// only a cmux client's token (the install grant). `platform` is the cmux platform the app runs
+/// against (`CMUX_PLATFORM_ORIGIN`, which the app sets from its Cloud selection): only one of the
+/// three cmux platforms, else nothing is added (a local stack has no such router). A profile
+/// named `cmux` still wins, and the config drops this one when the person has a cmux models
+/// endpoint of their own (`Config::join_discovered`).
+pub fn add_cmux_models(
+    found: &mut BTreeMap<String, HarnessProfile>,
+    claude: Option<String>,
+    cmux_cli: &str,
+    platform: Option<String>,
+) {
+    use crate::byo_endpoint as byo;
+    if found.contains_key(CMUX_MODELS_PROFILE) {
+        return;
+    }
+    let Some(claude) = claude else { return };
+    let Some(origin) = platform
+        .filter(|origin| cmux_cloud_client::backend::Backend::of_platform(origin).is_some())
+    else {
+        return;
+    };
+    let models = vec![CMUX_MODELS_DEFAULT_MODEL.to_owned()];
+    let mut env: BTreeMap<String, String> =
+        byo::claude_env(&byo::cmux_models_base(&origin), &models)
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect();
+    env.insert(byo::CMUX_HELPER_TTL_ENV.to_owned(), byo::CMUX_HELPER_TTL_MS.to_owned());
+    env.insert(byo::OWN_ENDPOINT_KEY.to_owned(), byo::Kind::Anthropic.marker().to_owned());
+    let settings = byo::cmux_models_settings(&byo::cmux_models_helper(cmux_cli));
+    found.insert(
+        CMUX_MODELS_PROFILE.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::ClaudeStdio,
+            argv: vec![claude, "--settings".into(), settings],
+            env,
+            description: Some("cmux models, signed in as your cmux account".into()),
+            fallback: None,
+            family: None,
+            models: vec![super::DeclaredModel::Id(CMUX_MODELS_DEFAULT_MODEL.to_owned())],
+            model: Some(CMUX_MODELS_DEFAULT_MODEL.to_owned()),
+            effort: None,
+            policy: None,
+        },
+    );
 }
 
 /// The profile name of the built-in Cloud v2 bridge harness (cloud-ts/apps/cmux-bridge
@@ -307,6 +376,9 @@ pub fn discover_harnesses_from(
         // (antigravity.google/docs/ide/extensions/acp). Without `agy`, the
         // ACP Registry's `agy_acp_server.par` still takes `antigravity`.
         ("antigravity", "agy"),
+        // Kiro CLI (Amazon's `kiro-cli`) speaks ACP itself: `kiro-cli acp`
+        // (kiro.dev/docs/cli/acp/).
+        ("kiro", "kiro-cli"),
     ] {
         // An ~/.acpx entry keeps its name, except the reserved Claude names:
         // `claude` and `claude-sr` are acpmux's own Claude Code adapter
@@ -329,7 +401,7 @@ pub fn discover_harnesses_from(
                 "omp" => (HarnessKind::Acp, vec![path, "acp".into()]),
                 "prime-agent" => (HarnessKind::Acp, vec![path, "--mode".into(), "acp".into()]),
                 "grok" => (HarnessKind::Acp, vec![path, "agent".into(), "stdio".into()]),
-                "cursor-agent" | "hermes" | "agy" | "openclaw" => {
+                "cursor-agent" | "hermes" | "agy" | "openclaw" | "kiro-cli" => {
                     (HarnessKind::Acp, vec![path, "acp".into()])
                 }
                 "gemini" => (HarnessKind::Acp, vec![path, "--experimental-acp".into()]),
@@ -507,6 +579,10 @@ mod chief_tests;
 mod cloud_v2_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_cmux_models_tests.rs"]
+mod cmux_models_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_acpx_codex_tests.rs"]
 mod acpx_codex_tests;
 
@@ -521,6 +597,10 @@ mod hermes_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_antigravity_tests.rs"]
 mod antigravity_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_kiro_tests.rs"]
+mod kiro_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_discoverable_tests.rs"]

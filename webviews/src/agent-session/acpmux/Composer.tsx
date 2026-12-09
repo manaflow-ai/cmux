@@ -24,6 +24,7 @@ import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
 // iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
+import "../../theme/askCards.css";
 import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
 import type { RunModeRows } from "./sandboxRun";
 import { ComposerListLayer } from "./backdropLayer";
@@ -53,7 +54,7 @@ import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
-import { ComposerQueue } from "./ComposerQueue";
+import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
@@ -185,7 +186,6 @@ import {
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { loadRecentCommandNames, recentCommands, rememberRecentCommand } from "./recentCommands";
 import { openPicker } from "./pickerOpeners";
-import type { RepickMachine } from "./cloudRepick";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
@@ -281,6 +281,9 @@ export type ComposerHandle = {
   /// Puts a held-back prompt in: `text` before the current text, `attachments` before the rest
   /// (`behind`: after, for prompts sent after one already given back).
   restore(text: string, attachments: ComposerAttachment[], behind?: boolean): void;
+  /// Puts multiple pulled queue prompts in at once in queue order ahead of existing text, without
+  /// deduplicating identical messages.
+  restoreAll(items: readonly { text: string; attachments: ComposerAttachment[] }[]): void;
   /// Removes a handed-back prompt acpmux took after all (handedBack.ts): its words where they
   /// still stand, its chips by id. Nothing the person changed goes.
   withdraw(text: string, attachments: ComposerAttachment[]): void;
@@ -384,6 +387,10 @@ type Props = {
   onQueueRemove?(promptId: string): Promise<boolean>;
   /// Pulls a queued prompt back into the composer with its text and attachments.
   onQueueCancelEdit?(promptId: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
+  /// Pulls multiple queued prompts into the composer at once in queue order; returns per-item removal success.
+  onQueuePullAll?(
+    items: readonly { id: string; text: string; attachments: ComposerAttachment[] }[],
+  ): Promise<readonly boolean[]>;
   /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
   /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
@@ -496,8 +503,6 @@ type Props = {
   onProject?(cwd: string, peer?: string): void;
   /// A new chat's machine was picked with no known folder: the chat starts there.
   onComputer?(computer: string): void;
-  /// A Cloud chat before its first send: picking another Cloud machine moves it (see ComposerContext).
-  onRepick?(machine: RepickMachine): Promise<boolean>;
   /// Reports a selected account Cloud machine so typing can prewarm it before Send.
   onCloudMachinePicked?(machine: CloudMachine): void;
   projectChoices?: Project[];
@@ -531,8 +536,6 @@ type Props = {
   onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
-  /// The New Tab page's Hybrid control, before a chat starts (see ComposerContext).
-  newTabPlaceControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (see ComposerContext).
   offloadReasons?: OffloadReasons;
@@ -790,6 +793,7 @@ function ComposerFrame({
   onResume,
   onQueueRemove,
   onQueueCancelEdit,
+  onQueuePullAll,
   onQueueChange,
   onQueueLost,
   onQueueSideChat,
@@ -824,7 +828,6 @@ function ComposerFrame({
   localPaths,
   onProject,
   onComputer,
-  onRepick,
   onCloudMachinePicked,
   projectChoices,
   machineFolders,
@@ -846,7 +849,6 @@ function ComposerFrame({
   onMoveTo,
   onMachineNotice,
   placeControl,
-  newTabPlaceControl,
   offloads,
   offloadReasons,
   onRefreshMachines,
@@ -1039,6 +1041,7 @@ function ComposerFrame({
   );
   // Focus leaving the queue returns to the prompt. Stable for the composer's life: ComposerFrame renders on every key and the queue is memoised, so a new function redrew and re-laid out its rows each key.
   const leaveQueue = useCallback(() => field.current?.focus(), []);
+  const queueHandle = useRef<ComposerQueueHandle | null>(null);
   // The editor stays mounted while a turn streams. Stable callbacks keep the memoized Milkdown field from reconciling on every snapshot; refs are refreshed below after render.
   const promptBeforeInput = useRef<NonNullable<MarkdownFieldProps["onBeforeInput"]>>(() => false);
   const promptChange = useRef<MarkdownFieldProps["onChange"]>(() => {});
@@ -1382,8 +1385,47 @@ function ComposerFrame({
         return behind ? [...others, ...restoredAttachments] : [...restoredAttachments, ...others];
       });
   };
+  const restoreDrafts = (items: readonly { text: string; attachments: ComposerAttachment[] }[]) => {
+    if (!items.length) return;
+    const typed = field.current?.value() ?? "";
+    if (!typed.trim()) pickedSkills.current = new Set();
+    const texts: string[] = [];
+    let restoredAttachments: ComposerAttachment[] = [];
+    for (const item of items) {
+      let text = item.text;
+      const annotated = parseAnnotatedPrompt(text);
+      if (annotated) {
+        if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
+        text = annotated.request;
+      }
+      for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
+      const restored = unmarkPastes(bindMarks(withoutSkillDollars(text, commandsNow.current), item.attachments));
+      box.current?.rememberPastes(restored.pastes);
+      if (restored.text.trim()) texts.push(restored.text);
+      if (restored.attachments.length)
+        restoredAttachments = appendAttachments(restoredAttachments, restored.attachments);
+    }
+    const pulled = texts.join("\n\n");
+    if (!pulled && !restoredAttachments.length) return;
+    // The editor parses tokens synchronously: register payload IDs before replacing its document.
+    attachmentsRef.current = appendAttachments(attachmentsRef.current, restoredAttachments);
+    // Put back, not typed: the sending Enter says nothing about this change.
+    notTyped();
+    // Pulled prompts go ahead of any existing draft without deduplicating identical queued messages.
+    const next = !pulled ? typed : !typed.trim() ? pulled : `${pulled}\n\n${typed}`;
+    if (!field.current?.type(next)) {
+      writeText(next, next.length);
+    }
+    playUnpop(composerBox.current);
+    if (restoredAttachments.length)
+      setAttachments((current) => {
+        const others = current.filter((attachment) => !restoredAttachments.some((back) => back.id === attachment.id));
+        return [...restoredAttachments, ...others];
+      });
+  };
   /// The handle's restore: last committed render's (handle is made once).
   const restoreNow = useRef(restoreDraft);
+  const restoreAllNow = useRef(restoreDrafts);
   // Stash (composer/useDraftStash.ts): ⌃S sets the draft aside and empties the prompt; ⌃S on an empty prompt or a Stashed chip pick returns the newest (or picked) before anything typed meanwhile, so nothing is replaced.
   const newChatKey = useNewChatStash();
   const stashChat = sessionId ?? newChatKey;
@@ -1464,6 +1506,7 @@ function ComposerFrame({
       },
       restore: (restoredText, restoredAttachments, behind) =>
         restoreNow.current(restoredText, restoredAttachments, behind),
+      restoreAll: (items) => restoreAllNow.current(items),
       withdraw(landedText, landedAttachments) {
         const now = field.current?.value() ?? promptRef.current.text;
         const next = withoutHandedBack(now, landedText);
@@ -1663,6 +1706,7 @@ function ComposerFrame({
   useInsertionEffect(() => {
     originalUploadsRef.current = originalUploads;
     restoreNow.current = restoreDraft;
+    restoreAllNow.current = restoreDrafts;
     keptReadRef.current = keptRead;
   });
   // Runs after useKeptAttachments' session read/effects. Recovery copied text only; ordinary
@@ -2877,7 +2921,6 @@ function ComposerFrame({
       onConnect={onConnect}
       {...(onOffload ? { onOffload } : {})}
       {...(placeControl ? { placeControl } : {})}
-      {...(newTabPlaceControl ? { newTabPlaceControl } : {})}
       {...(offloads ? { offloads } : {})}
       {...(offloadReasons ? { offloadReasons } : {})}
       summary={snapshot.summary}
@@ -2894,7 +2937,6 @@ function ComposerFrame({
       cloudV2={cloudV2On(snapshot.catalog)}
       environments={environments}
       {...(onComputer ? { onComputer } : {})}
-      {...(onRepick ? { onRepick } : {})}
       {...(onCloudMachinePicked ? { onCloudMachinePicked } : {})}
       onProject={
         onProject &&
@@ -3069,6 +3111,21 @@ function ComposerFrame({
       send(false, followUpSteers("commandReturn", followUpMode, followUp));
       return;
     }
+    // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
+    if (
+      commandReturn &&
+      !event.repeat &&
+      !shell &&
+      running &&
+      snapshot.summary?.steering === false &&
+      !text.trim() &&
+      attachments.length === 0 &&
+      !annotated &&
+      queueHandle.current?.stopAndSend()
+    ) {
+      event.preventDefault();
+      return;
+    }
     // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
     if (
       commandReturn &&
@@ -3118,19 +3175,30 @@ function ComposerFrame({
     }
     // The emoji menu owns arrows (and Ctrl-N/P/J/K), Return, Tab (highlighted row) and Esc.
     if (emoji.keyDown(event)) return;
-    // ↑ on an empty prompt goes to the queue's last prompt (keys in ComposerQueue.tsx).
-    if (event.key === "ArrowUp" && plain && !open && !text.trim() && ownQueue(snapshot.queue).length) {
-      // The list draws at the form's top, over the strip (ComposerQueue.tsx).
-      const chat = form.current?.closest(".acpmux-main") ?? form.current;
-      // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
-      const rows = chat?.querySelectorAll<HTMLElement>(
-        ".acpmux-composer-queue .acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold",
-      );
-      const last = rows?.[rows.length - 1];
-      if (last) {
-        event.preventDefault();
-        last.focus();
-        return;
+    // ↑ at the upmost line of the composer pulls queued follow-up messages into the composer (ComposerQueue.tsx).
+    if (event.key === "ArrowUp" && !event.repeat && plain && !open && !shell && ownQueue(snapshot.queue).length) {
+      const state = field.current?.text();
+      const atTopLine =
+        !state || (state.selectionStart === state.selectionEnd && (field.current?.caretOnEdgeLine("up") ?? true));
+      if (atTopLine) {
+        if (queueHandle.current?.pullAllToComposer((items) => restoreAllNow.current(items))) {
+          event.preventDefault();
+          return;
+        }
+        if (!text.trim()) {
+          // The list draws at the form's top, over the strip (ComposerQueue.tsx).
+          const chat = form.current?.closest(".acpmux-main") ?? form.current;
+          // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
+          const rows = chat?.querySelectorAll<HTMLElement>(
+            ".acpmux-composer-queue .acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold",
+          );
+          const last = rows?.[rows.length - 1];
+          if (last) {
+            event.preventDefault();
+            last.focus();
+            return;
+          }
+        }
       }
     }
     // ↑/↓ on an empty (or recalled) prompt step through the chat's prompts. In a multi-line recalled prompt they move the caret first, recalling from its first (↑) or last (↓) line.
@@ -3474,11 +3542,13 @@ function ComposerFrame({
         t={t}
         onRemove={onQueueRemove}
         onCancelEdit={onQueueCancelEdit}
+        onPullAll={onQueuePullAll}
         onChange={onQueueChange}
         onLost={onQueueLost}
         onSideChat={onQueueSideChat}
         readImage={queueImage}
         commands={commands}
+        handle={queueHandle}
         onLeave={leaveQueue}
         onList={markQueue}
       />

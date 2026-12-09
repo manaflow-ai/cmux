@@ -6,7 +6,7 @@ import {
   installVercelFirewallMock,
 } from "./vercel-firewall-mock";
 
-const sendEmail = mock(async () => ({ data: { id: "email-1" }, error: null }));
+const sendEmail = mock(async (_email: unknown) => ({ data: { id: "email-1" }, error: null }));
 
 installVercelFirewallMock();
 

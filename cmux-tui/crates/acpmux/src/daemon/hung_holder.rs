@@ -116,10 +116,11 @@ impl Bounds {
     /// it bounds one dial, not the judgment.
     pub(crate) fn for_load(load: Option<f64>, cores: usize) -> Bounds {
         let stretch = load_stretch(load, cores);
+        let Bounds { serving, starting, probe } = Bounds::DEFAULT;
         Bounds {
-            serving: SERVING_STALL.mul_f64(stretch),
-            starting: STARTING_STALL.mul_f64(stretch).min(MAX_STARTING_STALL),
-            probe: PROBE_BOUND,
+            serving: serving.mul_f64(stretch),
+            starting: starting.mul_f64(stretch).min(MAX_STARTING_STALL),
+            probe,
         }
     }
 

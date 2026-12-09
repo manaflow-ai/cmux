@@ -38,7 +38,6 @@ import { retryIndexWhileOpen } from "./indexRetry";
 import { PreviewCard } from "./PreviewCard";
 import { RAIL_ACCESSIBILITY_ID, useRailSide } from "./railSide";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
-import { ScrollMap } from "./ScrollMap";
 import { threadMinimapLayout } from "./layout.experiment";
 import { threadMinimapHeight, railHeightConfig } from "./height.experiment";
 import { LIT_OPACITY, threadMinimapLit } from "./lit.experiment";
@@ -90,7 +89,6 @@ import {
   keptBand,
   sameBand,
   visibleTurns,
-  foldIncoming,
   type MinimapTick as MinimapTickRow,
   type MinimapTurn,
   type MinimapTurns,
@@ -144,6 +142,7 @@ const JUMP_RIDE: MoverRide = { ms: jumpDuration, curve: JUMP_CURVE };
 /// `named` while the index named the prompts and the drawing commit is awaited; `held` once the page is held.
 type Waiting = {
   id: string;
+  key?: string;
   how: Jump;
   sessionId?: string;
   row?: number;
@@ -352,8 +351,9 @@ function ThreadMinimapView({
   const t = useT();
   const topInsetNow = useRef(topInset);
   topInsetNow.current = topInset;
-  /// The full-height map (ScrollMap.tsx), the compact Codex rail, or none (`off`: turn steps still
-  /// run), read once per pane. The Chat Minimap setting (`agentPane.display.minimap`) wins live.
+  /// The compact Codex rail or none (`off`: turn steps still run), read once per pane. The
+  /// full-height map is gone (Leo, 2026-12-08: "the chat minimap option "full map" is not good let's
+  /// get rid of it for now as a setting"). The Chat Minimap setting (`agentPane.display.minimap`) wins live.
   const [experiment] = useState(() => experimentArm(threadMinimapLayout));
   const [heightArm] = useState(() => experimentArm(threadMinimapHeight));
   const arm = useThreadMinimapArm() ?? experiment;
@@ -364,13 +364,12 @@ function ThreadMinimapView({
   /// How other chats' messages draw (incoming.experiment.ts), read once per pane: folded per run into
   /// one tick (default), dimmer at rest, both or neither.
   const [incomingLook] = useState(() => INCOMING_LOOK[experimentArm(threadMinimapIncoming)]);
-  const full = arm === "full";
   const marks = usePromptMarks(sessionId);
   /// The turns read for the transcript's rows (TurnReader): the last commit's and the last read.
   const [turnReader] = useState(() => new TurnReader());
   /// The transcript's latest values this render draws (MinimapSource).
   const values = source.current!;
-  const { rows, layout, change, scrollTop, scrolls } = values;
+  const { rows, layout, change, scrollTop } = values;
   /// The rows laid out while the prompt index is out: the summary's count less its overage when the
   /// index last named this chat's prompts (railCountSeed.ts). The summary counts turns, and carried or
   /// watched turns have no prompt, so otherwise ticks and band moved when the index answered after a restart.
@@ -398,7 +397,6 @@ function ThreadMinimapView({
     if (was && was.sessionId === sessionId && !read.pendingCount && totalSeen > 0)
       learnPromptCount(sessionId, was.count, totalSeen);
   }, [turnReader, read, sessionId, summaryCount]);
-  const loadedTurns = read.turns;
   /// What the rail shows (railShow.ts `RailShow`), one setting for every rail, picked from its
   /// right-click menu or head control.
   const show = useRailShow();
@@ -413,8 +411,7 @@ function ThreadMinimapView({
   // those acpmux marks `others` (`PromptHeads.persons`). Only `received` ticks them. `prompts` keeps
   // the count's pending ticks. Other choices draw each kept entry as a tick and fall back to the
   // person's prompts if none, so the rail and menu stay; `keepsIndexed` says which choices keep the
-  // index, which names no reply. The full-height map keeps a mark per prompt (`loadedTurns`), a run
-  // of other chats' messages folded into one (model.ts `foldIncoming`).
+  // index, which names no reply.
   const named = useMemo(() => {
     const indexed = read.earlier ?? PromptHeads.EMPTY;
     const newer = read.later ?? PromptHeads.EMPTY;
@@ -423,11 +420,6 @@ function ThreadMinimapView({
       ticks: sameEntries(lastEntries.current?.ticks, kept.ticks),
       filtered,
     });
-    // The full-height map draws every loaded turn and finds its jump in these lists; never filters.
-    if (full) {
-      const folded = incomingLook.fold ? foldIncoming(read.turns, read.ticks, 0) : read;
-      return { turns: folded.turns, ticks: folded.ticks, earlier: indexed, later: newer, filtered: false, gaps: false };
-    }
     const persons = { earlier: PromptHeads.persons(indexed), later: PromptHeads.persons(newer) };
     // Every prompt the person typed: it left out others' (`gaps`) when its lists are not the read's.
     const prompts = () => {
@@ -442,10 +434,10 @@ function ThreadMinimapView({
     if (kept.ticks.length || keptIndexed.length || keptNewer.length)
       return { ...own(kept, true), earlier: keptIndexed, later: keptNewer, gaps: true };
     return prompts();
-  }, [show, full, incomingLook.fold, read]);
+  }, [show, read]);
   useLayoutEffect(() => {
-    lastEntries.current = full ? undefined : named;
-  }, [named, full]);
+    lastEntries.current = named;
+  }, [named]);
   // Prompts known only by count have no sender yet: a filtered rail draws none.
   const pendingCount = named.filtered ? 0 : (read.pendingCount ?? 0);
   const loadedStart = pendingCount + named.earlier.length;
@@ -814,7 +806,6 @@ function ThreadMinimapView({
       const top = layoutScrollTop(node);
       domTop.current = { sessionId: session, top };
       restoring.current = undefined;
-      // The full-height map moves its own bar; no band here.
       if (!live.current.shown) return;
       const next = visibleTurns(
         all,
@@ -935,7 +926,6 @@ function ThreadMinimapView({
   const committedDraw = useRef<
     | {
         read: MinimapTurns;
-        full: boolean;
         sessionId?: string;
         earlier: PromptHeads;
         later: PromptHeads;
@@ -944,16 +934,15 @@ function ThreadMinimapView({
     | undefined
   >(undefined);
   useLayoutEffect(() => {
-    committedDraw.current = { read, full, sessionId, earlier, later, promptCount };
+    committedDraw.current = { read, sessionId, earlier, later, promptCount };
   });
   // Whether the transcript's next values change what the rail draws: turns, ticks, or the band of
-  // on-screen prompts, read as a render would (`top` above). The full-height map draws the chat's
-  // proportions, so any new layout or offset renders it. A token growing the live reply under a
+  // on-screen prompts, read as a render would (`top` above). A token growing the live reply under a
   // still band changes neither, so no render.
   useLayoutEffect(() => {
     const probe = (next: MinimapSourceValues) => {
       const was = committedDraw.current;
-      if (!was || was.full) return true;
+      if (!was) return true;
       const now = turnReader.read(next.rows, next.change, was.sessionId, was.earlier, was.promptCount, was.later);
       const then = was.read;
       if (
@@ -1153,14 +1142,36 @@ function ThreadMinimapView({
         const seq = Number(turn.id.slice(turn.id.indexOf("-") + 1));
         const load = loadThroughNow.current;
         if (!Number.isFinite(seq) || !load) return undefined;
-        const pending = { id: turn.id, how, sessionId: live.current.sessionId };
+        const pending: Waiting = { id: turn.id, key: turn.key, how, sessionId: live.current.sessionId };
         waiting.current = pending;
         // A read that stops short of the prompt (no history left, a failed page) drops the jump so it can't fire later.
         const drop = () => {
           if (waiting.current === pending) waiting.current = undefined;
         };
         void load(seq).then((held) => {
-          if (!held) drop();
+          if (!held) {
+            drop();
+            return;
+          }
+          pending.held = true;
+          // If loading the target page removed the tick (e.g. a withdrawn steer from an older daemon),
+          // clear `waiting.current` so a later render cannot fire a stale jump.
+          if (waiting.current === pending) {
+            const { turns: now } = live.current;
+            const foundHeld =
+              now.findHeld(
+                (item) =>
+                  (item.id === pending.id ||
+                    (pending.key !== undefined && item.key === pending.key) ||
+                    item.members?.includes(pending.id) === true) &&
+                  item.index >= 0,
+              ) >= 0;
+            const stillUnloaded =
+              !foundHeld &&
+              ((pending.key !== undefined && now.keyIndex(pending.key) !== undefined) ||
+                now.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined);
+            if (!foundHeld && !stillUnloaded) drop();
+          }
         }, drop);
         return undefined;
       }
@@ -1242,11 +1253,24 @@ function ThreadMinimapView({
       advance(pending, true);
       return;
     }
-    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`); that tick is its jump.
+    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`) or
+    // kept its steer row id under the same promptId key (`turn.key`).
     const index = turns.findHeld(
-      (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
+      (turn) =>
+        (turn.id === pending.id ||
+          (pending.key !== undefined && turn.key === pending.key) ||
+          turn.members?.includes(pending.id) === true) &&
+        turn.index >= 0,
     );
-    if (index < 0) return;
+    if (index < 0) {
+      if (pending.held) {
+        const stillUnloaded =
+          (pending.key !== undefined && turns.keyIndex(pending.key) !== undefined) ||
+          turns.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined;
+        if (!stillUnloaded) waiting.current = undefined;
+      }
+      return;
+    }
     waiting.current = undefined;
     // The list's own mover takes the jump in this commit, the one that draws the prompt's row: the
     // view is there before the frame paints.
@@ -1258,7 +1282,11 @@ function ThreadMinimapView({
     requestAnimationFrame(() => {
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
       const at = live.current.turns.findHeld(
-        (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
+        (turn) =>
+          (turn.id === pending.id ||
+            (pending.key !== undefined && turn.key === pending.key) ||
+            turn.members?.includes(pending.id) === true) &&
+          turn.index >= 0,
       );
       if (at >= 0) jump(at, pending.how);
     });
@@ -1746,28 +1774,6 @@ function ThreadMinimapView({
     dismiss();
   }, [shown, dismiss, wave]);
 
-  if (full)
-    return (
-      <ScrollMap
-        rows={rows}
-        turns={loadedTurns}
-        layout={layout}
-        scroller={scroller}
-        viewportHeight={viewportHeight}
-        scrolls={scrolls}
-        placement={placement}
-        marks={marks}
-        mover={mover}
-        change={change}
-        // The map numbers loaded turns from 0, one per prompt; the rail's `turns` include earlier and pending ones and fold runs of other chats' messages, so find the turn by row.
-        jump={(turn, how) => {
-          const id = loadedTurns[turn]?.id;
-          const at =
-            id === undefined ? -1 : turns.findHeld((each) => each.id === id || each.members?.includes(id) === true);
-          return at < 0 ? undefined : jump(at, how);
-        }}
-      />
-    );
   if (!shown) return null;
   const indexAt = (clientY: number) => {
     const node = list.current;
@@ -1913,7 +1919,7 @@ function ThreadMinimapView({
             }
           }}
         >
-          {controlOn && repliesLook !== "ruler" && !full && (
+          {controlOn && repliesLook !== "ruler" && (
             <RailShowControl
               show={show}
               offered={offered}

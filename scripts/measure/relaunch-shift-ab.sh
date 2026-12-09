@@ -85,7 +85,7 @@ ab_heartbeat() {
   shift
   "$@" &
   pid=$!
-  ( while sleep "${AB_HEARTBEAT_S:-60}"; do echo "relaunch-shift-ab: $label: still running ($((SECONDS - t0)) s)"; done ) &
+  ( trap '' PIPE; while sleep "${AB_HEARTBEAT_S:-60}"; do echo "relaunch-shift-ab: $label: still running ($((SECONDS - t0)) s)"; done ) &
   beat=$!
   wait "$pid"; status=$?
   kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null
