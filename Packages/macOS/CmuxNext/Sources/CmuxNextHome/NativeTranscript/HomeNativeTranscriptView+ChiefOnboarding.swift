@@ -161,10 +161,10 @@ extension HomeNativeTranscriptView {
     /// A message sent from the box while Meet Chief shows and its startup check has answered: Meet Chief holds it
     /// in the box (true), keeps Chief's greeting in the chat, and sends it from there a moment later
     /// (``sendChiefOnboardingHeld(_:)``), so the message leaves the box once, as every message does, and lands under
-    /// the rows. False: no Meet Chief, the check still runs (``chiefOnboardingAnswered(_:)`` takes it), or the
-    /// message is the one going out.
+    /// the rows. False: no Meet Chief, the check runs (the first one or a retry: ``chiefOnboardingAnswered(_:)``
+    /// takes the message and shows it as sent, since the wait can be long), or the message is the one going out.
     func chiefOnboardingHolds(_ text: String) -> Bool {
-        guard !sendsChiefOnboardingHeld, let live = chiefIntro.live, live.setup.phase != .checking else { return false }
+        guard !sendsChiefOnboardingHeld, let live = chiefIntro.live, live.setup.phase != .checking, !live.setup.rechecking else { return false }
         guard !chiefIntro.heldInField else { return true }  // a second Return while the first is on its way
         chiefIntro.heldInField = true
         chiefIntro.sent = true
@@ -218,6 +218,8 @@ extension HomeNativeTranscriptView {
         let changed = ink.isDark != chiefIntro.ink?.isDark
         chiefIntro.ink = ink
         chiefDevBar?.applyInk(ink)
+        // The chat's own page under the bar: rows scroll under it, as under the header.
+        chiefDevBar?.layer?.backgroundColor = bubbles.background.cgColor
         if changed, chiefIntroRows != nil { applyChiefIntroRows() }
         refreshChiefPicker()
     }

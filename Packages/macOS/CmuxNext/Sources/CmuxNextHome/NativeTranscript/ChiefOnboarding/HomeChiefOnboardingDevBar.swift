@@ -46,6 +46,7 @@ final class HomeChiefOnboardingDevBar: NSView {
             onSimulate(picked)
         }
         line.wantsLayer = true
+        wantsLayer = true  // the chat paints its page under the bar (rows scroll under it)
         for view in [styles, simulate, line] as [NSView] { addSubview(view) }
         showSimulation()
         applyScale(1)
@@ -89,8 +90,6 @@ final class HomeChiefOnboardingDevBar: NSView {
         styles.applyInk(ink, hover: ink.hover)
         simulate.applyInk(ink)
         line.layer?.backgroundColor = ink.separator.cgColor
-        wantsLayer = true
-        layer?.backgroundColor = ink.page.cgColor  // rows scroll under it
     }
 
     /// Where each control goes when the bar is `width` wide, and the bar's height: one line where they fit, more
