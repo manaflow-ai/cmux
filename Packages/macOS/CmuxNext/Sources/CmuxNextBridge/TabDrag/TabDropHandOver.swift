@@ -13,17 +13,18 @@ package import CmuxNextTabs
 ///
 /// Now the card flies nowhere. The strip lists the tab in the drop's turn, starting at the card's left edge and width
 /// (`TabStripView.dropEnded(committed:card:)`), the card's picture goes in the same commit (`TabDragGhostPanel.hide`),
-/// and the tab goes to its slot with its neighbours on the strip's one move.
+/// and the tab goes to its slot with its neighbours on the strip's one move. The tab is on the glass once at every
+/// refresh: a card let go while it still fell into the row goes in that commit too. It used to end its fall where it
+/// stood, fading over the strip's tab, and stood in the wrong place when the strip moved under it (a pane's only tab
+/// dropped into the next pane's strip: the emptied pane closes and the strip moves with its pane).
 package struct TabDropHandOver {
     package let strip: TabStripView
     package let tab: TabID
     /// The strip the drop's outcome names: the pane whose store holds the move (`take`'s `sync`).
     package let stripID: UUID
-    /// The card's rect on screen at the release, in the slot's row.
+    /// The card's rect on screen at the release, in the slot's row (a card still falling into the row: its tab's left
+    /// edge and width there, since the strip's tab starts in the row).
     package let card: CGRect
-    /// The card stood in the row as a tab. Otherwise it was let go while it still fell into the row and folded: it
-    /// ends that fall where it is and fades, since the strip's tab starts in the row.
-    package let inRow: Bool
 
     /// The hand-over of a dragged tab's card (`ghost`, as `motion` shows it) to the strip under it. Nil for a group, for
     /// a drop that is not on a strip's slot, and under Reduce Motion (the tab is at its slot at once and the card closes,
@@ -37,7 +38,6 @@ package struct TabDropHandOver {
         self.stripID = stripID
         tab = TabID(id)
         card = CGRect(x: shown.tab.minX, y: slot.minY, width: shown.tab.width, height: slot.height)
-        inRow = shown.cardness < 0.01 && abs(shown.scale - 1) < 0.01 && abs(shown.tab.minY - slot.minY) < 1 && abs(shown.tab.height - slot.height) < 1
     }
 
     /// The strip's end of the drop: it keeps the card's rect as the start of the tab it waits for.
@@ -47,16 +47,17 @@ package struct TabDropHandOver {
 
     /// After the drop's command: the strip lists the tab now and the card goes. The store holds the move (its intent):
     /// `sync` pushes it into the strip's pane in this turn, not at the pane's next observation step, so the tab's first
-    /// frame and the card's last are one commit. Returns the opacity the card lands with at `card`; nil when the strip
-    /// gave the drop up in this turn (the move was refused): the card lands as it did.
+    /// frame and the card's last are one commit. Returns the opacity the card lands with at `card` (hidden, it ends its
+    /// motion out of sight); nil when the strip gave the drop up in this turn (the move was refused): the card lands as
+    /// it did.
     package func take(_ ghost: TabDragGhostPanel, sync: () -> Void) -> CGFloat? {
         if strip.awaitsDrop(of: tab) {
             sync()
             strip.syncFromModel()
         }
         if strip.showsDropped(tab) {
-            if inRow { ghost.hide() }
-            return inRow ? 1 : 0
+            ghost.hide()
+            return 1
         }
         guard strip.awaitsDrop(of: tab) else { return nil }
         // The strip lists nothing now (out of sight, or held while its pane leaves): the card holds still until it does.

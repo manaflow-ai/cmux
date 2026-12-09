@@ -27,7 +27,7 @@ extension TabDragSession {
         let jump = presentation != drag.presentation
         drag.presentation = presentation
         let cardness: CGFloat = if case .inline = presentation { 0 } else { 1 }
-        drag.motion.setTarget(rect, cardness: cardness, scale: scale, jump: jump)
+        drag.motion.setTarget(rect, cardness: cardness, scale: scale, jump: jump, pointerX: drag.point.x)
         drag.ghost.render(drag.motion)
     }
 

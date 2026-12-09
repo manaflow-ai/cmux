@@ -133,6 +133,70 @@ import Testing
         }
     }
 
+    /// The dropped tab's mark and title on every tick of its move, wider and narrower: the mark stays at the tab's
+    /// leading edge, the title starts where it rests, and its cut follows the width of that tick (as far from the
+    /// tab's end as at rest), so nothing of it comes in one step when the move ends ("the text extending should
+    /// animate with it instead of being a flash at the end", a film of 2026-12-08).
+    ///
+    /// The parts are sampled per display frame and a change holds one sample (`MotionPath.keyframes`), so on a tick
+    /// the cut may still be the one of the width a tick before.
+    @Test(arguments: [drops[0], drops[3]])
+    func theDroppedTabsMarkAndTitleFollowItsWidthOnEveryTick(_ drop: Drop) throws {
+        try TabCloseMotionTests.withMotion(reduce: false) {
+            try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
+            let rig = TabCloseMotionTests.rig(TabCloseMotionTests.tabs(drop.count), selected: "tab0")
+            let strip = rig.strip, id = TabID("dropped")
+            let card = try Self.gap(at: drop.index, carried: drop.carried, offset: drop.offset, in: strip)
+            strip.commitPhantom(tabID: id, from: card)
+            // A title no slot here shows whole: its cut is the tab's, at every width.
+            rig.model.tabs.insert(TabItem(id: id, title: "A dropped tab whose title is longer than any slot of this strip shows"), at: drop.index)
+            rig.model.selectedID = id
+            strip.sync(fromModel: true)
+            rig.pane.layoutSubtreeIfNeeded()
+            let cell = try #require(strip.cells[id], "the dropped tab has no cell")
+            let begin = try #require(TabCloseMotionTests.latestMoveBegin(Array(strip.cells.values)), "the drop started no strip move")
+            let seconds = Motion.tabs.duration(MotionTween.tabMove, in: nil)
+            try #require(seconds > 3.0 / 120, "SETUP: the strip's move does not animate (\(seconds) s)")
+            let slot = try #require(strip.result.slot(id), "the dropped tab has no slot")
+            try #require(abs(slot.width - card.width) > 20, "SETUP: the slot (\(slot.width)) is as wide as the card (\(card.width)): no width to follow")
+            let form = cell.visibility
+            let showsBoth = form.showsIcon && form.showsTitle
+            try #require(showsBoth, "SETUP: a tab \(slot.width) pt wide shows no mark or no title: \(form)")
+            try #require(cell.titleLayer.mask != nil, "SETUP: the title is not cut at rest")
+
+            let first = TabCloseLikeChromeTests.firstFrame(cell, moveBegin: begin)
+            try #require(first - begin < seconds / 2, "SETUP: the drop's layout took \(first - begin) s of its \(seconds) s")
+            let ticks = Int(((begin + seconds - first) * 120).rounded(.up))
+            let rest = TabCloseLikeChromeTests.frame(cell, tick: ticks, at: begin + seconds + 1.0 / 120)
+            // From the title's cut to the tab's end, at rest: what the tab keeps free there (its inset, its x).
+            let reserve = rest.width - rest.titleEnd
+            var problems: [String] = []
+            var table: [String] = []
+            var widthBefore = card.width
+            var widest: CGFloat = 0
+            for k in 0...ticks {
+                let frame = TabCloseLikeChromeTests.frame(cell, tick: k, at: first + Double(k) / 120)
+                table.append(frame.line)
+                let (low, high) = (min(widthBefore, frame.width), max(widthBefore, frame.width))
+                widest = max(widest, abs(frame.width - rest.width))
+                widthBefore = frame.width
+                if frame.iconOpacity < 0.999 { problems.append("tick \(k): the mark is hidden (opacity \(frame.iconOpacity))") }
+                if abs(frame.iconX - rest.iconX) > 0.5 { problems.append("tick \(k): the mark is at \(frame.iconX) in the tab, at rest at \(rest.iconX)") }
+                if frame.titleOpacity < 0.999 { problems.append("tick \(k): the title is hidden (opacity \(frame.titleOpacity))") }
+                if abs(frame.titleX - rest.titleX) > 0.5 { problems.append("tick \(k): the title starts at \(frame.titleX) in the tab, at rest at \(rest.titleX)") }
+                if frame.titleEnd > high - reserve + 1.5 {
+                    problems.append("tick \(k): the title runs to \(frame.titleEnd) in a tab \(frame.width) wide, past its cut there (\(high - reserve))")
+                }
+                if frame.titleEnd < low - reserve - 1.5 {
+                    problems.append("tick \(k): the title is cut at \(frame.titleEnd) in a tab \(frame.width) wide, before its cut there (\(low - reserve))")
+                }
+            }
+            #expect(widest > 20, "SETUP: the tab's width never differs from its slot's by more than \(widest) pt on a tick")
+            let report = TabCloseLikeChromeTests.report(problems, table: table)
+            #expect(problems.isEmpty, Comment(rawValue: "\(drop.testDescription): \(problems.count) problems\n\(report)"))
+        }
+    }
+
     @Test func aTabDroppedBackOnItsOwnStripStartsAtTheCardsRect() throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
@@ -227,7 +291,6 @@ import Testing
             defer { session.finishLanding(); drag.ghost.close() }
 
             let hand = try #require(Self.hand(drag), "a tab's card over a strip's slot hands nothing over")
-            #expect(hand.inRow)
             #expect(abs(hand.card.minX - (held.slot.minX - 62)) < 0.5, "the card's rect is \(hand.card)")
             #expect(abs(hand.card.width - 120) < 0.5, "the card's rect is \(hand.card)")
             strip.view.dropEnded(committed: held.proposal, card: hand.card)
@@ -247,8 +310,10 @@ import Testing
     }
 
     /// Let go while it still falls into the row: the strip's tab starts in the row at the card's left edge and width,
-    /// and the card ends its fall there, fading, instead of going in one frame from another height.
-    @Test func aCardStillFallingIntoTheRowFadesWhereItIs() throws {
+    /// and the card goes in that turn too. It used to end its fall where it stood, fading: the tab was on the glass
+    /// twice for those refreshes, and in the wrong place when the strip moved under the card (a film of 2026-12-08: a
+    /// pane's only tab dropped into the next pane's strip, the card left over the neighbouring pane for 18 refreshes).
+    @Test func aCardStillFallingIntoTheRowGoesInTheDropsTurnToo() throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             let strip = TabDropRollbackTests.Strip()
             defer { strip.window.close() }
@@ -257,15 +322,15 @@ import Testing
             defer { session.finishLanding(); drag.ghost.close() }
 
             let hand = try #require(Self.hand(drag))
-            #expect(!hand.inRow)
             #expect(abs(hand.card.minY - held.slot.minY) < 0.5, "the tab's start is \(hand.card)")
             #expect(abs(hand.card.minX - (held.slot.minX + 30)) < 0.5, "the tab's start is \(hand.card)")
             strip.view.dropEnded(committed: held.proposal, card: hand.card)
             strip.model.tabs.append(TabItem(id: "dragged", title: "Moved"))
             let taken = hand.take(drag.ghost, sync: {})
-            #expect(taken == 0, "the card still falling does not land faded out (\(String(describing: taken)))")
+            #expect(taken == 1, "the hand-over of a card still falling was not taken (\(String(describing: taken)))")
             #expect(strip.view.showsDropped("dragged"))
-            #expect(!drag.ghost.isHidden)
+            #expect(drag.ghost.isHidden, "the card is still drawn beside the strip's tab")
+            #expect(drag.ghost.awaited == nil)
         }
     }
 
