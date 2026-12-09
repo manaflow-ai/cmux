@@ -6,6 +6,7 @@ public import Foundation
 /// Strictly disabled by default so the v1 `cmux-tui` / `acpmux` launch path is untouched.
 /// Enable by launching `cmux NEXT.app` with `CMUX_NEXT_DAEMON_V2=1` or `CMUX_DAEMON_V2=1`.
 public nonisolated struct CmuxDaemonV2Bridge: Sendable {
+    public nonisolated init() {}
     /// Snapshot decoded from `cmuxd-cli --json status` (`daemon.stats`).
     public nonisolated struct StatsSnapshot: Sendable, Equatable, Decodable {
         public struct Counts: Sendable, Equatable, Decodable {
