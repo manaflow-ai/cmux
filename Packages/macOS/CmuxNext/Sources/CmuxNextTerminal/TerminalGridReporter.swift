@@ -6,9 +6,9 @@ import GhosttyNextKit
 /// drag sends its grids while it moves, coalesced to the display refresh (cmux-ad m29, RESIZE P0 6: the newest grid at
 /// most once per refresh, so a full-screen program, which the reflow preview does not re-wrap, follows its pane); every other report
 /// (at rest, forced, a spring's final grid) goes now. A drag's grid, like a key resize's, is the grid of the size asked of
-/// Ghostty, and the presenter holds that size's frame for the program's redraw (RESIZE P0 12, m55 "terminals: zero lag";
-/// it replaced cmux-ad m29's rule that a drag's grid waits until its size shows, which made the program redraw a refresh
-/// after the divider).
+/// Ghostty, so the program hears its new size before that size shows (RESIZE P0 12; it replaced cmux-ad m29's rule that
+/// a drag's grid waits until its size shows, which made the program redraw a refresh after the divider). The size's
+/// frame waits for no redraw: it shows with its bounds as soon as Ghostty drew it (``TerminalFramePresenter``).
 @MainActor
 final class TerminalGridReporter {
     private weak var view: TerminalSurfaceView?
@@ -62,8 +62,9 @@ final class TerminalGridReporter {
     private func deliver(_ grid: TerminalGridSize) {
         guard let view, let surface = view.surface else { return }
         TerminalSurfaceView.gridReports &+= 1
-        // The refresh the program gets this grid in: a hold for its redraw at it counts its bound from here (RESIZE P0 23).
-        if view.session != nil { view.frameOwnership.gridSentEpoch = view.window.map(TerminalFramePresenter.forWindow)?.currentEpoch }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        view.frameOwnership.gridTrace.sent()
+        #endif
         let size = ghostty_surface_size(surface)
         let metrics = TerminalGridMetrics(cellWidth: Int(size.cell_width_px), cellHeight: Int(size.cell_height_px),
                                           paddingWidth: 0, paddingHeight: 0)

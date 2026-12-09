@@ -1,5 +1,6 @@
 import AppKit
 import CmuxAgentBrands
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
 import Observation
@@ -67,6 +68,7 @@ class SidebarItemRowView: NSView {
 
     private(set) var info = SidebarItemInfo(title: "", symbol: "circle")
     private(set) var style = Style.builtIn
+    var lastBusyUnreadMark = SidebarBusyUnreadMark.dotInSpinner
     /// The row's fill (internal so tests can read its frame and radius).
     let pill = CALayer()
     let chip = CALayer()
@@ -172,8 +174,9 @@ class SidebarItemRowView: NSView {
     private var didDrag = false
     /// The press's modifiers, which the release acts with (Option opens a workspace).
     private var pressModifiers: NSEvent.ModifierFlags = []
-    /// One observation of the Notifications glyph look is registered at a time.
-    private var observesNotificationIcon = false
+    /// The one registration of the Notifications glyph look: armed again by the layout after it fired, cancelled when the
+    /// row is released.
+    private var notificationIconTracking: CancellableTracking.Held?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -188,7 +191,9 @@ class SidebarItemRowView: NSView {
     }
 
     func configure(_ info: SidebarItemInfo, style: Style) {
-        guard info != self.info || style != self.style else { return }
+        let busyUnread = SidebarBusyUnreadMark.tunable.value
+        guard info != self.info || style != self.style || busyUnread != lastBusyUnreadMark else { return }
+        lastBusyUnreadMark = busyUnread
         // A selection change paints at once (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
         if info.isActive != self.info.isActive || info.isSecondarySelected != self.info.isSecondarySelected { fadesNextFill = false }
         self.info = info
@@ -197,11 +202,8 @@ class SidebarItemRowView: NSView {
         title.isHidden = style.isIconOnly || isRenaming
         pin.image = info.leadingPin ? NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid) : nil
         title.alignment = style == .favorite ? .center : .natural
-        let trailingDot = info.unreadDot && !style.isIconOnly && style != .favorite
-        rowBadge.configure(trailingDot ? [.success] : [], look: .plain)
-        badge.notificationDot = info.unreadDot
-        badge.configure(trailingDot ? .none : unreadState)
-        activity.configure(info.activity, style: info.activityStyle)
+        SidebarBusyUnreadMark.applyBandItem(info, style: style, unreadState: unreadState,
+                                            rowBadge: rowBadge, badge: badge, activity: activity, mark: busyUnread)
         // VoiceOver hears the count even where no badge draws (icons).
         let unread = info.unreadDot ? Strings.unreadDot : info.badge.map { String($0) }
         setAccessibilityValue(unread)
@@ -613,16 +615,14 @@ class SidebarItemRowView: NSView {
     /// Reads the Notifications glyph look and lays the row out again once
     /// when Debug Settings changes it (no polling).
     private func observedNotificationIcon() -> NotificationIconLook {
-        guard !observesNotificationIcon else { return NotificationIconLook.tunable.value }
-        observesNotificationIcon = true
-        return withObservationTracking {
+        if let notificationIconTracking, !notificationIconTracking.registration.isEnded { return NotificationIconLook.tunable.value }
+        let (look, registration) = CancellableTracking.track {
             NotificationIconLook.tunable.value
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.observesNotificationIcon = false
-                self?.needsLayout = true
-            }
+            Task { @MainActor [weak self] in self?.needsLayout = true }
         }
+        notificationIconTracking = registration.held
+        return look
     }
 
     /// An icon-only item's glyph (the footer's avatar and gear): drawn so its

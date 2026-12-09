@@ -5,28 +5,53 @@ import CmuxMobileSupport
 import UIKit
 import UniformTypeIdentifiers
 
-/// A picked image (or, with `file`, a document) waiting in the composer.
+/// A picked image (or, with `file`, a document or a video) waiting in the composer.
 struct ComposerAttachment {
-    let id = UUID()
+    let id: UUID
     var image: UIImage
     var data: Data
     var mimeType: String
     /// A document picked in Files: sent as a file. `image` is its rendered
-    /// document chip, so the attachment card shows it like any preview.
+    /// document chip, so the attachment card shows it like any preview. A
+    /// video's carries its length and poster (`file.video`), and `image` is
+    /// the poster: the card draws its play glyph and length over it.
     var file: ConversationPendingFile? = nil
+    /// A video still being read from Photos or made smaller: the card shows
+    /// its progress, and nothing sends until it is ready (or removed).
+    var isPreparing = false
 
-    init(image: UIImage, data: Data, mimeType: String) {
+    init(id: UUID = UUID(), image: UIImage, data: Data, mimeType: String) {
+        self.id = id
         self.image = image
         self.data = data
         self.mimeType = mimeType
     }
 
-    init(file: ConversationPendingFile, chip: UIImage) {
+    init(id: UUID = UUID(), file: ConversationPendingFile, chip: UIImage) {
+        self.id = id
         self.image = chip
         self.data = file.data
         self.mimeType = file.info.mimeType
         self.file = file
     }
+
+    /// A ready video: its bytes, facts and poster.
+    init(id: UUID = UUID(), video file: ConversationPendingFile, poster: UIImage) {
+        self.init(id: id, file: file, chip: poster)
+    }
+
+    /// The card a video holds while it prepares: its thumbnail (or a gray tile) and no bytes yet.
+    static func preparingVideo(id: UUID = UUID(), thumbnail: UIImage?, durationMs: Int) -> ComposerAttachment {
+        var attachment = ComposerAttachment(id: id, image: thumbnail ?? ComposerAttachmentShelf.videoPlaceholder,
+                                            data: Data(), mimeType: "video/quicktime")
+        attachment.isPreparing = true
+        attachment.file = ConversationPendingFile(data: Data(), info: ConversationFileInfo(name: "Video.mov", mimeType: "video/quicktime", byteCount: 0),
+                                                  video: ConversationVideoInfo(durationMs: durationMs, width: 0, height: 0))
+        return attachment
+    }
+
+    /// A video's length and poster (nil for a photo or a document).
+    var video: ConversationVideoInfo? { file?.video }
 }
 
 /// A queued attachment's bytes as a local file Quick Look can open before
@@ -79,6 +104,11 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     let plusButton = ComposerPlusButton(type: .system)
     private let plusGlass = makeGlassView(cornerRadius: ConversationTheme.plusButtonSize / 2, interactive: true, clipsContent: false)
     let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: false, clipsContent: false)
+    /// iOS 26 over a dark background: the one-line glass field's fill and rim at every height, behind
+    /// `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`). Liquid Glass
+    /// on iOS 26 draws a shape by its own height: this field read fill 19 and rim 46-47 at one line,
+    /// 28 and 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black).
+    let fieldSurface = ComposerFieldSurfaceView()
     /// TextKit 1, so the effect overlay can read glyph geometry.
     /// (Built on an explicit stack: the `usingTextLayoutManager:` factory
     /// bypasses Swift's stored-property initialization in subclasses.)
@@ -242,6 +272,13 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
+    /// A queued video is still being read from Photos or made smaller.
+    var isPreparingAttachments: Bool { attachments.contains(where: \.isPreparing) }
+
+    /// Something to send and nothing still preparing: Send shows for a preparing video but stays
+    /// gray until the video is ready (or removed), as Messages holds a video it is still loading.
+    var canSend: Bool { hasContent && !isPreparingAttachments }
+
     /// Total height of the composer row (field + vertical margins).
     var preferredHeight: CGFloat { fieldHeight + 2 * 4 }
 
@@ -270,6 +307,16 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         plusButton.accessibilityIdentifier = "conversation.composer.plus"
 
         addSubview(fieldGlass)
+        insertSubview(fieldSurface, belowSubview: fieldGlass)
+        updateFieldSurface()
+        // The background behind the field follows the appearance, a sheet's level and a conversation
+        // background; the look follows Increase Contrast and Reduce Transparency.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitUserInterfaceLevel.self,
+                                 UITraitAccessibilityContrast.self, ConversationBackdropTrait.self]) { (self: Self, _: UITraitCollection) in
+            self.updateFieldSurface()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceTransparencyChanged),
+                                               name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         // Liquid Glass draws its own rim; Messages' field has no stroke
         // (ChatKit `entryFieldBorderWidth` 0). The blur fallback needs one.
         if #unavailable(iOS 26.0) {
@@ -307,7 +354,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // keyboard's Return sends and Shift- or Option-Return starts a new line.
         textView.returnKeyType = .default
         textView.onHardwareReturn = { [weak self] in
-            guard let self, self.hasContent, !self.holdsDraft else { return }
+            guard let self, self.canSend, !self.holdsDraft else { return }
             self.delegate?.composerDidTapSend(self)
         }
         // A copied image or file pasted into the field (edit menu Paste or
@@ -339,7 +386,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         sendButton.accessibilityLabel = String(localized: "conversation.composer.send", defaultValue: "Send", bundle: .module)
         sendButton.accessibilityIdentifier = "conversation.composer.send"
         sendButton.addAction(UIAction { [weak self] _ in
-            guard let self, self.hasContent else { return }
+            guard let self, self.canSend else { return }
             self.delegate?.composerDidTapSend(self)
         }, for: .touchUpInside)
         let effectPress = UILongPressGestureRecognizer(target: self, action: #selector(sendLongPressed(_:)))
@@ -497,6 +544,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The drawn surface follows the field in this same pass, so the keyboard's or the audio
+        // stage's animation moves its rings with the field.
+        fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
         // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
         // undefined).
@@ -546,6 +596,30 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         }
     }
 
+    /// The field's surface for the background behind it (the conversation's, or New Message's sheet's,
+    /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one the drawn
+    /// one-line look with the glass off, else the system's glass (`ComposerFieldLook.current`). Over a
+    /// conversation background (a photo, a gradient) the glass stays: it takes its look from the
+    /// picture behind it, which no drawn color can follow. The text view and everything in the
+    /// glass's content view stay as they are, so the keyboard stays up through an appearance change.
+    func updateFieldSurface() {
+        let look = traitCollection.isOverConversationBackdrop ? nil : ComposerFieldLook.current(
+            over: ConversationTheme.background.resolvedColor(with: traitCollection),
+            reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
+            increasedContrast: traitCollection.accessibilityContrast == .high)
+        fieldSurface.look = look
+        guard #available(iOS 26.0, *) else { return }
+        if look != nil {
+            if fieldGlass.effect != nil { fieldGlass.effect = nil }
+        } else if fieldGlass.effect == nil {
+            fieldGlass.effect = makeGlassEffect(interactive: false)
+        }
+    }
+
+    @objc private func reduceTransparencyChanged() {
+        updateFieldSurface()
+    }
+
     /// The placeholder and microphone blend into the field as Messages'
     /// do (`ConversationTheme.composerInkCompositing`).
     private func applyInkCompositing() {
@@ -574,7 +648,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     }
 
     @objc private func sendLongPressed(_ press: UILongPressGestureRecognizer) {
-        guard press.state == .began, hasContent, !isEditMode else { return }
+        guard press.state == .began, canSend, !isEditMode else { return }
         delegate?.composerDidLongPressSend(self)
     }
 
@@ -660,6 +734,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let show = hasContent
         ComposerSendMotion.current.apply(showing: show, send: sendButton, replaced: micButton,
                                          animated: animated && (sendButton.alpha == 1) != show)
+        let preparing = isPreparingAttachments
+        sendButton.backgroundColor = preparing ? .systemGray3 : Self.sendBlue
+        sendButton.accessibilityTraits = preparing ? [.button, .notEnabled] : .button
     }
 
     /// Point size of an emoji-only draft, or nil for body text. Messages
@@ -827,10 +904,89 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             }
         }
         attachmentShelf.append(id: attachment.id, image: attachment.image, animated: window != nil)
+        attachmentShelf.setVideo(id: attachment.id, clock: Self.badgeClock(attachment), preparing: attachment.isPreparing)
         attachmentsChanged(shelfToggled: opening)
     }
 
+    /// A queued attachment changed in place (a video finished preparing): its card takes the new
+    /// image and badge where it is. False when it is no longer queued (removed meanwhile).
+    @discardableResult
+    func replaceAttachment(_ attachment: ComposerAttachment) -> Bool {
+        guard let index = attachments.firstIndex(where: { $0.id == attachment.id }) else { return false }
+        attachments[index] = attachment
+        attachmentShelf.replace(id: attachment.id, image: attachment.image)
+        attachmentShelf.setVideo(id: attachment.id, clock: Self.badgeClock(attachment), preparing: attachment.isPreparing)
+        attachmentsChanged(shelfToggled: false)
+        return true
+    }
+
+    /// A video card's length badge: nil for a photo, a document, or a video whose length is not
+    /// known yet (a file still being read).
+    private static func badgeClock(_ attachment: ComposerAttachment) -> String? {
+        guard let video = attachment.video, video.durationMs > 0 else { return nil }
+        return video.clock
+    }
+
+    /// How far a preparing video is (0...1), drawn on its card.
+    func setAttachmentProgress(id: UUID, fraction: Double) {
+        attachmentShelf.setProgress(id: id, fraction: fraction)
+    }
+
+    // MARK: Videos
+
+    /// Picked videos being read from Photos or made smaller, by card.
+    private var videoPreparations: [UUID: Task<Void, Never>] = [:]
+
+    /// Queues a picked video: its card at once (`thumbnail`, or a gray tile, under a progress ring,
+    /// with its length when known), then `prepare`'s movie in its place, its first frame on the card.
+    /// A refused video leaves with an alert that says why. Removing the card stops the work.
+    @discardableResult
+    func queueVideo(thumbnail: UIImage?, durationMs: Int,
+                    prepare: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void) async throws -> ConversationPendingFile) -> UUID {
+        let card = ComposerAttachment.preparingVideo(thumbnail: thumbnail, durationMs: durationMs)
+        let id = card.id
+        addAttachment(card)
+        let progress: @Sendable (Double) -> Void = { [weak self] fraction in
+            Task { @MainActor in self?.setAttachmentProgress(id: id, fraction: fraction) }
+        }
+        videoPreparations[id] = Task { @MainActor [weak self] in
+            let result: Result<ConversationPendingFile, any Error>
+            do {
+                result = .success(try await prepare(progress))
+            } catch {
+                result = .failure(error)
+            }
+            self?.videoPrepared(id, result)
+        }
+        return id
+    }
+
+    /// A preparing video's card takes Photos' thumbnail once it is read.
+    func setPreparingImage(_ image: UIImage, id: UUID) {
+        guard var card = attachments.first(where: { $0.id == id }), card.isPreparing else { return }
+        card.image = image
+        replaceAttachment(card)
+    }
+
+    private func videoPrepared(_ id: UUID, _ result: Result<ConversationPendingFile, any Error>) {
+        videoPreparations[id] = nil
+        guard let card = attachments.first(where: { $0.id == id }), card.isPreparing else { return }
+        switch result {
+        case let .success(file):
+            let poster = file.video?.poster.flatMap { UIImage(data: $0) } ?? card.image
+            replaceAttachment(ComposerAttachment(id: id, video: file, poster: poster))
+        case let .failure(error):
+            removeAttachment(id: id)
+            // The Photos drawer drops it from its selection, as for a removed card.
+            onRemoveAttachment?(id)
+            guard !(error is CancellationError) else { return }
+            let host = sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController
+            host?.presentVideoRefused(error as? ConversationVideoImport.Failure ?? .unreadable)
+        }
+    }
+
     func removeAttachment(id: UUID) {
+        videoPreparations.removeValue(forKey: id)?.cancel()
         guard attachments.contains(where: { $0.id == id }) else { return }
         attachments.removeAll { $0.id == id }
         // The last photo leaves at once and the field collapses around it.
@@ -854,6 +1010,8 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     }
 
     func clearAfterSend() {
+        videoPreparations.values.forEach { $0.cancel() }
+        videoPreparations = [:]
         attachments = []
         attachmentShelf.removeAll()
         attachmentShelf.isHidden = true

@@ -20,7 +20,7 @@ from nightly_workflow_text import expand, write_out_step_aliases
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 NEXT_FULL_BUILD = (
-    "needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true'"
+    "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true'"
 )
 NEXT_FRESH_FULL_BUILD = f"inputs.nightly_next_unsigned_run == '' && ({NEXT_FULL_BUILD})"
 # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
@@ -63,7 +63,7 @@ def steps(name: str) -> list[str]:
     # nightly-next-one runs these same steps as YAML aliases of the split jobs' (tests/test_nightly_next_one_job.py),
     # and nightly-next-hedge (the unsigned hedge compile on the other signer Mac) and nightly-next-prebuild (#66768,
     # the compile a pick's guest runs ahead) alias nightly-next-one's.
-    for job in ("nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild"):
+    for job in ("nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-build"):
         text = re.sub(rf"^  {job}:\n.*?(?=^  [A-Za-z0-9_-]+:\n)", "", text, count=1, flags=re.MULTILINE | re.DOTALL)
     starts = [m.start() for m in re.finditer(r"^      - name: ", text, re.MULTILINE)]
     blocks = []

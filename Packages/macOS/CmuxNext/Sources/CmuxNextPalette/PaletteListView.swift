@@ -8,7 +8,8 @@ import CmuxNextCompat
 /// just the affected row views.
 final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableViewDelegate {
     enum DisplayRow {
-        case header(String)
+        /// A section header; `isFirst` when it is the list's first row (4 pt above its text, not 12).
+        case header(String, isFirst: Bool)
         case item(PaletteRow)
 
         var isHeader: Bool {
@@ -16,10 +17,18 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
             return false
         }
 
+        /// The row's height kind: a row kept in place keeps its height, so an update in place needs the same kinds.
+        var heightKind: Int {
+            switch self {
+            case .header(_, let isFirst): isFirst ? 1 : 2
+            case .item: 0
+            }
+        }
+
         /// What the row shows: its result's id, or its header's title.
         var key: String {
             switch self {
-            case .header(let title): "header:" + title
+            case .header(let title, _): "header:" + title
             case .item(let row): row.id
             }
         }
@@ -30,6 +39,9 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     private(set) var cellsAsked = 0
 
     var onHover: ((String?) -> Void)?
+    /// Whether a panel over the list (the Cmd-K Actions panel, the shortcut recorder) covers this point, in window
+    /// coordinates: a row under it is not hovered (Lucas 2026-12-07: the pointer must not reach behind the panel).
+    var isCovered: ((NSPoint) -> Bool)?
     /// The pointer moved over the list (hover after a real mouse move, not a scroll).
     var onPointerMove: ((String?) -> Void)?
     var onActivate: ((String) -> Void)?
@@ -48,6 +60,9 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     private var hoveredID: String?
     /// No rubber band while every result fits.
     private var scrollFit: ScrollFitElasticity?
+    /// Raycast's knob (Lucas 2026-12-08, measured on a 2x capture): 6 pt wide, 2 pt from the card's edge, the
+    /// ink at about 40 % on the dark card; twice the shared thin knob, so it reads as a handle on the big card.
+    static let knobLook = ThinScroller.KnobLook(thickness: 6, expandedThickness: 8, alpha: 0.4, expandedAlpha: 0.5)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -56,6 +71,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         // The sidebar's thin knob on no track: the stock scroller drew a gray track on a Mac set to
         // show legacy scroll bars and took its width from every row (Lawrence 2026-11-15).
         SystemScrollers.followThin(self)
+        (verticalScroller as? ThinScroller)?.knobLook = Self.knobLook
         automaticallyAdjustsContentInsets = false
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("palette.column"))
         table.addTableColumn(column)
@@ -100,7 +116,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         var rows: [DisplayRow] = []
         var index: [String: Int] = [:]
         for section in sections {
-            if !section.title.isEmpty { rows.append(.header(section.title)) }
+            if !section.title.isEmpty { rows.append(.header(section.title, isFirst: rows.isEmpty)) }
             for row in section.rows {
                 index[row.id] = rows.count
                 rows.append(.item(row))
@@ -125,7 +141,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     private func updateInPlace(from shown: [DisplayRow]) -> Bool {
         let kept = min(shown.count, rows.count)
         guard kept > 0, table.numberOfRows == shown.count,
-              (0..<kept).allSatisfy({ shown[$0].isHeader == rows[$0].isHeader }) else { return false }
+              (0..<kept).allSatisfy({ shown[$0].heightKind == rows[$0].heightKind }) else { return false }
         if rows.count > shown.count {
             table.insertRows(at: IndexSet(integersIn: shown.count..<rows.count), withAnimation: [])
         } else if rows.count < shown.count {
@@ -161,7 +177,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     /// Configures `cell` for row `row`; false when it is not a cell of that row's kind.
     private func fill(_ cell: NSView?, row: Int) -> Bool {
         switch rows[row] {
-        case .header(let title):
+        case .header(let title, _):
             guard let cell = cell as? PaletteSectionHeaderCell else { return false }
             cell.title = title
         case .item(let item):
@@ -236,7 +252,8 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     }
 
     private func updateHover(at point: NSPoint, pointerMoved: Bool = false) {
-        let row = table.row(at: point)
+        let covered = isCovered?(table.convert(point, to: nil)) ?? false
+        let row = covered ? -1 : table.row(at: point)
         let id: String? = if rows.indices.contains(row), case .item(let item) = rows[row] { item.id } else { nil }
         if pointerMoved, let onPointerMove { onPointerMove(id) } else { onHover?(id) }
     }
@@ -255,11 +272,11 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    /// A header's height and a result row's (``tableView(_:heightOfRow:)``).
-    private var rowHeights: [CGFloat] { [PaletteLayout.headerRowHeight, PaletteLayout.rowHeight] }
+    /// The first header's height, a later header's and a result row's (``tableView(_:heightOfRow:)``).
+    private var rowHeights: [CGFloat] { [PaletteLayout.firstHeaderRowHeight, PaletteLayout.headerRowHeight, PaletteLayout.rowHeight] }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if case .header = rows[row] { return PaletteLayout.headerRowHeight }
+        if case .header(_, let isFirst) = rows[row] { return isFirst ? PaletteLayout.firstHeaderRowHeight : PaletteLayout.headerRowHeight }
         return PaletteLayout.rowHeight
     }
 
@@ -357,10 +374,11 @@ final class PaletteTableView: NSTableView {
     }
 }
 
-/// Section title row.
+/// Section title row, as Yab's (yab-palette-spec.md 5): system 12, regular, the muted ink, not uppercase, its text 16
+/// from the card's edge and 6 above the first row under it.
 final class PaletteSectionHeaderCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("palette.header")
-    private let label = PaletteText.label(Typography.header, tone: .secondary)
+    private let label = PaletteText.label(PaletteLayout.headerFont, tone: .secondary)
 
     var title: String {
         get { label.stringValue }
@@ -382,144 +400,9 @@ final class PaletteSectionHeaderCell: NSTableCellView {
     override func layout() {
         super.layout()
         let height = PaletteText.height(label)
-        let x = PaletteLayout.listInset + Metrics.space4
-        label.frame = pixelAligned(NSRect(x: x, y: Metrics.space1, width: bounds.width - 2 * x, height: height))
-    }
-}
-
-/// The v2 rail (`PaletteV2Look.rail`), left of the list in the list's band: All, then each group the query's rows
-/// have, its row count at the right (a mega menu's categories); the chosen one is a filled rounded pill like the
-/// selected row. A click or ⌥↑ / ⌥↓ (``step(for:)``) narrows the list to that group. Rows are reused and only
-/// restyled when the entries or the choice change; nothing animates.
-final class PaletteRailView: NSView {
-    var onChoose: ((PaletteV2Group?) -> Void)?
-    private var entries: [PaletteV2RailEntry] = []
-    private var chosen: PaletteV2Group?
-    private var rowViews: [PaletteRailRowView] = []
-
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.list)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    /// The rail step a key-down asks for: ⌥↑ the entry above, ⌥↓ the one below. Nil for any other key (the
-    /// palette binds no ⌥-arrow; plain Left and Right move the caret or walk a tree page).
-    static func step(for event: NSEvent) -> Int? {
-        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .option else { return nil }
-        switch event.keyCode {
-        case 126: return -1
-        case 125: return 1
-        default: return nil
-        }
-    }
-
-    func update(entries: [PaletteV2RailEntry], chosen: PaletteV2Group?) {
-        guard entries != self.entries || chosen != self.chosen else { return }
-        self.entries = entries
-        self.chosen = chosen
-        while rowViews.count < entries.count {
-            let row = PaletteRailRowView(frame: .zero)
-            addSubview(row)
-            rowViews.append(row)
-        }
-        for (index, row) in rowViews.enumerated() {
-            guard entries.indices.contains(index) else {
-                row.isHidden = true
-                continue
-            }
-            row.isHidden = false
-            row.configure(entries[index], isChosen: entries[index].group == chosen)
-            row.onClick = { [weak self] in self?.choose(at: index) }
-        }
-        needsLayout = true
-    }
-
-    private func choose(at index: Int) {
-        guard entries.indices.contains(index) else { return }
-        onChoose?(entries[index].group)
-    }
-
-    override func layout() {
-        super.layout()
-        // The list's own inset above the first row and at the rows' sides; the list column's rows keep theirs.
-        let inset = PaletteLayout.listInset
-        let height = PaletteLayout.rowHeight
-        var y = inset
-        for row in rowViews where !row.isHidden {
-            row.frame = NSRect(x: inset, y: y, width: max(0, bounds.width - inset), height: height)
-            y += height
-        }
-    }
-}
-
-/// One rail entry: its title on the left, its count right-aligned, the chosen one on the selection fill.
-final class PaletteRailRowView: NSView {
-    var onClick: (() -> Void)?
-    private let title = PaletteText.label(Typography.body)
-    private let count = PaletteText.label(Typography.caption, tone: .secondary)
-    private var isChosen = false
-
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        count.alignment = .right
-        addSubview(title)
-        addSubview(count)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func configure(_ entry: PaletteV2RailEntry, isChosen: Bool) {
-        let text = entry.count.formatted()
-        if title.stringValue != entry.title || count.stringValue != text {
-            title.stringValue = entry.title
-            count.stringValue = text
-            needsLayout = true
-        }
-        if self.isChosen != isChosen {
-            self.isChosen = isChosen
-            needsDisplay = true
-        }
-        setAccessibilityLabel(entry.title)
-        setAccessibilityValue(text)
-        setAccessibilitySelected(isChosen)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onClick?()
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onClick?()
-        return true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard isChosen else { return }
-        performWithTheme {
-            Palette.selectionFill.setFill()
-            let radius = PaletteLayout.rowCornerRadius
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        }
-    }
-
-    override func layout() {
-        super.layout()
-        let side = Metrics.space4
-        let countWidth = PaletteText.fittingWidth(count)
-        let countHeight = PaletteText.height(count)
-        count.frame = pixelAligned(NSRect(x: bounds.width - side - countWidth, y: (bounds.height - countHeight) / 2,
-                                          width: countWidth, height: countHeight))
-        let titleHeight = PaletteText.height(title)
-        title.frame = pixelAligned(NSRect(x: side, y: (bounds.height - titleHeight) / 2,
-                                          width: max(0, count.frame.minX - side - Metrics.space2), height: titleHeight))
+        // The text's ink at the gutter; the frame starts its cell's inset before it. Unflipped: y is the room below.
+        let inset = PaletteText.textInset(label)
+        let x = PaletteLayout.gutter - inset
+        label.frame = pixelAligned(NSRect(x: x, y: PaletteLayout.headerBottom, width: max(0, bounds.width - x - PaletteLayout.gutter + inset), height: height))
     }
 }

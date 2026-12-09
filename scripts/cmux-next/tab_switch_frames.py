@@ -711,20 +711,55 @@ class Harness:
         return tab
 
     def chat_tail_rendered(self, marker):
-        """Read the seeded transcript through the app's accessibility tree, including on signed Nightly."""
+        """Check the seeded transcript in the measured app's window before starting the load."""
         pid = self.app.process.pid
         driver = self.rec.session
         windows = driver.tool("list_windows", {"pid": pid}).get("windows") or []
-        visible = [w for w in windows if w.get("window_id") is not None and w.get("is_on_screen") is not False]
+        visible = [w for w in windows if w.get("window_id") is not None and w.get("is_on_screen") is not False
+                   and w.get("pid", pid) == pid]
         if not visible:
             return False
         window = max(visible, key=lambda w: (w.get("bounds") or {}).get("width", 0)
                      * (w.get("bounds") or {}).get("height", 0))
-        state = driver.tool("get_window_state", {
-            "pid": pid, "window_id": window["window_id"], "include_screenshot": False,
-            "include_accessibility_tree": True, "timeout_ms": 8000, "max_depth": 120, "max_elements": 12000,
-        })
-        return marker in (state.get("tree_markdown") or "") or marker in json.dumps(state.get("elements") or [])
+        target = {"pid": pid, "window_id": window["window_id"], "timeout_ms": 8000}
+        try:
+            state = driver.tool("get_window_state", {
+                **target, "include_screenshot": False, "include_accessibility_tree": True,
+                "max_depth": 120, "max_elements": 12000,
+            })
+        except capture.CaptureError:
+            state = {}
+        if marker in (state.get("tree_markdown") or "") or marker in json.dumps(state.get("elements") or []):
+            return True
+        return self.chat_tail_in_screenshot(marker, target)
+
+    def chat_tail_in_screenshot(self, marker, target):
+        """Signed builds can draw the chat without exposing its transcript to accessibility."""
+        ocr = os.path.join(self.root, "chat-tail-ocr")
+        if not os.path.isfile(ocr):
+            source = os.path.join(ROOT, "scripts/e2e/ocr.swift")
+            built = subprocess.run(["swiftc", source, "-o", ocr],
+                                   capture_output=True, text=True, timeout=75)
+            if built.returncode:
+                raise Unmeasurable(f"build chat tail OCR: {built.stderr.strip()[-400:]}")
+        out = os.path.abspath(os.path.join(self.args.out, "chat-tail"))
+        os.makedirs(out, exist_ok=True)
+        screenshot = os.path.join(out, "window.png")
+        with tempfile.TemporaryDirectory(dir=out) as attempt:
+            fresh = os.path.join(attempt, "window.png")
+            self.rec.session.tool("get_window_state", {
+                **target, "include_accessibility_tree": False, "include_screenshot": True,
+                "screenshot_out_file": fresh,
+            })
+            if not os.path.isfile(fresh):
+                raise Unmeasurable(f"no screenshot of chat window {target['window_id']}")
+            os.replace(fresh, screenshot)
+        result = subprocess.run([ocr, screenshot], capture_output=True, text=True, timeout=10)
+        with open(os.path.join(out, "readback.json"), "w", encoding="utf-8") as handle:
+            json.dump({**target, "marker": marker, "text": result.stdout, "error": result.stderr}, handle, indent=2)
+        if result.returncode:
+            raise Unmeasurable(f"read chat tail OCR: {result.stderr.strip()[-400:]}")
+        return marker in result.stdout
 
     def build(self, chat_session, second_session=None):
         before = set(self.workspace_ids())

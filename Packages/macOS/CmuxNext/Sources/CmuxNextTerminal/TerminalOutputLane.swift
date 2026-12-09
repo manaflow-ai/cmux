@@ -39,8 +39,8 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
     /// Which parsed chunks need the alternate-screen read (``noteScreen(_:after:)``). Touched only on `queue`.
     private var screenWatch = TerminalScreenSwitchWatch()
     /// Whether a full-screen program draws the screen (Ghostty's alternate screen is active), as of the last parsed
-    /// output. Lock-free, any thread: the resize hold reads it on main (``TerminalSurfaceView/programHoldTicks``, RESIZE
-    /// P0 15), where Ghostty's own read (`ghostty_surface_grid_metrics`) would wait for the renderer-state mutex.
+    /// output. Lock-free, any thread: a read on main never waits for the renderer-state mutex, as Ghostty's own read
+    /// (`ghostty_surface_grid_metrics`) would. No resize reads it: a new size waits for no program (``TerminalFramePresenter``).
     var showsAlternateScreen: Bool { alternateScreen.load(ordering: .acquiring) }
 
     private struct Backlog {
@@ -177,6 +177,19 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
         queue.async { [self] in
             guard let surface, !closing.load(ordering: .relaxed) else { return }
             body(surface)
+        }
+    }
+
+    /// Feeds a local in-terminal message (e.g. Ghostty-style PTY/launch failure text) directly
+    /// into Ghostty's VT parser on the lane without touching echo prediction or latency probes.
+    func renderInTerminalMessage(_ data: Data) {
+        guard !data.isEmpty else { return }
+        queue.async { [self] in
+            guard let surface, !closing.load(ordering: .relaxed) else { return }
+            data.withUnsafeBytes { buffer in
+                guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                ghostty_surface_process_output(surface, base, UInt(buffer.count))
+            }
         }
     }
 

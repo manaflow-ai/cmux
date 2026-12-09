@@ -53,8 +53,6 @@ extension PaletteModel {
             let command = runCommand == .submitAlternate ? (item.alternate ?? item.primary) : item.primary
             runCommand = .submit
             run(command, of: item)
-        case .openActions:
-            _ = openActionsMenu()
         case .dismiss:
             onDismiss?()
         case .announceEntered(let scope), .announceLeft(let scope):
