@@ -148,7 +148,8 @@ describe("stalled entrance watch", () => {
     effect: { getComputedTiming: () => { endTime: number }; target: { closest: (s: string) => unknown } };
     finish: () => void;
   };
-  function stall(inRow: boolean, name: string | undefined = "cv-message-enter", endTime = 80): Stall {
+  // name null: a Web Animation, which has no animationName (an explicit undefined would take the default).
+  function stall(inRow: boolean, name: string | null = "cv-message-enter", endTime = 80): Stall {
     const animation: Stall = {
       playState: "running",
       currentTime: 0,
@@ -158,7 +159,7 @@ describe("stalled entrance watch", () => {
         animation.currentTime = endTime;
       },
     };
-    if (name) animation.animationName = name;
+    if (name !== null) animation.animationName = name;
     return animation;
   }
   const page = (animations: Stall[]) => ({ getAnimations: () => animations }) as unknown as Document;
@@ -174,7 +175,7 @@ describe("stalled entrance watch", () => {
   test("one whose time moves keeps playing; one outside a row, a Web Animation or an endless one is left alone", () => {
     const moving = stall(true);
     const outside = stall(false);
-    const web = stall(true, undefined);
+    const web = stall(true, null);
     const endless = stall(true, "cv-spin", Infinity);
     const doc = page([moving, outside, web, endless]);
     sampleStalledEntrances(doc);
