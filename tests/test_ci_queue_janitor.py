@@ -1003,6 +1003,17 @@ class OrphanDetectionTests(unittest.TestCase):
         run = make_run(status="completed", age=60 * 48)
         self.assertEqual(find([run], {run["id"]: [orphan_job(age=60 * 30)]}), [])
 
+    def test_cancelled_completed_run_with_queued_job_is_an_orphan(self):
+        run = make_run(status="completed", age=180, path=".github/workflows/cmux-next.yml")
+        run["conclusion"] = "cancelled"
+        label = "glaeda-gui-std-xcode-27.2"
+        served = make_run(status="in_progress", age=10)
+        jobs = {run["id"]: [orphan_job(age=150, label=label)],
+                served["id"]: [served_job(age=5, label=label)]}
+        orphans = find([run, served], jobs)
+        self.assertEqual([orphan.run["id"] for orphan in orphans], [run["id"]])
+        self.assertIn("glaeda-gui-std-xcode-27.2", orphans[0].evidence)
+
     def test_sweep_lists_queued_runs_regardless_of_age(self):
         ghost = make_run(status="queued", age=60 * 24 * 11, name="Legacy workflow",
                          path=".github/workflows/legacy-workflow.yml")

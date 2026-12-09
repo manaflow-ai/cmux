@@ -70,11 +70,19 @@ build() {
     ./scripts/cmux-next/build-web-bundles.sh --force
   fi
 }
+# --with-deps apt-installs the engines' OS libraries under sudo: only as root or where sudo needs no password
+# (on a self-hosted runner without it, it stops at "sudo: I'm sorry runner. I'm afraid I can't do that").
+playwright_deps=--with-deps
+if [ "$(id -u)" != 0 ] && ! sudo -n true 2> /dev/null; then
+  playwright_deps=
+  echo "no passwordless sudo; skipping Playwright's OS dependencies (--with-deps)"
+fi
 engines() {
   local try
   # Another web-browser step's Chrome install can hold apt's lock: one more try a little later.
   for try in 1 2; do
-    (cd webviews && ./node_modules/.bin/playwright install --with-deps webkit) &&
+    # shellcheck disable=SC2086
+    (cd webviews && ./node_modules/.bin/playwright install $playwright_deps webkit) &&
       ./scripts/ci/ensure-system-chrome.sh && ./scripts/ci/pin-browser-test-font.sh && return 0
     [ "$try" = 2 ] || sleep 30
   done
