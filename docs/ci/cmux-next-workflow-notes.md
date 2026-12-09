@@ -2098,6 +2098,8 @@ them (cmux#76218). The job uses no tc netem, so it asks for `cmux-owned-build-x6
 serve, one runner per job, never an overflow runner. Leo, 2026-12-07: "or just use ANY OF THE
 M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
 
+2026-12-09: backend.yml deploy-staging landed on the offline cmux-has-netem pool and failed before its first step (run 48259939249, The self-hosted runner lost communication with the server). It uses Docker Buildx but no traffic shaping, so it now takes the live ephemeral Namespace Docker label nscloud-ubuntu-24.04-amd64-8x32.
+
 ## note-207
 
 Above `fast-tier-cargo: env` in `.github/workflows/cmux-next.yml`.
