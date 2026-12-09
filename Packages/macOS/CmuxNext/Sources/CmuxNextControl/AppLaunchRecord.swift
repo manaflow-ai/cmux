@@ -156,13 +156,16 @@ public final class LayoutCacheWriter {
     /// Where the caller cannot await (quit requested, update relaunch decided, `applicationWillTerminate`):
     /// a pending change is written now on the main thread (one ≤512 KiB file). With a write in
     /// flight it only asks the drain for one more, which the quit's awaited `flush` waits for (a
-    /// write here could land before the older one in flight).
-    public func flushNow() {
+    /// write here could land before the older one in flight). When `force` is true (an update
+    /// relaunch about to hide windows), writes the current snapshot even if the coalescer was not
+    /// marked dirty (skipping only when the encoded JSON matches `lastWritten`).
+    public func flushNow(force: Bool = false) {
         timer.cancel()
         guard restored(), let coalescer, let path,
-              cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil else { return }
+              force || cmux_layout_cache_coalescer_flush_now(coalescer) || lastWritten == nil else { return }
         guard drain == nil else { requested = true; return }
         guard let json = snapshot()?() else { return }
+        if force, let last = lastWritten, json == last.json { return }
         var key: UInt64 = 0
         if cmux_layout_cache_write_keyed(path, json, &key) == 0 {
             lastWritten = (json, key)

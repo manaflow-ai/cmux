@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 /// A resize gap in the page's own color. When a Chromium page's window or
 /// pane changes size, Chromium's frame at the new size arrives some frames
@@ -13,8 +14,10 @@ extension CEFTab {
     /// The document's background read (`PageBackground.backdropScript`): `[r, g, b]` for its own, `"dark"` or
     /// `"light"` for none (Chromium paints its canvas then, so its page base stays white), null when translucent.
     static let pageBackdropScript = PageBackground.backdropScript
+    /// Reads both backdrop and website top chrome color in one renderer round trip.
+    static let pageAppearanceScript = PageBackground.appearanceScript(darkCanvas: (18, 18, 18))
 
-    /// `pageBackdropScript` once the page has the color scheme it was just sent (`dark`): the scheme reaches the
+    /// `pageAppearanceScript` once the page has the color scheme it was just sent (`dark`): the scheme reaches the
     /// renderer on its own channel, so the read first waits (bounded) until the page's media query agrees, then one
     /// animation frame (bounded), so a page that restyles from its own `change` listener has done so.
     static func pageBackdropScript(afterScheme dark: Bool) -> String {
@@ -23,7 +26,7 @@ extension CEFTab {
           const query = matchMedia('(prefers-color-scheme: dark)');
           for (let wait = 0; wait < 30 && query.matches !== \(dark); wait++) await new Promise(done => setTimeout(done, 16));
           await new Promise(done => { requestAnimationFrame(() => done()); setTimeout(done, 100); });
-          return \(pageBackdropScript);
+          return \(pageAppearanceScript);
         })()
         """
     }
@@ -31,13 +34,7 @@ extension CEFTab {
     /// `[r, g, b]` from `pageBackdropScript` as opaque 0xAARRGGBB; nil for
     /// anything else.
     nonisolated static func backdropARGB(from value: BrowserJSValue) -> UInt32? {
-        guard case .array(let parts) = value, parts.count == 3 else { return nil }
-        var argb: UInt32 = 0xFF00_0000
-        for (index, part) in parts.enumerated() {
-            guard case .number(let number) = part, number.isFinite else { return nil }
-            argb |= UInt32(min(max(number.rounded(), 0), 255)) << (16 - 8 * UInt32(index))
-        }
-        return argb
+        PageBackground.rgbARGB(from: value)
     }
 
     /// The page's background color for the host view, nil when the gap
@@ -64,23 +61,52 @@ extension CEFTab {
     /// starts, and when the page hears a new color scheme) and applies it to
     /// Chromium's page background and the host view. `keepsColorWithoutAnswer`:
     /// an answer that is no color leaves the color read before.
-    func samplePageBackdrop(script: String = CEFTab.pageBackdropScript, keepsColorWithoutAnswer: Bool = false) {
+    func samplePageBackdrop(script: String = CEFTab.pageAppearanceScript, keepsColorWithoutAnswer: Bool = false) {
         guard pastFirstRealPage, browserID != nil, !isClosed else { return }
         let document = pageBackdropDocument
+        pageChromeSampling.samplingInFlight = true
         Task { [weak self] in
+            defer { self?.pageChromeSampling.samplingInFlight = false }
             guard let value = try? await self?.evaluate(script, world: .page, gesture: .cmux) else { return }
             // A navigation since the read: the next document samples its own.
             guard let self, document == self.pageBackdropDocument, !self.isClosed else { return }
-            let argb = Self.backdropARGB(from: value)
-            let canvasDark = PageBackground.canvasDark(from: value)
+            let parsed = PageBackground.parseAppearance(from: value, darkCanvasARGB: PageBackground.chromiumDarkCanvasARGB)
+            let argb = parsed.backdrop
+            let canvasDark = parsed.canvasDark
             // A scheme re-read keeps the color read before when the answer is none the script gives (a promise the
             // path did not await); null (a translucent background) is an answer.
-            if keepsColorWithoutAnswer, argb == nil, canvasDark == nil, value != .null { return }
+            if keepsColorWithoutAnswer, argb == nil, canvasDark == nil, !parsed.isNullBackdrop { return }
+            self.applySampledPageChrome(parsed.chrome, hasViewport: parsed.hasViewport)
             guard argb != self.pageBackdropARGB || (canvasDark ?? false) != self.pageCanvasDark else { return }
             self.pageBackdropARGB = argb
             self.pageCanvasDark = canvasDark ?? false
             self.applyPageBackground()
         }
+    }
+
+    /// Resolved dark-appearance flag matching `BrowserChromeView`'s theme scope for `SiteChromeColors` keying.
+    var resolvedChromeIsDark: Bool {
+        switch colorScheme {
+        case .dark: return true
+        case .light: return false
+        case .system:
+            if let sent = sentColorScheme { return sent == "dark" }
+            return container.performWithTheme { container.themeTokens.isDark }
+        }
+    }
+
+    /// Seeds a carried-over website chrome color without marking the current document as freshly sampled.
+    public func seedPageChromeARGB(_ argb: UInt32) {
+        pageChromeSampling.origin = PageBackground.originKey(for: committedURL ?? state.url)
+        if pageChromeARGB != argb { pageChromeARGB = argb }
+    }
+
+    /// Applies a live sampled header color from `appearanceScript` for this tab's rendered document.
+    func applySampledPageChrome(_ chrome: UInt32?, hasViewport: Bool) {
+        let next = pageChromeSampling.apply(chrome, hasViewport: hasViewport, url: committedURL ?? state.url, current: pageChromeARGB) {
+            siteChromeColors?.record($0, for: $1, profile: profileID, dark: resolvedChromeIsDark)
+        }
+        if pageChromeARGB != next { pageChromeARGB = next }
     }
 
     /// The page was just sent a new `prefers-color-scheme` (`CEFColorScheme.apply`, a theme or appearance change): a
@@ -99,11 +125,13 @@ extension CEFTab {
     /// A new document committed: its background is unknown until it loads, so
     /// the loading base applies again (a page without a background of its own
     /// must never show the previous page's color).
-    func resetPageBackdrop() {
+    func resetPageBackdrop(for url: URL? = nil, clearsChrome: Bool = false) {
         pageBackdropDocument += 1
         let settled = documentSettled
         documentSettled = false
         pageCanvasDark = false
+        let nextChrome = pageChromeSampling.reset(for: url, clears: clearsChrome, current: pageChromeARGB)
+        if pageChromeARGB != nextChrome { pageChromeARGB = nextChrome }
         guard pageBackdropARGB != nil || settled else { return }
         pageBackdropARGB = nil
         applyPageBackground()

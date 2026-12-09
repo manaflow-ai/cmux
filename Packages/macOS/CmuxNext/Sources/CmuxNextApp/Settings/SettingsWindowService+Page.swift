@@ -33,14 +33,8 @@ extension SettingsWindowService {
             // harness_placement: raw legacy preference; the web shares its fallback policy with the model picker.
             section("build") { _ in ["dev_build": .bool(DevTools.isEnabled), "harness_placement": .string(AgentPaneTunables.harnessPlacement.value.rawValue)] },
             section("rooms") { $0.rooms.map { ["rooms": .array($0.map(\.hostJSON))] } ?? ["rooms": .null] },
-            // AutoCloud is gated behind labs.autoCloud until launch: off, no machine row carries its AutoCloud line.
             section("machines") { window in
-                let autoCloud = window.services.settings?.snapshot.autoCloudLab == true
-                return ["machines": .array(window.machines.map {
-                    let row = window.vmHostRow($0.machineHostJSON, id: $0.id)
-                    guard autoCloud else { return row }
-                    return window.services.peerAutoCloud.row(row, host: window.services.machines.sshSession($0.id)?.host.destination.host, socket: window.services.agentLanes.socketPath)
-                })]
+                ["machines": .array(window.machines.map(\.machineHostJSON))]
             },
             // Settings > Devices (plans/cmux-next/add-device-DESIGN.md 2.4): every device, one remove.
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
@@ -98,8 +92,6 @@ extension SettingsWindowService {
             section("import_suggestions") { _ in ["import_suggestions": ImportSuggestionsCenter.shared.settingsJSON] },
             section("web_updates") { _ in ["web_updates": WebUpdates.shared.pageJSON] },
             section("app_update") { ["app_update": $0.services.updater.settingsPageJSON] },
-            // Chief > Voice input: home.voiceInput, null where the tunable does not exist (Release).
-            section("voice_input") { _ in ["voice_input": ChiefVoiceInputPageRoute().hostJSON] },
             // Settings > Menus: every right-click menu's rows and the person's arrangement of it.
             section("context_menus") { ["context_menus": $0.contextMenusRoute.hostJSON] },
             section("settings_file") { ["settings_file": $0.services.settings.map { .string($0.file.url.path(percentEncoded: false)) } ?? .null] },
@@ -149,48 +141,5 @@ extension SettingsWindowService {
         if let selection = input.selectionBackground { object["selectionBackground"] = .string(AppTheme.hex(selection)) }
         if let selected = input.selectionForeground { object["selectionForeground"] = .string(AppTheme.hex(selected)) }
         return .object(object)
-    }
-
-    /// A Cloud machine's row with its "Dedicated agent machine" switch (`vm_host`: `on`, `busy`,
-    /// `error`), once the machine answered (``CloudVmHostStore``): only a machine the Cloud API can
-    /// exec on (either link), and only while the link in use says the signed-in caller owns it
-    /// (``CloudLinkOwnership``, the Cloud API's `vmKind`). The machine's own answer cannot tell:
-    /// `vmHost` is on by default on any Linux machine, team VMs included, and `cmuxVm` is a record
-    /// its agents can write. Personal and SSH machines never get the switch, and a machine the
-    /// caller does not own is never asked. `busy` (the switch disabled) while a set runs or the
-    /// machine is not reachable now.
-    func vmHostRow(_ row: JSONValue, id: String) -> JSONValue {
-        guard case .object(var members) = row, let reach = vmHostReach(id) else { return row }
-        let session = services.machines.session(id)
-        let owns = session?.appLink.ownership.callerOwnsVM == true
-        let store = services.cloudVmHost
-        let entry = owns ? store.state(id, readable: reach) : nil
-        guard let vm = Self.vmHostSwitch(entry, callerOwnsVM: owns, busy: !reach || store.setting.contains(id)) else { return row }
-        members["vm_host"] = vm
-        return .object(members)
-    }
-
-    /// The row's `vm_host` member, or nil for no switch (``vmHostRow(_:id:)``).
-    static func vmHostSwitch(_ entry: CloudVmHostStore.Entry?, callerOwnsVM: Bool, busy: Bool) -> JSONValue? {
-        guard callerOwnsVM else { return nil }
-        let state: CloudVmHost.State?, error: String?
-        switch entry {
-        case .known(let known): (state, error) = (known, nil)
-        case .failed(let why, _, let last): (state, error) = (last, why)
-        case nil: return nil
-        }
-        guard let state else { return nil }
-        return ["on": .bool(state.on), "busy": .bool(busy), "error": error.map(JSONValue.string) ?? .null]
-    }
-
-    /// Whether `id`'s vmHost can be read or set over the Cloud exec now (true), only shown from
-    /// what it last said (false: not connected, or Cloud turned off), or never (nil: not a
-    /// Cloud machine with exec). The row and every set ask this, so a switch
-    /// drawn while connected never execs (or wakes the machine) once it is not.
-    func vmHostReach(_ id: String) -> Bool? {
-        // Either link: CloudService.machineAPI execs on a legacy and a Worker machine.
-        guard let session = services.machines.session(id), session.allows(.exec) else { return nil }
-        guard !services.machines.isFeatureDisabled(.cloud), case .connected = session.daemon.store.connectionState else { return false }
-        return true
     }
 }

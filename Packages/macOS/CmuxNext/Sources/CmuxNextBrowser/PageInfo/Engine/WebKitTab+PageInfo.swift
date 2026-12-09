@@ -13,6 +13,9 @@ extension WebKitTab: PageInfoProviding {
     /// The engine's zoom per site; nil once the engine is gone.
     public var siteZoomLevels: SiteZoomLevels? { engine?.stores.siteZoom }
 
+    /// The engine's persisted website chrome colors; nil once the engine is gone.
+    public var siteChromeColors: SiteChromeColors? { engine?.stores.siteChrome }
+
     /// WebKit has per-site hooks for these only: camera and microphone
     /// through `WKUIDelegate`, location and notifications through its
     /// private delegate methods (WebKitTab+Delegates), JavaScript through

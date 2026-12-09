@@ -178,6 +178,19 @@ fn a_running_command_is_a_known_program() {
     assert!(!runs_known_program(&ProgramFacts::default()));
 }
 
+/// htop or vim (activity `in_use`, no `busy`) is a running command too, so
+/// Cmd-W on it keeps the tab in place through the read: no hide and restore.
+#[test]
+fn an_interactive_command_is_a_known_program() {
+    let htop = ProgramFacts {
+        in_use_since_ms: Some(5),
+        prompt_since_ms: Some(9),
+        ..ProgramFacts::default()
+    };
+    assert!(runs_known_program(&htop));
+    assert!(runs_known_program(&ProgramFacts { prompt_since_ms: None, ..htop }));
+}
+
 #[test]
 fn an_agent_or_program_status_counts_only_without_a_prompt() {
     let agent = ProgramFacts { agent_done: Some(false), ..ProgramFacts::default() };
