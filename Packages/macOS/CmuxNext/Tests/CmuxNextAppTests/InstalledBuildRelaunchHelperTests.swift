@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 /// `cmux app relaunch` under load (ask-eb1048cc7e, Leo 2026-12-04: "it isnt restarting the gui coordinators still say
-/// \"Reconnecting to cosmic-gray...\""): NIGHTLY accepted the relaunch on a Mac at load ~250 with swap full, and its
+/// \"Reconnecting to [his Mac]...\""): NIGHTLY accepted the relaunch on a Mac at load ~250 with swap full, and its
 /// quit never started. These run the helper's own script, with `printf` in place of `/usr/bin/open`, against a
 /// stand-in app that never quits on its own (only a SIGTERM ends it, as `QuitSignal` does), while every core spins.
 @Suite(.serialized) struct InstalledBuildRelaunchHelperTests {
