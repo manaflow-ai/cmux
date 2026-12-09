@@ -20,6 +20,11 @@ struct RemoteTmuxPaneSeed: Equatable {
     let snapshot: Data
     let catchUpOutput: [Data]
     let state: Data
+    /// Set on a full-history load's seed. The consumer settles this delivery when the rows
+    /// reach the surface or are dropped, and holds it first when it has to queue the seed
+    /// (see ``RemoteTmuxSessionSource/holdPaneSeedDelivery(_:)``). A seed nobody settles
+    /// or holds fails its load.
+    var deliveryID: UUID? = nil
 
     /// Compatibility projection for observers that have not registered a typed
     /// seed callback. Pre-snapshot live bytes are intentionally omitted.

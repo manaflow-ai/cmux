@@ -237,131 +237,6 @@
         }
       }
     },
-    "dock.error.unsupportedSurfaceType.terminalBrowser": {
-      "extractionState": "manual",
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يدعم وضع Dock أسطح terminal وbrowser فقط"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock raspored podržava samo terminal i browser površine"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock-placering understøtter kun terminal- og browser-flader"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die Dock-Platzierung unterstützt nur Terminal- und Browser-Oberflächen"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock placement supports terminal and browser surfaces"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "La ubicación en Dock solo admite superficies terminal y browser"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Le placement dans le Dock prend en charge uniquement les surfaces terminal et browser"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Il posizionamento nel Dock supporta solo superfici terminal e browser"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock配置ではterminalとbrowserサーフェスのみをサポートします"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ការដាក់ក្នុង Dock គាំទ្រតែផ្ទៃ terminal និង browser ប៉ុណ្ណោះ"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock 배치는 터미널 및 브라우저 표면만 지원합니다"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock-plassering støtter bare terminal- og browser-flater"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Umieszczanie w Dock obsługuje tylko powierzchnie terminal i browser"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O posicionamento no Dock só oferece suporte a superfícies terminal e browser"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Размещение в Dock поддерживает только поверхности terminal и browser"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "การวางใน Dock รองรับเฉพาะพื้นผิว terminal และ browser เท่านั้น"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock yerleşimi yalnızca terminal ve browser yüzeylerini destekler"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Розміщення в Dock підтримує лише поверхні terminal і browser"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock 放置仅支持 terminal 和 browser 表面"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dock 放置僅支援 terminal 和 browser 表面"
-          }
-        }
-      }
-    },
     "projectPanel.reload": {
       "extractionState": "manual",
       "localizations": {
@@ -7505,65 +7380,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "read-selection [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>]"
-          }
-        }
-      }
-    },
-    "socket.chief.error.unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief isn't available."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief ist nicht verfügbar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief n'est pas disponible."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief غير متاح."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief no está disponible."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief 無法使用。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief 不可用。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief를 사용할 수 없습니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief は利用できません。"
           }
         }
       }
@@ -121241,131 +121057,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "[cmux] 接続が切断されました — 再接続中（試行 %d）…"
-          }
-        }
-      }
-    },
-    "cli.vm.reference.ambiguous": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ matches more than one machine: %2$@. Use the machine id from `cmux vm ls`."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ passt auf mehr als eine Maschine: %2$@. Verwende die Maschinen-ID aus `cmux vm ls`."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ correspond à plusieurs machines : %2$@. Utilisez l’identifiant de machine indiqué par `cmux vm ls`."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يطابق %1$@ أكثر من جهاز واحد: %2$@. استخدم معرّف الجهاز من `cmux vm ls`."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ coincide con más de una máquina: %2$@. Usa el id de máquina de `cmux vm ls`."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 符合多台機器：%2$@。請使用 `cmux vm ls` 中的機器 ID。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 匹配多台机器：%2$@。请使用 `cmux vm ls` 中的机器 ID。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@이(가) 둘 이상의 머신과 일치합니다: %2$@. `cmux vm ls`에 표시된 머신 ID를 사용하세요."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ は複数のマシンに一致します: %2$@。`cmux vm ls` に表示されるマシン ID を使ってください。"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ odgovara više od jedne mašine: %2$@. Koristite ID mašine iz `cmux vm ls`."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ matcher mere end én maskine: %2$@. Brug maskine-id'et fra `cmux vm ls`."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ corrisponde a più di una macchina: %2$@. Usa l'id della macchina mostrato da `cmux vm ls`."
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ ត្រូវគ្នានឹងម៉ាស៊ីនច្រើនជាងមួយ៖ %2$@។ សូមប្រើលេខសម្គាល់ម៉ាស៊ីនពី `cmux vm ls`។"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ samsvarer med mer enn én maskin: %2$@. Bruk maskin-ID-en fra `cmux vm ls`."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ pasuje do więcej niż jednej maszyny: %2$@. Użyj identyfikatora maszyny z `cmux vm ls`."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ corresponde a mais de uma máquina: %2$@. Use o id da máquina mostrado em `cmux vm ls`."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ соответствует нескольким машинам: %2$@. Используйте идентификатор машины из `cmux vm ls`."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ ตรงกับเครื่องมากกว่าหนึ่งเครื่อง: %2$@ ใช้รหัสเครื่องจาก `cmux vm ls`"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ birden fazla makineyle eşleşiyor: %2$@. `cmux vm ls` çıktısındaki makine kimliğini kullanın."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ відповідає кільком машинам: %2$@. Використайте ідентифікатор машини з `cmux vm ls`."
           }
         }
       }
@@ -593258,124 +592949,6 @@
         }
       }
     },
-    "diffViewer.fileActions": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "File actions"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ファイル操作"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件操作"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "檔案操作"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dateiaktionen"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Actions sur le fichier"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "إجراءات الملف"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Acciones de archivo"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "파일 작업"
-          }
-        }
-      }
-    },
-    "diffViewer.openInEditor": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open in editor"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "エディタで開く"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在编辑器中打开"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在編輯器中開啟"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Im Editor öffnen"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ouvrir dans l'éditeur"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "فتح في المحرر"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir en el editor"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "편집기에서 열기"
-          }
-        }
-      }
-    },
     "diffViewer.clearFileFilter": {
       "extractionState": "manual",
       "localizations": {
@@ -597070,124 +596643,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "대화"
-          }
-        }
-      }
-    },
-    "featureFlags.chief.description": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Offers Chief, the Home agent, with its Home row, menu items and settings."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bietet Chief, den Home-Agenten, mit Home-Zeile, Menüeinträgen und Einstellungen an."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Propose Chief, l’agent d’accueil, avec sa ligne d’accueil, ses éléments de menu et ses réglages."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يوفّر Chief، وكيل الصفحة الرئيسية، مع صفها وعناصر القائمة والإعدادات."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ofrece Chief, el agente de Inicio, con su fila de Inicio, elementos de menú y ajustes."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提供主頁代理 Chief,包括其主頁列、選單項目和設定。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提供主页代理 Chief,包括其主页行、菜单项和设置。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "홈 에이전트 Chief를 홈 행, 메뉴 항목, 설정과 함께 제공합니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ホームエージェントの Chief を、ホーム行、メニュー項目、設定とともに提供します。"
-          }
-        }
-      }
-    },
-    "featureFlags.chief.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief Home agent"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief-Home-Agent"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent d’accueil Chief"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "وكيل Chief للصفحة الرئيسية"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agente de Inicio Chief"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief 主頁代理"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief 主页代理"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief 홈 에이전트"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief ホームエージェント"
           }
         }
       }
@@ -666707,65 +666162,6 @@
         }
       }
     },
-    "cli.chief.dispatch.error.chiefUnavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief isn't available."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief ist nicht verfügbar."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief n'est pas disponible."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief غير متاح."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief no está disponible."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief 無法使用。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief 不可用。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief를 사용할 수 없습니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chief は利用できません。"
-          }
-        }
-      }
-    },
     "cli.chief.dispatch.error.promptFileUnreadable": {
       "extractionState": "manual",
       "localizations": {
@@ -674222,6 +673618,1117 @@
         }
       }
     },
+    "search.fullTmuxHistory.alternateScreen.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full tmux history can't be loaded while this pane shows a full-screen app"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن تحميل سجل tmux بالكامل أثناء عرض هذا الجزء لتطبيق بملء الشاشة"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solange in diesem Bereich eine Vollbild-App läuft, kann der gesamte tmux-Verlauf nicht geladen werden"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se puede cargar todo el historial de tmux mientras este panel muestra una app a pantalla completa"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’historique tmux complet ne peut pas être chargé tant que ce volet affiche une app en plein écran"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペインがフルスクリーンのアプリを表示している間は、tmux の履歴全体を読み込めません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 창에 전체 화면 앱이 표시되는 동안에는 tmux 기록 전체를 불러올 수 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此窗格显示全屏 App 时，无法加载完整的 tmux 历史记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此窗格顯示全螢幕 App 時，無法載入完整的 tmux 歷史記錄"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cijela tmux historija se ne može učitati dok ovo okno prikazuje aplikaciju preko cijelog ekrana"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele tmux-historikken kan ikke indlæses, mens denne rude viser en app i fuld skærm"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non è possibile caricare tutta la cronologia tmux mentre questo riquadro mostra un’app a schermo intero"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនអាចផ្ទុកប្រវត្តិ tmux ទាំងមូលបានទេ ខណៈពេលដែលផ្ទាំងនេះបង្ហាញកម្មវិធីពេញអេក្រង់"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele tmux-historikken kan ikke lastes inn mens denne ruten viser en fullskjermsapp"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie można wczytać całej historii tmux, gdy ten panel wyświetla aplikację pełnoekranową"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não é possível carregar todo o histórico do tmux enquanto este painel mostra um app em tela cheia"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Полную историю tmux нельзя загрузить, пока эта панель показывает полноэкранное приложение"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โหลดประวัติ tmux ทั้งหมดไม่ได้ขณะที่บานหน้าต่างนี้แสดงแอปแบบเต็มหน้าจอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölme tam ekran bir uygulama gösterirken tmux geçmişinin tamamı yüklenemez"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повну історію tmux не можна завантажити, поки ця панель показує повноекранну програму"
+          }
+        }
+      }
+    },
+    "search.fullTmuxHistory.failed.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load tmux history. Click to try again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر تحميل سجل tmux. انقر للمحاولة مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux-Verlauf konnte nicht geladen werden. Klicken, um es erneut zu versuchen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo cargar el historial de tmux. Haz clic para volver a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de charger l’historique tmux. Cliquez pour réessayer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux の履歴を読み込めませんでした。クリックして再試行してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux 기록을 불러올 수 없습니다. 다시 시도하려면 클릭하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载 tmux 历史记录。点按以重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法載入 tmux 歷史記錄。按一下以再試一次。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nije moguće učitati tmux historiju. Kliknite da pokušate ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke indlæse tmux-historikken. Klik for at prøve igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile caricare la cronologia tmux. Fai clic per riprovare."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនអាចផ្ទុកប្រវត្តិ tmux បានទេ។ ចុចដើម្បីព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke laste inn tmux-historikken. Klikk for å prøve igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się wczytać historii tmux. Kliknij, aby spróbować ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível carregar o histórico do tmux. Clique para tentar novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить историю tmux. Нажмите, чтобы повторить попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โหลดประวัติ tmux ไม่ได้ คลิกเพื่อลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux geçmişi yüklenemedi. Yeniden denemek için tıklayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не вдалося завантажити історію tmux. Натисніть, щоб спробувати ще раз."
+          }
+        }
+      }
+    },
+    "search.fullTmuxHistory.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search full tmux history (Option-Return)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "البحث في سجل tmux بالكامل (Option-Return)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesamten tmux-Verlauf durchsuchen (Wahl-Return)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscar en todo el historial de tmux (Opción-Retorno)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rechercher dans tout l’historique tmux (Option-Retour)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux の履歴全体を検索（Option-Return）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux 기록 전체 검색 (Option-Return)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索完整的 tmux 历史记录（Option-Return）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋完整的 tmux 歷史記錄（Option-Return）"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pretraži cijelu tmux historiju (Option-Return)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søg i hele tmux-historikken (Option-Return)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerca in tutta la cronologia tmux (Option-Return)"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ស្វែងរកក្នុងប្រវត្តិ tmux ទាំងមូល (Option-Return)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i hele tmux-historikken (Option-Return)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przeszukaj całą historię tmux (Option-Return)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscar em todo o histórico do tmux (Option-Return)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Искать во всей истории tmux (Option-Return)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ค้นหาประวัติ tmux ทั้งหมด (Option-Return)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm tmux geçmişinde ara (Option-Return)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Шукати в усій історії tmux (Option-Return)"
+          }
+        }
+      }
+    },
+    "search.fullTmuxHistory.loaded.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching this pane's full tmux history. Click to load it again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يتم البحث في سجل tmux الكامل لهذا الجزء. انقر لإعادة تحميله."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Durchsucht den gesamten tmux-Verlauf dieses Bereichs. Klicken, um ihn erneut zu laden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscando en todo el historial de tmux de este panel. Haz clic para volver a cargarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recherche dans tout l’historique tmux de ce volet. Cliquez pour le recharger."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペインの tmux 履歴全体を検索しています。クリックすると再読み込みします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 창의 tmux 기록 전체를 검색하고 있습니다. 다시 불러오려면 클릭하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在搜索此窗格的完整 tmux 历史记录。点按以重新加载。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在搜尋此窗格的完整 tmux 歷史記錄。按一下以重新載入。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pretražuje se cijela tmux historija ovog okna. Kliknite da je ponovo učitate."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søger i hele tmux-historikken for denne rude. Klik for at indlæse den igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ricerca in tutta la cronologia tmux di questo riquadro. Fai clic per ricaricarla."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងស្វែងរកក្នុងប្រវត្តិ tmux ទាំងមូលរបស់ផ្ទាំងនេះ។ ចុចដើម្បីផ្ទុកវាម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søker i hele tmux-historikken for denne ruten. Klikk for å laste den inn på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przeszukiwana jest cała historia tmux tego panelu. Kliknij, aby wczytać ją ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscando em todo o histórico do tmux deste painel. Clique para carregá-lo novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Идёт поиск по всей истории tmux этой панели. Нажмите, чтобы загрузить её снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังค้นหาประวัติ tmux ทั้งหมดของบานหน้าต่างนี้ คลิกเพื่อโหลดอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölmenin tüm tmux geçmişinde aranıyor. Yeniden yüklemek için tıklayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пошук в усій історії tmux цієї панелі. Натисніть, щоб завантажити її знову."
+          }
+        }
+      }
+    },
+    "search.fullTmuxHistory.loading.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading tmux history…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ تحميل سجل tmux…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux-Verlauf wird geladen …"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cargando el historial de tmux…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chargement de l’historique tmux…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux の履歴を読み込み中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux 기록을 불러오는 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载 tmux 历史记录…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在載入 tmux 歷史記錄…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Učitavanje tmux historije…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indlæser tmux-historikken …"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caricamento della cronologia tmux…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងផ្ទុកប្រវត្តិ tmux…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster inn tmux-historikken …"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wczytywanie historii tmux…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carregando o histórico do tmux…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка истории tmux…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังโหลดประวัติ tmux…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux geçmişi yükleniyor…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завантаження історії tmux…"
+          }
+        }
+      }
+    },
+    "search.fullTmuxHistory.truncated.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded the newest part of this pane's tmux history. Click to load it again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم تحميل أحدث جزء من سجل tmux لهذا الجزء. انقر لإعادة تحميله."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der neueste Teil des tmux-Verlaufs dieses Bereichs wurde geladen. Klicken, um ihn erneut zu laden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se cargó la parte más reciente del historial de tmux de este panel. Haz clic para volver a cargarla."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La partie la plus récente de l’historique tmux de ce volet a été chargée. Cliquez pour la recharger."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペインの tmux 履歴のうち新しい部分を読み込みました。クリックすると再読み込みします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 창의 tmux 기록 중 최신 부분을 불러왔습니다. 다시 불러오려면 클릭하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已加载此窗格 tmux 历史记录中最新的部分。点按以重新加载。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已載入此窗格 tmux 歷史記錄中最新的部分。按一下以重新載入。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Učitan je najnoviji dio tmux historije ovog okna. Kliknite da je ponovo učitate."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den nyeste del af tmux-historikken for denne rude er indlæst. Klik for at indlæse den igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "È stata caricata la parte più recente della cronologia tmux di questo riquadro. Fai clic per ricaricarla."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានផ្ទុកផ្នែកថ្មីបំផុតនៃប្រវត្តិ tmux របស់ផ្ទាំងនេះ។ ចុចដើម្បីផ្ទុកវាម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den nyeste delen av tmux-historikken for denne ruten er lastet inn. Klikk for å laste den inn på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wczytano najnowszą część historii tmux tego panelu. Kliknij, aby wczytać ją ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A parte mais recente do histórico do tmux deste painel foi carregada. Clique para carregá-lo novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружена самая новая часть истории tmux этой панели. Нажмите, чтобы загрузить её снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โหลดส่วนล่าสุดของประวัติ tmux ของบานหน้าต่างนี้แล้ว คลิกเพื่อโหลดอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölmenin tmux geçmişinin en yeni kısmı yüklendi. Yeniden yüklemek için tıklayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завантажено найновішу частину історії tmux цієї панелі. Натисніть, щоб завантажити її знову."
+          }
+        }
+      }
+    },
+    "dock.error.unsupportedSurfaceType.terminalBrowser": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يدعم وضع Dock أسطح terminal وbrowser فقط"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock raspored podržava samo terminal i browser površine"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock-placering understøtter kun terminal- og browser-flader"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Dock-Platzierung unterstützt nur Terminal- und Browser-Oberflächen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock placement supports terminal and browser surfaces"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La ubicación en Dock solo admite superficies terminal y browser"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le placement dans le Dock prend en charge uniquement les surfaces terminal et browser"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il posizionamento nel Dock supporta solo superfici terminal e browser"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock配置ではterminalとbrowserサーフェスのみをサポートします"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការដាក់ក្នុង Dock គាំទ្រតែផ្ទៃ terminal និង browser ប៉ុណ្ណោះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock 배치는 터미널 및 브라우저 표면만 지원합니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock-plassering støtter bare terminal- og browser-flater"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umieszczanie w Dock obsługuje tylko powierzchnie terminal i browser"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O posicionamento no Dock só oferece suporte a superfícies terminal e browser"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Размещение в Dock поддерживает только поверхности terminal и browser"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การวางใน Dock รองรับเฉพาะพื้นผิว terminal และ browser เท่านั้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock yerleşimi yalnızca terminal ve browser yüzeylerini destekler"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Розміщення в Dock підтримує лише поверхні terminal і browser"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock 放置仅支持 terminal 和 browser 表面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dock 放置僅支援 terminal 和 browser 表面"
+          }
+        }
+      }
+    },
+    "socket.chief.error.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief isn't available."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief ist nicht verfügbar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief n'est pas disponible."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief غير متاح."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief no está disponible."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 無法使用。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 不可用。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief를 사용할 수 없습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief は利用できません。"
+          }
+        }
+      }
+    },
+    "featureFlags.chief.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offers Chief, the Home agent, with its Home row, menu items and settings."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bietet Chief, den Home-Agenten, mit Home-Zeile, Menüeinträgen und Einstellungen an."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Propose Chief, l’agent d’accueil, avec sa ligne d’accueil, ses éléments de menu et ses réglages."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يوفّر Chief، وكيل الصفحة الرئيسية، مع صفها وعناصر القائمة والإعدادات."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ofrece Chief, el agente de Inicio, con su fila de Inicio, elementos de menú y ajustes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供主頁代理 Chief,包括其主頁列、選單項目和設定。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提供主页代理 Chief,包括其主页行、菜单项和设置。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "홈 에이전트 Chief를 홈 행, 메뉴 항목, 설정과 함께 제공합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ホームエージェントの Chief を、ホーム行、メニュー項目、設定とともに提供します。"
+          }
+        }
+      }
+    },
+    "featureFlags.chief.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief Home agent"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief-Home-Agent"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent d’accueil Chief"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وكيل Chief للصفحة الرئيسية"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente de Inicio Chief"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 主頁代理"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 主页代理"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 홈 에이전트"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief ホームエージェント"
+          }
+        }
+      }
+    },
+    "cli.chief.dispatch.error.chiefUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief isn't available."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief ist nicht verfügbar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief n'est pas disponible."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief غير متاح."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief no está disponible."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 無法使用。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 不可用。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief를 사용할 수 없습니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief は利用できません。"
+          }
+        }
+      }
+    },
     "workspaceGroup.error.chiefHomeCannotUnpin": {
       "extractionState": "manual",
       "localizations": {
@@ -679923,6 +680430,249 @@
           "stringUnit": {
             "state": "translated",
             "value": "不明なドキュメントのトピック '%@'。トピック一覧は 'cmux docs' で確認してください。"
+          }
+        }
+      }
+    },
+    "cli.vm.reference.ambiguous": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ matches more than one machine: %2$@. Use the machine id from `cmux vm ls`."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ passt auf mehr als eine Maschine: %2$@. Verwende die Maschinen-ID aus `cmux vm ls`."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ correspond à plusieurs machines : %2$@. Utilisez l’identifiant de machine indiqué par `cmux vm ls`."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يطابق %1$@ أكثر من جهاز واحد: %2$@. استخدم معرّف الجهاز من `cmux vm ls`."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ coincide con más de una máquina: %2$@. Usa el id de máquina de `cmux vm ls`."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 符合多台機器：%2$@。請使用 `cmux vm ls` 中的機器 ID。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 匹配多台机器：%2$@。请使用 `cmux vm ls` 中的机器 ID。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@이(가) 둘 이상의 머신과 일치합니다: %2$@. `cmux vm ls`에 표시된 머신 ID를 사용하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ は複数のマシンに一致します: %2$@。`cmux vm ls` に表示されるマシン ID を使ってください。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ odgovara više od jedne mašine: %2$@. Koristite ID mašine iz `cmux vm ls`."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ matcher mere end én maskine: %2$@. Brug maskine-id'et fra `cmux vm ls`."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ corrisponde a più di una macchina: %2$@. Usa l'id della macchina mostrato da `cmux vm ls`."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ត្រូវគ្នានឹងម៉ាស៊ីនច្រើនជាងមួយ៖ %2$@។ សូមប្រើលេខសម្គាល់ម៉ាស៊ីនពី `cmux vm ls`។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ samsvarer med mer enn én maskin: %2$@. Bruk maskin-ID-en fra `cmux vm ls`."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ pasuje do więcej niż jednej maszyny: %2$@. Użyj identyfikatora maszyny z `cmux vm ls`."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ corresponde a mais de uma máquina: %2$@. Use o id da máquina mostrado em `cmux vm ls`."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ соответствует нескольким машинам: %2$@. Используйте идентификатор машины из `cmux vm ls`."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ตรงกับเครื่องมากกว่าหนึ่งเครื่อง: %2$@ ใช้รหัสเครื่องจาก `cmux vm ls`"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ birden fazla makineyle eşleşiyor: %2$@. `cmux vm ls` çıktısındaki makine kimliğini kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ відповідає кільком машинам: %2$@. Використайте ідентифікатор машини з `cmux vm ls`."
+          }
+        }
+      }
+    },
+    "diffViewer.fileActions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File actions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル操作"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案操作"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dateiaktionen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actions sur le fichier"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إجراءات الملف"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acciones de archivo"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일 작업"
+          }
+        }
+      }
+    },
+    "diffViewer.openInEditor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in editor"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エディタで開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在编辑器中打开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在編輯器中開啟"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Im Editor öffnen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir dans l'éditeur"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح في المحرر"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir en el editor"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "편집기에서 열기"
           }
         }
       }
