@@ -120,7 +120,6 @@ import { followTrace } from "./followTrace";
 import {
   FIELD_GROWTH_EVENT,
   growthTranslate,
-  type FieldGrowthDetail,
   type FieldGrowthEvent,
   growthPendingIn,
 } from "./composer/fieldGrowthEvent";
@@ -1903,8 +1902,6 @@ function TranscriptView({
     // The reader's input wins over the rise: the rows freeze where painted (the rise's part handed to the follow chase) and the card grows on over them, as `cardHold` does. Played on, the rise moved rows while the reader scrolled up. Two style reads, only while a rise plays. The stack's own moves (below) freeze the same way.
     const stackMoves = new Set<Animation>();
     freezeGrowthRise.current = () => {
-      // A room still held off the growth's frames is taken first: the rows' move is then the plain rise below.
-      if (roomHeld) landRoom();
       const rows = thread.current;
       const move = rowsMove;
       const playing = (one: Animation | undefined) => one && one.playState !== "finished" && one.playState !== "idle";
@@ -1986,9 +1983,6 @@ function TranscriptView({
           });
         return;
       }
-      // The growth's room is held until it lands (`holdRoom`): its rows ride the compositor meanwhile, and the
-      // landing takes what changed in the stack since.
-      if (roomHeld) return;
       const rows = thread.current;
       const ownClock = ownClockMoved();
       if (!rows || growth || asksFolding() || ownClock) {
@@ -2026,87 +2020,7 @@ function TranscriptView({
       move.addEventListener("finish", () => stackMoves.delete(move));
     };
     const observer = new ResizeObserver(resized);
-    // A typed growth's room, held off the growth's frames (stage 7 of docs/design/chat-render-pipeline.md in
-    // cmuxterm-hq: a key's frame renders nothing in the transcript; R11: over 4 ms, defer only what the frame
-    // does not show). The frame shows the rows rising with the field, which a translate on the compositor
-    // draws; the room's render (flushSync of the stack's sizes, the whole transcript's placement) shows
-    // nothing the translate does not, so it runs once, when the move lands. Taken in the growth's own
-    // observer, that render was most of the growth's main-thread time under load (Leo, 2026-12-08: "also shift
-    // entering in the composer the composer growing animation loses frames under load";
-    // composer-shift-enter-load.test.ts).
-    let roomHeld: Animation | undefined;
-    /// Takes a held room: the rows' move ends at the room's own rise, so taking it moves nothing on screen.
-    /// A miss (the room moved the rows other than by its own growth) glides home on the fold's clock.
-    const landRoom = () => {
-      const move = roomHeld;
-      roomHeld = undefined;
-      if (!move) return;
-      const rows = thread.current;
-      const before = rows?.getBoundingClientRect().top ?? 0;
-      move.cancel();
-      if (rowsMove === move) rowsMove = undefined;
-      take();
-      if (!rows) return;
-      const delta = before - rows.getBoundingClientRect().top;
-      const ms = Math.abs(delta) < 0.5 ? 0 : foldMs(rows);
-      if (!(ms > 0)) return;
-      const fix = rows.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
-        duration: ms,
-        easing: foldMotion.easing(rows),
-        composite: "add",
-      });
-      stackMoves.add(fix);
-      fix.addEventListener("finish", () => stackMoves.delete(fix));
-    };
-    /// Holds the room of a typed growth while the view follows a chat that scrolls: the rows ride the growth's
-    /// curve and clock to where the room will put them (`shift` px up, the room's own growth: the followed end
-    /// rises with it), held there (`fill: forwards`) until the move lands and `landRoom` takes it. False when
-    /// the room is taken now instead.
-    const holdRoom = (rows: HTMLElement, detail: FieldGrowthDetail): boolean => {
-      const view = ref.current;
-      const space = dockSpaceRef.current;
-      if (
-        detail.outside ||
-        !followingRef.current ||
-        jumpTarget.current !== undefined ||
-        !view ||
-        view.scrollHeight - view.clientHeight < 1 ||
-        !(space > 0) ||
-        typeof rows.animate !== "function"
-      )
-        return false;
-      const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
-      if (tx?.active()) return false;
-      // Where the rows are drawn (a move in flight included) against where they lie: the move starts there.
-      const before = rows.getBoundingClientRect().top;
-      roomHeld = undefined;
-      rowsMove?.cancel();
-      rowsMove = undefined;
-      const drawn = before - rows.getBoundingClientRect().top;
-      // The room it will take (`take`'s stack space) against the one it holds now.
-      const next = over() + toGrow();
-      const shift = next > 0 ? next - space : 0;
-      if (Math.abs(drawn) < 0.5 && Math.abs(shift) < 0.5) return true;
-      const progress = detail.progress ?? [0, 1];
-      const move = rows.animate(
-        progress.map((value) => ({ translate: `0 ${-shift + (drawn + shift) * (1 - value)}px` })),
-        {
-          duration: detail.duration,
-          easing: detail.progress ? "linear" : detail.easing,
-          composite: "add",
-          fill: "forwards",
-        },
-      );
-      if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
-      rowsMove = move;
-      roomHeld = move;
-      move.addEventListener("finish", () => {
-        if (roomHeld === move) landRoom();
-      });
-      return true;
-    };
-    // perf-hot: one render and two layout reads per growth (not per frame), the render after the growth lands
-    // (`holdRoom`) composer-field-growth
+    // perf-hot: one render and two layout reads per growth (not per frame) composer-field-growth
     const grew = (event: Event) => {
       const { detail, target } = event as FieldGrowthEvent;
       if (!(target instanceof HTMLElement)) return;
@@ -2134,9 +2048,7 @@ function TranscriptView({
       queueMicrotask(() => {
         const rows = thread.current;
         if (!rows || growth?.field !== target) return;
-        if (holdRoom(rows, detail)) return;
         const before = rows.getBoundingClientRect().top;
-        roomHeld = undefined;
         rowsMove?.cancel();
         rowsMove = undefined;
         take();
@@ -2178,7 +2090,6 @@ function TranscriptView({
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
-      roomHeld = undefined;
       rowsMove?.cancel();
       for (const move of stackMoves) move.cancel();
       freezeGrowthRise.current = () => {};
