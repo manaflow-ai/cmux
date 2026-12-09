@@ -100,6 +100,18 @@ struct StripPaging: Equatable {
         return CGFloat(low - 1) + (x - previous) / max(1, next - previous)
     }
 
+    /// The scroll offset that shows the fractional page `position`, between the offsets of the two
+    /// pages around it (the inverse of `position(offset:)` between the first and the last page).
+    /// The row stops at its ends: a page swipe that rubber-bands past the first or the last tab
+    /// leaves the strip there (`ContentPaging`).
+    func offset(atPosition position: CGFloat) -> CGFloat {
+        guard count > 0, position.isFinite else { return 0 }
+        let p = min(max(position, 0), CGFloat(count - 1))
+        let low = Int(p.rounded(.down)), high = min(count - 1, low + 1)
+        let t = p - CGFloat(low)
+        return offset(low) + (offset(high) - offset(low)) * t
+    }
+
     /// The chips any part of which lies between `from` and `to` (row coordinates): the ones the
     /// strip draws. Empty when none does.
     func chips(from: CGFloat, to: CGFloat) -> Range<Int> {

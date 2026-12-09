@@ -83,9 +83,12 @@ import Testing
         }
     }
 
-    private func session(_ daemon: FakeTerminalDaemon, _ log: ClosingLog, configure: @escaping @Sendable (CodeChannel) -> Void = { _ in }) -> DaemonTerminalSession {
+    /// A session whose liveness waits are an hour unless the test sets them; a test of the
+    /// liveness check gives it a ``LinkTestClock`` and moves it (``SessionClockDriver``).
+    private func session(_ daemon: FakeTerminalDaemon, _ log: ClosingLog, clock: any Clock<Duration> = ContinuousClock(),
+                         configure: @escaping @Sendable (CodeChannel) -> Void = { _ in }) -> DaemonTerminalSession {
         let ids = ChannelIDs()
-        return DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"], clock: clock) {
             let channel = CodeChannel(id: ids.next(), daemon: daemon, log: log)
             configure(channel)
             log.opened(channel)
@@ -117,12 +120,16 @@ import Testing
     @Test func aChannelGivenUpByTheLivenessCheckClosesAsAReattachAndKeepsTheSize() async throws {
         let daemon = leasedDaemon()
         let log = ClosingLog()
-        let session = session(daemon, log) { $0.silentPings = true }
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        let session = session(daemon, log, clock: clock) { $0.silentPings = true }
         session.livenessQuietWait = .milliseconds(300)
         session.livenessPingTimeout = .milliseconds(200)
         session.resize(columns: 54, rows: 42)
         session.start { _ in }
-        try await waitUntil { log.count >= 2 && commands(daemon, "attach-surface").count >= 2 }
+        try await waitUntil("the attach") { session.isAttached }
+        try await SessionClockDriver(clock: clock, session: session, pingsAnswer: { false })
+            .run("the channel given up and attached again") { log.count >= 2 && commands(daemon, "attach-surface").count >= 2 }
         let first = try #require(log.closeCodes.first ?? nil)
         #expect(first == DaemonClient.reattachCloseCode, "the given-up channel closed as \(first), which hostd reads as a leave")
         #expect(commands(daemon, "release-surface-size").isEmpty, "a reattach released the size")
@@ -180,28 +187,33 @@ import Testing
     @Test func aRenewalLeftUnansweredUnderOutputAttachesAgain() async throws {
         let daemon = leasedDaemon()
         let log = ClosingLog()
-        let session = session(daemon, log) { channel in
+        let clock = LinkTestClock()
+        defer { clock.stop() }
+        let session = session(daemon, log, clock: clock) { channel in
             if channel.id == 1 {
                 channel.unansweredResizes = true
                 channel.silentPings = true
             }
         }
-        session.livenessQuietWait = .seconds(3600)
         session.livenessSendWait = .milliseconds(300)
         session.livenessPingTimeout = .milliseconds(200)
         session.shortLeaseRefresh = .milliseconds(100)
         session.resize(columns: 54, rows: 42)
-        session.start { _ in }
-        try await waitUntil { session.isAttached }
+        var shown = 0
+        session.start { event in if case .output = event { shown += 1 } }
+        try await waitUntil("the attach") { session.isAttached }
         let first = try #require(log.last)
-        let output = Task { @MainActor in
-            while !Task.isCancelled {
-                first.push(["event": "output", "surface": 7, "data": Data("x".utf8).base64EncodedString()])
-                try? await Task.sleep(for: .milliseconds(30))
-            }
-        }
-        defer { output.cancel() }
-        try await waitUntil { commands(daemon, "attach-surface").count >= 2 && session.isAttached }
+        // Output keeps coming: a frame between every two of the check's looks, shown before
+        // the clock moves, until the first channel is given up.
+        var pushed = shown
+        let driver = SessionClockDriver(clock: clock, session: session, pingsAnswer: { log.count >= 2 }, beforeEachMove: {
+            guard log.count == 1 else { return }
+            first.push(["event": "output", "surface": 7, "data": Data("x".utf8).base64EncodedString()])
+            pushed += 1
+            try await waitUntil("the frame shown") { shown >= pushed }
+        })
+        try await driver.run("the reattach") { commands(daemon, "attach-surface").count >= 2 && session.isAttached }
+        #expect(pushed > 1, "no output came while the renewal went unanswered")
         #expect(log.closeCodes.first ?? nil == DaemonClient.reattachCloseCode)
         #expect(commands(daemon, "release-surface-size").isEmpty, "the reattach released the size")
         let reattach = try #require(commands(daemon, "attach-surface").last)
@@ -222,12 +234,5 @@ import Testing
         session.stop()
         try await waitUntil { commands(daemon, "release-surface-size").count == 1 && log.closeCodes.first ?? nil != nil }
         #expect(log.closeCodes.first ?? nil == "eof")
-    }
-
-    private func waitUntil(attempts: Int = 500, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
     }
 }

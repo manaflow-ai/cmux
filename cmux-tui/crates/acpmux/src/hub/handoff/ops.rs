@@ -607,7 +607,6 @@ impl Hub {
         let opts = PromptOptions {
             race_guard: None,
             admission: None,
-            cloud_turn: None,
             prompt_id: Some(prompt_id.to_owned()),
             message_id: None,
             message_sender: None,
@@ -630,7 +629,6 @@ impl Hub {
             }),
             human_authenticated: false,
             unproven_owner: false,
-            coach: None,
             agent: None,
             class: None,
             after_turn: None,

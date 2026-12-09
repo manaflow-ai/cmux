@@ -217,7 +217,12 @@ test("the computer says so when something changed in what the machine was sent: 
     sources.push(src);
     await src.list("");
     await sleep(500); // the system's watch takes a moment to begin
-    const told = () => sentOut.filter((m) => m.type === "changed");
+    // A folder served by a process that just began says so once: its machine may have stopped asking while nobody
+    // answered for it (`cloud serve` begun after the start, the app opened again), and asks now.
+    expect(await until(() => sentOut.filter((m) => m.type === "changed").length === 1)).toBe(true);
+    expect(sentOut.findIndex((m) => m.type === "serve")).toBeLessThan(sentOut.findIndex((m) => m.type === "changed"));
+    const before = sentOut.length;
+    const told = () => sentOut.slice(before).filter((m) => m.type === "changed");
     // A save is several events (a temporary file, a rename): the machine is told once.
     writeFileSync(join(f, "src", "x.tmp"), "x\n");
     renameSync(join(f, "src", "x.tmp"), join(f, "src", "x.txt"));

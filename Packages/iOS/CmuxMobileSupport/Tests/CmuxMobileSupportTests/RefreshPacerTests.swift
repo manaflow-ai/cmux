@@ -87,9 +87,10 @@ import Testing
         for _ in 0 ..< 1_000 where !done() { await Task.yield() }
     }
 
-    @Test func theMinimumIsAFractionOfASecond() {
-        #expect(RefreshPacer.minimumVisible >= .milliseconds(500))
-        #expect(RefreshPacer.minimumVisible <= .milliseconds(800))
+    /// Mail's arm-to-close, measured on Aziz's recording of 2026-12-05: 0.90 and 0.93 s.
+    @Test func theMinimumIsMailsArmToClose() {
+        #expect(RefreshPacer.minimumVisible >= .milliseconds(850))
+        #expect(RefreshPacer.minimumVisible <= .milliseconds(950))
     }
 
     /// A reload that answers at once still refreshes for the whole minimum.

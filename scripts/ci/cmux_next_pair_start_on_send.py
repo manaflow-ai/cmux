@@ -50,6 +50,24 @@ def _conversation_tabs(snap):
                         yield p, t
 
 
+def _new_agent_tab(snapshot, before, seconds=30, every=1.0):
+    """The new conversation tab once it has the daemon's `tab_` id, and the last new tab id seen: ((pane, tab), id).
+
+    New Agent Chat first shows the app's stand-in under a provisional `pending_tab_<uuid>` id (ProvisionalTab)
+    until the daemon's tab takes its place. Taking the first new tab raced that: run 21 of #74771 read the stand-in
+    and stopped with no link id. The id seen names what was there when none came."""
+    seen = []
+
+    def ready():
+        fresh = [(p, t) for p, t in _conversation_tabs(snapshot()) if t.get("id") not in before]
+        if fresh:
+            seen[:] = [fresh[-1][1].get("id")]
+        return next(((p, t) for p, t in fresh if isinstance(t.get("id"), str) and TAB_ID.fullmatch(t["id"])), None)
+
+    found = _wait_for(ready, seconds, every)
+    return found, (seen[0] if seen else None)
+
+
 def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out, screens, phone_shot, mac_shot,
                       redact, note):
     """Passes when the phone's first message started the unbound tab's chat (no give-back) and the agent replied."""
@@ -70,18 +88,16 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
     before = {t.get("id") for _, t in _conversation_tabs(rpc("snapshot.get"))}
     rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
     opened = rpc("action.run", {"action": "palette.newAgentChat", "args": {}, "focus": True, "origin": "script"})
-    found = _wait_for(lambda: next(((p, t) for p, t in _conversation_tabs(rpc("snapshot.get"))
-                                    if t.get("id") not in before), None), 30)
+    found, seen = _new_agent_tab(lambda: rpc("snapshot.get"), before)
     if not found:
-        note(f"- start-on-send: no new agent tab on the Mac in 30 s ({redact(json.dumps(opened))[:200]}) -> FAIL")
+        note(f"- start-on-send: no new agent tab with a link id on the Mac in 30 s (last new tab id {seen!r}; "
+             f"{redact(json.dumps(opened))[:200]}) -> FAIL")
         return False
     chat_pane, tab = found
-    link_id = tab.get("id") if isinstance(tab.get("id"), str) and TAB_ID.fullmatch(tab["id"]) else None
+    link_id = tab["id"]
     at_open = chat(chat_pane.get("id"))
-    note(f"- start-on-send: New Agent Chat on the Mac, nothing sent there (tab {'with a link id' if link_id else 'WITHOUT a link id'}, "
+    note(f"- start-on-send: New Agent Chat on the Mac, nothing sent there (tab with a link id, "
          f"session {at_open.get('sessionId')!r})")
-    if not link_id:
-        return False
 
     video = os.path.join(out, "start-on-send.mp4")
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],

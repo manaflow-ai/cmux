@@ -16,3 +16,9 @@ test("a backend that says no capabilities leaves the list as it was", async () =
   const failing = { ...base, call: async () => Promise.reject(new Error("404")) } as MachineClient;
   expect(await machineList(failing)).toEqual({ machines: [] });
 });
+
+test("the machine list carries the included models the backend says, so a picker lists them without a press", async () => {
+  const inference = { state: "included", tier: "zdr", offer: [{ id: "particle-1", agent: "claude", model: "particle-ai/particle-1" }] };
+  const list = await machineList({ ...base, call: async <T>() => ({ inference }) as T });
+  expect(list).toEqual({ machines: [], inference });
+});

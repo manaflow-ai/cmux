@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import CmuxConversationCore
+import CmuxConversationGeometry
 import UIKit
 
 /// A group status row ("Lawrence Chen named the conversation “cmux”."):
@@ -11,6 +12,9 @@ final class SystemEventCell: UICollectionViewCell {
     static let sideInset: CGFloat = 16
     static let top: CGFloat = 10
     private let label = UILabel()
+    /// The transcript's horizontal safe-area insets: the text wraps inside
+    /// the safe band (`height(_:width:)` takes the band's width).
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -60,11 +64,11 @@ final class SystemEventCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = contentView.bounds.width - 2 * Self.sideInset
+        let width = contentView.bounds.width - safeSides.left - safeSides.right - 2 * Self.sideInset
         let height = label.attributedText.map {
             ceil($0.boundingRect(with: CGSize(width: max(1, width), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height)
         } ?? 0
-        label.frame = CGRect(x: Self.sideInset, y: Self.top, width: width, height: max(height, ceil(ConversationTheme.timestampFont.lineHeight)))
+        label.frame = CGRect(x: safeSides.left + Self.sideInset, y: Self.top, width: width, height: max(height, ceil(ConversationTheme.timestampFont.lineHeight)))
     }
 }
 
@@ -76,6 +80,8 @@ final class UnavailabilityCell: UICollectionViewCell {
     private let label = UILabel()
     private let button = UIButton(type: .system)
     var onNotifyAnyway: (() -> Void)?
+    /// The transcript's horizontal safe-area insets: the line and button centre on the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -129,11 +135,12 @@ final class UnavailabilityCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = contentView.bounds.width - 2 * SystemEventCell.sideInset
-        label.frame = CGRect(x: SystemEventCell.sideInset, y: SystemEventCell.top, width: width, height: Self.line)
+        let band = contentView.bounds.width - safeSides.left - safeSides.right
+        let width = band - 2 * SystemEventCell.sideInset
+        label.frame = CGRect(x: safeSides.left + SystemEventCell.sideInset, y: SystemEventCell.top, width: width, height: Self.line)
         // A comfortable tap target around the one-line title.
         let size = button.intrinsicContentSize
-        button.frame = CGRect(x: (contentView.bounds.width - size.width) / 2, y: label.frame.maxY + Self.gap, width: size.width, height: max(Self.line + 2 * Self.gap, min(size.height, 30)))
+        button.frame = CGRect(x: safeSides.left + (band - size.width) / 2, y: label.frame.maxY + Self.gap, width: size.width, height: max(Self.line + 2 * Self.gap, min(size.height, 30)))
     }
 
     @objc private func notifyAnyway() {

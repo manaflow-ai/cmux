@@ -28,7 +28,7 @@ extension PaneController {
     static func send(_ prepared: [PreparedTabClose], from first: PaneController, userClose: Bool) {
         guard !prepared.isEmpty else { return }
         let daemon = first.daemon
-        let runs = daemon.closeRuns(surfaces: prepared.flatMap(\.surfaces), commands: prepared.flatMap(\.commands))
+        let runs = daemon.closeRuns(surfaces: prepared.flatMap(\.surfaces), commands: prepared.flatMap(\.commands), closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: first.workspace?.layoutModel))
         let services = first.services, window = first.view.window, coordinator = services.machines.reopenCoordinator
         let closeToken = coordinator.beginClose(on: daemon)
         services.registry.track(Task { [services, weak window] in

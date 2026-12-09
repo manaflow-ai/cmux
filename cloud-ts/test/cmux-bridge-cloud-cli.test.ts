@@ -209,6 +209,31 @@ test("a chat on a folder of this computer: start and wait, run commands on its m
   expect((await cloud(["stop", chat])).json).toEqual({ thread_id: chat, interrupted: true });
   const chats = await cloud(["chats"]);
   expect(chats.json.chats.map((c: { thread_id: string }) => c.thread_id)).toContain(chat);
+
+  // Deleting a chat removes its record and its log; a chat that runs is refused until it is stopped; the machine stays.
+  type Whole = { updateThread(id: string, patch: { status: string }): unknown; createThread(req: Record<string, unknown>): { id: string } };
+  const whole = app.control as unknown as Whole;
+  const machineCount = async () => (await cloud(["machines", "list"])).json.machines.length as number;
+  const machines = await machineCount();
+  const t = app.control.getThread(chat)!;
+  whole.updateThread(chat, { status: "working" });
+  const busy = await cloud(["chats", "delete", chat]);
+  expect(busy.code).not.toBe(0);
+  expect(app.control.getThread(chat)).toBeDefined();
+  whole.updateThread(chat, { status: "idle" });
+  expect((await cloud(["chats", "delete", chat])).json).toEqual({ deleted: [chat], failed: [] });
+  expect(app.control.getThread(chat)).toBeUndefined();
+  expect(app.store.events(chat)).toHaveLength(0);
+  expect(await machineCount()).toBe(machines);
+  expect((await cloud(["chats"])).json.chats.map((c: { thread_id: string }) => c.thread_id)).not.toContain(chat);
+  expect((await cloud(["chats", "delete", chat])).code).not.toBe(0);
+  // Every chat that failed, at once; the others stay.
+  const bad = whole.createThread({ agent: "echo", machineId: t.machineId ?? undefined });
+  for (let i = 0; i < 400 && app.control.getThread(bad.id)?.status === "starting"; i++) await new Promise((r) => setTimeout(r, 25));
+  whole.updateThread(bad.id, { status: "error" });
+  const swept = await cloud(["chats", "delete", "--errored"]);
+  expect(swept.json.deleted).toContain(bad.id);
+  expect(app.control.getThread(bad.id)).toBeUndefined();
 }, 120_000);
 
 test("a chat on a repository, then its machine: list, pause, wake, start another chat on it, delete", async () => {

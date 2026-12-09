@@ -213,11 +213,25 @@ fn build_harness_command(
     } else {
         owned
     };
+    // A gateway launcher's Codex (`sr2 codex app-server`, `codex_app_server::is_launcher`):
+    // Codex's own words go through the Codex handling below as a plain `codex` launch's, and the
+    // launcher runs them, its `codex` word first. The launcher picks the codex binary and its
+    // route, so `CODEX_PATH`, a local route and the shared app-server pool stay out of it, and so
+    // do the hooks that probe the codex binary's version (`codex_repo_gate`, `codex_dedupe`).
+    let (launcher, owned) =
+        if crate::codex_app_server::is_launcher(&owned.0, owned.1.first().map(String::as_str)) {
+            let (program, mut words) = owned;
+            let codex = words.remove(0);
+            (Some((program, codex)), ("codex".to_owned(), words))
+        } else {
+            (None, owned)
+        };
     let mut env = resolved_profile_env(profile)?;
     env.remove(crate::subscriptions::LOCAL_SUBSCRIPTION_ROUTE);
     env.remove(crate::chatgpt::LOCAL_EXPIRY_ENV);
     let kimi = env.remove(crate::subscriptions::LOCAL_KIMI_EXPIRY).is_some();
-    let local_codex_route = crate::codex_app_server::is_launch(&owned.0, &owned.1)
+    let local_codex_route = launcher.is_none()
+        && crate::codex_app_server::is_launch(&owned.0, &owned.1)
         && !env.contains_key(crate::agent_credentials::MARKER)
         && env.contains_key(crate::routes::NAME_KEY);
     let owned = if local_codex_route {
@@ -289,7 +303,7 @@ fn build_harness_command(
     // a wrapper), and its launch still needs codex's overrides (`harness_limits::launch_args`).
     let codex_launch = crate::codex_app_server::is_launch(&owned.0, &owned.1);
     let owned = match env.get("CODEX_PATH").filter(|p| !p.is_empty()) {
-        Some(path) if codex_launch => (path.clone(), owned.1),
+        Some(path) if codex_launch && launcher.is_none() => (path.clone(), owned.1),
         _ => owned,
     };
     // A bound route's provider variables the inherited env must not keep
@@ -331,7 +345,7 @@ fn build_harness_command(
     let (program, args) = (&owned.0, &owned.1);
     // A chat's local Codex: a relay to the shared app-server of its login and launch, in place of
     // an app-server of its own (`codex_pool.rs`). The relay runs the chat's own when it cannot.
-    let pooled = (codex_launch && session.is_some() && !remote_environment)
+    let pooled = (codex_launch && launcher.is_none() && session.is_some() && !remote_environment)
         .then(|| {
             let path = env.get("PATH").map(String::as_str);
             (crate::codex_pool::wanted(&env) && crate::codex_pool::serves_unix(program, path))
@@ -351,7 +365,7 @@ fn build_harness_command(
             cmd
         }
         None => crate::session_scope::command(
-            program,
+            launcher.as_ref().map_or(program, |(launcher, _)| launcher),
             session.map(|(id, _)| id),
             &env,
             remote_environment,
@@ -385,7 +399,7 @@ fn build_harness_command(
         if remote_environment { None } else { family },
     );
     if !remote_environment {
-        crate::login_env::restore_machine_tokio(&mut cmd);
+        crate::machine_env_files::apply_with_machine_env(&mut cmd, cwd);
     }
     // Every other harness's login, from the daemon's env, the login shell or
     // machine env (`foreign_login.rs`). The profile's env, applied below, may
@@ -573,14 +587,15 @@ fn build_harness_command(
         launch
     };
     // A remote chain's sandboxed launch runs only what its plan checked: no hook.
-    let codex = (!remote_environment && codex_launch).then(|| (program.clone(), launch.clone()));
+    let codex = (!remote_environment && codex_launch && launcher.is_none())
+        .then(|| (program.clone(), launch.clone()));
     let (launch, codex) = match codex {
         Some(_) if hooks != crate::codex_repo_gate::Hooks::default() => {
             (crate::codex_repo_gate::hooked_args(&launch, hooks).unwrap_or(launch), None)
         }
         codex => (launch, codex),
     };
-    cmd.args(launch).envs(env.iter());
+    cmd.args(launcher.map(|(_, codex)| codex).into_iter().chain(launch)).envs(env.iter());
     // Recovery trusts the daemon's session stamp on a marked launch.
     if env.contains_key(crate::agent_credentials::MARKER)
         && let Some((id, _)) = session
@@ -658,6 +673,15 @@ fn build_harness_command(
     // its MCP servers get them too and no other chat's process holds them (`codex_pool.rs`).
     crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
+    // Never a background gateway priority in the env acpmux starts the agent with, whoever set
+    // it (the hub, a profile, `agents.env`, the daemon's own env): every process the agent
+    // starts inherits it (`subrouter_priority::is_background`). Any harness, any route. A shell
+    // the harness argv itself runs (`bash -lc`) can export its own; acpmux does not see that.
+    if command_env_with(&cmd, !remote_environment).iter().any(|(k, v)| {
+        k == crate::subrouter_priority::ENV && crate::subrouter_priority::is_background(v)
+    }) {
+        cmd.env_remove(crate::subrouter_priority::ENV);
+    }
     // A Chief turn or compactor (fresh process per turn): one sticky
     // subrouter account, so its prompt cache stays readable (subrouter_session.rs).
     let claude_code = profile.kind == crate::config::HarnessKind::ClaudeStdio
@@ -744,6 +768,28 @@ fn build_harness_command(
     #[cfg(target_os = "linux")]
     if remote_environment {
         crate::linux_sandbox::scrub_loader_env(&mut cmd);
+    }
+    // And never a background priority line in the headers the agent and its children send
+    // (`subrouter_priority::custom_headers`), on any harness or route. A value left with no
+    // line (a login's lone background line, stripped above or here) goes, not an empty one.
+    {
+        let env = command_env_with(&cmd, !remote_environment);
+        let headers = env
+            .iter()
+            .find(|(n, _)| n == crate::subrouter_session::HEADERS_ENV)
+            .map(|(_, v)| v.clone());
+        if let Some(headers) = headers {
+            let kept = crate::subrouter_priority::custom_headers(
+                |k| (k == crate::subrouter_session::HEADERS_ENV).then(|| headers.clone()),
+                false,
+            )
+            .unwrap_or(headers);
+            if kept.trim().is_empty() {
+                cmd.env_remove(crate::subrouter_session::HEADERS_ENV);
+            } else {
+                cmd.env(crate::subrouter_session::HEADERS_ENV, kept);
+            }
+        }
     }
     // `agents.envExclude`, last: whoever set a name (the daemon, the login shell, a profile,
     // `agents.env`, acpmux above), the agent never gets it; acpmux's session wiring stays.

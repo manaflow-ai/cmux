@@ -117,6 +117,9 @@ public final class ConversationComposeViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = ConversationTheme.background
+        // As the Mac's New Message root (`MacComposeDraft`): its message box keeps the conversation's
+        // identifiers, and a conversation's own box may stay in the window under the sheet.
+        view.accessibilityIdentifier = "conversation.compose"
         let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
@@ -224,19 +227,22 @@ public final class ConversationComposeViewController: UIViewController {
         let m = ComposeMetrics.self
         NSLayoutConstraint.activate([
             recipientField.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: m.fieldTopGap),
-            recipientField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: m.fieldInset),
-            recipientField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -m.fieldInset),
+            // Controls and text stay inside each side's safe area (an iPhone
+            // Duo's vertical system bar is on one side only; 0 on an iPhone
+            // in portrait); the list, transcript and composer band span the sheet.
+            recipientField.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: m.fieldInset),
+            recipientField.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -m.fieldInset),
             recipientHeight,
             // Measured: the service line starts 22 pt under the capsule.
             serviceTitle.topAnchor.constraint(equalTo: recipientField.bottomAnchor, constant: 22),
             notice.topAnchor.constraint(equalTo: recipientField.bottomAnchor, constant: 12),
-            notice.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
-            notice.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
-            serviceTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            serviceTitle.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            notice.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 28),
+            notice.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -28),
+            serviceTitle.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            serviceTitle.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             serviceSubtitle.topAnchor.constraint(equalTo: serviceTitle.bottomAnchor, constant: 1),
-            serviceSubtitle.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            serviceSubtitle.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            serviceSubtitle.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            serviceSubtitle.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
 
             suggestionsTable.topAnchor.constraint(equalTo: view.topAnchor),
             suggestionsTable.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -255,8 +261,8 @@ public final class ConversationComposeViewController: UIViewController {
             // the keyboard (Messages' New Message, iOS 27.0: 557 over 573).
             composerContainer.bottomAnchor.constraint(equalTo: keyboard.guide.topAnchor, constant: -4 + ConversationKeyboardPinGeometry.dockedDrop),
             composer.topAnchor.constraint(equalTo: composerContainer.topAnchor),
-            composer.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor),
-            composer.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor),
+            composer.leadingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.leadingAnchor),
+            composer.trailingAnchor.constraint(equalTo: composerContainer.safeAreaLayoutGuide.trailingAnchor),
             composer.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor),
             composerHeight,
         ])
@@ -325,14 +331,12 @@ public final class ConversationComposeViewController: UIViewController {
     }
 
     /// The native scroll edge effect under the sheet's bars (iOS 26): To: is the list's top edge
-    /// element and the message bar its bottom one, as the conversation's header and composer are
-    /// for its transcript.
+    /// element and the message bar its bottom one (on iOS 26 through a shelf behind the bar's glass,
+    /// `ConversationComposerView.addBottomEdge(for:host:)`), as the conversation's header and composer
+    /// are for its transcript.
     private func installEdgeEffects() {
         if #available(iOS 26.0, *) {
-            let bottom = UIScrollEdgeElementContainerInteraction()
-            bottom.scrollView = suggestionsTable
-            bottom.edge = .bottom
-            composerContainer.addInteraction(bottom)
+            composer.addBottomEdge(for: suggestionsTable, host: composerContainer)
         }
         updateEdgeEffects()
     }
@@ -683,7 +687,10 @@ extension ConversationComposeViewController: UITableViewDataSource, UITableViewD
         switch session.rows[indexPath.row] {
         case .header: return ComposeSectionCell.height(traits)
         case .contact: return ComposeSuggestionCell.height(traits)
-        case let .action(action): return ComposeSuggestionCell.height(action.title, width: tableView.bounds.width, traits: traits)
+        case let .action(action):
+            // The row's text wraps inside the safe area (a Duo's vertical system bar).
+            let width = tableView.bounds.width - tableView.safeAreaInsets.left - tableView.safeAreaInsets.right
+            return ComposeSuggestionCell.height(action.title, width: width, traits: traits)
         }
     }
 
@@ -890,7 +897,9 @@ final class ComposeSuggestionCell: UITableViewCell {
         let x = Self.textLeading
         let hasDetail = !(detail.text ?? "").isEmpty
         let s = suggestion ? s : 1
-        let width = bounds.width - x - 16
+        // The content view sits inside the safe area (a Duo's vertical
+        // system bar); the text ends 16 pt inside it, not under the bar.
+        let width = bounds.width - safeAreaInsets.left - safeAreaInsets.right - x - 16
         if name.numberOfLines == 1 {
             name.frame = CGRect(x: x, y: hasDetail ? (compact ? 8.3 : 9) * s : (bounds.height - 22 * s) / 2, width: width, height: 22 * s)
         } else {
@@ -898,6 +907,43 @@ final class ComposeSuggestionCell: UITableViewCell {
             name.frame = CGRect(x: x, y: (bounds.height - fit) / 2, width: width, height: fit)
         }
         detail.frame = CGRect(x: x, y: (compact ? 28.7 : 31) * s, width: width, height: 19 * s)
+    }
+}
+
+/// A Contacts section header: the letter at x 18, a hairline 16 pt in from
+/// each side under it, both inside the header's own safe area (an iPhone
+/// Duo's vertical system bar is on one side only; 0 on an iPhone in portrait).
+final class ComposeContactSectionHeader: UIView {
+    let label = UILabel()
+    private let line = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 17)
+        label.textColor = .secondaryLabel
+        addSubview(label)
+        line.backgroundColor = .separator
+        addSubview(line)
+        placeSubviews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeSubviews()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    private func placeSubviews() {
+        let left = safeAreaInsets.left, right = safeAreaInsets.right
+        label.frame = CGRect(x: left + 18, y: 6, width: 40, height: 22)
+        line.frame = CGRect(x: left + 16, y: 37.5, width: bounds.width - left - right - 32, height: 0.5)
     }
 }
 
@@ -934,7 +980,7 @@ final class ComposeSectionCell: UITableViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let s = ComposeSuggestionCell.scale(traitCollection)
-        title.frame = CGRect(x: 16, y: bounds.height - 24 * s, width: bounds.width - 32, height: 20 * s)
+        title.frame = CGRect(x: 16, y: bounds.height - 24 * s, width: bounds.width - safeAreaInsets.left - safeAreaInsets.right - 32, height: 20 * s)
     }
 }
 
@@ -1044,18 +1090,8 @@ final class ComposeContactPickerController: UITableViewController {
 
     /// Measured: the letter at x 18, a full-width hairline (16 pt insets) under it.
     override func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 38))
-        let label = UILabel()
-        label.text = sections[section].title
-        label.font = .systemFont(ofSize: 17)
-        label.textColor = .secondaryLabel
-        label.frame = CGRect(x: 18, y: 6, width: 40, height: 22)
-        header.addSubview(label)
-        let line = UIView()
-        line.backgroundColor = .separator
-        line.frame = CGRect(x: 16, y: 37.5, width: tableView.bounds.width - 32, height: 0.5)
-        line.autoresizingMask = [.flexibleWidth]
-        header.addSubview(line)
+        let header = ComposeContactSectionHeader(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 38))
+        header.label.text = sections[section].title
         return header
     }
 
@@ -1169,7 +1205,7 @@ extension ConversationComposeViewController: ConversationAudioHost {
 
     private func presentPhotoPicker() {
         var configuration = PHPickerConfiguration()
-        configuration.filter = .images
+        configuration.filter = .any(of: [.images, .videos])
         configuration.selectionLimit = PhotoDrawerGeometry.selectionLimit(iOS27: ConversationComposerView.isIOS27)
         configuration.selection = .ordered
         let picker = PHPickerViewController(configuration: configuration)
@@ -1183,6 +1219,8 @@ extension ConversationComposeViewController: UIDocumentPickerDelegate {
     /// else as a document chip (``ConversationMediaDelegate/composerAttachment(for:traits:)``).
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         let traits = traitCollection
+        // A movie goes as a video, as from Photos.
+        let urls = urls.filter { !ConversationMediaDelegate.queueVideo($0, in: composer) }
         Task { [weak self] in
             for url in urls {
                 guard let attachment = await ConversationMediaDelegate.composerAttachment(for: url, traits: traits) else { continue }
@@ -1195,9 +1233,19 @@ extension ConversationComposeViewController: UIDocumentPickerDelegate {
 extension ConversationComposeViewController: PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        let providers = results.map(\.itemProvider)
-        // In the order picked, once every photo has loaded (they finish in any order).
-        Task { [weak self] in
+        // Videos take their cards at once and prepare there (``ConversationVideoImport``).
+        var providers: [NSItemProvider] = []
+        for provider in results.map(\.itemProvider) {
+            guard let video = ConversationVideoImport.PickedVideo(provider) else {
+                providers.append(provider)
+                continue
+            }
+            composer.queueVideo(thumbnail: nil, durationMs: 0) { progress in
+                try await ConversationVideoImport.prepare(picked: video, progress: progress)
+            }
+        }
+        // Photos in the order picked, once every photo has loaded (they finish in any order).
+        Task { [weak self, providers] in
             var picked: [ComposerAttachment] = []
             for provider in providers {
                 if let attachment = await Self.attachment(from: provider) { picked.append(attachment) }

@@ -387,3 +387,88 @@ private struct ProjectionTruth {
         }
     }
 }
+
+/// The Mac's raw rows wait on disk past the few a delta named last (`WorkspaceRawRows`): the tree
+/// the projection publishes is the same as with every row in memory.
+@Suite struct WorkspaceProjectionDiskRowsTests {
+    private static func folder() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "projection-rows-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+    @Test func aTreeWithItsRowsOnDiskMatchesASnapshotAfterEveryDelta() async throws {
+        var truth = ProjectionTruth(workspaces: 60)
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let projection = WorkspaceProjection(rawLimit: 4, rawDirectory: folder)
+        var tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+        let held = await projection.rawCounts
+        #expect(held.memory == 4)
+        #expect(held.disk == 56)
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(max(bound, 1)))
+        }
+        for op in 0..<300 {
+            let count = truth.rows.count
+            let index = next(count)
+            let event: DaemonEvent
+            switch next(count > 4 ? 8 : 6) {
+            case 0: event = try truth.rename(index, to: "ws r\(op)")
+            case 1: event = try truth.togglePin(index)
+            case 2: event = try truth.changeResource(index, to: "ws_r\(op)")
+            case 3: event = try truth.renameTab(index, to: "tab r\(op)")
+            case 4: event = truth.retitle(index, to: "title r\(op)")
+            case 5: event = try truth.add(at: next(count + 1))
+            case 6: event = try truth.close(index)
+            default: event = try truth.move(index, to: next(count))
+            }
+            if let update = try await projection.apply(event, agents: AgentStates(), activity: [:]) { tree = update.tree }
+            let fresh = try await WorkspaceProjection().reset(snapshot: truth.snapshot(), macID: "m",
+                                                              previous: tree.workspaces + tree.homeWorkspaces)
+            #expect(tree.workspaces == fresh.workspaces, "op \(op): rows differ from the snapshot's")
+            #expect(tree.surfaces == fresh.surfaces, "op \(op)")
+            #expect(tree.tabPlaces == fresh.tabPlaces, "op \(op)")
+            #expect(tree.directories == fresh.directories, "op \(op)")
+            if tree.workspaces != fresh.workspaces { break }
+        }
+        // However many rows the deltas named, memory never holds more than its few.
+        let after = await projection.rawCounts
+        #expect(after.memory <= 4)
+        #expect(after.memory + after.disk == truth.rows.count)
+    }
+
+    @Test func aRowTheDiskLostAsksTheMacForItsWholeListAgain() async throws {
+        var truth = ProjectionTruth(workspaces: 20)
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // The append-only file, as WorkspaceRawRowsTests.aRowTheFileCannotGiveBackIsLost uses: the SQLite table
+        // (the switch's default since #74845) keeps its pages in memory and still answers from them, so an emptied
+        // file loses no row there.
+        let projection = WorkspaceProjection(rawLimit: 2, rawDirectory: folder, rawDisk: .file)
+        let whole: [String: Any] = ["ok": true, "data": ["workspace_revision": 1, "registry_id": "r", "tree_revision": "t1",
+                                                        "workspaces": truth.rows.map(\.json)]]
+        _ = try await projection.reset(snapshot: JSONSerialization.data(withJSONObject: whole), macID: "m")
+        let knownBefore = await projection.known
+        #expect(knownBefore != nil)
+        // The system emptied the file under the app.
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(files.count == 1)
+        for file in files { try FileHandle(forWritingTo: file).truncate(atOffset: 0) }
+        // A change to a row in memory still lands.
+        let kept = try await projection.apply(truth.renameTab(0, to: "still here"), agents: AgentStates(), activity: [:])
+        #expect(kept?.changedWorkspaceIDs == ["w1"])
+        // One to a row that was on disk cannot: the Mac is asked, and for all of its list.
+        let lost = try truth.renameTab(15, to: "gone")
+        await #expect(throws: WorkspaceProjection.ProjectionError.needsSnapshot) {
+            try await projection.apply(lost, agents: AgentStates(), activity: [:])
+        }
+        let knownAfter = await projection.known
+        #expect(knownAfter == nil)
+        // The whole list puts every row back.
+        let tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+        #expect(tree.workspaces.count == 20)
+        let again = try await projection.apply(truth.renameTab(15, to: "back"), agents: AgentStates(), activity: [:])
+        #expect(again?.changedWorkspaceIDs == ["w16"])
+    }
+}

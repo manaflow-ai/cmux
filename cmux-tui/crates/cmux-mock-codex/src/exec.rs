@@ -1,5 +1,5 @@
 //! `cmux-mock-codex exec ...`: the mock's answer to acpmux's own `codex exec` completions (chat
-//! titles, task names, the prompt coach). The real `codex exec` sends its prompt to a model; the
+//! titles, task names). The real `codex exec` sends its prompt to a model; the
 //! mock answers with one of its made-up titles, picked from the prompt, written to
 //! `--output-last-message FILE` (where acpmux reads Codex's answer) and printed. No model, no
 //! network, no account. Each one adds a line to `<scratch>/exec.log` ([`record`]): when it ran, the

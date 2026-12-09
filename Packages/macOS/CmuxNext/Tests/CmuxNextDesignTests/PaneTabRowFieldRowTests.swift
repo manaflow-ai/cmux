@@ -51,7 +51,7 @@ import Testing
         #expect(offer.height == 41 && offer.tabTop == 5.5 && offer.tabInset == 5)
         #expect(offer.leading == 5, "no traffic lights over the row: the field starts where the first tab did")
         #expect(offer.width == 940 && offer.trailingInset == 60, "the row less the pane's own buttons")
-        #expect(offer.gap == PaneTabRowFieldRow.gap(scale: 2) && abs(offer.gap - 4 * Metrics.tabBackgroundInset) <= 0.25, "twice the gap between two tabs, on pixels")
+        #expect(offer.gap == offer.tabInset, "as far from the first tab as from the pane's edge")
         #expect(pane.row.ownRow == nil, "a view with a field never gets the pane's own row")
         // A view that leaves the strip no slot for the pane's buttons, and one whose strip keeps a slot for another
         // tab's buttons (100, where the field's buttons lie too): the tabs end at the same place.
@@ -62,6 +62,36 @@ import Testing
         // A slot wider than the field's buttons and the pane's own: the slot wins.
         pane.row.place(pane.strip, in: NSRect(x: 0, y: 0, width: 800, height: 41), pane: pane.view, content: pane.content, field: field, tabs: (5.5, 5), tools: 60)
         #expect(pane.strip.frame.maxX == 800)
+    }
+
+    final class LineHost: NSView, PaneLeadingLineHosting {
+        var cover: CGFloat = 0
+        func leadingLineCover(of row: CGRect) -> CGFloat { cover }
+    }
+    final class TwoXWindow: NSWindow { override var backingScaleFactor: CGFloat { 2 } }
+
+    /// Lucas 2026-12-05: "the spacing to the right of the omnibar needs a 0.5px haircut, its still not the exact same
+    /// as the spacing from the left of the omnibar. we need this to be pixel perfect". Measured at 2x beside the
+    /// sidebar's border, which is centered on the pane's edge: 9 px from the line to the field, 10 px from the field
+    /// to the first tab.
+    @Test func theGapAfterTheFieldIsWhatShowsBeforeIt() throws {
+        Self.placement(.compact)
+        defer { Self.placement(nil) }
+        let (pane, field, host) = (Pane(), Field(), LineHost(frame: NSRect(x: 0, y: 0, width: 1200, height: 600)))
+        field.answer = PaneTabRowFieldTake(lead: 306, trail: 100)
+        let window = TwoXWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.addSubview(pane.view)
+        pane.place(field: field)
+        #expect(try #require(field.offers.last ?? nil).gap == 5, "no line over the pane's edge: the strip's own gap")
+        host.cover = 0.5
+        pane.place(field: field)
+        #expect(try #require(field.offers.last ?? nil).gap == 4.5, "half a point of the pane lies under the line")
+        host.cover = 0.7
+        pane.place(field: field)
+        #expect(try #require(field.offers.last ?? nil).gap == 4.5, "on the display's pixels")
     }
 
     @Test func aFieldThatDeclinesLeavesTheRowToTheTabs() {
@@ -131,6 +161,21 @@ import Testing
         field.answer = nil // the field declines (its toolbar is hidden): no field in the row, the tabs take it all
         pane.place(field: field)
         #expect(pane.strip.frame == pane.frame)
+    }
+
+    /// A view's own field with no page buttons (the Markdown tab's) keeps the room too, as the pane's own row does.
+    @Test func aFieldWithNoButtonsKeepsTheRoomOfThePageButtons() {
+        Self.placement(.compact)
+        defer { Self.placement(nil) }
+        let (pane, browser, markdown) = (Pane(), Field(), Field())
+        browser.answer = PaneTabRowFieldTake(lead: 306, trail: 100)
+        markdown.answer = PaneTabRowFieldTake(lead: 306, trail: 0)
+        pane.place(field: browser)
+        let end = pane.strip.frame.maxX
+        pane.place(field: markdown)
+        #expect(end == 840 && pane.strip.frame.maxX == end, "a tab switch moves no tab's end")
+        pane.place(field: browser)
+        #expect(pane.strip.frame.maxX == end)
     }
 
     @Test func theNextViewsFieldTakesTheRowAndTheLastGivesItUp() {

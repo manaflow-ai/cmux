@@ -4,10 +4,10 @@ import Foundation
 
 /// Browse Folders… on mock data without a tap, for screenshots (`shots`) and the What's New clip,
 /// which take no taps: `-cmux-mobile-folders-open` opens it on the mock Mac Studio once the list
-/// shows (the alert when its choice is Ask, else the folder browser);
+/// shows (the first-use note when its choice is Default, else the folder browser);
 /// `-cmux-mobile-folders-choice ask|allow|deny` sets that Mac's choice first (with
-/// `-cmux-mobile-reset-folder-access`); `-cmux-mobile-folders-autoanswer allow|deny` answers the
-/// alert after it has been on screen a moment, as a tap would.
+/// `-cmux-mobile-reset-folder-access`); `-cmux-mobile-folders-autoanswer ok` taps the note's OK
+/// after it has been on screen a moment.
 @MainActor
 enum MacFolderDemo {
     static let macID = "mac-studio"
@@ -27,9 +27,9 @@ enum MacFolderDemo {
             // After setup and the list's first frame.
             try? await Task.sleep(for: .seconds(2))
             folders.browse(macID: macID, macName: macName)
-            guard let answer, folders.asking != nil else { return }
+            guard answer != nil, folders.asking != nil else { return }
             try? await Task.sleep(for: .seconds(2.5))
-            folders.answer(allow: answer == "allow")
+            folders.acknowledge()
         }
     }
 }

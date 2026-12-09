@@ -6,5 +6,6 @@
   "author": "annotate pages session (claude opus)",
   "owner": "lucas/viewer-annotations",
   "receipt": "Review (independent subagent opus, correctness first): SHIP at 4e8db48cfd46483bd233e33e8abb158b9bb01a87",
-  "expiry": "2026-12-19"
+  "expiry": "2026-12-19",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

@@ -16,10 +16,12 @@ public struct ScreenLayoutDelta: Sendable, Hashable, Decodable {
     public var hiddenDividers: Set<SplitID>
     /// The panes shown above the tiled layout, back to front (`floating-panes-v1`).
     public var floating: [FloatingPaneSnapshot]
+    /// Monotonic screen layout revision (`layout-revision-fence-v1`); nil on older daemons.
+    public var layoutRevision: UInt64?
 
     public init(activePane: PaneID? = nil, zoomedPane: PaneID? = nil, layout: LayoutNode,
                 viewportBaseWidth: Double? = nil, columns: [ColumnSnapshot] = [], hiddenDividers: Set<SplitID> = [],
-                floating: [FloatingPaneSnapshot] = []) {
+                floating: [FloatingPaneSnapshot] = [], layoutRevision: UInt64? = nil) {
         self.activePane = activePane
         self.zoomedPane = zoomedPane
         self.layout = layout
@@ -27,6 +29,7 @@ public struct ScreenLayoutDelta: Sendable, Hashable, Decodable {
         self.columns = columns
         self.hiddenDividers = hiddenDividers
         self.floating = floating
+        self.layoutRevision = layoutRevision
     }
 
     enum CodingKeys: String, CodingKey {
@@ -35,6 +38,7 @@ public struct ScreenLayoutDelta: Sendable, Hashable, Decodable {
         case zoomedPane = "zoomed_pane"
         case viewportBaseWidth = "viewport_base_width"
         case hiddenDividers = "hidden_dividers"
+        case layoutRevision = "layout_revision"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -46,5 +50,6 @@ public struct ScreenLayoutDelta: Sendable, Hashable, Decodable {
         columns = try c.decodeIfPresent([ColumnSnapshot].self, forKey: .columns) ?? []
         hiddenDividers = Set(((try? c.decodeIfPresent([SplitID].self, forKey: .hiddenDividers)) ?? nil) ?? [])
         floating = FloatingPaneSnapshot.list(in: c, forKey: .floating)
+        layoutRevision = try c.decodeIfPresent(UInt64.self, forKey: .layoutRevision)
     }
 }

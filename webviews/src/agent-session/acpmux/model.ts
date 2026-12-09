@@ -3,8 +3,19 @@ import type { ApprovedPlan } from "./approvedPlan";
 import { experimentArm } from "../../experiments/experiment";
 import type { PromptHeads } from "./promptHeads";
 import { nextStepCardHeight, permissionCardHeight } from "./permissions/cardHeight";
-import { ensureMeasureContext, notePreparedText } from "./measureContext";
-export { notePreparedText, PREPARED_TEXT_CHARS } from "./measureContext";
+/// Pure-JS estimated text entry (replaces OffscreenCanvas/pretext measurement; real DOM heights are
+/// measured by TanStack Virtual's `measureElement`).
+export type PreparedText = { readonly text: string };
+/// Kept for compatibility with tests that verify bounded text estimation bookkeeping.
+export const PREPARED_TEXT_CHARS = 250_000;
+let preparedTextChars = 0;
+export function notePreparedText(length: number, clear?: () => void): boolean {
+  preparedTextChars += length;
+  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
+  preparedTextChars = 0;
+  clear?.();
+  return true;
+}
 import type { SentFrom } from "./conversation/sentFromHarness";
 import type { PeerLinkDetail } from "./linkState";
 import type { ComposerStatus } from "./composerStatusModel";
@@ -66,7 +77,6 @@ import type { IncomingMessage, IncomingPrompt } from "./conversation/incomingMes
 import type { InboxNotice } from "./conversation/inboxNotice";
 import type { HookRun } from "./conversation/hookRun";
 import { MEMORY_OFFER, memoryCardState, type MemoryOffer } from "./conversation/memoryInbox";
-import { COACH_LINE_PX, coachLines, PROMPT_COACH, type PromptCoach } from "./conversation/promptCoach";
 import { PRESET_APPROVAL, type PresetApproval } from "./conversation/presetApproval";
 import type { TurnCopyPart } from "./conversation/turnCopy";
 import type { LiveWait } from "./conversation/liveWait";
@@ -526,6 +536,10 @@ export type ClaimCheck = {
 /// The chat a fork came from, for the "Forked from" row (direct.ts `forked`): its session and title
 /// (conversation/ForkedFromLine.tsx links it).
 export type ForkedFrom = { parentId: string; chat: string };
+/// One side of a model switch: the harness and, when known, the model it ran.
+export type ModelSwitchSide = { harness: string; model?: string };
+/// A switch onto another harness's model (a fork onto it: `forked` with `harness` and `fromHarness`).
+export type ModelSwitch = { from: ModelSwitchSide; to: ModelSwitchSide };
 
 /// The person's own prompt (here or on another device), not another agent's message, task result or
 /// bookkeeping: what prompt recall and the scroll rail keep.
@@ -547,6 +561,9 @@ export type AcpmuxRow = {
   text?: string;
   /// A fork's "Forked from" notice: the chat its name links to (conversation/ForkedFromLine.tsx).
   forkedFrom?: ForkedFrom;
+  /// A model switch's line in place of "Forked from": from which model to which
+  /// (conversation/ModelSwitchLine.tsx).
+  modelSwitch?: ModelSwitch;
   /// A fork's parent harness id (`forked.fromHarness`, else the listed parent's harness), so
   /// copied historical failures above the divider still attribute to it.
   forkFromHarness?: string;
@@ -585,8 +602,6 @@ export type AcpmuxRow = {
   planBuild?: PlanBuild;
   /// A memory inbox row's offer (conversation/memoryInbox.ts): facts for the instructions file.
   memory?: MemoryOffer;
-  /// A prompt coach row's rewrite of the chat's first prompt (conversation/promptCoach.ts).
-  coach?: PromptCoach;
   /// A no-prompt preset's approval card (conversation/presetApproval.ts): the preset an agent tried to
   /// start a chat on another machine from, and the person's answer.
   presetApproval?: PresetApproval;
@@ -923,8 +938,9 @@ export type AcpmuxRow = {
   /// again, so a Retry failing as fast as the first (a gateway outage) is not read as a dead click
   /// (cmux#34369).
   failedAgain?: true;
-  /// A failed turn a later turn finished after (conversation/turns.ts `markRecovered`): the chat went on
-  /// (Continue, fork, new message), so its error card no longer draws (cmux#48434).
+  /// A failed turn the chat went on past (conversation/turns.ts `markRecovered`): a later turn finished,
+  /// or the agent answered in one (Continue, acpmux's continuation, fork, new message), so its error
+  /// card or capacity wait no longer draws (cmux#48434; Lawrence, 2026-12-07).
   recovered?: true;
   /// The latest stopped turn with no successor: the empty composer can offer Resume. Eligibility
   /// metadata only; no footer control or height.
@@ -1164,9 +1180,6 @@ export type ExternalAccess = {
 
 export type AcpmuxPermission = {
   externalAccess?: ExternalAccess;
-  /// A risky step on a Cloud machine (acpmux fork_risky.rs, `cloud.autoCloud`): "Fork first" forks the
-  /// machine under `clientKey` before the step; the copy stays as the checkpoint.
-  forkOffer?: { machine: string; reason: string; clientKey: string };
   permissionId: string;
   groupId?: string;
   turnId?: string;
@@ -1223,6 +1236,10 @@ export type AcpmuxCatalogModel = {
   contextWindow?: number;
   /** The catalog release an alias stands for (picker catalog alias rows). */
   release?: string;
+  /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
+  included?: string;
+  /** That note in full, its tooltip ("Included with your plan · zero data retention"). */
+  includedTitle?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into
@@ -1383,8 +1400,9 @@ export type AcpmuxSnapshot = {
   /// Who else has a shared chat open and who types (multiplayer/participants.ts).
   presence?: ChatPresence;
   /// A Fork Conversation acpmux hasn't answered, since when (Unix ms): the line above the composer with
-  /// Cancel (ForkPendingLine.tsx).
-  forkPending?: { since: number };
+  /// Cancel (ForkPendingLine.tsx). `switching`: a switch onto another harness's model
+  /// (`forkTo`), which the line names as a switch, not a fork.
+  forkPending?: { since: number; switching?: true };
   /// Present only with an acpmux workflow event; Labs surface hidden otherwise.
   workflow?: AcpmuxWorkflowWire;
   /** Peer names the acpmux daemon advertises, including peers without chats. */
@@ -3203,13 +3221,6 @@ function fallbackRowHeight(
         (card.error ? 22 : 0),
     );
   }
-  // A prompt coach card (conversation/PromptCoachCard.tsx): 12px padding, 24px label line, 8px,
-  // rewrite block 16px padding and 20px lines (max eight, then scrolls), 12px padding.
-  // Off in Settings, it draws nothing.
-  if (row.kind === PROMPT_COACH && row.coach)
-    return finish(
-      promptCoachEnabled() ? 12 + 24 + 8 + 16 + coachLines(row.coach.rewrite, width) * COACH_LINE_PX + 12 : 0,
-    );
   // A preset approval card (conversation/PresetApprovalCard.tsx): open, 8px padding around the
   // question, description, starts and warning (20px lines, English lengths), an error line, and a
   // 32px button foot, 1px edges, 8px row margins; closed, one 24px note.
@@ -3365,22 +3376,24 @@ function textHeight(
   used?.add(key);
   let measured = prepared.get(key);
   if (measured === undefined) {
-    try {
-      ensureMeasureContext();
-      measured = prepare(text, measureFont, { whiteSpace: "pre-wrap" });
-      notePreparedText(text.length);
-    } catch {
-      measured = null;
-    }
+    measured = { text };
+    notePreparedText(text.length);
   }
   // Refresh recency on every hit: live block revisions stay, older streaming tails get evicted by trimPreparedCache.
   prepared.delete(key);
   prepared.set(key, measured);
-  if (measured) return layout(measured, width, lineHeight).height;
-  const perLine = Math.max(24, Math.floor(width / FALLBACK_CHAR_WIDTH));
-  return (
-    text.split("\n").reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / perLine)), 0) * lineHeight
-  );
+  const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  const perLine = Math.max(12, Math.floor(Math.max(1, width) / Math.max(4, charWidth)));
+  let lines = 0;
+  let start = 0;
+  for (let i = 0; i <= text.length; i += 1) {
+    if (i === text.length || text.charCodeAt(i) === 10) {
+      const len = i - start;
+      lines += Math.max(1, Math.ceil(len / perLine));
+      start = i + 1;
+    }
+  }
+  return lines * lineHeight;
 }
 
 /// Each item's text at the list's indent; nested lists a further indent in.
@@ -3829,32 +3842,6 @@ export const INLINE_FILE_CHIP = {
 export const SENT_UI_PICK_CHIP = { height: 48, marginY: 4 };
 const SENT_UI_PICK_BOX = SENT_UI_PICK_CHIP.height + 2 * SENT_UI_PICK_CHIP.marginY;
 
-/// `text` prepared for a line walk, kept in the row's prepared map with its text heights.
-function preparedLines(
-  text: string,
-  prepared: PreparedRow["prepared"],
-  used: Set<string>,
-): PreparedTextWithSegments | null {
-  const font = proseFont();
-  const key = `lines\n${font}\n${text}`;
-  used.add(key);
-  let measured = prepared.get(key) as PreparedTextWithSegments | null | undefined;
-  if (measured === undefined) {
-    try {
-      ensureMeasureContext();
-      measured = prepareWithSegments(text, font, {
-        whiteSpace: "pre-wrap",
-      });
-      notePreparedText(text.length);
-    } catch {
-      measured = null;
-    }
-  }
-  prepared.delete(key);
-  prepared.set(key, measured);
-  return measured;
-}
-
 /// One line of `text` (no line break) laid from `x` in a line `width` wide, as the bubble's `pre-wrap` flows (`.cv-user__inline-content`): whether it starts a new line (first word doesn't fit), how many more lines it ends after, and the width its last line takes.
 function flowRun(
   text: string,
@@ -3863,41 +3850,25 @@ function flowRun(
   prepared: PreparedRow["prepared"],
   used: Set<string>,
 ): { wraps: boolean; breaks: number; end: number } {
-  const lines = preparedLines(text, prepared, used);
-  if (!lines) {
-    const word = text.match(/^\s*\S*/)![0].length * FALLBACK_CHAR_WIDTH;
-    const wraps = x > 0 && x + word > width;
-    const total = (wraps ? 0 : x) + text.length * FALLBACK_CHAR_WIDTH;
-    const breaks = Math.max(0, Math.ceil(total / width) - 1);
-    return { wraps, breaks, end: total - breaks * width };
-  }
-  let cursor: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 };
-  let first = x > 0 ? layoutNextLineRange(lines, cursor, Math.max(1, width - x)) : null;
-  // A word cut by the line's remainder goes whole to the next line, as the browser breaks before it (an attachment is a break opportunity).
-  const wraps =
-    first !== null &&
-    first.end.graphemeIndex > 0 &&
-    lines.segments.slice(0, first.end.segmentIndex).every((segment) => !segment.trim());
-  if (wraps) first = null;
-  let end = x;
-  let breaks = 0;
-  let started = first !== null;
-  if (first) {
-    end = x + first.width;
-    cursor = first.end;
-  }
-  for (let next = layoutNextLineRange(lines, cursor, width); next; next = layoutNextLineRange(lines, next.end, width)) {
-    if (started) breaks += 1;
-    started = true;
-    end = next.width;
-  }
-  return { wraps, breaks, end };
+  const font = proseFont();
+  const key = `lines\n${font}\n${text}`;
+  used.add(key);
+  if (!prepared.has(key)) prepared.set(key, { text });
+  const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  const word = text.match(/^\s*\S*/)![0].length * charWidth;
+  const wraps = x > 0 && x + word > width;
+  const total = (wraps ? 0 : x) + text.length * charWidth;
+  const breaks = Math.max(0, Math.ceil(total / Math.max(1, width)) - 1);
+  return { wraps, breaks, end: total - breaks * Math.max(1, width) };
 }
 
 /// A text's width on one line (a file chip's name).
 function lineWidth(text: string, prepared: PreparedRow["prepared"], used: Set<string>): number {
-  const lines = preparedLines(text, prepared, used);
-  return lines ? measureNaturalWidth(lines) : text.length * FALLBACK_CHAR_WIDTH;
+  const font = proseFont();
+  const key = `lines\n${font}\n${text}`;
+  used.add(key);
+  if (!prepared.has(key)) prepared.set(key, { text });
+  return text.length * FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
 }
 
 /// A prompt drawn in parts' order (InlinePromptContent.tsx), laid out as its CSS flows (`.cv-user__inline-content`, `pre-wrap`): one body of lines with attachments as inline blocks, each line as tall as its tallest; Markdown parts and another agent's "Pasted from" paste are blocks. A huge part is only its head; a text file is its chip alone. `parts` are bubbleParts.ts `bubbleParts`.
@@ -4828,16 +4799,6 @@ export function scrollLeadRanges(
     );
   return mergeRowRanges(ranges);
 }
-import {
-  layout,
-  layoutNextLineRange,
-  measureNaturalWidth,
-  prepare,
-  prepareWithSegments,
-  type LayoutCursor,
-  type PreparedText,
-  type PreparedTextWithSegments,
-} from "@chenglou/pretext";
 import { lexer, Tokenizer, type Token, type Tokens } from "marked";
 import { runStretches, staysInSight, stretchStart, toolGroups, type ToolGroup } from "./conversation/toolGroups";
 import {
@@ -4884,7 +4845,6 @@ import {
   currentChatMetrics,
   type ChatMetrics,
   drawnFontSize,
-  promptCoachEnabled,
   transcriptGapScale,
 } from "./chatDisplay";
 import { EDIT_DIFF_LANE, editDiffBox } from "./conversation/editDiffBox";

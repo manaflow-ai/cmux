@@ -105,11 +105,26 @@ class SingleHostFallbacks(unittest.TestCase):
         bad = undeclared([WORKFLOWS], load_declaration())
         self.assertEqual(bad, [], "runs-on with no declared single-host fallback:\n" + "\n".join(bad))
 
+    def test_a_landing_head_runs_the_strict_scan_of_new_names(self) -> None:
+        # The build-fleet runner label policy test reads these workflows live; a name that lands undeclared turns it
+        # red after the merge (2026-12-06: 83 feat-cmux-next runs-on lines). The land gate, not only the pull request
+        # pipeline, must refuse it, with the strict --new-since scan (the shape guards' --advisory one only warns).
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import ci_steps  # noqa: PLC0415
+        table = ci_steps.load()
+        step = table.steps["runs-on-fallbacks-declared"]
+        self.assertTrue(step.land_gate and step.blocks, "runs-on-fallbacks-declared must be a blocking land_gate step")
+        self.assertIn("--new-since", step.run)
+        self.assertNotIn("--advisory", step.run)
+        for changed in (".github/workflows/x.yml", ".github/single-host-fallbacks.json"):
+            self.assertIn("runs-on-fallbacks-declared", ci_steps.controller_land_gates(table, [changed]), changed)
+
     def test_the_real_scan_is_not_vacuous(self) -> None:
         found, lines, bad = references([WORKFLOWS])
         self.assertEqual(bad, [])
         self.assertGreater(len(lines), 100, "the scan read almost no runs-on lines")
-        self.assertTrue({"RUNNER_POOLS", "LINUX_RUNNER", "CI_NIGHTLY_MINI"} <= set(found), sorted(found))
+        # LINUX_RUNNER and CI_NIGHTLY_MINI left the runs-on lines with the CI v2 picker deletions (#75163, #75635).
+        self.assertTrue({"RUNNER_POOLS", "CI_OVERFLOW_LINUX", "MACOS_RUNNER_26"} <= set(found), sorted(found))
 
     def test_a_new_runs_on_variable_fails_naming_it(self) -> None:
         findings = self.scan({"x.yml": "jobs:\n  a:\n    runs-on: ${{ vars.NEW_X }}\n"})
@@ -574,6 +589,12 @@ class SingleHostFallbacks(unittest.TestCase):
                       "${{ format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) }}",
                       "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\",\"cmux-size-6c\",\"cmux-mem-16g\"]', "
                       "github.run_id, github.run_attempt)) }}",
+                      # RFD 0106 warm affinity (cmuxterm-hq#49137 sched/warm.go): `cmux-warm-<family>` after the grant.
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-golden\"]', "
+                      "github.run_id, github.run_attempt)) }}",
+                      "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format("
+                      "'[\"cmux-{0}-{1}-mac\",\"cmux-size-6c\",\"cmux-mem-16g\",\"cmux-warm-ios-ffi\"]', "
+                      "github.run_id, github.run_attempt)) }}",
                       "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                       "github.event_name == 'pull_request' && (vars.CI_OVERFLOW_LINUX != '' && "
                       f"vars.CI_OVERFLOW_LINUX || {grant}) || fromJSON(vars.RUNNER_POOLS).linux_4 }}}}"):
@@ -583,7 +604,11 @@ class SingleHostFallbacks(unittest.TestCase):
                       "${{ format('glaeda-{0}-{1}-linux', github.run_id, github.run_attempt) }}",
                       "${{ format('cmux-{0}-{1}-linux-x', github.run_id, github.run_attempt) }}",
                       "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"glaeda-mini-7\"]', github.run_id, github.run_attempt)) }}",
-                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"{2}\"]', github.run_id, github.run_attempt, vars.X)) }}"):
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"{2}\"]', github.run_id, github.run_attempt, vars.X)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-Golden\"]', github.run_id, github.run_attempt)) }}",
+                      "${{ fromJSON(format('[\"cmux-{0}-{1}-mac\",\"cmux-warm-golden\",\"glaeda-mini-7\"]', "
+                      "github.run_id, github.run_attempt)) }}"):
             with self.subTest(runs_on=value):
                 self.assertTrue([f for f in self.runs_on(value) if "cannot settle" in f], value)
 

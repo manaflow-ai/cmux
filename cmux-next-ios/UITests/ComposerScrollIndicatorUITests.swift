@@ -39,7 +39,7 @@ final class ComposerScrollIndicatorUITests: XCTestCase {
         var device: XCUIDevice.Appearance { self == .dark ? .dark : .light }
     }
 
-    /// The agent chat pushed from Home (`ChatTranscriptController`, owned stack, navigation bar).
+    /// The agent chat pushed over the Chief tab (`ChatTranscriptController`, owned stack, navigation bar).
     @MainActor
     func testAgentChatThumbRunsFromBarToComposer() {
         for look in Look.allCases {
@@ -56,13 +56,30 @@ final class ComposerScrollIndicatorUITests: XCTestCase {
         }
     }
 
-    /// Chief's conversation (`ConversationViewController`), with a long history.
+    /// Chief's conversation (`ConversationViewController`, the Chief tab's root), with a long history.
+    /// Each look first leaves the phone keeping a short transcript (a launch without the long
+    /// history), so the launch shows those kept messages and then the server's longer page replaces
+    /// them, as a relaunch does: the transcript still rests on the newest message. It stayed on old
+    /// history when that page landed before the root was first on screen (2026-12-06).
     @MainActor
     func testChiefThumbRunsFromHeaderToComposer() {
         for look in Look.allCases {
+            keepShortChiefTranscript(look: look)
             run(surface: "chief", look: look, demo: "chief-open", field: "conversation.composer.text",
                 extra: ["-cmux-mobile-chief-long-history"])
         }
+    }
+
+    /// Opens Chief with its short history and leaves it in the background, so the phone keeps those
+    /// messages (`ConversationTranscriptCache`, written a second after the page and as the app leaves).
+    @MainActor
+    private func keepShortChiefTranscript(look: Look) {
+        let app = launch(look: look, demo: "chief-open", extra: [])
+        XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 30), "Chief's root\n\(app.debugDescription)")
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "kept")], timeout: 2.5)
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        app.terminate()
     }
 
     /// The terminal tab (`TerminalViewController`): its scrollback, when the demo shell has more

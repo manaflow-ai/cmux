@@ -276,7 +276,7 @@ export class AcpHost implements AgentHost {
   }
 
   async spawnInitialized(cwd: string, env?: Record<string, string>): Promise<AcpProcess> {
-    const acp = new AcpProcess(harnessCommand(this.harness, this.env), { ...this.env, ...env }, cwd);
+    const acp = new AcpProcess(harnessCommand(this.harness, this.env, env), { ...this.env, ...env }, cwd);
     acp.onNotify = (method, params) => this.preNotify(method, params);
     try {
       acp.init = await acp.request("initialize", {

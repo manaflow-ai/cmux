@@ -244,7 +244,7 @@ private final class RaceLink: MacLink, @unchecked Sendable {
     func ping() async throws -> UInt32 { 1 }
     func probe(timeout: Duration) async throws -> UInt32? {
         let isSilent = lock.withLock { probes += 1; return silent }
-        if isSilent { try await Task.sleep(for: .seconds(60)) }
+        if isSilent { try await Task.sleep(for: .seconds(60)) } // test: a silent peer that never answers within the test
         return 1
     }
     func close() async {

@@ -29,18 +29,88 @@
         "ja": {"stringUnit": {"state": "translated", "value": "Chief の返信はサードパーティの AI モデルによるものです：%@。共有がオフのときは、次のメッセージの前に Chief が確認します。%@"}}
       }
     },
-    "mobile.chief.aiConsent.message": {
+    "mobile.chief.aiConsent.footer.generic": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "To answer, Chief sends what you write, attach or say to the third-party AI models that run it and your agents: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Um zu antworten, sendet Chief, was du schreibst, anhängst oder sagst, an die KI-Modelle von Drittanbietern, die Chief und deine Agents ausführen: %@. Sie verarbeiten es, um Antworten zu schreiben, wie in der Datenschutzerklärung von cmux beschrieben. Du kannst das in Chiefs Info ausschalten."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Pour répondre, Chief envoie ce que vous écrivez, joignez ou dites aux modèles d’IA tiers qui l’exécutent, lui et vos agents : %@. Ils le traitent pour rédiger les réponses, comme le décrit la politique de confidentialité de cmux. Vous pouvez désactiver cela dans les infos de Chief."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "للرد، يرسل Chief ما تكتبه أو ترفقه أو تقوله إلى نماذج الذكاء الاصطناعي التابعة لجهات خارجية التي تشغّله وتشغّل وكلاءك: %@. وتعالجه لكتابة الردود كما توضح سياسة خصوصية cmux. يمكنك إيقاف ذلك من معلومات Chief."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Para responder, Chief envía lo que escribes, adjuntas o dices a los modelos de IA de terceros que lo ejecutan a él y a tus agentes: %@. Lo procesan para escribir respuestas, como describe la Política de privacidad de cmux. Puedes desactivarlo en la información de Chief."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "為了回覆，Chief 會將你撰寫、附加或說出的內容傳送給執行 Chief 與你的代理程式的第三方 AI 模型：%@。它們會依 cmux 隱私權政策所述處理內容以撰寫回覆。你可以在 Chief 的資訊中關閉此功能。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "为了回复，Chief 会将你撰写、附加或说出的内容发送给运行 Chief 和你的代理的第三方 AI 模型：%@。它们会按 cmux 隐私政策所述处理内容以撰写回复。你可以在 Chief 的信息中关闭此功能。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "답장을 위해 Chief는 사용자가 작성하거나 첨부하거나 말한 내용을 Chief와 에이전트를 실행하는 타사 AI 모델로 보냅니다: %@. 이 모델은 cmux 개인정보 처리방침에 설명된 대로 답장을 작성하기 위해 내용을 처리합니다. Chief 정보에서 끌 수 있습니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "返信するために、Chief はあなたが書いた内容、添付したもの、話した内容を、Chief とエージェントを動かすサードパーティの AI モデルに送信します：%@。これらは cmux のプライバシーポリシーに記載のとおり、返信を書くために処理します。Chief の情報でオフにできます。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Chief's replies come from the AI service of the coding agent Chief uses on your Mac. With sharing off, Chief asks before your next message. %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Chiefs Antworten stammen vom KI-Dienst des Coding-Agents, den Chief auf deinem Mac nutzt. Ist das Teilen aus, fragt Chief vor deiner nächsten Nachricht. %@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Les réponses de Chief proviennent du service d’IA de l’agent de code que Chief utilise sur votre Mac. Si le partage est désactivé, Chief demande avant votre prochain message. %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تأتي ردود Chief من خدمة الذكاء الاصطناعي الخاصة بوكيل البرمجة الذي يستخدمه Chief على Mac الخاص بك. عند إيقاف المشاركة، يسأل Chief قبل رسالتك التالية. %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Las respuestas de Chief provienen del servicio de IA del agente de programación que Chief usa en tu Mac. Con el uso compartido desactivado, Chief pregunta antes de tu próximo mensaje. %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Chief 的回覆來自 Chief 在你的 Mac 上使用的程式設計代理程式的 AI 服務。關閉分享時，Chief 會在你傳送下一則訊息前詢問。%@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Chief 的回复来自 Chief 在你的 Mac 上使用的编程代理的 AI 服务。关闭共享时，Chief 会在你发送下一条消息前询问。%@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Chief의 답장은 Chief가 Mac에서 사용하는 코딩 에이전트의 AI 서비스에서 생성됩니다. 공유를 끄면 다음 메시지를 보내기 전에 Chief가 묻습니다. %@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Chief の返信は、Chief が Mac で使うコーディングエージェントの AI サービスによるものです。共有がオフのときは、次のメッセージの前に Chief が確認します。%@"}}
+      }
+    },
+    "mobile.chief.aiConsent.message.generic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "To answer, Chief sends what you write, attach or say to the AI service of the coding agent Chief uses on your Mac. That service processes it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Um zu antworten, sendet Chief, was du schreibst, anhängst oder sagst, an den KI-Dienst des Coding-Agents, den Chief auf deinem Mac nutzt. Dieser Dienst verarbeitet es, um Antworten zu schreiben, wie in der Datenschutzerklärung von cmux beschrieben. Du kannst das in Chiefs Info ausschalten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Pour répondre, Chief envoie ce que vous écrivez, joignez ou dites au service d’IA de l’agent de code que Chief utilise sur votre Mac. Ce service le traite pour rédiger les réponses, comme le décrit la politique de confidentialité de cmux. Vous pouvez désactiver cela dans les infos de Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "للرد، يرسل Chief ما تكتبه أو ترفقه أو تقوله إلى خدمة الذكاء الاصطناعي الخاصة بوكيل البرمجة الذي يستخدمه Chief على Mac الخاص بك. وتعالجه هذه الخدمة لكتابة الردود كما توضح سياسة خصوصية cmux. يمكنك إيقاف ذلك من معلومات Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Para responder, Chief envía lo que escribes, adjuntas o dices al servicio de IA del agente de programación que Chief usa en tu Mac. Ese servicio lo procesa para escribir respuestas, como describe la Política de privacidad de cmux. Puedes desactivarlo en la información de Chief."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "為了回覆，Chief 會將你撰寫、附加或說出的內容傳送給 Chief 在你的 Mac 上使用的程式設計代理程式的 AI 服務。該服務會依 cmux 隱私權政策所述處理內容以撰寫回覆。你可以在 Chief 的資訊中關閉此功能。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "为了回复，Chief 会将你撰写、附加或说出的内容发送给 Chief 在你的 Mac 上使用的编程代理的 AI 服务。该服务会按 cmux 隐私政策所述处理内容以撰写回复。你可以在 Chief 的信息中关闭此功能。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "답장을 위해 Chief는 사용자가 작성하거나 첨부하거나 말한 내용을 Chief가 Mac에서 사용하는 코딩 에이전트의 AI 서비스로 보냅니다. 이 서비스는 cmux 개인정보 처리방침에 설명된 대로 답장을 작성하기 위해 내용을 처리합니다. Chief 정보에서 끌 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "返信するために、Chief はあなたが書いた内容、添付したもの、話した内容を、Chief が Mac で使うコーディングエージェントの AI サービスに送信します。このサービスは cmux のプライバシーポリシーに記載のとおり、返信を書くために処理します。Chief の情報でオフにできます。"}}
+      }
+    },
+    "mobile.chief.aiConsent.message.named": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "To answer, Chief sends what you write, attach or say to the third-party AI models that run it on your Mac: %@. They process it to write replies, as cmux's Privacy Policy describes. You can turn this off in Chief's info."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Um zu antworten, sendet Chief, was du schreibst, anhängst oder sagst, an die KI-Modelle von Drittanbietern, die Chief auf deinem Mac ausführen: %@. Sie verarbeiten es, um Antworten zu schreiben, wie in der Datenschutzerklärung von cmux beschrieben. Du kannst das in Chiefs Info ausschalten."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Pour répondre, Chief envoie ce que vous écrivez, joignez ou dites aux modèles d’IA tiers qui l’exécutent sur votre Mac : %@. Ils le traitent pour rédiger les réponses, comme le décrit la politique de confidentialité de cmux. Vous pouvez désactiver cela dans les infos de Chief."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "للرد، يرسل Chief ما تكتبه أو ترفقه أو تقوله إلى نماذج الذكاء الاصطناعي التابعة لجهات خارجية التي تشغّله على Mac الخاص بك: %@. وتعالجه لكتابة الردود كما توضح سياسة خصوصية cmux. يمكنك إيقاف ذلك من معلومات Chief."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Para responder, Chief envía lo que escribes, adjuntas o dices a los modelos de IA de terceros que lo ejecutan en tu Mac: %@. Lo procesan para escribir respuestas, como describe la Política de privacidad de cmux. Puedes desactivarlo en la información de Chief."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "為了回覆，Chief 會將你撰寫、附加或說出的內容傳送給在你的 Mac 上執行 Chief 的第三方 AI 模型：%@。它們會依 cmux 隱私權政策所述處理內容以撰寫回覆。你可以在 Chief 的資訊中關閉此功能。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "为了回复，Chief 会将你撰写、附加或说出的内容发送给在你的 Mac 上运行 Chief 的第三方 AI 模型：%@。它们会按 cmux 隐私政策所述处理内容以撰写回复。你可以在 Chief 的信息中关闭此功能。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "답장을 위해 Chief는 사용자가 작성하거나 첨부하거나 말한 내용을 Mac에서 Chief를 실행하는 타사 AI 모델로 보냅니다: %@. 이 모델은 cmux 개인정보 처리방침에 설명된 대로 답장을 작성하기 위해 내용을 처리합니다. Chief 정보에서 끌 수 있습니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "返信するために、Chief はあなたが書いた内容、添付したもの、話した内容を、Mac 上で Chief を動かすサードパーティの AI モデルに送信します：%@。これらは cmux のプライバシーポリシーに記載のとおり、返信を書くために処理します。Chief の情報でオフにできます。"}}
+      }
+    },
+    "mobile.chief.aiConsent.provider.anthropic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Anthropic(Claude)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）"}}
+      }
+    },
+    "mobile.chief.aiConsent.provider.google": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Google (Gemini)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Google（Gemini）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Google（Gemini）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Google(Gemini)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Google（Gemini）"}}
+      }
+    },
+    "mobile.chief.aiConsent.provider.openai": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "de": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "es": {"stringUnit": {"state": "translated", "value": "OpenAI (Codex)"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "OpenAI（Codex）"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "OpenAI（Codex）"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "OpenAI(Codex)"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "OpenAI（Codex）"}}
       }
     },
     "mobile.chief.aiConsent.notNow": {
@@ -69,20 +139,6 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}},
         "ko": {"stringUnit": {"state": "translated", "value": "개인정보 처리방침"}},
         "ja": {"stringUnit": {"state": "translated", "value": "プライバシーポリシー"}}
-      }
-    },
-    "mobile.chief.aiConsent.providers": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude) and OpenAI"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude) und OpenAI"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude) et OpenAI"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude) وOpenAI"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Anthropic (Claude) y OpenAI"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）與 OpenAI"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）和 OpenAI"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Anthropic(Claude) 및 OpenAI"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Anthropic（Claude）と OpenAI"}}
       }
     },
     "mobile.chief.aiConsent.title": {
@@ -839,6 +895,366 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "GitHub 错误"}},
         "ko": {"stringUnit": {"state": "translated", "value": "GitHub 오류"}},
         "ja": {"stringUnit": {"state": "translated", "value": "GitHub エラー"}}
+      }
+    },
+    "mobile.chief.tab.otherChiefs": {
+      "comment": "Chief tab: the header menu's section listing the Mac's other Chiefs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other Chiefs"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Andere Chiefs"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autres Chiefs"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chiefs آخرون"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otros Chiefs"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 Chief"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 Chief"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 Chief"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他の Chief"
+          }
+        }
+      }
+    },
+    "mobile.chief.tab.conversations": {
+      "comment": "Chief tab: the header menu's submenu listing the Mac's other conversations.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unterhaltungen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المحادثات"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversaciones"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話"
+          }
+        }
+      }
+    },
+    "mobile.chief.tab.chiefOn": {
+      "comment": "Chief tab: the header menu's section that picks which Mac's Chief the tab shows; each item is a Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief on"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief auf"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief sur"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief على"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief en"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 所在的 Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief 所在的 Mac"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief를 실행할 Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief を実行する Mac"
+          }
+        }
+      }
+    },
+    "mobile.chief.tab.noMac": {
+      "comment": "Chief tab: the top notice when the team has no Mac yet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect your Mac to talk to Chief."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde deinen Mac, um mit Chief zu sprechen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez votre Mac pour parler à Chief."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "صِل جهاز Mac للتحدث إلى Chief."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecta tu Mac para hablar con Chief."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接你的 Mac 以與 Chief 對話。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接你的 Mac 以与 Chief 对话。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief와 대화하려면 Mac을 연결하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief と話すには Mac を接続してください。"
+          }
+        }
+      }
+    },
+    "mobile.chief.tab.setUp": {
+      "comment": "Chief tab: the no-Mac notice's button, which opens the steps to connect a Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Up"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Einrichten"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurer"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعداد"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定"
+          }
+        }
+      }
+    },
+    "mobile.chief.tab.teams": {
+      "comment": "Accessibility label of the Chief tab root header leading button, which opens the team drawer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teams"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الفرق"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teams"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Equipos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Équipes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チーム"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팀"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "团队"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "團隊"
+          }
+        }
       }
     }
   },

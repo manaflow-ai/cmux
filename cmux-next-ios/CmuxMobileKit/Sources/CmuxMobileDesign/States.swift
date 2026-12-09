@@ -8,8 +8,8 @@ private let theme = CmuxMobileTheme.standard
 /// message, inline primary capsule, optional text CTA. Vertically centered.
 public struct EmptyState: View {
     let symbol: String
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey?
+    var title: Text
+    var message: Text?
     let primaryTitle: LocalizedStringKey?
     let isPrimaryLoading: Bool
     let primary: (() -> Void)?
@@ -29,8 +29,8 @@ public struct EmptyState: View {
         secondary: (() -> Void)? = nil
     ) {
         self.symbol = symbol
-        self.title = title
-        self.message = message
+        self.title = Text(title)
+        self.message = message.map { Text($0) }
         self.primaryTitle = primaryTitle
         self.isPrimaryLoading = isPrimaryLoading
         self.primary = primary
@@ -39,19 +39,33 @@ public struct EmptyState: View {
         self.secondary = secondary
     }
 
+    /// Title and message already resolved (a localized format with a name in it), drawn as they are: a Mac's name
+    /// like `mac_mini_2` is not read as Markdown.
+    public init(
+        symbol: String,
+        verbatimTitle: String,
+        verbatimMessage: String? = nil,
+        primaryTitle: LocalizedStringKey? = nil,
+        primary: (() -> Void)? = nil
+    ) {
+        self.init(symbol: symbol, title: "", primaryTitle: primaryTitle, primary: primary)
+        self.title = Text(verbatim: verbatimTitle)
+        self.message = verbatimMessage.map { Text(verbatim: $0) }
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             Image(systemName: symbol)
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(theme.colors.label)
                 .accessibilityHidden(true)
-            Text(title)
+            title
                 .font(theme.type.emptyTitle)
                 .foregroundStyle(theme.colors.label)
                 .multilineTextAlignment(.center)
                 .padding(.top, 16)
             if let message {
-                Text(message)
+                message
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
                     .multilineTextAlignment(.center)
@@ -226,6 +240,12 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
     /// One button beside the text (Retry). A toast with one stays up longer and a tap on its
     /// text doesn't dismiss it.
     public let action: Action?
+    /// It holds something the person would lose (unsent text): it stays until they act on it or
+    /// dismiss it, instead of going after `lifetime`.
+    public let staysUntilDismissed: Bool
+    /// How long it stays, when its caller knows better than the default (`lifetime`): a line that
+    /// says why the screen moved stays long enough to read it.
+    public let shownFor: Duration?
 
     public struct Action: Sendable, Hashable {
         public let title: String
@@ -241,15 +261,21 @@ public struct CmuxMobileToast: Sendable, Hashable, Identifiable {
         public func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
-    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil) {
+    public init(symbol: String? = nil, text: String, detail: String? = nil, action: Action? = nil,
+                staysUntilDismissed: Bool = false, shownFor: Duration? = nil) {
         self.symbol = symbol
         self.text = text
         self.detail = detail
         self.action = action
+        self.staysUntilDismissed = staysUntilDismissed
+        self.shownFor = shownFor
     }
 
     /// How long it stays up: long enough to read a reason and reach its button.
-    public var lifetime: Duration { action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3) }
+    public var lifetime: Duration {
+        if let shownFor { return shownFor }
+        return action != nil ? .seconds(8) : detail != nil ? .seconds(5) : .seconds(3)
+    }
 }
 
 extension View {
@@ -257,8 +283,13 @@ extension View {
     /// y - 12. It takes its own room: the content below (a list) is inset
     /// by the banner's height at every text size, so it covers nothing (R2-4).
     /// A swipe up or sideways, or a tap, hides it until the state changes.
-    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { BannerHost(state: state, retry: retry, onDismiss: nil) }
+    ///
+    /// SwiftUI content gets the room as a safe-area inset. A UIKit list that runs under the bars
+    /// (`ignoresSafeArea`, the Workspaces list) ignores that inset too; it reads the slot's height
+    /// from `\.cmuxMobileBannerInset` and carries it with ``BannerContentInset``.
+    public func cmuxMobileBanner(_ state: ConnectionBannerState?, retry: (() -> Void)? = nil,
+                                 onDismiss: (() -> Void)? = nil) -> some View {
+        modifier(BannerSlot(state: state, retry: retry, onDismiss: onDismiss))
     }
 
     /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
@@ -284,7 +315,7 @@ public struct ConnectionToast: View {
 
 /// The connection banner's slot: dismissible like every toast (`cmuxMobileDismissibleToast`); a
 /// dismissed state stays hidden until the state changes (to no banner, or to another one).
-private struct BannerHost: View {
+struct BannerHost: View {
     let state: ConnectionBannerState?
     let retry: (() -> Void)?
     let onDismiss: (() -> Void)?
@@ -339,6 +370,7 @@ private struct ToastHost: View {
                     .transition(.opacity.combined(with: .offset(y: -12)))
                     .id(value.id)
                     .task(id: value.id) {
+                        guard !value.staysUntilDismissed else { return }
                         try? await Task.sleep(for: value.lifetime)
                         if toast?.id == value.id { toast = nil }
                     }
@@ -357,7 +389,7 @@ private struct ToastHost: View {
     @ViewBuilder private func card(_ value: CmuxMobileToast) -> some View {
         if value.detail == nil, value.action == nil {
             HStack(spacing: 8) {
-                if let symbol = value.symbol { Image(systemName: symbol) }
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
                 Text(value.text)
             }
             .font(theme.type.meta.weight(.semibold))
@@ -368,7 +400,7 @@ private struct ToastHost: View {
             .glassEffect(.regular, in: .capsule)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let symbol = value.symbol { Image(systemName: symbol) }
+                if let symbol = value.symbol { ToastSymbolImage(symbol) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(value.text)
                     if let detail = value.detail {

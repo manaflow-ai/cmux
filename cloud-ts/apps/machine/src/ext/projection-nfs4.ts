@@ -184,6 +184,8 @@ class Nfs4 {
   /** Files open now, by who opened which (the kernel opens a file once per owner, and counts on the same state coming back). */
   private readonly opens = new Map<string, Open>();
   private readonly byOther = new Map<string, Open>();
+  /** Indexed view of large directory listings so paginated READDIR is O(1) per page instead of O(N^2). */
+  private readonly dirLists = new WeakMap<Map<string, P9Node>, [string, P9Node][]>();
   private nextOpen = 1;
   private readonly owner: Uint8Array;
   private readonly group: Uint8Array;
@@ -284,7 +286,9 @@ class Nfs4 {
       const size = n.t === "d" ? 4096 : n.size;
       if (has(A.mode)) w.u32(n.mode & 0o7777);
       if (has(A.noTrunc)) w.u32(1);
-      if (has(A.numlinks)) w.u32(n.t === "d" ? 2 : 1);
+      // Report 1 for directories (POSIX/Linux convention for filesystems without exact subdir counts, like overlayfs/btrfs)
+      // so GNU `find` uses `d_type` cleanly without hard-link-count warnings or falling back to extra stats.
+      if (has(A.numlinks)) w.u32(1);
       if (has(A.owner)) w.opaque(this.owner);
       if (has(A.group)) w.opaque(this.group);
       if (has(A.rawdev)) w.u32(0).u32(0);
@@ -550,26 +554,48 @@ class Nfs4 {
     if (cookie === 0) this.tree.opened?.(dir);
     const kids = await this.tree.children(dir);
     const start = w.o;
-    w.fixed(new Uint8Array(8));
+    w.u32(0).u32(0);
     // Cookies 0, 1 and 2 are the protocol's own: the entry at index i answers i + 3, and a read goes on after the one it names.
     const from = cookie === 0 ? 0 : cookie - 2;
-    let i = 0;
     let wrote = 0;
     let eof = true;
-    for (const [name, n] of kids) {
-      const index = i++;
-      if (index < from) continue;
-      const mark = w.o;
-      w.u32(1).u64(index + 3).str(name);
-      this.fattr(w, req, n);
-      // Room is kept for the end of the list and for what goes around this answer.
-      if (w.o - start + 8 + 128 > max) {
-        w.o = mark;
-        if (!wrote) throw new NfsError(NFS.TOOSMALL);
-        eof = false;
-        break;
+    if (kids.size > 64) {
+      let list = this.dirLists.get(kids);
+      if (!list) {
+        list = [...kids];
+        this.dirLists.set(kids, list);
       }
-      wrote++;
+      for (let index = from; index < list.length; index++) {
+        const [name, n] = list[index]!;
+        const mark = w.o;
+        w.u32(1).u64(index + 3).str(name);
+        this.fattr(w, req, n);
+        // Room is kept for the end of the list and for what goes around this answer.
+        if (w.o - start + 8 + 128 > max) {
+          w.o = mark;
+          if (!wrote) throw new NfsError(NFS.TOOSMALL);
+          eof = false;
+          break;
+        }
+        wrote++;
+      }
+    } else {
+      let i = 0;
+      for (const [name, n] of kids) {
+        const index = i++;
+        if (index < from) continue;
+        const mark = w.o;
+        w.u32(1).u64(index + 3).str(name);
+        this.fattr(w, req, n);
+        // Room is kept for the end of the list and for what goes around this answer.
+        if (w.o - start + 8 + 128 > max) {
+          w.o = mark;
+          if (!wrote) throw new NfsError(NFS.TOOSMALL);
+          eof = false;
+          break;
+        }
+        wrote++;
+      }
     }
     w.u32(0).u32(eof ? 1 : 0);
   }

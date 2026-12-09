@@ -1,9 +1,10 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname } from "node:path";
-import { BrowserProxy, type BrowserRoute, type Dial } from "./browser.ts";
+import { socketPath } from "./acpmux.ts";
+import { BrowserProxy, type BrowserRoute, type Dial, type Egress } from "./browser.ts";
 
 // The Cloud browser's proxy (browser.ts), as one process the bridges of a computer share.
 //
@@ -20,6 +21,14 @@ import { BrowserProxy, type BrowserRoute, type Dial } from "./browser.ts";
 // nothing running under it; hub/idle_census.rs), and it ends by itself: when another proxy has the
 // state file, when the file is gone, or when the daemon that owned its bridges is gone and no tab
 // has used it for half an hour (two minutes when none ever did).
+//
+// "The daemon" is not the bridge's parent. The daemon starts a bridge under an agent host
+// (`… __agent-host`), one per harness, which ends with its idle chat like the bridge does, and in
+// the shipped app is not even the daemon's child. A proxy that followed that process ended two
+// minutes after the chat went quiet, and the browser tab opened beside the chat said "cmux is not
+// connected to Cloud" from then on. So the owner is the daemon's socket (ACPMUX_SOCKET, which the
+// daemon gives every harness): the proxy lives while something accepts on it. Without one (a bridge
+// started by hand) it is the bridge's parent, looked past an agent host.
 
 /** What the state file holds. `port` 0: its proxy is still starting. */
 export type SharedProxyState = { pid: number; port: number; secret: string };
@@ -82,18 +91,76 @@ export function answers(port: number, ms = 1000): Promise<boolean> {
   });
 }
 
+/** A process's parent and command line, or nothing when it is gone or `ps` is not there. */
+export type ProcessLookup = (pid: number) => { ppid: number; command: string } | undefined;
+
+const psLookup: ProcessLookup = (pid) => {
+  try {
+    const out = spawnSync("/bin/ps", ["-o", "ppid=,args=", "-p", String(pid)], { encoding: "utf8", timeout: 2000 }).stdout ?? "";
+    const m = /^\s*(\d+)\s+(.*)$/.exec(out.split("\n")[0] ?? "");
+    return m ? { ppid: Number(m[1]), command: m[2]! } : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The process whose life the shared proxy follows, for a bridge whose parent is `ppid`: the daemon. An agent
+ * host between the two (`… __agent-host`) is looked past; anything else, or a lookup that fails, is `ppid`.
+ */
+export function daemonOf(ppid: number, lookup: ProcessLookup = psLookup): number {
+  let pid = ppid;
+  for (let i = 0; i < 4; i++) {
+    const at = lookup(pid);
+    if (!at || !/(^|\s)__agent-host(\s|$)/.test(at.command) || at.ppid <= 1) break;
+    pid = at.ppid;
+  }
+  return pid;
+}
+
 const serving = async (state: SharedProxyState | undefined): Promise<boolean> => Boolean(state && state.port && alive(state.pid) && (await answers(state.port)));
 
 const ownerFile = (file: string) => `${file}.owner`;
 
-function owner(file: string): number | undefined {
+/** What the proxy's life follows: a process, or a Unix socket something accepts on (`sock:<path>` in the owner file). */
+export type ProxyOwner = number | { socket: string };
+
+/** The owner of a bridge started with `env`: its daemon's socket, else the process above it. */
+export function ownerFromEnv(env: Record<string, string | undefined> = process.env, ppid = process.ppid): ProxyOwner {
+  const configured = env.ACPMUX_SOCKET;
+  // The socket the daemon binds: a configured path past the Unix socket limit is its short alias.
+  return configured && configured.startsWith("/") && !configured.includes("\n") ? { socket: socketPath(env) } : daemonOf(ppid);
+}
+
+const ownerText = (o: ProxyOwner) => (typeof o === "number" ? String(o) : `sock:${o.socket}`);
+
+function owner(file: string): ProxyOwner | undefined {
   try {
-    const pid = Number(readFileSync(ownerFile(file), "utf8").trim());
+    const text = readFileSync(ownerFile(file), "utf8").trim();
+    if (text.startsWith("sock:/")) return { socket: text.slice(5) };
+    const pid = Number(text);
     return Number.isInteger(pid) && pid > 1 ? pid : undefined;
   } catch {
     return undefined;
   }
 }
+
+/** Whether something accepts on the Unix socket at `path`. */
+export function accepts(path: string, ms = 1000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = connect({ path });
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      sock.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), ms);
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
+}
+
+const ownerAlive = async (o: ProxyOwner | undefined): Promise<boolean> => (o === undefined ? false : typeof o === "number" ? alive(o) : accepts(o.socket));
 
 /**
  * Starts the proxy process, not as a child that stays under this one: a shell starts it in the background and
@@ -117,8 +184,8 @@ export class SharedBrowser {
       start: (file: string) => void;
       fallback: BrowserProxy;
       log?: (line: string) => void;
-      /** The process whose life the proxy follows: the daemon that started this bridge. */
-      owner?: number;
+      /** What the proxy's life follows: the daemon that started this bridge (`ownerFromEnv`). */
+      owner?: ProxyOwner;
       waitMs?: number;
     },
   ) {}
@@ -146,7 +213,7 @@ export class SharedBrowser {
     const { file } = this.d;
     try {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(ownerFile(file), String(this.d.owner ?? process.ppid), { mode: 0o600 });
+      writeFileSync(ownerFile(file), ownerText(this.d.owner ?? ownerFromEnv()), { mode: 0o600 });
       let state = readShared(file);
       if (await serving(state)) return state;
       this.d.start(file);
@@ -172,8 +239,8 @@ export class SharedBrowser {
 export async function serveShared(
   file: string,
   dial: Dial,
-  d: { exit: (code: number) => void; log?: (line: string) => void; pollMs?: number; idleMs?: number; now?: () => number } = { exit: (code) => process.exit(code) },
-): Promise<"served-by-another" | { port: number; check: () => void; stop: () => void }> {
+  d: { exit: (code: number) => void; log?: (line: string) => void; pollMs?: number; idleMs?: number; now?: () => number; egress?: Egress } = { exit: (code) => process.exit(code) },
+): Promise<"served-by-another" | { port: number; check: () => Promise<void>; stop: () => void }> {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   let state = readShared(file);
   if (!state) {
@@ -189,7 +256,7 @@ export async function serveShared(
     state = fresh;
   } else if (state.pid !== process.pid && (await serving(state))) return "served-by-another";
   const { secret } = state;
-  const proxy = new BrowserProxy(dial, d.log, { secret, machine: sharedMachine });
+  const proxy = new BrowserProxy(dial, d.log, { secret, machine: sharedMachine }, d.egress);
   let port: number;
   try {
     // The port it had: the tabs opened on it go on. Taken means another proxy of this file just took it.
@@ -201,16 +268,16 @@ export async function serveShared(
   const now = d.now ?? Date.now;
   let used = now();
   let everUsed = false;
-  const check = () => {
+  const check = async () => {
     const at = readShared(file);
     // Another proxy has the file, or the file is gone (its state folder was removed).
     if (!at || at.pid !== process.pid) return stop(0);
     if (proxy.open > 0) everUsed = true;
-    if (proxy.open > 0 || alive(owner(file))) used = now();
+    if (proxy.open > 0 || (await ownerAlive(owner(file)))) used = now();
     // Its daemon is gone. A tab may still be open on it; one that never asked for a page is not waited for as long.
     else if (now() - used >= (everUsed ? (d.idleMs ?? 30 * 60_000) : Math.min(d.idleMs ?? 120_000, 120_000))) stop(0);
   };
-  const timer = setInterval(check, d.pollMs ?? 30_000);
+  const timer = setInterval(() => void check(), d.pollMs ?? 30_000);
   const stop = (code = 0) => {
     clearInterval(timer);
     proxy.close();

@@ -177,7 +177,10 @@ class APoolDeadlineEndsInAVerdict(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pool = Path(tmp, "pool")
             started = subprocess.run(
-                ["bash", str(RUNNER), "--start", str(pool), "--jobs", "2", "--deadline-at", str(int(time.time()) + 2)],
+                # 5 s, not 2: on a loaded runner the start step took 1 s of a 2 s deadline, so the wait ended before
+                # its first 1 s heartbeat and the still-running line never printed (job 146015851974). The code's
+                # verdict was there; the window was too short to see the heartbeat.
+                ["bash", str(RUNNER), "--start", str(pool), "--jobs", "2", "--deadline-at", str(int(time.time()) + 5)],
                 input="[slow]\nsleep 40\n[quick]\necho quick\n", capture_output=True, text=True, timeout=30, cwd=ROOT)
             self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
             start = time.monotonic()

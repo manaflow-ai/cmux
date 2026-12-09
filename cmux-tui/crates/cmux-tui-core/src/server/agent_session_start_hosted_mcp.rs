@@ -27,14 +27,13 @@ pub(super) fn valid(servers: Option<&[String]>) -> bool {
 }
 
 /// The `session/new` env (`_meta.acpmux.env`) that narrows the chat's hosted MCP servers to `servers`: only on the
-/// caller's own Cloud VM and never a phone's start; elsewhere the pick is ignored and the chat keeps every server. It
+/// caller's own Cloud VM, from the app or the person's phone; elsewhere the pick is ignored and the chat keeps every server. It
 /// only narrows: acpmux's hosted bridge lists what the platform answers for the machine's own sign-in, so naming a
 /// server the account does not have keeps nothing of it.
 pub(in crate::server) fn hosted_mcp_env(
     servers: Option<&[String]>,
     owner_cloud: bool,
-    phone: bool,
 ) -> Option<Value> {
-    let servers = servers.filter(|_| owner_cloud && !phone)?;
+    let servers = servers.filter(|_| owner_cloud)?;
     Some(json!({ HOSTED_MCP_ENV: servers.join(",") }))
 }

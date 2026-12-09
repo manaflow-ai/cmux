@@ -56,6 +56,23 @@ final class BrowserKeyRowFadeUITests: XCTestCase {
         let third: CGFloat
         /// Hide Keyboard's leading edge: where the scroller ends.
         let scrollerEnd: CGFloat
+
+        /// Where the trailing band is read at rest: a spot of key glass under the band, and the
+        /// first capsule's spot `reference` pt in from its leading end that matches it unfaded.
+        /// Usually 7 pt in from Hide Keyboard, in the editing capsule. On a narrow phone (iPhone
+        /// 16e, 390 pt) that capsule starts only 4 pt before Hide Keyboard, so 7 pt in is the gap
+        /// between capsules: there the arrows capsule's end, 7 pt in from its trailing end, is
+        /// read instead, against the first capsule 7 pt in (the glass is shaded the same at both
+        /// ends, as the `.end` check reads it). Nil when no key glass lies under the band.
+        var trailingProbe: (x: CGFloat, reference: Int)? {
+            let editingIn = Int((scrollerEnd - 7 - third).rounded())
+            // A 44 pt capsule's rounded end leaves the sample line (12 pt below its middle) 4 pt in.
+            if editingIn >= 6 { return (scrollerEnd - 7, editingIn) }
+            let arrowsSpot = third - 8 - 7
+            // Within 20 pt of the edge a faded key reads at most 0.83 of itself: still told from unfaded.
+            if scrollerEnd - arrowsSpot <= 20 { return (arrowsSpot, 7) }
+            return nil
+        }
     }
 
     private enum State: Equatable {
@@ -78,7 +95,7 @@ final class BrowserKeyRowFadeUITests: XCTestCase {
         let background: Double
         /// 5-7 pt inside the scroller's leading edge.
         let leading: Double
-        /// 6-8 pt inside its trailing edge, at Hide Keyboard.
+        /// Key glass under the trailing band at Hide Keyboard (`Geometry.trailingProbe`).
         let trailing: Double
         /// 6-8 pt inside the last capsule's trailing end (at the row's end).
         let lastEnd: Double
@@ -115,11 +132,11 @@ final class BrowserKeyRowFadeUITests: XCTestCase {
             for (state, offset) in states {
                 readings.append(try reading(scene: scene, look: look, state: state, offset: offset, geometry: geometry).0)
             }
-            // The trailing edge at rest: 7 pt in from it, the editing capsule this far from its leading end.
-            let trailingIn = Int((geometry.scrollerEnd - 7 - geometry.third).rounded())
+            let probe = geometry.trailingProbe
 
-            var lines = [String(format: "%@ %@ geometry: first %.1f third %.1f scrollerEnd %.1f unfaded %@",
+            var lines = [String(format: "%@ %@ geometry: first %.1f third %.1f scrollerEnd %.1f trailing probe %@ unfaded %@",
                                 scene, look, geometry.first, geometry.third, geometry.scrollerEnd,
+                                probe.map { String(format: "x %.1f ref %d", $0.x, $0.reference) } ?? "none",
                                 rest.unfaded.sorted { $0.key < $1.key }.map { "\($0.key):\(String(format: "%.1f", $0.value))" }
                                     .joined(separator: " "))]
             for r in readings {
@@ -145,10 +162,12 @@ final class BrowserKeyRowFadeUITests: XCTestCase {
                     // At rest no key reaches the leading edge (the side inset), and nothing is drawn there.
                     XCTAssertEqual(r.leading, r.background, accuracy: 6, "\(label): something at the leading edge at rest")
                     // Keys lie past Hide Keyboard: they dissolve into it, 7 pt in about 0.29 left.
-                    if let reference = unfaded[trailingIn] {
-                        XCTAssertEqual(r.shown(r.trailing, against: reference), expectedShown(past: 100, x: 7), accuracy: 0.15,
-                                       "\(label): keys not faded into Hide Keyboard")
-                    }
+                    let probe = try XCTUnwrap(geometry.trailingProbe, "\(label): no key glass under the trailing band at rest")
+                    let reference = try XCTUnwrap(unfaded[probe.reference], label)
+                    XCTAssertGreaterThan(reference - r.background, 8, "\(label): the trailing probe's reference is not key glass")
+                    XCTAssertEqual(r.shown(r.trailing, against: reference),
+                                   expectedShown(past: 100, x: geometry.scrollerEnd - probe.x), accuracy: 0.15,
+                                   "\(label): keys not faded into Hide Keyboard")
                 case let .past(points):
                     // The first capsule `points` past the edge: 6 pt in is `points + 6` into it.
                     let reference = try XCTUnwrap(unfaded[Int(points) + 6], label)
@@ -227,8 +246,8 @@ final class BrowserKeyRowFadeUITests: XCTestCase {
         func sample(_ x: CGFloat) -> Double { pixels.mean(CGRect(x: x - 1, y: low, width: 2, height: 3)) }
         var unfaded: [Int: Double] = [:]
         if state == .rest {
-            let trailingIn = Int((geometry.scrollerEnd - 7 - geometry.third).rounded())
-            for n in [7, 14, 34, trailingIn] { unfaded[n] = sample(geometry.first + CGFloat(n)) }
+            let probeReference = geometry.trailingProbe.map { [$0.reference] } ?? []
+            for n in [7, 14, 34] + probeReference { unfaded[n] = sample(geometry.first + CGFloat(n)) }
         }
         var lastEnd = Double.nan
         let paste = app.buttons["browser.key.paste"]
@@ -243,7 +262,7 @@ final class BrowserKeyRowFadeUITests: XCTestCase {
         let reading = Reading(state: state,
                               background: pixels.mean(CGRect(x: hide.maxX + 4, y: mid - 5, width: 2, height: 10)),
                               leading: sample(6),
-                              trailing: sample(geometry.scrollerEnd - 7),
+                              trailing: geometry.trailingProbe.map { sample($0.x) } ?? .nan,
                               lastEnd: lastEnd,
                               hide: pixels.mean(CGRect(x: hide.minX + 8, y: mid + 10, width: 2, height: 3)),
                               rowSpread: highest - lowest,

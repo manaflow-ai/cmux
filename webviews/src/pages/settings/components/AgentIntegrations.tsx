@@ -19,7 +19,7 @@ import { useCallback, useId, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { agentDisplayName } from "../../../agent-session/acpmux/agents";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useRowState, useStore } from "../context";
+import { useCardMemory, useRowState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type { IntegrationRow, IntegrationsRun, IntegrationsState } from "../ops";
 import { t } from "../strings";
@@ -176,7 +176,7 @@ function Row({
 export function AgentIntegrations({ focus }: { focus: string | null }) {
   const store = useStore();
   const [open, setOpen] = useState(focus === "agents.integrations");
-  const [state, setState] = useState<IntegrationsState | null>(null);
+  const [state, setState] = useCardMemory<IntegrationsState>("agentIntegrations");
   const [busy, setBusy] = useState<string | null>(null);
   const read = useRef(false);
   const refresh = useCallback(async () => {

@@ -776,8 +776,11 @@ impl Daemon for AppDaemon {
             };
         }
         let pid = status_pid(&out).ok_or_else(|| format!("{probe}: an answer with no pid"))?;
-        let exe = super::super::super::live_code::process_executable(i64::from(pid))
-            .ok_or_else(|| format!("no executable for the daemon pid {pid}"))?;
+        // A daemon whose executable the platform cannot name (its file is gone, as after an
+        // update removed a Sparkle staging copy) is still the owner: an empty path, which
+        // `replaceable_exe` treats as one to hand over, not a reason to refuse.
+        let exe =
+            super::super::super::live_code::process_executable(i64::from(pid)).unwrap_or_default();
         // Linux names a file renamed over since the process started "PATH (deleted)".
         let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").to_owned();
         Ok(Some((pid, PathBuf::from(exe))))
@@ -809,6 +812,15 @@ pub(super) fn status_error(err: &str) -> Option<String> {
     let value: Value = serde_json::from_str(err.trim()).ok()?;
     let code = |value: &Value| value.get("code").and_then(Value::as_str).map(str::to_owned);
     code(&value).or_else(|| value.get("error").and_then(code))
+}
+
+/// An owner executable the hand-over may replace whatever app it came from: none named, a file
+/// that is gone, or a copy inside Sparkle's staging folder (`org.sparkle-project.Sparkle`, which
+/// the updater deletes after the install, so a daemon run from there is stale).
+pub(super) fn replaceable_exe(exe: &Path) -> bool {
+    exe.as_os_str().is_empty()
+        || !exe.exists()
+        || exe.components().any(|part| part.as_os_str() == "org.sparkle-project.Sparkle")
 }
 
 fn same_file(left: &Path, right: &Path) -> bool {
@@ -927,6 +939,7 @@ pub(super) fn apply(
         .owner()
         .map_err(|error| format!("{error}: the daemon is unknown; nothing changed"))?;
     if let Some((_, exe)) = &owner
+        && !replaceable_exe(exe)
         && !same_file(exe, &cmux)
     {
         return Err(format!(

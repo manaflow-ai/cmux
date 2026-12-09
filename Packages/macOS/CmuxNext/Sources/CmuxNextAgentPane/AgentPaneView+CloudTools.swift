@@ -3,7 +3,7 @@ import CmuxNextSettings
 public import Foundation
 
 /// The page command that opens a Cloud v2 chat's machine terminal or machine browser, as the chat header's Terminal
-/// and Browser do (webviews acpmux `runSplitAction`): `cloudTool:terminal|<session>` and
+/// and Browser do (webviews acpmux `runSplitAction`): `cloudTool:terminal|<session>[|<command>]` and
 /// `cloudTool:browser|<session>|<url>`. The page knows the machine's route (the bridge's `_meta["cmux.cloud"]`); the
 /// App only names the chat and the tool, so every native way to open a terminal or browser from that chat (Ctrl-`,
 /// Cmd-Shift-L, the palette, the menu bar, the pane toolbar, the New Tab page) ends in the header's one path.
@@ -16,15 +16,23 @@ public nonisolated struct AgentCloudToolCommand: Equatable, Sendable {
     public var session: String
     /// The page a browser opens (http or https only); nil for the machine browser's blank tab, and for a terminal.
     public var url: URL?
+    /// The command a terminal runs first in the machine's shell (a New Tab page's Run in Terminal); nil for a
+    /// plain shell, and for a browser.
+    public var typing: String?
 
-    public init(browser: Bool, session: String, url: URL? = nil) {
-        (self.browser, self.session, self.url) = (browser, session, url)
+    public init(browser: Bool, session: String, url: URL? = nil, typing: String? = nil) {
+        (self.browser, self.session, self.url, self.typing) = (browser, session, url, typing)
     }
 
-    /// The command's wire text. A session id never holds `|`; a URL may, and is the rest of the text.
+    /// The command's wire text. A session id never holds `|`; a URL or a typed command may, and is the rest of
+    /// the text. A typed command is one line: a line break would end it early in the shell.
     public var value: String {
         let head = "cloudTool:\(browser ? "browser" : "terminal")|\(session)"
-        guard browser, let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return head }
+        guard browser else {
+            let line = typing?.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            return line.isEmpty ? head : head + "|" + line
+        }
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return head }
         return head + "|" + url.absoluteString
     }
 
@@ -52,10 +60,11 @@ extension AgentPaneView {
     /// here as the gesture the page's `tab.open` spends (``AgentPaneOpenTab/open(in:)``); a script's run records none,
     /// and opens nothing. A chat whose machine has no route yet asks its journal first (direct.ts `cloudV2Recall`) and
     /// says it is not connected, never opening this Mac's shell.
-    public func openCloudTool(browser: Bool, url: URL? = nil, byPerson: Bool = true, event: NSEvent? = NSApp.currentEvent) -> Bool? {
+    /// `typing`: the command a terminal runs first in the machine's shell.
+    public func openCloudTool(browser: Bool, url: URL? = nil, typing: String? = nil, byPerson: Bool = true, event: NSEvent? = NSApp.currentEvent) -> Bool? {
         guard offersCloudTools, let session = model.sessionId else { return nil }
         AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, if: byPerson, event: event)
-        let value = AgentCloudToolCommand(browser: browser, session: session, url: url).value
+        let value = AgentCloudToolCommand(browser: browser, session: session, url: url, typing: typing).value
         deliver([.command(value)], scripts: ["window.cmuxAcpmuxBridge?.command?.(\(JSONValue.string(value).compactText));"])
         return true
     }

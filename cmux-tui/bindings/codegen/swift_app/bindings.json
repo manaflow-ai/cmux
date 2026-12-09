@@ -248,7 +248,7 @@
               "optional": true,
               "decode": "((try? container.decodeIfPresent(String.self, forKey: .terminalID)) ?? nil).flatMap { $0.isEmpty ? nil : ResourceID(rawValue: $0) }",
               "doc": [
-                "The terminal's public id (`term_…`, `terminal_id`): a terminal restored or reopened into a",
+                "The terminal's public id (`term_\u2026`, `terminal_id`): a terminal restored or reopened into a",
                 "new tab keeps it while its tab's surface changes, so the store matches a status to the tabs",
                 "that show its terminal by it (cmux#49392). Nil from an older daemon: the surface alone; empty reads nil."
               ]
@@ -612,7 +612,10 @@
             "fit",
             "transaction"
           ],
-          "response": "EmptyResponse"
+          "response": "EmptyResponse",
+          "omit": [
+            "expected_layout_revision"
+          ]
         },
         "set-split-ratio": {
           "name": "SetSplitRatioRequest",
@@ -623,6 +626,9 @@
             "split",
             "ratio",
             "transaction"
+          ],
+          "omit": [
+            "expected_layout_revision"
           ]
         },
         "set-viewport-pane-width": {
@@ -642,7 +648,10 @@
               ]
             }
           },
-          "response": "EmptyResponse"
+          "response": "EmptyResponse",
+          "omit": [
+            "expected_layout_revision"
+          ]
         },
         "swap-pane": {
           "name": "SwapPaneRequest",
@@ -2117,7 +2126,10 @@
               "type": "ClientTransactionID"
             }
           },
-          "response": "TabGroupResult"
+          "response": "TabGroupResult",
+          "omit": [
+            "sizing"
+          ]
         },
         "move-tab-group-to-new-workspace": {
           "name": "MoveTabGroupToNewWorkspaceRequest",
@@ -2162,7 +2174,10 @@
               "encode": "if_true"
             }
           },
-          "response": "TabGroupResult"
+          "response": "TabGroupResult",
+          "omit": [
+            "close_sizing"
+          ]
         }
       }
     },
@@ -2247,7 +2262,10 @@
               "type": "ClientTransactionID"
             }
           },
-          "response": "TabMoveResult"
+          "response": "TabMoveResult",
+          "omit": [
+            "sizing"
+          ]
         }
       }
     },
@@ -2264,7 +2282,10 @@
               "type": "SurfaceID"
             }
           },
-          "response": "EmptyResponse"
+          "response": "EmptyResponse",
+          "omit": [
+            "close_sizing"
+          ]
         },
         "close-terminal": {
           "name": "CloseTerminalRequest",
@@ -2430,7 +2451,10 @@
               "encode": "if_true"
             }
           },
-          "response": "EmptyResponse"
+          "response": "EmptyResponse",
+          "omit": [
+            "close_sizing"
+          ]
         },
         "close-screen": {
           "name": "CloseScreenRequest",
@@ -2474,7 +2498,10 @@
               "type": "ClientTransactionID"
             }
           },
-          "response": "CloseTabsResult"
+          "response": "CloseTabsResult",
+          "omit": [
+            "close_sizing"
+          ]
         },
         "process-info": {
           "name": "TerminalProcessInfoRequest",
@@ -2677,7 +2704,7 @@
             "terminal_resource_id": {
               "type": "ResourceID",
               "doc": [
-                "The terminal's public id (`term_…`, a separate random id), which",
+                "The terminal's public id (`term_\u2026`, a separate random id), which",
                 "`attach-identity-v1` resolves."
               ]
             }
@@ -2695,7 +2722,7 @@
           "fields": {
             "terminal": {
               "doc": [
-                "The terminal's public id (`term_…`)."
+                "The terminal's public id (`term_\u2026`)."
               ]
             }
           }
@@ -5124,7 +5151,8 @@
             "pinned",
             "group",
             "hidden_dividers",
-            "floating"
+            "floating",
+            "layout_revision"
           ],
           "omit": [
             "quick_terminal"
@@ -5208,6 +5236,14 @@
             "icon": {
               "doc": [
                 "SF Symbol name or one emoji grapheme."
+              ]
+            },
+            "layout_revision": {
+              "type": "UInt64",
+              "optional": true,
+              "lenient": true,
+              "doc": [
+                "Monotonic layout revision of the screen (`layout-revision-fence-v1`)."
               ]
             }
           }
@@ -6089,7 +6125,8 @@
           },
           "omit": [
             "kind",
-            "url"
+            "url",
+            "sizing"
           ]
         }
       }

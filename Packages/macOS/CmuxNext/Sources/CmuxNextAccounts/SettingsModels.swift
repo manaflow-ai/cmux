@@ -6,6 +6,9 @@ public import CmuxNextSettings
 public import Foundation
 import Observation
 import CmuxNextWakeups
+import os
+
+private let settingsModelsLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.models")
 
 /// Settings > Models (cmux-tui/docs/model-connections.md): the person's model connections from acpmux
 /// (`_acpmux/connections`), the team's shared keys and the team's members policy, for
@@ -226,6 +229,8 @@ public final class SettingsModels {
                 }
             }
         } catch {
+            // The card only says it could not load: why is said here (no acpmux, a refused or late call).
+            settingsModelsLogger.error("connections read failed: \(String(describing: error), privacy: .public)")
             if mine == generation {
                 available = false
                 watchEnvironment = nil
@@ -245,7 +250,7 @@ public final class SettingsModels {
 
     /// An acpmux `ConnectionsState`: its connections as the page draws them, and its spread.
     func apply(_ reply: JSONValue, preserveNativeSignIns: Bool = false) {
-        var updated = (reply["connections"]?.arrayValue ?? []).compactMap(Self.connection)
+        var updated = Self.pageConnections(reply)
         if preserveNativeSignIns {
             let ids = Set(updated.compactMap { $0["id"]?.stringValue })
             updated.append(contentsOf: connections.filter {
@@ -261,6 +266,11 @@ public final class SettingsModels {
 
     /// One acpmux `Connection` as the page's `ModelConnection` (camelCase). `servesCloud`: whether it can
     /// serve a Cloud chat (Revision 2: the Mac CLI logins do not).
+    /// An acpmux `ConnectionsState`'s connections as the page draws them (``connection(_:)``).
+    public nonisolated static func pageConnections(_ reply: JSONValue) -> [JSONValue] {
+        (reply["connections"]?.arrayValue ?? []).compactMap(connection)
+    }
+
     nonisolated static func connection(_ value: JSONValue) -> JSONValue? {
         guard let id = value["id"]?.stringValue, !id.isEmpty, let kind = value["kind"]?.stringValue, kinds.contains(kind) else { return nil }
         let strings = { (key: String, camel: String) -> JSONValue in

@@ -81,6 +81,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
+import gate_read  # noqa: E402
 import proof_record  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
@@ -1005,7 +1006,10 @@ def look_failed(reason: str, pr: str | int = "N", again: bool = False) -> tuple[
     """The (state, description) of a look that could not run: failure, with its reason and the next step."""
     why = " ".join((reason or "no reason given").split())
     then = "one more look is queued" if again else LOOK_CMD.format(pr=pr)
-    return "failure", f"{LOOK_FAILED}: {why}; {then}"[:140]
+    # A look that could not run is no verdict on the PR. With one more look started, that look answers: the status
+    # stays pending (the land waits, the stale sweep bounds it at 6 h); the second look's own result run, which
+    # starts no third, posts the failure. Without one, nothing is coming and the failure stands.
+    return ("pending" if again else "failure"), f"{LOOK_FAILED}: {why}; {then}"[:140]
 
 
 def look_failed_unless_declared(body: str | None, reason: str, pr: str | int = "N",
@@ -1589,9 +1593,12 @@ def main(argv: list[str] | None = None) -> int:
             print("error\tUI proof not read: REPO, PR, SHA and GH_TOKEN are needed")
             return 0
         try:
-            state, desc = proof_record.with_tokens(lambda token: gate_now(repo, pr, sha, token, bots), tokens)
-        except Exception as e:  # noqa: BLE001 - unread is an error state, never a pass
-            state, desc = "error", f"UI proof not read ({proof_record.read_error(e)}): see job log"
+            state, desc = gate_read.read(
+                lambda: proof_record.with_tokens(lambda token: gate_now(repo, pr, sha, token, bots), tokens),
+                what="the UI proof", describe=gate_read.kind)
+        except gate_read.Unread as e:  # unknown: pending, never a pass and never a red (gate_read.py)
+            print(proof_record.unread_line("UI proof", e))
+            return 0
         print(f"{state}\t{desc}")
         return 0
     if args.cmd == "record":

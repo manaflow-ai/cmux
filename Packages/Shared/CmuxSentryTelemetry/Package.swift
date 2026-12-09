@@ -30,8 +30,10 @@ let package = Package(
             // sentry-cocoa 9.29.0 removed PrivateSentrySDKOnly, which the cmux
             // CLI uses to store envelopes (CLI/CLISocketSentryTelemetry.swift).
             // Keep the cap until that call moves to a public API.
+            // 9.12.0 is the floor since the iPhone app turns `Options.enableMetrics` off (promoted out of
+            // `experimental` in 9.12.0); the Mac and iPhone lockfiles pin 9.28.0.
             url: "https://github.com/getsentry/sentry-cocoa.git",
-            "9.3.0"..<"9.29.0"
+            "9.12.0"..<"9.29.0"
         ),
     ],
     targets: [

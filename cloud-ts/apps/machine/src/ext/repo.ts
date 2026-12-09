@@ -34,15 +34,59 @@ function redact(s: string, cred: Cred) {
   return out;
 }
 
-async function git(home: string, cwd: string, args: string[], cred: Cred = {}): Promise<GitResult> {
+/** A clone or fetch that moves fewer than 1 kB/s for this long is given up by git itself (the remote went quiet). */
+const GIT_STALL_SECONDS = 60;
+/** The longest one git command may take: past it the command is stopped and fails in words (a clone that hangs never ends a start). */
+export const GIT_TIMEOUT_MS = 10 * 60_000;
+
+export async function git(home: string, cwd: string, args: string[], cred: Cred = {}, timeoutMs = GIT_TIMEOUT_MS): Promise<GitResult> {
   // An explicit token wins over any helper the machine has; without one ours is only added.
   const pre = cred.token ? ["-c", "credential.helper=", "-c", `credential.helper=${CREDENTIAL_HELPER}`] : ["-c", `credential.helper=${CREDENTIAL_HELPER}`];
-  const env: Record<string, string | undefined> = { ...process.env, HOME: home, GIT_TERMINAL_PROMPT: "0" };
+  // Nothing here may wait for a person: no prompt on a terminal, none from an askpass program or ssh, and a remote that stops sending ends the command.
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    HOME: home,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "",
+    SSH_ASKPASS: "",
+    GCM_INTERACTIVE: "never",
+    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes -o ConnectTimeout=20",
+    GIT_HTTP_LOW_SPEED_LIMIT: "1000",
+    GIT_HTTP_LOW_SPEED_TIME: String(GIT_STALL_SECONDS),
+  };
   if (cred.token) env.GIT_TOKEN = cred.token;
   if (cred.username) env.GIT_USERNAME = cred.username;
-  const p = Bun.spawn(["git", ...pre, ...args], { cwd, env: env as Record<string, string>, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  return { code, out: out.trim(), err: redact(err.trim(), cred) };
+  // In a session of its own where the system has `setsid`: git's helpers (git-remote-https, ssh) are stopped with it.
+  const setsid = process.platform === "linux" ? Bun.which("setsid") : null;
+  const p = Bun.spawn([...(setsid ? [setsid] : []), "git", ...pre, ...args], { cwd, env: env as Record<string, string>, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const read = (stream: ReadableStream<Uint8Array>) => {
+    const got = { text: "" };
+    const dec = new TextDecoder();
+    const done = (async () => {
+      const r = stream.getReader();
+      for (;;) {
+        const { done, value } = await r.read();
+        if (done) break;
+        got.text += dec.decode(value, { stream: true });
+      }
+    })().catch(() => {});
+    return { got, done };
+  };
+  const out = read(p.stdout);
+  const err = read(p.stderr);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), timeoutMs)));
+  const ended = await Promise.race([Promise.all([p.exited, out.done, err.done]).then(() => "ended" as const), late]);
+  clearTimeout(timer);
+  if (ended === "late") {
+    try {
+      if (setsid) process.kill(-p.pid, "SIGKILL");
+    } catch {}
+    p.kill("SIGKILL");
+    // What a helper that outlives git still holds open is not waited for.
+    return { code: 124, out: out.got.text.trim(), err: `${redact(err.got.text.trim(), cred)}\n[timed out after ${Math.round(timeoutMs / 1000)} s]`.trim() };
+  }
+  return { code: p.exitCode, out: out.got.text.trim(), err: redact(err.got.text.trim(), cred) };
 }
 
 function must(r: GitResult, what: string): GitResult {

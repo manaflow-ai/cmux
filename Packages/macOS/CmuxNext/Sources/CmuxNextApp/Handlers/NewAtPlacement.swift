@@ -113,9 +113,9 @@ enum NewAtPlacement {
     /// A new chat made in its own split (`conversation-tab-split-v1`), its pane and the chain's even
     /// sizing shown in this frame and committed with the daemon's answer, as a split's New Tab Page is.
     @MainActor private static func chatInSplit(_ pane: PaneController, direction: SplitDirection) -> Bool {
-        let layout = pane.workspace?.layoutModel
-        let shown = layout?.showSplitSizing(splitting: pane.layoutPaneID, axis: direction == .right ? .horizontal : .vertical)
-        let started = pane.services.agentTabs.openTab(in: pane, seed: pane.agentSeedFromSelectedTab(), select: false, split: direction,
+        let layout = pane.workspace?.layoutModel, sizingPolicy = LayoutSizingCoordinator.splitPolicy(daemon: pane.daemon, layoutModel: layout)
+        let shown = sizingPolicy != nil ? nil : layout?.showSplitSizing(splitting: pane.layoutPaneID, axis: direction == .right ? .horizontal : .vertical)
+        let started = pane.services.agentTabs.openTab(in: pane, seed: pane.agentSeedFromSelectedTab(), select: false, split: direction, sizing: sizingPolicy,
                                                       then: { _ in layout?.settleSplitSizing(shown, landed: true) }, failed: { layout?.settleSplitSizing(shown, landed: false) })
         guard started else {
             layout?.settleSplitSizing(shown, landed: false)
@@ -176,11 +176,11 @@ enum NewAtPlacement {
         // surface index is not observed): every wait reads it, as LinkOpener's do.
         let listed = { @MainActor in _ = store.tabListRevision; return locate() }
         let outcome = MoveOutcome()
-        let rowHeight = source.workspace?.layoutModel.newRowHeight(below: source.layoutPaneID) ?? 1000
-        // main-hop-allow: the action's effect already ran in its turn (the tab is made); this tracked work only waits
-        // for the store to list the tab and then sends one daemon move, as NewTabPage.moveToSplit does. Each wakeup is
-        // one locateTab lookup, and both waits end at `listLimit` (DemandTimer).
-        services.registry.track(Task { @MainActor () -> ActionWorkFailure? in
+        let rowHeight = source.workspace?.layoutModel.newRowHeight(below: source.layoutPaneID) ?? 1000, content = source.workspace
+        let previous: ActionWork? = if case .split = op { content?.pendingCreate } else { nil }
+        // main-hop-allow: effect already ran; tracked work waits for store to list tab and moves it.
+        let work: ActionWork = Task { @MainActor () -> ActionWorkFailure? in
+            _ = await previous?.value
             guard await within(listLimit, { listed() != nil }), case let (tab, home)? = listed() else {
                 finished(false)
                 return "new: the new tab did not open"
@@ -218,7 +218,7 @@ enum NewAtPlacement {
             // The tab was made unselected and its move does not focus it: focus it where it landed.
             _ = registry.perform("tab.focus", invocation: onTab)
             return nil
-        })
+        }; if case .split = op { content?.pendingCreate = work }; services.registry.track(work)
     }
 
     /// A move's refusal, which ends its wait (observed).

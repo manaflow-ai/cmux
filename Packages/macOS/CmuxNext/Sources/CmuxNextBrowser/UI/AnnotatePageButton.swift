@@ -36,7 +36,22 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
     static func side(star: CGFloat) -> CGFloat { (star * sideShare * 2).rounded() / 2 }
 
     private func applyImage(star: CGFloat = OmnibarStyle.starIconSize) {
-        image.glyph = NSImage.icon(.computeruseClick, size: Self.side(star: star))
+        // chrome-icons: allow cmux Annotate Page pointer (Chrome has no such control)
+        image.glyph = NSImage.icon(.computeruseClick, size: OmnibarStyle.annotateIconSize ?? Self.side(star: star))
+    }
+
+    /// From the pointer's plate to the star's in the bar's stack: Chrome's 2 pt between two location bar buttons,
+    /// half the stack's own spacing (Lucas 2026-12-05: "make the icons closer together"). The two plates never
+    /// overlap: both can show at once, the pointer's while Annotate Page is on and the star's under the pointer
+    /// ("they are literally inside each other").
+    static let starSpacing: CGFloat = 2
+    /// The room after `view` in the stack `stack` of the bar's trailing buttons.
+    static func spacing(after view: NSView, in stack: NSStackView) -> CGFloat {
+        (view is AnnotatePageButton || view is CloudEgressButton) ? starSpacing : stack.spacing
+    }
+    private func applySpacing() {
+        guard let stack = superview as? NSStackView, stack.arrangedSubviews.contains(self) else { return }
+        stack.setCustomSpacing(Self.starSpacing, after: self)
     }
 
     override init(frame: NSRect) {
@@ -57,7 +72,11 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         setAccessibilityIdentifier("cmux.browser.annotatePage")
         toolTip = Strings.toolbarDesignMode
         hover = PointerHover(self) { [weak self] _ in self?.paintFill(animated: true) }
-        density.update { [weak self] in self?.applyImage(star: OmnibarStyle.starIconSize) }
+        density.update { [weak self] in
+            self?.applyImage(star: OmnibarStyle.starIconSize)
+            self?.applySpacing()
+            self?.needsDisplay = true
+        }
         density.start()
     }
 
@@ -99,6 +118,7 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applySpacing()
         hover?.refresh()
         if window != nil { needsDisplay = true }
     }
@@ -108,11 +128,17 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
         performWithTheme {
-            // colour-allow: the pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen
-            image.contentTintColor = isOn ? NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) : OmnibarStyle.iconInk
+            // The pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen.
+            let pick = NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) // colour-allow: Annotate Page's pick blue
+            image.contentTintColor = isOn ? pick : OmnibarStyle.inBarIconInk(for: self)
         }
     }
 

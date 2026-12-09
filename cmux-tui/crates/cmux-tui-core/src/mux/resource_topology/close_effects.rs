@@ -24,12 +24,15 @@ impl Mux {
             .effect_slots(&path)?
             .workspace
             .context("topology close target has no workspace")?;
+        let close_sizing =
+            crate::CloseSizingPolicy::from_fields(intent.get("fields").and_then(Value::as_object));
         self.commit_resource_close_with(
             operation,
             Some(workspace),
             idempotency_key,
             operation_name,
             fingerprint,
+            close_sizing,
             move |state, _| self.effect_slots_in_state(state, &path),
         )
     }
@@ -51,6 +54,7 @@ impl Mux {
             idempotency_key,
             operation_name,
             fingerprint,
+            None,
             move |state, _| {
                 anyhow::ensure!(state.surfaces.contains_key(&surface), "content disappeared");
                 let pane = state.pane_of(surface).context("content has no pane")?;
@@ -92,6 +96,7 @@ impl Mux {
             idempotency_key,
             operation_name,
             fingerprint,
+            None,
             move |state, registry| {
                 if guard.requires_unplaced() {
                     // A terminal with no durable host has no keep mark to
@@ -228,6 +233,7 @@ impl Mux {
                 &state,
                 &notifications,
                 mutation.origin != terminal_reap::END_TERMINALS_MUTATION_ORIGIN,
+                None,
             )?;
             (target, plan)
         } else {
@@ -438,8 +444,13 @@ impl Mux {
             Some(emptied) => emptied.was_active && !projected.workspaces.is_empty(),
             None => selection_before != active_tree_selection(&projected),
         };
+        // Only the workspaces that the detach changed are projected (the ones that held a view
+        // of the terminal, and the ones whose focus moved), so the hold and the record of an
+        // exit follow their size. The full projection stays for a detach that closed the
+        // workspace it emptied. Each exit took it before: at 1,500 workspaces it read the whole
+        // stored topology and stated each live value of the session under both locks.
         let mut projection =
-            self.resource_effect_projection_locked(registry, &mut projected, json!({}))?;
+            self.changed_state_projection_locked(registry, state, &mut projected, json!({}))?;
 
         let mut preserved_terminal = false;
         projection.patch.changes.retain(|change| match change {
@@ -495,6 +506,8 @@ impl Mux {
             changed_screens,
             selection_resync,
             workspace_close: workspace_close.map(|emptied| emptied.close),
+            restates_all: projection.restates_all,
+            restated: projection.restated,
         }))
     }
 
@@ -529,6 +542,7 @@ impl Mux {
         idempotency_key: &str,
         operation_name: &str,
         fingerprint: &Value,
+        close_sizing: Option<crate::CloseSizingPolicy>,
         resolve_slots: impl FnOnce(&State, &WorkspaceRegistry) -> anyhow::Result<EffectSlots>,
     ) -> anyhow::Result<CommittedResourceClose> {
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
@@ -558,6 +572,7 @@ impl Mux {
             &state,
             &notifications,
             true,
+            close_sizing,
         )?;
         // A tab, pane or screen close that keeps its workspace changes that
         // workspace only: project it alone, as a create does, so the close's
@@ -668,6 +683,7 @@ impl Mux {
         committed.commit
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn resource_close_plan_locked(
         &self,
         operation: ResourceOperation,
@@ -676,6 +692,7 @@ impl Mux {
         state: &State,
         notifications: &TreeDecorations,
         close_emptied_workspaces: bool,
+        close_sizing: Option<crate::CloseSizingPolicy>,
     ) -> anyhow::Result<ResourceClosePlan> {
         let selection_before = active_tree_selection(state);
         let mut projected = state.clone();
@@ -840,6 +857,14 @@ impl Mux {
                     "close target surface {surface} remained attached"
                 );
                 split_index_changed |= changed;
+            }
+            if let Some(policy) = close_sizing {
+                crate::state::layout_sizing::apply_close_sizing(
+                    state,
+                    &mut projected,
+                    &changed_screens,
+                    policy,
+                );
             }
         }
 

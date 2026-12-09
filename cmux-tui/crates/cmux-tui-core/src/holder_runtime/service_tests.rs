@@ -182,3 +182,24 @@ fn a_dead_or_zombie_shell_is_gone_and_a_running_one_is_not() {
     assert!(!shell_gone(i32::try_from(std::process::id()).expect("pid")));
     assert!(!shell_gone(0));
 }
+
+/// A holder outlives every daemon that links it: after a restart or an
+/// update its parent is launchd and the daemon that started it is gone.
+/// Its `--owner` mark must not name that daemon's pid, or `ps` shows a live
+/// holder that keeps every terminal of the session as an orphan of a dead
+/// process, and ending it ends every terminal it keeps. The mark names the
+/// app and tag, which a restart keeps:
+/// the same for each daemon of the app, so a holder started by one daemon
+/// carries the mark the next daemon would give it.
+#[test]
+fn a_holders_owner_mark_names_the_app_and_never_a_daemon_pid() {
+    let [flag, holder] = launch::owner_args();
+    assert_eq!(flag, "--owner");
+    assert!(!holder.contains('@'), "the holder's mark names no daemon pid: {holder:?}");
+    let (app, tag) = holder.split_once(':').expect("<bundle>:<tag>");
+    assert!(!app.is_empty() && !tag.is_empty(), "{holder:?}");
+    // The terminal hosts keep `<bundle>:<tag>@<daemon pid>`: the holder's mark
+    // is the same app and tag, so `--owner <bundle>:` finds both.
+    let [_, host] = crate::terminal_host_runtime::host_owner_args();
+    assert_eq!(host, format!("{holder}@{}", std::process::id()));
+}

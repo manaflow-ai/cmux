@@ -433,7 +433,7 @@ public protocol WorkspaceCreationBackend: AnyObject {
     /// Tab kinds the phone shows but can't open on `macID` now, each with why (an
     /// older Mac without browser streaming, agents not connected yet).
     func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)]
-    /// The Mac's agents and models for a new agent chat, with what a phone can't start.
+    /// The Mac's agents and models for a new agent chat, with what the Mac can't run now.
     func agentCatalog(on macID: String) async throws -> AgentCatalog
     /// Opens a tab on the Mac and returns it once the Mac lists it.
     func createTab(_ kind: NewTabKind, in workspace: Workspace) async throws -> WorkspaceTab
@@ -689,10 +689,25 @@ public final class WorkspaceCreator {
 
     /// The Mac's distinct workspace folders, most recent activity first (at
     /// most `limit`): one pass over the workspaces, then a sort of the folders.
+    /// A list of this many workspaces reads its recent folders at most once every `seenInterval`
+    /// seconds (`seenDirectories`).
+    static let seenPacedRows = 1_000
+    static let seenInterval: TimeInterval = 1
+    @ObservationIgnored private var seenReadAt: TimeInterval = 0
+
     private func seenDirectories(on macID: String, limit: Int) -> [String] {
         let workspaces = store.workspaces
         let (revision, pending) = (store.workspacesRevision, store.pendingWorkspaceIDs)
-        if let cache = seenCache, cache.macID == macID, cache.revision == revision, cache.pending == pending { return cache.directories }
+        if let cache = seenCache, cache.macID == macID, cache.pending == pending {
+            if cache.revision == revision { return cache.directories }
+            // A long list on a busy Mac changes every frame (a title, an agent's state), and each
+            // change read every row again for a menu's few folders. They are read at most once
+            // an interval there; a short list is read on every change, as before.
+            if workspaces.count >= Self.seenPacedRows, ProcessInfo.processInfo.systemUptime - seenReadAt < Self.seenInterval {
+                return cache.directories
+            }
+        }
+        seenReadAt = ProcessInfo.processInfo.systemUptime
         var newest: [String: Date] = [:]
         for ws in workspaces where ws.macID == macID && !ws.directory.isEmpty && !pending.contains(ws.id) {
             if let known = newest[ws.directory], known >= ws.lastActivityAt { continue }
@@ -787,9 +802,9 @@ public final class WorkspaceCreator {
     /// What a plain tap on New Workspace makes on a Mac (Aziz, 2026-11-17: an agent chat,
     /// not a terminal): a chat with the Mac's default agent (`""`, else the first agent it
     /// offers) in its most recent project folder that is open on the Mac now, the same start
-    /// as New Agent Chat › that folder. A terminal at the default folder when the Mac can't
-    /// start an agent from a phone now, or has no such folder (a chat never starts in the
-    /// home folder, and the Mac refuses a folder it has no workspace in).
+    /// as New Agent Chat › that folder. A terminal at the default folder when the Mac's agents
+    /// aren't connected now, or it has no such folder. Only the default: New Agent Chat › any
+    /// folder, the home folder too, starts there (T45: the phone refuses no folder).
     public func tapStart(on macID: String) -> NewWorkspaceTap {
         let options = options(on: macID)
         let terminal = NewWorkspaceTap(start: .terminal, directory: nil)
@@ -806,8 +821,9 @@ public final class WorkspaceCreator {
         return NewWorkspaceTap(start: .agent(harness), directory: folder)
     }
 
-    /// Whether an agent chat may start in `path`: not the home folder or above it
-    /// (`~`, `/`, `/Users/<name>`, `/var/root`), as the Mac's own guard says.
+    /// Whether `path` is a project folder, not the home folder or above it (`~`, `/`,
+    /// `/Users/<name>`, `/var/root`): what a default start (a plain tap, a new task) picks first.
+    /// Never a refusal; a chat the person starts in the home folder gets the Mac's own question.
     nonisolated public static func isProjectFolder(_ path: String) -> Bool {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(separator: "/").map(String.init)
@@ -1126,7 +1142,10 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
 
     public func options(on macID: String) -> WorkspaceCreationOptions {
         let agents = offersAgents ? (offersAgentChats ? ["", "claude", "codex"] : ["claude", "codex"]) : []
-        return WorkspaceCreationOptions(directories: true, agents: agents, browser: true, cloneFromGit: false)
+        // A Mac that starts agent chats starts them in any of its folders (a live Mac with the app
+        // tab start): Browse Folders… offers New Agent Chat there.
+        return WorkspaceCreationOptions(directories: true, agents: agents, browser: true, cloneFromGit: false,
+                                        agentsInAnyFolder: offersAgents && offersAgentChats)
     }
 
     public func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace {
@@ -1211,14 +1230,20 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                 AgentHarnessChoice(id: "claude-work", name: "Claude Code (work)", family: "claude"),
                 AgentHarnessChoice(id: "claude-review", name: "Claude Code (review)", family: "claude"),
                 AgentHarnessChoice(id: "claude-docs", name: "Claude Code (docs)", family: "claude"),
-                AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
+                // A launcher the Mac can't run: the Mac's own reason, not a phone rule.
+                AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: "codex isn't installed on this Mac"),
             ])
         }
-        // As a Mac's acpmux lists them: each model's efforts, the modes a phone may start, and
-        // what the agent's chats reported (mode names). No Fast mode: a phone may not set it.
+        // As a Mac's acpmux lists them: each model's efforts and every mode the agent's chats
+        // reported, by the Mac's names. The phone offers all of them (T45).
         let claudeEfforts = ["low", "medium", "high", "xhigh", "max"]
         let modes = [AgentSettingChoice(id: "default", name: "Manual", detail: "Always ask before making changes"),
-                     AgentSettingChoice(id: "plan", name: "Plan", detail: "Create a plan before making changes")]
+                     AgentSettingChoice(id: "acceptEdits", name: "Accept edits", detail: "Automatically accept all file edits"),
+                     AgentSettingChoice(id: "plan", name: "Plan", detail: "Create a plan before making changes"),
+                     AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions", detail: "Accepts all permissions")]
+        let codexModes = [AgentSettingChoice(id: "ask", name: "Ask", detail: "Asks before every command and every edit"),
+                          AgentSettingChoice(id: "agent", name: "Agent", detail: "Edits and runs commands in the workspace; asks to go outside it"),
+                          AgentSettingChoice(id: "agent-full-access", name: "Agent (full access)", detail: "Edits and runs anything without asking")]
         return AgentCatalog(harnesses: [
             AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
                                models: [AgentModelChoice(id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: claudeEfforts, defaultEffort: "high",
@@ -1230,12 +1255,14 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
                                                          shortName: "Opus 5", isCurrent: false),
                                         AgentModelChoice(id: "claude-opus-4-8", name: "Claude Opus 4.8", efforts: ["low", "medium", "high"],
                                                          defaultEffort: "high", shortName: "Opus 4.8", isCurrent: false)],
-                               defaultModel: "opus", askingModes: ["default", "plan"], reportedModes: modes),
+                               defaultModel: "opus", reportedModes: modes),
             AgentHarnessChoice(id: "claude-cr", name: "Claude Code Router", family: "claude",
                                models: [AgentModelChoice(id: "gpt-5.5", name: "GPT-5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
                                         AgentModelChoice(id: "kimi-k2", name: "Kimi K2")],
-                               defaultModel: "gpt-5.5", askingModes: ["default", "plan"], reportedModes: modes),
-            AgentHarnessChoice(id: "codex", name: "Codex", family: "codex", unavailableReason: AgentCatalog.refusedReason),
+                               defaultModel: "gpt-5.5", reportedModes: modes),
+            AgentHarnessChoice(id: "codex", name: "Codex", family: "codex",
+                               models: [AgentModelChoice(id: "gpt-6-astra", name: "GPT-6 Astra", efforts: ["low", "medium", "high"], defaultEffort: "medium")],
+                               defaultModel: "gpt-6-astra", reportedModes: codexModes),
         ])
     }
 

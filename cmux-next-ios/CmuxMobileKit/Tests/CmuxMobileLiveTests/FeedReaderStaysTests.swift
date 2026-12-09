@@ -46,7 +46,7 @@ import UIKit
         static func endUpdates(_ window: UIWindow) async {
             for _ in 0 ..< 8 {
                 window.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(16)) // test: one main-queue turn for a table update to end (counted in turns, not time)
             }
         }
     }

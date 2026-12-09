@@ -169,8 +169,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | Method + path | Body / result |
 | --- | --- |
 | `POST /v1/devices` | `{deviceId, kind, name, teamId, wgPublicKey?, machineId?, siblingDeviceIds?}` → `{device:{deviceId,ownerUserId,teamId,kind,name,wgPublicKey,machineId?,createdAt,updatedAt,lastSeenAt}}` (upsert; caller must be a team member; a deviceId owned by another user is `403 not_owner`). `machineId` (added 2026-10-21, "Machine id" above; every Mac list, `hello` and `presence` carries it, and omits the key for a Mac that has none) is a Mac's only: 32 lowercase hex digits, else `400`; omitted keeps the stored one. `siblingDeviceIds` (with `machineId`, at most 16 UUIDs) are the device ids of other cmux builds found on the same Mac (their `device-id` files): each that is a Mac of the caller with no machine id yet gets this one, so a deleted build's record is listed as that computer's; another owner's device, a phone or a Mac that reported its own machine id is never changed |
-| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
-| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
+| `GET /v1/teams/:teamId/macs` | → `{macs:[{deviceId,name,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs registered in `teamId` (caller must be a member). Changed in 0.10.0: a teammate's Macs are never listed (before, every Mac of the team was), so `ownerUserId` is always the caller |
+| `GET /v1/me/macs` | → `{macs:[{deviceId,name,teamId,online,lastSeenAt,ownerUserId,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (`quietMs` added 2026-11-21: "Mac freshness"; `awake`, `lastPingAgeMs` added in 0.21.0: "Mac liveness"; `offlineReason`, `offlineAt` 2026-12-04: "Why a Mac is offline"): the caller's own Macs (registered by the caller, the only Macs v1 lets it dial) in every team the caller still belongs to and in its personal space, with presence from the caller's hub. Added in 0.5.0 so a phone finds its Mac whichever team either side has selected; the app polls it (every 30 s while its active team has an online Mac; while it has none, every 4 s for a minute, then doubling back to 30 s; a request that fails backs off 8, 16, 32, then 60 s and never counts as "no Mac online"; a presence frame or network change looks at once but keeps the backoff, wakes in a row spaced 4, 8, 16, then 30 s apart; `MacDiscoveryPoll`) and moves to the team of an online Mac. `502 membership_unavailable` when Stack cannot list the caller's teams |
 | `GET /v1/teams/:teamId/prefs` | → `{color, emoji, transparent}` for the caller (per user per team; `transparent` added in 0.12.0, always `false` without an icon) |
 | `PUT /v1/teams/:teamId/prefs` | `{color?: "#RRGGBB", emoji?: string\|null, transparent?: boolean}`. `emoji` is the avatar glyph: `null` = automatic (team initial), `""` = none (color only), otherwise exactly one grapheme (letter, digit, symbol or emoji; not whitespace). `transparent` (0.12.0) draws that grapheme with no background; `true` needs one (`400` otherwise; `false` is always accepted), `color` stays stored as the fallback for clients that predate it, an `emoji` change to `null` or `""` turns it off, and a PUT that sets `color` without `transparent` (any older build) turns it off. Answers the stored `{color, emoji, transparent}` |
 | `POST /v1/teams` | `{name}` (1 to 64 characters, trimmed, no control characters; 3 a minute per user) → `{team:{id,name}}`: creates a Stack team with the caller as creator and first member, using the project's server key (Stack refuses client-side team creation), then grants the caller `team_admin` so the web team settings treat them as its admin. If that grant fails, the team is deleted again and the route answers `502 team_create_failed`. `503 team_creation_unavailable` when the Worker has no server key for the caller's project; `403`/`502 team_create_failed` when Stack refuses. New clients list, create, rename and delete teams through the web team API (`/api/teams`, docs/team-settings-and-invites.md); this route stays for older builds. |
@@ -184,7 +184,8 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through the account Worker (`AuthConfig.accountDeletionBaseURL`, chosen by the build's Stack project): `DELETE https://account-api.cmux.dev/api/account` for the production project (Release, Production, TestFlight, AppStore), `DELETE https://account-api-staging.cmux.dev/api/account` for the development project (Debug, Demo, TestFlightStaging). Delete Account asks the same Worker `GET /api/account/deletion-check` before it confirms. Both take the same headers (`Authorization: Bearer <access>`, `X-Stack-Refresh-Token`). The Worker's DELETE answers `202 {ok, deletionScheduled, jobId}` as soon as it has accepted the deletion (the account is blocked from then on, then deleted in the seconds after, the Stack user first); the app signs out on it. Its other answers are cmux.com's JSON. cmux.com's routes, which older builds call, stay in place: removing them is Lawrence's and Leo's call |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `POST /v1/diagnostics/telemetry` | A batch of the phone's telemetry records (0.21.0; "Telemetry" below) → `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?:"export_disabled"\|"telemetry_disabled"}`. Stack bearer optional: without one only a small anonymous batch (20 records, 8 KB) is taken; a bearer that does not verify is `401`. `400` for a bad envelope, `413` `payload_too_large` / `too_many_records`, `429` `rate_limited`, `502 user_unavailable` and `503 dedupe_unavailable` (both retried) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0, `mailbox-withdraw-v1` from 0.20.0, `telemetry-v1` and `mac-liveness-v1` from 0.21.0, and `telemetry:{enabled,sample_every}` (0.21.0) is the remote kill switch and sample dial; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -265,8 +266,8 @@ not heard past `GONE_MS` with 4005 `silent` (reconnect: it is not a removal;
 hubs before 2026-11-29 sent 4002 `silent`, which hostd reads as a lost
 connection too).
 
-- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?,offlineReason?,offlineAt?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below; `offlineReason`, `offlineAt`: "Why a Mac is offline" below)
-- server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
+- server → client on connect: `{"type":"hello","you":deviceId,"macs":[{deviceId,name,online,lastSeenAt,ownerUserId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}]}` (the user's own Macs in the socket's team; `quietMs`: "Mac freshness" below; `awake`, `lastPingAgeMs`: "Mac liveness" below; `offlineReason`, `offlineAt`: "Why a Mac is offline" below)
+- server → the user's sockets of the Mac's team: `{"type":"presence","mac":{deviceId,name,online,lastSeenAt,machineId,quietMs?,awake?,lastPingAgeMs?,offlineReason?,offlineAt?}}` (`machineId` added 2026-10-21; `quietMs` added 2026-11-21, "Mac freshness" below; `awake` and `lastPingAgeMs` added in 0.21.0, "Mac liveness" below; also in `hello.macs`, and sent again when a registration gives an older build its machine id); a deleted Mac's last presence adds `"removed":true` (0.7.0), and clients drop it from their lists
 - client → server → peer: `{"type":"signal","to":deviceId,"from":deviceId,"sessionId":uuid,"payload":P}`.
   A `from` other than the socket's own deviceId is refused with `bad_request`.
   On every forwarded signal the DO sets `"fromUserId": <sender's Stack userId>`,
@@ -482,6 +483,37 @@ without waking, so this costs nothing per ping.
   age at send time; it says nothing about later silence. The phone reads a
   fresh listing (the next `hello` or Mac route) to learn it again.
 - The hub's `online` and its rules for closing sockets do not change.
+
+### Mac liveness (API 0.21.0, `mac-liveness-v1`, backward compatible)
+
+The hub already judges whether a Mac was awake when a phone reports a connectivity incident ("Connectivity
+incidents" below). The phone's connection ledger (docs/OBSERVABILITY.md) needs the same verdict to excuse time
+the Mac spent asleep, so every Mac listing that carries `quietMs` (`hello`, `presence`, the two Mac routes and the
+bootstrap) now also carries, for an **online** Mac only:
+
+- `awake`: `true` when the Mac's open socket sent an application `ping` within 45 s (`ALIVE_WITHIN_MS`, three
+  15 s intervals); `false` when the socket pings but went quiet (a sleeping Mac keeps it half open); `null` when
+  it never pinged (a host that predates the pings, or a connect that has not pinged yet: a connect alone proves
+  nothing, a dark wake connects and goes back to sleep). Only the open socket speaks: an earlier socket's ping
+  says nothing about a reconnected Mac.
+- `lastPingAgeMs`: the hub's own age of that ping, at most 600000; absent when `awake` is `null`.
+
+It is the incident desk's rule, not a copy: both call `macVerdict` (`src/connectivity-alerts.ts`), with `since` =
+now minus 45 s here, and the incident's own window there. An offline Mac carries neither field (the phone reads
+`online:false`), and a hub that predates them sends neither: clients treat a missing field as no verdict. Old
+clients ignore both.
+
+**Pushed, not polled.** A `presence` frame is sent when the verdict flips awake to asleep, without waiting for the
+socket to close (the hub closes a pinging Mac's socket 90 s after its last ping, `GONE_MS`, and phones then hear
+it offline), and once more if the same socket pings again and the hub happens to look. Pings are answered by the
+runtime without waking the hub, so the hub cannot see the flip as it happens. It looks where it already wakes
+(an alarm for the reap, a request, a connect) and adds one alarm chain, only while a phone socket of the Mac's
+team is open: at the last ping plus 46 s, and again after each look that found the Mac awake. No phone
+listening, no extra alarm. **Staleness bound:** a flip is pushed at most about 1 s after the first look past the
+45 s mark, so within 46 s of the Mac's last ping when a phone is listening, and otherwise only on the next listing
+or at the 90 s reap. A frame says nothing about later silence or a later ping, so the phone treats `asleep` as
+holding for 120 s after the hub last said it (its Mac list refreshes at least every 30 s while a Mac is online),
+then as unknown.
 
 ### Why a Mac is offline (`going_offline`; added 2026-12-04, backward compatible)
 
@@ -1176,6 +1208,13 @@ channel its own SCTP stream:
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
   Output, attach streams, `acpmux` and `file` stay bulk.
+- **Probe.** A side that asks whether the link is alive (the app's
+  heartbeat, `Link::probe`) pings on the main stream. When that pong is
+  500 ms late (a quarter of a shorter timeout) and the link has the lane, it
+  pings on the lane too, and the lane's pong, like any frame from the peer,
+  answers the probe: a ping behind what the main stream's transport already
+  took (an upload through a narrow relay) is not a dead link. No wire
+  change: each side already answers a ping on the stream it arrived on.
 
 ### Media session (`webrtc-media`; added 2026-10-19, backward compatible)
 
@@ -1282,27 +1321,38 @@ from the Mac to the phone; a `browser` channel claims it (below).
 Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
 (default deny; anything else is refused with `close {code:"unknown_service"}`):
 
-- `daemon`: splice to the cmux-tui session socket (protocol v12 JSON lines),
-  filtered per line by a command allowlist (read/watch, terminal attach/input/
-  resize, workspace/tab list/create/close/select, conversation and question
-  commands). Command-bearing params such as spawn argv are denied.
-  `new-conversation-tab` is allowed only for an `agent_session` tab. The Mac
-  sets its `host` to its own agent tab host, and refuses any other host,
-  source or field.
+- `daemon`: splice to the cmux-tui session socket (protocol v12 JSON lines).
+  An approved phone sends any command and field the Mac app sends, `argv`,
+  `cwd` and `env` included (T45, 2026-12-06; SECURITY.md "An approved phone
+  has the Mac app's rights"). hostd still refuses a line that claims another
+  identity (`origin`, a credential, another device's projection) and the
+  identity commands and operations (`client-hello`, `pairing-response`,
+  `conversation-agent-token`, `conversation-bind`, `page-credential`,
+  `origin.confirmation.issue`, `pairing_request.resolve`), and the daemon
+  keeps incognito workspaces from it (SECURITY.md `daemon`). A machine peer
+  keeps the pre-T45 allowlist (`machine_policy.rs`).
+  `new-conversation-tab` on an `agent_session` tab gets the Mac's own agent
+  tab host as its `host` when the phone names none.
   `agent-session-start` (`agent-session-start-app-tab-v1`) starts an unbound
   agent tab of this Mac's app from the phone, as the Mac's own first send
   would: the phone's first prompt to any agent tab of the Mac, with nothing
   done on the Mac. The phone sends `{surface, harness?, model?, cwd?,
-  home_confirmed?}`; hostd adds `app_host`, this Mac's own agent tab host, and
-  refuses any other field (`app_host`, `vm_kind`, `mode`, credentials, Cloud
-  routes, hosted MCP servers) or a Mac app without that host (`unavailable`).
+  home_confirmed?}`, or any other field the daemon's `agent-session-start`
+  takes from the Mac app (an older Mac refuses every other field); hostd adds
+  `app_host`, this Mac's own agent tab host, and answers `unavailable` when the
+  Mac app has no such host. `agent-session-trust {surface, cwd, level?,
+  home_confirmed?}` gets the same `app_host` when the phone names none
+  (`agent-session-trust-app-tab-v1`), so the phone's Trust Folder for that tab
+  lands in the acpmux the start reads trust from.
   The daemon starts acpmux `session/new` with no policy (the person's default
   permission mode, as on the Mac), in `cwd` or else the store's start folder
   for the tab's workspace, binds the session to the tab and answers `{surface,
   session, harness, conversation, timings_ms}`. Refusals the phone acts on:
   `agent_session.bound` with `data.session` (the Mac started it first: attach
   to that session), `agent_session.untrusted_folder` with `data.cwd` (ask the
-  person, answer acpmux `acp.trust.set`, start again),
+  person, answer `agent-session-trust` with `level` on this line, or acpmux
+  `acp.trust.set` on a Mac without `agent-session-trust-app-tab-v1`, start
+  again),
   `agent_session.home_unconfirmed` with `data.cwd` (ask, then start again with
   `home_confirmed: true`), `agent_session.harness_missing`. Spec:
   cmux-tui/spec/commands.md, agent-session-start.
@@ -1387,15 +1437,16 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   gets `_acpmux/session_changed` (`kind: "created"`) and then `{sessionId}`; a
   refused or timed-out start closes the empty tab. The Mac shows the same tab, since it lives
   in the machine's own store.
-- `file`: `{"path"}` read-only stream of a file inside a workspace root, for artifact preview.
+- `file`: `{"path"}` read-only stream of any file the Mac app can read, for artifact preview
+  (T45, 2026-12-06: no workspace-root confinement for an approved phone; hidden paths,
+  `~/.ssh` and `~/Library` included). A folder macOS protects reads only when cmux has
+  Full Disk Access, as on the Mac (`privacy`; a phone never raises a macOS prompt).
   Any size: data frames until `eof`, up to the size the file had when it was opened. A host
   before 2026-10-28 refuses a file over 64 MiB with `too_large`.
-- `file-preview`: `{"path"}` uses the same authorization and confinement as `file`.
-  With `folders-switch-v1` (2026-12-04, scope word `folders-grant`): for a phone
-  this Mac holds a `folders` grant for, with the switch on, a path outside the
-  workspace roots is served under the `folders` scope (no credential or
-  settings tree, no hidden component, a protected folder only with Full Disk
-  Access; SECURITY.md `file`).
+- `file-preview`: `{"path"}` uses the same authorization as `file`. An older Mac
+  (before T45) confines it to the workspace roots, or with `folders-switch-v1`
+  and a `folders` grant to the `folders` scope (no credential or settings tree,
+  no hidden component).
   Its first data frame is JSON `{"size": <bytes>}`, from the same open descriptor
   used to stream the file. Subsequent data frames contain raw file bytes until `eof`,
   up to that initial size, with no file-size cap. A file truncated while streaming
@@ -1409,8 +1460,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
 - `upload`: `{"name","size","cwd"?}` (`size` a number or a decimal string).
   The phone sends exactly `size` bytes as data frames. The Mac writes them to
   a new file and answers one data frame `{"path","size"}`, then `eof`. With
-  `cwd`, which must be a folder of one of the Mac's tabs or inside a workspace
-  root, the file goes to `<cwd>/.cmux/attachments/phone-<session>/`.
+  `cwd`, any folder the Mac app can write (T45, 2026-12-06; an older Mac
+  takes only a tab's folder or a workspace root), the file goes to
+  `<cwd>/.cmux/attachments/phone-<session>/`.
   Otherwise it goes to the host's uploads folder. Any size is accepted; the
   bytes stream to disk as they arrive. A refusal (`forbidden`, `not_found`,
   `bad_request`, `io`) is answered `{"error","message"}` before the channel
@@ -1506,64 +1558,45 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   it is shown (at its current address), and on a new link it opens only the
   tab on screen, never every tab it holds (transport-verify-20261019.md
   defect 7). `url` must be an allowed address (below; otherwise the channel
-  closes `forbidden`, `not_found` or `bad_request` with the sentence the phone
-  shows as its reason), and a Mac with no browser host refuses with `unavailable`.
-  **Addresses** (2026-10-21, `browser_policy.rs`):
-  - A page one of the Mac's own browser tabs shows (the daemon's
-    `list-workspaces`), and the address a tab was opened at after that check,
-    always loads, whatever its scheme (`file:` anywhere, `chrome:` pages): the
-    phone views what is already on the Mac's screen. `javascript:` and app
-    schemes never load, even then.
-  - Any other address, typed or followed inside the page: `http(s)`,
-    `about:blank`, `data:`, `blob:`, `view-source:` of `http(s)`, and `file:`
-    (`file:///p`, `file://localhost/p`, percent-decoded) inside the folders the
-    Mac shares with the phone, which are the `file` service's roots (Chat
-    Folders and the shareable workspace folders: never home, its parents or
-    `~/.ssh`, `~/Library` and the other credential trees; symlinks resolved).
-    `javascript:`, `chrome:`, `chrome-extension:`, `devtools:`, other `about:`
-    pages, `file:` elsewhere and every other scheme are refused.
-  - A shared file is loaded at its resolved path (hostd forwards
-    `file://<canonical path>`), so a symlink swapped in after the check cannot
-    redirect the load. A page the Mac shows is remembered for the tab; a
-    shared file is checked again each time; its `?query` and `#fragment` are
-    kept. Checks read the daemon once per 2 s at most, and only for `file:`
-    and browser pages, so a page the Mac opened within the last 2 s can be
-    refused once (it loads when asked again).
-  - A refused `rb.navigate` never reaches the host: hostd answers the phone
-    with the rb message `rb.navigate.refused {url, code, reason}`
-    (`code`: `file_not_shared`, `file_missing`, `script`, `browser_page`,
-    `app_scheme`, `malformed`; `reason` an English sentence such as "This file
-    isn't in a folder this Mac shares with your iPhone."). The phone shows the
-    reason over the page, in its own words for a known `code`, and the address
-    bar goes back to the page.
-  - **The host checks every `file:` load itself** (2026-10-22): hostd sends
-    `rb.file_policy {roots, files}` right after its hello, and again when it
-    changes. `roots` are the shared folders; `files` are the pages the Mac showed
-    this tab (each page alone, never its folder). The host's request
-    handler (`OnBeforeBrowse` for navigations and frames,
-    `OnBeforeResourceLoad` for images, iframes, fetch and every other
-    subresource) refuses a `file:` URL whose path, resolved at load time, is
-    not one of `files` or inside one of `roots`. A host with no policy (the
-    Mac app's own remote tabs) loads every file. Known limits: the policy is
-    refreshed when hostd next checks an address (2 s cache), a link the host
-    refuses shows no notice on the phone, and a page restored from the
-    back-forward cache is not checked again by the host (hostd's take-back
-    still applies); a policy is replaced, never
-    removed, and a phone cannot send one (hostd's viewer allowlist). A new
-    host of a `file:` page starts at `about:blank` and hostd navigates it
-    after the policy.
-  - hostd checks the host's `rb.page` too: a page the host went to by itself
-    (a link, a redirect, script) that the rules refuse is not forwarded; hostd
-    sends the host `rb.history back` (or `rb.navigate` to the last shown page
-    when there is no history) and the phone gets `rb.navigate.refused`. After
-    three take-backs with no phone navigation between (and no page that stayed
-    1 s), hostd sends the host to `about:blank` instead (a page that bounces on
-    load, or redirects on to one that does). The frames painted
-    before the host goes back can still reach the phone.
+  closes `bad_request`, or on a Mac before T45 also `forbidden` or
+  `not_found`, with the sentence the phone shows as its reason), and a Mac
+  with no browser host refuses with `unavailable`.
+  **Addresses** (T45, 2026-12-06; SECURITY.md "An approved phone has the Mac
+  app's rights"): an approved phone loads every address the Mac app's own
+  viewer loads, typed or followed inside the page, whatever its scheme:
+  `http(s)`, `about:`, `data:`, `blob:`, `view-source:`, `file:` anywhere
+  (`file:///p`, `file://localhost/p`, percent-decoded; Mac paths such as
+  `/Users/...` become `file:` URLs), `chrome:` and `devtools:` pages,
+  `javascript:` and app schemes. hostd sends the host no `rb.file_policy`, so
+  the host loads every file, as for the Mac app's own remote tabs, and hostd
+  takes back no page the host went to by itself. Only an address that does
+  not parse is refused: hostd answers `rb.navigate.refused {url, code:
+  "malformed", reason}`, the phone shows the reason over the page, and the
+  address bar goes back to the page.
+  - A Mac from 2026-10-21 until T45 loaded only the pages its own browser tabs
+    showed, plus `http(s)`, `about:blank`, `data:`, `blob:`, `view-source:` of
+    `http(s)` and `file:` inside the `file` service's roots. It answered other
+    addresses with `rb.navigate.refused` (`code` `file_not_shared`,
+    `file_missing`, `script`, `browser_page` or `app_scheme`), sent the host an
+    `rb.file_policy {roots, files}` that the host's request handler enforced
+    for every `file:` load, and took back pages the host reached by itself
+    that those rules refused. The phone shows those refusals in its own words.
   - An older hostd refuses every address but http, https and `about:blank`
     ("only http, https and about:blank load") and drops other `rb.navigate`
     without an answer. The phone's address bar sends `file:` URLs, Mac paths
-    (`/Users/...` becomes a `file:` URL) and the other schemes as typed.
+    and the other schemes as typed.
+  **Page background** (2026-12-06, backward compatible): `rb.page` carries
+  `background`, the page's own background color as `#rrggbb` (lowercase,
+  opaque sRGB), read by the host from the page's properties at load and when
+  they change, never from video frames: `<html>`'s `background-color`, else
+  `<body>`'s when `<html>` has no background image (CSS Backgrounds 3
+  §2.11.2), else the page's `theme-color`, else its color scheme's canvas
+  color (white, or `#121212` dark); a translucent color is blended over that
+  last one. A host that reads it sends the key in every `rb.page`: `null`
+  means supported but not reported yet, and a navigation keeps the last value
+  until the new document reports its own. A host without it leaves the key
+  out, and the phone falls back to its own fill; an older phone ignores the
+  key. hostd forwards it unchanged (remote-tab-protocol.md, `rb.page`).
   **Keyboard** (2026-10-21): the phone types into the page with rb input events on
   the input lane: text as `ime_commit`, Return, Tab, Backspace, Escape and arrows
   as `key` down/up, and shortcuts as `key` with `modifiers` (Command = 8) and the
@@ -1585,8 +1618,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   viewer answers them): a link that opens a new tab or window
   (`rb.open_tab {request, url, disposition}`: `target=_blank`, `window.open`)
   becomes a phone browser tab in the page's
-  pane (daemon `new-browser-tab {url, pane}`, so only `http(s)` and
-  `about:blank` open), shown unless `disposition` is `background_tab`, and the
+  pane (daemon `new-browser-tab {url, pane}`, any scheme the Mac opens; an
+  older Mac opens only `http(s)` and `about:blank` from a phone), shown unless
+  `disposition` is `background_tab`, and the
   phone answers `rb.open_tab.result {request, tab}` or `{request, refused}`. A
   long press sends a secondary click at that spot (pointer `button` 2) and
   shows the host's `rb.menu.show` of kind `context` as the system menu; rows
@@ -1595,10 +1629,10 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   a tab stay (2026-11-01): the browser host forwards the tabs Chromium opens
   through `OpenURLFromTab` (Open Link in New Tab or Window, Open Image in New
   Tab, Search for, Cmd-click) as `rb.open_tab`, like the page's own popups
-  (`OnBeforePopup`). View Page Source stays off the phone's menu: the host
-  answers it with an `rb.open_tab` of the page's `view-source:` address, which
-  the Mac's viewer opens but `new-browser-tab` refuses from a phone (http and
-  https only). The pick goes back as `rb.menu.result
+  (`OnBeforePopup`). View Page Source is on the phone's menu too (T45): the
+  host answers it with an `rb.open_tab` of the page's `view-source:` address,
+  which `new-browser-tab` opens for an approved phone as it does for the Mac
+  (an older Mac refuses it, and its phone leaves the row out). The pick goes back as `rb.menu.result
   {token, choice: {choice: "command", id}}`, and a menu closed with no pick,
   or one that arrives with no long press waiting (after 1.5 s), as `{choice:
   "cancel"}`. A `<select>` (`rb.menu.show` of kind `select`) shows its options
@@ -1809,39 +1843,42 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `unknown_service`, and the phone keeps that tab mirrored. The phone never
   names a host.
 - `site-data` (2026-11-24, `site-data-handoff-v1`; hq RFD 0089 "Shared
-  sessions", RFD 0125 D7 and D8; consent on the phone 2026-12-04):
-  `{"surface", "url", "trigger"}` (`surface`: the tab key `s<surface>`, or
-  the number) hands the phone the Mac browser tab's cookies and local storage
-  for the tab's own site (registrable domain) only, so the page loads signed
-  in on the iPhone. `trigger` is the person's action on the phone:
-  `open_on_iphone` (their Open on iPhone) or, with `site-data-switch-v1`,
-  `allowed_on_iphone` (a page the Open New Pages rule put on the phone, after
-  the person allowed this Mac's sign-in: Allow in the page's "Use your sign-in
-  from <Mac>?" alert, or Always Allow for that Mac in Settings > Browser >
-  Sign-ins from Macs). The phone opens it only after that consent, never for
-  a Mac whose choice is Never Allow, and only when `version` lists
-  `site-data-handoff-v1` (the Mac's switch is on; off by default). hostd
-  checks the tab is a browser tab `list-workspaces` lists now (as a remote
-  client, so incognito workspaces are hidden) on that site, asks the app to
-  read the store (`need_site_data`, below), refuses an incognito tab or the
-  Agents profile, keeps cookies whose Domain is the site or below it and
-  storage of origins on it, drops expired cookies and caps every expiry at 24
-  hours from the hand-off (session cookies stay session cookies). One data
-  frame, then `eof`: `{"v":1, "site", "url", "handed_at_ms",
+  sessions", RFD 0125 D7 and D8; consent on the phone 2026-12-04; T45
+  2026-12-06): `{"surface", "url", "trigger"?}` (`surface`: the tab key
+  `s<surface>`, or the number) hands the phone the Mac browser tab's cookies
+  and local storage for the tab's own site (registrable domain), so the page
+  loads signed in on the iPhone. The phone opens it per its own choice for
+  that Mac (Settings > Browser > Sign-ins from Macs: the page's "Use your
+  sign-in from <Mac>?" alert, Always Allow or Never Allow), when `version`
+  lists `site-data-handoff-v1`. The Mac's switch (Share Cookies and Site Data
+  on iPhone, `mobile.siteDataHandoff`) is on by default since T45, and
+  hostd counts it on until the app reports otherwise; the
+  `trigger` (`open_on_iphone`, `allowed_on_iphone`) is still sent for older
+  Macs and is no longer required. hostd reads the tab
+  through `list-workspaces` as a remote client, so an incognito workspace's
+  tab is never found, asks the app to read the store (`need_site_data`,
+  below), keeps cookies whose Domain is the site or below it and storage of
+  origins on it (the Agents profile included), and drops expired cookies;
+  cookies keep their own expiry, and there is no count cap; names and values
+  together are at most 2 MiB (`MAX_BYTES`). One data frame,
+  then `eof`: `{"v":1, "site", "url", "handed_at_ms",
   "cookies":[{"name", "value", "domain", "path", "expires_ms"?, "secure",
   "http_only", "same_site"?}], "local_storage": [{"origin",
-  "items":[[key, value]]}]}`. The phone checks the same bounds again (the
-  page on the site, the site's cookies and origins only, 24 hours, the caps)
-  and sets them, HttpOnly, Secure and SameSite as sent, in that Mac's own web
-  data store (`WKWebsiteDataStore(forIdentifier:)`, one per Mac) before the
-  page's first load. Nothing comes back to the Mac (v1).
-  Refusals: no trigger, or another one, `no_person_action`; switch off `off`;
-  not such a tab, or it left the site, the store is incognito or the Agents
-  profile: `forbidden`; not an http(s) address: `bad_request`; over 300
-  cookies, 1,000 storage items or 2 MiB: `too_large`; the app did not answer
-  in 5 s: `unavailable`; a machine peer: `not_offered` (never a Mac or Cloud
-  VM); an older Mac: `unknown_service`. After any refusal the page loads
-  signed out on the phone and stays there (no fall back to the stream).
+  "items":[[key, value]]}]}`. The phone checks the page is on the site and
+  takes the site's cookies and origins only, unexpired, each with its own
+  expiry, within the same 2 MiB (`SiteDataHandOff.bounded`), and sets them,
+  HttpOnly, Secure and SameSite as sent, in that Mac's own web data store
+  (`WKWebsiteDataStore(forIdentifier:)`, one per Mac) before the page's first
+  load. Nothing comes back to the Mac (v1).
+  Refusals: the person turned the Mac's switch off, `off`; not such a tab, or
+  an incognito store: `forbidden`; not an http(s) address: `bad_request`;
+  over 2 MiB: `too_large`; the app did not answer in 5 s: `unavailable`; a
+  machine peer: `not_offered` (never a Mac or Cloud VM); an older Mac: `unknown_service`. A Mac before T45
+  also refuses a missing trigger (`no_person_action`), the Agents profile
+  (`forbidden`) and over 300 cookies or 1,000 storage items (`too_large`),
+  and caps every expiry at 24 hours. After any refusal the
+  page loads signed out on the phone and stays there (no fall back to the
+  stream).
   App control lines: the app says `{"type":"site_data_handoff","enabled"}`
   (the person's switch, on or off, at start and on each change); hostd asks
   `{"type":"need_site_data","request", "surface","site","url"}` and the app
@@ -1849,36 +1886,42 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   "agents_profile","incognito","cookies", "local_storage"}}` or
   `{"type":"site_data_failed","request","reason"}`.
 - `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
-  Mac's cmux app can read, for a paired phone the person allowed on the phone.
+  Mac's cmux app can read, for a paired phone. Since T45 (2026-12-06) no
+  per-phone grant gates it: the phone's first-use alert on each Mac only
+  informs the person, and `list` needs no `grant` first.
   `{"op", ...}`, one data frame, then `eof`:
   - `{"op":"status"}` → `{"v":1, "granted", "home", "full_disk"}`: whether this
-    Mac holds this phone's grant, the Mac's home folder, whether the app has Full
-    Disk Access.
-  - `{"op":"grant", "trigger", "name"?}` records the person's Allow on the phone
-    for this phone's device id and identity key; `trigger` is
-    `allowed_on_iphone` (the alert's Allow, or Allow for that Mac in Settings >
-    Folders on Macs) or `allowed_up_front` (Allow All Macs); `name` is the
-    phone's name for the Mac's list. → the `status` frame.
-  - `{"op":"revoke"}` drops this phone's grant (the person's Don't Allow). →
-    `{"v":1, "granted": false}`.
+    Mac recorded this phone's grant (since T45 it gates nothing), the Mac's
+    home folder, whether the app has Full Disk Access.
+  - `{"op":"grant", "trigger", "name"?}` records the phone for the Mac's list
+    (`trigger` `allowed_on_iphone` or `allowed_up_front`; `name` the phone's
+    name) → the `status` frame; `{"op":"revoke"}` drops it → `{"v":1,
+    "granted": false}`. An older Mac lists folders only for a phone it holds
+    a grant for.
   - `{"op":"list", "path"?, "hidden"?}` one folder: `path` absolute or `~`
     (default `~`), no `..`; `hidden` `"1"` includes dot and hidden items. →
     `{"v":1, "path", "parent"?, "home", "full_disk", "truncated", "entries":
     [{"name", "kind": "folder"|"file"|"link"|"other", "size"?, "modified_ms"?,
-    "hidden", "locked"?: "private"|"privacy"}]}`, folders first, at most 2,000.
-    `path` is the real path (symlinks resolved). `locked` items are listed but
-    never entered: `private` a credential or settings tree, `privacy` a folder
-    macOS protects while the app lacks Full Disk Access. A phone reads an
-    unknown `kind` as `other` and an unknown `locked` word as `private`.
-  Refusals (close codes): the Mac's switch off, `off`; no identity key on the
-  link, `unpaired`; `list` without a grant, `not_granted`; a bad op, a missing
-  or other trigger, a relative path or `..`, `bad_request`; a credential tree,
-  `forbidden`; a protected folder without Full Disk Access, `privacy`; missing,
-  `not_found`; the system refused the read, `unreadable`; a file, `not_a_folder`;
-  a machine peer, `not_offered`; an older Mac, `unknown_service`.
+    "hidden", "locked"?: "private"|"privacy"}]}`, folders first, at most 20,000
+    (of at most 100,000 scanned; `truncated` says more were left out).
+    `path` is the real path (symlinks resolved). `locked: "privacy"` marks a
+    folder macOS protects while the app lacks Full Disk Access; it is listed
+    but not entered, and a phone never raises the macOS prompt. Credential and
+    settings trees (`~/.ssh`, `~/Library`, ...) open like any other folder
+    since T45; an older Mac marks them `private` and never enters them. A
+    phone reads an unknown `kind` as `other` and an unknown `locked` word as
+    `private`.
+  Refusals (close codes): the person turned Let iPhones Browse Folders off
+  (`mobile.phoneFolderAccess`, on by default; hostd counts it on until the
+  app reports otherwise, and off forgets every phone's alert record), `off`; no identity key on the
+  link, `unpaired`; a bad op, a relative path or `..`, `bad_request`; a
+  protected folder without Full Disk Access, `privacy`; missing, `not_found`;
+  the system refused the read, `unreadable`; a file, `not_a_folder`; a machine
+  peer, `not_offered`; an older Mac, `unknown_service`. An older Mac also
+  answers `list` without a grant `not_granted` and a credential tree
+  `forbidden`.
   App control line: the app says `{"type":"folder_access","enabled":bool}` (Let
-  iPhones Browse Folders, on or off, at start and on each change); off forgets
-  every grant.
+  iPhones Browse Folders, on or off, at start and on each change).
 - `surface`: `{"tab", "video"?, "video_tag"?}` a Mac phone tab showing a
   booted iOS simulator, streamed like a browser tab
   (verify/simulator-surface.md). With `cloud-desktop-v1`, `tab` may instead be
@@ -1908,10 +1951,13 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `rb.open`, `rb.close`, `rb.visibility`, `rb.screen`, `rb.vsync`; hostd drops
   every other rb message. Input is `rb` input events in rd `service` input:
   `pointer` `down`/`move`/`up` at `x`, `y` in 0...1 of the simulator's screen
-  (top-left origin, as shown; clamped), `ime_commit` text (at most 4 KiB, no
-  control characters but newline and tab), `key` for `Backspace`, `Enter`,
-  `Tab`, `Escape`, `Delete` and the arrows, and `{"e":"button","button":
-  "home"|"lock"}`; anything else is dropped. A finger left down when the
+  (top-left origin, as shown; clamped), `ime_commit` text, `key` events with
+  their modifiers, and `{"e":"button","button": "home"|"lock"}`: since T45
+  (2026-12-06) hostd forwards every key and text the simulator takes from the
+  Mac's own window, with no phone-only key list. A Mac before T45 takes only
+  `Backspace`, `Enter`, `Tab`, `Escape`, `Delete` and the arrows, without
+  modifiers, and text of at most 4 KiB with no control characters but
+  newline and tab. Anything else is dropped. A finger left down when the
   viewer goes is lifted. At most `CMUX_MOBILE_RB_MAX_TABS` surface hosts run,
   apart from browser hosts, with the same eviction. Under
   `CMUX_MOBILE_CONTROL=stdio` (and `CMUX_MOBILE_SURFACE_HOSTS=1`) hostd asks
@@ -1967,10 +2013,10 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
 | `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
-| `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed only while the person turned it on on the Mac. |
+| `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed while the Mac's Share Cookies and Site Data on iPhone switch is on (on by default since T45). |
 | `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
-| `folders-v1` | hostd `version` | (2026-12-04) The host serves `folders`: a paired phone the person allowed lists the folders the Mac's cmux app can read (SECURITY.md `folders`); listed only while the person's Let iPhones Browse Folders is on. |
-| `folders-switch-v1` | hostd `version` | (2026-12-04) The app reported the Let iPhones Browse Folders switch, on or off, and `file-preview` serves a granted phone under the `folders` scope. Without `folders-v1` beside it the switch is off on that Mac: Browse Folders… says which setting to turn on; with neither, an older Mac, and the phone offers no Browse Folders…. |
+| `folders-v1` | hostd `version` | (2026-12-04) The host serves `folders`: a paired phone lists the folders the Mac's cmux app can read (SECURITY.md `folders`; before T45 only a phone the person allowed); listed only while the person's Let iPhones Browse Folders is on (the default). |
+| `folders-switch-v1` | hostd `version` | (2026-12-04) The app reported the Let iPhones Browse Folders switch, on or off, and `file-preview` serves a granted phone under the `folders` scope (since T45, `file-preview` serves any path the Mac app reads). Without `folders-v1` beside it the switch is off on that Mac: Browse Folders… says which setting to turn on; with neither, an older Mac, and the phone offers no Browse Folders…. |
 | `cloud-mobile-chat-v1` | cmux-tui daemon | On a `cloud-acpmux` carrier hostd requires the Cloud daemon's `identify` to list it before declaring it (phone prompt restrictions). |
 | `conversation-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: conversation tabs read as `conversation` with their record, not `browser`. |
 | `page-tabs-v1` | cmux-tui daemon | Declared in `set-client-info`: page tabs read as `conversation` with their `page` (a phone tab is a simulator tab). |
@@ -2196,12 +2242,13 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
 `direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
 
-## Starting cmux from a phone (`mac-standby-v1`; added 2026-12-04, off by default)
+## Starting cmux from a phone (`mac-standby-v1`; added 2026-12-04, on by default since T45)
 
 When cmux is not running on a Mac (the person quit it, it crashed, or the Mac restarted and nobody
-opened it), a phone the person allowed on that Mac can start it in the background. The Mac setting
-**Let Your Phone Start cmux** (`mobile.startFromPhone`, off by default) turns it on; it applies only
-while `mobile.allowIPhoneConnections` is on and an account is signed in. Security: SECURITY.md
+opened it), a phone the person paired with that Mac can start it in the background. The Mac setting
+**Let Your Phone Start cmux** (`mobile.startFromPhone`, on by default since T45, 2026-12-06; the
+person can turn it off on the Mac) applies only while `mobile.allowIPhoneConnections` is on and an
+account is signed in. Security: SECURITY.md
 "Starting cmux from a phone".
 
 Three parts: a **standby key** that the Mac's hostd makes and registers, a small **helper** (the
@@ -2854,13 +2901,22 @@ answers it on that Mac by typing into the terminal (`send`) while
 `read-screen` shows the question; see SECURITY.md "Answering a terminal
 agent's question from the phone".
 
+A terminal-hosted agent's finished turn (its Stop hook) pushes as kind
+`completed` with `body` its last reply: the daemon's `notification` event
+`message` (the hook's `live_reply`, memory only), else its banner `preview`,
+in words without Markdown syntax, redacted and cut to 200 characters
+(cmux-mobile-host `notify_terminal.rs` `finished_reply`). The phone shows it
+as an agent chat's finished turn ("Claude finished", the reply below), and
+only with Show previews on.
+
 A Claude Code terminal's approval (its PermissionRequest hook, for any tool but
 AskUserQuestion and ExitPlanMode) rides the same way: the `list-notifications`
 row carries `approval` `{harness: "claude", tool, command?, target?,
 description?}` while the agent waits on it (memory only; cmux-tui
 `agent_hook_live_approval`, `session.journal.append` `live_approval`). The
-Feed shows it as a permission card with Allow once (types `1`) and Deny
-(Escape), sent only after its own `list-notifications` request still carries
+Feed shows it as a permission card with Allow once (types `1`), Always allow
+(the dialog's lasting option, when its screen offers one) and Deny (Escape),
+sent only after its own `list-notifications` request still carries
 it and `read-screen` shows its dialog at the bottom of the screen; see SECURITY.md "Answering a terminal agent's
 approval from the phone".
 
@@ -2868,10 +2924,10 @@ approval from the phone".
 
 | Identifier | Kind | Options | Delivery |
 | --- | --- | --- | --- |
-| `cmux.option.<i>` | question (one choice) | foreground, authenticationRequired | the app opens, Face ID, signed answer |
+| `cmux.option.<i>` | question (one choice) | foreground, authenticationRequired | the app opens, answer signed with the phone's approval key |
 | `cmux.answer` ("Answer…") | question | foreground | the app opens on the question |
-| `cmux.allow.once` | permission | foreground, authenticationRequired | the app opens, Face ID, signed allow. No Always allow beside it: as in the Feed (`phoneOptions`), acpmux refuses a lasting grant from a paired phone |
-| `cmux.allow.always` | permission with no single-use Allow | foreground, authenticationRequired | as the Feed (`phoneOptions`): the agent's own options are offered, so the app opens, Face ID, signed allow, and acpmux refuses it (`remote.lasting_grant_refused`). Over the link the phone shows "Allow for this chat on the Mac"; through the mailbox the Mac's signed ack is only `refused`, so it shows "Your Mac didn't accept the reply." |
+| `cmux.allow.once` | permission | foreground, authenticationRequired | the app opens, allow signed with the phone's approval key |
+| `cmux.allow.always` | permission with a lasting option | foreground, authenticationRequired | the app opens, allow signed with the phone's approval key. acpmux decides: the phone offers every answer the Mac offers, and acpmux records the lasting grant only from the owner's paired phone with Full access on, as for the Mac app (T45, 2026-12-06); a permission group's "allow for this chat" stays the Mac's (a group allow counts only as an enrolled Mac's signed one-time allow). A Mac before T45 refuses it (`remote.lasting_grant_refused`): over the link the phone shows "Allow for this chat on the Mac"; through the mailbox the Mac's signed ack is only `refused`, so it shows "Your Mac didn't accept the reply." |
 | `cmux.deny` | permission | destructive, authenticationRequired | background, unsigned reject |
 | `cmux.reply` (text input) | completed, failed, chief | authenticationRequired | background: a prompt to the session, or a Chief message |
 | `cmux.terminal.reply` (text input) | terminal (PR B) | authenticationRequired | background: input to the terminal |
@@ -3006,7 +3062,7 @@ muted the Mac. A Mac with more than 20 boxes splits one event:
   conversationId?, tabId?, notificationId?}, action: {type: "option" |
   "answers" | "allow" | "deny" | "text", optionId?, answers?, text?},
   approval?, nonce, issuedAt, expiresAt, sig}` where `approval` is the acpmux
-  `_meta.acpmux` decision the phone signed after Face ID (Allow, answers) and
+  `_meta.acpmux` decision the phone signed with its approval key (Allow, answers) and
   `sig` is the phone identity signature over `cmux-mobile-reply-v1 \0 mac \0
   phone \0 sha256(canonical JSON without sig)`. The phone uses a 540 s window
   from when the person made the reply (a Retry keeps it, never starts a new
@@ -3152,8 +3208,10 @@ applied it.
 
 ### Terminal replies
 
-The `daemon` policy allows `notification-reply {notification, text, reply_id?}`
-(a ledger id, 1 to 4096 bytes of text and the reply's id, no other field).
+The `daemon` lane takes `notification-reply {notification, text, reply_id?}`
+(a ledger id, non-empty text and the reply's id; over the link the text has
+no phone-only length cap since T45, while a Mac before T45 takes at most 4096
+bytes, the mailbox's own limit).
 The daemon has no such command: hostd answers it itself. It finds the
 notification in the session's ledger (`list-notifications`; gone:
 `not_found`) and applies the text only when:
@@ -3326,15 +3384,22 @@ in-process frontend or a local Unix connection that:
   connected). On Linux it reads `/proc/<pid>/exe` and then checks the pid
   still has the start time of the peer key, which catches pid reuse but not
   an exec after connecting;
-- is not marked `remote`. cmux-mobile-host (and the Mac app's Swift
-  `DaemonLanePolicy` splice) rewrite every phone's `set-client-info` to carry
-  `remote: true` and the link's own device id as `device_id`, so a phone can
+- is not marked `remote`. cmux-mobile-host rewrites every phone's
+  `set-client-info` to carry `remote: true` and the link's own device id as `device_id`, so a phone can
   neither pose as this Mac nor as another phone in the order. The mark is
-  sticky and never published in `size-state`.
+  sticky and never published in `size-state`. cmux-mobile-host also marks
+  each phone and machine daemon connection itself when it opens: its own
+  `set-client-info` (id `cmux-mobile-host-remote-mark`, `remote: true`, the
+  link's `device_id`), answered before any of the phone's lines is written.
+  The daemon judges a line against incognito workspaces when it reads it but
+  runs `set-client-info` later, on the connection's queue, so a phone that
+  sent no `set-client-info`, or whose next line was read first, was not
+  marked yet. A daemon that refuses the mark, or does not answer it in 10 s,
+  closes the channel `unavailable`. The answer goes to hostd, never the phone.
 
 A phone relays no other device, so a relay sub-view it opens
-(`resize-attached-view {view, identity}`) names no user and no device: both
-splices drop `identity.user_id` and `identity.device_id`, and the daemon drops
+(`resize-attached-view {view, identity}`) names no user and no device:
+cmux-mobile-host drops `identity.user_id` and `identity.device_id`, and the daemon drops
 them again for a phone's lane (one accepted from hostd or marked `remote`).
 Such a sub-view gets its own priority key and is never ranked by a `device:`
 token. A sub-view relayed by one of this Mac's own connections keeps its
@@ -3392,9 +3457,9 @@ then use.
   connection, so they cannot count as the attach view's activity by
   themselves.
 
-cmux-mobile-host (and the Mac app's Swift `DaemonLanePolicy` mirror) allow
-these four from a phone. `set-size-policy` and `set-size-counts` stay closed
-to a phone: it changes the Mac-wide preference only.
+cmux-mobile-host forwards these four from a phone, and since T45 also
+`set-size-policy` and `set-size-counts`, as the Mac app sends them (a Mac
+before T45 refuses those two from a phone).
 
 ### Phone
 
@@ -3491,7 +3556,8 @@ as `app_relaunched`, at the time it was last seen.
   whose Mac never pinged (a dark wake's connect, or a host that predates the pings:
   `mac_liveness_unknown`) are kept but never posted, start or end. A phone that could not reach the cmux
   service (`serviceReachable:false`) is always posted. Rollout: until a Mac runs a build with the pings,
-  its incidents are held.
+  its incidents are held. The same verdict reaches the phone in presence (`awake`, "Mac liveness" above), where
+  the connection ledger excuses the time a Mac was asleep (`excused_mac_asleep_ms`) by the same rule.
 - One Durable Object (`ConnectivityAlertDesk`) stores each incident under its own key for a week (at most 100
   per reporter) before answering, and keeps an ordered outbox of Slack calls sent after the answer. A start
   posts one message; its end edits that message and replies in its thread. A resend of a state already seen
@@ -3512,3 +3578,92 @@ as `app_relaunched`, at the time it was last seen.
   teammates hit within 10 minutes is flagged as likely service-side; a phone that could not reach the
   service is flagged as a likely service outage.
 - 10 reports a minute per user (`INCIDENT_LIMIT`).
+
+## Telemetry (API 0.21.0, `telemetry-v1`)
+
+The phone's connectivity, latency, usage and resource records go to Axiom through the Worker
+(docs/OBSERVABILITY.md; the phone side is `CmuxTelemetryUplink`). The field catalogs in
+`contract/telemetry/*.json` are the allowlist: the Worker imports them at build time (`src/telemetry.ts`) and
+`test/telemetry.test.ts` generates its fixtures from the files, so a catalog edit moves both.
+
+### Request
+
+`POST /v1/diagnostics/telemetry`, JSON, at most 64 KB and 100 records (docs/OBSERVABILITY.md "Wire"):
+`{version:1, client:{install_id, session_id, channel, app_version, build, config, simulator, model, os}, records:[{id, kind, at, window_ms?, fields}]}`.
+
+- **Envelope.** `version` must be 1 and `client` valid (UUID `install_id` and `session_id`, `channel` one of
+  `dev|nightly|production`, short words for the rest), else `400`. More than the record cap or more bytes than the
+  cap: `413`. An empty `records` is a `202` with nothing accepted.
+- **Records.** Each record is checked alone against its kind's catalog, and a bad one is refused with a coarse
+  reason while the rest of the batch is accepted: `unknown_kind`, `unknown_field`, `bad_field_type`, `bad_code`
+  (not one short `[a-z0-9_-]` word of at most 40 characters, or not in the catalog's `values`), `out_of_range`
+  (a number that is negative or above the catalog's `max`), `bad_histogram` (not version 1, not 15 counts, a negative or
+  fractional count, a bad `max`), `bad_id`, `bad_time`, `bad_window`, `bad_fields`, `bad_record`. A record the
+  service refuses is not retried by the phone; the answer never echoes a value. Every catalog field is optional.
+- **Response.** `202 {accepted, rejected:[{id,reason,index}], duplicates?, note?}`. `accepted` counts the valid
+  records, duplicates included (a retry is accepted, not exported again).
+
+### Who sends, and who is who
+
+- **Signed in** (a Stack bearer that verifies): the audience is derived from the account's *verified primary email*
+  in Stack, never from the body (`audienceFor`; cached ten minutes per isolate). A verified team-domain account
+  (`manaflow.ai`, `manaflow.com`, `cmux.com`, subdomains too; the connectivity alerts' rule) is `audience: "team"` and its
+  events carry `user_id`; a team-domain agent or service account (`cmux-agent-*`, `CONNECTIVITY_ALERT_EXCLUDED_EMAILS`),
+  a simulator or a Debug build of a team account is `audience: "test"` (with `user_id`), so team dashboards read
+  `audience == "team"` for real phones. Everyone else (an outside or unverified email, look-alike domains) gets
+  neither field and is anonymous by `install_id`. Stack unreachable: `502 user_unavailable`, retried, so no
+  attribution is guessed.
+- **No bearer** (a crash before sign-in): accepted at 20 records and 8 KB, rate limited per IP
+  (`TELEMETRY_IP_LIMIT`, 30 a minute) and per `install_id` (`TELEMETRY_LIMIT`, 30 a minute), events marked
+  `auth: "anonymous"` and never given an audience. Signed in batches are limited per `install_id` and per user
+  with `TELEMETRY_LIMIT`, and never per IP. A bearer that fails verification is a `401`: the phone refreshes its token
+  and resends, it is not downgraded to anonymous.
+- **The anonymous proof (App Attest), decided 2026-12-04: not required in 0.21.0.** `CmuxAppAttest` can prove a
+  request comes from a genuine install of the app, but only after the Worker keeps a verified public key per install
+  (the attestation's certificate chain, receipt and counter), which is a store, two more routes and a client round
+  trip, and App Attest is unavailable in simulators and VMs. The anonymous door's worst case is noise in the
+  `anonymous` slice of a dataset that no alert reads, bounded by the small caps, the per-IP and per-install limits, the
+  catalogs (no free text can pass) and the dedupe. Anonymous events are filtered with `auth == "anonymous"`. Revisit
+  App Attest if that slice shows abuse: the phone would send its key id and assertion in a header, and the Worker
+  would verify it before the anonymous caps apply.
+
+### Dedupe
+
+A record id is claimed in a Durable Object (`TelemetryDedupe`, one per `install_id`, SQLite, ids kept 3 days or
+10 000, whichever is smaller) before the export, so a batch retried after a lost answer is exported once
+(`duplicates` in the answer). If the object cannot answer the Worker returns `503 dedupe_unavailable` and exports
+nothing: the phone's backoff retries, so nothing is lost or counted twice.
+
+### Export
+
+After the answer (`ctx.waitUntil`), one `POST https://api.axiom.co/v1/datasets/<dataset>/ingest` per batch with
+`Authorization: Bearer $AXIOM_TOKEN`. `AXIOM_TOKEN` is a Worker secret, never a var. The dataset follows the
+**backend** environment (`AXIOM_DATASET`, `cmux-ios-telemetry-prod` for ENVIRONMENT=prod, else
+`cmux-ios-telemetry-preview`), not the app channel (`client_channel`). A failed export is logged (status only)
+and dropped: no retry, never a failed request. No `AXIOM_TOKEN`: the batch is validated and answered
+`202 {note:"export_disabled"}`, nothing is remembered, so dev stacks work unchanged.
+
+One event per record: `_time` and `received_at` (the server's clock, the timeline to trust), `at` (the phone's), `kind`,
+`record_id`, `window_ms`, the catalog fields flattened (a `code` is its string, a flag a boolean, a number a number;
+a histogram is its 15 counts as an array plus `<field>_count`, `<field>_max`, `<field>_p50`, `_p95`, `_p99`, the
+percentiles being `LogHistogram.quantile`'s upper bucket bounds, left out when empty), the client block
+(`install_id`, `session_id`, `client_channel`, `app_version`, `build`, `config`, `simulator`, `device_model`,
+`os_version`), and the server's own `colo`, `audience`, `user_id`, `auth` (`bearer|anonymous`), `api_version`,
+`environment`, `source: "client"`. A catalog field named like one of the exporter's keys is exported as
+`field_<name>` (today `app_exit.source` becomes `field_source`).
+
+### Kill switch
+
+`/v1/health` returns `telemetry:{enabled, sample_every}` from the vars `TELEMETRY_ENABLED` (default true) and
+`TELEMETRY_SAMPLE_EVERY` (default 1). The phone checks it and stops, or samples its successes one in `sample_every`; the Worker
+also drops every batch with `202 {accepted:0, note:"telemetry_disabled"}` while it is off, so an old client is
+quiet too. Turn it off with `wrangler deploy --env prod --var TELEMETRY_ENABLED:false` (or edit `wrangler.jsonc`).
+
+### Enabling (operator)
+
+1. Create the datasets `cmux-ios-telemetry-prod` and `cmux-ios-telemetry-preview` in Axiom.
+2. Create an Axiom API token with **ingest only** on exactly those two datasets.
+3. `wrangler secret put AXIOM_TOKEN --env prod` and `--env dev` (the dev Worker also serves production builds and
+   writes `-preview`). Never put the token in `wrangler.jsonc`, a var or a log.
+4. Deploy; the migration `v6` adds the `TelemetryDedupe` class and the two rate limit bindings are new
+   (`TELEMETRY_LIMIT`, `TELEMETRY_IP_LIMIT`: namespace ids 4108/4109 dev, 4208/4209 prod).

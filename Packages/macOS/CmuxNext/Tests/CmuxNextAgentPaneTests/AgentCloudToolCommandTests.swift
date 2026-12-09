@@ -11,6 +11,15 @@ struct AgentCloudToolCommandTests {
         #expect(AgentCloudToolCommand(browser: false, session: "s-1", url: URL(string: "http://localhost:3000")).value == "cloudTool:terminal|s-1")
     }
 
+    @Test func aTerminalCarriesTheCommandTypedForIt() {
+        // A New Tab page's Run in Terminal: the command is the rest of the text, `|` and all, on one line.
+        #expect(AgentCloudToolCommand(browser: false, session: "s-1", typing: " ls -la | head ").value == "cloudTool:terminal|s-1|ls -la | head")
+        #expect(AgentCloudToolCommand(browser: false, session: "s-1", typing: "pwd\nrm -rf x").value == "cloudTool:terminal|s-1|pwd")
+        #expect(AgentCloudToolCommand(browser: false, session: "s-1", typing: "  ").value == "cloudTool:terminal|s-1")
+        // A browser runs nothing.
+        #expect(AgentCloudToolCommand(browser: true, session: "s-1", typing: "ls").value == "cloudTool:browser|s-1")
+    }
+
     @Test func aBrowserCarriesItsWebAddress() {
         #expect(AgentCloudToolCommand(browser: true, session: "s-1").value == "cloudTool:browser|s-1")
         #expect(AgentCloudToolCommand(browser: true, session: "s-1", url: URL(string: "http://localhost:3000/a|b")).value

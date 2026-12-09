@@ -32,7 +32,7 @@ import WebKit
         let signIns = MacSignIns(defaults: defaults)
         let macID = "mac-\(UUID().uuidString.prefix(8))"
         if let choice { signIns.setChoice(choice, for: macID) }
-        let native = NativeBrowserTabs(defaults: defaults, signIns: signIns)
+        let native = NativeBrowserTabs.unsaved(signIns: signIns)
         native.preference = { .phone }
         native.seedWindow = .zero
         let mac = FakeMac()
@@ -269,7 +269,9 @@ import WebKit
         #expect(NativeBrowserPage.signInTitle(macName: "Studio") == "Use your sign-in from “Studio”?")
         let message = NativeBrowserPage.signInMessage(site: "github.com")
         #expect(message.hasPrefix("github.com opens signed in"))
-        #expect(message.contains("24 hours") && message.contains("Always Allow") && message.contains("Don't Allow"))
+        // T45: the cookies keep the Mac's expiry (no 24-hour cap), and the message says so.
+        #expect(message.contains("until they expire") && !message.contains("24 hours"))
+        #expect(message.contains("Always Allow") && message.contains("Don't Allow"))
     }
 
     // MARK: A waiting page moves on
@@ -325,10 +327,12 @@ import WebKit
         let saved = UserDefaults(suiteName: name)!
         saved.removePersistentDomain(forName: name)
         let signIns = MacSignIns(defaults: saved)
+        // The tabs' own database, as the app's is, each change written at once.
+        let tabs = FileManager.default.temporaryDirectory.appending(path: name, directoryHint: .isDirectory).appending(path: "tabs.sqlite")
         let macID = "mac-relaunch-\(UUID().uuidString.prefix(8))"
         var asked = 0
         func make() -> NativeBrowserTabs {
-            let native = NativeBrowserTabs(defaults: saved, signIns: signIns)
+            let native = NativeBrowserTabs(disk: .database(tabs), signIns: signIns)
             native.preference = { .phone }
             native.seedWindow = .zero
             native.siteData = { _, _, url, _ in asked += 1; return SiteDataFrames.signedIn(url) }
@@ -357,9 +361,11 @@ import WebKit
         let saved = UserDefaults(suiteName: name)!
         saved.removePersistentDomain(forName: name)
         let signIns = MacSignIns(defaults: saved)
+        // The tabs' own database, as the app's is, each change written at once.
+        let tabs = FileManager.default.temporaryDirectory.appending(path: name, directoryHint: .isDirectory).appending(path: "tabs.sqlite")
         let macID = "mac-unloaded-\(UUID().uuidString.prefix(8))"
         func make() -> NativeBrowserTabs {
-            let native = NativeBrowserTabs(defaults: saved, signIns: signIns)
+            let native = NativeBrowserTabs(disk: .database(tabs), signIns: signIns)
             native.preference = { .phone }
             native.seedWindow = .zero
             native.siteData = { _, _, url, _ in SiteDataFrames.signedIn(url) }
@@ -391,7 +397,7 @@ import WebKit
 }
 
 /// A Mac's `site-data` frame for a page's site: one HttpOnly sign-in cookie (30 days on the Mac,
-/// 24 hours here), a cookie of another site the phone must drop, and one storage item.
+/// and here), a cookie of another site the phone must drop, and one storage item.
 enum SiteDataFrames {
     static func signedIn(_ url: String) -> Data? {
         guard let host = URL(string: url)?.host() else { return nil }

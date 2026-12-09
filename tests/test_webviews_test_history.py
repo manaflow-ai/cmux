@@ -1594,7 +1594,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(run["env"][key], head["env"][key], key)
         self.assertEqual(steps["Pick this shard's base reds"]["env"]["SHARD_COUNT"], "${{ matrix.shard_count }}")
         self.assertIn('--shard-count "$SHARD_COUNT"', steps["Pick this shard's base reds"]["run"])
-        self.assertIn('env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES', run["run"])
+        self.assertIn('env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES', run["run"])
         self.assertIn('bash "$early/runner/run-webviews-tests.sh"', run["run"])
         pick = steps["Pick this shard's base reds"]["run"]
         # The head's runner, then the merge parent, as the base check does.
@@ -1666,7 +1666,7 @@ class Workflow(unittest.TestCase):
                 (runner / f"result-{i}.json").write_text(json.dumps(found), encoding="utf-8")
             (runner / "run-webviews-tests.sh").write_text(
                 'here="$(dirname "$0")"; n=$(( $(cat "$here/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$here/calls"\n'
-                'printf "%s\\n" "$CMUX_WEB_TEST_FILES" > "$here/files-$n"\n'
+                'if [ -n "${CMUX_WEB_TEST_FILES_FROM:-}" ]; then cat "$CMUX_WEB_TEST_FILES_FROM"; else printf "%s\\n" "${CMUX_WEB_TEST_FILES:-}"; fi > "$here/files-$n"\n'
                 'cp "$here/result-$n.json" "$CMUX_WEB_TEST_RESULTS" 2>/dev/null || echo "{}" > "$CMUX_WEB_TEST_RESULTS"\n',
                 encoding="utf-8")
             compare = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.step_script("Run base reds and compare")],

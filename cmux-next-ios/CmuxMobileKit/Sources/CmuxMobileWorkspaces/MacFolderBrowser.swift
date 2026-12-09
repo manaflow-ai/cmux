@@ -5,11 +5,12 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// Browse Folders…'s two screens on the Workspaces page: the first-use alert ("Allow “cmux” to see
-/// folders on “<Mac>”?", HIG Alerts: a question title, a verb on each button, Don't Allow as the
-/// cancel button on the leading side) and the folder browser sheet. It reads only `folders`, so a
-/// Mac update does not re-run it. `open` makes a workspace in a folder on a Mac: a terminal, or an
-/// agent chat (`agent`) where `startsAgents` says that Mac's agents start from a phone.
+/// Browse Folders…'s two screens on the Workspaces page: the first-use note ("“cmux” Can See
+/// Folders on “<Mac>”", one OK button that goes on to the folders: T14's alert made inform-only by
+/// T45, Aziz: "Everything should be allowed by default.") and the folder browser sheet. It reads
+/// only `folders`, so a Mac update does not re-run it. `open` makes a workspace in a folder on a
+/// Mac: a terminal, or an agent chat (`agent`) where `startsAgents` says that Mac's daemon starts
+/// agent chats in any folder.
 struct MacFolderPrompts: ViewModifier {
     let folders: MacFolderBrowsing
     var startsAgents: (_ macID: String) -> Bool = { _ in false }
@@ -23,11 +24,9 @@ struct MacFolderPrompts: ViewModifier {
                 isPresented: Binding(get: { folders.asking != nil }, set: { if !$0 { folders.asking = nil } }),
                 presenting: folders.asking
             ) { ask in
-                Button("Don't Allow", role: .cancel) { folders.answer(allow: false, to: ask) }
-                    .accessibilityIdentifier("folders.ask.deny")
-                Button("Allow") { folders.answer(allow: true, to: ask) }
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("folders.ask.allow")
+                // The cancel role: every way out of the note (OK, Escape) opens the folders.
+                Button("OK", role: .cancel) { folders.acknowledge(ask) }
+                    .accessibilityIdentifier("folders.ask.ok")
             } message: { ask in
                 Text(Self.message(ask.macName))
             }
@@ -39,19 +38,19 @@ struct MacFolderPrompts: ViewModifier {
             }
     }
 
-    /// "Allow “cmux” to see folders on “Studio”?", as iOS asks for an app's access.
+    /// "“cmux” Can See Folders on “Studio”": a note, not a question.
     static func title(_ macName: String) -> String {
-        String(localized: "Allow \u{201C}cmux\u{201D} to see folders on \u{201C}\(macName)\u{201D}?")
+        String(localized: "\u{201C}cmux\u{201D} Can See Folders on \u{201C}\(macName)\u{201D}")
     }
 
     static func message(_ macName: String) -> String {
-        String(localized: "Browse the folders cmux can open on \(macName) and start a workspace in any of them. Folders with keys and settings, such as .ssh, stay hidden. You can change this in Settings > Folders on Macs.")
+        String(localized: "Browse the folders cmux can open on \(macName) and start a workspace in any of them. You can change this in Settings > Folders on Macs.")
     }
 }
 
 /// The folder browser: a navigation stack of one Mac's folders from its home folder. Folders open
-/// on a tap; files and locked items show but don't open; Open in New Workspace starts a terminal
-/// workspace in the folder on screen, New Agent Chat an agent chat there (any folder, as on the Mac).
+/// on a tap; files and locked items show but don't open; New Terminal starts a terminal workspace in
+/// the folder on screen, New Agent Chat an agent chat workspace there (any folder, as on the Mac).
 struct MacFolderBrowser: View {
     let folders: MacFolderBrowsing
     let session: MacFolderBrowsing.Session
@@ -129,31 +128,8 @@ struct MacFolderPage: View {
                     }
                     .accessibilityIdentifier("folders.more")
                 }
-                if startsAgents {
-                    ToolbarItem(placement: .bottomBar) {
-                        Button {
-                            if let listing { open(listing.path, true) }
-                        } label: {
-                            Text("New Agent Chat")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(listing == nil)
-                        .accessibilityIdentifier("folders.openAgent")
-                        .accessibilityHint(Text("Starts an agent chat in this folder on \(session.macName)"))
-                    }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button {
-                        if let listing { open(listing.path, false) }
-                    } label: {
-                        Text("Open in New Workspace")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(listing == nil)
-                    .accessibilityIdentifier("folders.open")
-                    .accessibilityHint(Text("Starts a terminal workspace in this folder on \(session.macName)"))
-                }
             }
+            .safeAreaBar(edge: .bottom) { openBar }
             // Reads until it has an answer, again and again with backoff while the page is shown
             // (no Try Again: `MacFolderRetry`); leaving the page cancels it.
             .task(id: showsHidden) { await keepReading() }
@@ -228,14 +204,87 @@ struct MacFolderPage: View {
         }
     }
 
+    /// New Agent Chat and New Terminal, the folder on screen's two ways to start a workspace: two
+    /// glass buttons under the list, each its own glass with its whole title. Side by side, capsules
+    /// of one width, when both titles fit, New Terminal the prominent one at the trailing end; else
+    /// one above the other, rounded rectangles of one height, New Terminal on top (a narrow screen, a
+    /// large text size, a longer language). Not toolbar items: a toolbar never wraps or shrinks its
+    /// items, so there a bordered New Agent Chat drew a second fill inside the item's glass and was
+    /// cut to "…", and at large text sizes New Terminal went into the bar's "…" overflow.
+    /// `safeAreaBar` keeps the scroll edge effect under them.
+    private var openBar: some View {
+        ViewThatFits(in: .horizontal) {
+            EqualButtons(axis: .horizontal, spacing: 12) {
+                if startsAgents { agentChatButton }
+                terminalButton
+            }
+            .buttonBorderShape(.capsule)
+            EqualButtons(axis: .vertical, spacing: 10) {
+                terminalButton
+                if startsAgents { agentChatButton }
+            }
+            .buttonBorderShape(.roundedRectangle)
+        }
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    private var agentChatButton: some View {
+        Button {
+            if let listing { open(listing.path, true) }
+        } label: {
+            Text(Self.newAgentChatTitle)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(.glass)
+        .disabled(listing == nil)
+        .accessibilityIdentifier("folders.openAgent")
+        .accessibilityHint(Text(Self.newAgentChatHint(session.macName)))
+    }
+
+    private var terminalButton: some View {
+        Button {
+            if let listing { open(listing.path, false) }
+        } label: {
+            Text(Self.newTerminalTitle)
+                .multilineTextAlignment(.center)
+                .modifier(OnAccentInk())
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        // The accent fill and its ink, a pair: the default accent is white in dark mode, where the
+        // style's own white title vanished on it.
+        .tint(theme.colors.accent.color)
+        .disabled(listing == nil)
+        .accessibilityIdentifier("folders.open")
+        .accessibilityHint(Text(Self.newTerminalHint(session.macName)))
+    }
+
+    static var newAgentChatTitle: String {
+        String(localized: "mobile.folders.newAgentChat", defaultValue: "New Agent Chat", bundle: .module)
+    }
+
+    static var newTerminalTitle: String {
+        String(localized: "mobile.folders.newTerminal", defaultValue: "New Terminal", bundle: .module)
+    }
+
+    static func newAgentChatHint(_ macName: String) -> String {
+        String(localized: "mobile.folders.newAgentChat.hint",
+               defaultValue: "Starts an agent chat in a new workspace in this folder on \(macName)", bundle: .module)
+    }
+
+    static func newTerminalHint(_ macName: String) -> String {
+        String(localized: "mobile.folders.newTerminal.hint",
+               defaultValue: "Starts a terminal in a new workspace in this folder on \(macName)", bundle: .module)
+    }
+
     /// Why some items don't open, and what the Mac left out.
     static func footerLines(_ listing: MacFolderListing, macName: String) -> [String] {
         var lines: [String] = []
         if listing.entries.contains(where: { $0.locked == .privacy }) {
             lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
-        }
-        if listing.entries.contains(where: { $0.locked == .private }) {
-            lines.append(String(localized: "Folders with keys and settings, such as .ssh and Library, never open on iPhone."))
         }
         if listing.truncated {
             lines.append(String(localized: "Showing the first \(listing.entries.count) items."))
@@ -339,7 +388,6 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .private: return String(localized: "Private")
         case .privacy: return String(localized: "Needs Full Disk Access")
         case nil: break
         }
@@ -357,6 +405,61 @@ struct MacFolderRow: View {
         case .file: String(localized: "File")
         case .link: String(localized: "Link")
         case .other: String(localized: "Item")
+        }
+    }
+}
+
+/// A prominent button's title in the accent's ink (``CmuxMobileColors/onAccent``), so it reads on
+/// the accent fill in both appearances; disabled, the style's own dimmed title.
+private struct OnAccentInk: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.foregroundStyle(theme.colors.onAccent.color)
+        } else {
+            content
+        }
+    }
+}
+
+/// Buttons of one size, the size the largest one needs: side by side, each as wide as the widest
+/// title needs and together the width offered; or one above the other, the full width, each as tall
+/// as the tallest (HIG, Buttons: "Use the same height for vertical stacks of one- and two-line text
+/// buttons"). Side by side, its ideal width is the widest button's times the count, so
+/// `ViewThatFits` takes it only where no title is cut.
+private struct EqualButtons: Layout {
+    var axis: Axis
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let count = CGFloat(subviews.count), gaps = spacing * (count - 1)
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widest = ideal.map(\.width).max() ?? 0
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        switch axis {
+        case .horizontal:
+            return CGSize(width: max(widest * count + gaps, offered ?? 0), height: ideal.map(\.height).max() ?? 0)
+        case .vertical:
+            let width = offered ?? widest
+            let tallest = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
+            return CGSize(width: width, height: tallest * count + gaps)
+        }
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let count = CGFloat(subviews.count), gaps = spacing * (count - 1)
+        let size = axis == .horizontal
+            ? CGSize(width: (bounds.width - gaps) / count, height: bounds.height)
+            : CGSize(width: bounds.width, height: (bounds.height - gaps) / count)
+        for (index, subview) in subviews.enumerated() {
+            let step = CGFloat(index)
+            let origin = axis == .horizontal
+                ? CGPoint(x: bounds.minX + step * (size.width + spacing), y: bounds.minY)
+                : CGPoint(x: bounds.minX, y: bounds.minY + step * (size.height + spacing))
+            subview.place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(size))
         }
     }
 }

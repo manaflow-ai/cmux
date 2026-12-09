@@ -106,6 +106,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Callable
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
@@ -242,7 +243,67 @@ BUILD_SECONDS = 15 * 60
 # No index store: a preview build is never opened in an editor, and Apple clang 21 segfaults in the index writer
 # (ModuleMap::addHeader under writeUnitData) on swift-atomics' _AtomicsShims module, leaving a crash reproducer
 # (.c/.sh/.cache) in the account's TMPDIR on every look.
-SWIFT_BUILD_FLAGS = ("--disable-index-store",)
+# No debug info: a preview build is never debugged or symbolicated (a crash is the look's error text, and the symbol
+# table stays), and DWARF is much of every object, module and binary the warm .build keeps. swift build spells this
+# flag with one dash.
+SWIFT_BUILD_FLAGS = ("--disable-index-store", "-debug-info-format", "none")
+
+
+def drop_stale_build_trees(pkg: Path) -> list[Path]:
+    """PKG's .build/<triple> trees of SwiftPM's native build system, removed once the default build system (swiftbuild,
+    writing .build/out) owns the package: `.build/debug` then points into out/, and the native tree the toolchain last
+    wrote before it moved is never read again (on a preview Mac in 2026-12 it held the warm build's objects and dSYMs a
+    second time, days stale). A native build would write it afresh."""
+    build = pkg / ".build"
+    try:
+        current = (build / "debug").resolve(strict=True)
+    except OSError:
+        return []
+    if not current.is_relative_to((build / "out").resolve()):
+        return []
+    dropped = []
+    for tree in sorted(build.glob("*-apple-macosx")):
+        if tree.is_dir() and not tree.is_symlink():
+            shutil.rmtree(tree, ignore_errors=True)
+            dropped.append(tree)
+    return dropped
+
+
+# The warm .build/out's ceiling. One debug-info-free build of the shell and its packages sits well under it; swiftbuild
+# never prunes out/, so only many commits' leftovers reach it. Past it the tree goes and the next look builds cold, so a
+# preview Mac holds at most one capped tree per package.
+# 4 GiB, under the host sweeps' 5 GiB cap on the same tree (state_caps ui_preview), so the worker prunes itself before a
+# sweep has to (swiftbuild never prunes out/, and a preview Mac regrew it quickly under the old 8 GiB ceiling).
+# UI_PREVIEW_BUILD_CAP_GIB overrides it per host.
+def _cap_bytes() -> int:
+    try:
+        return int(float(os.environ.get("UI_PREVIEW_BUILD_CAP_GIB", "4")) * 1024**3)
+    except ValueError:
+        return 4 * 1024**3
+
+
+BUILD_OUT_CAP_BYTES = _cap_bytes()
+
+
+def tree_bytes(path: Path) -> int:
+    """PATH's allocated size (du -sk); 0 when it is missing or du fails."""
+    if not path.is_dir():
+        return 0
+    try:
+        out = subprocess.run(["du", "-sk", str(path)], capture_output=True, text=True, timeout=120).stdout
+        return int(out.split()[0]) * 1024
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return 0
+
+
+def cap_build_out(pkg: Path, cap: int = BUILD_OUT_CAP_BYTES, size: Callable[[Path], int] = tree_bytes) -> int:
+    """Remove PKG's .build/out when it holds more than CAP bytes: the bytes removed, 0 when it was under."""
+    out = pkg / ".build" / "out"
+    got = size(out)
+    if got <= cap:
+        return 0
+    shutil.rmtree(out, ignore_errors=True)
+    return got
 SHOOT_SECONDS = 180
 # A peer's /shoot: its fetch, checkout, incremental build and shoot of one side (a cold build answers past it, and that
 # look names the timeout; the next push finds the Mac's .build warm).
@@ -1224,6 +1285,11 @@ class Worker:
             raise LookError(f"{SHELL_PACKAGE} has no {product} at this commit")
         if product in GHOSTTY_PRODUCTS:
             self.ensure_ghosttykit()
+        for tree in drop_stale_build_trees(pkg):
+            log(f"removed {tree}: the native build system's tree, stale since swiftbuild took the package")
+        if freed := cap_build_out(pkg):
+            log(f"removed {pkg / '.build/out'}: {freed / 1024**3:.1f} GiB, over its {BUILD_OUT_CAP_BYTES // 1024**3} GiB cap")
+            cold = True
         run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product], cwd=pkg,
             timeout=COLD_BUILD_SECONDS if cold else BUILD_SECONDS, what=f"the {product} swift build")
 

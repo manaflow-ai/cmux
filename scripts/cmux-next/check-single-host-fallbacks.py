@@ -253,7 +253,11 @@ SETTLED_READS = {"vars": 2, "inputs": 2, "needs": 4}
 # `fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id,
 # github.run_attempt))`; the size labels (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g) are units the
 # controller's grant reads (hq build-fleet/internal/sched grant.go SizeOf), never a host.
-GRANT_SIZE_LABEL = r'"cmux-(?:size-[0-9]{1,2}c|mem-[0-9]{1,3}g|sim-[0-9]{1,2}|disk-[0-9]{1,4}g)"'
+# A job may also name the warm family it keeps a tree for, "cmux-warm-<family>" (hq build-fleet/internal/sched
+# warm.go WarmLabelPrefix, family [a-z0-9][a-z0-9-]{0,39}): a preference for the Mac whose kept tree is nearest
+# the job's commit, never a host, and allowed only inside the grant label's array.
+GRANT_SIZE_LABEL = (r'"cmux-(?:size-[0-9]{1,2}c|mem-[0-9]{1,3}g|sim-[0-9]{1,2}|disk-[0-9]{1,4}g'
+                    r'|warm-[a-z0-9][a-z0-9-]{0,39})"')
 SCHEDULER_GRANT = re.compile(
     r"format\(\s*'cmux-\{0\}-\{1\}-(?:linux|mac)'\s*,\s*github\.run_id\s*,\s*github\.run_attempt\s*\)"
     r"|fromJSON\(\s*format\(\s*'\[\s*\"cmux-\{0\}-\{1\}-(?:linux|mac)\"(?:\s*,\s*" + GRANT_SIZE_LABEL + r")*\s*\]'"

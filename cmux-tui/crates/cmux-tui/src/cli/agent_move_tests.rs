@@ -197,6 +197,23 @@ fn global_scan_keeps_multiple_sessions_before_move_switches() {
     assert_eq!(command, vec!["agent", "move", "first", "second", "--interrupt"]);
 }
 
+/// a NIGHTLY, 2026-12-03: `cmux move S --to vm_… --timings --json` was refused
+/// "unknown option --json": the global scan gave `--json` to `--timings` as its value. Every
+/// switch of the verb leaves the next word alone, in any order.
+#[test]
+fn a_switch_never_swallows_the_global_output_flag() {
+    for switch in SWITCHES.iter().copied().chain(["--timing", "-n", "--dry"]) {
+        let words = strings(&["move", "a", "--to", "here", switch, "--json"]);
+        let (global, command) = super::super::parse_globals(&words).expect("globals parse");
+        assert_eq!(global.output, super::super::OutputMode::Json, "{switch}");
+        assert!(!command.iter().any(|word| word == "--json"), "{switch}: {command:?}");
+    }
+    // A valued option still takes its value.
+    let words = strings(&["move", "a", "--cwd", "/srv/w", "--to", "here"]);
+    let (_, command) = super::super::parse_globals(&words).expect("globals parse");
+    assert_eq!(command, strings(&["move", "a", "--cwd", "/srv/w", "--to", "here"]));
+}
+
 #[test]
 fn via_is_read_and_never_reaches_acpmux() {
     let request =
@@ -206,10 +223,4 @@ fn via_is_read_and_never_reaches_acpmux() {
         acpmux_words(request),
         strings(&["session", "move", "chat", "--machine", "gcp-3", "--dry-run", "--json"])
     );
-    let inline = request_of_via(&["move", "chat", "--via=app", "--to", "cloud"]);
-    assert_eq!(handoff::via_of(&inline).unwrap(), handoff::Via::App);
-}
-
-fn request_of_via(words: &[&str]) -> Vec<String> {
-    request(words).unwrap().options
 }

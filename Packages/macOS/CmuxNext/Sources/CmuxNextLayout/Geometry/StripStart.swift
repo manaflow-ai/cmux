@@ -22,19 +22,21 @@ public nonisolated struct StripStart: Hashable, Sendable {
     public var columns: [Column]
     public var viewport: CGFloat
     public var gap: CGFloat
+    public var outerGap: CGFloat
 
-    public init(columns: [Column], viewport: CGFloat, gap: CGFloat) {
+    public init(columns: [Column], viewport: CGFloat, gap: CGFloat, outerGap: CGFloat? = nil) {
         self.columns = columns
         self.viewport = viewport
         self.gap = gap
+        self.outerGap = outerGap ?? gap
     }
 
     func points(_ fraction: Double) -> CGFloat {
-        ColumnStripGeometry.pixelWidth(fraction: fraction, viewportWidth: viewport, gap: gap)
+        ColumnStripGeometry.pixelWidth(fraction: fraction, viewportWidth: viewport, gap: gap, outerGap: outerGap)
     }
 
     func fraction(_ points: CGFloat) -> Double {
-        ColumnStripGeometry.fraction(forPixelWidth: points, viewportWidth: viewport, gap: gap)
+        ColumnStripGeometry.fraction(forPixelWidth: points, viewportWidth: viewport, gap: gap, outerGap: outerGap)
     }
 
     /// The column after `column`, if any: the one Option trades with.

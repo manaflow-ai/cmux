@@ -48,6 +48,21 @@ struct StripPagingTests {
         #expect(paging.position(offset: paging.offset(2) + 20) > 2)
     }
 
+    /// A page swipe moves the strip with the page (`PagedTabStrip.follow`): the offset of a
+    /// fractional page is the inverse of `position(offset:)`, and the row stops at its ends while
+    /// the page rubber-bands past the first or the last tab.
+    @Test func offsetAtAPositionIsThePositionsInverse() {
+        for i in 0..<paging.count { #expect(paging.offset(atPosition: CGFloat(i)) == paging.offset(i)) }
+        for position: CGFloat in [0.25, 0.5, 1.1, 1.75] {
+            #expect(abs(paging.position(offset: paging.offset(atPosition: position)) - position) < 0.001)
+            #expect(abs(panes.position(offset: panes.offset(atPosition: position)) - position) < 0.001)
+        }
+        #expect(paging.offset(atPosition: -0.4) == paging.offset(0))
+        #expect(paging.offset(atPosition: 2.6) == paging.offset(2))
+        #expect(paging.offset(atPosition: .nan) == 0)
+        #expect(StripPaging(widths: [], gap: 10, anchor: 181, viewport: 362).offset(atPosition: 1) == 0)
+    }
+
     /// The one highlight wraps the chip in the middle: a chip's width on its page, the blend of
     /// two chips' widths between their pages, and never wider than the end chips past an end.
     @Test func highlightTakesTheMiddleChipsWidth() {

@@ -56,13 +56,13 @@ public struct ConnectionBannerState: Sendable, Hashable {
                                        offersRetry: true, actionTitle: String(localized: "Sign in"))
     /// The Mac is connected but a list did not load (Home's last read failed): Retry reads again.
     public static func refreshFailed(identity: String? = nil) -> Self {
-        Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: String(localized: "Couldn't refresh"),
+        Self(symbol: ToastSymbol.warning, showsSpinner: false, text: String(localized: "Couldn't refresh"),
              offersRetry: true, identity: identity)
     }
-    public static let connectionFailed = Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: "Offline", offersRetry: true)
+    public static let connectionFailed = Self(symbol: ToastSymbol.warning, showsSpinner: false, text: "Offline", offersRetry: true)
     /// An application failure distinct from connection state.
     public static func failed(_ text: String, identity: String? = nil) -> Self {
-        Self(symbol: "exclamationmark.triangle", showsSpinner: false, text: text, identity: identity)
+        Self(symbol: ToastSymbol.warning, showsSpinner: false, text: text, identity: identity)
     }
 
     /// A page's own line in its screen's top toast (``PageNotice``): a terminal's connection, a send
@@ -125,7 +125,7 @@ public struct ConnectionBanner: View {
         .padding(.horizontal, 16)
         .accessibilityElement(children: action != nil ? .contain : .combine)
         .accessibilityAddTraits(.updatesFrequently)
-        .modifier(BannerIdentifier(id: state.elementID))
+        .modifier(BannerIdentifier(id: state.elementID ?? "connection.banner"))
     }
 
     private var action: (() -> Void)? { state.offersRetry ? retry : nil }
@@ -178,7 +178,7 @@ public struct ConnectionBanner: View {
         if state.showsSpinner {
             CmuxSpinner(role: .connecting).controlSize(.small)
         } else if let symbol = state.symbol {
-            Image(systemName: symbol)
+            ToastSymbolImage(symbol)
         }
     }
 
@@ -189,7 +189,8 @@ public struct ConnectionBanner: View {
     }
 }
 
-/// A page's line keeps its own accessibility identifier; a connection banner has none.
+/// A page's line keeps its own accessibility identifier; a connection banner is `connection.banner`
+/// (WorkspacesLargeTypeUITests measures it against the list under it).
 private struct BannerIdentifier: ViewModifier {
     let id: String?
 

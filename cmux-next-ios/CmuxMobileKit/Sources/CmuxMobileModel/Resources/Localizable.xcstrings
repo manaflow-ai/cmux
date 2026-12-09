@@ -155,6 +155,62 @@
         "ja": {"stringUnit": {"state": "translated", "value": "エコー %@"}}
       }
     },
+    "mobile.link.rate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@/s"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@/s"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@/s"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%@/ث"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@/s"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@/秒"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@/秒"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@/초"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@/秒"}}
+      }
+    },
+    "mobile.link.checks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$@ slow · %3$@ on input · %4$@ failed"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$@ langsam · %3$@ über Eingabe · %4$@ fehlgeschlagen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$@ lentes · %3$@ par la saisie · %4$@ en échec"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$@ بطيئة · %3$@ عبر الإدخال · %4$@ فاشلة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$@ lentas · %3$@ por entrada · %4$@ fallidas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$@ 次緩慢 · %3$@ 次經輸入通道 · %4$@ 次失敗"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%1$@ · %2$@ 次缓慢 · %3$@ 次经输入通道 · %4$@ 次失败"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%1$@ · 느림 %2$@ · 입력 경로 %3$@ · 실패 %4$@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%1$@ · 遅延 %2$@ · 入力経由 %3$@ · 失敗 %4$@"}}
+      }
+    },
+    "mobile.link.peak": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@ up · %2$@ down"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%1$@ hoch · %2$@ runter"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%1$@ en envoi · %2$@ en réception"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%1$@ رفع · %2$@ تنزيل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%1$@ de subida · %2$@ de bajada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "上傳 %1$@ · 下載 %2$@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "上传 %1$@ · 下载 %2$@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "업로드 %1$@ · 다운로드 %2$@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "上り %1$@ · 下り %2$@"}}
+      }
+    },
+    "mobile.link.repair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Turned on: %1$@ · Rebuilt: %2$@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Eingeschaltet: %1$@ · Wiederhergestellt: %2$@"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Activations : %1$@ · Reconstruits : %2$@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مرات التشغيل: %1$@ · المُعاد بناؤها: %2$@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activaciones: %1$@ · Reconstruidos: %2$@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "啟用：%1$@ · 重建：%2$@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "启用：%1$@ · 重建：%2$@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "켜짐: %1$@ · 복구: %2$@"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "オン: %1$@ · 復元: %2$@"}}
+      }
+    },
     "mobile.transport.builtIn": {
       "extractionState": "manual",
       "localizations": {
@@ -1048,6 +1104,1146 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ でサインインしてください。"
+          }
+        }
+      }
+    },
+    "mobile.closed.onMac": {
+      "comment": "Notice after the tab or workspace the person was using closed on their Mac. First argument: its name; second: the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” was closed on %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%1$@“ wurde auf %2$@ geschlossen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« %1$@ » a été fermé sur %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم إغلاق \"%1$@\" على %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«%1$@» se cerró en %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」已在 %2$@ 上關閉"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”已在 %2$@ 上关闭"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@에서 '%1$@'이(가) 닫혔습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」は %2$@ で閉じられました"
+          }
+        }
+      }
+    },
+    "mobile.closed.exited": {
+      "comment": "Notice after the terminal tab the person was using closed because its program ended. Argument: the tab's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” closed when its process exited"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%@“ wurde geschlossen, weil sein Prozess beendet wurde"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« %@ » s’est fermé à la fin de son processus"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أُغلق \"%@\" عند انتهاء العملية الخاصة به"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«%@» se cerró al terminar su proceso"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」已在其程序結束時關閉"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”已在其进程退出时关闭"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "'%@'의 프로세스가 종료되어 닫혔습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」はプロセスの終了により閉じられました"
+          }
+        }
+      }
+    },
+    "mobile.closed.gone": {
+      "comment": "Notice after the tab or workspace the person was using stayed missing from their connected Mac. First argument: its name; second: the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is no longer on %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%1$@“ ist nicht mehr auf %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« %1$@ » n’est plus sur %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يعد \"%1$@\" موجودًا على %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«%1$@» ya no está en %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」已不在 %2$@ 上"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”已不在 %2$@ 上"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "'%1$@'이(가) 더 이상 %2$@에 없습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」は %2$@ 上にありません"
+          }
+        }
+      }
+    },
+    "mobile.closed.tab.unnamed": {
+      "comment": "Notice after a tab with no name that the person was using closed on their Mac. Argument: the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A tab was closed on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Tab wurde auf %@ geschlossen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un onglet a été fermé sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم إغلاق علامة تبويب على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se cerró una pestaña en %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一個標籤頁已在 %@ 上關閉"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个标签页已在 %@ 上关闭"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 탭이 닫혔습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でタブが閉じられました"
+          }
+        }
+      }
+    },
+    "mobile.closed.workspace.unnamed": {
+      "comment": "Notice after a workspace with no name that the person was in closed on their Mac. Argument: the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A workspace was closed on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Arbeitsbereich wurde auf %@ geschlossen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un espace de travail a été fermé sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم إغلاق مساحة عمل على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se cerró un espacio de trabajo en %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一個工作區已在 %@ 上關閉"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个工作区已在 %@ 上关闭"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 워크스페이스가 닫혔습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ でワークスペースが閉じられました"
+          }
+        }
+      }
+    },
+    "mobile.closed.exited.unnamed": {
+      "comment": "Notice after a terminal tab with no name closed because its program ended.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A tab closed when its process exited"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Tab wurde geschlossen, weil sein Prozess beendet wurde"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un onglet s’est fermé à la fin de son processus"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أُغلقت علامة تبويب عند انتهاء العملية الخاصة بها"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una pestaña se cerró al terminar su proceso"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一個標籤頁已在其程序結束時關閉"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个标签页已在其进程退出时关闭"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프로세스가 종료되어 탭이 닫혔습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロセスの終了によりタブが閉じられました"
+          }
+        }
+      }
+    },
+    "mobile.closed.tab.gone.unnamed": {
+      "comment": "Notice after a tab with no name stayed missing from the person's connected Mac. Argument: the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A tab is no longer on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Tab ist nicht mehr auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un onglet n’est plus sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تعد علامة تبويب موجودة على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una pestaña ya no está en %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一個標籤頁已不在 %@ 上"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个标签页已不在 %@ 上"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "탭이 더 이상 %@에 없습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブが %@ 上にありません"
+          }
+        }
+      }
+    },
+    "mobile.closed.workspace.gone.unnamed": {
+      "comment": "Notice after a workspace with no name stayed missing from the person's connected Mac. Argument: the Mac's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A workspace is no longer on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Arbeitsbereich ist nicht mehr auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un espace de travail n’est plus sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تعد مساحة عمل موجودة على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un espacio de trabajo ya no está en %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一個工作區已不在 %@ 上"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一个工作区已不在 %@ 上"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스가 더 이상 %@에 없습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースが %@ 上にありません"
+          }
+        }
+      }
+    },
+    "mobile.closed.draftKept": {
+      "comment": "Second line of the closed notice when the person had typed text there and not sent it: the notice keeps it to copy.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your unsent text is kept until you dismiss this."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein nicht gesendeter Text bleibt erhalten, bis du dies schließt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre texte non envoyé est conservé jusqu’à ce que vous fermiez ceci."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُحتفظ بالنص الذي لم ترسله حتى تغلق هذا الإشعار."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu texto sin enviar se conserva hasta que cierres esto."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未送出的文字會保留，直到你關閉此通知。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送的文字会保留，直到你关闭此通知。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내지 않은 텍스트는 이 알림을 닫을 때까지 보관됩니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信していないテキストは、この通知を閉じるまで保持されます。"
+          }
+        }
+      }
+    },
+    "mobile.closed.copyText": {
+      "comment": "Button on the closed notice: copies the person's unsent text to the clipboard.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Text"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text kopieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copier le texte"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نسخ النص"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar texto"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷貝文字"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝文字"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "텍스트 복사"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テキストをコピー"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.needsPairing.status": {
+      "comment": "Mac status line: the Mac's host refused this iPhone's workspace list because it has not approved this iPhone (link is up).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not approved on this Mac"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf diesem Mac nicht genehmigt"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non autorisé sur ce Mac"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "غير معتمد على هذا الـ Mac"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No aprobado en este Mac"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在此 Mac 上核准"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未在此 Mac 上批准"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에서 승인되지 않음"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacで未承認"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.notAnswering.status": {
+      "comment": "Mac status line: the link is up but cmux on the Mac isn't answering; the phone keeps trying.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for cmux on this Mac…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warte auf cmux auf diesem Mac …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente de cmux sur ce Mac…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في انتظار cmux على هذا الـ Mac…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a cmux en este Mac…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待此 Mac 上的 cmux…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待此 Mac 上的 cmux…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac의 cmux를 기다리는 중…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacのcmuxを待っています…"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.online": {
+      "comment": "Mac status line: 'Online' followed by why its workspaces don't load (the argument).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Online · %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Online · %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ligne · %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متصل · %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En línea · %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "線上 · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在线 · %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "온라인 · %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンライン · %@"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.subtitle": {
+      "comment": "Workspaces subtitle: the Mac's name (first argument) and why its workspaces don't load (second).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.needsPairing.title": {
+      "comment": "Empty state title: the Mac (argument, its name) hasn't approved this iPhone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hasn't approved this iPhone"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hat dieses iPhone nicht genehmigt"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ n’a pas autorisé cet iPhone"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يعتمد %@ هذا الـ iPhone"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ no ha aprobado este iPhone"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 尚未核准此 iPhone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 尚未批准此 iPhone"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 이 iPhone을 승인하지 않았습니다"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@がこのiPhoneを承認していません"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.needsPairing.message": {
+      "comment": "Empty state message: the Mac (argument, its name) is online but hasn't approved this iPhone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is online, but it hasn't approved this iPhone. Pair again, then click Allow on the Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist online, hat dieses iPhone aber nicht genehmigt. Kopple es erneut und klicke dann auf dem Mac auf „Erlauben“."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ est en ligne, mais n’a pas autorisé cet iPhone. Associez-le à nouveau, puis cliquez sur Autoriser sur le Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ متصل، لكنه لم يعتمد هذا الـ iPhone. أعد الاقتران، ثم انقر على «السماح» على الـ Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ está en línea, pero no ha aprobado este iPhone. Vuelve a enlazarlo y haz clic en Permitir en el Mac."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已上線，但尚未核准此 iPhone。請重新配對，然後在 Mac 上按一下「允許」。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 在线，但尚未批准此 iPhone。请重新配对，然后在 Mac 上点按“允许”。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@은(는) 온라인이지만 이 iPhone을 승인하지 않았습니다. 다시 페어링한 다음 Mac에서 허용을 클릭하세요."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@はオンラインですが、このiPhoneを承認していません。もう一度ペアリングしてから、Macで「許可」をクリックしてください。"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.needsPairing.action": {
+      "comment": "Empty state button: pair this iPhone with the Mac again (asks the Mac's Allow prompt).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair Again"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erneut koppeln"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Associer à nouveau"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة الاقتران"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volver a enlazar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新配對"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新配对"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 페어링"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再ペアリング"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.notAnswering.title": {
+      "comment": "Empty state title: waiting for cmux on the Mac (argument, its name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for cmux on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warte auf cmux auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente de cmux sur %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في انتظار cmux على %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a cmux en %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 %@ 上的 cmux"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 %@ 上的 cmux"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 cmux를 기다리는 중"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のcmuxを待っています"
+          }
+        }
+      }
+    },
+    "mobile.mac.workspacesRefusal.notAnswering.message": {
+      "comment": "Empty state message: the Mac (argument, its name) is online but cmux on it isn't answering; workspaces load by themselves when it does.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is online, but cmux on it isn't answering yet. Workspaces load when it is."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist online, aber cmux darauf antwortet noch nicht. Die Workspaces werden geladen, sobald es antwortet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ est en ligne, mais cmux n’y répond pas encore. Les espaces de travail se chargeront dès qu’il répondra."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ متصل، لكن cmux عليه لا يستجيب بعد. ستُحمَّل مساحات العمل عندما يستجيب."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ está en línea, pero cmux aún no responde en él. Los espacios de trabajo se cargarán cuando responda."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已上線，但其上的 cmux 尚未回應。回應後就會載入工作區。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 在线，但其上的 cmux 尚未响应。响应后将加载工作区。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@은(는) 온라인이지만 해당 Mac의 cmux가 아직 응답하지 않습니다. 응답하면 워크스페이스가 로드됩니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@はオンラインですが、そのcmuxはまだ応答していません。応答するとワークスペースが読み込まれます。"
           }
         }
       }

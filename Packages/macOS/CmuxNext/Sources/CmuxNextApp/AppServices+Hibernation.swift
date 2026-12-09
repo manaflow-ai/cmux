@@ -14,10 +14,7 @@ extension AppServices {
         let hibernation = makeBrowserHibernation()
         hibernation.isPinned = { [weak self] key in self?.locateTabOnAnyMachine(key)?.0.pinned ?? false }
         hibernation.isDownloading = { [weak self] key in self?.cache.pageRequests.downloads.isDownloading(tab: key) ?? false }
-        hibernation.measureMemory = { [weak self] in
-            guard let self else { return [:] }
-            return await self.resources.sample(.everything).browserTabMemory()
-        }
+        hibernation.measureMemory = { [weak self] in await self?.resources.sample(self?.hibernationMemoryTarget ?? .pages([])).browserTabMemory() ?? [:] }
         hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
         // On by default (#61534); CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
@@ -27,6 +24,9 @@ extension AppServices {
         hibernation.follow(settings)
         hibernation.start()
     }
+
+    /// What memory-pressure hibernation measures: the browser pages it may discard (`BrowserHibernation.candidate`).
+    var hibernationMemoryTarget: ResourceTarget { .pages(Array(cache.browsers.keys)) }
 
     /// The browser hibernation, on the cache; started, it hands each level `memoryPressure` gives it to ``memoryPressureDidChange(_:)``.
     func makeBrowserHibernation() -> BrowserHibernation {

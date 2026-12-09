@@ -221,8 +221,10 @@ enum QuickSlideEdgeScroll {
     static let fastest: CGFloat = 4000
 
     /// -1...1: how deep the finger at `x` is in the left (negative) or right (positive) zone of a
-    /// screen `width` wide; 0 outside both.
-    static func depth(finger x: CGFloat, width: CGFloat) -> CGFloat {
+    /// screen `width` wide; 0 outside both. With side safe-area insets the zones run in from the
+    /// band between them (a finger on a side bar is at full depth), so both stay reachable.
+    static func depth(finger x: CGFloat, width: CGFloat, leading: CGFloat = 0, trailing: CGFloat = 0) -> CGFloat {
+        let x = x - leading, width = width - leading - trailing
         guard width > 2 * zone else { return 0 }
         if x < zone { return -min(1, (zone - x) / zone) }
         if x > width - zone { return min(1, (x - (width - zone)) / zone) }
@@ -321,13 +323,14 @@ enum QuickSlideLanding {
     static let cardRadius: CGFloat = 18
 
     /// The docked card: centered on the dock's focus (the point under the finger, behind its spring),
-    /// kept `margin` in from the screen's sides, `top` under the shelf; `open` (0 closed, 1 open)
+    /// kept `margin` in from the screen's sides (inside its side safe-area insets), `top` under the
+    /// shelf; `open` (0 closed, 1 open)
     /// shrinks it toward its top edge's middle (0.86 closed). Its height is the page's proportion
     /// of its width, as far as the screen leaves room (`bottom` is the lowest it may reach).
     static func dockedCard(focus: CGFloat, top: CGFloat, card: CGSize, screenWidth: CGFloat, bottom: CGFloat,
-                           open: CGFloat, margin: CGFloat = 12) -> CGRect {
+                           open: CGFloat, margin: CGFloat = 12, safeLeading: CGFloat = 0, safeTrailing: CGFloat = 0) -> CGRect {
         let w = card.width, h = max(1, min(card.height, bottom - top))
-        let cx = min(max(focus, w / 2 + margin), screenWidth - w / 2 - margin)
+        let cx = min(max(focus, safeLeading + w / 2 + margin), screenWidth - safeTrailing - w / 2 - margin)
         let s = 0.86 + 0.14 * open
         return CGRect(x: cx - w * s / 2, y: top, width: w * s, height: h * s)
     }

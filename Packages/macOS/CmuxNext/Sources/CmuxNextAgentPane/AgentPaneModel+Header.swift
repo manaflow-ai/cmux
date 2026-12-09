@@ -32,6 +32,11 @@ public struct AgentPaneMoveTarget: Equatable, Sendable {
         return shown == requested
     }
 
+    /// Move to… filters out legacy Cloud v1 machine rows; SSH machines stay.
+    public nonisolated static func withoutV1Machines(_ targets: [AgentPaneMoveTarget]) -> [AgentPaneMoveTarget] {
+        targets.filter { $0.kind != "cloud" }
+    }
+
     /// Whether the title menu may list Cloud move targets: signed in, with the machine list loaded
     /// for the account signed in now (the App's `CloudService.hasLoadedCurrentMachines`).
     public nonisolated static func offered(signedIn: Bool, loadedCurrent: Bool) -> Bool {
@@ -244,6 +249,12 @@ extension AgentPaneModel {
         case .preview(let url, let toggle):
             guard newTab == nil, let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.action preview")
+            }
+            if let url {
+                guard !chatIsElsewhere, URL(string: url)?.isAgentPanePreview == true else {
+                    return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+                }
+                guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             }
             header.preview(url, toggle)
             return AgentPaneReply.success()

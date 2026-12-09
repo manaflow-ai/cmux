@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { GithubLogin } from "../apps/cmux-bridge/src/github.ts";
@@ -24,6 +24,7 @@ type Call = { at: number; path: string; body?: Json };
 let server: ReturnType<typeof Bun.serve>;
 let calls: Call[] = [];
 let sockets = 0;
+let liveEvents: (Json | ((thread: string) => Json))[] = [];
 let admitAnswer: () => Response = () => Response.json({ ok: true });
 let harnessDelay = SLOW;
 let harnessesAnswered = 0;
@@ -66,7 +67,14 @@ beforeAll(() => {
       }
       return Response.json({});
     },
-    websocket: { message() {} },
+    websocket: {
+      message(ws, raw) {
+        // A subscribed thread is told what `liveEvents` holds, as the control plane sends a thread's log on.
+        const m = JSON.parse(String(raw)) as { op?: string; threadId?: string };
+        if (m.op !== "sub" || !m.threadId) return;
+        liveEvents.forEach((ev, i) => ws.send(JSON.stringify({ op: "event", threadId: m.threadId, e: { seq: i + 1, at: Date.now(), ev: typeof ev === "function" ? ev(m.threadId!) : ev } })));
+      },
+    },
   });
 });
 afterAll(() => {
@@ -141,8 +149,9 @@ test("a start's reads run side by side: none waits for another to answer", async
     admitGate = undefined;
   }
   expect(overlapped).toBe(true);
-  const body = created()!.body as { github: { token: string; identity: Json }; credentials: { env: Json } };
-  expect(body.github.token).toBe("ghp_person");
+  const body = created()!.body as { github: { proxy?: unknown; token?: string; identity: Json }; credentials: { env: Json } };
+  expect(body.github.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect(body.github.token).toBeUndefined();
   expect(body.github.identity).toEqual({ name: "Ada", email: "ada@example.test" });
   expect(body.credentials.env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "sk-secret-login" });
   x.b.close();
@@ -152,20 +161,22 @@ test("what the chat read when it opened is not read again: a prompt a moment lat
   calls = [];
   const x = bridge("ahead");
   const id = await x.open();
-  // The person types: the plan's answer and gh's come meanwhile (gh is run twice: the accounts, then the token).
+  // The person types: the plan's answer and gh's come meanwhile (gh is run once: auth status only, NEVER auth token).
   const ran = ghRuns();
-  await until(() => calls.some((c) => c.path === "POST /v1/plan/admit") && ghRuns() >= ran + 2);
+  await until(() => calls.some((c) => c.path === "POST /v1/plan/admit") && ghRuns() >= ran + 1);
   await sleep(2 * SLOW);
   expect(x.logins).toHaveLength(0);
   const t0 = performance.now();
   void x.prompt(id);
   await until(created);
   // Only the model login is left to read (it is asked for once the person sends, never before): gh is not run again.
-  expect(ghRuns()).toBe(ran + 2);
+  expect(ghRuns()).toBe(ran + 1);
   expect(x.logins).toHaveLength(1);
   expect(x.logins[0]!).toBeGreaterThanOrEqual(t0);
   expect(calls.filter((c) => c.path === "POST /v1/plan/admit")).toHaveLength(1);
-  expect((created()!.body as { github: { token: string } }).github.token).toBe("ghp_person");
+  const ghField = (created()!.body as { github: { proxy?: unknown; token?: string } }).github;
+  expect(ghField.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect(ghField.token).toBeUndefined();
   x.b.close();
 });
 
@@ -217,6 +228,8 @@ test("a start the plan refuses makes no thread, and its folder and login are dro
 
 test("the events socket is open before the thread exists", async () => {
   calls = [];
+  // A socket an earlier test's start opened may still be on its way in.
+  await sleep(2 * SLOW);
   sockets = 0;
   const x = bridge("socket");
   const id = await x.open();
@@ -236,20 +249,27 @@ test("a login turned off after the chat opened is not carried, whatever was read
   const login = new GithubLogin({} as CloudClient, env);
   let ran = ghRuns();
   login.warm();
-  await until(() => ghRuns() >= ran + 2);
+  // Only `gh auth status --json hosts` runs (1 call); `gh auth token` is NEVER called!
+  await until(() => ghRuns() >= ran + 1);
   await sleep(2 * SLOW);
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": false }');
   expect(await login.startFieldsSoon()).toEqual({ github: { login: "not_carried", identity: { name: "Ada", email: "ada@example.test" } } });
-  // On, and read ahead: taken as read, once; older than a minute, read again.
+  // On, and read ahead: taken as read, once (proxy metadata only, ZERO token); older than a minute, read again.
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   ran = ghRuns();
   login.warm(1000);
-  expect((await login.startFieldsSoon(2000)).github?.token).toBe("ghp_person");
-  expect(ghRuns()).toBe(ran + 2);
+  const first = await login.startFieldsSoon(2000);
+  expect(first.github?.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect("token" in (first.github ?? {})).toBe(false);
+  expect(ghRuns()).toBe(ran + 1);
   login.warm(1000);
-  expect((await login.startFieldsSoon(1000 + 61_000)).github?.token).toBe("ghp_person");
+  await until(() => ghRuns() >= ran + 2);
+  await sleep(2 * SLOW);
+  const second = await login.startFieldsSoon(1000 + 61_000);
+  expect(second.github?.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect("token" in (second.github ?? {})).toBe(false);
   // Read ahead once, and again at the start: the first read was too old to stand for it.
-  expect(ghRuns()).toBe(ran + 6);
+  expect(ghRuns()).toBe(ran + 3);
 });
 
 test("a new chat's bridge opens on the harness list another bridge kept, and asks for the fresh one", async () => {
@@ -291,6 +311,44 @@ test("the kept harness list ages out, is per control plane, and nothing kept on 
     expect(text).not.toContain("sk-secret-login");
     expect(text).not.toContain("ghp_person");
   }
+});
+
+test("a picked environment is in the start, and a step of it that failed is a failed row in the chat, in its words", async () => {
+  calls = [];
+  const words = "the vault would not grant this machine the environment's secrets, so the chat started without them: API_KEY.";
+  liveEvents = [
+    (th) => ({ t: "tool", id: `env-${th}`, title: "Environment", status: "running" }),
+    (th) => ({ t: "tool", id: `env-${th}`, title: "Environment", status: "failed", detail: words }),
+  ];
+  try {
+    const x = bridge("environment");
+    const id = await x.open();
+    // The composer's pick, as the page sends it (cloudV2Moves.ts `cloud_environment`).
+    await x.cmux.request("session/set_config_option", { sessionId: id, configId: "cloud_environment", value: "env_1" });
+    void x.prompt(id);
+    await until(created);
+    expect(created()!.body).toMatchObject({ environmentId: "env_1" });
+    await until(() => x.updates.some((u) => u.status === "failed"));
+    const row = x.updates.find((u) => u.status === "failed")!;
+    expect(row).toMatchObject({ sessionUpdate: "tool_call_update", title: "Environment", content: [{ type: "content", content: { type: "text", text: words } }] });
+    expect(String(row.toolCallId)).toStartWith("env-th_");
+    x.b.close();
+  } finally {
+    liveEvents = [];
+  }
+});
+
+test("gh's accounts are marked by its own file, and not at all for a gh named outright", async () => {
+  const { ghAccountsMark } = await import("../apps/cmux-bridge/src/github.ts");
+  const cfg = join(dir, "gh-mark");
+  mkdirSync(cfg, { recursive: true });
+  expect(ghAccountsMark({ GH_CONFIG_DIR: cfg })).toBeUndefined();
+  writeFileSync(join(cfg, "hosts.yml"), "github.com:\n  user: a\n");
+  const first = ghAccountsMark({ GH_CONFIG_DIR: cfg });
+  expect(first).toBeString();
+  writeFileSync(join(cfg, "hosts.yml"), "github.com:\n  user: another\n");
+  expect(ghAccountsMark({ GH_CONFIG_DIR: cfg })).not.toBe(first);
+  expect(ghAccountsMark({ GH_CONFIG_DIR: cfg, CMUX_CLOUD_V2_GH: "/x/gh" })).toBeUndefined();
 });
 
 test("timing lines name steps only, and are off unless asked for", async () => {

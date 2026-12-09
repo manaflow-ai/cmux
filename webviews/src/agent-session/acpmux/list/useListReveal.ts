@@ -39,7 +39,7 @@ const down = (viewHeight: number) => viewHeight / 3;
 /// brings a new current match into view. Returns what the rows read to open the part that holds the
 /// match (`FindReveal`), and `leave`: another jump took the view, so the hold on the match ends.
 export function useListFind(
-  engine: ListEngine,
+  engine: Pick<ListEngine, "untilInput" | "jumps" | "following" | "shows" | "stay" | "scrollToRow" | "showPart">,
   scroller: React.RefObject<HTMLElement | null>,
   view: { rows: readonly AcpmuxRow[]; find: ChatFind | undefined; viewHeight: number; window: RowWindow },
 ): { findReveal: FindRevealTarget | undefined; leave: () => void } {
@@ -199,7 +199,7 @@ export function useListFind(
 /// drawn, unless it is whole in view already. Returns what the rows read to open the run that holds
 /// the reveal's call, once per reveal key.
 export function useListReveal(
-  engine: ListEngine,
+  engine: Pick<ListEngine, "untilInput" | "following" | "shows" | "scrollToRow">,
   view: { rows: readonly AcpmuxRow[]; reveal: RowReveal | undefined; viewHeight: number },
 ): FindRevealTarget | undefined {
   const { rows, reveal, viewHeight } = view;

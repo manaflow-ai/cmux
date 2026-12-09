@@ -26,7 +26,8 @@ const codeOf = (e: unknown) => (e instanceof CmuxError ? e.code : "operation.fai
 /**
  * `github.pulls`: one search per role through the integration gateway, else (when the gateway refuses
  * and a login is set) the public search API. The route is chosen once per read: the first search that
- * the gateway refuses moves every search of that read to the fallback.
+ * the gateway refuses ("no route here", NO_GATEWAY) moves every search of that read to the fallback;
+ * any other gateway error (busy, rate limit, 5xx) is the answer, so the watch retries the same route.
  */
 async function githubPulls(params: Record<string, any>, call: Caller): Promise<Pull[]> {
   const roles: Role[] = Array.isArray(params.roles) && params.roles.length ? params.roles : ["author", "review-requested"]
@@ -43,27 +44,25 @@ async function githubPulls(params: Record<string, any>, call: Caller): Promise<P
         const r = await call<{ items?: Array<Record<string, any>> }>("integration.request", { provider: "github", method: "GET", path: `/search/issues?q=${encodeURIComponent(query(role, "@me"))}&per_page=${limit}` })
         return r?.items ?? []
       } catch (e) {
+        if (!NO_GATEWAY.has(codeOf(e))) throw e
         viaGateway = false
         gatewayError = e
       }
     }
-    if (!login) {
-      // A transient gateway error (retryable) is itself the answer; a refusal means no usable connection.
-      if (gatewayError instanceof CmuxError && gatewayError.retryable) throw gatewayError
-      const code = codeOf(gatewayError)
-      throw new CmuxError(
-        code === "scope.missing" ? "scope.missing" : "integration.unavailable",
-        "Connect GitHub, or set a GitHub login for the public search.",
-        { signal: "github.pulls", gateway: code },
-        code !== "scope.missing"
-      )
+    // A sandboxed app has no network on either route: say that, not "sign in".
+    if (!login || isSandboxed(gatewayError)) throw refusal("github.pulls", gatewayError)
+    let r: { status: number; body?: string }
+    try {
+      r = await call<{ status: number; body?: string }>("net.fetch", {
+        url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
+        method: "GET",
+        headers: { Accept: "application/vnd.github+json" },
+        body: null
+      })
+    } catch (e) {
+      if (e instanceof CmuxError && e.code === "scope.missing") throw refusal("github.pulls", gatewayError, e)
+      throw e
     }
-    const r = await call<{ status: number; body?: string }>("net.fetch", {
-      url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
-      method: "GET",
-      headers: { Accept: "application/vnd.github+json" },
-      body: null
-    })
     if (r.status < 200 || r.status >= 300) throw publicFailure(r.status)
     return (JSON.parse(r.body || "{}") as { items?: Array<Record<string, any>> }).items ?? []
   }
@@ -134,9 +133,28 @@ const PUBLIC_ROWS = 5
 const NO_GATEWAY = new Set(["integration.unavailable", "integration.not_connected", "scope.missing", "operation.unsupported", "op.unknown", "method.not_found"])
 
 /** An unverified app installs sandboxed: the host refuses its network ops whatever it was granted. */
-const SANDBOXED = "This extension runs sandboxed, with no network. To let it read GitHub, turn off Run sandboxed in the App Store: Installed, Permissions."
 function isSandboxed(e: unknown): boolean {
   return e instanceof CmuxError && e.code === "scope.missing" && /sandboxed/i.test(e.message)
+}
+
+/** A store preview runs with no grants until it is installed. */
+function isPreview(e: unknown): boolean {
+  return e instanceof CmuxError && e.code === "scope.missing" && /preview/i.test(e.message)
+}
+
+/**
+ * Why a GitHub read has no route, as one short line a sidebar row can show. The gateway runs the
+ * person's own `gh` sign-in, so "sign in" is the answer only when nothing else refused first.
+ */
+export const GITHUB_SANDBOXED = "Runs sandboxed: turn off Run sandboxed in App Store > Installed."
+export const GITHUB_PREVIEW = "Install this app to read GitHub."
+export const GITHUB_SIGN_IN = "Sign in to GitHub: run gh auth login."
+function refusal(signalName: string, gatewayError: unknown, netError?: unknown): CmuxError {
+  if (gatewayError instanceof CmuxError && gatewayError.retryable) return gatewayError
+  const sandboxed = isSandboxed(gatewayError) || isSandboxed(netError)
+  const code = codeOf(gatewayError)
+  const message = sandboxed ? GITHUB_SANDBOXED : isPreview(gatewayError) ? GITHUB_PREVIEW : GITHUB_SIGN_IN
+  return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", message, { signal: signalName, gateway: code, sandboxed }, !sandboxed && code !== "scope.missing")
 }
 
 /** A public API answer that is not 2xx; 403 and 429 there are GitHub's per-network limit for signed-out reads. */
@@ -144,7 +162,7 @@ function publicFailure(status: number): CmuxError {
   const limited = status === 403 || status === 429
   return new CmuxError(
     "upstream.failed",
-    limited ? "GitHub's public API limit for this network is used up; it resets within the hour. Sign in to GitHub (gh auth login) to read without it." : `GitHub answered ${status}`,
+    limited ? "GitHub's public limit is used up: Sign in to GitHub (gh auth login), or wait an hour." : `GitHub answered ${status}.`,
     { status, ...(limited ? { limit: "public" } : {}) },
     limited || status >= 500
   )
@@ -158,16 +176,7 @@ function publicFailure(status: number): CmuxError {
 function githubGetter(call: Caller, signalName: string) {
   let viaGateway = true
   let gatewayError: unknown = null
-  const refused = (netError?: unknown) => {
-    if (gatewayError instanceof CmuxError && gatewayError.retryable) return gatewayError
-    const code = codeOf(gatewayError)
-    return new CmuxError(
-      code === "scope.missing" ? "scope.missing" : "integration.unavailable",
-      isSandboxed(gatewayError) || isSandboxed(netError) ? SANDBOXED : "Sign in to GitHub (gh auth login), or set a GitHub login for public repositories.",
-      { signal: signalName, gateway: code, sandboxed: isSandboxed(gatewayError) || isSandboxed(netError) },
-      code !== "scope.missing"
-    )
-  }
+  const refused = (netError?: unknown) => refusal(signalName, gatewayError, netError)
   const get = async <T>(path: string): Promise<T> => {
     if (viaGateway) {
       try {

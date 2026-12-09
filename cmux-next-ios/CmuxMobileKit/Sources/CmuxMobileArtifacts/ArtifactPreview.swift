@@ -4,6 +4,7 @@ import CmuxMobileDesign
 import CmuxSpinner
 import PDFKit
 import QuickLook
+import CmuxTelemetryUplink
 import SwiftUI
 import WebKit
 
@@ -71,7 +72,9 @@ public struct ArtifactPreview: View {
         }
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.files) }
+
+    @ViewBuilder private var screenBody: some View {
         Group {
             switch content {
             case nil:

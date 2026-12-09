@@ -5,7 +5,9 @@
 //! env again, and a Codex that cannot listen falls back to a process of the chat's own. A server
 //! killed mid-turn is restarted by its keeper and every chat on it rejoins: idle chats notice
 //! nothing, a turn that had not run a tool is run again under its id, one that had ends as failed.
-//! Past 32 chats a launch gets another server.
+//! Past 32 chats a launch gets another server. Chats of different agent hosts and workspaces
+//! share a server that carries neither chat's marks and is no chat's child, so ending one chat's
+//! leftovers by its host's mark leaves the server to the others.
 #![cfg(unix)]
 
 use serde_json::{Value, json};
@@ -149,13 +151,37 @@ fn until(link: &mut Link, what: impl Fn(&Value) -> bool) -> (Value, Vec<Value>) 
     }
 }
 
+/// A test's folder, under `/tmp`: a Unix socket's path has room for about 100 bytes, and the
+/// pool keeps its sockets under the home only while they fit (`socket_for`). A macOS temporary
+/// folder (`/var/folders/...`) is too long, and the pool then shares one folder in `/tmp`.
+fn scratch() -> tempfile::TempDir {
+    tempfile::Builder::new().prefix("cpl").tempdir_in("/tmp").unwrap()
+}
+
 fn pool_socket_dir(home: &Path) -> PathBuf {
     home.join("run").join("codex-pool")
 }
 
+/// A value no other process on this machine has in its env.
+fn unique(tag: &str) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    format!("{tag}-{}-{}", std::process::id(), now.as_nanos())
+}
+
+/// The parent of `pid`, from `ps`.
+fn parent_of(pid: i64) -> Option<i64> {
+    let out = Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+fn runs(pid: i64) -> bool {
+    // SAFETY: signal 0 sends nothing; it only asks whether the process exists.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
 #[test]
 fn chats_share_one_server_unsubscribe_on_idle_and_resume_warm() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -231,9 +257,115 @@ fn chats_share_one_server_unsubscribe_on_idle_and_resume_warm() {
     }
 }
 
+/// The pool's first live run (cmux NIGHTLY f41fd1174ed1): 113 Codex chats, 113 servers. A relay's
+/// env holds its agent host's mark (`ACPMUX_HOST_NONCE`) and its chat's workspace
+/// (`CMUX_WORKSPACE_ID`), and the daemon's list of per-chat variables names neither, so both
+/// were part of the pool key. They are the chat's own now: one server, whose env names no
+/// chat; each chat's `thread/start`, `thread/resume` and `thread/fork` carry its own; and the
+/// keeper is no child of the relay that started it. So ending chat A's leftovers by its host's
+/// mark (`end_left_behind`, as the daemon does for a host that died) ends chat A's relay and
+/// nothing of chat B's.
+#[test]
+fn chats_of_different_hosts_and_workspaces_share_a_server_that_carries_neither() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let tmp = scratch();
+    let home = tmp.path().join("h");
+    let log = tmp.path().join("pool.log");
+    std::fs::create_dir_all(&home).unwrap();
+    let (nonce_a, nonce_b) = (unique("nonce-a"), unique("nonce-b"));
+    let mut a = Link::start(
+        &home,
+        &log,
+        "chat-a",
+        &[("ACPMUX_HOST_NONCE", &nonce_a), ("CMUX_WORKSPACE_ID", "ws-a")],
+    );
+    let mut b = Link::start(
+        &home,
+        &log,
+        "chat-b",
+        &[("ACPMUX_HOST_NONCE", &nonce_b), ("CMUX_WORKSPACE_ID", "ws-b")],
+    );
+    let (ia, _) = a.call("initialize", json!({"clientInfo": {"name": "t", "version": "1"}}));
+    let (ib, _) = b.call("initialize", json!({"clientInfo": {"name": "t", "version": "1"}}));
+    assert_eq!(ia["result"]["mode"], "shared", "{ia}");
+    let server = ia["result"]["pid"].as_i64().unwrap();
+    assert_eq!(ib["result"]["pid"].as_i64(), Some(server), "one server for both chats: {ib}");
+
+    // The server's own env names no chat.
+    let env = &ia["result"]["env"];
+    assert!(env["ACPMUX_HOME"].is_string(), "the fake Codex reports its env: {ia}");
+    for mark in [
+        "ACPMUX_HOST_NONCE",
+        "CMUX_WORKSPACE_ID",
+        "ACPMUX_SESSION_ID",
+        "ACPMUX_CODEX_POOL_THREAD_ENV",
+    ] {
+        assert!(env.get(mark).is_none(), "the shared server carries a chat's {mark}: {env}");
+    }
+    // Nor is its keeper a process of either chat: its starter ended before the relay went on.
+    let keeper = ia["result"]["keeper"].as_i64().unwrap();
+    let parent = parent_of(keeper).expect("the keeper's parent");
+    assert_ne!(
+        parent,
+        i64::from(a.child.id()),
+        "the keeper is a child of the relay that started it"
+    );
+    assert_ne!(parent, i64::from(b.child.id()));
+
+    // Each chat's threads carry its own marks, for its commands.
+    let (sa, _) = a.call("thread/start", json!({"cwd": "/a"}));
+    let ta = sa["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let (sb, _) = b.call("thread/start", json!({"cwd": "/b"}));
+    let tb = sb["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    for (link, thread) in [(&mut a, &ta), (&mut b, &tb)] {
+        link.call("thread/resume", json!({"threadId": thread}));
+        link.call("thread/fork", json!({"threadId": thread}));
+    }
+    let lines = log_lines(&log);
+    for (init, nonce, workspace) in [(&ia, &nonce_a, "ws-a"), (&ib, &nonce_b, "ws-b")] {
+        for method in ["thread/start", "thread/resume", "thread/fork"] {
+            let sent = lines
+                .iter()
+                .find(|l| l["conn"] == init["result"]["conn"] && l["msg"]["method"] == method)
+                .unwrap_or_else(|| panic!("no {method} of {workspace}: {lines:#?}"));
+            let set = &sent["msg"]["params"]["config"]["shell_environment_policy"]["set"];
+            assert_eq!(set["ACPMUX_HOST_NONCE"], json!(nonce), "{method}: {sent}");
+            assert_eq!(set["CMUX_WORKSPACE_ID"], workspace, "{method}: {sent}");
+        }
+    }
+
+    // Chat A's host died: what it left running is ended by its mark.
+    acpmux::agent_host::end_left_behind(&nonce_a);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let ended = loop {
+        if let Some(status) = a.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "chat A's relay outlived its host's mark");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(ended.signal(), Some(libc::SIGKILL), "{ended:?}");
+    // The server, its keeper and chat B are not chat A's: B's next turn runs on the same server.
+    assert!(runs(keeper), "chat A's end ended the shared server's keeper");
+    assert!(runs(server), "chat A's end ended the shared server");
+    let (turn, _) = b.call("turn/start", json!({"threadId": tb, "input": []}));
+    assert!(turn.get("result").is_some(), "{turn}");
+    let (done, _) = until(&mut b, |m| m["method"] == "turn/completed");
+    assert_eq!(done["params"]["turn"]["status"], "completed", "{done}");
+    let servers: std::collections::BTreeSet<i64> =
+        log_lines(&log).iter().filter_map(|l| l["pid"].as_i64()).collect();
+    assert_eq!(
+        servers,
+        std::collections::BTreeSet::from([server]),
+        "chat B was moved to another server"
+    );
+    b.end();
+    stop_keeper(&ia);
+}
+
 #[test]
 fn another_login_gets_another_server() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -250,13 +382,29 @@ fn another_login_gets_another_server() {
 
 #[test]
 fn a_codex_that_cannot_listen_runs_the_chats_own() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
-    let mut a = Link::start(&home, &log, "chat-a", &[("FAKE_POOL_NO_LISTEN", "1")]);
+    let mut a = Link::start(
+        &home,
+        &log,
+        "chat-a",
+        &[
+            ("FAKE_POOL_NO_LISTEN", "1"),
+            ("ACPMUX_HOST_NONCE", "nonce-own"),
+            ("CMUX_WORKSPACE_ID", "ws-own"),
+        ],
+    );
     let (ia, _) = a.call("initialize", json!({}));
     assert_eq!(ia["result"]["mode"], "stdio", "{ia}");
+    // The chat's own app-server is its host's process, in the relay's place: it keeps the
+    // chat's marks, so the host finds it and its commands by them.
+    let env = &ia["result"]["env"];
+    assert_eq!(env["ACPMUX_HOST_NONCE"], "nonce-own", "{ia}");
+    assert_eq!(env["CMUX_WORKSPACE_ID"], "ws-own", "{ia}");
+    assert_eq!(env["ACPMUX_SESSION_ID"], "chat-a", "{ia}");
+    assert!(env.get("ACPMUX_CODEX_POOL_THREAD_ENV").is_none(), "{ia}");
     let (s, _) = a.call("thread/start", json!({}));
     assert!(s["result"]["thread"]["id"].as_str().unwrap().starts_with("stdio-thread-"));
     a.end();
@@ -264,7 +412,7 @@ fn a_codex_that_cannot_listen_runs_the_chats_own() {
 
 #[test]
 fn a_server_killed_mid_turn_restarts_and_its_chats_rejoin() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -303,8 +451,12 @@ fn a_server_killed_mid_turn_restarts_and_its_chats_rejoin() {
     assert!(recovered < Duration::from_secs(10), "{recovered:?}");
 
     // The new server got both chats' handshakes and resumes, with each chat's env and params,
-    // and the retried turn its settings.
-    let lines = log_lines(&log);
+    // and the retried turn its settings. The idle chat rejoins on its own time: wait for it.
+    let lines = wait_for(&log, |l| {
+        let resumed =
+            |e: &&Value| e["pid"].as_i64() != Some(first) && e["msg"]["method"] == "thread/resume";
+        l.iter().filter(resumed).count() == 2
+    });
     let second = lines
         .iter()
         .filter_map(|l| l["pid"].as_i64())
@@ -365,9 +517,191 @@ fn a_server_killed_mid_turn_restarts_and_its_chats_rejoin() {
     stop_keeper(&il);
 }
 
+/// The `pool-thread-N` ids a line names.
+fn threads_named(msg: &Value) -> Vec<String> {
+    let text = msg.to_string();
+    text.split("pool-thread-")
+        .skip(1)
+        .map(|rest| {
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            format!("pool-thread-{digits}")
+        })
+        .collect()
+}
+
+/// Every line of `seen` that names a thread names `own`.
+fn only_own(seen: &[Value], own: &str, who: &str) {
+    for msg in seen {
+        for tid in threads_named(msg) {
+            assert_eq!(tid, own, "{who} got a line of another chat's thread: {msg}");
+        }
+    }
+}
+
+/// A full server (32 chats, each of its own host and workspace) is killed while two of them are
+/// mid-turn. Every chat rejoins the restarted server with its own env; the 30 idle chats get no
+/// line at all and their threads work; the turn that had only its prompt runs again under its
+/// id; the turn that had run a tool ends as failed, with why. No chat ever gets a line of
+/// another chat's thread.
+#[test]
+fn a_full_server_killed_mid_turn_is_rejoined_by_all_32_chats() {
+    let tmp = scratch();
+    let home = tmp.path().join("h");
+    let log = tmp.path().join("pool.log");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut chats = Vec::new();
+    let mut first = None;
+    for i in 0..32 {
+        let (nonce, workspace) = (format!("nonce-{i}"), format!("ws-{i}"));
+        let mut link = Link::start(
+            &home,
+            &log,
+            &format!("chat-{i}"),
+            &[("ACPMUX_HOST_NONCE", &nonce), ("CMUX_WORKSPACE_ID", &workspace)],
+        );
+        let (init, _) =
+            link.call("initialize", json!({"clientInfo": {"name": "t", "version": "1"}}));
+        let pid = init["result"]["pid"].as_i64().unwrap();
+        assert_eq!(*first.get_or_insert(pid), pid, "chat {i} is on another server: {init}");
+        let (started, before) = link.call("thread/start", json!({"cwd": format!("/w/{i}")}));
+        let tid = started["result"]["thread"]["id"].as_str().unwrap().to_owned();
+        only_own(&before, &tid, &format!("chat {i}"));
+        chats.push((link, tid, init));
+    }
+    let first = first.unwrap();
+    for (i, (link, tid, _)) in chats.iter_mut().enumerate() {
+        only_own(&link.drain(Duration::from_millis(20)), tid, &format!("chat {i}"));
+    }
+
+    // Chat 0 is in a turn that ran a tool, chat 1 in one that has only its prompt.
+    let turn_of = |link: &mut Link, tid: &str, word: &str| {
+        let input = json!([{"type": "text", "text": word}]);
+        let (started, _) = link.call("turn/start", json!({"threadId": tid, "input": input}));
+        started["result"]["turn"]["id"].as_str().unwrap().to_owned()
+    };
+    let (tool_tid, prompt_tid) = (chats[0].1.clone(), chats[1].1.clone());
+    let tool_turn = turn_of(&mut chats[0].0, &tool_tid, "STALLTOOL-32");
+    let prompt_turn = turn_of(&mut chats[1].0, &prompt_tid, "STALL-33");
+    wait_for(&log, |l| {
+        ["STALLTOOL-32", "STALL-33"].iter().all(|w| l.iter().any(|e| e["stalled"] == *w))
+    });
+    // SAFETY: a test's own fake server.
+    unsafe { libc::kill(first as i32, libc::SIGKILL) };
+
+    let (failed, before) = until(&mut chats[0].0, |m| m["method"] == "turn/completed");
+    only_own(&before, &tool_tid, "chat 0");
+    assert_eq!(failed["params"]["turn"]["id"], json!(tool_turn), "{failed}");
+    assert_eq!(failed["params"]["turn"]["status"], "failed", "{failed}");
+    assert!(failed["params"]["turn"]["error"]["message"].as_str().unwrap().contains("restarted"));
+    let (done, before) = until(&mut chats[1].0, |m| m["method"] == "turn/completed");
+    only_own(&before, &prompt_tid, "chat 1");
+    assert_eq!(done["params"]["turn"]["id"], json!(prompt_turn), "{done}");
+    assert_eq!(done["params"]["turn"]["status"], "completed", "{done}");
+
+    // One restarted server, which got every chat's handshake and resume with that chat's env.
+    let on_second = |lines: &[Value], method: &str| -> Vec<Value> {
+        lines
+            .iter()
+            .filter(|l| l["pid"].as_i64() != Some(first) && l["msg"]["method"] == method)
+            .cloned()
+            .collect()
+    };
+    let lines = wait_for(&log, |l| on_second(l, "thread/resume").len() == 32);
+    let servers: std::collections::BTreeSet<i64> =
+        lines.iter().filter_map(|l| l["pid"].as_i64()).collect();
+    assert_eq!(servers.len(), 2, "one server, restarted once: {servers:?}");
+    assert_eq!(on_second(&lines, "initialize").len(), 32);
+    let resumes = on_second(&lines, "thread/resume");
+    for (i, (_, tid, _)) in chats.iter().enumerate() {
+        let resume = resumes
+            .iter()
+            .find(|l| l["msg"]["params"]["threadId"] == json!(tid))
+            .unwrap_or_else(|| panic!("chat {i} did not resume {tid}"));
+        let set = &resume["msg"]["params"]["config"]["shell_environment_policy"]["set"];
+        assert_eq!(set["ACPMUX_SESSION_ID"], json!(format!("chat-{i}")), "{resume}");
+        assert_eq!(set["ACPMUX_HOST_NONCE"], json!(format!("nonce-{i}")), "{resume}");
+        assert_eq!(set["CMUX_WORKSPACE_ID"], json!(format!("ws-{i}")), "{resume}");
+        assert_eq!(resume["msg"]["params"]["cwd"], json!(format!("/w/{i}")), "{resume}");
+    }
+
+    // The 30 idle chats got nothing, and each one's thread works on the new server.
+    for (i, (link, tid, _)) in chats.iter_mut().enumerate().skip(2) {
+        let seen = link.drain(Duration::from_millis(20));
+        assert!(seen.is_empty(), "idle chat {i} noticed the restart: {seen:#?}");
+        let (turn, _) = link.call("turn/start", json!({"threadId": tid, "input": []}));
+        assert!(turn.get("result").is_some(), "{turn}");
+        let (done, before) = until(link, |m| m["method"] == "turn/completed");
+        only_own(&before, tid, &format!("chat {i}"));
+        assert_eq!(done["params"]["threadId"], json!(tid), "{done}");
+    }
+    let keeper = chats[0].2.clone();
+    for (link, ..) in chats {
+        link.end();
+    }
+    stop_keeper(&keeper);
+}
+
+/// The server tells every connection when any thread starts, changes status or closes. With
+/// eight chats starting, resuming and forking threads and running turns on one server at once,
+/// each chat gets its own answers and its own turn, and never a line that names another chat's
+/// thread.
+#[test]
+fn no_chat_gets_another_chats_events() {
+    let tmp = scratch();
+    let home = tmp.path().join("h");
+    let log = tmp.path().join("pool.log");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut chats: Vec<(Link, String, Vec<Value>)> = Vec::new();
+    let mut keeper = None;
+    for i in 0..8 {
+        let mut link = Link::start(&home, &log, &format!("chat-{i}"), &[]);
+        let (init, _) =
+            link.call("initialize", json!({"clientInfo": {"name": "t", "version": "1"}}));
+        keeper.get_or_insert(init);
+        let (started, before) = link.call("thread/start", json!({"cwd": format!("/w/{i}")}));
+        let tid = started["result"]["thread"]["id"].as_str().unwrap().to_owned();
+        chats.push((link, tid, before));
+    }
+    // Every chat's requests are in flight before any chat reads an answer.
+    for (link, tid, _) in &mut chats {
+        for (id, method) in [(101, "thread/resume"), (102, "thread/fork"), (103, "turn/start")] {
+            link.send(json!({"jsonrpc": "2.0", "id": id, "method": method,
+                             "params": {"threadId": tid, "input": []}}));
+        }
+    }
+    for (i, (link, tid, seen)) in chats.iter_mut().enumerate() {
+        let (done, before) = until(link, |m| m["method"] == "turn/completed");
+        assert_eq!(done["params"]["threadId"], json!(tid), "chat {i}: {done}");
+        seen.extend(before);
+        seen.push(done);
+        seen.extend(link.drain(Duration::from_millis(300)));
+        only_own(seen, tid, &format!("chat {i}"));
+        for id in [101, 102, 103] {
+            let answers = seen.iter().filter(|m| m["id"] == json!(id)).count();
+            assert_eq!(answers, 1, "chat {i} got {answers} answers to request {id}: {seen:#?}");
+        }
+        let turns = seen.iter().filter(|m| m["method"] == "turn/completed").count();
+        assert_eq!(turns, 1, "chat {i} got {turns} turns' ends: {seen:#?}");
+    }
+    // The server did tell all eight connections of all eight threads: the relays dropped them.
+    let lines = log_lines(&log);
+    assert_eq!(lines.iter().filter(|l| l["msg"]["method"] == "thread/start").count(), 8);
+    // A chat that ends closes its thread, which the server tells the others: still none of theirs.
+    let (gone, ..) = chats.remove(0);
+    gone.end();
+    wait_for(&log, |l| l.iter().any(|e| e["unloaded"] == "pool-thread-1"));
+    for (i, (link, tid, _)) in chats.iter_mut().enumerate() {
+        only_own(&link.drain(Duration::from_millis(100)), tid, &format!("chat {}", i + 1));
+    }
+    for (link, ..) in chats {
+        link.end();
+    }
+    stop_keeper(&keeper.unwrap());
+}
+
 #[test]
 fn past_32_chats_a_launch_gets_another_server() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();
@@ -408,7 +742,7 @@ fn past_32_chats_a_launch_gets_another_server() {
 
 #[test]
 fn a_codex_before_0_154_keeps_an_app_server_per_chat() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = scratch();
     let home = tmp.path().join("h");
     let log = tmp.path().join("pool.log");
     std::fs::create_dir_all(&home).unwrap();

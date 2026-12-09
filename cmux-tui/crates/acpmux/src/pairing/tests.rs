@@ -279,16 +279,45 @@ async fn revoking_a_device_wakes_its_connections() {
     let p = Arc::new(Pairing::default());
     let (device, _) = p.issue("laptop", Role::Client).unwrap();
     let guard = p.opened(&device.id);
-    let ended = tokio::spawn(p.revoked(&device.id));
+    let ended = tokio::spawn(p.ended(&device.id, false));
     tokio::task::yield_now().await;
     assert!(!ended.is_finished());
     let v = p.revoke("laptop").unwrap();
     assert_eq!(v["closed_connections"], 1);
     tokio::time::timeout(std::time::Duration::from_secs(5), ended).await.unwrap().unwrap();
     // A connection that subscribes after the revocation ends at once.
-    tokio::time::timeout(std::time::Duration::from_secs(5), p.revoked(&device.id)).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), p.ended(&device.id, false))
+        .await
+        .unwrap();
     drop(guard);
     assert_eq!(p.list()["devices"][0]["connections"], 0);
+}
+
+/// A phone's connection is served by its Full-access setting when it opens
+/// (`server/pairing.rs` `origin_of`): a change either way ends it, so it connects again served by
+/// the new one. A client machine's setting changes how nothing is served, so its connection stays.
+#[tokio::test]
+async fn changing_a_phones_full_access_ends_its_connections() {
+    let wait = std::time::Duration::from_secs(5);
+    let p = Arc::new(Pairing::default());
+    let (phone, _) = p.issue_phone("iphone").unwrap();
+    let (laptop, _) = p.issue("laptop", Role::Client).unwrap();
+    let as_app = tokio::spawn(p.ended(&phone.id, true));
+    let machine = tokio::spawn(p.ended(&laptop.id, false));
+    tokio::task::yield_now().await;
+    assert!(!as_app.is_finished(), "on by default: served as the app's pane");
+    p.set_full_access(&phone.id, false).unwrap();
+    tokio::time::timeout(wait, as_app).await.unwrap().unwrap();
+    let as_web = tokio::spawn(p.ended(&phone.id, false));
+    tokio::task::yield_now().await;
+    assert!(!as_web.is_finished(), "off: served as the Web");
+    p.set_full_access(&phone.id, true).unwrap();
+    tokio::time::timeout(wait, as_web).await.unwrap().unwrap();
+    p.set_full_access(&laptop.id, true).unwrap();
+    tokio::task::yield_now().await;
+    assert!(!machine.is_finished(), "a client machine's connection stays");
+    p.revoke(&laptop.id).unwrap();
+    tokio::time::timeout(wait, machine).await.unwrap().unwrap();
 }
 
 #[test]
@@ -437,4 +466,80 @@ fn a_joined_machine_is_on_the_mesh_by_the_name_it_joined_with() {
     for unusable in ["", "host", "has space", "-dash", "a/b"] {
         assert_eq!(mesh_host_of(Some(&joined(unusable)), host()), "ubuntu", "{unusable:?}");
     }
+}
+
+/// The Mac app issues a paired phone a new credential whenever its link to acpmux starts: each
+/// replaced id still reads as that phone's live record (`current_phone`), its Full access with
+/// it, for the last `REPLACED_KEPT` replacements of that record name, never another phone's.
+#[test]
+fn a_phones_replaced_credentials_read_as_its_record_now() {
+    let p = Pairing::default();
+    let (first, _) = p.issue_phone("phone-link-a").unwrap();
+    let (other, _) = p.issue_phone("phone-link-b").unwrap();
+    assert_eq!(p.current_phone(&first.id).as_deref(), Some(first.id.as_str()), "live itself");
+    assert_eq!(p.current_phone("dv-unknown"), None);
+    let (second, _) = p.issue_phone("phone-link-a").unwrap();
+    let (third, _) = p.issue_phone("phone-link-a").unwrap();
+    for old in [&first.id, &second.id, &third.id] {
+        assert_eq!(p.current_phone(old).as_deref(), Some(third.id.as_str()), "double replace");
+        assert!(p.paired_phone(old) && p.full_access(old) && p.own_phone(old));
+    }
+    // Off on the current record is off for every replaced id, and on again is on.
+    p.set_full_access(&third.id, false).unwrap();
+    assert!(!p.full_access(&first.id) && p.paired_phone(&first.id));
+    p.set_full_access(&third.id, true).unwrap();
+    // The other phone's replaced id reads only as that phone's record (its own record name).
+    let (other_now, _) = p.issue_phone("phone-link-b").unwrap();
+    assert_eq!(p.current_phone(&other.id).as_deref(), Some(other_now.id.as_str()));
+    // Past the cap the oldest replaced ids are no one's: replaced so far are first, second,
+    // third and then `REPLACED_KEPT - 1` more, so exactly first and second fall off.
+    let mut ids = vec![third.id.clone()];
+    for _ in 0..REPLACED_KEPT {
+        ids.push(p.issue_phone("phone-link-a").unwrap().0.id);
+    }
+    let newest = ids.last().unwrap().clone();
+    assert_eq!(p.current_phone(&first.id), None, "past the cap");
+    assert_eq!(p.current_phone(&second.id), None, "one past the cap");
+    assert_eq!(p.current_phone(&third.id).as_deref(), Some(newest.as_str()), "the oldest kept");
+    for old in &ids {
+        assert_eq!(p.current_phone(old).as_deref(), Some(newest.as_str()));
+    }
+    // A replaced credential is no live credential of its own (what a connection on it is served
+    // by), and is known as replaced while the phone is paired.
+    assert_eq!(p.phone_credential(&third.id), None);
+    assert_eq!(p.phone_credential(&newest), Some(true));
+    assert!(p.replaced_phone(&third.id) && !p.replaced_phone(&newest));
+    // Removed, then paired again under the same name: no replaced id comes back, and the other
+    // phone's still reads as its own.
+    p.revoke(&newest).unwrap();
+    for old in &ids {
+        assert_eq!(p.current_phone(old), None, "removed");
+        assert!(!p.paired_phone(old) && !p.full_access(old));
+    }
+    let (again, _) = p.issue_phone("phone-link-a").unwrap();
+    assert_eq!(p.current_phone(&again.id).as_deref(), Some(again.id.as_str()));
+    for old in &ids {
+        assert_eq!(p.current_phone(old), None, "paired again is a new phone");
+    }
+    assert_eq!(p.current_phone(&other.id).as_deref(), Some(other_now.id.as_str()));
+}
+
+/// Revoking a record already revoked (an earlier pairing under the same record name) leaves the
+/// phone paired under that name now as it is: its replaced credentials still read as its record.
+#[test]
+fn revoking_an_earlier_pairings_record_again_keeps_the_phone_paired_now() {
+    let p = Pairing::default();
+    let (earlier, _) = p.issue_phone("phone-link-a").unwrap();
+    p.revoke(&earlier.id).unwrap();
+    let (paired, _) = p.issue_phone("phone-link-a").unwrap();
+    let (now, _) = p.issue_phone("phone-link-a").unwrap();
+    assert_eq!(p.current_phone(&paired.id).as_deref(), Some(now.id.as_str()));
+    let again = p.revoke(&earlier.id).unwrap();
+    assert_eq!(again["revoked"]["already"], serde_json::json!(true), "{again}");
+    assert_eq!(p.current_phone(&paired.id).as_deref(), Some(now.id.as_str()), "kept");
+    assert!(p.full_access(&paired.id) && p.replaced_phone(&paired.id));
+    // Removing the phone paired now drops them.
+    p.revoke(&now.id).unwrap();
+    assert_eq!(p.current_phone(&paired.id), None);
+    assert!(!p.replaced_phone(&paired.id));
 }

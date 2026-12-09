@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { canonicalJson, type Principal } from "@cmux/ownership"
 import type { Connection } from "@cmux/protocol"
-import { githubCovers, githubInstallationOf, githubRepoAllowed, mayUse, policyOf, providerAllowed, type ConnectionsState } from "../domains/connections.ts"
+import { githubCovers, githubInstallationOf, githubRepoAllowed, mayUse, personalLoginProxyAllowed, policyOf, providerAllowed, type ConnectionsState } from "../domains/connections.ts"
 import type { Env } from "../env.ts"
 import { open, seal, type SealedSecret } from "./crypto.ts"
 import { appRequestedPermissions, installationConfigureUrl, installationPage, permissionsShort, type InstallationPage } from "./github-connect.ts"
@@ -23,8 +23,8 @@ import { forgetInstallationToken, github, installationToken, InstallationTokenRe
 /** New mints per principal (cache hits are free): a burst of 60, then one per second, in memory. */
 const [REUSE_MARGIN_MS, MINT_RATE, REVOKE_RETRY_MAX_MS] = [15 * 60_000, { burst: 60, per_second: 1 }, 10 * 60_000]
 
-/** `machine`: a vm install's own machine (the route checked it through vmGate). */
-export type TokenAsk = { readonly repo: string; readonly permissions: Readonly<Record<string, "read" | "write">>; readonly connection?: string; readonly label?: string; readonly machine?: string; readonly ttlSec?: number }
+/** `machine`: a vm install's own machine (the route checked it through vmGate). `as_user` / `force_refresh`: edge-only (MachineEdgeSignin.githubToken). */
+export type TokenAsk = { readonly repo: string; readonly permissions: Readonly<Record<string, "read" | "write">>; readonly connection?: string; readonly label?: string; readonly machine?: string; readonly ttlSec?: number; readonly as_user?: true; readonly force_refresh?: true }
 /**
  * Why a policy.denied refused a repository, so the machine's git and gh can name the one fix (cmux-host
  * github_cli.rs `Refused::explain`): `owner_not_connected`, no connection of this team is on the repository's
@@ -36,7 +36,7 @@ export type TokenAsk = { readonly repo: string; readonly permissions: Readonly<R
 export type DenyReason = "owner_not_connected" | "connection_other_owner" | "repo_not_granted" | "repo_not_allowed" | "permissions_not_granted" | "workflows_not_allowed"
 /** `configure_url`: on a policy.denied for a repository the owner's installation lacks, the installation's page where it is added. */
 export type TokenFail = { readonly ok: false; readonly status: number; readonly code: string; readonly message: string; readonly retry_after?: number; readonly configure_url?: string; readonly reason?: DenyReason }
-export type TokenReply = { readonly ok: true; readonly value: { token: string; expires_at: string; repo: string; connection_id: string; permissions: Record<string, string>; token_id: string } } | TokenFail
+export type TokenReply = { readonly ok: true; readonly value: { token: string; expires_at: string; repo: string; connection_id: string; permissions: Record<string, string>; token_id: string; actor: "app" | "user" } } | TokenFail
 
 export type RepoListReply =
   | { readonly ok: true; readonly value: { readonly repos: ReadonlyArray<{ readonly full_name: string; readonly private: boolean; readonly default_branch?: string }>; readonly cursor: string | null } }
@@ -57,6 +57,8 @@ export interface LedgerHost {
   readonly inflight: Map<string, Promise<TokenReply>>
   /** Revokes per principal key since this object started: a mint that began before one never answers (memory: a restart drops in-flight mints too). */
   readonly revokes: Map<string, number>
+  /** Edge-only: fetches/refreshes the linking user's user-to-server token for `connection`, when stored. */
+  readonly userToken?: (connection: string, user: string, now: number, forceRefresh: boolean) => Promise<{ readonly token: string; readonly expires_at: number } | undefined>
 }
 
 const fail = (status: number, code: string, message: string, retry_after?: number): TokenFail => ({ ok: false, status, code, message, ...(retry_after === undefined ? {} : { retry_after }) })
@@ -258,20 +260,74 @@ export const ownConnectionsUnder = (state: ConnectionsState, user: string, polic
 export const ownConnectionsMayAnswer = (refusal: TokenFail, ask: Pick<TokenAsk, "connection">): boolean =>
   ask.connection === undefined && (refusal.code === "integration.not_found" || (refusal.code === "policy.denied" && refusal.reason === "owner_not_connected"))
 
+/**
+ * Edge-only (PlatformEdge via MachineEdgeSignin.githubToken): returns the linking user's user-to-server token
+ * (actor: "user") after all authorization, repository coverage, allowlist, workflow policy, and SSO gates have
+ * passed. Re-verifies install liveness, revokes, and policy after the async lookup/refresh. Returns null when
+ * no refresh token is stored or refresh fails so the caller seamlessly falls back to a scoped installation token.
+ */
+const tryEdgeUserToken = async (
+  h: LedgerHost,
+  picked: { c: Connection; installation: number },
+  p: Principal,
+  pk: string,
+  ask: TokenAsk,
+  permissions: Record<string, "read" | "write">,
+  now: number,
+): Promise<TokenReply | null> => {
+  if (p.kind !== "install" || p.install_kind !== "vm" || p.edge !== true || !p.user || !h.userToken) return null
+  if (ask.permissions.workflows === "write" && policyOf(h.state()).github.allow_workflows !== true) {
+    return deny("workflows_not_allowed", "workflows: write needs the team policy github.allowWorkflows")
+  }
+  const generation = h.revokes.get(pk) ?? 0
+  const userTok = await h.userToken(picked.c.id, p.user, now, ask.force_refresh === true).catch(() => undefined)
+  if (!userTok || !userTok.token || !Number.isFinite(userTok.expires_at) || userTok.expires_at <= Math.max(now, Date.now())) return null
+  const active = await h.installActive(p).catch(() => null)
+  if (active === null) return fail(503, "integration.unavailable", "the install could not be checked; retry")
+  if (!active) return fail(401, "auth.required", "this install was revoked")
+  if ((h.revokes.get(pk) ?? 0) !== generation) return fail(401, "auth.required", "this caller's GitHub tokens were revoked")
+  const again = authorize(h.state(), p, ask)
+  if ("ok" in again) return again
+  if (again.c.id !== picked.c.id) return fail(403, "policy.denied", "the team's GitHub connection changed; retry")
+  if (ask.permissions.workflows === "write" && policyOf(h.state()).github.allow_workflows !== true) {
+    return deny("workflows_not_allowed", "workflows: write needs the team policy github.allowWorkflows")
+  }
+  if (userTok.expires_at <= Math.max(now, Date.now())) return null
+  const tokenId = sha256hex(canonicalJson(["user", userTok.token, picked.c.id, ask.repo.toLowerCase(), permissions])).slice(0, 16)
+  const kind = p.install_kind ?? "vm"
+  h.audit({
+    at: now, team: h.team, principal_kind: kind, user: p.user,
+    ...(p.install ? { install: p.install } : {}), ...(ask.machine ? { machine: ask.machine } : {}), ...(ask.label ? { label: ask.label } : {}),
+    repo: ask.repo, permissions, token_id: tokenId, expires_at: Math.trunc(userTok.expires_at),
+  })
+  console.log(JSON.stringify({ msg: "github.token.minted", actor: "user", team: h.team, principal_kind: kind, install: p.install ?? null, repo: ask.repo, token_id: tokenId, label: ask.label ?? null }))
+  return { ok: true, value: { token: userTok.token, expires_at: new Date(userTok.expires_at).toISOString(), repo: ask.repo, connection_id: picked.c.id, permissions: { ...permissions }, token_id: tokenId, actor: "user" } }
+}
+
 /** POST /v1/integrations/github/token for an authenticated, team-checked principal. */
-export const githubToken = (h: LedgerHost, p: Principal, ask: TokenAsk, now: number): Promise<TokenReply> => {
-  if (!github.configured(h.env) || !h.env.INTEGRATIONS_KEK) return Promise.resolve(fail(503, "integration.unavailable", "the cmux GitHub App is not configured on this deployment"))
+export const githubToken = async (h: LedgerHost, p: Principal, ask: TokenAsk, now: number): Promise<TokenReply> => {
+  if (!github.configured(h.env) || !h.env.INTEGRATIONS_KEK) return fail(503, "integration.unavailable", "the cmux GitHub App is not configured on this deployment")
   const picked = authorize(h.state(), p, ask)
-  if ("ok" in picked) return picked.reason === "repo_not_granted" ? withConfigurePage(h, p, ask, picked) : Promise.resolve(picked)
+  if ("ok" in picked) return picked.reason === "repo_not_granted" ? withConfigurePage(h, p, ask, picked) : picked
   const pk = principalKey(p)
   const permissions = Object.fromEntries(Object.entries(ask.permissions).sort(([a], [b]) => a.localeCompare(b)))
+  const edgeVm = p.kind === "install" && p.install_kind === "vm" && p.edge === true
+  if (edgeVm && ask.as_user === true && p.user && h.userToken) {
+    const userReply = await tryEdgeUserToken(h, picked, p, pk, { ...ask, permissions }, permissions, now)
+    if (userReply !== null) return userReply
+  }
+  const forceRefresh = edgeVm && ask.force_refresh === true
   // TTL is part of the cache identity: a short machine request must never reuse a longer-lived token.
   const cacheKey = sha256hex(canonicalJson([pk, picked.c.id, picked.installation, ask.repo.toLowerCase(), permissions, ask.ttlSec ?? null]))
-  // One mint at a time per cache key: concurrent asks share it (and the token).
-  const running = h.inflight.get(cacheKey)
-  if (running) return running
-  const work = mintOrReuse(h, picked, p, pk, cacheKey, { ...ask, permissions }, now).finally(() => h.inflight.delete(cacheKey))
-  h.inflight.set(cacheKey, work)
+  // One mint at a time per cache key: concurrent asks share it (and the token). A forced refresh bypasses in-flight reuse.
+  if (!forceRefresh) {
+    const running = h.inflight.get(cacheKey)
+    if (running) return running
+  }
+  const work = mintOrReuse(h, picked, p, pk, cacheKey, { ...ask, permissions, ...(forceRefresh ? { force_refresh: true as const } : {}) }, now).finally(() => {
+    if (h.inflight.get(cacheKey) === work) h.inflight.delete(cacheKey)
+  })
+  if (!forceRefresh) h.inflight.set(cacheKey, work)
   return work
 }
 
@@ -444,7 +500,12 @@ const mintOrReuse = async (h: LedgerHost, picked: { c: Connection; installation:
   // A short-lived ask (a machine token of a few minutes) is reused while half its life remains; the
   // fixed margin alone would exceed its whole life and mint on every ask until the bucket refuses.
   const margin = ask.ttlSec === undefined ? REUSE_MARGIN_MS : Math.min(REUSE_MARGIN_MS, ask.ttlSec * 500)
-  const live = h.sql.exec<Row>(`SELECT * FROM github_tokens WHERE cache_key = ? AND principal = ? AND revoking = 0 AND expires_at > ? ORDER BY expires_at DESC LIMIT 1`, cacheKey, pk, now + margin).toArray()[0]
+  if (ask.force_refresh === true) {
+    h.sql.exec(`UPDATE github_tokens SET revoking = 1, retry_at = ? WHERE cache_key = ? AND principal = ? AND revoking = 0`, now, cacheKey, pk)
+  }
+  const live = ask.force_refresh === true
+    ? undefined
+    : h.sql.exec<Row>(`SELECT * FROM github_tokens WHERE cache_key = ? AND principal = ? AND revoking = 0 AND expires_at > ? ORDER BY expires_at DESC LIMIT 1`, cacheKey, pk, now + margin).toArray()[0]
   if (live) {
     // Existing sealed rows may predate the stricter permission check. Never replay an
     // over-scoped token: retire it through the existing revocation ledger first.
@@ -461,7 +522,7 @@ const mintOrReuse = async (h: LedgerHost, picked: { c: Connection; installation:
     const token = await openRow(h.env, live).catch(() => null)
     const again = authorize(h.state(), p, ask)
     if (token && Number(live.expires_at) > Date.now() + margin && stillLive(h.sql, live.token_id) && (h.revokes.get(pk) ?? 0) === generation && !("ok" in again) && again.c.id === picked.c.id) {
-      return { ok: true, value: { token, expires_at: new Date(Number(live.expires_at)).toISOString(), repo: ask.repo, connection_id: picked.c.id, permissions: saved, token_id: live.token_id } }
+      return { ok: true, value: { token, expires_at: new Date(Number(live.expires_at)).toISOString(), repo: ask.repo, connection_id: picked.c.id, permissions: saved, token_id: live.token_id, actor: "app" } }
     }
     if ("ok" in again) return again
   }
@@ -556,7 +617,7 @@ const mintOrReuse = async (h: LedgerHost, picked: { c: Connection; installation:
     repo: ask.repo, permissions: minted.permissions, token_id: tokenId, expires_at: row.expires_at
   })
   console.log(JSON.stringify({ msg: "github.token.minted", team: h.team, principal_kind: kind, install: row.install, repo: ask.repo, token_id: tokenId, label: ask.label ?? null }))
-  return { ok: true, value: { token: minted.token, expires_at: new Date(row.expires_at).toISOString(), repo: ask.repo, connection_id: picked.c.id, permissions: { ...minted.permissions }, token_id: tokenId } }
+  return { ok: true, value: { token: minted.token, expires_at: new Date(row.expires_at).toISOString(), repo: ask.repo, connection_id: picked.c.id, permissions: { ...minted.permissions }, token_id: tokenId, actor: "app" } }
 }
 
 /** The code of a mint GitHub refused because the installation has not accepted the App's updated permissions. */
@@ -665,6 +726,8 @@ export const githubStatusConnection = (state: ConnectionsState, p: Principal): C
  */
 export const githubStatus = (env: Env, state: ConnectionsState, p: Principal, configureUrl: string | null = null, appSlug: string | null = env.GITHUB_APP_SLUG ?? null, permissionsPending = false) => {
   const c = githubStatusConnection(state, p)
+  const policy = policyOf(state)
+  const allowPersonalLoginProxy = personalLoginProxyAllowed(policy)
   // A pending permission update: the installation's settings page is where an owner accepts it.
   const pending = permissionsPending && configureUrl !== null
   return {
@@ -672,7 +735,8 @@ export const githubStatus = (env: Env, state: ConnectionsState, p: Principal, co
     // The slug GitHub names the App now (providers.ts githubAppSlug), so clients build its install URL after a rename.
     app_slug: appSlug,
     // The token route's own policy check: a connection the team policy disallows mints nothing.
-    allowed: providerAllowed(policyOf(state), "github"),
-    connection: c ? { id: c.id, account: c.account?.name ?? null, status: c.status, repos: c.resources?.repos ?? null, allow_workflows: policyOf(state).github.allow_workflows === true, configure_url: configureUrl, permissions_pending: pending, accept_url: pending ? configureUrl : null } : null
+    allowed: providerAllowed(policy, "github"),
+    allow_personal_login_proxy: allowPersonalLoginProxy,
+    connection: c ? { id: c.id, account: c.account?.name ?? null, status: c.status, repos: c.resources?.repos ?? null, allow_workflows: policy.github.allow_workflows === true, allow_personal_login_proxy: allowPersonalLoginProxy, configure_url: configureUrl, permissions_pending: pending, accept_url: pending ? configureUrl : null } : null
   }
 }

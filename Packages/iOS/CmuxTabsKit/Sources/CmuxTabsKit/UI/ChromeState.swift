@@ -24,6 +24,12 @@ final class ChromeState {
     /// Horizontal finger offset of a toolbar tab swipe.
     var swipeOffset: CGFloat = 0
     var swiping = false
+    /// The swipe in flight is the page's own (`ContentPaging`), not the strip's or the bar's: the
+    /// page keeps taking input (its keyboard and first responder stay) until another tab is
+    /// active, so a swipe that springs back leaves it exactly as it was. Set with `swiping`.
+    var contentPaging = false
+    /// A page swipe is moving the page (or settling it).
+    var contentPagingActive: Bool { swiping && contentPaging }
     /// The tab the current toolbar swipe last warmed (`TabsDataSource.warmAhead`).
     @ObservationIgnored var swipeWarmed: String?
 

@@ -28,7 +28,7 @@ const paint = { id: "m_1", name: "paint", stage: "ready", size, folders: ["/home
 const sleeper = { id: "m_2", name: "big", stage: "paused", size, folders: [] };
 
 /// A page whose bridge tells `told` to a chat in no folder, and answers each ask from `answers`.
-function page(told: unknown, over: Partial<CloudV2MachinesPort> = {}, appSignedIn: boolean | undefined = true) {
+function page(told: unknown, over: Partial<CloudV2MachinesPort> = {}, appSignedIn: boolean | null = true) {
   const asked: string[] = [];
   const hosted: string[] = [];
   let reads = 0;
@@ -51,7 +51,7 @@ function page(told: unknown, over: Partial<CloudV2MachinesPort> = {}, appSignedI
     hosted.push(`${method} ${JSON.stringify(params ?? {})}`);
     if (method === "cloudMachine.list")
       return {
-        ...(appSignedIn === undefined ? {} : { signedIn: appSignedIn }),
+        ...(appSignedIn === null ? {} : { signedIn: appSignedIn }),
         team: "t1",
         machines: [{ id: "v1", name: "old", stage: "ready" }],
       };
@@ -82,11 +82,16 @@ test("a bridge that answered never makes a signed-out person read as signed in",
   // The app says signed out: signed out, whatever the bridge listed.
   const out = page(meta([paint]), {}, false);
   expect(await out.call("cloudMachine.list", {})).toMatchObject({ signedIn: false });
-  // The bridge could not read the list (no account, a refused team): its empty list says nothing of sign-in.
-  const refused = page({ "cmux.cloud": { backend: "v2", machines: { machines: [], error: "not signed in" } } });
-  expect(await refused.call("cloudMachine.list", {})).toMatchObject({ signedIn: false, machines: [] });
+  // The bridge could not read the list (no account, a refused team): its list is empty, and the app's signed in
+  // stands, so the picker never reads Sign in for Cloud to a signed-in person (cmux#75337).
+  const refusedTold = { "cmux.cloud": { backend: "v2", machines: { machines: [], error: "not signed in" } } };
+  const refused = page(refusedTold);
+  expect(await refused.call("cloudMachine.list", {})).toMatchObject({ signedIn: true, machines: [] });
+  // An older app that names no state: a list the bridge could not read does not say signed in.
+  const olderRefused = page(refusedTold, {}, null);
+  expect(await olderRefused.call("cloudMachine.list", {})).toMatchObject({ signedIn: undefined, machines: [] });
   // An app reply that names no state (an older app) and a list that was read: signed in.
-  const older = page(meta([paint]), {}, undefined);
+  const older = page(meta([paint]), {}, null);
   expect(await older.call("cloudMachine.list", {})).toMatchObject({ signedIn: true });
 });
 

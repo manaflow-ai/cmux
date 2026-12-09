@@ -414,8 +414,9 @@ impl ReopenChainPlan {
 }
 
 /// Inserts `new_pane` beside `target` (optionally wrapping `around`), applies
-/// legacy `ratio` and any refolded `plan` ratios in the same commit, and syncs
-/// active viewport column projections.
+/// legacy `ratio`, any refolded `plan` ratios, or atomic [`SplitSizingPolicy`]
+/// equalization in the same commit, and syncs active viewport column
+/// projections.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_split_in_screen(
     screen: &mut Screen,
@@ -428,6 +429,7 @@ pub(crate) fn apply_split_in_screen(
     ratio: Option<f32>,
     strict_around: bool,
     plan: Option<&ReopenChainPlan>,
+    sizing: Option<crate::state::layout_sizing::SplitSizingPolicy>,
     pane_ids: &HashMap<PaneId, PanePublicId>,
 ) -> anyhow::Result<()> {
     let before =
@@ -496,6 +498,11 @@ pub(crate) fn apply_split_in_screen(
                 screen.root.set_split_ratio(split, r);
             }
         }
+    } else if plan.is_none()
+        && ratio.is_none()
+        && sizing == Some(crate::state::layout_sizing::SplitSizingPolicy::Even)
+    {
+        crate::state::layout_sizing::equalize_split_chain_in_screen(screen, new_pane, dir);
     }
     if in_column {
         screen.sync_layout_column_projection();
