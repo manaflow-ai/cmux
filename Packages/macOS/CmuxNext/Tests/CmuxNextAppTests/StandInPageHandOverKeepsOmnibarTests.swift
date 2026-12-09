@@ -133,7 +133,8 @@ struct StandInPageHandOverKeepsOmnibarTests {
     @Test func aStandInWhosePageIsGoneStillGivesUpTheKeyboard() async throws {
         try await Self.withTypedStandIn { typed in
             let pane = typed.pane, cache = typed.services.cache
-            let entry = try #require(cache.browsers.removeValue(forKey: typed.pending.tab), "setup: the stand-in has no page")
+            let removed = cache.browsers.removeValue(forKey: typed.pending.tab) // its own statement: a mutating call cannot sit inside #require
+            let entry = try #require(removed, "setup: the stand-in has no page")
             defer { cache.browsers[typed.pending.tab] = entry } // back for the window's teardown, which closes it
             try #require(pane.currentTabKey == typed.pending.tab && pane.currentContent == nil, "setup: the pane still has content for the stand-in")
             try #require(typed.bar.editsAsFirstResponder, "setup: the omnibar lost the keyboard before the focus was applied again")
