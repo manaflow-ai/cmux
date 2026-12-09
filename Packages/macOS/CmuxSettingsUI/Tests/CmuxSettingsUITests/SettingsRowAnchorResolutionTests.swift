@@ -190,6 +190,7 @@ struct SettingsRowAnchorResolutionTests {
         "workspaceColors.indicatorStyle",
         "workspaceColors.notificationBadgeColor",
         "workspaceColors.selectionColor",
+        "workspaceColors.showRailWithSolidFill",
         "workspaceColors.subtleSelection",
         "workspaceColors.unselectedFillOpacity",
     ]

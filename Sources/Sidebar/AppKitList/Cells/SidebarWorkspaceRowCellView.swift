@@ -534,7 +534,8 @@ final class SidebarWorkspaceRowTableCellView: NSTableCellView {
         let railColor = sidebarWorkspaceRowExplicitRailNSColor(
             activeTabIndicatorStyle: settings.activeTabIndicatorStyle,
             customColorHex: snapshot.customColorHex,
-            colorScheme: palette.colorScheme
+            colorScheme: palette.colorScheme,
+            showRailWithSolidFill: settings.showRailWithSolidFill
         )
         railView.isHidden = railColor == nil
         if let railColor {

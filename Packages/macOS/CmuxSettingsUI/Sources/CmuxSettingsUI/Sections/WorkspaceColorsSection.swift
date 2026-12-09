@@ -20,6 +20,7 @@ public struct WorkspaceColorsSection: View {
     @State private var brightenInDarkMode: DefaultsValueModel<Bool>
     @State private var unselectedFillOpacity: DefaultsValueModel<Double>
     @State private var activeFillOpacityDragValue: Double?
+    @State private var showRailWithSolidFill: DefaultsValueModel<Bool>
     @State private var badgeHex: DefaultsValueModel<String>
     @State private var paneFlashHex: DefaultsValueModel<String>
     @State private var paletteModel: DefaultsValueModel<[String: String]>
@@ -63,6 +64,7 @@ public struct WorkspaceColorsSection: View {
         _subtleSelection = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.workspaceColors.subtleSelection))
         _brightenInDarkMode = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.workspaceColors.brightenInDarkMode))
         _unselectedFillOpacity = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.workspaceColors.unselectedFillOpacity))
+        _showRailWithSolidFill = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.workspaceColors.showRailWithSolidFill))
         _badgeHex = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.workspaceColors.notificationBadgeColorHex))
         _paneFlashHex = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.notifications.paneFlashColorHex))
         _paletteModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.workspaceColors.palette))
@@ -93,6 +95,7 @@ public struct WorkspaceColorsSection: View {
             subtleSelection,
             brightenInDarkMode,
             unselectedFillOpacity,
+            showRailWithSolidFill,
             badgeHex,
             paneFlashHex,
             paletteModel,
@@ -172,6 +175,20 @@ public struct WorkspaceColorsSection: View {
                 }
                 // Left Rail draws no colored fill.
                 .disabled(indicator.current == .leftRail)
+            }
+            SettingsCardDivider()
+
+            SettingsCardRow(
+                configurationReview: .json("workspaceColors.showRailWithSolidFill"),
+                String(localized: "settings.workspaceColors.showRailWithSolidFill", defaultValue: "Show Color Rail with Solid Fill"),
+                subtitle: String(localized: "settings.workspaceColors.showRailWithSolidFill.subtitle", defaultValue: "Also draw the Left Rail color rail on Solid Fill rows, so the selected workspace still shows its color.")
+            ) {
+                Toggle("", isOn: Binding(get: { showRailWithSolidFill.current }, set: { showRailWithSolidFill.set($0) }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    // Left Rail already draws the rail on colored rows.
+                    .disabled(indicator.current == .leftRail)
             }
             SettingsCardDivider()
 

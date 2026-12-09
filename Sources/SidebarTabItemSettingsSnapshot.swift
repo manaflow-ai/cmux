@@ -35,6 +35,7 @@ struct SidebarTabItemSettingsSnapshot: Equatable {
     let subtleSelection: Bool
     let brightenInDarkMode: Bool
     let unselectedFillOpacity: Double
+    let showRailWithSolidFill: Bool
     let notificationBadgeColorHex: String?
     let visibleAuxiliaryDetails: SidebarWorkspaceAuxiliaryDetailVisibility
     let iMessageModeEnabled: Bool
@@ -109,6 +110,7 @@ struct SidebarTabItemSettingsSnapshot: Equatable {
         subtleSelection = settings.value(for: workspaceColors.subtleSelection)
         brightenInDarkMode = settings.value(for: workspaceColors.brightenInDarkMode)
         unselectedFillOpacity = settings.value(for: workspaceColors.unselectedFillOpacity)
+        showRailWithSolidFill = settings.value(for: workspaceColors.showRailWithSolidFill)
         notificationBadgeColorHex = settings.value(for: workspaceColors.notificationBadgeColorHex).nilIfEmpty
         iMessageModeEnabled = IMessageModeSettings.isEnabled(defaults: defaults)
         workspaceTodoChecklistStyle = settings.value(for: betaFeatures.workspaceTodosChecklistStyle)

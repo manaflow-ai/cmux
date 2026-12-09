@@ -157,6 +157,7 @@ extension CmuxSettingsFileStore {
         "workspaceColors.subtleSelection",
         "workspaceColors.brightenInDarkMode",
         "workspaceColors.unselectedFillOpacity",
+        "workspaceColors.showRailWithSolidFill",
         "workspaceColors.notificationBadgeColor",
         "workspaceColors.colors",
         "workspaceColors.paletteOverrides",

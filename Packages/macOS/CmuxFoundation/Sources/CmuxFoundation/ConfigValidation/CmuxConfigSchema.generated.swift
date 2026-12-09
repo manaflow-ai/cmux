@@ -1896,6 +1896,11 @@ enum CmuxEmbeddedConfigSchema {
           "default": 0.7,
           "description": "Opacity of the workspace color on rows that are not selected, with the solidFill indicator. 1 shows the full color. Multi-selected rows use half of this value."
         },
+        "showRailWithSolidFill": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also draw the leftRail workspace-color rail on solidFill rows that have a workspace color, including the selected row, so the selected workspace still shows its color. Ignored with leftRail, which already draws the rail on those rows."
+        },
         "notificationBadgeColor": {
           "$ref": "#/$defs/colorHexOrNull",
           "default": null,
