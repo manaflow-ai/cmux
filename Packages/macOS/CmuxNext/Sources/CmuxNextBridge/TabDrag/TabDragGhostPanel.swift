@@ -8,7 +8,8 @@ package import CmuxNextTabs
 /// mouse and floats above every window. It draws the dragged tab's image
 /// and, as `cardness` rises, unfolds a Liquid Glass preview card under it
 /// with a live content thumbnail (terminal or browser snapshot). Over a
-/// strip the card folds back into an inline tab. In a translucent window the
+/// strip the card folds back into an inline tab, as wide as that strip's tabs
+/// and drawn for that width (`draw(for:)`). In a translucent window the
 /// tab image has no card of its own (`WindowBackdrop.dragsOnGlass`): the glass is under it from
 /// the first frame, shaped like the tab until the card unfolds, so a picked-up
 /// tab stays glass instead of turning into a solid theme block.
@@ -40,6 +41,8 @@ package final class TabDragGhostPanel {
     /// image stays as picked up.
     private weak var source: TabStripView?
     private let sourceTab: TabID?
+    /// The size the tab's picture is drawn for: the dragged tab's own until the ghost shows it at another (`draw(for:)`).
+    private var pictureSize: CGSize
     /// The last frame `render` drew, drawn again after a theme change (a still pointer sends no frame).
     private var lastMotion: TabDragGhostMotion?
     /// A landing card that holds still until its strip lists the dropped tab (`TabDropHandOver.take`, `awaitsStrip(ended:)`).
@@ -55,6 +58,7 @@ package final class TabDragGhostPanel {
         self.source = source
         if case .tab(let id, _, _) = payload { sourceTab = TabID(id) } else { sourceTab = nil }
         self.tabSize = tabSize
+        pictureSize = Self.onPixels(tabSize, scale)
         self.grabOffset = grabOffset
         pad = DragTunables.ghostPanelPad.value
         inset = DragTunables.ghostCardInset.value
@@ -167,6 +171,7 @@ package final class TabDragGhostPanel {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        draw(for: tab.size)
         let tabLocal = tab.offsetBy(dx: -origin.x, dy: -origin.y)
         let current = layout.card.offsetBy(dx: -origin.x, dy: -origin.y)
         glass.frame = current
@@ -190,13 +195,32 @@ package final class TabDragGhostPanel {
         }
         CATransaction.commit()
     }
+
+    /// Draws the tab again for `size` when the ghost shows it at another size than its picture has. Over a strip the
+    /// ghost is a tab of that strip, as wide as its tabs (`TabStripView.updatePhantom`): its mark stays at its leading
+    /// edge and its title is cut for that width, where a picture scaled to the slot squeezed both. The way from one
+    /// width to the other takes frames (the ghost's motion), and each of them gets the picture of its own width, so
+    /// the title grows or shortens with the tab and not in one step at the end. A group's ghost, and a tab its strip
+    /// no longer knows, keep the picture they have.
+    private func draw(for size: CGSize) {
+        let wanted = Self.onPixels(size, tabLayer.contentsScale)
+        guard wanted != pictureSize, let id = sourceTab, let fresh = source?.dragImage(of: id, size: wanted),
+              let image = fresh.image?.cgImage else { return }
+        tabLayer.contents = image
+        (pictureSize, onGlass) = (wanted, fresh.onGlass)
+    }
+
+    /// `size` on the pixel grid of `scale`: a picture is drawn for whole pixels.
+    private static func onPixels(_ size: CGSize, _ scale: CGFloat) -> CGSize {
+        CGSize(width: (size.width * scale).rounded() / scale, height: (size.height * scale).rounded() / scale)
+    }
 }
 
 extension TabDragGhostPanel: ThemeResponsive {
     /// The theme changed mid-drag: the tab is drawn again in its strip's theme, and the shadow
     /// and glass tint take the app's new colors, at once (a theme switch never animates a drag).
     package func themeDidChange() {
-        let fresh = sourceTab.flatMap { id in source?.dragImage(of: id, size: tabSize) }
+        let fresh = sourceTab.flatMap { id in source?.dragImage(of: id, size: pictureSize) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let fresh, let image = fresh.image?.cgImage {
