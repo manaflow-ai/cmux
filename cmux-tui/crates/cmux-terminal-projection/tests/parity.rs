@@ -1030,7 +1030,10 @@ fn projection_matches_the_macs_grid_cell_by_cell() {
 /// side padding): iPhone portrait 52x38, its keyboard up 52x20, landscape
 /// 112x17, its keyboard up 112x7, a small phone 43x33, the largest text
 /// 33x30, and a grid wider than the Mac's (an iPad) 140x50.
-const SEQUENCES: [(&str, &[(usize, usize)]); 3] = [
+/// A named run of phone grids.
+type Sequence = (&'static str, &'static [(usize, usize)]);
+
+const SEQUENCES: [Sequence; 3] = [
     ("rotate+keyboard", &[(52, 38), (52, 20), (52, 38), (112, 17), (112, 7), (52, 38)]),
     ("small+large text", &[(43, 33), (33, 30), (43, 33)]),
     ("wider than the Mac", &[(140, 50), (52, 38)]),
@@ -1046,6 +1049,9 @@ struct ResizeCase {
     redraw: Redraw,
     /// Width-independent bytes after the last resize.
     after: Vec<u8>,
+    /// The phone grids it goes through ([`SEQUENCES`], or its own where
+    /// the first grid must be smaller than a later one).
+    sequences: &'static [Sequence],
     note: &'static str,
 }
 
@@ -1068,6 +1074,17 @@ fn prompt_redraw(line: &'static str) -> Redraw {
         out += line;
         out.into_bytes()
     })
+}
+
+/// What an inline TUI leaves on the primary screen: `lines` numbered rows
+/// and two status rows, with the cursor two rows above the last one (its
+/// input line), so rows with text are below the cursor's row.
+fn inline_frame(lines: usize) -> String {
+    let mut out = String::new();
+    for line in 1..=lines {
+        out += &format!("line {line}\r\n");
+    }
+    out + "status a\r\nstatus b\x1b[2A\r"
 }
 
 /// A full-screen TUI that lays itself out for its grid.
@@ -1107,6 +1124,7 @@ fn resize_cases() -> Vec<ResizeCase> {
         before: sh.into_bytes(),
         redraw: prompt_redraw(line),
         after: s("\r\nhi\r\n$ "),
+        sequences: &SEQUENCES,
         note: "",
     });
 
@@ -1119,6 +1137,7 @@ fn resize_cases() -> Vec<ResizeCase> {
         before: format!("$ ls\r\nREADME.md  src\r\n{typed}").into_bytes(),
         redraw: prompt_redraw(typed),
         after: Vec::new(),
+        sequences: &SEQUENCES,
         note: "",
     });
 
@@ -1161,6 +1180,7 @@ fn resize_cases() -> Vec<ResizeCase> {
         before: w.into_bytes(),
         redraw: prompt_redraw("$ "),
         after: Vec::new(),
+        sequences: &SEQUENCES,
         note: "",
     });
 
@@ -1177,6 +1197,7 @@ fn resize_cases() -> Vec<ResizeCase> {
         before: sb.into_bytes(),
         redraw: prompt_redraw("$ "),
         after: Vec::new(),
+        sequences: &SEQUENCES,
         note: "",
     });
 
@@ -1194,7 +1215,43 @@ fn resize_cases() -> Vec<ResizeCase> {
         before: t,
         redraw: Box::new(tui_frame),
         after: s("\x1b[?1049l$ echo back\r\nback\r\n$ "),
+        sequences: &SEQUENCES,
         note: "alternate screen: the phone shows the Mac's grid (scaled view); the shell it returns to is compared with the resize",
+    });
+
+    // An inline TUI with its cursor above its status rows, taller than
+    // every phone grid: a change of rows keeps the picture's end at the
+    // bottom. More rows bring its rows back out of the scrollback, where
+    // the rules for a cursor above the last row added blank rows below.
+    out.push(ResizeCase {
+        name: "inline_frame_taller_than_the_phone".into(),
+        host: (120, 40),
+        before: inline_frame(70).into_bytes(),
+        redraw: no_redraw(),
+        after: Vec::new(),
+        sequences: &SEQUENCES,
+        note: "no redraw of its own: reflow of what it printed",
+    });
+
+    // The same below older output and a command line a shell marked (OSC
+    // 133, in a shell's order: the line feed of Enter, then the start of
+    // output), and shorter than the phone's larger grids: more rows bring
+    // back the picture's own rows only, blank rows fill the rest, and fewer
+    // rows then leave one blank row below it.
+    let mut marked = String::new();
+    for i in 1..=20 {
+        marked += &format!("old {i}\r\n");
+    }
+    marked += "\x1b]133;A\x07$ \x1b]133;B\x07agent\r\n\x1b]133;C\x07";
+    marked += &inline_frame(27);
+    out.push(ResizeCase {
+        name: "inline_frame_below_a_shell_prompt".into(),
+        host: (120, 24),
+        before: marked.into_bytes(),
+        redraw: no_redraw(),
+        after: Vec::new(),
+        sequences: &[("keyboard first", &[(52, 20), (52, 38), (112, 17), (112, 7), (52, 38)])],
+        note: "no redraw of its own: reflow of what it printed",
     });
 
     // Every parity corpus and recording, as a byte stream a resize reflows
@@ -1213,6 +1270,7 @@ fn resize_cases() -> Vec<ResizeCase> {
             before: corpus.bytes,
             redraw: no_redraw(),
             after: Vec::new(),
+            sequences: &SEQUENCES,
             note,
         });
     }
@@ -1318,7 +1376,7 @@ struct ResizeRow {
 
 fn run_resize_case(case: &ResizeCase) -> ResizeRow {
     let mut row = ResizeRow::default();
-    for (label, sizes) in SEQUENCES {
+    for &(label, sizes) in case.sequences {
         for compact in [false, true] {
             // (a) the phone path, and the unresized Mac it projects.
             let mut run = Run::new(case.host, sizes[0], compact);
