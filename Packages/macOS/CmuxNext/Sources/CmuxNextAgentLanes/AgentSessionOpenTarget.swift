@@ -8,23 +8,46 @@ import Foundation
 public struct AgentSessionOpenRefusal: Error, Equatable, CustomStringConvertible {
     public let description: String
 
+    public init(description: String) {
+        self.description = description
+    }
+
     /// More than one live chat here goes by `session` (its name or harness session id).
-    static func ambiguousLocal(_ session: String) -> Self {
+    public static func ambiguousLocal(_ session: String) -> Self {
         Self(description: String(format: String(localized: "handlers.misc.failed.ambiguousLocalSession",
                                                  defaultValue: "More than one chat here is named %@. Name it by its session id.", bundle: .localizedModule), session))
     }
 
     /// `peer` is a host this Mac mirrors, but no live chat of it is named `session`.
-    static func noPeerSession(_ session: String, _ peer: String) -> Self {
+    public static func noPeerSession(_ session: String, _ peer: String) -> Self {
         Self(description: String(format: String(localized: "handlers.misc.failed.noPeerSession",
                                                  defaultValue: "%1$@ has no running chat named %2$@.", bundle: .localizedModule), peer, session))
     }
 
     /// More than one live chat of `peer` has the name `session`.
-    static func ambiguousPeerSession(_ session: String, _ peer: String) -> Self {
+    public static func ambiguousPeerSession(_ session: String, _ peer: String) -> Self {
         Self(description: String(format: String(localized: "handlers.misc.failed.ambiguousPeerSession",
                                                  defaultValue: "%1$@ has more than one chat named %2$@. Name it by its session id.", bundle: .localizedModule),
                                  peer, session))
+    }
+
+    /// `session` is live on more than one machine (`hosts`, sorted): the caller names one.
+    public static func ambiguousHosts(_ session: String, _ hosts: [String]) -> Self {
+        Self(description: String(format: String(localized: "handlers.misc.failed.ambiguousSessionHosts",
+                                                 defaultValue: "%1$@ runs on more than one machine (%2$@). Choose one with --host, or name it as HOST/%1$@.",
+                                                 bundle: .localizedModule),
+                                 session, hosts.joined(separator: ", ")))
+    }
+
+    /// `host` is no machine this Mac mirrors; `peers` (sorted) are the ones it does.
+    public static func unknownHost(_ host: String, _ peers: [String]) -> Self {
+        if peers.isEmpty {
+            return Self(description: String(format: String(localized: "handlers.misc.failed.unknownSessionHost",
+                                                            defaultValue: "%@ is not a machine this Mac mirrors.", bundle: .localizedModule), host))
+        }
+        return Self(description: String(format: String(localized: "handlers.misc.failed.unknownSessionHostChoose",
+                                                        defaultValue: "%1$@ is not a machine this Mac mirrors. Choose one of: %2$@.", bundle: .localizedModule),
+                                        host, peers.joined(separator: ", ")))
     }
 }
 
