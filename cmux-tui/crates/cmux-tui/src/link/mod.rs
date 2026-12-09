@@ -31,7 +31,7 @@ mod mesh;
 mod paired_streams;
 mod process_exit;
 mod state_dir_watch;
-// `cmux link seed plan`; `cmux link seed push|clone|pull|move` is [`seed_cli`].
+// `cmux link seed plan`; `cmux link seed push|clone|pull|fetch|move|promote` is [`seed_cli`].
 #[cfg_attr(not(test), allow(dead_code))]
 mod seed;
 mod seed_cli;
@@ -190,7 +190,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("seed") {
         if matches!(
             args.get(1).map(String::as_str),
-            Some("push" | "clone" | "pull" | "fetch" | "move" | "copy-rest")
+            Some("push" | "clone" | "pull" | "fetch" | "move" | "promote" | "copy-rest")
         ) {
             return seed_cli::run(args.get(1..).unwrap_or_default());
         }
