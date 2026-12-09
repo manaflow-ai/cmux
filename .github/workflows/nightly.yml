@@ -2511,6 +2511,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
 
+      # Choose the build commit's compare read rides a CI pool token or the glaeda route App's, as the resume restore
+      # does: the shared token alone spends the run's hourly budget every other job draws on (test_gh_budget_wait).
+      - name: Take a CI pool token over the routing App (choose-read-token)
+        id: choose-read-token-pool
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: *run-pick-pool-token
+      - name: Mint the glaeda read token for the build-commit choice
+        id: choose-read-token-mint
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && steps.choose-read-token-pool.outputs.token == '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-contents: read
+      - name: Routing read token (choose-read-token)
+        id: choose-read-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
+        env:
+          POOL: ${{ steps.choose-read-token-pool.outputs.token }}
+          MINT: ${{ steps.choose-read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+
       - name: Choose the build commit
         id: build
         env:
@@ -2523,7 +2553,7 @@ jobs:
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           NIGHTLY_FEEDS: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.feeds || '' }}
-          GH_TOKEN: ${{ github.token }}  # compare: is the build commit an ancestor of the published source
+          GH_TOKEN: ${{ steps.choose-read-token.outputs.token || github.token }}  # compare: is the build commit an ancestor of the published source
         run: bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
       # Why: a one-job nightly (nightly-next-one) checks out build_sha itself; only the non-gating shelf check
       # would read this pack, and it checks out on a miss. Skipping it takes 18-52 s off the path to the compile.
