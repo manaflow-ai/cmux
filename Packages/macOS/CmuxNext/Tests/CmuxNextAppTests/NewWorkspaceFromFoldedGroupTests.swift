@@ -213,4 +213,27 @@ struct NewWorkspaceFromFoldedGroupTests {
         // The after-current setting still places a section's create after the current workspace, in its group.
         #expect(opened(section, .afterCurrent, on: machine) == 2)
     }
+
+    /// A member of a folded ARCHIVED group: a new workspace never joins an archived group (it goes beside it, and the
+    /// group stays archived), so the press opens nothing, under every placement. The sidebar document marks an
+    /// archived group and every row under it, which is what the rows here carry.
+    @Test func aPersonsNewWorkspaceFromAMemberOfAFoldedArchivedGroupOpensNothing() throws {
+        let machine = try #require(Self.model().workspace(WorkspaceID("deep"))?.machineID)
+        let members = [SidebarRevealInSidebarTests.ws("m1", archived: true), SidebarRevealInSidebarTests.ws("m2", archived: true)]
+        guard case .group(var kept) = SidebarRevealInSidebarTests.group("kept", members) else { return }
+        kept.isArchived = true
+        let sections = [CmuxNextSidebar.SidebarSection(kind: .machine(SidebarRevealInSidebarTests.local),
+                                                       nodes: [.workspace(SidebarRevealInSidebarTests.ws("plain")), .group(kept)])]
+        var opened: [String] = []
+        for placement in NewWorkspacePlacement.allCases {
+            let model = SidebarModel(sections: sections, activeWorkspaceID: WorkspaceID("m1"))
+            #expect(model.group(GroupID("kept"))?.isCollapsed == true, "the fixture's group is folded")
+            _ = WorkspaceSpawn(newTabPage: true).placement(setting: NewWorkspaceDefaultSlot(placement: placement, current: "m1"), opening: "new", in: "w",
+                                                          tells: WindowCloseSelection(), on: machine, rows: model)
+            let folded = model.group(GroupID("kept"))?.isCollapsed == true
+            opened.append("\(placement.rawValue)=\(folded ? 0 : 1)")
+            #expect(folded, "a person's New Workspace under \(placement.rawValue) opened a folded archived group")
+        }
+        print("NEW-OPENS-ARCHIVED-FOLDS \(opened.joined(separator: " "))")
+    }
 }
