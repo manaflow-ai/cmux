@@ -2109,6 +2109,9 @@ export class AcpmuxDirectClient {
   private tailMidTurn?: { sessionId: string; generation: number };
   /// Running turn's items at first draw and attach (`noteReadWork`).
   private readWork: { session: string; generation: number; attached: boolean; items: Map<string, number> } | undefined;
+  /// The running turn's work rows this page drew attached (`noteLiveWork`): row id -> items it held as read then
+  /// (-1: none). A later sweep holds no more of them than that, so work drawn in sight never folds away mid-turn.
+  private liveWork: { session: string; items: Map<string, number> } | undefined;
   private historyExhausted = false;
   /// Following latest (`setFollowing`): only then `shedOlderHeld` drops, never what's in view.
   private following = true;
@@ -12468,27 +12471,52 @@ export class AcpmuxDirectClient {
       this.rows.readAtOpen = undefined;
       this.rows.restampRead(read.items.keys());
     }
+    if (this.liveWork && this.liveWork.session !== session) this.liveWork = undefined;
     if (!working || fromStore || !session || this.replayThrough !== undefined) return;
     const attached = this.attachedGeneration === this.selectionGeneration;
     const current = this.readWork;
-    if (current ? current.attached || !attached : !this.chatRead()) return;
     // The running turn starts after the last ended one.
     const rows = this.rows.sorted();
     let start = rows.length;
     // ends: `start` falls by one each pass, stopping at the last turn summary or 0.
     while (start > 0 && rows[start - 1]!.kind !== "turnSummary") start -= 1;
-    const items = current?.items ?? new Map<string, number>();
-    const changed: string[] = [];
+    if (!(current ? current.attached || !attached : !this.chatRead())) {
+      const items = current?.items ?? new Map<string, number>();
+      const changed: string[] = [];
+      // A sweep again in the same turn (acpmux listed the chat idle for a moment, a reattach after a drop, a
+      // reselect): work this page already drew in sight stays in sight. Leo, 2026-12-07: "thinking processes/the
+      // calls in teh gui chat disappear quite often as an agent e.g. clude is working".
+      const live = this.liveWork?.items;
+      for (let at = start; at < rows.length; at += 1) {
+        const row = rows[at]!;
+        const count = row.kind === "activity" ? (row.items?.length ?? 0) : 0;
+        const drawn = live?.get(row.id);
+        const hold = drawn === undefined ? count : drawn;
+        if ((items.get(row.id) ?? -1) >= hold) continue;
+        items.set(row.id, hold);
+        changed.push(row.id);
+      }
+      this.readWork = { session, generation: this.selectionGeneration, attached, items };
+      this.rows.readAtOpen = items;
+      this.rows.restampRead(changed);
+    }
+    if (attached) this.noteLiveWork(session, rows, start);
+  }
+
+  /// The running turn's rows as this attached page draws them: each with what it holds as read (-1: none). Only
+  /// rows past the last turn summary, so it holds one turn's ids.
+  private noteLiveWork(session: string, rows: readonly AcpmuxRow[], start: number): void {
+    const held = this.readWork?.session === session ? this.readWork.items : undefined;
+    const items = new Map<string, number>();
     for (let at = start; at < rows.length; at += 1) {
       const row = rows[at]!;
       const count = row.kind === "activity" ? (row.items?.length ?? 0) : 0;
-      if ((items.get(row.id) ?? -1) >= count) continue;
-      items.set(row.id, count);
-      changed.push(row.id);
+      const read = held?.get(row.id) ?? -1;
+      // All of it held as read: not drawn in sight yet.
+      if (read >= count) continue;
+      items.set(row.id, read);
     }
-    this.readWork = { session, generation: this.selectionGeneration, attached, items };
-    this.rows.readAtOpen = items;
-    this.rows.restampRead(changed);
+    this.liveWork = { session, items };
   }
 
   private emitNow(connection: string): void {
