@@ -68,7 +68,7 @@ class SidebarItemRowView: NSView {
 
     private(set) var info = SidebarItemInfo(title: "", symbol: "circle")
     private(set) var style = Style.builtIn
-    var lastBusyUnreadMark = SidebarBusyUnreadMark.dotInSpinner
+    var lastBusyUnreadMark = SidebarBusyUnreadMark.blueDot
     /// The row's fill (internal so tests can read its frame and radius).
     let pill = CALayer()
     let chip = CALayer()
