@@ -4538,6 +4538,23 @@ fn wait_for_host_records(root: &Path, expected: usize) -> Vec<(PathBuf, Terminal
         if records.len() == expected {
             return records;
         }
+        if Instant::now() >= deadline {
+            // Probe: show where the daemon put its hosts.
+            let top = root.ancestors().nth(2).unwrap_or(root).to_path_buf();
+            eprintln!("PROBE root={} exists={}", root.display(), root.exists());
+            let mut stack = vec![top];
+            while let Some(at) = stack.pop() {
+                for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+                    let path = entry.path();
+                    eprintln!("PROBE entry {}", path.display());
+                    if path.is_dir() && !path.ends_with("host-exe") {
+                        stack.push(path);
+                    } else if path.extension().is_some_and(|e| e == "stderr" || e == "log") {
+                        eprintln!("PROBE file {}:\n{}", path.display(), fs::read_to_string(&path).unwrap_or_default());
+                    }
+                }
+            }
+        }
         assert!(Instant::now() < deadline, "expected {expected} host records, got {records:?}");
         std::thread::sleep(Duration::from_millis(25));
     }
