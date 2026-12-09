@@ -17,6 +17,7 @@ canary off the owned-Mac pickers. A single-host label is refused instead
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -93,6 +94,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                     if bool(result) == (node[0] == "or"):
                         return result
                 return result
+            # fromJSON of a literal list: a runs-on label set (runner vocabulary, RFD 0185).
+            if node[0] == "call" and node[1] == "fromJSON" and len(node[2]) == 1 and node[2][0][0] == "literal":
+                return json.loads(node[2][0][1].strip("'"))
             return evaluate_runner_condition(node, context)
 
         for attempt in ("1", "2"):
@@ -136,7 +140,8 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                                           # One-mini mode off (tests/test_classic_nightly_one_mini.py).
                                           "vars.CI_CLASSIC_NIGHTLY_MINI": ""})
                     if attempt == "1":
-                        self.assertEqual(label, "mac-nightly")
+                        # RFD 0185 vocabulary: an owned Mac, small class (mac-nightly retired).
+                        self.assertEqual(label, ["cmux-mac", "cmux-s"])
                     else:
                         self.assertEqual(label, "cmux-need-secret")
         self.assertNotIn("secrets.", body)

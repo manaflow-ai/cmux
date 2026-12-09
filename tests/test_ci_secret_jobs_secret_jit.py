@@ -256,12 +256,20 @@ class SecretJobsSecretJitTest(unittest.TestCase):
                     self.assertIs(step.get("continue-on-error"), True,
                                   f"{key} step {step.get('name')!r} holds a secret the gate needs; move the job to JIT")
 
+    # Jobs whose selector picks Linux or a Mac by ref, each with why. Not Mac jobs: they run on the JIT label as Linux.
+    MIXED_SELECTOR_JOBS = {
+        ("nightly.yml", "decide"): "keyless metadata job: the Linux JIT VM on main and RC/dogfood refs; only "
+        "nightly-next's first push attempt takes an owned Mac (cmux-mac, cmux-s) to keep the shared nightly pool",
+    }
+
     def test_mac_jobs_stay_off_the_jit_label(self) -> None:
         offenders = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             document = yaml.safe_load(path.read_text())
             for job_id, job in ((document or {}).get("jobs") or {}).items() if isinstance(document, dict) else ():
                 runs_on = job.get("runs-on") if isinstance(job, dict) else None
+                if (path.name, job_id) in self.MIXED_SELECTOR_JOBS:
+                    continue
                 if isinstance(runs_on, str) and is_mac(runs_on) and SECRET_JIT_LABEL in runs_on:
                     offenders.append(f"{path.name} {job_id}")
         self.assertEqual(offenders, [], f"Mac jobs must not lead with the Linux {SECRET_JIT_LABEL} label")
