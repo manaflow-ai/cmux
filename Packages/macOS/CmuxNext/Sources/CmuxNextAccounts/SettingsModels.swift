@@ -42,8 +42,7 @@ public final class SettingsModels {
     private(set) var available = false
     private var claudeCodeAvailable: Bool?
     private(set) var read = false
-    private(set) var chatgptAttempt: String?
-    private(set) var chatgptError: String?
+    var chatgptBrowser = ChatGPTBrowserState()
     var chatgptDevice = ChatGPTDeviceState.idle
     var deviceProvider = ModelDeviceProvider.chatgpt
     var deviceRegion: String?
@@ -189,7 +188,7 @@ public final class SettingsModels {
             "cloudGeminiLogin": googleLoginState("gemini").pageState,
             "cloudClaudeApprovalBusy": .bool(cloudClaudeApproval.isBusy(for: cloudClaudeApprovalOwner)),
             "claudeCodeAvailable": claudeCodeAvailable.map(JSONValue.bool) ?? .null,
-            "chatgpt": ["attempt": chatgptAttempt.map(JSONValue.string) ?? .null, "error": chatgptError.map(JSONValue.string) ?? .null],
+            "chatgpt": chatgptBrowser.pageState,
             "chatgptDevice": chatgptDevice.pageState,
             "deviceProvider": .string(deviceProvider.rawValue),
             "deviceRegion": deviceRegion.map(JSONValue.string) ?? .null,
@@ -453,7 +452,7 @@ public final class SettingsModels {
             }
             try await mutate(.connectionsRemove, ["id": id, "instance": instance])
         case "connectChatGPT":
-            return try await connectChatGPT(id: params["id"]?.stringValue)
+            return try await connectChatGPT(id: params["id"]?.stringValue, servesCloud: params["servesCloud"]?.boolValue)
         case "cancelChatGPT":
             await cancelChatGPT()
         case "connectChatGPTDevice":
@@ -641,12 +640,6 @@ public final class SettingsModels {
     }
 
     func requireDaemonEnvironment() async throws -> AcpmuxEnvironment { try await requireDaemon() }
-
-    // The +Live extension's reach into this object's state (its own file cannot see the private members).
-    func setChatGPT(attempt: String?, error: String?) {
-        chatgptAttempt = attempt
-        chatgptError = error
-    }
 
     func openSignIn(_ url: URL, owner: String) async throws {
         // Live Settings uses the app browser; other hosts can supply their own opener.

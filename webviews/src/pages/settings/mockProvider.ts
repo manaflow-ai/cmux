@@ -1069,7 +1069,10 @@ export class MockSettingsProvider {
           if ("failure" in this.modelAccess) return { ...this.modelAccess, verificationFailed: true };
         }
         try {
-          const completed = run.action === "connectChatGPTDevice" ? this.chatgptDeviceCompletion : undefined;
+          const completed =
+            run.action === "connectChatGPTDevice" || run.action === "connectChatGPT"
+              ? this.chatgptDeviceCompletion
+              : undefined;
           this.setModels(completed ?? runMockModels(this.models, run));
         } catch (error) {
           throw new ProtocolError("cmux.settings.invalid", error instanceof Error ? error.message : String(error));

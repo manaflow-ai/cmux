@@ -248,10 +248,11 @@ of its `oaiapp_...` client reads signed out and the person signs in again.)
 ## Connect from Models on this Mac
 
 Models offers ChatGPT, Claude and Kimi Code. It shows the supported local sign-ins
-already on this Mac. The Mac login uses the shared account sign-in card. The ChatGPT
-connection for Cloud has a separate device approval because the Mac supplies that
-grant to launches on the owner's Cloud machine. Claude on Cloud signs in on the
-machine that runs the chat.
+already on this Mac. Connecting ChatGPT uses Codex's browser OAuth flow (`chatgpt.begin` ->
+`chatgpt-plan`) for both local and Cloud chats (falling back to the device-code flow only if
+the browser sign-in fails or the callback ports are busy). Local Codex/Claude CLI logins
+continue to use the shared account sign-in card. Claude on Cloud signs in on the machine that
+runs the chat.
 
 ### SuperGrok and GitHub Copilot
 
@@ -313,14 +314,14 @@ Settings ops (`webviews/src/pages/settings/ops.ts`; Swift `SettingsPageProvider.
   direct subscriptions, provider API keys and endpoints. Spread usage, team keys and the members
   policy live here.
 - **Settings > Cloud > Cloud models** shows Claude machine logins, Claude setup tokens, ChatGPT
-  device sign-ins and eligible API keys. A key or endpoint added in Models starts with Cloud use off.
+  plan sign-ins and eligible API keys. A key or endpoint added in Models starts with Cloud use off.
   Adding it from Cloud models enables it for Cloud. Use the row menu to change Cloud use for a
   key or an editable endpoint. Existing connections keep their Cloud eligibility until changed.
 - Cloud setup links from the model picker and from a held send open
   `#/settings/cloud?focus=card.cloudModels&provider=<family-or-provider>&open=<visit-id>`.
   A held send adds `fromSend=1` and resumes when the requested family gets a usable connection.
-  Claude opens browser approval. ChatGPT uses the device code flow. A held Codex send opens
-  an OpenAI key when ChatGPT sign-in for Cloud is unavailable for that flow.
+  Claude opens browser approval. ChatGPT uses Codex's browser OAuth sign-in (`connectChatGPT`,
+  with a device-code fallback if the callback ports are busy or an older daemon lacks it).
 - `cmux://settings/models` and `cmux://settings/models/add` open Models and its Connect picker.
   `cmux://settings/cloud/models` opens Cloud models. `cmux://settings/cloud/models/add` opens
   its Connect picker. Older Cloud setup paths and provider or Cloud focus links under Models

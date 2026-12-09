@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { settingsPageEntry, type PageFixtureStep, type SettingsPageVariant } from "../../gallery/format";
 import { GALLERY_NOW } from "../../gallery/clock";
-import { chatgptDeviceError, mockChatGPTDevice, mockModels } from "./mockModels";
+import { mockChatGPTDevice, mockModels } from "./mockModels";
 import type { AccountsState, ModelsState } from "./ops";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 
@@ -268,10 +268,9 @@ export default settingsPageEntry({
       options: {
         chatgptDeviceCompletion: {
           ...mockModels.chatgptForCloud,
-          chatgptDevice: { phase: "connected", id: cloudPlan.id },
         },
       },
-      steps: [action("connectChatGPTDevice"), wait('[data-chatgpt-device="connected"]')],
+      steps: [action("connectChatGPT"), wait('[data-connection="chatgpt"]')],
     },
     "chatgpt-reconnect": {
       ...cloud,
@@ -285,10 +284,13 @@ export default settingsPageEntry({
         wait('[data-models-dialog="chatgpt"]'),
       ],
     },
-    "chatgpt-denied": dialog("chatgpt", chatgptDeviceError("access_denied")),
-    "chatgpt-expired": dialog("chatgpt", chatgptDeviceError("expired_token")),
-    "chatgpt-network": dialog("chatgpt", chatgptDeviceError("network")),
-    "chatgpt-already-connected": dialog("chatgpt", chatgptDeviceError("already_signed_in")),
+    "chatgpt-denied": dialog("chatgpt", { ...mockModels.macOnly, chatgpt: { attempt: null, error: "access_denied" } }),
+    "chatgpt-expired": dialog("chatgpt", { ...mockModels.macOnly, chatgpt: { attempt: null, error: "expired_token" } }),
+    "chatgpt-network": dialog("chatgpt", { ...mockModels.macOnly, chatgpt: { attempt: null, error: "network" } }),
+    "chatgpt-already-connected": dialog("chatgpt", {
+      ...mockModels.macOnly,
+      chatgpt: { attempt: null, error: "already_signed_in" },
+    }),
     loading: { ...page, modelsLoading: true },
     unavailable: {
       ...page,

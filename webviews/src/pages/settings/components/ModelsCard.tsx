@@ -26,7 +26,6 @@ import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import {
   isCloudSubscription,
-  isLocalOnlyPlan,
   moveId,
   providerFamily,
   tokenTimeRemaining,
@@ -252,15 +251,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 ? "claude"
                 : undefined;
     const resumingDevice = id === devicePreset && devicePending;
+    const resumingBrowser = id === "chatgpt" && browserPending && !resumingDevice;
     setSelection(
       id
         ? {
             id,
             target: resumingDevice
               ? (models?.deviceTarget ?? undefined)
-              : family && family !== "claude"
-                ? targetFor(id)
-                : undefined,
+              : resumingBrowser
+                ? (models?.chatgpt.target ?? undefined)
+                : family && family !== "claude"
+                  ? targetFor(id)
+                  : undefined,
             machine,
           }
         : null,
@@ -305,11 +307,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
   const allowClaudeToken = active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
-  const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
+  const allowChatGPTBrowser = active?.id === "chatgpt";
   const awaitingSignIn =
-    active?.id === devicePreset
-      ? devicePending || locked
-      : (active?.id === "claude" || active?.id === "claude-login") && (claudePending || locked);
+    active?.id === "chatgpt"
+      ? browserPending || (deviceProvider === "chatgpt" && devicePending) || locked
+      : active?.id === devicePreset
+        ? devicePending || locked
+        : (active?.id === "claude" || active?.id === "claude-login") && (claudePending || locked);
   const activeRow = setup?.target
     ? displayed.find((c) => c.id === setup.target)
     : displayed.find((c) => c.id === setup?.id);
@@ -348,7 +352,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       (setup?.id === devicePreset && (device === "waiting" || device === "starting"))
     ) {
       void rowRun({ action: "cancelChatGPTDevice" });
-    } else if (allowChatGPTBrowser && browserPending) {
+    } else if (allowChatGPTBrowser && browserPending && (models?.chatgpt.target ?? undefined) === setup?.target) {
       void rowRun({ action: "cancelChatGPT" });
     } else if (allowClaudeToken && tokenPending) {
       void rowRun({ action: "cancelClaudeToken" });
@@ -384,12 +388,18 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       });
     }
     if (gesture.action === "connectChatGPT" || gesture.action === "connectClaudeToken") {
+      const enablePlan =
+        gesture.action === "connectChatGPT" &&
+        cloud &&
+        gesture.id === activeRow?.id &&
+        activeRow?.enabled === false &&
+        !activeRow.signedIn;
       const attempt = {
         cancel: gesture.action === "connectChatGPT" ? ("cancelChatGPT" as const) : ("cancelClaudeToken" as const),
         dismissed: false,
       };
       startingAlternative.current = attempt;
-      return run(gesture).then((ok) => {
+      return run(enablePlan ? { ...gesture, servesCloud: true } : gesture).then((ok) => {
         startingAlternative.current = null;
         if (ok && attempt.dismissed) void rowRun({ action: attempt.cancel });
         return ok;
