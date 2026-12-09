@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import WebKit
 
 @MainActor
 @Suite struct SafeBrowsingTests {
@@ -170,6 +171,38 @@ import Testing
         service.isEnabled = false
         #expect(!service.isActive)
         #expect(!service.covers(other))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func webKitAdmissionUsesAsyncSafeBrowsing() async throws {
+        let url = try #require(URL(string: "https://example.com/unsafe"))
+        let parsed = try #require(SafeBrowsingURL(url.absoluteString))
+        let exactHash = try #require(parsed.fullHashes.first)
+        let backend = FakeBackend { _ in
+            SafeBrowsingSearchResult(
+                matches: [SafeBrowsingMatch(fullHash: exactHash, threats: [.socialEngineering])],
+                cacheDuration: .seconds(300)
+            )
+        }
+        let engine = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory())
+        let tab = engine.makeWebKitTab()
+        defer {
+            engine.spareTab.drop()
+            tab.close()
+        }
+        #expect(!tab.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        engine.configureSafeBrowsing(SafeBrowsingService(backend: backend, timeout: .seconds(2)))
+
+        let allowed = await withCheckedContinuation { (decision: CheckedContinuation<Bool, Never>) in
+            var decidedInline = false
+            engine.admitMainFrameLoad(url, in: tab) { allowed in
+                decidedInline = true
+                decision.resume(returning: allowed)
+            }
+            #expect(!decidedInline)
+        }
+        #expect(!allowed)
+        #expect(tab.state.loadError?.safeBrowsingThreat == .socialEngineering)
+        #expect(await backend.requestCount() == 1)
     }
 
     @Test func frameOnlyMatchBlocksSubframesOnlyAndErrorsFailOpen() async throws {
