@@ -279,12 +279,15 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
 /// Models preset: its name's slug), built-in auto-discovery adds it, or a person names it cmux.
 const LOCAL_CMUX_IDS: ReadonlySet<string> = new Set(["cmux-models", "cmux"]);
 
+/// The id of the built-in one (acpmux `config/discover.rs` CMUX_MODELS_PROFILE).
+const BUILT_IN_CMUX_ID = "cmux";
+
 export const isLocalCmuxId = (id: string | undefined): boolean => !!id && LOCAL_CMUX_IDS.has(id);
 
 /// This Mac's picker: the person's "cmux models" endpoint (cmux's own hosted models, signed by their cmux
 /// account) reads as the cmux entry a Cloud picker has, under the same name and mark, and keeps its own id, so a
-/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (directly under
-/// OpenCode). When `offers` are given, matching rows take the backend's friendly names, reasoning levels and
+/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (under Antigravity,
+/// over OpenCode). When `offers` are given, matching rows take the backend's friendly names, reasoning levels and
 /// included tier notes; a built-in entry with no static models of its own is filled from `offers` (and omitted
 /// when `offers` is empty, keeping deployments without included models clean).
 export function withLocalCmuxEntry<
@@ -315,6 +318,9 @@ export function withLocalCmuxEntry<
   };
   return entries.flatMap((entry) => {
     if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+    // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
+    // backend offers models to this person: signed out, or where nothing is offered, a pick could only be refused.
+    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) return [];
     const base = {
       ...entry,
       name: INCLUDED_NAME,

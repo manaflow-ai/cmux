@@ -427,7 +427,7 @@ fn profile_menu_rows() {
         json!([{ "action": "newTab.default", "symbol": "plus" },
                { "action": "newIncognitoWindow", "title": "Incognito Window", "symbol": "eyeglasses" }])
     );
-    assert_eq!(menu["chiefPetSetting"], "home.chiefPetEnabled");
+    assert!(menu.get("chiefPetSetting").is_none(), "the Chief pet is removed");
 }
 
 /// The C ABI's one JSON call answers each op.

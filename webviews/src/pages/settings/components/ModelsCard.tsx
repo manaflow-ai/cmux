@@ -22,7 +22,7 @@ import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
-import { MembersSection, OrganizationSection } from "./ModelsTeamSections";
+import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import {
   isCloudSubscription,
@@ -40,14 +40,7 @@ type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
 const skeletonRows = [0, 1, 2];
 
 export function ModelsCard({ focus }: { focus: string | null }) {
-  return (
-    <>
-      {/* What the plan already covers comes first: a person with no login of their own needs nothing below. It
-          lives with the models, not under Cloud: the plan's models are not a Cloud-only thing (Austin, 2026-12-05). */}
-      <IncludedModelsSection />
-      <ModelConnectionsCard focus={focus} cloud={false} />
-    </>
-  );
+  return <ModelConnectionsCard focus={focus} cloud={false} />;
 }
 
 export function CloudModelsCard({ focus, reveal }: { focus: string | null; reveal: boolean }) {
@@ -551,6 +544,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       />
       {!cloud && (
         <>
+          {/* Included models sit directly under Your connections on Models, not under Cloud. */}
+          <IncludedModelsSection />
           <section className="group" data-models-section="policy">
             <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
             <div className="rows models-rows">
@@ -572,9 +567,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               </div>
             </div>
           </section>
-          {models && (
-            <OrganizationSection key={models.organization.team?.id} models={models} busy={locked} run={rowRun} />
-          )}
           {models?.organization.team && models.members?.canEdit && (
             <MembersSection members={models.members} busy={locked} run={rowRun} />
           )}

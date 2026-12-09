@@ -32,7 +32,6 @@ pub fn defaults() -> Vec<(&'static str, Value)> {
         ("homeChannelsEnabled", json!(false)),
         ("homeChiefBubblesThemed", json!(false)),
         ("homeBubbleColors", json!({})),
-        ("homeChiefPetEnabled", json!(false)),
         ("overrides", json!({})),
         ("centerFocusedColumn", json!("never")),
         ("tabOverflow", json!("shrink")),

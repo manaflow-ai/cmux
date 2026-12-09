@@ -347,7 +347,7 @@ public final class SidebarView: NSView {
         // toolbar menu item's does.
         newWorkspaceOptionsButton.presentMenu = { [weak self] menu, button in
             let anchor: NSView = self?.newButton ?? button
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: anchor, gap: Metrics.space1), in: anchor)
+            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
         }
         newWorkspaceOptionsButton.pressMenu = { [weak self] in self?.list.contextMenuProvider?(.newButton) }
         newWorkspaceOptionsButton.target = self
@@ -417,7 +417,7 @@ public final class SidebarView: NSView {
     }
 
     private func clipBoundsChanged() {
-        list.realizeVisibleRows()
+        list.clipMoved()
         // The list updates row hover as rows move. A window-wide refresh here
         // rescans every chrome target on every scroll tick and adds no state
         // change for the sidebar's fixed chrome.

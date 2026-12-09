@@ -1,7 +1,7 @@
 // The customize app's script: a classic script, not a module (no import or export).
 // The scene globals (VStack, Panel, Row, Button, Toggle, Text, signal, computed, cmux, ...)
 // are already defined. cmux reloads this file every time it is saved.
-// Show or hide this sidebar with Toggle Custom Sidebar (Cmd+Shift+P) or Ctrl+Opt+Cmd+B.
+// Show or hide this sidebar with Toggle Custom Sidebar (Cmd+Shift+P).
 
 // State lives in signals; a view that reads one redraws when it changes.
 const [tasks, setTasks] = signal([

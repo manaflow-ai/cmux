@@ -3,8 +3,8 @@
 //! defaults and the disk, observes its main-actor state, and asks here what each means.
 
 use cmux_cloud_start_core::moves::{
-    asks, autosize, bridge, chat_moves, cli, folder, handoff, ledger, machine_update, pin, place,
-    priority, progress, promote, seed, session_transfer, settle, sync_back, targets, wait,
+    asks, autosize, bridge, chat_moves, cli, failure, folder, handoff, ledger, machine_update, pin,
+    place, priority, progress, promote, seed, session_transfer, settle, sync_back, targets, wait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -61,6 +61,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_move_progress" => {
             let facts: progress::Facts = read(request)?;
             to_value(progress::line(&facts))?
+        }
+        b"cloud_move_failure" => {
+            let request: failure::Request = read(request)?;
+            to_value(failure::classify(&request))?
         }
         b"cloud_move_restarted_daemon" => {
             let answer: cli::Answer = read(request)?;

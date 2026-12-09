@@ -15,13 +15,16 @@ extension BrowserToolbarButtonsView {
         MainRunLoopBlock.perform { [weak self] in self?.openGlass(menu, from: button) }
     }
 
-    /// The More menu's zoom row from `parts`, Zoom Out, Zoom In and Actual Size: Zoom, then −, this
-    /// toolbar's page zoom, + and reset, which run their items with the menu open. Nil unless there
-    /// are three.
+    /// The More menu's zoom row from `parts`, Zoom Out, Zoom In, Actual Size, and optionally Toggle Full
+    /// Screen: Zoom, then `[ − ]`, this toolbar's page zoom (clickable to reset), `[ + ]`, a vertical
+    /// divider, and `[ ⛶ ]` (or `[ ↺ ]` when no 4th item is given). Nil unless at least three items are provided.
     public func zoomRow(_ parts: [NSMenuItem]) -> NSMenuItem? {
-        guard parts.count == 3 else { return nil }
+        guard parts.count >= 3 else { return nil }
         let row = GlassMenuStepperItem(title: BrowserToolbarButton.zoomRowTitle, decrement: parts[0], increment: parts[1],
-                                       reset: parts[2]) { [weak self] in "\(BrowserZoom.percent(self?.tab?.state.zoom ?? 1))%" }
+                                       reset: parts[2], trailingAction: parts.count > 3 ? parts[3] : nil) { [weak self] in
+            "\(BrowserZoom.percent(self?.tab?.state.zoom ?? 1))%"
+        }
+        row.image = NSImage.menuSymbol("plus.magnifyingglass")
         row.identifier = NSUserInterfaceItemIdentifier("cmux.browser.more.zoom")
         return row
     }
@@ -43,14 +46,15 @@ extension BrowserToolbarButtonsView {
             if same { return }
         }
         guard let anchor = nextAnchor, let window = anchor.window else {
-            if sharedAnchorSwitched, let pressed = nextAnchor as? ChromeIconButton {
+            if sharedAnchorSwitched, let pressed = nextAnchor as? any GlassMenuAnchorControl {
                 pressed.pressTracker = nil
                 pressed.isMenuOpen = false
             }
             return
         }
         let glass = GlassMenu(menu: menu)
-        let pressed = anchor as? ChromeIconButton
+        if button == .overflow || button == .zoom { glass.chromeStyle = .browserMore }
+        let pressed = anchor as? any GlassMenuAnchorControl
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass] in
             if let self {
@@ -59,7 +63,7 @@ extension BrowserToolbarButtonsView {
                     self.openGlassButton = nil
                 }
                 let activeAnchor = self.openGlassButton.flatMap { self.anchor(for: $0) }
-                if activeAnchor !== pressed {
+                if activeAnchor !== (pressed as AnyObject?) {
                     pressed?.pressTracker = nil
                     pressed?.isMenuOpen = false
                 }

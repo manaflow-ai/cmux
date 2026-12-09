@@ -171,6 +171,22 @@ test("the ask is short: how much more in its title, who may keep the data, where
   expect(sent).toEqual([]);
 });
 
+test("free for everyone signed in: the title says free, and the lead says cmux keeps the data to train models", async () => {
+  // cmux issue https://github.com/manaflow-ai/cmux/issues/74496: the backend says shared-data mode is free (`free`)
+  // and has no multiple; the person agrees knowing cmux keeps prompts and outputs for training.
+  const view = consentView(tiers({ free: true, retained_multiplier: null }));
+  expect(view).toMatchObject({ show: true, free: true, multiplier: null });
+  const on = { closed: 0, agreed: [] as InferenceTiers[] };
+  const { port } = fakePort();
+  const { doc } = await render(view, port, on);
+  const text = doc.body.textContent ?? "";
+  expect(text).toContain("Use Particle free with shared data?");
+  expect(text).toContain("Particle and cmux may keep and use your prompts and outputs to improve and train models.");
+  expect(text).toContain("Free while signed in, within fair-use limits.");
+  expect(text).not.toContain("more included usage");
+  expect(consentView(tiers())).toMatchObject({ free: false });
+});
+
 test("Agree and use sends exactly one ask, with the ticket of that press", async () => {
   const on = { closed: 0, agreed: [] as InferenceTiers[] };
   const { port, sent, tickets } = fakePort();

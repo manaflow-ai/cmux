@@ -602,6 +602,9 @@ pub enum Input {
     },
 }
 
+/// The harness the compactor runs on now (compactor_follow.rs).
+pub type CompactorHarness = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// What chief.engine.get / chief.engine.set ask the brain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineRequest {
@@ -1123,8 +1126,9 @@ pub struct Brain {
     settle_status: Option<Arc<crate::settle_status::SettleStatus>>,
     /// A Chief that is not the default: a compactor fault is also its message.
     compactor_messages: bool,
-    /// The harness the compactor runs on (`None` for the direct Messages API route).
-    compactor_harness: Option<String>,
+    /// The harness the compactor runs on now (`None` for the direct Messages API route): it
+    /// follows the turns' harness (compactor_follow.rs).
+    compactor_harness: Option<CompactorHarness>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1547,7 +1551,12 @@ impl Brain {
     }
 
     /// The acpmux harness the compactor runs on (`None` for the direct API route).
-    pub fn with_compactor_harness(mut self, harness: Option<String>) -> Brain {
+    pub fn with_compactor_harness(self, harness: Option<String>) -> Brain {
+        self.with_compactor_route(harness.map(|h| Arc::new(move || h.clone()) as CompactorHarness))
+    }
+
+    /// The compactor's harness, read when a fault needs it (it follows the turns' harness).
+    pub fn with_compactor_route(mut self, harness: Option<CompactorHarness>) -> Brain {
         self.compactor_harness = harness;
         self
     }
@@ -1959,12 +1968,14 @@ impl Brain {
                     .spawn_peer(peer.as_deref(), place.as_deref())
                     .and_then(|peers| {
                         let engine = self.spawn_engine();
-                        let family = self.family_of(
-                            harness
-                                .as_deref()
-                                .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
-                                .unwrap_or(&self.settings.harness),
-                        );
+                        // The harness the subagents start on: a peer that
+                        // cannot start it is no auto-placement candidate.
+                        let spawn_harness = harness
+                            .as_deref()
+                            .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
+                            .unwrap_or(&self.settings.harness)
+                            .to_owned();
+                        let family = self.family_of(&spawn_harness);
                         self.register_spawn_sized(
                             &tasks,
                             &peers,
@@ -1972,6 +1983,7 @@ impl Brain {
                             size.as_deref(),
                             &machines,
                             family,
+                            Some(&spawn_harness),
                             &taken,
                         )
                     })
@@ -2297,7 +2309,7 @@ impl Brain {
                     || crate::harness_gate::turn_agent_signed_out(
                         &text,
                         self.turn_harness(),
-                        self.compactor_harness(),
+                        self.compactor_harness().as_deref(),
                     ) =>
             {
                 (self.log)(&text);
@@ -2324,8 +2336,8 @@ impl Brain {
     }
 
     /// The harness the compactor runs on (`None` for the direct API route).
-    pub(super) fn compactor_harness(&self) -> Option<&str> {
-        self.compactor_harness.as_deref()
+    pub(super) fn compactor_harness(&self) -> Option<String> {
+        self.compactor_harness.as_ref().map(|h| h())
     }
 
     /// A stuck line's notice (`Input::CompactorStuck`): posted like the
