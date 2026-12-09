@@ -131,6 +131,10 @@ import Testing
         defer { chat.close() }
         let newTab = try page(file)
         defer { newTab.close() }
+        // A chat page's row starts with its tools' room kept (`AgentPaneTabRow`, the kept or first-launch need), so a
+        // page that has not reported shares the tab row. A New Tab page's tools are never in it (its omnibar row sits
+        // between the tabs and the page): this stand-in says so.
+        newTab.model.tabRow.report(width: 0)
         let nextChat = try page(file)
         defer { nextChat.close() }
         let tabs = [TabItem(id: TabID("chat"), title: "Chat"), TabItem(id: TabID("new"), title: "New Tab"),
