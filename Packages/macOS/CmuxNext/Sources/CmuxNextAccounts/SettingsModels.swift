@@ -427,11 +427,11 @@ public final class SettingsModels {
                   let instance = params["instance"]?.stringValue,
                   let keyRevision = params["keyRevision"]?.stringValue,
                   connections.contains(where: {
-                      $0["id"]?.stringValue == id && $0["kind"]?.stringValue == "api-key"
+                      $0["id"]?.stringValue == id && Self.cloudToggleableKinds.contains($0["kind"]?.stringValue ?? "")
                           && $0["credentialInstance"]?.stringValue == instance
                           && $0["keyRevision"]?.stringValue == keyRevision
                   }) else {
-                throw PageError.invalidParams("setCloud needs the listed API-key connection instance and on")
+                throw PageError.invalidParams("setCloud needs a listed Cloud-eligible connection instance and on")
             }
             try await mutate(.accountSet, ["id": id, "instance": instance, "cloudUse": on, "keyRevision": keyRevision])
         case "rename":

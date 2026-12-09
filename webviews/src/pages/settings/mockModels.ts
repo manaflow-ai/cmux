@@ -34,6 +34,7 @@ const claudeLogin: ModelConnection = {
 const chatgptPlan: ModelConnection = {
   id: "chatgpt",
   credentialInstance: "fixture-chatgpt",
+  keyRevision: "fixture-chatgpt-rev",
   kind: "chatgpt-plan",
   provider: "openai",
   families: ["codex"],
@@ -44,11 +45,13 @@ const chatgptPlan: ModelConnection = {
   enabled: true,
   defaultFor: [],
   servesCloud: true,
+  canServeCloud: true,
 };
 
 const claudeToken: ModelConnection = {
   id: "claude-token",
   credentialInstance: "fixture-claude-token",
+  keyRevision: "fixture-claude-token-rev",
   kind: "claude-token",
   provider: "anthropic",
   families: ["claude"],
@@ -59,6 +62,7 @@ const claudeToken: ModelConnection = {
   enabled: true,
   defaultFor: [],
   servesCloud: true,
+  canServeCloud: true,
 };
 
 const openrouterKey: ModelConnection = {
@@ -231,6 +235,8 @@ export function runMockModels(state: ModelsState, run: ModelsRun): ModelsState {
     case "connectClaudeToken":
       // The app's run starts on the sign-in page; `advanceMockClaudeToken` walks it on.
       return { ...state, claudeToken: { attempt: "claude-mock", phase: "starting", error: null } };
+    case "claudeTokenCode":
+      return state;
     case "cancelClaudeToken":
       return { ...state, claudeToken: { attempt: null, phase: null, error: null } };
     case "claudeSetupToken":
@@ -242,8 +248,15 @@ export function runMockModels(state: ModelsState, run: ModelsRun): ModelsState {
       const connection = find(run.id);
       if (connection.credentialInstance !== run.instance || connection.keyRevision !== run.keyRevision)
         throw new Error("the connection changed while it was open");
-      if (connection.kind !== "api-key" || !(connection.canServeCloud ?? connection.servesCloud))
-        throw new Error("setCloud needs an eligible API-key connection");
+      const toggleable =
+        connection.kind === "api-key" ||
+        connection.kind === "chatgpt-plan" ||
+        connection.kind === "claude-token" ||
+        connection.kind === "grok-plan" ||
+        connection.kind === "copilot-plan" ||
+        connection.kind === "kimi-plan";
+      if (!toggleable || !(connection.canServeCloud ?? connection.servesCloud))
+        throw new Error("setCloud needs a Cloud-eligible connection");
       return personal({
         connections: connections.map((c) => (c.id === run.id ? { ...c, servesCloud: run.on } : c)),
       });

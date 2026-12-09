@@ -971,11 +971,67 @@ fn saved_subscription_plans_can_serve_cloud() {
         assert_eq!(row["kind"], kind);
         assert_eq!(row["serves_cloud"], true);
         assert_eq!(row["can_serve_cloud"], true);
+        assert!(row["key_revision"].as_str().is_some_and(|rev| !rev.is_empty()));
         let (launch_family, launch_kind, var, launch_secret, _) =
             credential_plan(dir, &d.home, kind, &ProfileSources::none()).unwrap();
         assert_eq!((launch_family.as_str(), launch_kind, var), (family, kind, expected_var));
         assert_eq!(launch_secret, None);
     }
+}
+
+#[test]
+fn saved_subscriptions_toggle_cloud_use_with_revision_check() {
+    let d = dirs();
+    let dir = Some(d.routes.as_path());
+    let reference = secret_file(&d, "claude-token", "sk-ant-oat01-fixture");
+    let route = routes::add_claude_token(dir, &reference, None).unwrap();
+    let settings = state(dir, &d.home, &ProfileSources::none());
+    let row = find(&settings, &route.id);
+    assert_eq!(row["serves_cloud"], true);
+    assert_eq!(row["can_serve_cloud"], true);
+    let instance = row["credential_instance"].as_str().unwrap().to_owned();
+    let revision = row["key_revision"].as_str().unwrap().to_owned();
+    assert!(!revision.is_empty());
+
+    // Turning Cloud off persists cloud_enabled=false and blocks Cloud credential delivery.
+    let saved = routes::find(dir, &route.id).unwrap();
+    assert_eq!(key_revision(&saved.file).as_deref(), Some(revision.as_str()));
+    routes::edit(dir, &route.id, |file| {
+        file.cloud_enabled = Some(false);
+        Ok(())
+    })
+    .unwrap();
+    let off = state(dir, &d.home, &ProfileSources::none());
+    assert_eq!(find(&off, &route.id)["serves_cloud"], false);
+    assert_eq!(find(&off, &route.id)["can_serve_cloud"], true);
+    assert_eq!(find(&off, &route.id)["credential_instance"], instance);
+    let err = credential_plan(dir, &d.home, &route.id, &ProfileSources::none()).unwrap_err();
+    assert_eq!(err.data.unwrap()["reason"], "connections.not_cloud");
+
+    // Re-enabling Cloud restores serves_cloud=true.
+    routes::edit(dir, &route.id, |file| {
+        file.cloud_enabled = Some(true);
+        Ok(())
+    })
+    .unwrap();
+    let back_on = state(dir, &d.home, &ProfileSources::none());
+    assert_eq!(find(&back_on, &route.id)["serves_cloud"], true);
+
+    // Header-instance subscription plans (e.g. kimi-plan) also persist cloud_enabled=false.
+    let kimi_file = serde_json::from_value(json!({
+        "kind": "kimi-plan", "families": ["opencode"],
+    }))
+    .unwrap();
+    routes::add(dir, "kimi-plan", &kimi_file, false).unwrap();
+    let kimi_on = state(dir, &d.home, &ProfileSources::none());
+    assert_eq!(find(&kimi_on, "kimi-plan")["serves_cloud"], true);
+    routes::edit(dir, "kimi-plan", |file| {
+        file.cloud_enabled = Some(false);
+        Ok(())
+    })
+    .unwrap();
+    let kimi_off = state(dir, &d.home, &ProfileSources::none());
+    assert_eq!(find(&kimi_off, "kimi-plan")["serves_cloud"], false);
 }
 
 #[test]

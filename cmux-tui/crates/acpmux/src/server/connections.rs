@@ -236,15 +236,8 @@ pub(crate) fn standard_key_endpoint(
     model_endpoint(provider)
 }
 
-/// The revision of the saved reference used by the Cloud consent action.
-pub(super) fn key_revision(file: &RouteFile) -> Option<String> {
-    let provider = file.provider();
-    if !serves_cloud("api-key", provider) || standard_key_endpoint(file).is_none() {
-        return None;
-    }
-    let reference = file.secret.as_deref()?;
-    Some(config::profiles::content_revision(&format!("{provider}:{reference}")))
-}
+mod cloud_policy;
+pub(super) use cloud_policy::key_revision;
 
 /// List models for a draft or a saved API-key route. A saved credential uses only its
 /// configured provider's standard endpoint. The call never changes a profile or a key.

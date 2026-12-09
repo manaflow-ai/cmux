@@ -105,6 +105,8 @@ export function ModelConnectionDialog({
           ? t("settingsWindow.models.catalog.needsClaudeCode")
           : undefined
       : undefined;
+  const claudeTokenUnavailable =
+    models?.claudeCodeAvailable === false ? t("settingsWindow.models.catalog.needsClaudeCode") : localClaudeUnavailable;
   const browserPending = allowChatGPTBrowser && !!models?.chatgpt.attempt;
   const accountFamily =
     !cloud &&
@@ -297,7 +299,8 @@ export function ModelConnectionDialog({
           {allowClaudeToken && !claudePending && !accountSignIn.running && (
             <ClaudeSetupTokenForm
               state={models.claudeToken}
-              unavailable={localClaudeUnavailable}
+              cloud={cloud}
+              unavailable={claudeTokenUnavailable}
               busy={busy}
               run={run}
               error={tokenPending || accountFamily ? error : null}
@@ -329,6 +332,7 @@ export function ModelConnectionDialog({
               <GoogleLoginForm
                 agent={provider.id}
                 models={models}
+                replace={target}
                 busy={busy}
                 run={run}
                 onClose={onClose}
@@ -344,6 +348,7 @@ export function ModelConnectionDialog({
                 run={run}
                 onClose={onClose}
                 onCancel={onDismiss}
+                onUseApiKey={provider.id === "grok" && onPickProvider ? () => onPickProvider("xai") : undefined}
                 target={target}
                 error={error}
               />

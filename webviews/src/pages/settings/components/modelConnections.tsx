@@ -16,11 +16,13 @@ export type SetupSelection = {
 };
 
 export function isCloudSubscription({ kind }: ModelConnection) {
-  return kind === "claude-token" || kind === "chatgpt-plan";
-}
-
-export function isLocalOnlyPlan({ kind }: ModelConnection) {
-  return kind === "grok-plan" || kind === "copilot-plan" || kind === "kimi-plan";
+  return (
+    kind === "claude-token" ||
+    kind === "chatgpt-plan" ||
+    kind === "grok-plan" ||
+    kind === "copilot-plan" ||
+    kind === "kimi-plan"
+  );
 }
 
 export function providerFamily(provider: CatalogProvider | undefined) {
@@ -87,6 +89,7 @@ export function useModelsRun(): {
     const cancel =
       gesture.action === "cancelChatGPTDevice" ||
       gesture.action === "cancelClaudeLogin" ||
+      gesture.action === "cancelGoogleLogin" ||
       gesture.action === "cancelChatGPT" ||
       gesture.action === "cancelClaudeToken";
     // A cancellation has to reach the host on its own click, including while Connect is settling.

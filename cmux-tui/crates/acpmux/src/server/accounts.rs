@@ -322,7 +322,7 @@ fn set(
     }
     if id == CLAUDE_LOGIN_ID && routes::find(dir, id).is_err() {
         if cloud_use.is_some() {
-            return Err(RpcError::invalid_params("servesCloud needs an API-key connection"));
+            return Err(RpcError::invalid_params("servesCloud needs a Cloud-eligible connection"));
         }
         return set_claude_login(state, enabled);
     }
@@ -349,7 +349,9 @@ fn set(
         }
         if let Some((on, revision)) = &cloud_use {
             let current = super::connections::key_revision(file).ok_or_else(|| {
-                routes::RouteError::BadParams("servesCloud needs an API-key connection".into())
+                routes::RouteError::BadParams(
+                    "servesCloud needs a Cloud-eligible connection".into(),
+                )
             })?;
             if current != *revision {
                 return Err(routes::RouteError::BadParams(

@@ -118,19 +118,23 @@ export function ModelConnectionRow({
   const reauthProvider =
     connection.id === "claude-cloud-login" || legacyClaude
       ? "claude"
-      : connection.kind === "kimi-plan"
-        ? kimiOtherBuild
-          ? undefined
-          : "kimi-code"
-        : cloudSubscription && connection.kind !== "claude-token"
-          ? connection.kind.slice(0, -"-plan".length)
-          : builtin
-            ? connection.kind
-            : connection.kind === "subscription"
-              ? connection.families[0] === "claude"
-                ? "claude-login"
-                : "codex-login"
-              : undefined;
+      : connection.id === "antigravity-cloud-login"
+        ? "antigravity"
+        : connection.id === "gemini-cloud-login"
+          ? "gemini"
+          : connection.kind === "kimi-plan"
+            ? kimiOtherBuild
+              ? undefined
+              : "kimi-code"
+            : cloudSubscription && connection.kind !== "claude-token"
+              ? connection.kind.slice(0, -"-plan".length)
+              : builtin
+                ? connection.kind
+                : connection.kind === "subscription"
+                  ? connection.families[0] === "claude"
+                    ? "claude-login"
+                    : "codex-login"
+                  : undefined;
   const reauthTarget = !builtin || connection.id === "claude-cloud-login" ? connection.id : undefined;
   const reconnect = useRef<HTMLButtonElement>(null);
   const rename =
@@ -179,6 +183,11 @@ export function ModelConnectionRow({
       : connection.label;
   const canCheck = tools && connection.canCheckAccess;
 
+  const cloudBadge =
+    !cloud && connection.servesCloud && connection.enabled && connection.signedIn
+      ? t("settingsWindow.cloud.status.ready")
+      : undefined;
+
   return (
     <div
       className="row models-connection"
@@ -191,6 +200,7 @@ export function ModelConnectionRow({
         label={label}
         nameId={nameId}
         detail={legacyClaude ? undefined : kind}
+        cloudBadge={cloudBadge}
         account={builtin ? (connection.email ?? undefined) : undefined}
         status={status}
         warning={warning}
@@ -318,7 +328,9 @@ export function ModelConnectionRow({
                 </MenuItem>
               )}
               {access.result && <ModelAccess access={access} />}
-              {!cloud && !nativeLogin && (edit || reauthProvider || rename || canCheck) && <MenuSeparator />}
+              {!cloud && !nativeLogin && (edit || reauthProvider || rename || canCheck || onCloudChange) && (
+                <MenuSeparator />
+              )}
               {!cloud && !nativeLogin && (
                 <>
                   <MenuItem data-value="moveUp" disabled={index === 0} onSelect={() => onMove(index - 1)}>
@@ -412,6 +424,7 @@ export function ModelRow({
   label,
   nameId,
   detail,
+  cloudBadge,
   account,
   status,
   warning,
@@ -423,6 +436,7 @@ export function ModelRow({
   label: string;
   nameId?: string;
   detail?: string;
+  cloudBadge?: string;
   account?: string;
   status?: string;
   warning?: string;
@@ -446,7 +460,7 @@ export function ModelRow({
         <div className="row-title models-connection-name" id={nameId}>
           {label}
         </div>
-        {(detail || account) && (
+        {(detail || account || cloudBadge) && (
           <div className="row-help models-row-meta">
             {detail && <span className="models-row-detail">{detail}</span>}
             {detail && account && (
@@ -455,6 +469,16 @@ export function ModelRow({
               </span>
             )}
             {account && <span className="models-account-email">{account}</span>}
+            {(detail || account) && cloudBadge && (
+              <span className="models-row-sep" aria-hidden="true">
+                ·
+              </span>
+            )}
+            {cloudBadge && (
+              <span className="models-row-cloud" data-cloud-ready="">
+                {cloudBadge}
+              </span>
+            )}
           </div>
         )}
         {status && (

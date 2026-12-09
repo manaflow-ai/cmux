@@ -26,7 +26,6 @@ import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import {
   isCloudSubscription,
-  isLocalOnlyPlan,
   moveId,
   providerFamily,
   tokenTimeRemaining,
@@ -196,7 +195,10 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const ready = cloudRows.filter((c) => c.servesCloud && usable(c) && !cloudRunnerStatus(c));
   const servesFamily = (c: ModelConnection, family: string) => (c.cloudFamilies ?? c.families).includes(family);
   const canToggleCloud = (c: ModelConnection) =>
-    c.kind === "api-key" && !!c.credentialInstance && !!c.keyRevision && (c.canServeCloud ?? c.servesCloud);
+    (c.kind === "api-key" || isCloudSubscription(c)) &&
+    !!c.credentialInstance &&
+    !!c.keyRevision &&
+    (c.canServeCloud ?? c.servesCloud);
   const cloudOff =
     family && !machine && !machineName && !environment && !ready.some((c) => servesFamily(c, family))
       ? cloudRows.find((c) => canToggleCloud(c) && !c.servesCloud && usable(c) && servesFamily(c, family))
@@ -242,7 +244,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     const id =
       !cloudOff && requested && !requestedDisabled && canAddProvider(requested, cloud)
         ? requested.id
-        : resume && devicePending && (!cloud || deviceProvider === "chatgpt")
+        : resume && devicePending && (!cloud || deviceProvider !== "openrouter")
           ? devicePreset
           : resume && claudePending && claudeLogin
             ? "claude"
@@ -484,7 +486,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                   onSetup={pick}
                   onAction={pick}
                   onCloudChange={
-                    cloud && instance && keyRevision && canToggleCloud(connection)
+                    instance && keyRevision && canToggleCloud(connection)
                       ? () =>
                           void rowRun({
                             action: "setCloud",

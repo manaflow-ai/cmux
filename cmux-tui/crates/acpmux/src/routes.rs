@@ -686,14 +686,7 @@ fn file_from_toml(text: &str) -> Result<RouteFile, RouteError> {
         }
         file.notes = (!notes.is_empty()).then(|| notes.to_owned());
     }
-    if matches!(file.kind, RouteKind::ClaudeToken | RouteKind::ChatgptPlan)
-        && let Some(notes) = &file.notes
-        && let Some(instance) = crate::agent_credentials::stored_instance(notes)
-        && let Some((_, notes)) = notes.split_once('\n')
-    {
-        file.credential_instance = Some(instance);
-        file.notes = (!notes.is_empty()).then(|| notes.to_owned());
-    }
+    cloud_policy::parse_subscription_notes(&mut file);
     if opted_out {
         file.cloud_enabled = Some(false);
     }
@@ -834,7 +827,10 @@ fn write_file(path: &Path, file: &RouteFile) -> Result<(), RouteError> {
         let text = toml::to_string_pretty(&disk).map_err(|e| RouteError::Failed(e.to_string()))?;
         return write_route_text(path, &text);
     }
-    let text = toml::to_string_pretty(file).map_err(|e| RouteError::Failed(e.to_string()))?;
+    let text = cloud_policy::prepend_header_policy(
+        file,
+        toml::to_string_pretty(file).map_err(|e| RouteError::Failed(e.to_string()))?,
+    );
     let text = match &file.credential_instance {
         Some(instance) => crate::agent_credentials::with_stored_instance(&text, instance),
         None => text,
@@ -842,42 +838,9 @@ fn write_file(path: &Path, file: &RouteFile) -> Result<(), RouteError> {
     write_route_text(path, &text)
 }
 
-fn keeps_instance_in_notes(kind: RouteKind) -> bool {
-    matches!(kind, RouteKind::DirectApiKey | RouteKind::ClaudeToken | RouteKind::ChatgptPlan)
-}
-
-fn local_key_reference(file: &RouteFile) -> Option<&str> {
-    if file.kind == RouteKind::DirectApiKey
-        && file.cloud_enabled == Some(false)
-        && file.provider() != "openrouter"
-    {
-        return file.secret.as_deref().filter(|reference| *reference != LOCAL_KEY_PLACEHOLDER);
-    }
-    None
-}
-
-// Older writers preserve notes when they rewrite a route's name or enabled state.
-fn credential_notes(file: &RouteFile, instance: &str) -> Result<String, RouteError> {
-    let notes = file.notes.as_deref().unwrap_or("");
-    if file.kind != RouteKind::DirectApiKey {
-        return Ok(crate::agent_credentials::with_stored_instance(notes, instance));
-    }
-    let enabled = match file.cloud_enabled {
-        Some(true) => "true",
-        Some(false) => "false",
-        None => "default",
-    };
-    let mut text = format!("{CLOUD_POLICY_PREFIX}{enabled} {}\n", file.provider());
-    if let Some(reference) = local_key_reference(file) {
-        let encoded = serde_json::to_string(reference)
-            .map_err(|_| RouteError::Failed("could not write local key reference".into()))?;
-        text.push_str(LOCAL_KEY_NOTES_PREFIX);
-        text.push_str(&encoded);
-        text.push('\n');
-    }
-    text.push_str(notes);
-    Ok(crate::agent_credentials::with_stored_instance(&text, instance))
-}
+#[path = "routes_cloud_policy.rs"]
+mod cloud_policy;
+use cloud_policy::{credential_notes, keeps_instance_in_notes, local_key_reference};
 
 /// Backfill and restore keep the rest of the original TOML, including user comments.
 fn write_credential_instance(

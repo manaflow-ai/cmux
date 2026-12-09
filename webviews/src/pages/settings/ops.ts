@@ -1077,6 +1077,7 @@ export type ModelsRun =
     }
   | { action: "openChatGPTDevice" }
   | { action: "connectClaudeToken"; label?: string }
+  | { action: "claudeTokenCode"; code: string }
   | { action: "cancelClaudeToken" }
   | { action: "claudeSetupToken" }
   | { action: "addClaudeToken"; token: string; label?: string; replacement?: { id: string; instance: string } }
