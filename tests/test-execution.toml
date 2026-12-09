@@ -2763,3 +2763,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_macos_version_routing.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_files_git_fallback.py"
+lane = "linux-guard"
