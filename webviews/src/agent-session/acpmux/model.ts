@@ -2931,9 +2931,10 @@ export const isLineRow = (row: AcpmuxRow) =>
   (row.kind === "user" && !row.received && isIncomingRunLine(row.incoming?.kind));
 const isIncomingRunLine = (kind: string | undefined) => isIncomingLine(kind) || kind === "inbox";
 /// A row that draws nothing: turn bookkeeping (conversation/turns.ts), a session start
-/// (rows/SessionStartRow.tsx), or a run whose every call is hidden.
+/// (rows/SessionStartRow.tsx), a run whose every call is hidden, or a row a turn's end holds at zero
+/// height (`turnEndHidden`), which is no row's neighbour: it joins no step and sets no edge or gap.
 const drawsNothing = (row: AcpmuxRow) =>
-  row.incoming?.kind === "hidden" || row.kind === "sessionStart" || hidesEveryCall(row);
+  row.incoming?.kind === "hidden" || row.kind === "sessionStart" || row.turnEndHidden === true || hidesEveryCall(row);
 /// The row after `index` that draws something.
 export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
   for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothing(rows[next]!)) return rows[next];

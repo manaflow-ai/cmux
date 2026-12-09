@@ -238,11 +238,15 @@ test("a Stop mid-call draws the cut call as the live turn did, in no line, until
   expect(items.map((item) => item.kind)).toEqual(["thought"]);
   // A new version, so the memoized row draws the shorter row, and the whole one once it lets go.
   expect(drawn.find((each) => each.id === "a51")?.version).not.toBe(turn.version);
-  // A row of nothing but cut calls keeps them: dropping it could empty its turn's fold.
+  // A row of nothing but cut calls stays in its turn at zero height, with none of them: the fold
+  // keeps its header and draws no call the live line named.
   const lone = row("c9", "activity", 2_000, {
     items: [{ kind: "tool", text: "Run", tool: { id: "c9", kind: "execute", title: "Run", status: "in_progress" } }],
   });
-  expect(withoutTurnEndHidden([prompt, lone], new Set(), new Set(["c9"]))[1]).toBe(lone);
+  const held = withoutTurnEndHidden([prompt, lone], new Set(), new Set(["c9"]))[1];
+  expect(held?.id).toBe("c9");
+  expect(held?.turnEndHidden).toBe(true);
+  expect(held?.items).toEqual([]);
   expect(keep.release(["s1"])).toBe(false);
   expect(keep.release(["later"])).toBe(true);
   expect(keep.cut.size).toBe(0);
