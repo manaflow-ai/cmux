@@ -407,9 +407,12 @@ impl SshBootstrapper {
             // host of another CPU takes this commit's (or its tree's) signed Linux release, the
             // pin a Cloud machine's update installs, checked against that pin before upload.
             None if remote.os == "linux" && !local.compatible_with(&remote) => {
-                crate::ssh_artifacts::pinned_linux_payload(&remote.arch, &self.config.build_identity)
-                    .await?
-                    .map(|pinned| pinned.path)
+                crate::ssh_artifacts::pinned_linux_payload(
+                    &remote.arch,
+                    &self.config.build_identity,
+                )
+                .await?
+                .map(|pinned| pinned.path)
             }
             None => None,
         };
