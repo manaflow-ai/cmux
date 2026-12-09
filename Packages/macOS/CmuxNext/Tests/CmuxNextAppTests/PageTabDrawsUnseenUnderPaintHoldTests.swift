@@ -85,7 +85,7 @@ import Testing
     /// hold begins. The hold asked only a page that existed to draw out of sight, so this one stayed in place, its
     /// Chromium page arrived under the hold's clear view and was told hidden, and the tab before it stayed for the
     /// hold's whole limit (journal of a bench twin, 2026-12-08, a Markdown tab reopened: `paint-hold begin ...
-    /// unseen=0`, `end ms=518 painted=0`, the page's first frame 73 ms later).
+    /// unseen=0`, an end at the limit with `painted=0`, the page's first frame a few refreshes later).
     @Test(.timeLimit(.minutes(1))) func aPageTabShownWhileItsChromiumPageIsStillMadeDrawsOutOfSightToo() async throws {
         let rig = try Rig()
         defer { rig.tearDown() }

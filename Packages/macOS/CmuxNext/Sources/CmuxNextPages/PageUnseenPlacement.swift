@@ -31,8 +31,8 @@ public final class PageUnseenPlacement {
     /// not there already, or a page whose Chromium page is still being made. A tab shown in the turn it was opened or
     /// reopened has none yet when its pane's hold asks: asked only of a page that existed, it stayed in place, the
     /// Chromium page arrived under the clear view and was told hidden, and the tab before it stayed for the hold's
-    /// whole limit (journal of a bench twin, 2026-12-08, a Markdown tab reopened: `unseen=0`, `end ms=518 painted=0`,
-    /// its first frame 73 ms later; the same tab selected once its page existed: `unseen=1`, `end ms=17 painted=1`).
+    /// whole limit (journal of a bench twin, 2026-12-08, a Markdown tab reopened: `unseen=0`, an end at the limit with
+    /// `painted=0`, its first frame a few refreshes later; once its page existed: `unseen=1`, an end the next refresh).
     public func drawUnseen() -> Bool {
         guard !isUnseen, (content as? PageWebView)?.isOnChromium == true else { return false }
         place(unseen: true)
