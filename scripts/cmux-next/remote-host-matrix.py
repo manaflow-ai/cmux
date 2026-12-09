@@ -104,7 +104,8 @@ class Host:
 
     def detect(self):
         done = self.raw("uname -sm", timeout=60)
-        out = (done.stdout + done.stderr).decode(errors="replace").strip()
+        out = done.stdout.decode(errors="replace").strip().splitlines()[0] if done.stdout.strip() else \
+            done.stderr.decode(errors="replace").strip()
         if done.returncode == 0 and out.split()[:1] in (["Linux"], ["Darwin"]):
             self.os, self.arch = ("linux" if out.startswith("Linux") else "macos"), out.split()[-1]
         elif "not recognized" in out or "CommandNotFoundException" in out:
@@ -241,7 +242,26 @@ class Terminal:
         finally:
             a.close()
 
+    def refresh(self) -> bool:
+        """A restarted daemon numbers its surfaces again: find this terminal's surface by its stable id."""
+        c = handshake(self.sock)
+        try:
+            surface = find_surface(c, self.terminal_id)
+        finally:
+            c.close()
+        if surface is not None:
+            self.surface = surface
+        return surface is not None
+
     def run(self, text: str, marker: str | re.Pattern, timeout=20.0) -> str:
+        try:
+            return self._run(text, marker, timeout)
+        except RuntimeError as e:
+            if "unknown surface" in str(e) and self.refresh():
+                return self._run(text, marker, timeout)
+            raise
+
+    def _run(self, text: str, marker: str | re.Pattern, timeout=20.0) -> str:
         """Type `text` + Return and wait for `marker` in the output; returns the output seen."""
         pattern = marker if isinstance(marker, re.Pattern) else re.compile(re.escape(marker))
         a = handshake(self.sock)
@@ -266,6 +286,7 @@ class Terminal:
             c.close()
 
     def scrollback(self) -> str:
+        self.refresh()
         c = handshake(self.sock)
         try:
             return c.req({"cmd": "copy", "surface": self.surface, "mode": "scrollback"}).get("text", "")
@@ -379,57 +400,84 @@ def time_to_usable(link: Link, term: Terminal, tag: str, timeout=240.0) -> float
     t0 = mono()
     deadline = t0 + timeout
     last = ""
+    errors: list[str] = []
     while mono() < deadline:
-        state = link.await_ready(min(170.0, deadline - mono()))
+        if link.proc and link.proc.poll() is not None:
+            raise RuntimeError(f"remote connect EXITED {link.proc.returncode}: {link.log_tail()[-200:]}")
+        try:
+            state = link.await_ready(min(170.0, deadline - mono()))
+        except OSError as e:  # the admin socket can reset while the link replaces its session
+            last = f"admin: {e}"
+            errors.append(last)
+            continue
         if state.get("state") != "connected":
             last = str(state)
             continue
         try:
             term.run(f"echo {tag}-$((6*7))", f"{tag}-42", timeout=15)
+            if errors:
+                print(f"     note: {tag}: transient errors before usable: {errors[:3]}", flush=True)
             return mono() - t0
         except (OSError, EOFError, TimeoutError, RuntimeError) as e:
             last = str(e)
+            errors.append(last[:120])
     raise TimeoutError(f"not usable within {timeout}s: {last[:200]}")
 
 
 # ---------------------------------------------------------------- loopback-forward-v1
 
 class Stream:
+    """One loopback-forward-v1 stream. It sends at most the daemon's window before credit returns, and grants
+    credit back as it consumes the target's bytes (the protocol's flow control in both directions)."""
+
     def __init__(self, c: Conn, stream: int, host: str, port: int, window=4 << 20):
         self.c, self.id = c, stream
-        c.req({"cmd": "loopback-open", "stream": stream, "host": host, "port": port, "window": window}, timeout=15)
+        opened = c.req({"cmd": "loopback-open", "stream": stream, "host": host, "port": port, "window": window}, timeout=15)
+        self.credit = int(opened.get("window") or 256 * 1024)
         self.eof = False
         self.closed: dict | None = None
         self.unacked = 0
+        self.inbox: list[bytes] = []
 
-    def write(self, data: bytes):
+    def _pump(self, timeout: float):
+        m = self.c.event(timeout)
+        if m.get("stream") != self.id:
+            return
+        ev = m.get("event")
+        if ev == "loopback-data":
+            data = base64.b64decode(m["data"])
+            self.unacked += len(data)
+            if self.unacked >= 256 * 1024:
+                self.c.send({"cmd": "loopback-credit", "stream": self.id, "bytes": self.unacked}, reply=False)
+                self.unacked = 0
+            self.inbox.append(data)
+        elif ev == "loopback-credit":
+            self.credit += int(m.get("bytes") or 0)
+        elif ev == "loopback-eof":
+            self.eof = True
+        elif ev == "loopback-closed":
+            self.closed = m
+
+    def write(self, data: bytes, timeout=120.0):
+        deadline = mono() + timeout
         for i in range(0, len(data), 60 * 1024):
-            self.c.send({"cmd": "loopback-data", "stream": self.id,
-                         "data": base64.b64encode(data[i:i + 60 * 1024]).decode()}, reply=False)
+            chunk = data[i:i + 60 * 1024]
+            while self.credit < len(chunk):
+                if self.closed:
+                    raise RuntimeError(f"stream closed while sending: {self.closed}")
+                self._pump(deadline - mono())
+            self.credit -= len(chunk)
+            self.c.send({"cmd": "loopback-data", "stream": self.id, "data": base64.b64encode(chunk).decode()}, reply=False)
 
     def shutdown(self):
         self.c.send({"cmd": "loopback-shutdown", "stream": self.id}, reply=False)
 
     def read(self, timeout=30.0) -> bytes | None:
-        """The next target bytes; None at EOF or close. Returns credit as it consumes."""
+        """The next target bytes; None at EOF or close."""
         deadline = mono() + timeout
-        while not (self.eof or self.closed):
-            m = self.c.event(deadline - mono())
-            if m.get("stream") != self.id:
-                continue
-            ev = m.get("event")
-            if ev == "loopback-data":
-                data = base64.b64decode(m["data"])
-                self.unacked += len(data)
-                if self.unacked >= 256 * 1024:
-                    self.c.send({"cmd": "loopback-credit", "stream": self.id, "bytes": self.unacked}, reply=False)
-                    self.unacked = 0
-                return data
-            if ev == "loopback-eof":
-                self.eof = True
-            elif ev == "loopback-closed":
-                self.closed = m
-        return None
+        while not self.inbox and not (self.eof or self.closed):
+            self._pump(deadline - mono())
+        return self.inbox.pop(0) if self.inbox else None
 
     def close(self):
         if not self.closed:
@@ -547,6 +595,33 @@ def iptables_cut(ip: str, on: bool):
     op = "-I" if on else "-D"
     for chain, flag in (("OUTPUT", "-d"), ("INPUT", "-s")):
         subprocess.run(["sudo", "-n", "iptables", op, chain, flag, ip, "-j", "DROP"], check=on, capture_output=True)
+
+
+def summarize_workspaces(link) -> dict:
+    c = handshake(link.sock)
+    try:
+        tree = c.req({"cmd": "list-workspaces"})
+    finally:
+        c.close()
+    names, tabs = [], []
+    for w in tree.get("workspaces", []):
+        names.append(w.get("name"))
+        for sc in w.get("screens", []):
+            for p in sc.get("panes", []):
+                for t in p.get("tabs", []):
+                    tabs.append({"name": t.get("name"), "cwd": t.get("cwd"), "dead": t.get("dead")})
+    return {"names": names, "tabs": tabs}
+
+
+def wait_ssh_back(host, t0: float, limit=900.0) -> float:
+    """Seconds until the host answers ssh again; each attempt blocks for its connect timeout."""
+    while mono() - t0 < limit:
+        try:
+            if host.raw("echo up", timeout=30).stdout.strip() == b"up":
+                return mono() - t0
+        except subprocess.TimeoutExpired:
+            pass
+    raise TimeoutError(f"host not back after {limit}s")
 
 
 # ---------------------------------------------------------------- the POSIX (macOS, Linux) host matrix
@@ -681,16 +756,71 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                                              f"dev server {'same' if spid == server_pid else f'CHANGED {spid}'}; "
                                              f"scrollback {LINES} lines {'kept' if lines_ok else 'LOST'}")
 
-    # 5. Link drop: the ssh transport dies; the link redials by itself.
+    ip = resolve_ip(host) if cut_mode == "iptables" else None
+
+    def cut(on: bool):
+        """A network cut between client and host: packets dropped (iptables), or the ssh carrier killed and
+        every redial refused (ssh-wrapper)."""
+        if ip:
+            iptables_cut(ip, on)
+        elif on:
+            link.cut_flag.touch()
+            link.drop()
+        else:
+            link.cut_flag.unlink(missing_ok=True)
+
+    def budget(seconds: float, limit=1.0) -> str:
+        return "PASS" if seconds < limit else "FAIL"
+
+    def keys_once(tag: str, during) -> tuple[str, str]:
+        """Type `echo TAG-$((2+3))` while `during` breaks the link; the output line TAG-5 must appear once."""
+        c = handshake(link.sock)
+        try:
+            during(lambda: c.send({"cmd": "send", "surface": t1.surface, "text": f"echo {tag}-$((2+3))\r"}))
+            rid = c.n
+            try:
+                reply = c.reply(rid, timeout=60)
+                answer = "ok" if reply.get("ok") else f"refused: {str(reply.get('error'))[:80]}"
+            except Exception as e:
+                answer = f"no reply: {e}"
+        finally:
+            c.close()
+        time_to_usable(link, t1, f"{tag}-AFTER")
+        n = len(re.findall(rf"^{tag}-5\s*$", t1.scrollback(), re.M))
+        return ("PASS" if n == 1 else "FAIL"), f"`send` {answer}; output line seen {n} time(s) (want exactly 1)"
+
+    # 5. Carrier drop: the ssh transport dies; the link redials by itself.
     try:
         killed = link.drop()
         dt = time_to_usable(link, t1, "RSM-DROP")
         st, ev = survivors("drop")
-        res.add(st, "link-drop", f"killed ssh {killed}; usable again in {dt:.2f}s; {ev}", link_drop_to_usable_s=round(dt, 2))
+        res.add(st, "carrier-drop", f"killed ssh {killed}; usable again in {dt:.2f}s; {ev}", carrier_drop_to_usable_s=round(dt, 2))
+        res.add(budget(dt), "usable<1s-after-drop", f"{dt:.2f}s (budget 1 s)")
     except Exception as e:
-        res.add("FAIL", "link-drop", str(e)[:300])
+        res.add("FAIL", "carrier-drop", str(e)[:300])
 
-    # 6. Client restart: the connect process ends (the app quits); the daemon stays on the host.
+    # 5b. Keys typed while the carrier is being redialed, and during a 1.5 s break.
+    try:
+        st, ev = keys_once("RSM-KREDIAL", lambda type_keys: (link.drop(), type_keys()))
+        res.add(st, "keys-once-redial", f"ssh killed, keys typed at once; {ev}")
+    except Exception as e:
+        res.add("FAIL", "keys-once-redial", str(e)[:300])
+    if cut_mode != "none":
+        def short_break(type_keys):
+            cut(True)
+            t0 = mono()
+            time.sleep(0.2)  # part of the fixed 1.5 s outage
+            type_keys()
+            time.sleep(max(0.0, 1.5 - (mono() - t0)))
+            cut(False)
+        try:
+            st, ev = keys_once("RSM-KBREAK", short_break)
+            res.add(st, "keys-once-1.5s-break", f"1.5 s cut ({cut_mode}), keys typed 0.2 s in; {ev}")
+        except Exception as e:
+            cut(False)
+            res.add("FAIL", "keys-once-1.5s-break", str(e)[:300])
+
+    # 6. (b) Client kill and restart: the connect process is killed (the app crashes); the daemon stays on the host.
     try:
         link.stop(signal.SIGKILL)
         alive = host_pid_alive(host, daemon_pid)
@@ -701,49 +831,47 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         c.close()
         st, ev = survivors("restart")
         ok = alive and pid_after == daemon_pid and st == "PASS"
-        res.add("PASS" if ok else "FAIL", "client-restart",
+        res.add("PASS" if ok else "FAIL", "client-kill-restart",
                 f"daemon {'alive' if alive else 'GONE'} while no client; same daemon pid {pid_after == daemon_pid}; usable in {dt:.2f}s; {ev}",
                 client_restart_to_usable_s=round(dt, 2))
     except Exception as e:
-        res.add("FAIL", "client-restart", str(e)[:300])
+        res.add("FAIL", "client-kill-restart", str(e)[:300])
 
-    # 7. Network cut for --cut-seconds.
-    if cut_mode == "none":
-        res.add("SKIP", "network-cut", "--cut none")
-    else:
+    # 7. (a) Network cuts of --cut-seconds (several lengths), then the network returns.
+    for seconds in ([] if cut_mode == "none" else args.cut_seconds):
+        row = f"network-cut-{seconds}s"
         try:
             if link.await_ready(120).get("state") != "connected":
                 raise RuntimeError(f"link not connected before the cut: {link.log_tail()}")
-            ip = resolve_ip(host) if cut_mode == "iptables" else None
-            if ip:
-                iptables_cut(ip, True)
+            cut(True)
+            time.sleep(seconds)  # the cut itself: a fixed outage, not a synchronization wait
+            cut(False)
+            alive = link.proc.poll() is None
+            if not alive:
+                ev0 = f"client EXITED {link.proc.returncode} during the cut ({link.log_tail()[-160:]}); restarted; "
+                link.start(install=False)
             else:
-                link.cut_flag.touch()
-                link.drop()
-            time.sleep(args.cut_seconds)  # the cut itself: a fixed outage, not a synchronization wait
-            if ip:
-                iptables_cut(ip, False)
-            else:
-                link.cut_flag.unlink()
-            dt = time_to_usable(link, t1, "RSM-CUT")
+                ev0 = ""
+            dt = time_to_usable(link, t1, f"RSM-CUT{seconds}")
             st, ev = survivors("cut")
-            res.add(st, "network-cut", f"{args.cut_seconds}s cut ({cut_mode}); usable {dt:.2f}s after restore; {ev}",
-                    cut_restore_to_usable_s=round(dt, 2))
+            res.add(st if alive else "FAIL", row, f"{seconds}s cut ({cut_mode}); {ev0}usable {dt:.2f}s after restore; {ev}",
+                    **{f"cut{seconds}_restore_to_usable_s": round(dt, 2)})
+            res.add(budget(dt), f"usable<1s-after-{seconds}s-cut", f"{dt:.2f}s (budget 1 s)")
         except Exception as e:
-            if cut_mode == "iptables":
-                iptables_cut(resolve_ip(host), False)
-            link.cut_flag.unlink(missing_ok=True)
-            res.add("FAIL", "network-cut", str(e)[:300])
+            cut(False)
+            res.add("FAIL", row, str(e)[:300])
 
     # 7b. A client that starts while the host is unreachable (the app launched offline), then the network returns.
     if cut_mode != "none":
         try:
             link.stop(signal.SIGKILL)
-            ip = resolve_ip(host) if cut_mode == "iptables" else None
-            iptables_cut(ip, True) if ip else link.cut_flag.touch()
+            if ip:
+                iptables_cut(ip, True)
+            else:
+                link.cut_flag.touch()
             link.start(install=False)
             time.sleep(args.offline_seconds)  # the outage itself
-            iptables_cut(ip, False) if ip else link.cut_flag.unlink()
+            cut(False)
             alive = link.proc.poll() is None
             if not alive:
                 res.add("FAIL", "client-start-offline", f"remote connect exited {link.proc.returncode} during a "
@@ -754,16 +882,14 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                 res.add("PASS", "client-start-offline", f"client started during a {args.offline_seconds}s outage, kept trying, "
                         f"usable {dt:.2f}s after restore", offline_start_to_usable_s=round(dt, 2))
         except Exception as e:
-            if cut_mode == "iptables":
-                iptables_cut(resolve_ip(host), False)
-            link.cut_flag.unlink(missing_ok=True)
+            cut(False)
             res.add("FAIL", "client-start-offline", str(e)[:300])
 
-    # 8. Daemon restart on the host: terminals, their shells and scrollback must survive.
-    try:
-        argv = host.sh(f"ps -o args= -p {daemon_pid}")[1].strip()
+    def restart_daemon(row: str, binary: str, before_pid):
+        """`<binary> daemon restart` on the host, then the terminal, its shell, the dev server and the scrollback."""
+        argv = host.sh(f"ps -o args= -p {before_pid}")[1].strip()
         sock = re.search(r"--socket (\S+)", argv)
-        cmd = f'"{rb_sh}" daemon restart --session {shlex.quote(args.session)}' + (f" --socket {sock.group(1)}" if sock else "")
+        cmd = f'"{binary}" daemon restart --session {shlex.quote(args.session)}' + (f" --socket {sock.group(1)}" if sock else "")
         t0 = mono()
         code, out = host.sh(cmd + " 2>&1", timeout=180)
         # The link's logical session lives in the host's sidecar, which ends with its daemon: the client then
@@ -773,25 +899,84 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             time_to_usable(link, t1, "RSM-DAEMON", timeout=30)
         except Exception as e:
             ended = link.proc.poll() is not None
-            relinked = (f"link ended ({'session-unavailable' if 'session-unavailable' in link.log_tail() else e}); "
+            relinked = (f"link ENDED ({'session-unavailable' if 'session-unavailable' in link.log_tail() else e}), "
                         "a new connect was needed; ") if ended else f"link stuck: {str(e)[:80]}; "
             link.stop()
             link.start(install=False)
             time_to_usable(link, t1, "RSM-DAEMON2")
         dt = mono() - t0
         c = handshake(link.sock)
-        new_pid = c.req({"cmd": "identify"}).get("pid")
+        ident = c.req({"cmd": "identify"})
         surface = find_surface(c, t1.terminal_id)
         c.close()
         if surface is not None:
             t1.surface = surface
         st, ev = survivors("daemon")
-        ok = code == 0 and new_pid != daemon_pid and surface is not None and st == "PASS"
-        res.add("PASS" if ok else "FAIL", "daemon-restart",
-                f"`daemon restart` exit {code}; daemon pid {daemon_pid} -> {new_pid}; terminal {'kept' if surface is not None else 'GONE'}; "
-                f"{relinked}usable {dt:.2f}s after the restart began; {ev}; {out.strip()[-120:]!r}", daemon_restart_to_usable_s=round(dt, 2))
+        ok = code == 0 and ident.get("pid") != before_pid and surface is not None and st == "PASS" and not relinked
+        res.add("PASS" if ok else "FAIL", row,
+                f"exit {code}; daemon pid {before_pid} -> {ident.get('pid')}, build {str(ident.get('build_commit'))[:12]}; "
+                f"terminal {'kept' if surface is not None else 'GONE'}; {relinked}usable {dt:.2f}s after the restart began; {ev}",
+                **{f"{row}_to_usable_s": round(dt, 2)})
+        return ident
+
+    # 8. (c) Daemon restart on the host.
+    try:
+        ident = restart_daemon("daemon-restart", rb_sh, daemon_pid)
+        daemon_pid = ident.get("pid")
     except Exception as e:
         res.add("FAIL", "daemon-restart", str(e)[:300])
+
+    # 8b. (d) The host's cmux binary is replaced by another build while terminals run, and that build takes over.
+    if args.update_binary:
+        try:
+            staged = f"{scratch}/update-staged"
+            host.put(Path(args.update_binary), staged.replace("$HOME/", "", 1))
+            host.sh(f'chmod 755 "{staged}" && rm -f "{rb_sh}" && mv "{staged}" "{rb_sh}"')
+            new_build = host.sh(f'"{rb_sh}" --version 2>&1')[1].strip()
+            ident = restart_daemon("binary-update", rb_sh, daemon_pid)
+            daemon_pid = ident.get("pid")
+            res.rows[-1]["evidence"] = f"replaced with {new_build[:60]!r}; " + res.rows[-1]["evidence"]
+            print(f"     ^ binary-update replaced with {new_build[:60]!r}", flush=True)
+        except Exception as e:
+            res.add("FAIL", "binary-update", str(e)[:300])
+    else:
+        res.add("SKIP", "binary-update", "needs --update-binary (another build for this host)")
+
+    # 8c. (e) Host reboot: what comes back.
+    if args.reboot:
+        try:
+            before_ws = summarize_workspaces(link)
+            link.stop()
+            host.sh("sudo -n shutdown -r now >/dev/null 2>&1 &", timeout=30)
+            t0 = mono()
+            back = wait_ssh_back(host, t0)
+            starts, state = 0, {}
+            while starts < 5 and state.get("state") != "connected":
+                starts += 1
+                link.stop()
+                link.start(install=False)
+                try:
+                    state = link.await_ready(120)
+                except RuntimeError as e:  # sshd answers before it accepts sessions: the first connect exits
+                    state = {"state": "exited", "reason": str(e)[-160:]}
+            dt = mono() - t0
+            after_ws = summarize_workspaces(link)
+            c = handshake(link.sock)
+            surface = find_surface(c, t1.terminal_id)
+            c.close()
+            sb = ""
+            if surface is not None:
+                t1.surface = surface
+                sb = t1.scrollback()
+            lines_ok = f"rsm-line-{LINES}\n" in sb
+            ok = state.get("state") == "connected" and after_ws.get("names") == before_ws.get("names") and lines_ok
+            res.add("PASS" if ok else "FAIL", "host-reboot",
+                    f"ssh back {back:.0f}s, link {state.get('state')} {dt:.0f}s after reboot after {starts} client start(s); before {before_ws}; after {after_ws}; "
+                    f"old terminal {'listed' if surface is not None else 'NOT listed'}; scrollback {'kept' if lines_ok else 'LOST'}")
+        except Exception as e:
+            res.add("FAIL", "host-reboot", str(e)[:300])
+    else:
+        res.add("SKIP", "host-reboot", "needs --reboot (a disposable host)")
 
     # 9. The agent daemon (cmux-tui acp) on the host, isolated in the scratch folder.
     acp_env = f'ACPMUX_HOME="{scratch}/acpmux"'
@@ -948,7 +1133,9 @@ def main() -> int:
     ap.add_argument("--host-scratch", help="POSIX scratch folder on the host (default $HOME/.cmuxnp-matrix-<session>)")
     ap.add_argument("--host-python", default=None, help="python on the host for the dev server (python3; python.exe on Windows)")
     ap.add_argument("--cut", choices=["auto", "iptables", "ssh-wrapper", "none"], default="auto")
-    ap.add_argument("--cut-seconds", type=int, default=60)
+    ap.add_argument("--cut-seconds", type=int, nargs="+", default=[60, 600])
+    ap.add_argument("--update-binary", help="another cmux-tui build for the host, to replace the installed one mid-run")
+    ap.add_argument("--reboot", action="store_true", help="reboot the host (passwordless sudo; disposable hosts only)")
     ap.add_argument("--offline-seconds", type=int, default=30)
     ap.add_argument("--doctor", action="store_true")
     ap.add_argument("--windows-binary")
