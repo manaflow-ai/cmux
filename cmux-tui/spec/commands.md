@@ -10991,6 +10991,32 @@ finished or refused connections (`client`, `stream`, `host`, `port`,
 `outcome`, byte counts, duration). The daemon also writes one log line per
 record.
 
+### Over a link with tunnel resume
+
+When the client reaches the daemon through `cmux remote connect` and the session
+runs `tunnel-resume-v1` (remote-daemon.md, Reliability), the link's local socket
+answers `loopback-open`, `-data`, `-credit`, `-shutdown` and `-close` itself, for a
+connection that declared `loopback-forward-v1`: each forwarded connection is one
+`tcp-tunnel` stream with `loopback-host` and `loopback-port` (remote-rpc.md), whose
+bytes cross the carrier raw, with their own window, and survive a carrier change.
+The lines, replies, events and error codes stay as above; the open's result adds
+`tunnel: true`. A daemon without `loopback-splice` refuses the first such open,
+and the link then passes every `loopback-*` line to the daemon as before.
+`loopback-status` always goes to the daemon.
+
+### loopback-splice
+
+The session host's end of such a stream. On a fresh Unix connection (after the
+carrier role stamp, as for `mux-control`), the first line
+`{id, cmd:"loopback-splice", host, port, stream?}` runs `loopback-open`'s checks
+in its order (a Unix client, the policy, the host, the port, a slot, the connect
+with its 3 s timeout and the peer check) and writes the same audit records
+(`stream` is the tunnel stream id, for the record). The answer is one line,
+`{id, ok:true, data:{address}}` or an error with the same `error_code`s; after a
+success the rest of the connection is the forwarded connection's bytes, both
+ways, with no framing, and the audit record follows its end (`closed`, or
+`disconnected` when either side failed).
+
 ## Browser runtimes
 
 `browser-runtime-v1` lets a trusted local (Unix) client run a browser on the

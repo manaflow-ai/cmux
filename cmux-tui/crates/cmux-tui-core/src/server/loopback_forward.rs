@@ -59,6 +59,12 @@ const AUDIT_CAPACITY: usize = 256;
 const MAX_HOST_BYTES: usize = 253;
 const THREAD_STACK_BYTES: usize = 256 * 1024;
 
+/// `loopback-splice`: one forwarded connection as a raw byte stream of its own
+/// connection (the session host's resumable tunnel), under the same checks.
+#[cfg(unix)]
+#[path = "loopback_splice.rs"]
+pub(super) mod splice;
+
 // MARK: Policy
 
 /// Daemon-side switch and port rules, from `server.loopback_forward` in
@@ -883,41 +889,25 @@ fn connect_and_start(
 ) {
     let forwarder = &mux.control_clients().loopback;
     let started = Instant::now();
-    let mut failure = OpenError::Refused;
-    let mut connected = None;
-    for address in target.candidates(port) {
-        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
-            Ok(socket) => {
-                // Defense in depth: the peer must be a loopback address.
-                if socket.peer_addr().is_ok_and(|peer| peer.ip().to_canonical().is_loopback()) {
-                    connected = Some((socket, address));
-                    break;
-                }
-                let _ = socket.shutdown(Shutdown::Both);
-                failure = OpenError::DeniedHost;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                failure = OpenError::Timeout;
-            }
-            Err(_) => {}
+    let (socket, address) = match connect_target(target, port) {
+        Ok(connected) => connected,
+        Err(failure) => {
+            forwarder.release(client);
+            forwarder.state.lock().recover_poison().refused += 1;
+            forwarder.record(AuditRecord {
+                at_ms: now_ms(),
+                client,
+                stream: stream_id,
+                host,
+                port,
+                outcome: failure.code().to_string(),
+                bytes_to_target: 0,
+                bytes_from_target: 0,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            });
+            open_error(&writer, id, failure);
+            return;
         }
-    }
-    let Some((socket, address)) = connected else {
-        forwarder.release(client);
-        forwarder.state.lock().recover_poison().refused += 1;
-        forwarder.record(AuditRecord {
-            at_ms: now_ms(),
-            client,
-            stream: stream_id,
-            host,
-            port,
-            outcome: failure.code().to_string(),
-            bytes_to_target: 0,
-            bytes_from_target: 0,
-            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        });
-        open_error(&writer, id, failure);
-        return;
     };
     let _ = socket.set_nodelay(true);
     let overflow = json!({"event": "loopback-closed", "stream": stream_id, "error": "overflow"});
@@ -996,6 +986,29 @@ fn connect_and_start(
             return;
         }
     }
+}
+
+/// Connects to the first candidate of `target` that answers within
+/// [`CONNECT_TIMEOUT`] and whose peer is a loopback address (defense in depth:
+/// no DNS decided the target, and the connected peer is checked again).
+fn connect_target(target: LoopbackTarget, port: u16) -> Result<(TcpStream, SocketAddr), OpenError> {
+    let mut failure = OpenError::Refused;
+    for address in target.candidates(port) {
+        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            Ok(socket) => {
+                if socket.peer_addr().is_ok_and(|peer| peer.ip().to_canonical().is_loopback()) {
+                    return Ok((socket, address));
+                }
+                let _ = socket.shutdown(Shutdown::Both);
+                failure = OpenError::DeniedHost;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                failure = OpenError::Timeout;
+            }
+            Err(_) => {}
+        }
+    }
+    Err(failure)
 }
 
 fn ok(writer: &MessageWriter, id: Option<Value>, data: Value) -> bool {

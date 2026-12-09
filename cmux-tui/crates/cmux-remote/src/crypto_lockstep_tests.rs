@@ -100,7 +100,13 @@ struct OldHello {
 }
 
 fn hello(early: Vec<String>, grant: Option<String>) -> ClientHello {
-    ClientHello { device_name: "c".into(), resume: BTreeMap::new(), grant, early }
+    ClientHello {
+        device_name: "c".into(),
+        resume: BTreeMap::new(),
+        grant,
+        early,
+        tunnel_resume: false,
+    }
 }
 
 fn b64(bytes: &[u8]) -> String {
@@ -125,6 +131,10 @@ fn hellos_read_across_early_data_in_both_directions() {
     // frames reach it in the replay after the commit).
     let new = serde_json::to_vec(&hello(vec![b64(b"frame")], None)).unwrap();
     let read: OldHello = serde_json::from_slice(&new).unwrap();
+    assert_eq!(read.device_name, "c");
+    // The ask for tunnel resume is one more field an old daemon ignores.
+    let asking = ClientHello { tunnel_resume: true, ..hello(Vec::new(), None) };
+    let read: OldHello = serde_json::from_slice(&serde_json::to_vec(&asking).unwrap()).unwrap();
     assert_eq!(read.device_name, "c");
 }
 

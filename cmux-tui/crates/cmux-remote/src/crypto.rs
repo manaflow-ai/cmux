@@ -360,6 +360,8 @@ pub struct AcceptedSecureLink {
     pub lanes: Vec<Lane>,
     pub generation: u64,
     pub connection_attempt: ConnectionAttemptId,
+    /// The hello asked for `tunnel-resume-v1`.
+    pub tunnel_resume: bool,
 }
 
 pub(crate) struct VerifiedSecureLink {
@@ -370,6 +372,7 @@ pub(crate) struct VerifiedSecureLink {
     connection_attempt: ConnectionAttemptId,
     resume: BTreeMap<Lane, u64>,
     early: Vec<Bytes>,
+    tunnel_resume: bool,
 }
 
 /// The range a client's prelude offers: `protocol` up to `protocol_max`.
@@ -458,6 +461,10 @@ struct ClientHello {
     /// older daemon ignores it, and the frames reach it in the replay after the commit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     early: Vec<String>,
+    /// The client asks for `tunnel-resume-v1` (`crate::tunnel_resume`). Absent from an older
+    /// client; an older daemon ignores it and its link-ready never grants it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tunnel_resume: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -796,6 +803,7 @@ async fn complete_handshake(
             resume: config.resume,
             grant,
             early,
+            tunnel_resume: crate::tunnel_resume::requested(),
         })
         .map_err(CryptoError::Json)?;
         // IK is chosen only with a pinned key.
@@ -912,6 +920,7 @@ pub(crate) async fn verify_secure_link(
         connection_attempt: prelude.connection_attempt,
         resume: hello.resume,
         early,
+        tunnel_resume: hello.tunnel_resume,
     })
 }
 
@@ -969,6 +978,7 @@ pub(crate) async fn authorize_secure_link(
         lanes: verified.request.lanes,
         generation: verified.request.generation,
         connection_attempt: verified.connection_attempt,
+        tunnel_resume: verified.tunnel_resume,
     })
 }
 

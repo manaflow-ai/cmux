@@ -36,10 +36,12 @@ pub mod resume_pipe;
 pub mod secret_file;
 pub mod secure_directory;
 pub mod service;
+mod service_window;
 pub mod services;
 pub mod session;
 mod ssh_args;
 pub mod switch_duplicate;
+pub mod tunnel_resume;
 pub use ssh_artifacts::{
     LinuxPin, PinnedPayload, SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY, pinned_linux_payload, pinned_linux_pin,

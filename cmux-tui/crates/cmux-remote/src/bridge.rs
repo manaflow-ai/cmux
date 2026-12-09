@@ -15,6 +15,9 @@ use crate::mux_codec::{MAX_MUX_DOWNLOAD_LINE_BYTES, MAX_MUX_LINE_BYTES, mux_line
 use crate::service::{ServiceError, ServiceMultiplexer, ServiceStream};
 use crate::services::ServicesError;
 
+#[path = "bridge_loopback.rs"]
+mod bridge_loopback;
+
 pub const DEFAULT_MAX_FORWARD_CONNECTIONS: usize = 128;
 
 struct ForwardConnections {
@@ -201,6 +204,7 @@ pub async fn serve_mux_bridge(
                         writer,
                         opened.features,
                         opened.buffered,
+                        Some(multiplexer),
                     )
                     .await;
                 });
@@ -252,6 +256,7 @@ impl OpenedMuxControl {
             writer,
             self.opened.features,
             self.opened.buffered,
+            None,
         )
         .await
     }
@@ -403,6 +408,8 @@ async fn pump_mux_client_buffered<R, W>(
     mut local_writer: W,
     features: ServiceOpenFeatures,
     mut initial: VecDeque<crate::service::StreamChunk>,
+    // The session's multiplexer, so loopback forwards can take tunnel streams of their own.
+    multiplexer: Option<Arc<ServiceMultiplexer>>,
 ) -> Result<(), BridgeError>
 where
     R: AsyncRead + Unpin,
@@ -410,12 +417,17 @@ where
 {
     use tokio::io::{AsyncWriteExt, BufReader};
     let ServiceOpenFeatures { mux_input_v1, mux_line_zlib_v1 } = features;
+    let lines = Arc::new(bridge_loopback::LineSender::new(remote.clone()));
+    let (events_sender, mut events) = tokio::sync::mpsc::channel(bridge_loopback::EVENT_QUEUE);
+    let mut splicer = multiplexer.and_then(|multiplexer| {
+        bridge_loopback::Splicer::new(multiplexer, lines.clone(), events_sender)
+    });
+    let mut events_open = splicer.is_some();
     let upload = {
         let remote = remote.clone();
         async move {
             let mut reader = BufReader::new(local_reader);
             let mut line = Vec::new();
-            let mut message = 1_u64;
             loop {
                 let size = crate::mux_codec::read_bounded_line(&mut reader, &mut line).await?;
                 if size == 0 {
@@ -427,13 +439,13 @@ where
                 }
                 if mux_input_v1 && let Some(input) = crate::mux_input::encode_local_line(&line)? {
                     remote.send_on(cmux_remote_protocol::Lane::Interactive, input).await?;
+                } else if let Some(splicer) = splicer.as_mut()
+                    && splicer.take(&line).await?
+                {
+                    // A loopback forward on its own tunnel stream (`bridge_loopback.rs`).
                 } else {
-                    let (sanitized, lane) = crate::mux_lanes::prepare_client_line(&line);
-                    for packet in crate::mux_codec::encode_line(message, &sanitized)? {
-                        remote.send_on(lane, packet).await?;
-                    }
+                    lines.send(&line).await?;
                 }
-                message = message.checked_add(1).ok_or(BridgeError::MuxMessageIdsExhausted)?;
             }
             Ok::<_, BridgeError>(())
         }
@@ -452,7 +464,19 @@ where
             let chunk = if let Some(chunk) = initial.pop_front() {
                 Some(chunk)
             } else {
-                remote.receive().await?
+                // A mux-control stream has no window, so its `receive` holds no await after
+                // a chunk arrived: a forward's line never loses one here.
+                tokio::select! {
+                    biased;
+                    event = events.recv(), if events_open => {
+                        match event {
+                            Some(event) => local_writer.write_all(&event).await?,
+                            None => events_open = false,
+                        }
+                        continue;
+                    }
+                    chunk = remote.receive() => chunk?,
+                }
             };
             let Some(mut chunk) = chunk else { break };
             if !chunk.payload.is_empty() {

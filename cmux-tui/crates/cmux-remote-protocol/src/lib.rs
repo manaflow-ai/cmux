@@ -28,7 +28,7 @@ mod version;
 
 pub use frame::{
     FrameDecodeError, FrameFlags, Lane, LanePolicy, MAX_FRAME_PAYLOAD, MAX_WIRE_FRAME_BYTES,
-    REMOTE_PROTOCOL_VERSION, SessionId, WireFrame,
+    REMOTE_PROTOCOL_VERSION, SessionId, WINDOW_PAYLOAD_BYTES, WireFrame,
 };
 pub use relay::{
     CircuitId, LaneToken, MAX_RELAY_BATCH_BYTES, RelayControl, RelayPermission, RelayRole,
@@ -48,9 +48,9 @@ pub use rpc::{
     ProcessTerminalUnderline, PtyEofPolicy, RemoteCapability, RequestId, RouteId, RoutePolicy,
     RpcError, RpcErrorDetails, RpcEvent, RpcRequest, RpcResponse, SealedSecret, SearchMatch,
     Service, ServiceControl, StructuredDiffHunkV1, StructuredDiffLineKind, StructuredDiffLineV1,
-    StructuredDiffV1, StructuredFileDiffV1, TERMINAL_BYTES_VIEWER_SIZE_PRIORITY,
-    TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED, WorkspaceId, WorkspaceRequest,
-    WorkspaceResponse,
+    StructuredDiffV1, StructuredFileDiffV1, TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT,
+    TERMINAL_BYTES_VIEWER_SIZE_PRIORITY, TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED,
+    TUNNEL_RESUME_V1, WorkspaceId, WorkspaceRequest, WorkspaceResponse,
 };
 pub use version::{
     ProtocolRange, REMOTE_PROTOCOL_MIN, UpdateSide, VERSION_INCOMPATIBLE, VersionIncompatible,

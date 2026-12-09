@@ -1,7 +1,7 @@
 {
   "protocol": "cmux-remote",
   "format": 1,
-  "negotiated_in": "workspace-rpc capabilities response; mux-control open metadata and opened.features; relay connect.accepts_parked",
+  "negotiated_in": "workspace-rpc capabilities response; mux-control open metadata and opened.features; relay connect.accepts_parked; tunnel-resume-v1 in the session hello and link-ready",
   "legacy": [
     "control:open",
     "control:opened",
@@ -299,6 +299,11 @@
     ],
     "terminal-viewer-size-priority-v1": [
       "param:terminal-bytes-v1#viewer_size_priority"
+    ],
+    "tunnel-resume-v1": [
+      "frame:flag/window=512",
+      "param:tcp-tunnel#loopback-host",
+      "param:tcp-tunnel#loopback-port"
     ],
     "workspace-diff-v1": [
       "field:response.diff#data",

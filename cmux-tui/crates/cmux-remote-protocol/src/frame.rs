@@ -181,6 +181,11 @@ impl FrameFlags {
     pub const HEARTBEAT_REQUEST: Self = Self(1 << 7);
     /// Daemon response to a liveness probe on the control lane, stream zero.
     pub const HEARTBEAT_RESPONSE: Self = Self(1 << 8);
+    /// A tunnel stream's receive window (`tunnel-resume-v1`): the payload is the stream's
+    /// consumed byte count, eight bytes big-endian, and the sender may have at most the
+    /// stream's window beyond it in flight. Tunnel lane, a stream other than zero, no other
+    /// flag but `reliable` and `replay`. Sent only to a peer that negotiated tunnel resume.
+    pub const WINDOW: Self = Self(1 << 9);
 
     /// Every flag the decoder accepts, with its stable name for wire diagnostics.
     pub const NAMED: &'static [(&'static str, Self)] = &[
@@ -193,6 +198,7 @@ impl FrameFlags {
         ("session-close", Self::SESSION_CLOSE),
         ("heartbeat-request", Self::HEARTBEAT_REQUEST),
         ("heartbeat-response", Self::HEARTBEAT_RESPONSE),
+        ("window", Self::WINDOW),
     ];
 
     #[allow(
@@ -265,6 +271,7 @@ impl WireFrame {
         }
         validate_session_close(self.lane, self.flags, self.stream, self.payload.len())?;
         validate_heartbeat(self.lane, self.flags, self.stream, self.payload.len())?;
+        validate_window(self.lane, self.flags, self.stream, self.payload.len())?;
 
         let mut encoded = Vec::with_capacity(HEADER_BYTES + self.payload.len());
         encoded.extend_from_slice(&MAGIC);
@@ -320,6 +327,7 @@ impl WireFrame {
         }
         validate_session_close(lane, flags, stream, payload_len)?;
         validate_heartbeat(lane, flags, stream, payload_len)?;
+        validate_window(lane, flags, stream, payload_len)?;
 
         Ok(Self {
             session: SessionId(session),
@@ -377,6 +385,26 @@ fn validate_heartbeat(
     Ok(())
 }
 
+/// The byte length of a [`FrameFlags::WINDOW`] payload.
+pub const WINDOW_PAYLOAD_BYTES: usize = 8;
+
+fn validate_window(
+    lane: Lane,
+    flags: FrameFlags,
+    stream: u64,
+    payload_len: usize,
+) -> Result<(), FrameDecodeError> {
+    if !flags.contains(FrameFlags::WINDOW) {
+        return Ok(());
+    }
+    let allowed = FrameFlags::WINDOW.union(FrameFlags::RELIABLE).union(FrameFlags::REPLAY);
+    let incompatible = flags.bits() & !allowed.bits() != 0;
+    if lane != Lane::Tunnel || stream == 0 || payload_len != WINDOW_PAYLOAD_BYTES || incompatible {
+        return Err(FrameDecodeError::InvalidWindow);
+    }
+    Ok(())
+}
+
 /// Reads the fixed header fields in wire order. The field widths add up to
 /// `HEADER_BYTES`, so a read past the end cannot happen; it would yield zeros.
 struct HeaderFields<'a>(&'a [u8]);
@@ -405,6 +433,7 @@ pub enum FrameDecodeError {
     AckHasPayload,
     InvalidSessionClose,
     InvalidHeartbeat,
+    InvalidWindow,
 }
 
 impl FrameDecodeError {
@@ -451,6 +480,9 @@ impl fmt::Display for FrameDecodeError {
             ),
             Self::InvalidHeartbeat => formatter.write_str(
                 "heartbeat frame must have one heartbeat flag on empty control-lane stream zero",
+            ),
+            Self::InvalidWindow => formatter.write_str(
+                "window frame must carry an 8-byte count on a tunnel-lane stream, without stream flags",
             ),
         }
     }

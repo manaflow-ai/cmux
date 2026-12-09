@@ -80,7 +80,7 @@ fn open_metadata(service: Service) -> &'static [&'static str] {
         Service::WorkspaceRpc => &["lane", "purpose"],
         Service::ProcessStream => &["process", "after", "reserve"],
         Service::TerminalBytes => &["terminal", TERMINAL_BYTES_VIEWER_SIZE_PRIORITY],
-        Service::TcpTunnel => &["route"],
+        Service::TcpTunnel => &["route", TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT],
         Service::LocalSocket => &["path"],
         Service::ComputerUse | Service::Acpmux => &[],
     }
@@ -89,7 +89,7 @@ fn open_metadata(service: Service) -> &'static [&'static str] {
 fn generated_manifest() -> Manifest {
     let mut head = Manifest::new(
         "cmux-remote",
-        "workspace-rpc capabilities response; mux-control open metadata and opened.features; relay connect.accepts_parked",
+        "workspace-rpc capabilities response; mux-control open metadata and opened.features; relay connect.accepts_parked; tunnel-resume-v1 in the session hello and link-ready",
     );
     let mut messages = MessageFields::new();
     tagged::<WorkspaceRequest>(&mut messages, "method:", "param:");
@@ -137,6 +137,14 @@ fn generated_manifest() -> Manifest {
     // A Connect's ask to resume a paused machine (cmux-relay `CMUX_RELAY_WAKE_URL`); a relay
     // without it ignores the field and refuses an offline slot as before.
     owners.insert("field:relay/connect#wake".into(), "relay-wake-v1".into());
+    // Negotiated in the handshake (hello and link-ready), not in workspace-rpc capabilities.
+    for name in [
+        format!("frame:flag/window={}", FrameFlags::WINDOW.bits()),
+        format!("param:tcp-tunnel#{TCP_TUNNEL_LOOPBACK_HOST}"),
+        format!("param:tcp-tunnel#{TCP_TUNNEL_LOOPBACK_PORT}"),
+    ] {
+        owners.insert(name, TUNNEL_RESUME_V1.into());
+    }
     for (message, fields) in messages {
         if let Some(owner) = owners.get(&message).cloned() {
             for field in fields {
