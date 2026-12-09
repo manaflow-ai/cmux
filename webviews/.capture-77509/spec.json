@@ -1,0 +1,10 @@
+{ "envs": [["light","none"]],
+  "shots": [
+    { "name": "composer-mode-menu", "entry": "agent-pane.composer-pickers", "variant": "permission-menu", "width": 760, "height": 560, "deviceScaleFactor": 2 },
+    { "name": "permission-panel", "entry": "agent-pane.permission-panel", "variant": "buttons-current", "width": 760, "height": 420, "deviceScaleFactor": 2 },
+    { "name": "harnesses-this-mac", "entry": "agent-pane.harnesses", "variant": "this-mac", "width": 760, "height": 640, "deviceScaleFactor": 2 },
+    { "name": "harnesses-signed-out", "entry": "agent-pane.harnesses", "variant": "signed-out-no-login", "width": 760, "height": 640, "deviceScaleFactor": 2 },
+    { "name": "model-picker-cloud", "entry": "agent-pane.model-picker", "variant": "cloud-runs-soon", "width": 900, "height": 620, "deviceScaleFactor": 2 },
+    { "name": "status-card", "entry": "agent-pane.harness-status", "variant": "claude-api-key", "width": 760, "height": 560, "deviceScaleFactor": 2 },
+    { "name": "onboarding-cu-unavailable", "entry": "pages.onboarding", "variant": "computer-use-unavailable", "width": 760, "height": 640, "deviceScaleFactor": 2 }
+  ] }
