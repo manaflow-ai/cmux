@@ -309,7 +309,7 @@ pub(super) async fn run_daemon(
             if let Some(daemon) = carrier_authorization_daemon {
                 tokio::select! {
                     () = services.run_with_shutdown(clients, shutdown) => {}
-                    () = watch_carrier_authorizations(&daemon) => {}
+                    () = cmux_remote::carrier_authorization::watch(&daemon, refresh_carrier_authorizations) => {}
                 }
             } else {
                 services.run_with_shutdown(clients, shutdown).await;
@@ -360,55 +360,8 @@ pub(super) async fn run_daemon(
     setup
 }
 
-/// Recheck each distinct Cloud install authorization while it has live sessions.
 #[cfg(unix)]
-async fn watch_carrier_authorizations(daemon: &cmux_remote::daemon::RemoteDaemon) {
-    use cmux_host::cloud::carrier_authorization::MAX_AUTHORIZATIONS;
-    use std::collections::BTreeMap;
-
-    const AUTHORIZATION_LEASE: Duration = Duration::from_secs(60);
-
-    let mut renew_by = BTreeMap::<String, tokio::time::Instant>::new();
-    let mut interval = tokio::time::interval(Duration::from_secs(15));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        interval.tick().await;
-        let mut by_handle = BTreeMap::<String, Vec<_>>::new();
-        for connection in daemon.connections().await {
-            let Some(handle) = connection.service_authority().install_authorization() else {
-                continue;
-            };
-            by_handle.entry(handle.to_owned()).or_default().push(connection);
-        }
-        renew_by.retain(|handle, _| by_handle.contains_key(handle));
-        let entries = by_handle.into_iter().collect::<Vec<_>>();
-        for batch in entries.chunks(MAX_AUTHORIZATIONS) {
-            let handles = batch.iter().map(|(handle, _)| handle.as_str()).collect::<Vec<_>>();
-            let started = tokio::time::Instant::now();
-            let active = refresh_carrier_authorizations(&handles).await;
-            let checked = tokio::time::Instant::now();
-            for (index, (handle, connections)) in batch.iter().enumerate() {
-                let deadline =
-                    renew_by.entry(handle.clone()).or_insert(started + AUTHORIZATION_LEASE);
-                let answer = active.as_ref().and_then(|statuses| statuses.get(index)).copied();
-                if answer == Some(true) {
-                    *deadline = checked + AUTHORIZATION_LEASE;
-                }
-                if answer == Some(false) || checked >= *deadline {
-                    for connection in connections {
-                        let connection = connection.clone();
-                        tokio::spawn(async move {
-                            let _ = connection.close().await;
-                        });
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-async fn refresh_carrier_authorizations(handles: &[&str]) -> Option<Vec<bool>> {
+async fn refresh_carrier_authorizations(handles: Vec<String>) -> Option<Vec<bool>> {
     use cmux_host::cloud::carrier_authorization::{REQUEST_KEY, active_of};
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 

@@ -1,9 +1,8 @@
 //! The session host asks its machine agent to refresh authorization for signed carrier grants.
-use cmux_link::carrier_grant::valid_install_authorization;
+use cmux_link::carrier_grant::{MAX_INSTALL_AUTHORIZATIONS, valid_install_authorization};
 use serde_json::{Value, json};
 
 pub const REQUEST_KEY: &str = "carrier_authorization";
-pub const MAX_AUTHORIZATIONS: usize = 32;
 
 pub(super) fn check_ask(value: &Value) -> Result<Vec<String>, String> {
     let invalid =
@@ -15,7 +14,7 @@ pub(super) fn check_ask(value: &Value) -> Result<Vec<String>, String> {
     let handles = object
         .get("authorizations")
         .and_then(Value::as_array)
-        .filter(|handles| (1..=MAX_AUTHORIZATIONS).contains(&handles.len()))
+        .filter(|handles| (1..=MAX_INSTALL_AUTHORIZATIONS).contains(&handles.len()))
         .ok_or_else(invalid)?;
     handles
         .iter()
@@ -66,7 +65,7 @@ mod tests {
             json!({ "authorizations": [] }),
             json!({ "authorizations": ["good", "invalid handle"] }),
             json!({ "authorizations": ["valid".repeat(1024)] }),
-            json!({ "authorizations": vec!["valid"; MAX_AUTHORIZATIONS + 1] }),
+            json!({ "authorizations": vec!["valid"; MAX_INSTALL_AUTHORIZATIONS + 1] }),
             json!({ "authorizations": ["valid"], "machine": "vm" }),
         ] {
             assert!(check_ask(&invalid).is_err());

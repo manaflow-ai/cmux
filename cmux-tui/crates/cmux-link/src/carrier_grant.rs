@@ -68,6 +68,9 @@ pub const GRANT_TYP: &str = "cmux-carrier+jwt";
 /// A Cloud host that can refresh install authorization for live carrier sessions.
 pub const INSTALL_AUTHORIZATION_CAPABILITY: &str = "carrier-install-authorization-v1";
 
+/// Maximum number of install handles in a Cloud authorization check.
+pub const MAX_INSTALL_AUTHORIZATIONS: usize = 32;
+
 /// The longest a grant may live (`exp - iat`), in seconds.
 pub const MAX_GRANT_LIFETIME_SECS: u64 = 300;
 
