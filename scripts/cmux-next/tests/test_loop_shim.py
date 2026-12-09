@@ -105,8 +105,8 @@ class ShimRefreshedOnPush(unittest.TestCase):
 
 class CachedBuildsCompileOneFilePerJob(unittest.TestCase):
     """Xcode 27.2's build service aborts (bad_optional_access in FileSpecificDiagnosticConsumer) replaying the cached
-    diagnostics of a batch Swift job, so every slot whose cache was on crashed on its second build (ultra2 a,
-    aws-m4pro-7 a, 2026-12-08/09). With the cache on, the shim turns batch mode off, last on the command line."""
+    diagnostics of a batch Swift job, so every slot whose cache was on crashed on its second build
+    (2026-12-08/09). With the cache on, the shim turns batch mode off, last on the command line."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

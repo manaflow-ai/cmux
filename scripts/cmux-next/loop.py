@@ -620,9 +620,9 @@ def write_shim(p, cores: int) -> None:
     # The SWBBuildService crash once blamed on a shared store (SIGABRT, bad_optional_access in
     # FileSpecificDiagnosticConsumer::subconsumerForLocation under replayCachedDiagnostics) was batch mode: Xcode
     # 27.2 aborts replaying the cached diagnostics of a *batch* Swift job (CmuxNextSettings: the generated
-    # resource_bundle_accessor.swift plus files that warn), whatever store wrote it. It crashed slots with their
-    # own CAS too (ultra2 a, aws-m4pro-7 a, 12-08/09, Xcode 27B52 everywhere), and an emptied CAS crashed again on
-    # its second build. So a cached build here compiles one file per job (SWIFT_ENABLE_BATCH_MODE=NO, last on the
+    # resource_bundle_accessor.swift plus files that warn), whatever store wrote it. A fresh CAS that the same
+    # Xcode filled seconds before crashes the second build 2 of 2 with batch mode on, and replays 2880 hits with
+    # it off (2026-12-09). So a cached build here compiles one file per job (SWIFT_ENABLE_BATCH_MODE=NO, last on the
     # command line so nothing overrides it), as CI admission (#77461) and the fleet writer (hq#51324) do.
     cas_dir = slot_cas(p)
     cas = "" if os.environ.get("LOOP_CAS") == "0" else str(cas_dir)
