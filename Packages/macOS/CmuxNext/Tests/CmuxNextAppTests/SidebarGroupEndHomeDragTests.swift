@@ -39,11 +39,20 @@ struct SidebarGroupEndHomeDragTests {
     /// Last in the group for the row from under it: after `m3`, in `g`.
     static let joined = SidebarDocTarget(section: Own.section, parent: "g", after: "w_m3")
 
-    /// How far up the row under the group travels before it joins: the spacing between two rows and a quarter of the
-    /// group's last member.
+    /// How far up the row under the group has travelled when it has joined under every rule this suite may link: the
+    /// spacing between two rows and a quarter of the group's last member. The rule joins it with a sixth of that
+    /// member under the card (`JOIN_OVERLAP`, `sidebar_drag_geometry.rs`); a library built before that joins it with
+    /// a quarter.
     static func joins(_ list: SidebarListView) throws -> (start: NSPoint, distance: CGFloat) {
         let row = try #require(list.displayed.row(for: .workspace(WorkspaceID("w2"))))
         return (NSPoint(x: 120, y: row.y + row.height / 2), list.displayed.rowSpacing + row.height / 4)
+    }
+
+    /// How far up the same row travels and is still under the group, under every rule this suite may link: the
+    /// spacing and a sixth of the last member, less two points.
+    static func short(_ list: SidebarListView) throws -> CGFloat {
+        let row = try #require(list.displayed.row(for: .workspace(WorkspaceID("w2"))))
+        return list.displayed.rowSpacing + row.height / 6 - 2
     }
 
     /// The way back along `path` (offsets from the press point), ending on the press point.
@@ -53,13 +62,13 @@ struct SidebarGroupEndHomeDragTests {
         return back
     }
 
-    /// The row right under the group, moved up short of a quarter of the last member: it stays under the group, and
+    /// The row right under the group, moved up short of a sixth of the last member: it stays under the group, and
     /// a release sends nothing. It joined at the first point its top was over the member.
-    @Test func theRowUnderAGroupMovedUpShortOfAQuarterOfTheLastMemberStaysUnderIt() throws {
+    @Test func theRowUnderAGroupMovedUpShortOfASixthOfTheLastMemberStaysUnderIt() throws {
         let drops = Own.Drops()
         let (list, window) = Own.list(drops)
         defer { window.close() }
-        let short = try Self.joins(list).distance - 2
+        let short = try Self.short(list)
         try Own.press(list, "w2", then: Own.down(-short))
         let target = try #require(list.drag?.docTarget, "the drag holds no place")
         #expect(target.parent == nil, "after \(short) pt up: \(target)")
@@ -67,7 +76,8 @@ struct SidebarGroupEndHomeDragTests {
         #expect(drops.targets.isEmpty, "drops: \(drops.targets)")
     }
 
-    /// Past the quarter it is the group's last member, and a release there sends that move.
+    /// With a quarter of the last member under the card and two points more it is the group's last member, and a
+    /// release there sends that move.
     @Test func theRowUnderAGroupJoinsItWithAQuarterOfTheLastMemberUnderTheCard() throws {
         let drops = Own.Drops()
         let (list, window) = Own.list(drops)
@@ -108,6 +118,45 @@ struct SidebarGroupEndHomeDragTests {
         try Own.press(list, "m3", then: down)
         let out = try #require(list.drag?.docTarget, "the drag holds no place")
         #expect(out.parent == nil, "at the turn: \(out)")
+        Own.move(list, from: start, to: Self.back(along: down))
+        #expect(list.drag?.docTarget == Own.lastInGroup, "back where it was pressed: \(String(describing: list.drag?.docTarget))")
+        Own.drop(list)
+        #expect(drops.targets.isEmpty, "drops: \(drops.targets)")
+    }
+
+    /// The rows change under the held drag (another session adds, closes or moves a row): the list drops the drag's
+    /// hit geometry and makes it again at the next move (`SidebarListView.reload`). The row from under the group,
+    /// up into it and back to the point it was pressed at, is under it again, and a release there sends nothing.
+    /// Seen with sessions running, 2026-12-08: the geometry made again did not know the rows' own place
+    /// (`SidebarListView.keepHome`), so the row stayed "last in the group" all the way back and a release moved it.
+    @Test func theRowUnderAGroupComesBackUnderItWhenTheRowsChangedUnderTheDrag() throws {
+        let drops = Own.Drops()
+        let (list, window) = Own.list(drops)
+        defer { window.close() }
+        let (start, distance) = try Self.joins(list)
+        let up = Own.down(-(distance + 4))
+        try Own.press(list, "w2", then: up)
+        #expect(list.drag?.docTarget == Self.joined, "at the turn: \(String(describing: list.drag?.docTarget))")
+        list.drag?.docGeometry = nil // what a reload does when the rows changed under the held drag
+        Own.move(list, from: start, to: Self.back(along: up))
+        let target = try #require(list.drag?.docTarget, "the drag holds no place")
+        #expect(target.parent == nil, "back where it was pressed: \(target)")
+        Own.drop(list)
+        #expect(drops.targets.isEmpty, "drops: \(drops.targets)")
+    }
+
+    /// The mirror, the same way: the group's last member, out after the group and back to the point it was pressed
+    /// at with the geometry made again on the way, is the last member again, and a release there sends nothing.
+    @Test func theLastMemberComesBackLastWhenTheRowsChangedUnderTheDrag() throws {
+        let drops = Own.Drops()
+        let (list, window) = Own.list(drops)
+        defer { window.close() }
+        let row = try #require(list.displayed.row(for: .workspace(WorkspaceID("m3"))))
+        let start = NSPoint(x: 120, y: row.y + row.height / 2)
+        let down = Own.down(row.height / 2 + list.displayed.rowSpacing + 4)
+        try Own.press(list, "m3", then: down)
+        #expect(list.drag?.docTarget?.parent == nil, "at the turn: \(String(describing: list.drag?.docTarget))")
+        list.drag?.docGeometry = nil // what a reload does when the rows changed under the held drag
         Own.move(list, from: start, to: Self.back(along: down))
         #expect(list.drag?.docTarget == Own.lastInGroup, "back where it was pressed: \(String(describing: list.drag?.docTarget))")
         Own.drop(list)
