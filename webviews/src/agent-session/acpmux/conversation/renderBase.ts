@@ -1,4 +1,4 @@
-// The render frame's stylesheet (RenderCard.tsx hands it over; AgentPaneRenderFrame.swift puts it
+// The render frame's stylesheet (RenderCard.tsx and RenderInline.tsx hand it over; AgentPaneRenderFrame.swift puts it
 // first in the page's head). It gives the page the pane's theme as `--cmux-*` variables and a base
 // stylesheet, so a page with no CSS of its own already reads as part of the chat: the pane's font,
 // type scale, links, headings, tables, buttons, inputs and code, in the pane's light or dark, on a
@@ -19,6 +19,12 @@ export const RENDER_TOKENS: ReadonlyArray<readonly [name: string, source: string
   ["--cmux-surface", "--agent-surface-elevated", "color-mix(in srgb, CanvasText 5%, transparent)"],
   ["--cmux-border", "--agent-border", "color-mix(in srgb, CanvasText 12%, transparent)"],
   ["--cmux-accent", "--agent-accent", "LinkText"],
+  // Status and diff colors, from the pane's terminal palette (shared/styles.css).
+  ["--cmux-ok", "--agent-status-success", "light-dark(#1a7f37, #3fb950)"],
+  ["--cmux-warn", "--agent-status-warning", "light-dark(#8a5a00, #e3b341)"],
+  ["--cmux-danger", "--agent-danger", "light-dark(#c62828, #ff8d7e)"],
+  ["--cmux-added", "--agent-diff-add", "light-dark(#1a7f37, #3fb950)"],
+  ["--cmux-removed", "--agent-diff-del", "light-dark(#b42318, #ff7b72)"],
   ["--cmux-primary", null, "color-mix(in srgb, var(--cmux-text) 92%, transparent)"],
   ["--cmux-primary-text", "--agent-on-accent", "light-dark(#fff, #141413)"],
   ["--cmux-control", null, "color-mix(in srgb, var(--cmux-text) 6%, transparent)"],

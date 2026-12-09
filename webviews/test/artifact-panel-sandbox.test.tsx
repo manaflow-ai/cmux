@@ -111,7 +111,7 @@ test("the shared page host previews passive HTML and SVG and grants scripts only
         ),
       );
       expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
-      expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+      expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
     }
     act(() =>
       root!.render(
@@ -123,7 +123,7 @@ test("the shared page host previews passive HTML and SVG and grants scripts only
     );
     expect(host.querySelector("iframe")).toBeNull();
     act(() => button("Run")!.click());
-    expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
     expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
     act(() =>
       root!.render(

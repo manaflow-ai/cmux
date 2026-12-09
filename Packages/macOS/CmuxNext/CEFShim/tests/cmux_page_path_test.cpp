@@ -125,8 +125,8 @@ int main() {
   Allowed(false, "about:blank", "cmux-page://cmux.agent/", "cmux.agent", true);
   Allowed(false, "about:blank", "https://evil.test/", "cmux.agent", false);
   // Artifact documents must never inherit the page host's file authority.
-  Allowed(false, "cmux-page://cmux.agent/__artifact", "cmux-page://cmux.agent/", "cmux.agent", false);
-  Allowed(false, "about:blank", "cmux-page://cmux.agent/__artifact", "cmux.agent", false);
+  Allowed(false, "cmux-page://cmux.render/__artifact", "cmux-page://cmux.agent/", "cmux.agent", false);
+  Allowed(false, "about:blank", "cmux-page://cmux.render/__artifact", "cmux.agent", false);
   Allowed(false, "about:srcdoc", "cmux-page://cmux.agent/", "cmux.agent", false);
   {
     using cmux_shim::JudgePageRequest;
@@ -148,9 +148,9 @@ int main() {
     judged("https://evil.test/", "", "cmux.markdown", false, PageRequestVerdict::kRefuse, "web frame never waits");
     judged("about:blank", "https://evil.test/", "cmux.markdown", false, PageRequestVerdict::kRefuse,
            "blank child of a web page never waits");
-    judged("about:blank", "cmux-page://cmux.agent/__artifact", "cmux.agent", false, PageRequestVerdict::kRefuse,
+    judged("about:blank", "cmux-page://cmux.render/__artifact", "cmux.agent", false, PageRequestVerdict::kRefuse,
            "artifact child never waits");
-    judged("cmux-page://cmux.agent/__artifact", "", "cmux.agent", false, PageRequestVerdict::kRefuse,
+    judged("cmux-page://cmux.render/__artifact", "", "cmux.agent", false, PageRequestVerdict::kRefuse,
            "artifact frame never waits");
     // After the wait: the page's document and the page as first party, nothing else.
     using cmux_shim::DeferredPageRequestAllowed;
@@ -166,7 +166,7 @@ int main() {
            "deferred: frame stayed blank");
     Expect(!DeferredPageRequestAllowed("cmux-page://cmux.markdownx/", "cmux-page://cmux.markdownx/", "cmux.markdown"),
            "deferred: a page whose name only starts the same");
-    Expect(!DeferredPageRequestAllowed("cmux-page://cmux.agent/__artifact", "cmux-page://cmux.agent/", "cmux.agent"),
+    Expect(!DeferredPageRequestAllowed("cmux-page://cmux.render/__artifact", "cmux-page://cmux.agent/", "cmux.agent"),
            "deferred: artifact frame");
   }
   {

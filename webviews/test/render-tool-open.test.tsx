@@ -1,7 +1,8 @@
 // l10n-allow-file: test fixture page titles, not shipped UI.
-// A render tool call's card in the real pane (AcpmuxApp on a stand-in for the app's pane bridge, as
-// the gallery's agent pane host mounts it): Open shows the page in the side panel, as a
-// ```cmux-render fence's card does (cx-ncc.94), and a call with no title reads the page's <title>.
+// A render tool call's inline page in the real pane (AcpmuxApp on a stand-in for the app's pane
+// bridge, as the gallery's agent pane host mounts it): it runs at once with no Run, Open shows the
+// page in the side panel, as a ```cmux-render fence's card does (cx-ncc.94), and a call with no title
+// names its frame by the page's <title>.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
@@ -101,17 +102,20 @@ async function pane(input: Record<string, unknown>) {
   };
   const root = createRoot(dom.window.document.getElementById("root")!);
   await act(async () => root.render(<AcpmuxApp />));
-  for (let tries = 0; tries < 500 && !dom.window.document.querySelector(".acpmux-render-card"); tries += 1)
+  for (let tries = 0; tries < 500 && !dom.window.document.querySelector(".acpmux-render-inline"); tries += 1)
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   return root;
 }
 
-const card = () => dom.window.document.querySelector(".acpmux-render-card");
+const card = () => dom.window.document.querySelector(".acpmux-render-inline");
 
-test("Open on a render tool call's card shows its page in the side panel", async () => {
+test("a render tool call's page runs inline with no Run, and Open shows it in the side panel", async () => {
   const root = await pane({ html: PAGE, title: "Desk clamp" });
   try {
     expect(card()).not.toBeNull();
+    // Seamless: the frame is there from the first draw, with no card header or Run to press.
+    expect(card()!.querySelector("iframe")?.getAttribute("src")).toBe("cmux-agent://render/artifact");
+    expect([...card()!.querySelectorAll("button")].some((b) => b.textContent === "Run")).toBe(false);
     const open = card()!.querySelector<HTMLButtonElement>('button[aria-label="Open preview"]');
     expect(open).not.toBeNull();
     // The pointer's whole press, as a person's click lands.
@@ -128,10 +132,10 @@ test("Open on a render tool call's card shows its page in the side panel", async
   }
 });
 
-test("a render tool call with no title names its card by the page's <title>", async () => {
+test("a render tool call with no title names its frame by the page's <title>", async () => {
   const root = await pane({ html: PAGE });
   try {
-    expect(card()?.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
+    expect(card()?.querySelector("iframe")?.getAttribute("title")).toBe("Desk clamp");
   } finally {
     await act(async () => root.unmount());
   }

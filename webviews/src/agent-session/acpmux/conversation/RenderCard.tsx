@@ -1,10 +1,10 @@
-// A render card above a turn's answer (renderCall.ts): the agent's HTML, live, in the isolated
-// offline artifact frame (`cmux-agent://render/artifact` or `cmux-page://cmux.agent/__artifact`).
+// A render card for a reply's ```cmux-render fence and the gallery (renderCall.ts): the agent's HTML,
+// live, in the isolated offline artifact frame (`cmux-agent://render/artifact` or
+// `cmux-page://cmux.render/__artifact`). A render tool call draws inline instead (RenderInline.tsx).
 // The frame is an origin of its own, sandboxed without same-origin, so the HTML cannot reach the
 // pane, its bridge or acpmux; its policy allows no network connection. The frame asks for the HTML
 // once it loads and reports its height; the card grows to it, up to a cap a reader can lift.
-// Nothing runs until the reader presses Run: the frame shares the pane's web process, so a busy
-// loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
+// Nothing runs until the reader presses Run: a fence is text the reader may only want to read. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";

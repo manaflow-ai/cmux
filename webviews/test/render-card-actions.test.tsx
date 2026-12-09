@@ -57,7 +57,7 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   const { canRender, renderFrameURL } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
 
   expect(canRender()).toBe(true);
-  expect(renderFrameURL()).toBe("cmux-page://cmux.agent/__artifact");
+  expect(renderFrameURL()).toBe("cmux-page://cmux.render/__artifact");
 
   let resolvePending: (() => void) | undefined;
   const received: RenderActionPayload[] = [];
@@ -80,7 +80,7 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   act(() => runBtn.click());
 
   const iframe = host.querySelector("iframe")!;
-  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.render/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
   expect(iframe.getAttribute("allow")).toBe("");
 

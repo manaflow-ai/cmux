@@ -179,7 +179,7 @@ nonisolated enum AgentPaneRenderFrame {
         } catch (e) {}
         return false;
       }
-      function buildActionMsg(token, action, command, cwd, url) {
+      function buildActionMsg(token, action, command, cwd, url, text) {
         var msg = createNull(null);
         defineProp(msg, "type", dataDesc("cmux-render-action"));
         defineProp(msg, "token", dataDesc(token));
@@ -187,6 +187,7 @@ nonisolated enum AgentPaneRenderFrame {
         if (command !== undefined) defineProp(msg, "command", dataDesc(command));
         if (cwd !== undefined) defineProp(msg, "cwd", dataDesc(cwd));
         if (url !== undefined) defineProp(msg, "url", dataDesc(url));
+        if (text !== undefined) defineProp(msg, "text", dataDesc(text));
         return msg;
       }
       function installActions(token) {
@@ -194,11 +195,15 @@ nonisolated enum AgentPaneRenderFrame {
         defineProp(api, "runCommand", dataDesc(function (command, options) {
           if (typeof command !== "string" || !hasActivation()) return;
           var cwd = options && typeof options.cwd === "string" ? options.cwd : undefined;
-          post(buildActionMsg(token, "run-command", command, cwd, undefined), "*");
+          post(buildActionMsg(token, "run-command", command, cwd, undefined, undefined), "*");
         }));
         defineProp(api, "openUrl", dataDesc(function (url) {
           if (typeof url !== "string" || !hasActivation()) return;
-          post(buildActionMsg(token, "open-url", undefined, undefined, url), "*");
+          post(buildActionMsg(token, "open-url", undefined, undefined, url, undefined), "*");
+        }));
+        defineProp(api, "draftReply", dataDesc(function (text) {
+          if (typeof text !== "string" || !hasActivation()) return;
+          post(buildActionMsg(token, "draft-reply", undefined, undefined, undefined, text), "*");
         }));
         freezeObj(api);
         var winDesc = dataDesc(api);
@@ -209,19 +214,25 @@ nonisolated enum AgentPaneRenderFrame {
           if (!isEventTrusted(ev) || !hasActivation()) return;
           var target = getTarget ? callFn(getTarget, ev) : null;
           if (!target || !getNodeType || callFn(getNodeType, target) !== 1) return;
-          var el = callFn(closestEl, target, "[data-cmux-run], [data-cmux-open]");
+          var el = callFn(closestEl, target, "[data-cmux-run], [data-cmux-open], [data-cmux-draft]");
           if (!el) return;
           var runCmd = callFn(getAttr, el, "data-cmux-run");
           if (typeof runCmd === "string" && runCmd.length > 0) {
             if (preventDef) callFn(preventDef, ev);
             var cwd = callFn(getAttr, el, "data-cmux-cwd");
-            post(buildActionMsg(token, "run-command", runCmd, typeof cwd === "string" && cwd.length > 0 ? cwd : undefined, undefined), "*");
+            post(buildActionMsg(token, "run-command", runCmd, typeof cwd === "string" && cwd.length > 0 ? cwd : undefined, undefined, undefined), "*");
             return;
           }
           var openUrl = callFn(getAttr, el, "data-cmux-open");
           if (typeof openUrl === "string" && openUrl.length > 0) {
             if (preventDef) callFn(preventDef, ev);
-            post(buildActionMsg(token, "open-url", undefined, undefined, openUrl), "*");
+            post(buildActionMsg(token, "open-url", undefined, undefined, openUrl, undefined), "*");
+            return;
+          }
+          var draftText = callFn(getAttr, el, "data-cmux-draft");
+          if (typeof draftText === "string" && draftText.length > 0) {
+            if (preventDef) callFn(preventDef, ev);
+            post(buildActionMsg(token, "draft-reply", undefined, undefined, undefined, draftText), "*");
           }
         }, true);
       }
