@@ -17,7 +17,6 @@ import { PHASE1_CARDS, PHASE1_PAGES, type Phase1LeadWidget } from "./phase1Overh
 import { resolveSettingsLink } from "./settingsLinks";
 import type {
   AgentsState,
-  BillingSummary,
   ChannelsState,
   DoctorReport,
   KeysState,
@@ -28,6 +27,7 @@ import type {
   LookPreview,
   Checklist,
   ArchivedState,
+  BillingSummary,
 } from "./ops";
 import { asGallery, asPreview } from "./looksGallery";
 import { checklistFacts } from "./customizeProgress";
@@ -340,11 +340,21 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
   // stay fresh until the host pushes a change; the per-section host reads refresh when stale.
   for (const id of actions) reads.push({ options: sectionActionsQuery(store, id), revalidate: true });
   if (cards.has("themeStudio")) reads.push({ options: { queryKey: settingsKeys.themeColors }, revalidate: false });
-  if (cards.has("accounts") || cards.has("integrationsHub") || cards.has("models") || cards.has("cloudModels"))
+  if (
+    cards.has("accounts") ||
+    cards.has("integrationsHub") ||
+    cards.has("models") ||
+    cards.has("cloudModels") ||
+    category.id === "cloud"
+  )
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
-  if (cards.has("harnesses") || cards.has("models"))
-    reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });
-  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub"))
+  if (cards.has("harnesses") || cards.has("models") || cards.has("chiefs"))
+    reads.push({
+      options: { queryKey: settingsKeys.harnesses },
+      revalidate: false,
+      ...(cards.has("chiefs") ? { paintWhileLoading: true } : {}),
+    });
+  if (cards.has("models") || cards.has("cloudModels") || cards.has("integrationsHub") || cards.has("chiefs"))
     reads.push({
       options: { queryKey: settingsKeys.models },
       revalidate: false,
