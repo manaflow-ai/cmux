@@ -201,8 +201,9 @@ fn after_turn_failed(name: &str, bound: std::time::Duration) -> String {
 /// target (`await_arrival`), and how often it asks. The row is there within a poll or two of
 /// the commit while the link is up; the bound is for a link on its way back (connecting,
 /// reconnecting, degraded). A link that is offline (never reached and its attempts failed,
-/// removed, or its token refused) ends the wait at once (`link_gone`): no row comes from it
-/// within the bound, and waiting it out cost every such move the whole 5 s.
+/// removed, or its token refused) or idle (no link open, and the wait's own reads are lists,
+/// which never dial one, `peer_demand_wait.rs`) ends the wait at once (`link_gone`): no row
+/// comes from it within the bound, and waiting it out cost every such move the whole 5 s.
 const ARRIVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 const ARRIVAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -242,8 +243,9 @@ fn arrived(reply: &Value, id: &str) -> Result<(), String> {
 }
 
 /// Why the peer `name` in a `_acpmux/peers` answer will not list a moved chat within the
-/// arrival bound: its link is offline (never reached and its attempts failed, or removed), or
-/// a person must act (its token refused, the peer too old). None while it is up or on its way.
+/// arrival bound: its link is offline (never reached and its attempts failed, or removed), idle
+/// (nothing opened it; this wait only lists, and a list never dials), or a person must act (its
+/// token refused, the peer too old). None while it is up or on its way.
 fn link_gone(peers: &Value, name: &str) -> Option<String> {
     let peer = peers
         .get("peers")
@@ -251,7 +253,7 @@ fn link_gone(peers: &Value, name: &str) -> Option<String> {
         .iter()
         .find(|p| p.get("name").and_then(Value::as_str) == Some(name))?;
     let link = peer.get("link").or_else(|| peer.get("state")).and_then(Value::as_str)?;
-    if !matches!(link, "offline" | "authFailed" | "updateRequired") {
+    if !matches!(link, "offline" | "idle" | "authFailed" | "updateRequired") {
         return None;
     }
     Some(match peer.get("error").and_then(Value::as_str) {
