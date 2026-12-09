@@ -1,22 +1,28 @@
 import CmuxNextSettings
 import Testing
 
-/// Every new workspace goes to the top of the sidebar by default, below Pinned and Home (Lawrence
-/// 2026-11-12: "by default all new workspaces should go to the top", after users saw new workspaces
-/// still spawn at the bottom; it was `afterCurrent` from 2026-11-06, `top` from 2026-10-20). The
-/// daemon's and the Chief's default is the same, and the new row shows at its slot from the press
-/// (`PendingWorkspaceRows`). `afterCurrent` and `bottom` stay choices.
+/// A new workspace goes right after the workspace the window shows by default, in its group (2026-12-09, the
+/// user: Cmd-N makes the new workspace right after the focused row, not at the top of its group). The default
+/// was `top` from 2026-11-12, `afterCurrent` from 2026-11-06 and `top` from 2026-10-20. The daemon's default is
+/// the same (cmux-tui-util `user_settings.rs`, tied to the schema row by its own test), and the new row shows at
+/// its slot from the press (`PendingWorkspaceRows`). `top` and `bottom` stay choices.
 struct NewWorkspacePlacementDefaultTests {
-    @Test func anEmptyConfigPlacesNewWorkspacesAtTheTop() {
-        #expect(CmuxConfigSnapshot.newWorkspacePlacementDefault == .top)
+    @Test func anEmptyConfigPlacesNewWorkspacesAfterTheCurrentOne() {
+        #expect(CmuxConfigSnapshot.newWorkspacePlacementDefault == .afterCurrent)
         let snapshot = CmuxConfigSnapshot.parse(.object([:]), validDensities: [], validMetrics: [])
-        #expect(snapshot.newWorkspacePlacement == .top, "an empty cmux-next.json reads with the top rule")
-        #expect(SettingsSchema.descriptor(for: ["workspaces", "newPlacement"])?.defaultValue == .string("top"))
+        #expect(snapshot.newWorkspacePlacement == .afterCurrent, "an empty cmux-next.json reads with the after-current rule")
+        #expect(SettingsSchema.descriptor(for: ["workspaces", "newPlacement"])?.defaultValue == .string("afterCurrent"))
     }
 
-    @Test func aValueTheAppDoesNotKnowFallsBackToTheTop() {
+    /// No `workspaces.newPlacement` key is After Current, whatever else the file's `workspaces` holds.
+    @Test func noKeyIsAfterCurrent() {
+        let root = JSONValue.object(["workspaces": .object([:])])
+        #expect(CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: []).newWorkspacePlacement == .afterCurrent)
+    }
+
+    @Test func aValueTheAppDoesNotKnowFallsBackToAfterCurrent() {
         let root = JSONValue.object(["workspaces": .object(["newPlacement": .string("sideways")])])
-        #expect(CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: []).newWorkspacePlacement == .top)
+        #expect(CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: []).newWorkspacePlacement == .afterCurrent)
     }
 
     @Test(arguments: [NewWorkspacePlacement.afterCurrent, .bottom, .top])

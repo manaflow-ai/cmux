@@ -2427,7 +2427,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>top</string>
+			<string>afterCurrent</string>
 			<key>pfm_name</key>
 			<string>workspaces.newPlacement</string>
 			<key>pfm_range_list</key>

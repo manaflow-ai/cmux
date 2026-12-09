@@ -247,8 +247,8 @@ fn auto_cloud_reads_the_file_again_at_each_call() {
 
 #[test]
 fn new_placement_reads_cmux_json_with_the_app_default() {
-    assert_eq!(Placement::from_config_text(""), Placement::Top);
-    assert_eq!(Placement::from_config_text("{}"), Placement::Top);
+    assert_eq!(Placement::from_config_text(""), Placement::AfterCurrent);
+    assert_eq!(Placement::from_config_text("{}"), Placement::AfterCurrent);
     assert_eq!(
         Placement::from_config_text(r#"{"workspaces": {"newPlacement": "top"}}"#),
         Placement::Top
@@ -265,19 +265,45 @@ fn new_placement_reads_cmux_json_with_the_app_default() {
     );
     assert_eq!(
         Placement::from_config_text(r#"{"workspaces": {"newPlacement": "sideways"}}"#),
-        Placement::Top
+        Placement::AfterCurrent
     );
-    assert_eq!(Placement::from_config_text("{not json"), Placement::Top);
+    assert_eq!(Placement::from_config_text("{not json"), Placement::AfterCurrent);
+}
+
+/// A settings file with no `workspaces.newPlacement` is After Current, and that is the default the settings
+/// schema's own row holds. The app takes its default from that row, so the daemon's copy cannot say another.
+#[test]
+fn no_new_placement_key_is_after_current_as_in_the_settings_schema() {
+    let source: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../schemas/settings/source/general.json"))
+            .expect("the settings source parses");
+    let row = source["lists"]
+        .as_array()
+        .expect("lists")
+        .iter()
+        .flat_map(|list| list["rows"].as_array().expect("rows"))
+        .find(|row| row["key"] == "workspaces.newPlacement")
+        .expect("the row of workspaces.newPlacement");
+    let schema_default = row["default"].as_str().expect("its default");
+    assert_eq!(schema_default, "afterCurrent");
+    let named = Placement::from_config_text(&format!(
+        r#"{{"workspaces": {{"newPlacement": "{schema_default}"}}}}"#
+    ));
+    assert_eq!(named, Placement::AfterCurrent);
+    for no_key in ["", "{}", r#"{"workspaces": {}}"#, r#"{"workspaces": {"autoName": false}}"#] {
+        assert_eq!(Placement::from_config_text(no_key), named, "{no_key:?}");
+    }
+    assert_eq!(Placement::default(), named);
 }
 
 #[test]
 fn a_scoped_placement_wins_and_nests() {
-    assert_eq!(Placement::current(), Placement::Top);
+    assert_eq!(Placement::current(), Placement::AfterCurrent);
     let outer = Placement::Bottom.set_for_test();
     Placement::AfterCurrent.scoped(|| assert_eq!(Placement::current(), Placement::AfterCurrent));
     assert_eq!(Placement::current(), Placement::Bottom);
     drop(outer);
-    assert_eq!(Placement::current(), Placement::Top);
+    assert_eq!(Placement::current(), Placement::AfterCurrent);
 }
 
 #[test]
@@ -288,10 +314,10 @@ fn a_changed_settings_file_is_read_again() {
     std::fs::write(&path, r#"{"workspaces": {"newPlacement": "afterCurrent", "x": 1}}"#).unwrap();
     assert_eq!(Placement::from_config_file(&path), Placement::AfterCurrent);
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(Placement::from_config_file(&path), Placement::Top);
+    assert_eq!(Placement::from_config_file(&path), Placement::AfterCurrent);
     assert_eq!(
         Placement::from_config_file(&std::env::temp_dir()),
-        Placement::Top,
+        Placement::AfterCurrent,
         "a directory is not read"
     );
 }

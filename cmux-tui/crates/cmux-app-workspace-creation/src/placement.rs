@@ -12,9 +12,10 @@ use serde_json::Value;
 #[serde(rename_all = "camelCase")]
 pub enum NewWorkspacePlacement {
     /// First in the current workspace's group, else first in the machine section.
-    #[default]
     Top,
-    /// Right after the workspace the window showed.
+    /// Right after the workspace the window showed. The setting's default, as in
+    /// schemas/settings/source/general.json.
+    #[default]
     AfterCurrent,
     /// Last in the current workspace's group, else the daemon's place.
     Bottom,

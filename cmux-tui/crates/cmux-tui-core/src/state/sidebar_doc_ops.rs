@@ -150,8 +150,8 @@ pub(crate) fn drop_closed_adopts(
 }
 
 /// Put another machine's new workspaces where `workspaces.newPlacement` puts
-/// every new workspace: first in their machine section under `top` (the
-/// default) and `afterCurrent` (the current workspace is this machine's),
+/// every new workspace: first in their machine section under `top` and
+/// `afterCurrent` (the default; the current workspace is this machine's),
 /// last under `bottom`. This daemon writes no personal row for another
 /// machine's create, so the app adopts it once it shows live and unplaced;
 /// an adopt with no target placed it at the end of its section (Lawrence
