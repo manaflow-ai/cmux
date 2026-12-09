@@ -97,7 +97,7 @@ window.__completion = {
     // screen (its \`onScreenNow\`), as App.tsx reads them: a list that reports nothing keeps nothing.
     const kept = turnEndKeep.keptFor(SESSION, working, rows, onScreenNow.current?.());
     const shaped = shapeThoughts(
-      withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden, turnEndKeep.cut), kept),
+      withTurnEndKept(withoutTurnEndHidden(rows, turnEndKeep.hidden, turnEndKeep.cut, turnEndKeep.late), kept),
       working,
       showsThoughts(detail),
     );
@@ -326,6 +326,18 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       ],
     });
 
+  /// The live app's row that holds a turn's thought and its call (read off a running DEV build's
+  /// transcript, Thinking): in 1 run of 3 the live turn drew it as the call alone (32 px), and its
+  /// thought (all of it, or its words past the quiet rule, thoughts.ts `isQuietThought`) reached the
+  /// pane only with the end, which opened it to 84 px over the reply.
+  const lateCall = {
+    kind: "tool",
+    text: "Read turns.ts",
+    tool: { id: "c6", kind: "execute", title: "Read turns.ts", command: "cat turns.ts", status: "completed" },
+  };
+  const lateRow = (version: number, items: unknown[]) => row("a60", "activity", START + 500, { version, items });
+  const lateThought = { kind: "thought", text: THOUGHT, startedAt: START + 500, endedAt: START + 900 };
+
   /// Each completion: the live turn's rows (the turn still working) and the rows of the commit that
   /// ends it (the chat stops working in the same commit, as App's next snapshot does).
   const KINDS: Record<string, { live: Row[]; end: Row[] }> = {
@@ -346,6 +358,21 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     "thinking-folded": {
       live: [prompt, daemonCall, reply(REPLY, true)],
       end: [prompt, daemonThought, daemonCall, reply(REPLY, false), summary("completed")],
+    },
+    // The thought lands with the end: the live turn drew its row as the call alone.
+    "thinking-late": {
+      live: [prompt, lateRow(1, [lateCall]), reply(REPLY, true)],
+      end: [prompt, lateRow(2, [lateThought, lateCall]), reply(REPLY, false), summary("completed")],
+    },
+    // The thought's words land with the end: while the turn ran it was a quiet thought (short,
+    // under a second), which draws no line.
+    "thinking-late-text": {
+      live: [
+        prompt,
+        lateRow(1, [{ ...lateThought, text: "Let me think about", endedAt: START + 600 }, lateCall]),
+        reply(REPLY, true),
+      ],
+      end: [prompt, lateRow(2, [lateThought, lateCall]), reply(REPLY, false), summary("completed")],
     },
     tools: {
       live: [prompt, c1, c2, reply(REPLY, true)],

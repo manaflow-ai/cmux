@@ -21,7 +21,7 @@
 // scrolled-up reader's anchor) keeps everything in view still. The turn's "Worked for" still always
 // closes (Lucas, 2026-11-11), never under the reader's eyes.
 import type { AcpmuxRow } from "../model";
-import { isThought } from "./thoughts";
+import { isQuietThought, isThought, mergeThoughts } from "./thoughts";
 import { isRunning } from "./toolGroups";
 import { CLOSED_TURN_FOLD, isStopped, WORKED } from "./turns";
 
@@ -121,20 +121,74 @@ export function cutCalls(rows: readonly AcpmuxRow[]): Set<string> {
   return ids;
 }
 
+/// How many thoughts a row draws once done at a level that shows them (thoughts.ts `shapeRow`): its
+/// consecutive thoughts merged, the quiet ones left out.
+/// One count per row object, so a working pass reads only the rows its snapshot changed.
+export function drawnThoughts(row: AcpmuxRow): number {
+  if (row.kind !== "activity" || !row.items?.some(isThought)) return 0;
+  const known = thoughtCounts.get(row);
+  if (known !== undefined) return known;
+  let count = 0;
+  for (const item of mergeThoughts(row.items)) if (isThought(item) && !isQuietThought(item)) count += 1;
+  thoughtCounts.set(row, count);
+  return count;
+}
+const thoughtCounts = new WeakMap<AcpmuxRow, number>();
+
+/// The running turn's activity rows with the thoughts each draws (`drawnThoughts`), back to its
+/// prompt: the end compares them with the thoughts its rows draw (`TurnEndKeep.late`).
+export function liveThoughtCounts(rows: readonly AcpmuxRow[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "user") break;
+    if (row.kind === "activity") counts.set(row.id, drawnThoughts(row));
+  }
+  return counts;
+}
+
+/// The ended turn's rows the reader had on screen (`drawn`) that draw more thoughts than the live turn
+/// drew in them (`live`, `liveThoughtCounts`): a thought, or its words past the quiet rule, that reached
+/// the pane only with the end. Each with the count the live turn drew. The walk stops at the prompt.
+export function lateThoughtRows(
+  rows: readonly AcpmuxRow[],
+  live: ReadonlyMap<string, number>,
+  drawn: ReadonlySet<string>,
+): Map<string, number> {
+  const late = new Map<string, number>();
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "user") break;
+    const had = live.get(row.id);
+    if (had === undefined || !drawn.has(row.id)) continue;
+    if (drawnThoughts(row) > had) late.set(row.id, had);
+  }
+  return late;
+}
+
 /// The version a row takes while the end leaves its cut calls out, past any acpmux gives it, so the
 /// memoized row draws the shorter row, and draws the whole one again once the end lets go.
 const CUT_VERSION = 1_000_000_000;
 
-/// `rows` with the rows in `hidden` held at zero height (`turnEndHidden`), and without the calls in `cut` (`cutCalls`): an ended turn
-/// draws only what its live turn drew until it is off screen (`TurnEndKeep.hidden`, `TurnEndKeep.cut`).
-/// A row that had only cut calls keeps them: dropping it could leave its turn's fold empty, and the
-/// fold's header with it.
+/// `row`'s items with only its first `keep` drawn thoughts (`drawnThoughts`): the thoughts the live
+/// turn drew in it. Its quiet thoughts stay (they draw nothing), its calls stay.
+function withFirstThoughts(items: NonNullable<AcpmuxRow["items"]>, keep: number): NonNullable<AcpmuxRow["items"]> {
+  let seen = 0;
+  return mergeThoughts(items).filter((item) => !isThought(item) || isQuietThought(item) || (seen += 1) <= keep);
+}
+
+/// `rows` with the rows in `hidden` held at zero height (`turnEndHidden`), without the calls in `cut`
+/// (`cutCalls`), and the rows in `late` with only the thoughts the live turn drew in them
+/// (`lateThoughtRows`): an ended turn draws only what its live turn drew until it is off screen
+/// (`TurnEndKeep.hidden`, `TurnEndKeep.cut`, `TurnEndKeep.late`). A row that had only cut calls
+/// keeps them: dropping it could leave its turn's fold empty, and the fold's header with it.
 export function withoutTurnEndHidden(
   rows: AcpmuxRow[],
   hidden: ReadonlySet<string>,
   cut: ReadonlySet<string> = new Set(),
+  late: ReadonlyMap<string, number> = new Map(),
 ): AcpmuxRow[] {
-  if (hidden.size === 0 && cut.size === 0) return rows;
+  if (hidden.size === 0 && cut.size === 0 && late.size === 0) return rows;
   const out: AcpmuxRow[] = [];
   for (const row of rows) {
     // Kept in its turn at zero height, not dropped: the turn's fold, and the header the live turn
@@ -143,10 +197,13 @@ export function withoutTurnEndHidden(
       out.push({ ...row, turnEndHidden: true, version: row.version + CUT_VERSION });
       continue;
     }
-    const items = cut.size > 0 && row.kind === "activity" ? row.items : undefined;
-    const kept = items?.filter((item) => item.tool === undefined || !cut.has(item.tool.id));
+    const items = (cut.size > 0 || late.size > 0) && row.kind === "activity" ? row.items : undefined;
+    let kept = items?.filter((item) => item.tool === undefined || !cut.has(item.tool.id));
+    if (kept && kept.length === 0) kept = items;
+    const keep = late.get(row.id);
+    if (kept && keep !== undefined) kept = withFirstThoughts(kept, keep);
     out.push(
-      items && kept && kept.length > 0 && kept.length < items.length
+      items && kept && kept.length > 0 && (kept.length < items.length || keep !== undefined)
         ? { ...row, items: kept, version: row.version + CUT_VERSION }
         : row,
     );
@@ -179,6 +236,12 @@ export class TurnEndKeep {
   /// Calls the turn's end cut (`cutCalls`): the live line named them and no row drew them, so the
   /// ended turn leaves them out until what was on screen is off it.
   cut: ReadonlySet<string> = new Set();
+  /// The running turn's activity rows and the thoughts each drew, read on each working pass.
+  private liveThoughts: ReadonlyMap<string, number> = new Map();
+  /// Ended turns' rows on screen whose thought reached the pane only with the end
+  /// (`lateThoughtRows`), each with the thoughts the live turn drew in it: they draw those until what
+  /// was on screen is off it.
+  late: ReadonlyMap<string, number> = new Map();
 
   /// The rows to draw as the live turn drew them in this pass, given whether the chat works. The
   /// pass that sees the turn end keeps the rows the live turn drew a thought in, and its footer.
@@ -193,6 +256,7 @@ export class TurnEndKeep {
       this.session = session;
       this.working = working;
       this.live = new Set();
+      this.liveThoughts = new Map();
       this.drawn = new Set();
       this.ended = false;
       this.footerDue = false;
@@ -204,6 +268,7 @@ export class TurnEndKeep {
       this.working = true;
       this.footerDue = false;
       this.live = new Set([...liveThoughtRows(rows), ...liveCallRows(rows)]);
+      this.liveThoughts = liveThoughtCounts(rows);
       return this.kept;
     }
     if (this.working) {
@@ -233,7 +298,18 @@ export class TurnEndKeep {
         this.cut = new Set([...this.cut, ...cut]);
         this.watched = new Set([...this.watched, ...seen]);
       }
+      // A thought that reached the pane only with the end stays out of the row the reader saw drawn
+      // without it: drawing it now opened the row under the reader (Thinking, 32 to 84 px on a DEV
+      // build) (Leo, 2026-12-09: "we need to prevent layout shifts on all manner of completions").
+      if (this.drawn.size > 0) {
+        const late = lateThoughtRows(rows, this.liveThoughts, this.drawn);
+        if (late.size > 0) {
+          this.late = new Map([...this.late, ...late]);
+          this.watched = new Set([...this.watched, ...seen]);
+        }
+      }
       this.live = new Set();
+      this.liveThoughts = new Map();
       this.drawn = new Set();
     }
     if (this.footerDue) {
@@ -267,7 +343,7 @@ export class TurnEndKeep {
 
   /// Whether anything is kept.
   get holding(): boolean {
-    return this.kept.size > 0 || this.folds.size > 0 || this.hidden.size > 0 || this.cut.size > 0;
+    return this.kept.size > 0 || this.folds.size > 0 || this.hidden.size > 0 || this.cut.size > 0 || this.late.size > 0;
   }
 
   /// Lets go of what is kept once no kept or watched row is on screen (`onScreen`, the rows truly in
@@ -285,5 +361,6 @@ export class TurnEndKeep {
     this.watched = new Set();
     this.hidden = new Set();
     this.cut = new Set();
+    this.late = new Map();
   }
 }

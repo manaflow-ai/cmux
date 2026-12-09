@@ -266,3 +266,41 @@ test("a live row the reader never saw drawn is not kept: at Normal the live line
   expect(kept.has("a51")).toBe(false);
   expect(kept.has("s1")).toBe(true);
 });
+
+test("a thought that reaches the pane only with the end stays out of the row the reader saw without it", () => {
+  // As a DEV build drew it in 1 run of 3 (Thinking): the row that holds the turn's thought and its
+  // call was the call alone (32 px) while the turn ran; the thought came with the end and opened the
+  // row to 84 px over the reply.
+  const call = { kind: "tool", text: "Read", tool: { id: "c6", kind: "read", title: "Read", status: "completed" } };
+  const work = (items: NonNullable<AcpmuxRow["items"]>, version: number) =>
+    row("a60", "activity", 1_000, { items, version });
+  const late = { kind: "thought", text: THOUGHT, startedAt: 1_000, endedAt: 1_400 };
+  const keep = new TurnEndKeep();
+  keep.keptFor("chat", true, [prompt, work([call], 1), reply], ["p1", "a60", "a1"]);
+  const end = [prompt, work([late, call], 2), reply, summary];
+  keep.keptFor("chat", false, end, ["p1", "a60", "a1"]);
+  expect([...keep.late]).toEqual([["a60", 0]]);
+  const drawn = withoutTurnEndHidden(end, keep.hidden, keep.cut, keep.late);
+  const shown = drawn.find((each) => each.id === "a60")!;
+  expect(shown.items?.map((item) => item.kind)).toEqual(["tool"]);
+  expect(shown.version).not.toBe(2);
+  // Its words past the quiet rule, late: the live turn drew the quiet thought as nothing.
+  const quiet = new TurnEndKeep();
+  const short = { ...late, text: "Let me look", endedAt: 1_100 };
+  quiet.keptFor("chat", true, [prompt, work([short, call], 1), reply], ["p1", "a60", "a1"]);
+  quiet.keptFor("chat", false, end, ["p1", "a60", "a1"]);
+  expect([...quiet.late]).toEqual([["a60", 0]]);
+  // A thought the live turn drew stays; a row the reader never saw is not held for its thought.
+  const drew = new TurnEndKeep();
+  drew.keptFor("chat", true, [prompt, work([late, call], 1), reply], ["p1", "a60", "a1"]);
+  drew.keptFor("chat", false, end, ["p1", "a60", "a1"]);
+  expect(drew.late.size).toBe(0);
+  const unseen = new TurnEndKeep();
+  unseen.keptFor("chat", true, [prompt, work([call], 1), reply], ["p1", "a1"]);
+  unseen.keptFor("chat", false, end, ["p1", "a1"]);
+  expect(unseen.late.size).toBe(0);
+  // It lets go once the row is off screen.
+  expect(keep.release(["a60"])).toBe(false);
+  expect(keep.release(["later"])).toBe(true);
+  expect(keep.late.size).toBe(0);
+});
