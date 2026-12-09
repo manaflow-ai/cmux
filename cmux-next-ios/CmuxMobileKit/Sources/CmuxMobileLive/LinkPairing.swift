@@ -180,7 +180,8 @@ public struct LinkPairing: Sendable {
         }
     }
 
-    /// Runs `auth` on `link`. `onWaiting` fires once if the Mac has to ask the user.
+    /// Runs `auth` on `link`. `onWaiting` fires once if the Mac asks its person about this phone
+    /// (``asksPerson(_:)``), never while the Mac only holds the phone as it decides by itself.
     public func run(link: any MacLink, macID: String, onWaiting: @MainActor @Sendable () -> Void) async -> Outcome {
         await finish(await open(link: link, macID: macID), macID: macID, onWaiting: onWaiting)
     }
@@ -252,7 +253,8 @@ public struct LinkPairing: Sendable {
                     return .paired(macDevice: macID)
                 }
                 if value["pending"] == .bool(true) {
-                    // Repeated pending frames never extend the approval deadline.
+                    // Repeated pending frames never extend the approval deadline. A held phone
+                    // waits as long as an asked one: the Mac decides within its own wait.
                     if !waitingForApproval {
                         waitingForApproval = true
                         deadline = clockNow() + approvalTimeout
@@ -292,6 +294,16 @@ public struct LinkPairing: Sendable {
     }
 
     static let changed = LinkError(code: "mac_identity_changed", message: identityChanged)
+
+    /// Whether a `pending` frame says the Mac asks its person about this phone (hostd `pairing.rs`).
+    /// `{"pending":true,"asked":false}`: the Mac holds the phone while its app decides, and may let
+    /// it in by itself (a paired phone reconnecting while the Mac's list loads, a tagged dev Mac's own
+    /// phone): nothing for the person to do, so no "Approve this iPhone" (Aziz, 2026-12-09: "it
+    /// disappears after a few secs ... it's showing the wrong loading state"). `asked: true`, or a Mac
+    /// from before `asked` that says only `pending`: the person is asked.
+    public static func asksPerson(_ pending: JSONValue) -> Bool {
+        pending["asked"] != .bool(false)
+    }
 
     /// What a challenge says about the Mac's identity.
     enum MacProof: Equatable {

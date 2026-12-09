@@ -17,7 +17,8 @@
 //! - `{"op":"open","peer":DEVICE_ID,"service":S,"args":{}}`:
 //!   a link to the peer (reused while it lives), `auth` as a Mac with this
 //!   Mac's identity key (the peer may answer `pending` while its person
-//!   decides; each is passed on as `{"pending":true}`), then the channel.
+//!   decides; each asked one is passed on as `{"pending":true}`, a held one
+//!   with `asked: false` is not), then the channel.
 //! - `{"op":"traffic"}`: this host's bytes in and out per service since it
 //!   started, and per second over the last 10 s and 60 s (`traffic.rs`;
 //!   `cmux device traffic`).
@@ -363,8 +364,12 @@ async fn authenticate(
             return Ok(());
         }
         if answer.get("pending").and_then(Value::as_bool) == Some(true) {
-            // The CLI says "Allow it on that Mac or on your phone" while it waits.
-            let _ = reply(write, json!({"pending": true})).await;
+            // Held while that Mac's app decides (`asked: false`): it may let this Mac in by
+            // itself, so the CLI says nothing yet. Asked (or an older Mac that says only
+            // `pending`): the CLI says "Allow it on that Mac or on your phone" while it waits.
+            if answer.get("asked").and_then(Value::as_bool) != Some(false) {
+                let _ = reply(write, json!({"pending": true})).await;
+            }
             continue;
         }
         return Err(("bad_reply", answer.to_string()));
