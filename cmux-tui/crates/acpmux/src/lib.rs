@@ -235,13 +235,13 @@ pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
+#[cfg(all(test, acpmux_tests_rest))]
+mod home_writers_by_path_tests;
 /// The lane-gh broker carried from another machine (`cli/host_broker_forward.rs`). Base layer (RFD 0280):
 /// the hub's machine join and an agent's command env use it, and it uses only base modules.
 #[cfg(unix)]
 #[path = "cli/host_broker_forward.rs"]
 pub mod host_broker_forward;
-#[cfg(all(test, acpmux_tests_rest))]
-mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;
