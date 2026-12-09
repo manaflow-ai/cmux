@@ -3,6 +3,10 @@ import Foundation
 import Testing
 
 @Suite struct AgentPaneAgyTerminalRerouteTests {
+    private actor NoHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+    }
+
     private static func tempDir(_ prefix: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -170,7 +174,7 @@ import Testing
     }
 
     @Test @MainActor func replyRequiresSettingLocalChatAndHostGesture() async {
-        let model = AgentPaneModel()
+        let model = AgentPaneModel(host: NoHost())
         var received: [AgentPaneAgyTerminalRerouteRequest] = []
         model.onRerouteToAgyTerminal = { request in
             received.append(request)
