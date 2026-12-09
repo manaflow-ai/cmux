@@ -455,7 +455,13 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
             value: number;
             hadRecentInput: boolean;
           }[])
-            if (!entry.hadRecentInput) w.cmuxFlowCls += entry.value;
+            if (!entry.hadRecentInput) {
+              w.cmuxFlowCls += entry.value;
+              const e = entry as unknown as { sources?: { node?: Element; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[] };
+              const d = (n?: Element) => n ? `${n.tagName}.${String(n.className).slice(0, 80)}[${(n.textContent ?? "").slice(0, 40)}]` : "?";
+              (w as unknown as { src: string[] }).src ??= [];
+              (w as unknown as { src: string[] }).src.push(`${entry.value.toFixed(4)} ` + (e.sources ?? []).map((x) => `${d(x.node)} p${Math.round(x.previousRect.x)},${Math.round(x.previousRect.y)},${Math.round(x.previousRect.width)}x${Math.round(x.previousRect.height)} c${Math.round(x.currentRect.x)},${Math.round(x.currentRect.y)},${Math.round(x.currentRect.width)}x${Math.round(x.currentRect.height)}`).join(" | "));
+            }
         }).observe({ type: "layout-shift", buffered: true });
         w.cmuxFlowClsLive = true;
       } catch {
@@ -470,6 +476,12 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       };
       const value = w.cmuxFlowClsLive ? Math.round(w.cmuxFlowCls * 10000) / 10000 : null;
       w.cmuxFlowCls = 0;
+      const ww = w as unknown as { src?: string[] };
+      const src = ww.src ?? [];
+      ww.src = [];
+      return [value, src] as const;
+    }).then(([value, src]) => {
+      for (const line of src) console.log(`cls-src ${line}`);
       return value;
     });
 
