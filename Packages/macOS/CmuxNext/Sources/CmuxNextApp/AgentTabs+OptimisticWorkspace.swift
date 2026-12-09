@@ -124,12 +124,12 @@ extension AgentTabStore {
 
     /// The page view of an untouched New Tab tab that no pane shows (``idlePanes``; pane `leaving`, which leaves its tab now, does not count, and that tab's page view is tried first): the page view that the New Tab tab which a pane shows next
     /// gets, so no page is made while such a one waits behind a tab. The view takes the next tab's own page at once (``adoptSpare(_:key:page:)``). `take` takes the view from its tab, which gets one again at its own next show.
-    /// Never the reserved workspace's page (the next Cmd-N's), never a page of another machine's tab, never the page of a tab that another window of the workspace draws or has selected. `tab`: nil also when that tab takes no such view at its show (``takesWarmPage(_:seed:known:)``).
+    /// Never the reserved workspace's page (the next Cmd-N's), never a page of another machine's tab, never the page of a tab that another window of the workspace draws or has selected, never a page view in the workspace that a window's swap keeps on screen (asked of the view, `isKeptOnScreenByPaintHold`: that workspace is parked, and its pane may still present the tab under the stand-in key that the store dropped, so no key of the page says that a pane draws it). `tab`: nil also when that tab takes no such view at its show (``takesWarmPage(_:seed:known:)``).
     func idlePage(for tab: AgentTabKey? = nil, leaving: PaneController? = nil, take: Bool = false) -> AgentPaneView? {
         guard tab.map({ takesWarmPage($0, seed: seeds[$0] ?? unsentDrafts.seed(for: $0.key, session: nil)) }) ?? true else { return nil } // the seed that the take finds: the stored one, else the tab's kept draft
         guard let idle = views.firstMarked(first: leaving?.currentTabKey.map({ resolve($0) }), take: take, where: { key, view in
             view.isUntouchedNewTab && !view.model.neverPooled && sessions[key] == nil && newTabPages[key] != nil && tabStores[key]?.reservedWorkspace?.tabKey != key.key
-                && !aliases.names(key.key, where: { idlePanes.draws($0, leaving) })
+                && !aliases.names(key.key, where: { idlePanes.draws($0, leaving) }) && !view.isKeptOnScreenByPaintHold
         }) else { return nil }
         if take { newTabOmnibars.saveAndReset(row: idle.value.topBar.view as? NewTabOmnibarRow, for: idle.key); idlePanes.letGo(idle.key.key) }
         return idle.value
