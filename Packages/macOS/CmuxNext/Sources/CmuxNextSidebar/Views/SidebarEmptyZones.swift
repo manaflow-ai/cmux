@@ -51,6 +51,10 @@ import AppKit
             y < zone.at + zone.half && (zone.top.map { y >= $0 } ?? drag.movingUp)
         }
         guard reached?.id != drag.openZone else { return }
+        // A change that waits under the drag shows first: the zone opens among the rows the model has, and the read
+        // that follows that reload may have opened it already.
+        list.showChangeHeldUnderDrag()
+        guard list.drag === drag, reached?.id != drag.openZone else { return }
         drag.openZone = reached?.id
         drag.docGeometry = nil
         if let top = drag.group?.slots.groupTop {
