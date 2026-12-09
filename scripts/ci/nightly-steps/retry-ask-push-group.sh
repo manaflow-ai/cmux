@@ -46,6 +46,11 @@ while :; do
         fi
       fi
     fi
+    # A retry of a commit another run already published (or is building) builds it twice on the signer.
+    if same="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_same_sha.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID" --building 2>/dev/null)"; then
+      echo "run ${same##* } (${same% *}) already has this commit: no retry"
+      exit 0
+    fi
     if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID"; then
       exit 0
     fi

@@ -89,7 +89,7 @@ class PreflightTrustTests(unittest.TestCase):
         self.git("push", "--quiet", "--no-verify", "origin", "main")
         self.git("fetch", "--quiet", "origin")
         subprocess.run(["bash", "scripts/install-git-hooks.sh"], cwd=self.repo,
-                       env=self.env, check=True, capture_output=True)
+                       env=self.env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
 
     def test_hook_installation_has_no_candidate_code_runner(self):
         """The installed hook set must never execute code from a pushed tree.

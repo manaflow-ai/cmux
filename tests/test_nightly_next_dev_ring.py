@@ -52,7 +52,7 @@ class LiveReadTests(unittest.TestCase):
                 (Path(tmp) / "flaky").write_text(str(flaky))
                 env["FAKE_FLAKY"] = str(Path(tmp) / "flaky")
             result = subprocess.run(["bash", str(SCRIPT), "--github-output", str(out)],
-                                    env=env, capture_output=True, text=True)
+                                    env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             return out.read_text(), result.stdout, log.read_text()
 
@@ -116,7 +116,7 @@ class StaleSnapshotTests(unittest.TestCase):
             path.write_text(text)
             (Path(tmp) / "verdicts").mkdir()
             result = subprocess.run([sys.executable, str(RING), "retag", "--feed", str(path), "--out", str(path),
-                                     "--mode", mode, "--verdicts-base", tmp], capture_output=True, text=True)
+                                     "--mode", mode, "--verdicts-base", tmp], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             return path.read_text()
 
@@ -182,7 +182,7 @@ class WorkflowTests(unittest.TestCase):
                        GITHUB_REPOSITORY="o/r")
             env.pop("RING_TOKEN", None)
             result = subprocess.run(["bash", str(SCRIPT), "--github-output", str(out)],
-                                    env=env, capture_output=True, text=True)
+                                    env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(out.read_text(), "mode=on\n")
             self.assertFalse(calls.exists())
@@ -201,7 +201,7 @@ class WorkflowTests(unittest.TestCase):
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", NIGHTLY_NEXT_SWITCH_READER=str(hook),
                        RING_TOKEN="t", GITHUB_REPOSITORY="o/r")
             result = subprocess.run(["bash", str(SCRIPT), "--github-output", str(out)],
-                                    env=env, capture_output=True, text=True)
+                                    env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(out.read_text(), "mode=on\n")
 
