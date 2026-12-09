@@ -54,7 +54,7 @@ def decide(*, on: str = "1", direct: str = "0", claimed: str = "", own_hit: str 
             "WINDOW": "1", "KEY": "cmux-next-pure-checks", "HOLD_MINUTES": "30", "GITHUB_SHA": SHA,
             "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary),
         }
-        subprocess.run(["bash", "-c", script], cwd=tmp, env=env, check=True, capture_output=True, text=True)
+        subprocess.run(["bash", "-c", script], cwd=tmp, env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
 
 
