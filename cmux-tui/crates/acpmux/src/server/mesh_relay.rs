@@ -433,6 +433,13 @@ impl Beat {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// A heartbeat the hub took, covering every request so far: what the heartbeat loop does,
+    /// for a test of a reader that waits on it.
+    #[cfg(all(test, acpmux_tests_hub, feature = "hub-carrier"))]
+    pub(crate) fn take_for_test(&self) {
+        self.taken(self.covers());
+    }
+
     fn taken(&self, covered: u64) {
         self.listed.send_if_modified(|n| {
             let newer = covered > *n;

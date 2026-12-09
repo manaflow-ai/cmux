@@ -2,6 +2,7 @@ use super::{
     Auth, Channel, HarnessHealth, HealthService, Subject, auth_failure, codex_login_in_file,
     codex_project_config,
 };
+use super::{channel, latest};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -392,4 +393,23 @@ fn profiles_on_one_program_share_its_version_answer() {
     }
     assert_eq!(versions.of("/usr/bin/claude", ask), Ok("1.2.3".to_owned()));
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// A native Claude Code asks its installer's bucket, not npm (whose `latest` is another channel).
+#[test]
+fn native_claude_asks_its_own_release_bucket() {
+    let sources = latest::Sources::public();
+    let native = channel::Install {
+        channel: channel::Channel::Native,
+        package: Some(channel::CLAUDE_PACKAGE.into()),
+        writes: None,
+    };
+    let url = latest::url(&native, &sources).unwrap();
+    assert!(url.starts_with(&sources.claude), "{url}");
+    assert!(url.ends_with("/latest") || url.ends_with("/stable"), "{url}");
+    let npm = channel::Install { channel: channel::Channel::Npm, ..native };
+    assert!(latest::url(&npm, &sources).unwrap().starts_with(&sources.npm));
+    let body = latest::plain_version(b"2.1.339\n").unwrap();
+    assert_eq!(latest::parse(channel::Channel::Native, &body).as_deref(), Some("2.1.339"));
+    assert!(latest::plain_version(b"<html>nope</html>").is_none());
 }

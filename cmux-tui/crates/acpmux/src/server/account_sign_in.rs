@@ -20,6 +20,9 @@
 //!   The start answers `pageHosts` too: the hosts its page is still the sign-in's own on
 //!   (`agent_login::parse::page_hosts`). The app that opened the page in a tab closes that tab
 //!   when the sign-in is cancelled, finishes or expires, only while it shows one of them.
+//!   `flow: "browser"` with Codex runs `codex login` (Sign in with ChatGPT: its localhost
+//!   listener and PKCE) and answers `autoUrl` + `callbackPort` with no `userCode`; without it
+//!   Codex takes its device code.
 //! - `sign_in.finish {loginId, code?}` waits for it (Claude takes the pasted code);
 //!   `sign_in.cancel {loginId}` stops it.
 //! - `switch {account}`: Codex and Claude make it their family's default (a built-in login:
@@ -456,15 +459,21 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             return Err(e);
         }
     };
-    let started = match login::start_in(&machine(hub), &cli, agent, home.as_deref(), None).await {
-        Ok(s) => s,
-        Err(e) => {
-            if let Some(add) = &add {
-                drop_home(agent, &add.home, add.made);
-            }
-            return Err(error(e));
-        }
+    // `flow: "browser"`: Codex's own Sign in with ChatGPT (`agent_login::Flow::Browser`).
+    let flow = match text(params, "flow") {
+        Some("browser") => login::Flow::Browser,
+        _ => login::Flow::Default,
     };
+    let started =
+        match login::start_in_flow(&machine(hub), &cli, agent, home.as_deref(), None, flow).await {
+            Ok(s) => s,
+            Err(e) => {
+                if let Some(add) = &add {
+                    drop_home(agent, &add.home, add.made);
+                }
+                return Err(error(e));
+            }
+        };
     let added = add.is_some();
     let login_id = started.login_id.clone();
     lock_pending().insert(
@@ -506,6 +515,9 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         if let (Some(url), Some(port)) = (started.auto_url, started.callback_port) {
             obj.insert("autoUrl".into(), json!(url));
             obj.insert("callbackPort".into(), json!(port));
+        }
+        if started.opens_itself {
+            obj.insert("opensItself".into(), json!(true));
         }
     }
     Ok(reply)

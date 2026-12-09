@@ -217,6 +217,11 @@ pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
+/// The lane-gh broker carried from another machine (`cli/host_broker_forward.rs`). Base layer (RFD 0280):
+/// the hub's machine join and an agent's command env use it, and it uses only base modules.
+#[cfg(unix)]
+#[path = "cli/host_broker_forward.rs"]
+pub mod host_broker_forward;
 #[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
@@ -354,6 +359,8 @@ pub(crate) mod peer_row_patch;
 pub mod peer_states;
 pub mod person_proof;
 pub mod person_tokens;
+// The model picker's one rule, served as `_acpmux/pick/next` (`hub/pick_view.rs`).
+pub mod pick_rule;
 pub mod place_move;
 // A new chat's place mode (Auto, Cloud, one machine) and where it starts with it.
 pub mod fleet_elastic;

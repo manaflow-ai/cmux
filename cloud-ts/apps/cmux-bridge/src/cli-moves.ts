@@ -6,7 +6,7 @@ import { localAgents } from "./extras.ts";
 import { GithubLogin } from "./github.ts";
 import { hostIdOf } from "./host.ts";
 import { commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
-import { AutoCloud, type MoveDeps, MoveRegistry, failureOf, movePaths, place } from "./moves.ts";
+import { AutoCloud, type MoveDeps, MoveRegistry, failureOf, movePaths, place, stepper } from "./moves.ts";
 import { SessionStore } from "./state.ts";
 
 // The move commands of `cmux-cloud-v2`, for a terminal, a script, an agent, or the app at
@@ -71,7 +71,13 @@ export async function moveCommand(cmd: string, f: Flags, env: Env = process.env)
         console.error("usage: cmux-cloud-v2 move --session CHAT --on cloud|local|auto [--force] [--interrupt] [--json]");
         return 2;
       }
-      const r = await place(d, f.session, on, { force: f.force === true, interrupt: f.interrupt === true });
+      const t = stepper();
+      const t0 = performance.now();
+      const r = await place({ ...d, step: t.step }, f.session, on, { force: f.force === true, interrupt: f.interrupt === true });
+      if (r.status === "moved") {
+        r.steps = t.steps;
+        r.totalMs = Math.round(performance.now() - t0);
+      }
       print(f, r, r.status === "already" ? `already ${r.place === "cloud" ? "in Cloud" : "on this computer"}` : r.status === "set" ? `set to ${r.policy}` : `moved to ${r.place === "cloud" ? "Cloud" : "this computer"}`);
       return 0;
     }

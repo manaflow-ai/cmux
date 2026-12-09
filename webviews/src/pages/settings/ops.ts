@@ -283,8 +283,6 @@ export type HostLists = {
   web_updates?: WebUpdatesState | null;
   /** Updates > App Update: status, download progress, buttons; host-localized. */
   app_update?: AppUpdateState | null;
-  /** Settings > Chief > Voice input: Debug toggle home.voiceInput; null in Release. */
-  voice_input?: { on: boolean } | null;
   /** Settings > Menus: each right-click menu's rows and the person's arrangement. */
   context_menus?: ContextMenusHostState;
   /**
@@ -1279,6 +1277,9 @@ export type HarnessRow = {
   update?: { command: string; elevated: boolean } | null;
   /** The update owner runs this channel (npm, Bun or native); without it Update is not offered. */
   ownerUpdate?: boolean;
+  /** Older than the oldest version cmux runs (acpmux `harness_health/minimum.rs` `updateNeeded`): the
+   * one record every Update prompt reads. `outdated` (a newer release exists) is no reason to ask. */
+  updateNeeded?: boolean;
   /** acpmux auto-updates when a check finds it outdated (on unless turned off). */
   autoUpdate?: boolean;
   /** What auto-update last did for it. */
@@ -2903,8 +2904,6 @@ export type SettingsOps = {
   "cmux.settings.web_updates.rollback": [Record<string, never>, Record<string, never>];
   /** Native: General > Language's Relaunch: relaunches so menus take app.language (person's gesture only). */
   "cmux.settings.language.relaunch": [Record<string, never>, Record<string, never>];
-  /** Native: Settings > Chief > Voice input switch writes home.voiceInput (person's gesture only). */
-  "cmux.settings.voice_input.set": [{ on: boolean }, Record<string, never>];
   /** Native: Settings > Menus saves a menu's arrangement; null (Reset) removes it (person's gesture only). */
   "cmux.settings.context_menus.set": [{ menu: string; layout: MenuLayout | null }, Record<string, never>];
   /** Native: Settings > Menus toggles Customize Menu… at the end of every menu. */

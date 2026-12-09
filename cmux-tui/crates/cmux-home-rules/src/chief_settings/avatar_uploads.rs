@@ -1,6 +1,6 @@
-//! The person's own avatar uploads (`ChiefAvatarUploads.swift`): the folder-safe keys, the limits an
+//! The person's own avatar uploads (`AvatarUploads.swift`): the folder-safe keys, the limits an
 //! upload is checked against, the newest upload a folder holds, the stamp a new upload is named by and
-//! which of two racing intents (an upload, a removal, a pick) wins. Reading headers, decoding, drawing
+//! which of two racing intents (an upload, a removal) wins. Reading headers, decoding, drawing
 //! down and the files themselves stay in Swift.
 
 use crate::ops::{self, OpError};
@@ -20,11 +20,14 @@ pub const MAXIMUM_GIF_PIXELS: i64 = 256;
 
 const STILL_SUFFIX: &str = "-still.png";
 
-/// The key of a Chief (`chief`) or an agent session (`agent`): the prefix, then the id with everything
-/// but letters and digits percent-escaped, so it is one folder name.
+/// The key of an agent session (`agent`): the prefix, then the id with everything but letters and
+/// digits percent-escaped, so it is one folder name. Any other kind gets the bare `chief-` prefix,
+/// which is never a key: Chiefs have no uploads since the Chief pet was removed (2026-12-07).
 pub fn key(kind: &str, id: &str) -> String {
-    let prefix = if kind == "agent" { "agent-" } else { "chief-" };
-    let mut key = String::from(prefix);
+    if kind != "agent" {
+        return String::from("chief-");
+    }
+    let mut key = String::from("agent-");
     let mut buffer = [0u8; 4];
     for character in id.chars() {
         if character.is_alphanumeric() {
@@ -38,12 +41,11 @@ pub fn key(kind: &str, id: &str) -> String {
     key
 }
 
-/// Whether `key` is one [`key`] makes: letters, digits and percent escapes after its prefix.
+/// Whether `key` is one [`key`] makes: letters, digits and percent escapes after `agent-`. An old
+/// Chief's `chief-` folder is not a key, so a launch no longer loads it.
 pub fn is_key(key: &str) -> bool {
-    ["chief-", "agent-"].iter().any(|prefix| {
-        key.strip_prefix(prefix).is_some_and(|rest| {
-            !rest.is_empty() && rest.chars().all(|c| c == '%' || c.is_ascii_alphanumeric())
-        })
+    key.strip_prefix("agent-").is_some_and(|rest| {
+        !rest.is_empty() && rest.chars().all(|c| c == '%' || c.is_ascii_alphanumeric())
     })
 }
 
@@ -136,42 +138,21 @@ fn stamp(milliseconds: i64, suffix: &str) -> String {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(default)]
-struct Pick {
-    generation: i64,
-    mascot: Option<String>,
-}
-
-#[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct PublishRequest {
     generation: i64,
     /// The key's newest removal's generation (0: none).
     removed_at: i64,
-    /// The key's newest pick.
-    pick: Option<Pick>,
-    /// What the upload was stored worn over.
-    worn_over: Option<String>,
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct PublishReply {
     publish: bool,
-    worn_over: Option<String>,
 }
 
-/// Whether a stored upload is shown, and over what: a removal asked for after it deletes it next in
-/// the line, a pick asked for after it wins its marker.
+/// Whether a stored upload is shown: a removal asked for after it deletes it next in the line.
 fn publish(request: PublishRequest) -> PublishReply {
-    if request.removed_at >= request.generation {
-        return PublishReply { publish: false, worn_over: request.worn_over };
-    }
-    let worn_over = match request.pick {
-        Some(pick) if pick.generation > request.generation => pick.mascot,
-        _ => request.worn_over,
-    };
-    PublishReply { publish: true, worn_over }
+    PublishReply { publish: request.removed_at < request.generation }
 }
 
 #[derive(Deserialize, Default)]

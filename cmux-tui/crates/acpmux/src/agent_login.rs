@@ -848,6 +848,9 @@ pub struct Started {
     pub user_code: Option<String>,
     pub needs_code: bool,
     pub expires_at_ms: u64,
+    /// The CLI opened its page in this machine's browser already (Codex's browser flow on a
+    /// Mac): the caller opens no second one.
+    pub opens_itself: bool,
 }
 
 /// How `finish` ended: signed in or not, and which agent (for the caller's
@@ -1053,8 +1056,10 @@ pub(crate) async fn check_claude_login_available(cli: &Cli) -> Result<(), LoginE
 pub(crate) async fn claude_status(machine: &Machine, cli: &Cli) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let output = claude_auth_command(cli, &["auth", "status", "--json"]).await?;
-    let status: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|_| LoginError::new(reason::UPDATE_CLAUDE, "update Claude Code to sign in"))?;
+    let status: Value = match serde_json::from_slice(&output.stdout) {
+        Ok(status) => status,
+        Err(_) => return Err(claude_cli_refused(cli, &output).await),
+    };
     let store = cli.store(Agent::Claude);
     let api_key = cli.var("ANTHROPIC_API_KEY").is_some()
         || std::fs::read(store.join("settings.json")).ok().is_some_and(|bytes| {
@@ -1071,6 +1076,56 @@ pub(crate) async fn claude_status(machine: &Machine, cli: &Cli) -> Result<Value,
         "signedIn": status["loggedIn"] == true && status["authMethod"] == "claude.ai",
         "apiKey": api_key
     }))
+}
+
+/// The first Claude Code with `claude auth login|status|logout` (2.1.41 changelog): below it,
+/// the sign-in commands do not exist and the dialog offers an update.
+pub(crate) const CLAUDE_AUTH_MIN_VERSION: &str = "2.1.41";
+
+/// What `claude --version` says about the sign-in commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClaudeVersion {
+    /// At or above [`CLAUDE_AUTH_MIN_VERSION`].
+    Current,
+    /// Below it: the one case that asks for an update.
+    BelowMinimum,
+    /// No version (no answer, a wrapper's text, a dev build): never called old.
+    Unknown,
+}
+
+/// `claude --version` run as the sign-in runs it (the same program, env and homes), compared with
+/// [`CLAUDE_AUTH_MIN_VERSION`] by the harness health's own version reader.
+pub(crate) async fn claude_version_state(cli: &Cli) -> ClaudeVersion {
+    let Ok(output) = claude_auth_command(cli, &["--version"]).await else {
+        return ClaudeVersion::Unknown;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let Some(version) = crate::harness_health::probe::parse_version(&text) else {
+        return ClaudeVersion::Unknown;
+    };
+    match crate::harness_health::probe::compare_versions(&version, CLAUDE_AUTH_MIN_VERSION) {
+        Some(std::cmp::Ordering::Less) => ClaudeVersion::BelowMinimum,
+        Some(_) => ClaudeVersion::Current,
+        None => ClaudeVersion::Unknown,
+    }
+}
+
+/// A `claude auth` answer that is not Claude Code's JSON: an update only when the version is
+/// really below the minimum, else a plain failure carrying the CLI's own first line.
+async fn claude_cli_refused(cli: &Cli, output: &std::process::Output) -> LoginError {
+    if claude_version_state(cli).await == ClaudeVersion::BelowMinimum {
+        return LoginError::new(reason::UPDATE_CLAUDE, "update Claude Code to sign in");
+    }
+    let text = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
+    let first = String::from_utf8_lossy(&text)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no answer")
+        .chars()
+        .take(200)
+        .collect::<String>();
+    LoginError::new(reason::FAILED, format!("Claude Code did not report its sign-in: {first}"))
 }
 
 async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::Output, LoginError> {
@@ -1136,6 +1191,32 @@ pub async fn start_in(
     home: Option<&Path>,
     recovery_session: Option<String>,
 ) -> Result<Started, LoginError> {
+    start_in_flow(machine, cli, agent, home, recovery_session, Flow::Default).await
+}
+
+/// How a sign-in reaches the provider's page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Flow {
+    /// The agent's usual flow here: Codex's device code (`codex login --device-auth`).
+    #[default]
+    Default,
+    /// Codex's own "Sign in with ChatGPT": `codex login` with its localhost listener
+    /// (`http://127.0.0.1:1455/auth/callback`, PKCE); the answer carries the page as
+    /// `autoUrl` + `callbackPort`, and the approve signs Codex in with no code typed. Other
+    /// agents take their default.
+    Browser,
+}
+
+/// [`start_in`] with the [`Flow`] the caller asked for.
+pub async fn start_in_flow(
+    machine: &Machine,
+    cli: &Cli,
+    agent: Agent,
+    home: Option<&Path>,
+    recovery_session: Option<String>,
+    flow: Flow,
+) -> Result<Started, LoginError> {
+    let browser = flow == Flow::Browser && agent == Agent::Codex;
     let homed;
     let cli = match home {
         None => cli,
@@ -1200,6 +1281,7 @@ pub async fn start_in(
         .map_err(|e| LoginError::new(reason::FAILED, format!("make a temp folder: {e}")))?;
     let args: &[&str] = match agent {
         Agent::Claude => &["auth", "login", "--claudeai"],
+        Agent::Codex if browser => &["login"],
         Agent::Codex | Agent::Grok => &["login", "--device-auth"],
         Agent::Antigravity => &["acp", "--login"],
         Agent::Gemini => &["-p", "ok"],
@@ -1257,7 +1339,8 @@ pub async fn start_in(
             let buf = output.lock().unwrap_or_else(|e| e.into_inner());
             String::from_utf8_lossy(&buf).into_owned()
         };
-        if let Some(offer) = hot::offer(agent, &text) {
+        let found = if browser { parse::browser_offer(&text) } else { hot::offer(agent, &text) };
+        if let Some(offer) = found {
             break Some(offer);
         }
         if ended.load(Ordering::SeqCst) >= 2 {
@@ -1269,9 +1352,12 @@ pub async fn start_in(
     };
     let Some(offer) = offer else {
         let text = output_text(&output);
+        // Only a Claude Code below the minimum is told to update: a wrapper or launcher that
+        // answers with its own text (a launcher that refuses outside a terminal) is not an old CLI.
         let update_claude = agent == Agent::Claude && {
-            let text = text.to_ascii_lowercase();
-            text.contains("unknown option") || text.contains("unknown command")
+            let lower = text.to_ascii_lowercase();
+            (lower.contains("unknown option") || lower.contains("unknown command"))
+                && claude_version_state(cli).await == ClaudeVersion::BelowMinimum
         };
         let stop = device_flow::device_stop(agent, &text);
         kill_group(group);
@@ -1302,6 +1388,8 @@ pub async fn start_in(
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
+        // Codex printed its page with the listener's redirect in it.
+        Agent::Codex if browser => parse::auto_url(&offer.url),
         Agent::Codex
         | Agent::Gemini
         | Agent::Antigravity
@@ -1351,6 +1439,9 @@ pub async fn start_in(
         needs_code: matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity),
         user_code: offer.user_code,
         expires_at_ms,
+        // `codex login` on macOS opens the default browser itself (its `webbrowser` ignores
+        // `BROWSER` there); elsewhere `BROWSER=true` keeps it shut and the caller opens the page.
+        opens_itself: browser && cfg!(target_os = "macos"),
     })
 }
 
