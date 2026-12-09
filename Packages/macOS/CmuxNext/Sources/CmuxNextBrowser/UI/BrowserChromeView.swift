@@ -54,10 +54,10 @@ public final class BrowserChromeView: NSView {
 
     /// The arrow over the whole row (`OmnibarPointer`).
     let toolbar = ArrowCursorView()
-    /// Fired when ``activeSiteChromeARGB`` changes; stays nil while adaptive site coloring is disabled.
+    /// Fired when ``activeSiteChromeARGB`` changes so the pane's card rim adapts contrast.
     public var onSiteChromeARGBChange: ((UInt32?) -> Void)?
-    /// Always nil: the toolbar keeps the theme's card ground instead of adopting website colors.
-    public var activeSiteChromeARGB: UInt32? { nil }
+    lazy var siteChrome = BrowserChromeSiteTheme(chrome: self)
+    public var activeSiteChromeARGB: UInt32? { siteChrome.activeARGB }
     let separator = NSView()
     /// Holds an optional bar under the toolbar (the bookmarks bar); zero high when empty.
     let accessoryBar = NSView()
@@ -266,6 +266,7 @@ public final class BrowserChromeView: NSView {
         addSubview(toolbar)
         addSubview(separator)
         installAccessoryBar(below: separator)
+        siteChrome.attachRoots()
         installHeaderBand(beside: accessoryBar)
         addSubview(progressLine)
         pageStatus.install(in: self, over: contentContainer) { [weak self] in self?.tab }
@@ -350,6 +351,7 @@ public final class BrowserChromeView: NSView {
         // Re-read when an observed token changes (the flush corner's value among them).
         density.update { [weak self] in
             guard let self else { return }
+            syncToolbarChromeTheme(animated: false)
             updateColors()
             // A New Tab page places its hosted omnibar row from `toolbarRowHeight`, so ask it to re-lay out on density changes.
             (superview as? NewTabOmnibarRow)?.superview?.needsLayout = true
@@ -421,7 +423,7 @@ public final class BrowserChromeView: NSView {
         addressBar.bindPreloading(of: tab)
         findBarGeneration += 1; findBarPresented = false; findBarFadingOut = false
         if let findBar = pageBars.findBarIfMade, !findBar.isHidden { old?.clearFind(); findBar.isHidden = true }
-        observation = ObservationLoop { [weak self] in self?.render() }
+        siteChrome.withInitialAttach { observation = ObservationLoop { [weak self] in self?.render() } }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()
             self?.updateOcclusion()
@@ -458,6 +460,7 @@ public final class BrowserChromeView: NSView {
         pageStatus.render(state)
 
         setToolbarHidden(wantsToolbarHidden)
+        siteChrome.sync(animated: !siteChrome.isAttaching)
         updateOcclusion()
         if state.isContentFullscreen != reportedContentFullscreen {
             reportedContentFullscreen = state.isContentFullscreen
@@ -513,22 +516,10 @@ public final class BrowserChromeView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
 
-    func reparentToolbarScope() {}
-    func syncToolbarChromeTheme(animated: Bool) { _ = animated }
+    func reparentToolbarScope() { siteChrome.reparent() }
+    func syncToolbarChromeTheme(animated: Bool) { siteChrome.sync(animated: animated) }
 
     /// Surface token in an opaque window, clear over a see-through one (windows.md);
-    /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).
-    func updateColors() {
-        performWithTheme {
-            // In this view's scope: its workspace's picture decides, not the app's (#28867).
-            let paints = WindowBackdrop.current(themeTokens).panesPaintBackground
-            let surface = paints ? Palette.surfaceBackground.cgColor : nil
-            layer?.backgroundColor = surface
-            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? surface
-            // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
-            accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
-            separator.layer?.backgroundColor = themeTokens.textPrimary.withAlpha(0.08).cgColor
-            contentContainer.layer?.borderColor = Palette.separator.cgColor
-        }
-    }
+    /// the toolbar takes the live website header color on Shell, else `appearance.surfaces.browserChrome` (R55).
+    func updateColors() { siteChrome.applyToolbarSurfaces(animated: false) }
 }
