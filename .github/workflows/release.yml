@@ -944,7 +944,7 @@ jobs:
           fi
           # The Apple waits above can pass the keychain's short idle lock.
           ./scripts/ci/signing-keychain.sh unlock
-          ./scripts/codesign-retry.sh --force --timestamp --keychain build.keychain \
+          ./scripts/codesign-retry.sh --force --timestamp --keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" \
             --sign "$APPLE_SIGNING_IDENTITY" \
             "$DMG_RELEASE"
           /usr/bin/codesign --verify --verbose=2 "$DMG_RELEASE"
@@ -1245,8 +1245,8 @@ jobs:
       - name: Cleanup keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
 
   build-sign-notarize-blacksmith:

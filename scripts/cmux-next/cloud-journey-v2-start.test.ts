@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FirstTextTiming } from "./cloud-journey";
-import { startV2First, V2_PREFIX, type V2Call, v2CreateThread, v2FirstTextMarks, v2Prewarm, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
+import { startV2First, V2_PREFIX, type V2Call, v2CallAs, v2CreateThread, v2FirstTextMarks, v2Prewarm, v2Serves, v2WaitThread, V2Refused } from "./cloud-journey-v2-start";
 
 // A platform API that answers v2 as production does after cmux-platform#3568: v2 served, v1 spare gone.
 function fakeApi(o: { v2?: boolean; standby?: string[] } = {}) {
@@ -26,6 +26,28 @@ const now = (() => {
   let t = 0;
   return () => (t += 1000);
 })();
+
+describe("a v2 start calls as the install's minted token", () => {
+  // Run 48221338832: v2 placed the machine with the job's Stack session and the platform answered machine.unauthorized
+  // (a cmux access token with a team claim is required), so the start fell back to the cold v1 create.
+  const caller = (bearer: string | null, seen: string[]) => ({
+    bearer,
+    raw: async (method: string, route: string) => {
+      seen.push(`${bearer} ${method} ${route}`);
+      return { status: 200, body: {} };
+    },
+  });
+  test("the minted install token, when there is one", async () => {
+    const seen: string[] = [];
+    await v2CallAs(caller("install-token", seen), caller("stack-session", seen))("POST", `${V2_PREFIX}/v1/threads`);
+    expect(seen).toEqual([`install-token POST ${V2_PREFIX}/v1/threads`]);
+  });
+  test("the session only when no token was minted", async () => {
+    const seen: string[] = [];
+    await v2CallAs(caller(null, seen), caller("stack-session", seen))("GET", `${V2_PREFIX}/v1/capabilities`);
+    expect(seen).toEqual([`stack-session GET ${V2_PREFIX}/v1/capabilities`]);
+  });
+});
 
 describe("the journey's start goes through the v2 standby claim first", () => {
   test("a v2 claim is tried first: prewarm, then the thread start, and no v1 machine create", async () => {
