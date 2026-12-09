@@ -39,10 +39,11 @@ enum BrowserWakingAddress {
         chrome.addressBar.setAnnotatePage(available: canAnnotate(url), on: designMode ?? chrome.addressBar.annotateButton.isOn)
     }
 
-    /// Syncs Annotate Page, machine badge, and Cloud egress switch for the state `chrome` just rendered.
+    /// Syncs Annotate Page, zoom pill, machine badge, and Cloud egress switch for the state `chrome` just rendered.
     static func syncTrailingControls(on chrome: BrowserChromeView, shown: BrowserTabState) {
         let url = BrowserChromeView.omnibarURL(for: shown)
         chrome.addressBar.setAnnotatePage(available: canAnnotate(url), on: chrome.addressBar.annotateButton.isOn)
+        chrome.addressBar.setZoom(shown.zoom)
         chrome.updateMachineBadge(for: shown)
     }
 }

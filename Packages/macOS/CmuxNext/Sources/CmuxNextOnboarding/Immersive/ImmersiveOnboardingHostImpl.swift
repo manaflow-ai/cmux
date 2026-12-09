@@ -37,9 +37,9 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var cursorTask: Task<Void, Never>?
     var computerUseTask: Task<Void, Never>?
     var replayTask: Task<Void, Never>?
-    var jumpWatchTask: Task<Void, Never>?
+    var jumpWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var shortcutTask: Task<Void, Never>?
-    var urlWatchTask: Task<Void, Never>?
+    var urlWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var scrubTask: Task<Void, Never>?
     var tourSettingsTask: Task<Void, Never>?
     var apiConfirmTask: Task<String?, Never>?
