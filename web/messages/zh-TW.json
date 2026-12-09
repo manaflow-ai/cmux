@@ -3556,7 +3556,7 @@
     "landing": {
       "tagline": "為代理工作打造的開源多工器。",
       "subtitle": "Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。支援垂直分頁、代理需要注意時的通知環、分割窗格，以及用於可程式化的 CLI。",
-      "requirements": "Apple silicon · macOS 14 或更新版本 · 可與 cmux 並行執行",
+      "requirements": "Apple silicon · macOS 14 或更新版本",
       "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
       "oneApp": {
@@ -3607,6 +3607,34 @@
       "notAnOs": {
         "title": "是多工器，不是作業系統",
         "body": "cmux 不會取代你的編輯器、你的代理或你的機器，而是把它們整合在一起：Claude Code、Codex 等照常運作，cmux 為每一個提供位置，讓它持續執行，並告訴你哪一個需要你。"
+      },
+      "showcases": {
+        "banner": "一切盡在一處。",
+        "split": {
+          "title": "隨意分割。",
+          "body": "代理聊天、終端機與瀏覽器分頁並排顯示，可分割，也可用捲動欄。",
+          "label": "cmux NEXT：開啟代理聊天，再分割開啟終端機與瀏覽器"
+        },
+        "chief": {
+          "title": "交給 Chief。",
+          "body": "告訴它你想完成什麼。它會用任何模型啟動代理，並向你回報。",
+          "label": "cmux NEXT：Chief 啟動代理並回報工作區狀態"
+        },
+        "browser": {
+          "title": "瀏覽器操作。",
+          "body": "代理操作載入你 Chrome 擴充功能的真實 Chromium 分頁，檢查自己的工作。",
+          "label": "cmux NEXT：代理在內建瀏覽器中開啟 cmux.com"
+        },
+        "computer": {
+          "title": "電腦操作。",
+          "body": "提及 @Computer Use，代理就會在背景使用你 Mac 上的其他 App。",
+          "label": "cmux NEXT：Computer Use 在背景操作計算機"
+        },
+        "sessions": {
+          "title": "彼此對話的聊天。",
+          "body": "代理可以讀取彼此的工作階段並互傳訊息，工作不必複製貼上就能流轉。",
+          "label": "cmux NEXT：兩個代理聊天，一個讀取並回覆另一個"
+        }
       },
       "layout": {
         "title": "版面配置",

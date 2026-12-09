@@ -3554,7 +3554,7 @@
     "landing": {
       "tagline": "Open source-multiplexeren til agentisk arbejde.",
       "subtitle": "Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en CLI til programmerbarhed.",
-      "requirements": "Apple silicon · macOS 14 eller nyere · Kører ved siden af cmux",
+      "requirements": "Apple silicon · macOS 14 eller nyere",
       "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
       "oneApp": {
@@ -3605,6 +3605,34 @@
       "notAnOs": {
         "title": "En multiplexer, ikke et OS",
         "body": "cmux erstatter ikke din editor, dine agenter eller dine maskiner. Den samler dem: Claude Code, Codex og resten arbejder videre, som de plejer, og cmux giver hver af dem en plads, holder dem kørende og viser dig, hvilken der har brug for dig."
+      },
+      "showcases": {
+        "banner": "Alt samlet ét sted.",
+        "split": {
+          "title": "Del alt op.",
+          "body": "Agentchats, terminaler og browserfaner side om side, i opdelinger eller rullende kolonner.",
+          "label": "cmux NEXT: en agentchat, derefter en terminal og en browser i opdelinger"
+        },
+        "chief": {
+          "title": "Uddeleger til Chief.",
+          "body": "Sig, hvad du vil have gjort. Den starter agenter på enhver model og melder tilbage.",
+          "label": "cmux NEXT: Chief starter agenter og rapporterer om arbejdsområder"
+        },
+        "browser": {
+          "title": "Browserbrug.",
+          "body": "Agenter styrer rigtige Chromium-faner med dine Chrome-udvidelser for at tjekke deres eget arbejde.",
+          "label": "cmux NEXT: en agent åbner cmux.com i den indbyggede browser"
+        },
+        "computer": {
+          "title": "Computerbrug.",
+          "body": "Nævn @Computer Use, så bruger en agent din Macs andre apps i baggrunden.",
+          "label": "cmux NEXT: Computer Use betjener Lommeregner i baggrunden"
+        },
+        "sessions": {
+          "title": "Chats, der taler sammen.",
+          "body": "Agenter læser hinandens sessioner og sender beskeder, så arbejdet flytter sig uden kopiér og indsæt.",
+          "label": "cmux NEXT: to agentchats, hvor den ene læser og svarer den anden"
+        }
       },
       "layout": {
         "title": "Layout",

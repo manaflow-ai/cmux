@@ -5312,7 +5312,7 @@
         ]
       },
       "subtitle": "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all. Vertical tabs, notification rings when agents need attention, split panes, and a CLI for programmability.",
-      "requirements": "Apple silicon · macOS 14 or later · Runs alongside cmux",
+      "requirements": "Apple silicon · macOS 14 or later",
       "heroAlt": "cmux NEXT: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
       "docsLink": "Read the docs",
       "oneApp": {
@@ -5363,6 +5363,34 @@
       "notAnOs": {
         "title": "A multiplexer, not an OS",
         "body": "cmux does not replace your editor, your agents or your machines. It brings them together: Claude Code, Codex and the rest keep working the way they already do, and cmux gives each one a place, keeps it running and shows you which one needs you."
+      },
+      "showcases": {
+        "banner": "Everything in one place.",
+        "split": {
+          "title": "Split anything.",
+          "body": "Agent chats, terminals and browser tabs side by side, in splits or scrolling columns.",
+          "label": "cmux NEXT: opening an agent chat, then a terminal and a browser in splits"
+        },
+        "chief": {
+          "title": "Delegate to Chief.",
+          "body": "Tell it what you want done. It starts agents on any model and reports back.",
+          "label": "cmux NEXT: Chief starting agents and reporting on workspaces"
+        },
+        "browser": {
+          "title": "Browser use.",
+          "body": "Agents drive real Chromium tabs, with your Chrome extensions, to check their own work.",
+          "label": "cmux NEXT: an agent opening cmux.com in the built-in browser"
+        },
+        "computer": {
+          "title": "Computer use.",
+          "body": "Mention @Computer Use and an agent uses your Mac's other apps in the background.",
+          "label": "cmux NEXT: Computer Use driving Calculator in the background"
+        },
+        "sessions": {
+          "title": "Chats that talk to each other.",
+          "body": "Agents read each other's sessions and send messages, so work moves without copy and paste.",
+          "label": "cmux NEXT: two agent chats, one reading and answering the other"
+        }
       },
       "layout": {
         "title": "Layout",

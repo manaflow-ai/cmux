@@ -3554,7 +3554,7 @@
     "landing": {
       "tagline": "Multiplekseren med åpen kildekode for agentisk arbeid.",
       "subtitle": "Ghostty-terminaler, agentchatter og Chromium-nettlesere i én app, med Chief som koordinerer alt. Vertikale faner, varselsringer når agenter trenger oppmerksomhet, delte paneler og en CLI for programmerbarhet.",
-      "requirements": "Apple silicon · macOS 14 eller nyere · Kjører ved siden av cmux",
+      "requirements": "Apple silicon · macOS 14 eller nyere",
       "heroAlt": "cmux NEXT: Ghostty-terminalkolonner i en stripe som ruller sidelengs, med fargede arbeidsområdegrupper i sidefeltet",
       "docsLink": "Les dokumentasjonen",
       "oneApp": {
@@ -3605,6 +3605,34 @@
       "notAnOs": {
         "title": "En multiplekser, ikke et OS",
         "body": "cmux erstatter ikke editoren, agentene eller maskinene dine. Den samler dem: Claude Code, Codex og resten fortsetter å fungere slik de alltid har gjort, og cmux gir hver av dem en plass, holder dem i gang og viser deg hvilken som trenger deg."
+      },
+      "showcases": {
+        "banner": "Alt på ett sted.",
+        "split": {
+          "title": "Del opp alt.",
+          "body": "Agentchatter, terminaler og nettleserfaner side om side, i delinger eller rullende kolonner.",
+          "label": "cmux NEXT: en agentchat, deretter en terminal og en nettleser i delinger"
+        },
+        "chief": {
+          "title": "Deleger til Chief.",
+          "body": "Si hva du vil ha gjort. Den starter agenter på hvilken som helst modell og melder tilbake.",
+          "label": "cmux NEXT: Chief starter agenter og rapporterer om arbeidsområder"
+        },
+        "browser": {
+          "title": "Nettleserbruk.",
+          "body": "Agenter styrer ekte Chromium-faner med Chrome-utvidelsene dine for å sjekke sitt eget arbeid.",
+          "label": "cmux NEXT: en agent åpner cmux.com i den innebygde nettleseren"
+        },
+        "computer": {
+          "title": "Datamaskinbruk.",
+          "body": "Nevn @Computer Use, så bruker en agent Macens andre apper i bakgrunnen.",
+          "label": "cmux NEXT: Computer Use betjener Kalkulator i bakgrunnen"
+        },
+        "sessions": {
+          "title": "Chatter som snakker sammen.",
+          "body": "Agenter leser hverandres økter og sender meldinger, så arbeidet flyttes uten kopier og lim inn.",
+          "label": "cmux NEXT: to agentchatter, der den ene leser og svarer den andre"
+        }
       },
       "layout": {
         "title": "Oppsett",

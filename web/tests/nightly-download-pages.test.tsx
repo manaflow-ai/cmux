@@ -98,7 +98,9 @@ describe("nightly download pages", () => {
     // Muted and inline; the server never autoplays or downloads a clip.
     expect(html.match(/<video[^>]*\bmuted\b[^>]*\bplaysInline\b[^>]*preload="none"/g)?.length).toBe(5);
     expect(html).not.toMatch(/<video[^>]*autoPlay/);
-    for (const title of ["Split anything.", "Delegate to Chief.", "Browse the web", "Computer Use, built in.", "Chats that talk to each other."]) {
+    const { banner, ...showcases } = enMessages.next.landing.showcases;
+    expect(html).toContain(`>${banner}</h2>`);
+    for (const { title } of Object.values(showcases)) {
       expect(html).toContain(`>${title}</h3>`);
     }
   });
@@ -120,6 +122,8 @@ describe("nightly download pages", () => {
       expect(html).toContain('href="/api/download/next"');
       expect(html).toContain("https://github.com/manaflow-ai/cmux/issues");
       if (locale !== "en") {
+        expect(html).toContain(`>${page.landing.showcases.chief.title.replace(/'/g, "&#x27;")}</h3>`);
+        expect(page.landing.showcases.chief.body).not.toBe(enMessages.next.landing.showcases.chief.body);
         expect(page.description).not.toBe(enMessages.next.description);
         expect(page.download).not.toBe(enMessages.next.download);
       }

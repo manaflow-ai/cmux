@@ -3555,7 +3555,7 @@
     "landing": {
       "tagline": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı.",
       "subtitle": "Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir CLI.",
-      "requirements": "Apple silicon · macOS 14 veya üzeri · cmux ile yan yana çalışır",
+      "requirements": "Apple silicon · macOS 14 veya üzeri",
       "heroAlt": "cmux NEXT: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",
       "oneApp": {
@@ -3606,6 +3606,34 @@
       "notAnOs": {
         "title": "Bir çoklayıcı, işletim sistemi değil",
         "body": "cmux düzenleyicinizin, ajanlarınızın ya da makinelerinizin yerini almaz. Onları bir araya getirir: Claude Code, Codex ve diğerleri her zamanki gibi çalışmaya devam eder; cmux her birine bir yer verir, çalışır durumda tutar ve hangisinin size ihtiyacı olduğunu gösterir."
+      },
+      "showcases": {
+        "banner": "Her şey tek bir yerde.",
+        "split": {
+          "title": "Her şeyi bölün.",
+          "body": "Ajan sohbetleri, terminaller ve tarayıcı sekmeleri yan yana; bölmelerde ya da kayan sütunlarda.",
+          "label": "cmux NEXT: bir ajan sohbeti, ardından bölmelerde terminal ve tarayıcı"
+        },
+        "chief": {
+          "title": "Chief'e devredin.",
+          "body": "Ne yapılmasını istediğinizi söyleyin. Herhangi bir modelle ajan başlatır ve size rapor verir.",
+          "label": "cmux NEXT: Chief ajan başlatıp çalışma alanlarını raporluyor"
+        },
+        "browser": {
+          "title": "Tarayıcı kullanımı.",
+          "body": "Ajanlar, Chrome uzantılarınızla gerçek Chromium sekmelerini kullanarak kendi işlerini kontrol eder.",
+          "label": "cmux NEXT: bir ajan yerleşik tarayıcıda cmux.com'u açıyor"
+        },
+        "computer": {
+          "title": "Bilgisayar kullanımı.",
+          "body": "@Computer Use'u anın; bir ajan Mac'inizdeki diğer uygulamaları arka planda kullansın.",
+          "label": "cmux NEXT: Computer Use arka planda Hesap Makinesi'ni kullanıyor"
+        },
+        "sessions": {
+          "title": "Birbiriyle konuşan sohbetler.",
+          "body": "Ajanlar birbirlerinin oturumlarını okur ve mesaj gönderir; iş kopyala-yapıştır olmadan ilerler.",
+          "label": "cmux NEXT: iki ajan sohbeti, biri diğerini okuyup yanıtlıyor"
+        }
       },
       "layout": {
         "title": "Düzen",

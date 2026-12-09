@@ -23,7 +23,7 @@ import {
   OpenCodeMark,
 } from "./live-demo/brand-marks";
 import { DemoSlides } from "./demo-slides";
-import { FeatureShowcases } from "./feature-showcases";
+import { FeatureShowcases, type FeatureShowcasesCopy } from "./feature-showcases";
 import { UseCasesBand } from "./use-cases-band";
 import "./next-landing.css";
 import { CyclingTagline } from "./cycling-tagline";
@@ -339,7 +339,7 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader section={nextEditionShortName()} edition="next" editorial />
+      <SiteHeader edition="next" />
 
       <main className="next-frame">
         {/* Editorial centered hero matched to Radius's restraint & breathing room */}
@@ -369,7 +369,7 @@ export default function NextLandingPage() {
             </div>
 
             <p className="next-hero-meta">
-              <span className="text-foreground/85 font-medium">{t("landing.requirements")}</span>
+              {t("landing.requirements")}
               {" · "}
               <Link href={nextEditionHref("/docs")} className={linkClass}>
                 {t("landing.docsLink")}
@@ -392,7 +392,7 @@ export default function NextLandingPage() {
           </div>
         </section>
 
-        <FeatureShowcases />
+        <FeatureShowcases copy={t.raw("landing.showcases") as FeatureShowcasesCopy} />
 
         <UseCasesBand />
 

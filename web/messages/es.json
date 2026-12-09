@@ -3556,7 +3556,7 @@
     "landing": {
       "tagline": "El multiplexor open source para trabajar con agentes.",
       "subtitle": "Terminales Ghostty, chats de agentes y navegadores Chromium en una sola app, con Chief coordinándolo todo. Pestañas verticales, anillos de notificación cuando los agentes necesitan atención, paneles divididos y una CLI para programabilidad.",
-      "requirements": "Apple silicon · macOS 14 o posterior · Funciona junto a cmux",
+      "requirements": "Apple silicon · macOS 14 o posterior",
       "heroAlt": "cmux NEXT: Columnas de terminal de Ghostty en una franja con desplazamiento lateral, con grupos de espacios de trabajo de colores en la barra lateral",
       "docsLink": "Leer la documentación",
       "oneApp": {
@@ -3607,6 +3607,34 @@
       "notAnOs": {
         "title": "Un multiplexor, no un sistema operativo",
         "body": "cmux no sustituye tu editor, tus agentes ni tus máquinas. Los reúne: Claude Code, Codex y los demás siguen funcionando como ya lo hacen, y cmux le da a cada uno un lugar, lo mantiene en marcha y te muestra cuál te necesita."
+      },
+      "showcases": {
+        "banner": "Todo en un solo lugar.",
+        "split": {
+          "title": "Divide lo que quieras.",
+          "body": "Chats de agentes, terminales y pestañas del navegador lado a lado, en divisiones o columnas desplazables.",
+          "label": "cmux NEXT: un chat de agente, luego una terminal y un navegador en divisiones"
+        },
+        "chief": {
+          "title": "Delega en Chief.",
+          "body": "Dile qué quieres hacer. Inicia agentes con cualquier modelo y te informa.",
+          "label": "cmux NEXT: Chief inicia agentes e informa sobre los espacios de trabajo"
+        },
+        "browser": {
+          "title": "Uso del navegador.",
+          "body": "Los agentes manejan pestañas reales de Chromium, con tus extensiones de Chrome, para comprobar su propio trabajo.",
+          "label": "cmux NEXT: un agente abre cmux.com en el navegador integrado"
+        },
+        "computer": {
+          "title": "Uso del ordenador.",
+          "body": "Menciona @Computer Use y un agente usa las otras apps de tu Mac en segundo plano.",
+          "label": "cmux NEXT: Computer Use maneja la Calculadora en segundo plano"
+        },
+        "sessions": {
+          "title": "Chats que hablan entre sí.",
+          "body": "Los agentes leen las sesiones de los demás y se envían mensajes, así el trabajo avanza sin copiar y pegar.",
+          "label": "cmux NEXT: dos chats de agentes, uno lee al otro y le responde"
+        }
       },
       "layout": {
         "title": "Disposición",

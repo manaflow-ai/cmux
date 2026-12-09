@@ -3554,7 +3554,7 @@
     "landing": {
       "tagline": "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
       "subtitle": "Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다. 세로 탭, 에이전트가 주의를 필요로 할 때 알림 링, 분할 패널, 프로그래밍을 위한 CLI를 제공합니다.",
-      "requirements": "Apple silicon · macOS 14 이상 · cmux와 함께 실행",
+      "requirements": "Apple silicon · macOS 14 이상",
       "heroAlt": "cmux NEXT: 옆으로 스크롤되는 스트립에 배치된 Ghostty 터미널 열과 사이드바의 색상별 워크스페이스 그룹",
       "docsLink": "문서 보기",
       "oneApp": {
@@ -3605,6 +3605,34 @@
       "notAnOs": {
         "title": "OS가 아닌 멀티플렉서",
         "body": "cmux는 편집기, 에이전트, 머신을 대신하지 않습니다. 그것들을 하나로 묶습니다. Claude Code, Codex 등은 지금처럼 그대로 동작하고, cmux는 각각에 자리를 주고, 계속 실행되게 하고, 어떤 것이 나를 기다리는지 보여 줍니다."
+      },
+      "showcases": {
+        "banner": "모든 것을 한곳에.",
+        "split": {
+          "title": "무엇이든 분할.",
+          "body": "에이전트 채팅, 터미널, 브라우저 탭을 분할 화면이나 스크롤 열로 나란히.",
+          "label": "cmux NEXT: 에이전트 채팅을 열고 터미널과 브라우저를 분할로 표시"
+        },
+        "chief": {
+          "title": "Chief에게 맡기세요.",
+          "body": "원하는 일을 말하세요. 어떤 모델로든 에이전트를 시작하고 결과를 보고합니다.",
+          "label": "cmux NEXT: Chief가 에이전트를 시작하고 워크스페이스 상황을 보고"
+        },
+        "browser": {
+          "title": "브라우저 사용.",
+          "body": "에이전트가 Chrome 확장 프로그램이 있는 실제 Chromium 탭을 조작해 자기 작업을 확인합니다.",
+          "label": "cmux NEXT: 에이전트가 내장 브라우저에서 cmux.com을 엶"
+        },
+        "computer": {
+          "title": "컴퓨터 사용.",
+          "body": "@Computer Use를 언급하면 에이전트가 백그라운드에서 Mac의 다른 앱을 사용합니다.",
+          "label": "cmux NEXT: Computer Use가 백그라운드에서 계산기를 조작"
+        },
+        "sessions": {
+          "title": "서로 대화하는 채팅.",
+          "body": "에이전트가 서로의 세션을 읽고 메시지를 보내므로 복사·붙여넣기 없이 작업이 이어집니다.",
+          "label": "cmux NEXT: 두 에이전트 채팅 중 하나가 다른 하나를 읽고 답함"
+        }
       },
       "layout": {
         "title": "레이아웃",

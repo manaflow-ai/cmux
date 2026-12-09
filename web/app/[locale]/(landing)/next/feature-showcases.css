@@ -8,11 +8,9 @@
 .next-sc-banner-h {
   margin: 0 auto;
   max-width: 720px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
-    sans-serif;
-  font-size: clamp(1.9rem, 3.6vw, 2.8rem);
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
   font-weight: 600;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.03em;
   line-height: 1.08;
   color: var(--foreground);
   text-wrap: balance;
@@ -45,11 +43,9 @@
 
 .next-sc-h {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
-    sans-serif;
-  font-size: 27px;
+  font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.032em;
+  letter-spacing: -0.02em;
   line-height: 1.15;
   color: var(--foreground);
   text-wrap: balance;
@@ -59,7 +55,7 @@
 .next-sc-p {
   margin: 12px 0 0;
   max-width: 34ch;
-  font-size: 14.5px;
+  font-size: 14px;
   line-height: 1.62;
   color: var(--muted);
   text-wrap: pretty;
@@ -1451,12 +1447,10 @@
 }
 
 .next-uc-title {
-  margin: 0 0 30px;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui,
-    sans-serif;
-  font-size: 32px;
+  margin: 0 0 24px;
+  font-size: 20px;
   font-weight: 600;
-  letter-spacing: -0.036em;
+  letter-spacing: -0.02em;
   line-height: 1.12;
   color: var(--foreground);
   text-rendering: optimizeLegibility;
@@ -1481,20 +1475,17 @@
   border-radius: 14px;
   overflow: hidden;
   background: #f2f2f4;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
   user-select: none;
 }
 
 .dark .next-uc-visual {
   background: #121215;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
 }
 
 .next-uc-h {
-  margin: 16px 0 0;
-  font-size: 15.5px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  margin: 14px 0 0;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--foreground);
 }
 

@@ -137,67 +137,36 @@ export function DesktopStage({
   );
 }
 
+type ShowcaseKey = "split" | "chief" | "browser" | "computer" | "sessions";
+
+export type ShowcaseCopy = { title: string; body: string; label: string };
+
+export type FeatureShowcasesCopy = { banner: string } & Record<ShowcaseKey, ShowcaseCopy>;
+
 type VideoShowcase = {
-  title: ReactNode;
-  body: ReactNode;
+  id: ShowcaseKey;
   /** Clip stem under /public/next (see NextVideo). */
   video: string;
   wallpaper: string;
   wallpaperPos: string;
-  label: string;
 };
 
 // Real cmux NEXT recordings (1720x1080 or 2200x1382 of a 3440x2160, 60 fps
 // capture) shown as the window on each painted desktop.
 const VIDEO_SHOWCASES: VideoShowcase[] = [
-  {
-    title: "Split anything.",
-    body: "Put an agent chat next to a terminal, a diff, or a live browser tab. Drag tabs across splits or open scrolling columns so panes keep their width.",
-    video: "demo",
-    wallpaper: "/next/live/bierstadt-storm-rockies.avif",
-    wallpaperPos: "center 52%",
-    label: "cmux NEXT: opening an agent chat from a New Tab, then a terminal and a browser in splits",
-  },
-  {
-    title: "Delegate to Chief.",
-    body: "Message Chief like a teammate to spin up workspaces, run agents on any model, and report back when checks go green or a run needs you.",
-    video: "chief",
-    wallpaper: "/next/live/monet-cliff-pourville.avif",
-    wallpaperPos: "center 40%",
-    label: "cmux NEXT Chief assistant sending agents off and reporting on workspaces",
-  },
-  {
-    title: "Browse the web",
-    body: "Sign in to GitHub, localhost, or any web app with your Chrome extensions and DevTools open next to the code that drives them.",
-    video: "browser-use",
-    wallpaper: "/next/live/dahl-cloud-study.avif",
-    wallpaperPos: "center 45%",
-    label: "cmux NEXT: an agent opening cmux.com in the built-in browser and finding the docs",
-  },
-  {
-    title: "Computer Use, built in.",
-    body: (
-      <>
-        Mention <code>@Computer Use</code> in any chat to let an agent inspect, click, and type in
-        native Mac apps in the background while you keep working.
-      </>
-    ),
-    video: "computer-use",
-    wallpaper: "/next/live/monet-impression-sunrise.avif",
-    wallpaperPos: "center 50%",
-    label: "cmux NEXT Computer Use driving macOS Calculator in the background",
-  },
-  {
-    title: "Chats that talk to each other.",
-    body: "Agent chats can read each other's sessions and send each other messages, so work moves between agents without copy and paste.",
-    video: "sessions",
-    wallpaper: "/next/live/bierstadt-storm-rockies.avif",
-    wallpaperPos: "center 30%",
-    label: "cmux NEXT: two agent chats side by side, one reading and answering the other",
-  },
+  { id: "split", video: "demo", wallpaper: "/next/live/bierstadt-storm-rockies.avif", wallpaperPos: "center 52%" },
+  { id: "chief", video: "chief", wallpaper: "/next/live/monet-cliff-pourville.avif", wallpaperPos: "center 40%" },
+  { id: "browser", video: "browser-use", wallpaper: "/next/live/dahl-cloud-study.avif", wallpaperPos: "center 45%" },
+  { id: "computer", video: "computer-use", wallpaper: "/next/live/monet-impression-sunrise.avif", wallpaperPos: "center 50%" },
+  { id: "sessions", video: "sessions", wallpaper: "/next/live/bierstadt-storm-rockies.avif", wallpaperPos: "center 30%" },
 ];
 
-function VideoShowcaseBand({ title, body, video, wallpaper, wallpaperPos, label }: VideoShowcase) {
+function VideoShowcaseBand({
+  video,
+  wallpaper,
+  wallpaperPos,
+  copy: { title, body, label },
+}: VideoShowcase & { copy: ShowcaseCopy }) {
   return (
     <section className="next-band next-sc-row">
       <div className="next-sc-copy">
@@ -227,14 +196,14 @@ function VideoShowcaseBand({ title, body, video, wallpaper, wallpaperPos, label 
  * Framed macOS Desktop Showcase rows for /next: a centered banner, then one
  * painted desktop per feature with a real recording of it as the window.
  */
-export function FeatureShowcases() {
+export function FeatureShowcases({ copy }: { copy: FeatureShowcasesCopy }) {
   return (
     <>
       <div className="next-band next-sc-banner">
-        <h2 className="next-sc-banner-h">Everything in one place.</h2>
+        <h2 className="next-sc-banner-h">{copy.banner}</h2>
       </div>
       {VIDEO_SHOWCASES.map((showcase) => (
-        <VideoShowcaseBand key={showcase.video} {...showcase} />
+        <VideoShowcaseBand key={showcase.id} {...showcase} copy={copy[showcase.id]} />
       ))}
     </>
   );

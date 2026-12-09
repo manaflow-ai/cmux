@@ -3557,7 +3557,7 @@
     "landing": {
       "tagline": "Multiplekser otvorenog koda za rad s agentima.",
       "subtitle": "Ghostty terminali, chatovi s agentima i Chromium preglednici u jednoj aplikaciji, a Chief sve koordinira. Vertikalni tabovi, notifikacijski prstenovi kada agenti trebaju pažnju, podijeljeni paneli i CLI za programabilnost.",
-      "requirements": "Apple silicon · macOS 14 ili noviji · Radi uz cmux",
+      "requirements": "Apple silicon · macOS 14 ili noviji",
       "heroAlt": "cmux NEXT: Ghostty kolone terminala u traci koja se pomiče bočno, s obojenim grupama radnih prostora u bočnoj traci",
       "docsLink": "Pročitajte dokumentaciju",
       "oneApp": {
@@ -3608,6 +3608,34 @@
       "notAnOs": {
         "title": "Multiplekser, a ne operativni sistem",
         "body": "cmux ne zamjenjuje vaš editor, vaše agente niti vaše mašine. Objedinjuje ih: Claude Code, Codex i ostali rade kao i dosad, a cmux svakom daje mjesto, održava ga pokrenutim i pokazuje vam koji vas treba."
+      },
+      "showcases": {
+        "banner": "Sve na jednom mjestu.",
+        "split": {
+          "title": "Podijelite bilo šta.",
+          "body": "Agentski chatovi, terminali i kartice preglednika jedni pored drugih, u podjelama ili kolonama koje se pomjeraju.",
+          "label": "cmux NEXT: agentski chat, zatim terminal i preglednik u podjelama"
+        },
+        "chief": {
+          "title": "Prepustite Chiefu.",
+          "body": "Recite šta želite da se uradi. Pokreće agente na bilo kojem modelu i javlja vam se.",
+          "label": "cmux NEXT: Chief pokreće agente i izvještava o radnim prostorima"
+        },
+        "browser": {
+          "title": "Upravljanje preglednikom.",
+          "body": "Agenti upravljaju pravim Chromium karticama s vašim Chrome ekstenzijama da provjere svoj rad.",
+          "label": "cmux NEXT: agent otvara cmux.com u ugrađenom pregledniku"
+        },
+        "computer": {
+          "title": "Upravljanje računarom.",
+          "body": "Spomenite @Computer Use i agent koristi druge aplikacije na vašem Macu u pozadini.",
+          "label": "cmux NEXT: Computer Use koristi Kalkulator u pozadini"
+        },
+        "sessions": {
+          "title": "Chatovi koji razgovaraju.",
+          "body": "Agenti čitaju sesije jedni drugih i šalju poruke, pa posao ide dalje bez kopiranja i lijepljenja.",
+          "label": "cmux NEXT: dva agentska chata, jedan čita drugi i odgovara"
+        }
       },
       "layout": {
         "title": "Raspored",

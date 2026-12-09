@@ -3557,7 +3557,7 @@
     "landing": {
       "tagline": "Multiplekser open source do pracy z agentami.",
       "subtitle": "Terminale Ghostty, czaty z agentami i przeglądarki Chromium w jednej aplikacji, a Chief koordynuje wszystko. Pionowe karty, pierścienie powiadomień gdy agenci potrzebują uwagi, dzielone panele oraz CLI do programowania.",
-      "requirements": "Apple silicon · macOS 14 lub nowszy · Działa obok cmux",
+      "requirements": "Apple silicon · macOS 14 lub nowszy",
       "heroAlt": "cmux NEXT: Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym",
       "docsLink": "Przeczytaj dokumentację",
       "oneApp": {
@@ -3608,6 +3608,34 @@
       "notAnOs": {
         "title": "Multiplekser, nie system operacyjny",
         "body": "cmux nie zastępuje twojego edytora, twoich agentów ani twoich maszyn. Łączy je: Claude Code, Codex i reszta działają tak jak dotąd, a cmux daje każdemu miejsce, utrzymuje go w działaniu i pokazuje, który cię potrzebuje."
+      },
+      "showcases": {
+        "banner": "Wszystko w jednym miejscu.",
+        "split": {
+          "title": "Dziel, co chcesz.",
+          "body": "Czaty agentów, terminale i karty przeglądarki obok siebie, w podziałach lub przewijanych kolumnach.",
+          "label": "cmux NEXT: czat agenta, potem terminal i przeglądarka w podziałach"
+        },
+        "chief": {
+          "title": "Zleć to Chiefowi.",
+          "body": "Powiedz, co ma być zrobione. Uruchamia agentów na dowolnym modelu i raportuje.",
+          "label": "cmux NEXT: Chief uruchamia agentów i raportuje o obszarach roboczych"
+        },
+        "browser": {
+          "title": "Sterowanie przeglądarką.",
+          "body": "Agenci sterują prawdziwymi kartami Chromium z Twoimi rozszerzeniami Chrome, by sprawdzić własną pracę.",
+          "label": "cmux NEXT: agent otwiera cmux.com we wbudowanej przeglądarce"
+        },
+        "computer": {
+          "title": "Sterowanie komputerem.",
+          "body": "Wspomnij @Computer Use, a agent użyje innych aplikacji Twojego Maca w tle.",
+          "label": "cmux NEXT: Computer Use obsługuje Kalkulator w tle"
+        },
+        "sessions": {
+          "title": "Czaty, które ze sobą rozmawiają.",
+          "body": "Agenci czytają nawzajem swoje sesje i wysyłają sobie wiadomości, więc praca płynie bez kopiowania.",
+          "label": "cmux NEXT: dwa czaty agentów, jeden czyta drugi i odpowiada"
+        }
       },
       "layout": {
         "title": "Układ",

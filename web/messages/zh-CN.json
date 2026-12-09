@@ -3557,7 +3557,7 @@
     "landing": {
       "tagline": "面向 agent 工作的开源复用器。",
       "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
-      "requirements": "Apple silicon · macOS 14 或更高版本 · 可与 cmux 并行运行",
+      "requirements": "Apple silicon · macOS 14 或更高版本",
       "heroAlt": "cmux NEXT: 可横向滚动的条带中排列着多列 Ghostty 终端，侧边栏中显示带颜色的工作区分组",
       "docsLink": "阅读文档",
       "oneApp": {
@@ -3608,6 +3608,34 @@
       "notAnOs": {
         "title": "是复用器，不是操作系统",
         "body": "cmux 不会取代你的编辑器、你的智能体或你的机器，而是把它们汇集在一起：Claude Code、Codex 等照旧工作，cmux 为每一个提供位置，让它持续运行，并告诉你哪一个需要你。"
+      },
+      "showcases": {
+        "banner": "一切尽在一处。",
+        "split": {
+          "title": "随意分屏。",
+          "body": "代理聊天、终端和浏览器标签页并排显示，可分屏，也可用滚动列。",
+          "label": "cmux NEXT：打开代理聊天，再分屏打开终端和浏览器"
+        },
+        "chief": {
+          "title": "交给 Chief。",
+          "body": "告诉它你想完成什么。它会用任意模型启动代理，并向你汇报。",
+          "label": "cmux NEXT：Chief 启动代理并汇报工作区状态"
+        },
+        "browser": {
+          "title": "浏览器操控。",
+          "body": "代理操控带有你的 Chrome 扩展的真实 Chromium 标签页，检查自己的工作。",
+          "label": "cmux NEXT：代理在内置浏览器中打开 cmux.com"
+        },
+        "computer": {
+          "title": "电脑操控。",
+          "body": "提及 @Computer Use，代理就会在后台使用你 Mac 上的其他应用。",
+          "label": "cmux NEXT：Computer Use 在后台操控计算器"
+        },
+        "sessions": {
+          "title": "彼此对话的聊天。",
+          "body": "代理可以读取彼此的会话并互发消息，工作无需复制粘贴就能流转。",
+          "label": "cmux NEXT：两个代理聊天，一个读取并回复另一个"
+        }
       },
       "layout": {
         "title": "布局",

@@ -3559,7 +3559,7 @@
     "landing": {
       "tagline": "Le multiplexeur open source pour le travail agentique.",
       "subtitle": "Des terminaux Ghostty, des chats d'agents et des navigateurs Chromium dans une seule app, avec Chief pour tout coordonner. Onglets verticaux, anneaux de notification quand les agents ont besoin d'attention, panneaux divisés et une CLI pour la programmabilité.",
-      "requirements": "Apple silicon · macOS 14 ou version ultérieure · Fonctionne à côté de cmux",
+      "requirements": "Apple silicon · macOS 14 ou version ultérieure",
       "heroAlt": "cmux NEXT: Colonnes de terminal Ghostty dans une bande qui défile horizontalement, avec des groupes d’espaces de travail colorés dans la barre latérale",
       "docsLink": "Lire la documentation",
       "oneApp": {
@@ -3610,6 +3610,34 @@
       "notAnOs": {
         "title": "Un multiplexeur, pas un OS",
         "body": "cmux ne remplace ni votre éditeur, ni vos agents, ni vos machines. Il les réunit : Claude Code, Codex et les autres continuent de fonctionner comme avant, et cmux donne à chacun sa place, le garde en marche et vous montre lequel a besoin de vous."
+      },
+      "showcases": {
+        "banner": "Tout au même endroit.",
+        "split": {
+          "title": "Divisez tout.",
+          "body": "Chats d'agents, terminaux et onglets de navigateur côte à côte, en volets ou en colonnes défilantes.",
+          "label": "cmux NEXT : un chat d'agent, puis un terminal et un navigateur en volets"
+        },
+        "chief": {
+          "title": "Déléguez à Chief.",
+          "body": "Dites-lui ce que vous voulez. Il lance des agents sur n'importe quel modèle et vous fait un retour.",
+          "label": "cmux NEXT : Chief lance des agents et rend compte des espaces de travail"
+        },
+        "browser": {
+          "title": "Pilotage du navigateur.",
+          "body": "Les agents pilotent de vrais onglets Chromium, avec vos extensions Chrome, pour vérifier leur propre travail.",
+          "label": "cmux NEXT : un agent ouvre cmux.com dans le navigateur intégré"
+        },
+        "computer": {
+          "title": "Pilotage de l'ordinateur.",
+          "body": "Mentionnez @Computer Use et un agent utilise les autres apps de votre Mac en arrière-plan.",
+          "label": "cmux NEXT : Computer Use pilote la Calculette en arrière-plan"
+        },
+        "sessions": {
+          "title": "Des chats qui se parlent.",
+          "body": "Les agents lisent les sessions des autres et s'envoient des messages : le travail circule sans copier-coller.",
+          "label": "cmux NEXT : deux chats d'agents, l'un lit l'autre et lui répond"
+        }
       },
       "layout": {
         "title": "Disposition",
