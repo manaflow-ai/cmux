@@ -184,10 +184,8 @@ export function useListDock(
       return;
     }
     let last = NO_DOCK;
-    /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink). `dry`: draws
-    /// nothing and returns how far the room would move from the room drawn (NaN while it reaches over
-    /// no view), so a growth can hold the rows there off the motion's frames (listDockMotion.ts `hold`).
-    const measure = (fromObserver: boolean, toGrow = 0, dry = false): number => {
+    /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink).
+    const measure = (fromObserver: boolean, toGrow = 0) => {
       const stack = targetDock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       const drawn = stack.height > 0 ? Math.max(0, Math.min(stack.height, box.bottom - stack.top)) : 0;
@@ -199,36 +197,27 @@ export function useListDock(
       const notice = drawn > 0 ? dockNoticeHeight(targetDock) : 0;
       const card = drawn > 0 ? dockCardHeight(targetDock) + toGrow : 0;
       const now = { space, height, holes, tray, notice, card, queued: dockQueued(targetDock), chat: shown.chat };
-      if (dry) return last.space > 0 && space > 0 ? space - last.space : Number.NaN;
       const changed = !sameDock(last, now);
       if (changed) last = now;
       const next = last;
       drawNow(() => setMeasured((before) => (sameDock(before, next) ? before : next)), fromObserver && changed);
-      return 0;
     };
     measure(false);
     let toGrow = () => 0;
-    // A room a growth holds is taken first, whole (it measures as it lands).
-    let land = () => false;
     // Two queries and no layout while the queue is as read.
     shown.queue = () => {
-      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) {
-        if (!land()) measure(false, toGrow());
-      }
+      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) measure(false, toGrow());
     };
     const unmounted = () => {
       shown.queue = undefined;
     };
     if (typeof ResizeObserver === "undefined") return unmounted;
-    const motion = watchDockMotion(targetDock, view, (yet, dry) => measure(true, yet, dry), list);
+    const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list);
     toGrow = motion.toGrow;
-    land = motion.land;
     const stackObserver = new ResizeObserver(motion.resized);
     stackObserver.observe(targetDock);
     // The view's own resize moves the stack's reach with no motion of the stack's.
-    const viewObserver = new ResizeObserver(() => {
-      if (!motion.land()) measure(true, motion.toGrow());
-    });
+    const viewObserver = new ResizeObserver(() => measure(true, motion.toGrow()));
     viewObserver.observe(view);
     return () => {
       stackObserver.disconnect();

@@ -42,18 +42,16 @@ export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) =
 
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
 /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.
-/// `land`: takes a room a growth holds now, whole (true if one was held; it measured).
-export type DockMotion = { resized: () => void; toGrow: () => number; land: () => boolean; stop: () => void };
+export type DockMotion = { resized: () => void; toGrow: () => number; stop: () => void };
 
 /**
  * Watches `dock` for what moves the rows of `view` with it. `measure(toGrow)` measures the stack and
- * draws the list over it before it returns (useListView.ts `useListDock`); `measure(toGrow, true)`
- * draws nothing and returns how far the room would move (NaN: no room over the view).
+ * draws the list over it before it returns (useListView.ts `useListDock`).
  */
 export function watchDockMotion(
   dock: HTMLElement,
   view: HTMLElement,
-  measure: (toGrow: number, dry?: boolean) => number,
+  measure: (toGrow: number) => void,
   list?: DockMotionView,
 ): DockMotion {
   const thread = () => view.querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread");
@@ -109,7 +107,6 @@ export function watchDockMotion(
   /// The reader's wheel up while the rows rise with the field: the rise stops where it is drawn.
   const wheeled = (event: WheelEvent) => {
     if (!list || event.deltaY >= 0 || event.ctrlKey) return;
-    land();
     if (held) return quietSoon();
     const move = rise;
     if (!move || move.playState !== "running") return;
@@ -123,69 +120,6 @@ export function watchDockMotion(
     quietSoon();
   };
   view.addEventListener("wheel", wheeled, { capture: true, passive: true });
-  // A growth's room, held off the motion's frames. Taking it at once was a whole render of the list
-  // (`measure` flushes the stack's state) in the field's own observer, the motion's first frame: under
-  // load the motion lost its first frames to it. Leo, 2026-12-08: "also shift entering in the composer
-  // the composer growing animation loses frames under load". A composer key renders no transcript
-  // (docs/design/chat-render-pipeline.md, stage 7), and work over a frame's budget defers the part the
-  // frame does not show (R11): the room changes no pixel while the rows are drawn where it puts them.
-  // So, following the latest row, the rows are drawn there on the field's curve and clock (a translate
-  // on the thread, one per growth, added up), and the room is taken once the field rests, in a task of
-  // its own: one render, where nothing moves, and the rows land where they are drawn.
-  let holds: Animation[] = [];
-  /// The room the holds draw, in px from the room last taken.
-  let heldRoom = 0;
-  let landing: ReturnType<typeof setTimeout> | undefined;
-  const land = (): boolean => {
-    if (!holds.length) return false;
-    clearTimeout(landing);
-    landing = undefined;
-    const rows = thread();
-    const top = rows ? drawnAt(rows) : undefined;
-    const before = top?.();
-    for (const move of holds) move.cancel();
-    holds = [];
-    heldRoom = 0;
-    measure(toGrow());
-    if (!rows || !top || before === undefined) return true;
-    // Taken early (the reader's wheel, the view resized) or with a change the hold did not draw: the
-    // rows start where they showed. Following, they glide home; left up in the chat, the offset takes it.
-    const off = top() - before;
-    if (Math.abs(off) < 0.5) return true;
-    if (list && !list.follows()) list.moveBy(off);
-    else playRoomGiven(rows, off);
-    return true;
-  };
-  /// Holds the room `detail`'s growth takes: false where the rows could not be drawn there (the view
-  /// does not follow, or has too little to scroll for the room to move every row by it).
-  const hold = (rows: HTMLElement, detail: FieldGrowthEvent["detail"]): boolean => {
-    if (!list?.follows() || !(detail.duration > 0) || typeof rows.animate !== "function") return false;
-    const room = measure(toGrow(), true);
-    if (!Number.isFinite(room)) return false;
-    if (view.scrollHeight - view.clientHeight < Math.max(1, -room)) return false;
-    const more = room - heldRoom;
-    if (Math.abs(more) < 0.5) return holds.length > 0;
-    const move = rows.animate(
-      (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${-more * value}px` })),
-      {
-        duration: detail.duration,
-        easing: detail.progress ? "linear" : detail.easing,
-        composite: "add",
-        fill: "forwards",
-      },
-    );
-    if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
-    holds.push(move);
-    heldRoom = room;
-    clearTimeout(landing);
-    landing = undefined;
-    move.addEventListener("finish", () => {
-      if (!holds.includes(move) || !holds.every((held) => held.playState === "finished")) return;
-      clearTimeout(landing);
-      landing = setTimeout(land, 0);
-    });
-    return true;
-  };
   const toGrow = () => {
     if (!growth) return 0;
     if (growth.field.isConnected && growth.field.getAnimations().length > 0)
@@ -216,8 +150,6 @@ export function watchDockMotion(
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
   let waited = 0;
   const resized = () => {
-    // A held room: the field's own frames resize the stack; the room is taken as the field rests.
-    if (holds.length) return;
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then.
     if (!growth && growthPendingIn(dock)) {
@@ -251,8 +183,6 @@ export function watchDockMotion(
       if (!rows || growth?.field !== target) return;
       // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
       release(false);
-      if (hold(rows, detail)) return;
-      land();
       const top = drawnAt(rows);
       const before = top();
       rise?.cancel();
@@ -277,11 +207,7 @@ export function watchDockMotion(
   return {
     resized,
     toGrow,
-    land,
     stop: () => {
-      clearTimeout(landing);
-      for (const move of holds) move.cancel();
-      holds = [];
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       view.removeEventListener("wheel", wheeled, { capture: true });
       view.removeEventListener("scroll", scrolled);
