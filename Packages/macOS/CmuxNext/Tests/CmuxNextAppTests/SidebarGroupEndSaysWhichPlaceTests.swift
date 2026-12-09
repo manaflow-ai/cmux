@@ -27,8 +27,16 @@ struct SidebarGroupEndSaysWhichPlaceTests {
         list.groupLineViews.lines.first { $0.group == group }?.drop
     }
 
-    /// The row from under the group, carried up into it: the header fills and the rail is marked beside the slot,
-    /// from the slot's top to its bottom. Back at the point it was pressed at, after the group, both are plain.
+    /// Where `g`'s rail ends (list coordinates): the bottom of the view that draws it, which clips the stretch's tint.
+    static func railEnd(_ list: SidebarListView) throws -> CGFloat {
+        let line = try #require(list.groupLineViews.lines.first { $0.group == group }, "the group has no line")
+        return try #require(line.isBlock ? line.blockRailLine?.frame : line.frame, "the group has no rail").maxY
+    }
+
+    /// The row from under the group, carried up into it: the header fills, the rail runs down beside the slot and is
+    /// marked from the slot's top to its bottom. Back at the point it was pressed at, after the group, both are plain
+    /// and the rail ends at the last member. Seen 2026-12-09 in an app: the stretch was marked and the rail ended at
+    /// the last member all the same, so its view cut the tint off and only the header said "in the group".
     @Test func aRowThatJoinsAtTheGroupsEndFillsItsHeaderAndMarksItsRail() throws {
         let drops = Own.Drops()
         let (list, window) = Own.list(drops)
@@ -42,12 +50,17 @@ struct SidebarGroupEndSaysWhichPlaceTests {
         let slot = try #require(list.displayed.row(for: .workspace(WorkspaceID("w2"))))
         let marked = Self.stretch(list)
         #expect(marked == (slot.y...slot.maxY), "last in the group: the rail's stretch is \(String(describing: marked))")
+        let endIn = try Self.railEnd(list)
+        #expect(abs(endIn - slot.maxY) < 0.5, "last in the group: the rail ends at \(endIn), the slot at \(slot.maxY)")
         Own.move(list, from: start, to: Home.back(along: up))
         #expect(list.drag?.docTarget?.parent == nil, "back where it was pressed: \(String(describing: list.drag?.docTarget))")
         let filledAfter = try Self.headerFilled(list)
         #expect(!filledAfter, "after the group: the header is filled")
         let markedAfter = Self.stretch(list)
         #expect(markedAfter == nil, "after the group: the rail's stretch is \(String(describing: markedAfter))")
+        let last = try #require(list.displayed.row(for: .workspace(WorkspaceID("m3"))))
+        let endAfter = try Self.railEnd(list)
+        #expect(abs(endAfter - last.maxY) < 0.5, "after the group: the rail ends at \(endAfter), the last member at \(last.maxY)")
     }
 
     /// A member moved up inside its own group joins nothing, so the header stays plain; its slot is in the group, so

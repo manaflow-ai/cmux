@@ -64,13 +64,18 @@ extension SidebarListViewComponents {
         return current ? lines : markingDropStretch(lines, in: layout)
     }
 
-    /// The group a held drag's open slot joins and the slot's bottom (list coordinates): the group's rail reaches over
+    /// The group a drag's slot joins and the slot's bottom (list coordinates): the group's rail reaches over
     /// it, on the rows' spring, so the rail takes the row in as it enters and lets it go as it leaves (Leo 2026-11-08,
     /// Chrome's groups: "that group enrollment animation is really nice"). Nil with no drag, no slot or a loose slot.
+    ///
+    /// The slot is a tile's open gap or the dragged rows the look holds under the card (`groupSlot`). Those rows are
+    /// hidden and end no rail themselves (`groupLines`), and only the gap was read here: under a group's last member
+    /// the rail stopped at the last shown member, so the slot's tint (`SidebarGroupLine.drop`) lay under the rail's
+    /// own view, whose clip removed it, and nothing but the header said "in the group". A dropped drag keeps the reach
+    /// while its card settles and lands (`landing`, which opens no gap): its rows are still hidden then.
     func enrollment(_ layout: SidebarLayout) -> (group: GroupID, bottom: CGFloat)? {
-        guard let gapY = layout.gapY, layout.gapHeight > 0, case let .position(position)? = shownDrag?.target,
-              let group = position.group else { return nil }
-        return (group, gapY + layout.gapHeight)
+        let drag = shownDrag ?? (layout.gapHeight > 0 ? nil : landing)
+        return groupSlot(of: drag, in: layout).map { ($0.group, $0.range.upperBound) }
     }
 
     /// `lines` in the sidebar's settings: the header's `sidebar.groupHeader.background` look (Sections draws none), and
