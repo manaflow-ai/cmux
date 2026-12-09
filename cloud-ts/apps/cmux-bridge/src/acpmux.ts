@@ -1,6 +1,6 @@
 import { connect } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { AgentKind } from "@cloud-ts/protocol";
 import { HARNESS_ID } from "./config.ts";
 
@@ -42,8 +42,46 @@ export interface LocalChats {
 /** Harness families a Cloud v2 machine runs under another name. */
 const FAMILY_AGENT: Record<string, AgentKind> = { claude: "claude", codex: "codex", gemini: "gemini", opencode: "opencode", pi: "pi", cursor: "cursor" };
 
-export function socketPath(env: Record<string, string | undefined> = process.env): string {
-  return env.ACPMUX_SOCKET || join(env.ACPMUX_HOME || join(homedir(), ".acpmux"), "acpmux.sock");
+/** The longest Unix socket path every OS binds and connects (macOS sun_path is 104 bytes with its NUL):
+ * cmux-unix-socket `PORTABLE_MAX_PATH_BYTES`. */
+export const PORTABLE_MAX_PATH_BYTES = 103;
+
+/** acpmux's socket for this env, by the rule acpmux binds it (cmux-agent-pane-policy
+ * `environment::socket_path`): `ACPMUX_SOCKET`, else `<ACPMUX_HOME or ~/.acpmux>/acpmux.sock`. A path
+ * the OS cannot bind (an absolute `ACPMUX_SOCKET` past 103 bytes, a home whose socket is 96 or more)
+ * is acpmux's short alias `/tmp/acpmux-<uid>/<fnv1a64>.sock`, or connect fails EINVAL. */
+export function socketPath(env: Record<string, string | undefined> = process.env, uid: number = process.getuid?.() ?? 0): string {
+  const configured = env.ACPMUX_SOCKET;
+  // As `environment::socket_path` reads it: only an absolute path past the limit is aliased; any other is used as given.
+  if (configured) {
+    if (process.platform === "win32" || !configured.startsWith("/") || Buffer.byteLength(configured) <= PORTABLE_MAX_PATH_BYTES) return configured;
+    return shortAlias(configured, uid);
+  }
+  const home = resolve(env.ACPMUX_HOME || join(homedir(), ".acpmux"));
+  const preferred = join(home, "acpmux.sock");
+  if (process.platform === "win32" || Buffer.byteLength(preferred) < 96) return preferred;
+  return shortAlias(home, uid);
+}
+
+/** A named socket (`ACPMUX_SOCKET`, `--socket`) as acpmux binds it: absolute, its short alias when too long. */
+export function socketFor(configured: string, uid: number = process.getuid?.() ?? 0): string {
+  const path = resolve(configured);
+  if (process.platform === "win32" || Buffer.byteLength(path) <= PORTABLE_MAX_PATH_BYTES) return path;
+  return shortAlias(path, uid);
+}
+
+function shortAlias(key: string, uid: number): string {
+  return `/tmp/acpmux-${uid}/${fnv1a64(key).toString(16).padStart(16, "0")}.sock`;
+}
+
+/** cmux-agent-pane-policy `environment::fnv1a64` over the UTF-8 bytes. */
+export function fnv1a64(text: string): bigint {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(text, "utf8")) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash;
 }
 
 type Summary = {

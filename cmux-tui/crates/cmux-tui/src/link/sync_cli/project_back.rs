@@ -32,6 +32,30 @@ use super::{Back, git_back, merge, names};
 
 /// How long a Bring Back dial waits for the machine's answer line.
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
+/// How long one whole Bring Back may spend asking the machine (listing, every file batch, the
+/// mark). Past it the pull stops with a clear error and nothing here changes, instead of sitting
+/// out `ANSWER_WAIT` again and again behind a machine whose link hung up.
+const PULL_LIMIT: Duration = Duration::from_secs(300);
+
+thread_local! {
+    /// When the Bring Back running on this thread must stop asking (set by [`run`]).
+    static PULL_DEADLINE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Time left before this thread's Bring Back deadline, `Err` once it has passed.
+fn left_of_pull() -> anyhow::Result<Option<Duration>> {
+    match PULL_DEADLINE.with(std::cell::Cell::get) {
+        None => Ok(None),
+        Some(at) => match at.checked_duration_since(Instant::now()) {
+            Some(left) if !left.is_zero() => Ok(Some(left)),
+            _ => bail!(
+                "Bring Back stopped after {} s without finishing the pull from the machine \
+                 (its link may have hung up); nothing changed here, ask again",
+                PULL_LIMIT.as_secs()
+            ),
+        },
+    }
+}
 /// The pauses before Bring Back asks again when the machine gave no answer at all (its link not up
 /// yet, or closed without a word while the machine wakes or restarts): about 15 s in all.
 const NO_ANSWER_PAUSES: &[Duration] = &[
@@ -408,6 +432,18 @@ fn ms(since: Instant) -> u64 {
 
 fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
     let started = Instant::now();
+    PULL_DEADLINE.with(|d| d.set(Some(started + PULL_LIMIT)));
+    let result = run_bounded(socket, found, keep, started);
+    PULL_DEADLINE.with(|d| d.set(None));
+    result
+}
+
+fn run_bounded(
+    socket: &Path,
+    found: &Recorded,
+    keep: bool,
+    started: Instant,
+) -> anyhow::Result<Back> {
     let root = std::fs::canonicalize(&found.local)
         .with_context(|| format!("cannot open {}", found.local.display()))?;
     super::sync_back::check(&root)?;
@@ -469,7 +505,9 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
     // one path list past the machine's limit or one answer that outlives a dial's wait.
     let size_of: BTreeMap<&str, u64> =
         changed.upper.iter().map(|entry| (entry.path.as_str(), entry.size)).collect();
+    let mut batch_ms: Vec<u64> = Vec::new();
     for batch in batches(&wanted, |path| size_of.get(path).copied().unwrap_or(0)) {
+        let batch_began = Instant::now();
         let list = batch.join("\n").into_bytes();
         let line =
             json!({"cmd": "projection.files", "name": found.name, "paths_bytes": list.len()});
@@ -482,6 +520,7 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
             }
             fetched_bytes += std::fs::symlink_metadata(received.join(path))?.len();
         }
+        batch_ms.push(ms(batch_began));
     }
     let fetched_ms = ms(started);
 
@@ -610,7 +649,7 @@ fn run(socket: &Path, found: &Recorded, keep: bool) -> anyhow::Result<Back> {
         "dropped": dropped,
         "edited_since": edited_since,
         "freed_bytes": freed_bytes,
-        "timings": {"listed_ms": listed_ms, "plan_ms": plan_ms, "fetched_ms": fetched_ms,
+        "timings": {"batch_ms": batch_ms, "listed_ms": listed_ms, "plan_ms": plan_ms, "fetched_ms": fetched_ms,
                     "applied_ms": applied_ms, "total_ms": ms(started)},
     })))
 }
@@ -1193,6 +1232,11 @@ fn dial_raw(
     let (mut asks, mut silent) = (0usize, 0usize);
     loop {
         asks += 1;
+        // The whole pull's deadline caps this ask's wait, so a hung-up machine ends it clearly.
+        let wait = match left_of_pull()? {
+            Some(left) => wait.min(left),
+            None => wait,
+        };
         let missed = match ask_once(socket, line, body, wait)? {
             Ok(answered) => return Ok(answered),
             Err(missed) => missed,

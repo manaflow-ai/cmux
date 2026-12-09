@@ -219,7 +219,9 @@ fn main() -> std::process::ExitCode {
                 .value("socket")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| Paths::new(&home(&flags)).tools_socket);
-            let args: Vec<&str> = flags.words.iter().skip(1).map(String::as_str).collect();
+            // The raw words: `--reply-to ID`, `--cwd DIR` and the other tool options
+            // are the tool's, not global flags (cli::tool_words).
+            let args = optchat_chief::cli::tool_words(&args);
             let call = match optchat_chief::tools::command(tool, &args) {
                 Ok(optchat_chief::tools::Command::Call(call)) => Ok(call),
                 Ok(optchat_chief::tools::Command::Help(usage)) => {
