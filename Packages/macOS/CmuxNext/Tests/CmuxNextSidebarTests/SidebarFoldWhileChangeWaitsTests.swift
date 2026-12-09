@@ -48,10 +48,9 @@ struct SidebarFoldWhileChangeWaitsTests {
             h = ReloadEquivHarness(rows: 200, seed: seed)
             await h.warmUp()
             before = h.doc
-            // As `checkLayout`: reading the options must not forget the revealed members.
-            let revealed = h.model.revealedMembers
+            // As `checkLayout`: the options the list lays out with. Reading them writes nothing in the model: a
+            // collapsed group keeps no member's row, so there is no kept set a read could forget.
             options = h.list.options(includeGap: true)
-            h.model.revealedMembers = revealed
         }
 
         func end() {

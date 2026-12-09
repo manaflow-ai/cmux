@@ -4,8 +4,9 @@ import AppKit
 import Foundation
 
 // The checks of `SidebarReloadEquivalenceTests`. They read the long-lived list and change nothing in it or its model:
-// a check's layout is made with caches of its own, the one piece of model state reading the layout options writes
-// (`revealedMembers`) is put back, and the sidebar's counters are not counted while a check runs.
+// a check's layout is made with caches of its own, reading the layout options writes nothing in the model (a collapsed
+// group keeps no member's row, so the model holds no kept set), and the sidebar's counters are not counted while a
+// check runs.
 extension ReloadEquivHarness {
     /// A difference of y or height under this is float rounding (a splice moves rows by a difference of heights, a
     /// full layout sums them): counted in `roundingOnly`, not failed. Every other field is compared exactly.
@@ -85,11 +86,8 @@ extension ReloadEquivHarness {
         // A change the list holds for the pointer leaves the shown layout behind the model on purpose: there is no
         // layout to compare it with until the release. Its index and its views are still checked.
         guard !list.holdsModelChange else { return nil }
-        // Reading the options forgets the revealed members of groups that are no longer folded (`listOptions`): the
-        // list's own next reload does that, not this check.
-        let revealed = model.revealedMembers
+        // The options the list's own next reload would lay out with; reading them writes nothing in the model.
         var options = list.options(includeGap: true)
-        model.revealedMembers = revealed
         // The model's caches stay the list's: at the smaller sizes each check makes every row's content again, so it
         // depends on no cache at all; at 15,000 rows it keeps caches of its own across checks.
         options.rowContents = rows <= 2_000 ? RowContentCache() : checkContents
@@ -155,7 +153,6 @@ extension ReloadEquivHarness {
         let copy = SidebarModel(sections: model.sections, activeWorkspaceID: model.activeWorkspaceID)
         copy.selectedItem = model.selectedItem
         copy.selection = model.selection
-        copy.revealedMembers = model.revealedMembers
         copy.filterText = model.filterText
         copy.collapsedSections = model.collapsedSections
         copy.collapsedLayoutSections = model.collapsedLayoutSections
