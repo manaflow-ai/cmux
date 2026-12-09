@@ -3,6 +3,7 @@ import CmuxMobileSupport
 import Foundation
 import Testing
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 @testable import CmuxConversationCore
 @testable import CmuxConversationUI
 
@@ -105,6 +106,52 @@ struct ChiefComposerFieldSurfaceTests {
         }
     }
 
+    /// A finger on the field lights it as on the terminal's field. Where the field keeps the system's
+    /// glass (iOS 27, a light background) that glass is interactive; on iOS 26 over dark the drawn
+    /// surface takes the finger from the field's touch watcher: its light follows it and the surface
+    /// grows 1.6 pt a side (not with Reduce Motion), and both settle when it lifts.
+    @Test func aFingerLightsTheField() {
+        for dark in [true, false] {
+            let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = controller
+            window.isHidden = false
+            controller.view.layoutIfNeeded()
+            let composer = controller.composer
+            composer.layoutIfNeeded()
+            let watcher = composer.fieldPressWatcher
+            #expect(composer.fieldGlass.gestureRecognizers?.contains { $0 === watcher } == true, "the field watches its touches")
+            #expect(!watcher.cancelsTouchesInView && !watcher.delaysTouchesBegan && !watcher.delaysTouchesEnded,
+                    "the watcher takes no touch from the field")
+            let field = composer.fieldGlass.frame
+            let scale = composer.traitCollection.displayScale
+            let drawn = composer.fieldSurface.look != nil
+            if #available(iOS 26.0, *), !drawn {
+                #expect((composer.fieldGlass.effect as? UIGlassEffect)?.isInteractive == true,
+                        "\(dark ? "dark" : "light"): the field's glass lights under a finger, as the terminal's does")
+            }
+            composer.fieldSurface.touch(at: CGPoint(x: 120, y: 18))
+            #expect(composer.fieldSurface.press.isDown && composer.fieldSurface.press.point == CGPoint(x: 120, y: 18))
+            #expect(composer.fieldSurface.press.touches == 1)
+            let grows = drawn && !UIAccessibility.isReduceMotionEnabled
+            #expect(composer.fieldSurface.isGrown == grows)
+            let grown = ComposerFieldSurfaceView.pixelAligned(field.insetBy(dx: -ComposerFieldLook.touchGrow, dy: -ComposerFieldLook.touchGrow), scale: scale)
+            #expect(composer.fieldSurface.frame == (grows ? grown : ComposerFieldSurfaceView.pixelAligned(field, scale: scale)),
+                    "under a finger the drawn surface stands out by \(ComposerFieldLook.touchGrow) pt: \(composer.fieldSurface.frame) on \(field)")
+            // A relayout while the finger is down keeps it grown.
+            composer.setNeedsLayout()
+            composer.layoutIfNeeded()
+            #expect(composer.fieldSurface.isGrown == grows)
+            // UIKit resets the watcher once the finger lifts: the light and the grow end.
+            watcher.reset()
+            #expect(!composer.fieldSurface.press.isDown && !composer.fieldSurface.isGrown)
+            #expect(composer.fieldSurface.frame == ComposerFieldSurfaceView.pixelAligned(field, scale: scale))
+            window.isHidden = true
+            controller.store.stop()
+        }
+    }
+
     /// The drawn rings are a pixel each, so the surface's edges sit on the pixel grid.
     @Test func theSurfaceSitsOnThePixelGrid() {
         let aligned = ComposerFieldSurfaceView.pixelAligned(CGRect(x: 72, y: 554.712890625, width: 316, height: 40.57421875), scale: 3)
@@ -140,6 +187,7 @@ struct ChiefComposerFieldSurfaceTests {
         } else {
             #expect(composer.fieldSurface.look == nil && composer.fieldSurface.isHidden)
             #expect(composer.fieldGlass.effect is UIGlassEffect, "the system's glass")
+            #expect((composer.fieldGlass.effect as? UIGlassEffect)?.isInteractive == true, "interactive glass, as the terminal's field")
         }
     }
 

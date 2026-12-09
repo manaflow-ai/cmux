@@ -103,12 +103,18 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
 
     let plusButton = ComposerPlusButton(type: .system)
     private let plusGlass = makeGlassView(cornerRadius: ConversationTheme.plusButtonSize / 2, interactive: true, clipsContent: false)
-    let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: false, clipsContent: false)
+    /// Interactive, as the terminal composer's field: it lights and grows under a finger.
+    let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: true, clipsContent: false)
     /// iOS 26 over a dark background: the one-line glass field's fill and rim at every height, behind
     /// `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`). Liquid Glass
     /// on iOS 26 draws a shape by its own height: this field read fill 19 and rim 46-47 at one line,
-    /// 28 and 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black).
+    /// 28 and 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black). A finger on the
+    /// field lights it as the glass would (`fieldPressWatcher`, the terminal's drawn touch light).
     let fieldSurface = ComposerFieldSurfaceView()
+    /// The field's touch watcher (`ComposerFieldPress.touchWatcher`): the drawn surface's light follows it.
+    private(set) lazy var fieldPressWatcher = ComposerFieldPress.touchWatcher { [weak self] point in
+        self?.fieldSurface.touch(at: point)
+    }
     /// TextKit 1, so the effect overlay can read glyph geometry.
     /// (Built on an explicit stack: the `usingTextLayoutManager:` factory
     /// bypasses Swift's stored-property initialization in subclasses.)
@@ -308,6 +314,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
 
         addSubview(fieldGlass)
         insertSubview(fieldSurface, belowSubview: fieldGlass)
+        // Every touch on the field (its text, shelf, link card, chip), at its point in the field's
+        // space: the drawn surface lights under it. It takes none of them.
+        fieldGlass.addGestureRecognizer(fieldPressWatcher)
         updateFieldSurface()
         // The background behind the field follows the appearance, a sheet's level and a conversation
         // background; the look follows Increase Contrast and Reduce Transparency.
@@ -612,7 +621,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         if look != nil {
             if fieldGlass.effect != nil { fieldGlass.effect = nil }
         } else if fieldGlass.effect == nil {
-            fieldGlass.effect = makeGlassEffect(interactive: false)
+            fieldGlass.effect = makeGlassEffect(interactive: true)
         }
     }
 
