@@ -598,7 +598,7 @@ cmux-next-ios/scripts/demo-build.sh
 cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
