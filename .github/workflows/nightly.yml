@@ -383,8 +383,42 @@ jobs:
           fetch-depth: 1
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-check-out-the-next-decision-helper.md
+      # Why: docs/ci/nightly-workflow-notes/2026-12-03-tui-client-mirror-action.md
+      - &bring-mirror-checkout-action
+        name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: &run-seed-from-git-mirror |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the NEXT decision helper from the host's git mirror
+        id: mirror
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: |
+            scripts/ci
+            .node-version
+            .node-version-22
+            .gitmodules
+          keep-git: true
       - name: Check out the NEXT decision helper
-        if: github.ref == 'refs/heads/nightly-next'
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -485,6 +519,14 @@ jobs:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
+      - &drop-mirror-borrowing-git-store
+        name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-25-promote-nightly-next.md
   promote-nightly-next:
@@ -2386,26 +2428,7 @@ jobs:
         run: echo "build=${GITHUB_RUN_ID}$(printf '%02d' "${GITHUB_RUN_ATTEMPT:-1}")" >> "$GITHUB_OUTPUT"
 
       - *github-token-for-git
-      # Why: docs/ci/nightly-workflow-notes/2026-12-03-tui-client-mirror-action.md
-      - &bring-mirror-checkout-action
-        name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: &run-seed-from-git-mirror |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *bring-mirror-checkout-action
       - name: Check out the build ref from the host's git mirror
         id: mirror
         if: steps.mirror-action.outputs.ready == 'true'
@@ -2574,14 +2597,7 @@ jobs:
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
         run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
       # A workspace that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
-      - &drop-mirror-borrowing-git-store
-        name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+      - *drop-mirror-borrowing-git-store
 
   # Why: docs/ci/nightly-workflow-notes.md#note-39
   check-nightly-webviews:
@@ -4899,7 +4915,7 @@ jobs:
   macos-matrix-retry-route:
     name: macos-matrix-nightly retry route
     needs: [runner-preflight, macos-matrix-vm]
-    if: always() && !cancelled() && needs.macos-matrix-vm.result != 'skipped'
+    if: always() && !cancelled() && needs.runner-preflight.result == 'success' && needs.macos-matrix-vm.result != 'skipped'
     runs-on: *shared-runs-on-3
     timeout-minutes: 10
     permissions:
@@ -6408,7 +6424,14 @@ jobs:
       published: ${{ steps.acquire.outputs.published }}
     steps:
       - *github-token-for-git
+      - name: Read the admission scripts from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: *nightly-scripts-mirror-run
       - &checkout-nightly-source-admission
+        if: steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -7301,6 +7324,12 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
+      - name: Read the admission scripts from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: *nightly-scripts-mirror-run
       - *checkout-nightly-source-admission
       - name: Release the reservation if the signer did not adopt it
         env:
@@ -8526,38 +8555,47 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
-      - *wait-through-github-api-rate-l
-
       - *download-artifact-step
       - name: Find the PRs with clips
         id: clips
+        continue-on-error: true
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
           PR_MEDIA_PRIVATE_TERMS: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
         run: |
-          # Use the same signed notes and privacy terms as publication. An unreadable
-          # listing fails this step, so a GitHub error never turns into a zero-clip report.
+          # Only skip publication after reading the signed notes and a complete clip listing.
+          # If the quick lookup fails, the existing publisher can retry discovery.
           set -euo pipefail
           python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
-            --out "$RUNNER_TEMP/reel" --dry-run | tee "$RUNNER_TEMP/reel.log"
-          python3 - "$RUNNER_TEMP/reel/reel.json" >> "$GITHUB_OUTPUT" <<'PY'
+            --out "$RUNNER_TEMP/reel" --dry-run > /dev/null
+          python3 - "$RUNNER_TEMP/reel/reel.json" <<'PY'
           import json
+          import os
           import sys
 
           with open(sys.argv[1], encoding="utf-8") as report:
-              found = any(pr["clip"] != "no clip" for pr in json.load(report)["prs"])
-          print(f"found={str(found).lower()}")
+              prs = json.load(report)["prs"]
+          count = sum(pr["clip"] != "no clip" for pr in prs)
+          line = f"{len(prs)} pull requests, {count} with clips"
+          print(line)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"found={str(bool(count)).lower()}", file=output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(line, file=summary)
           PY
+      - name: Enable GitHub API retries for reel publication
+        if: steps.clips.outputs.found != 'false'
+        run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Install ffmpeg
-        if: steps.clips.outputs.found == 'true'
+        if: steps.clips.outputs.found != 'false'
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
         run: bash -e scripts/ci/nightly-steps/reel-install-ffmpeg.sh
       - name: Build and publish the reel
-        if: steps.clips.outputs.found == 'true'
+        if: steps.clips.outputs.found != 'false'
         uses: ./.github/actions/pr-media-publish
         with:
           private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
@@ -8569,6 +8607,7 @@ jobs:
             python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
       - name: Summarize the reel
+        if: steps.clips.outputs.found != 'false'
         run: |
             # The page the reel lists its clips on: raw.githubusercontent.com shows
             # index.html as text, so the summary carries the list itself.
