@@ -842,7 +842,7 @@
 2026-12-08T22:12:19.0645456Z test_a_locked_console_restarts_without_touching_loginwindow (__main__.ConsoleUnlockGuardTest.test_a_locked_console_restarts_without_touching_loginwindow) ... ok
 2026-12-08T22:12:19.0645998Z test_a_locked_console_with_a_github_job_pauses_the_pr_runners (__main__.ConsoleUnlockGuardTest.test_a_locked_console_with_a_github_job_pauses_the_pr_runners) ... ok
 2026-12-08T22:12:19.0646503Z test_a_locked_console_with_fleet_work_drains_the_worker (__main__.ConsoleUnlockGuardTest.test_a_locked_console_with_fleet_work_drains_the_worker)
-2026-12-08T22:12:19.0646929Z 2026-11-29: fleet minis 25..34 sat locked, never idle, so the brakes held the restart forever while their workers ... ok
+2026-12-08T22:12:19.0646929Z 2026-11-29: example-project..34 sat locked, never idle, so the brakes held the restart forever while their workers ... ok
 2026-12-08T22:12:19.0647341Z test_a_mini_whose_clock_is_unset_does_not_restart (__main__.ConsoleUnlockGuardTest.test_a_mini_whose_clock_is_unset_does_not_restart)
 2026-12-08T22:12:19.0647724Z A dead RTC puts the clock in 1970. The 6 h bound cannot mean anything then, and a reboot ... ok
 2026-12-08T22:12:19.0648185Z test_a_person_logged_in_as_someone_else_is_left_alone (__main__.ConsoleUnlockGuardTest.test_a_person_logged_in_as_someone_else_is_left_alone) ... ok
@@ -904,7 +904,7 @@
 2026-12-08T22:12:19.0674639Z test_two_epochs_run_together_do_not_pass_the_bound (__main__.ConsoleUnlockGuardTest.test_two_epochs_run_together_do_not_pass_the_bound)
 2026-12-08T22:12:19.0675013Z 20 digits overflow shell arithmetic into a number that clears any window. ... ok
 2026-12-08T22:12:19.0675470Z test_unknown_on_the_console_is_the_login_window (__main__.ConsoleUnlockGuardTest.test_unknown_on_the_console_is_the_login_window)
-2026-12-08T22:12:19.0675905Z fleet mac mini 5, 2026-11-22: the guard took loginwindow's "unknown" session for a person and only logged ... ok
+2026-12-08T22:12:19.0675905Z example-project, 2026-11-22: the guard took loginwindow's "unknown" session for a person and only logged ... ok
 2026-12-08T22:12:19.0676126Z 
 2026-12-08T22:12:19.0676234Z ----------------------------------------------------------------------
 2026-12-08T22:12:19.0676411Z Ran 69 tests in 22.659s
