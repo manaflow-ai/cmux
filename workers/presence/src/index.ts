@@ -47,7 +47,7 @@ import {
 } from "./auth";
 import { MAX_SUBSCRIBE_AGE_MS, TeamPresence } from "./do";
 import { AccountControlPlane, type ControlPlaneEnv } from "./controlPlaneDo";
-import { parseRevocationRequest } from "./controlPlane";
+import { MAX_CONTROL_SOCKET_AGE_MS, parseRevocationRequest } from "./controlPlane";
 import {
   isConnectivityPublisherAuthorized,
   isVmsPublisherAuthorized,
@@ -167,10 +167,9 @@ const worker = {
       // Account control plane: one WebSocket carrying revisioned facts
       // (directory, hint updates, relay passes). Auth is checked on the
       // WebSocket upgrade here, and the DO is derived from the VERIFIED user
-      // id. The socket itself is long-lived; hibernation controls DO memory,
-      // not the WebSocket lifetime. The DO additionally
-      // keeps the connection's own bearer (already on the forwarded headers)
-      // for its upstream broker proxy calls — never its own credentials.
+      // id. The worker forwards the verified token's expiry, capped at 15
+      // minutes, so the DO can end the socket and require a fresh upgrade.
+      // The DO keeps only this connection's bearer for upstream broker calls.
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
         return json({ error: "websocket_required" }, 400);
@@ -182,8 +181,15 @@ const worker = {
       // The socket mints relay credentials: never from a cached success.
       const user = await verifyRequest(request, env, { fresh: true });
       if (!user) return unauthorized();
+      const token = bearerToken(request);
+      const expiresAt = cacheDeadline(
+        Date.now(),
+        token ? tokenExpiryMs(token) : null,
+        MAX_CONTROL_SOCKET_AGE_MS,
+      );
       const headers = new Headers(request.headers);
       headers.set("x-control-account-id", user.id);
+      headers.set("x-control-expires-at", String(Math.floor(expiresAt)));
       const stub = env.ACCOUNT_CONTROL_PLANE.get(
         env.ACCOUNT_CONTROL_PLANE.idFromName(`control:user:${user.id}`),
       );

@@ -14,6 +14,8 @@ import {
   REV_KEY,
   SNAPSHOT_RETRY_DELAY_MS,
   directoryPayloadFromDiscovery,
+  MAX_CONTROL_SOCKET_AGE_MS,
+  resolveControlSocketDeadline,
   type CtlAttachment,
   type CtlSocket,
   type CtlUpstreamInit,
@@ -211,7 +213,7 @@ class Harness {
     return socket;
   }
 
-  async connectLongLived(sessionId: string): Promise<FakeSocket> {
+  async connectLegacyWithoutDeadline(sessionId: string): Promise<FakeSocket> {
     const socket = new FakeSocket();
     this.socketList.push(socket);
     // Simulate an attachment serialized by the production adapter before it
@@ -411,10 +413,7 @@ describe("hello fact streaming", () => {
 
   it("retires a legacy control socket without a subscription deadline", async () => {
     const harness = new Harness();
-    harness.serveDiscovery(() => discoveryResponse(42));
-    const socket = await harness.connectLongLived("s1");
-    await harness.hello(socket, { endpointId: ENDPOINT_A, haveRev: null, wantPasses: false });
-    socket.clearFrames();
+    const socket = await harness.connectLegacyWithoutDeadline("s1");
 
     // Old hibernated sockets must lose their bearer and stop receiving facts.
     harness.now += 2 * 60 * 60 * 1_000;
@@ -423,6 +422,17 @@ describe("hello fact streaming", () => {
     expect(socket.closes).toEqual([{ code: 1000, reason: "subscription expired; reconnect with a fresh token" }]);
     expect(harness.map.has(`${BEARER_PREFIX}s1`)).toBe(false);
     expect(socket.types()).not.toContain("ping");
+  });
+
+  it("rejects a message from a legacy control socket before its next alarm", async () => {
+    const harness = new Harness();
+    const socket = await harness.connectLegacyWithoutDeadline("s1");
+    await harness.hello(socket, { endpointId: ENDPOINT_A, haveRev: null, wantPasses: false });
+
+    expect(socket.closes).toHaveLength(1);
+    expect(harness.map.has(`${BEARER_PREFIX}s1`)).toBe(false);
+    expect(socket.frames).toHaveLength(0);
+    expect(harness.calls).toHaveLength(0);
   });
 
   it("ignores a duplicate hello (reconnect is the resync path)", async () => {
@@ -460,6 +470,20 @@ describe("hello fact streaming", () => {
     expect(socket.types()).toContain("hello_ack");
     expect(socket.types()).toContain("snapshot_complete");
     expect(harness.map.has(BEARER_PREFIX + "current-session")).toBe(true);
+  });
+});
+
+describe("control socket deadline", () => {
+  it("caps the verified token expiry at 15 minutes", () => {
+    expect(resolveControlSocketDeadline(String(T0 + 5 * 60_000), T0)).toBe(T0 + 5 * 60_000);
+    expect(resolveControlSocketDeadline(String(T0 + 24 * 60 * 60_000), T0))
+      .toBe(T0 + MAX_CONTROL_SOCKET_AGE_MS);
+  });
+
+  it("rejects a missing, malformed, or elapsed deadline", () => {
+    for (const header of [null, "", "soon", String(T0), String(T0 - 1)]) {
+      expect(resolveControlSocketDeadline(header, T0)).toBeNull();
+    }
   });
 });
 
