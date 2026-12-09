@@ -202,5 +202,32 @@ most moves and a rebuild every few minutes, so the slot follows the newest publi
 every 10 minutes while the slot is idle. An incremental rebuild at rest is about 5 minutes, so an idle slot trails
 latest-ish by at most about 15 minutes and costs no cargo.
 
-**Lease-to-first-pixel and edit-to-pixel (Swift, web):** not measured yet. The slot's Mac was reserved for another
-lane mid-run (the fleet's owner-only hosts), so `lease` and `push` could not run there.
+**Lease and edit, the second slot** (2026-12-09 04:05-04:27Z; a 30-core fleet Mac shared with CI runners, 1-minute load
+18 to 40; the slot capped at 8 jobs). One harness for every row: a lane checkout on the slot's Mac pushes a lane
+commit, then `loop lease --sha`, `loop push --lease` and `loop release` from that checkout; the seconds are the
+JSON's own `total_s` and phases.
+
+| step | rung | seconds | what ran |
+|---|---|---|---|
+| rebuild to the tip plus #77939 (702 files changed since the slot's build) | rebuild | 286 | build 257, relaunch 26, health ok |
+| `lease` at a lane commit with one Swift edit, Debug slot | rebuild | 550 | build 500, relaunch 48; the app's `CMUXCommit` is the leased sha (`shows_sha`) |
+| one more Swift edit, `push --lease` | rebuild | 111 | build 82, relaunch 23 (a Debug slot has no live code build to patch) |
+| one web edit (`webviews/src`), `push --lease` | web-live | 2.8 | the slot's webviews dev server, no build |
+| `release` | | 0.2 | the slot then moves back to latest-ish in the background |
+
+Before, an agent's DEV build of a change was a fleet build: #56112's `dev-build-try` run (its `live.jsonl` row,
+2026-11-25, outcome `built`, source `fleet-build`) took 39 min from job creation to the bundle
+(13:26:28Z to 14:05:40Z), then the fetch and the in-place install. So a lane's first look at its change drops from about 40 min to about 9 min on a cold-ish Debug slot under load, and each further
+web edit from a new fleet build to 3 s and each Swift edit to under 2 min.
+
+Not measured yet: Swift edit-to-pixel on the `swift-live` rung (it needs the slot built with `--build live`; the
+slot was leased to another lane before that build ran), and the first pixel as a picture: the slot's app (bundle
+`com.cmuxterm.app.debug.warm.a.side-warm-a-*`) has no Screen Recording grant on that Mac, and the fleet grant script
+refuses an ad hoc signed bundle (no Developer ID requirement to key the grant on). Proof of the pixel is the app's
+own health answer and its `CMUXCommit`.
+
+**Two slot-side causes fixed live and here.** keep-warm, `remote` and the web server ran with a PATH that had no
+node, so every rebuild on the second slot failed "the webviews app build needs node 22.18 or newer on PATH (found: none)";
+the fleet toolchain store's bin now comes first. And one slot Mac that ssh could not reach made `status` and
+`lease` raise for the whole pool, so `warm-slot status` read every slot "unreachable" from an agent Mac; that host is now
+reported and skipped.

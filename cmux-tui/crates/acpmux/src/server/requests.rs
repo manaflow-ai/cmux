@@ -2231,7 +2231,7 @@ async fn dispatch_method(
             // (`hub/lane_report_reads.rs`). Held until this request returns.
             // It reads while its connection is open and it has not cancelled this request: a
             // cancel revokes it (`prompt_cancel.rs`, review F2 of #41361).
-            let reads_reply = flag(crate::cli::output::READS_REPLY_META) == Some(true);
+            let reads_reply = flag(crate::rpc::READS_REPLY_META) == Some(true);
             let reader = (reads_reply || flag("wakeOrFail") == Some(true))
                 .then(|| super::prompt_cancel::ReaderGone::new(hub, conn.ended.subscribe()));
             let reply_reader = reader
@@ -3157,7 +3157,8 @@ async fn dispatch_method(
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
             // Recorded here, not on a peer: only a folder that exists here (`remote_guard.rs`).
             if m == method::ACP_TRUST_SET && conn.origin != Origin::Local {
-                super::remote_guard::local_trust_folder(hub, conn.app_origin(hub), &params).await?;
+                let origin = conn.app_origin(hub);
+                super::remote_guard::local_trust_folder(hub, origin, conn.auth, &params).await?;
             }
             super::trust_gate::answer(hub, m, &params).await
         }

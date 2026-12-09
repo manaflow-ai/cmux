@@ -24,7 +24,8 @@ import CmuxNextWakeups
 ///
 /// Pages wait per app, not per window: one made ahead at most, and one a tab showed, kept when its tab closes (a
 /// page kept before is closed then). The kept one is the next open's page, on the section it was left on; with
-/// none kept, the one made ahead is.
+/// none kept, the one made ahead is. A closed tab's page goes where it waits in the turn its tab's view leaves
+/// the window (``closed(_:)``), so it never is out of one and its paint stands for a key right after the close.
 ///
 /// It costs no web process more than the parked spare did: the page made ahead is that spare, the pool builds no
 /// other one until it is first shown, and whatever drops the spare (memory pressure, the last window closed, a
@@ -118,13 +119,13 @@ public final class KeptPage {
         guard let page, page.superview == nil || page.superview === parking, let content = pool.target?.contentView,
               let pane = size(), pane.width >= 1, pane.height >= 1 else { return }
         let frame = PageOffscreenParking.frame(in: content.bounds, size: pane)
-        if page.superview === parking, parking.superview === content, parking.frame == frame { return } // drawn there
+        // Drawn there, at this size: nothing to do.
+        if page.superview === parking, parking.superview === content, parking.frame == frame, page.frame == parking.bounds { return }
         // Out of any window since its tab closed: this is its return to one, where nobody sees it.
         if page.window == nil { page.drawn.returns() }
         if parking.superview !== content { content.addSubview(parking, positioned: .below, relativeTo: nil) }
         if page.superview !== parking {
-            page.autoresizingMask = []
-            page.frame = NSRect(origin: .zero, size: pane) // sized before it is in: the web content lays out once
+            lay(page, at: pane) // sized before it is in: the web content lays out once
             parking.addSubview(page)
         }
         parking.fit(to: pane)
@@ -157,24 +158,65 @@ public final class KeptPage {
         return page
     }
 
-    /// The tab `key` closed: its page is the one kept for the next open (one per app: a page kept before is closed).
+    /// The tab `key` closed: its page is the one kept for the next open (one per app: a page kept before is closed),
+    /// and it goes where it waits in this turn (``stay(_:)``).
     public func closed(_ key: String) {
         guard let page = shown.removeValue(forKey: key) else { return }
-        if let old = kept, old !== page { old.close() }
+        if let old = kept, old !== page {
+            old.removeFromSuperview()
+            old.close()
+        }
         kept = page
+        stay(page)
         warm()
     }
 
+    /// Puts the page a closed tab showed where it waits, in the turn its tab's view left the window, at the size it
+    /// has. WebKit sees a view that leaves a window and enters one within a turn stay in it, so the page keeps the
+    /// frame it holds: its paint stands, and a key that comes before the next rest waits for no frame. Put there
+    /// only at rest, it was out of any window until then, and its return owed a frame: Cmd-W on Settings, then
+    /// Cmd-, showed the tab six refreshes before its page (film 2026-12-08). The rest gives it another size only
+    /// when its pane's changed (``settle()``). With no window to wait in it stays out of one, and its open is a
+    /// return, as before.
+    private func stay(_ page: PageWebView) {
+        let size = page.frame.size
+        guard page.superview == nil, !page.isClosed, size.width >= 1, size.height >= 1,
+              let content = pool?.target?.contentView else { return }
+        if parking.superview !== content {
+            content.addSubview(parking, positioned: .below, relativeTo: nil)
+            parking.frame = PageOffscreenParking.frame(in: content.bounds, size: size)
+        }
+        lay(page, at: size)
+        parking.addSubview(page)
+        page.drawn.cameOnScreen(in: parking)
+    }
+
+    /// Lays `page` out by its frame, at `size`. A page tab pins its page with constraints, and the page keeps that
+    /// mode when it leaves the tab: with no constraint left, the layout pass where it waits gave it no size, it drew
+    /// nothing there, and the frame its return owed stayed owed until its key (the same film).
+    private func lay(_ page: PageWebView, at size: CGSize) {
+        page.translatesAutoresizingMaskIntoConstraints = true
+        page.autoresizingMask = []
+        page.frame = NSRect(origin: .zero, size: size)
+    }
+
     /// A page for the tab `key` that is in no tab's view: its own from before, the kept one, the one made ahead, or
-    /// another tab's whose view is gone.
+    /// another tab's whose view is gone. Of the two that wait, the kept one unless only the other's paint stands.
     private func take(for key: String) -> PageWebView? {
         if let own = shown[key], own.superview == nil, !own.isClosed { return own }
-        if let page = kept, page.superview == nil || page.superview === parking, !page.isClosed {
+        let waits = kept.flatMap { $0.isClosed || !($0.superview == nil || $0.superview === parking) ? nil : $0 }
+        // Never the kept page while its paint is owed (a new size where it waits) and the other one's stands: the
+        // key waits for no frame. The kept one stays kept, and is the next open's.
+        if let page = waits, page.hasPainted || ahead?.hasPainted != true {
             kept = nil
             return page
         }
         if let page = ahead, pool?.showAhead(page) != false {
             ahead = nil
+            return page
+        }
+        if let page = waits {
+            kept = nil
             return page
         }
         guard let other = shown.first(where: { $0.value.superview == nil && !$0.value.isClosed }) else { return nil }
