@@ -166,6 +166,18 @@ pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Val
     Ok(crate::pairing::read_only_scrub(m, params))
 }
 
+/// A phone credential the Mac app replaced with a newer one ([`device_refusal`]).
+const REPLACED: &str = "device.replaced";
+/// A phone's daemon lane before the Mac app issued the phone its record ([`pending_phone`]).
+const PENDING: &str = "device.pending";
+/// A phone no longer served as it was: its Full access changed ([`device_refusal`]).
+const FULL_ACCESS_CHANGED: &str = "device.full_access_changed";
+
+/// The reasons a phone's refusal carries here beyond `device.revoked`, which every connection's
+/// `initialize` names (`_meta.acpmux.reasons`): a phone told none of them is on an acpmux from
+/// before them, whose `device.revoked` may also be a credential the Mac app replaced.
+pub(super) const REASONS: [&str; 3] = [REPLACED, PENDING, FULL_ACCESS_CHANGED];
+
 /// The refusal of a request from a phone the person removed from this Mac.
 pub(super) fn removed_phone() -> RpcError {
     RpcError::new(-32003, "this phone was removed from this Mac: pair it again")
@@ -177,7 +189,7 @@ pub(super) fn removed_phone() -> RpcError {
 /// under other rules meanwhile, which a chat it started then would keep.
 pub(super) fn pending_phone() -> RpcError {
     RpcError::new(-32003, "this phone's access on this Mac is still being set up: try again")
-        .with_data(json!({"reason": "device.pending", "retryable": true}))
+        .with_data(json!({"reason": PENDING, "retryable": true}))
 }
 
 /// Why a paired phone's connection runs nothing more, its requests (`gate`) and its
@@ -202,7 +214,7 @@ pub(super) fn device_refusal(hub: &Hub, conn: &Conn) -> Option<RpcError> {
         }
         return (!now.served_as(served)).then(|| {
             RpcError::new(-32003, "this phone's access on this Mac changed: connect again")
-                .with_data(json!({"reason": "device.full_access_changed"}))
+                .with_data(json!({"reason": FULL_ACCESS_CHANGED}))
         });
     }
     if conn.auth != ConnAuth::Device {
@@ -215,7 +227,7 @@ pub(super) fn device_refusal(hub: &Hub, conn: &Conn) -> Option<RpcError> {
                 -32003,
                 "this phone's credential on this Mac was replaced by a newer one: connect again",
             )
-            .with_data(json!({"reason": "device.replaced"})),
+            .with_data(json!({"reason": REPLACED})),
         );
     }
     if conn.origin != Origin::LocalApp {
@@ -228,7 +240,7 @@ pub(super) fn device_refusal(hub: &Hub, conn: &Conn) -> Option<RpcError> {
                 -32003,
                 "Full access for this phone was turned off on the Mac: connect again",
             )
-            .with_data(json!({"reason": "device.full_access_changed"})),
+            .with_data(json!({"reason": FULL_ACCESS_CHANGED})),
         ),
         Some(true) => None,
     }
