@@ -319,6 +319,7 @@ impl Hub {
             return;
         };
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let cut = super::cut_cause::remote_floor(reason);
         #[cfg(test)]
         let cancel_write_seam = self.cancel_write_seam.clone();
         rt.spawn(async move {
@@ -339,6 +340,7 @@ impl Hub {
                 return;
             }
             if let (Some(c), Some(sid)) = (child, s.read_meta(|m| m.agent_session_id.clone())) {
+                super::cut_cause::set(&s, cut);
                 let _ = c.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
             }
             drop(input_handoff);
