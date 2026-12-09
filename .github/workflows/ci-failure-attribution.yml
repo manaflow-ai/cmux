@@ -61,7 +61,7 @@ jobs:
     # never asks: attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
     # completion. (tests/test_ci_classify_failures.py AttributionGate)
     if: ${{ vars.CI_QUOTA_HOLD != '1' && vars.CI_CONTROLLER_ATTRIBUTION_GATE != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 4
     permissions:
       contents: read
