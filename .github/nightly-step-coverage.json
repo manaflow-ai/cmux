@@ -285,6 +285,8 @@
         "Put llvm-lipo on PATH as lipo": {"plumbing": true},
         "Require the cmux-tui client build-nightly-app bundled": {"nightly_only": "compares the cmux-tui.version build-nightly-app wrote with the commit resolve-nightly-cmux-tui-client chose; only the nightly installs a resolved client into a Release app"}},
       "build-sign-notarize-nightly": {
+        "Refuse stray processes before the manual signing reservation": {"pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"},
+        "Confirm the manual source reservation before signing": {"pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"},
         "Check out the build source from this run's pack": {"plumbing": true},
         "Restore pinned Node from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
@@ -385,6 +387,8 @@
         "macOS matrix passed": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"}},
       "publish-nightly": {
+        "Refuse stray processes before the manual publication reservation": {"pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"},
+        "Confirm the manual source reservation before publishing": {"pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"},
         "Mint the private-names read token": {"nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"},
         "Fetch the private-names checker for the notes": {"nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"},
         "Write the build manifest for this app-input digest": {"nightly_only": "writes the published build's manifest for its app-input digest to the nightly R2 bucket with the publish credentials; continue-on-error"},
@@ -748,6 +752,11 @@
       "nightly-next-variant-from-r2": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Rebuild the variant artifact from R2": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the variant artifact rebuilt from R2 requires the tested DMG", "note": "scripts/ci/nightly-steps/variant-from-r2.sh with a stand-in downloader (tests/test_nightly_next_variant_from_r2.py); the R2 read itself needs the nightly's keys"}},
+      "admit-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "authenticates the Nightly job's trusted checkout"},
+        "Reserve this Nightly build source and check its appcasts": {"pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"}},
+      "release-manual-nightly-next-source": {
+        "Release the manual build source after split publication": {"pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"}},
       "nightly-next-one": {
         "Mint the private-names read token": {"nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"},
         "Fetch the private-names checker for the notes": {"nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"},

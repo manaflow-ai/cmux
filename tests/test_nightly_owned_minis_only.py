@@ -122,6 +122,8 @@ HOSTED_LOOP_JOBS = {
                                     "variant artifact; on the signer the upload held the whole Mac",
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
+    "admit-manual-nightly-next-source": "uses the automatic source reservation for a manual split signer",
+    "release-manual-nightly-next-source": "releases the same run attempt's reservation after split publication",
 }
 # The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
 # queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
@@ -362,7 +364,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
         # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
         self.assertEqual(set(HOSTED_LOOP_JOBS), {"publish-nightly-next-github", "keep-published-dsyms",
                                                  "nightly-next-variant-from-r2", "admit-nightly-next-source",
-                                                 "release-unadopted-nightly-next-source"})
+                                                 "release-unadopted-nightly-next-source",
+                                                 "admit-manual-nightly-next-source", "release-manual-nightly-next-source"})
         for name in HOSTED_LOOP_JOBS:
             job = JOBS[name]
             resolved = workflow_jobs.resolve(job, name)
