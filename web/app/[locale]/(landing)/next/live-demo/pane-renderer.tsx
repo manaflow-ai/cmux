@@ -79,7 +79,16 @@ export type PaneRenderCallbacks = {
   onSplitFromChat: (paneId: string, kind: "terminal" | "browser") => void;
 };
 
-function TabLeadingIcon({ tab }: { tab: PaneTab }) {
+/** The tab's icon, centered in cmux NEXT's 16.5 pt favicon box. */
+export function TabLeadingIcon({ tab }: { tab: PaneTab }) {
+  return (
+    <span className="cm-tab-icbox">
+      <TabGlyph tab={tab} />
+    </span>
+  );
+}
+
+function TabGlyph({ tab }: { tab: PaneTab }) {
   if (tab.kind === "chat") {
     return (
       <HarnessTabIcon
@@ -90,7 +99,7 @@ function TabLeadingIcon({ tab }: { tab: PaneTab }) {
     );
   }
   if (tab.kind === "terminal") {
-    return <TerminalGlyph size={12} className="cm-tab-ic" />;
+    return <TerminalGlyph size={13} className="cm-tab-ic" />;
   }
   if (tab.kind === "newtab") {
     return <SquarePlus size={13} strokeWidth={1.7} className="cm-tab-ic" />;
@@ -209,7 +218,14 @@ function PaneTabItem({
             cb.onCloseTab(paneId, tab.id);
           }}
         >
-          ×
+          <svg width="9" height="9" viewBox="0 0 9 9" aria-hidden="true">
+            <path
+              d="M1.5 1.5l6 6M7.5 1.5l-6 6"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinecap="round"
+            />
+          </svg>
         </button>
       )}
     </div>
@@ -271,7 +287,7 @@ function PaneTabStrip({
         aria-label="New tab in pane"
         onClick={() => cb.onAddNewTab(pane.id)}
       >
-        <Plus size={14} strokeWidth={1.6} />
+        <Plus size={18} strokeWidth={2} />
       </button>
 
       {activeTab.kind === "chat" && (
