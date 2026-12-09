@@ -2878,11 +2878,8 @@ def test_repository_helpers_route_by_where_they_run() -> None:
 
     # Runs only in reload-build.yml and the Iroh release gate, which no area gates.
     assert_routes("scripts/ci/xcodebuild_noninteractive.py", areas())
-    # The app build reads it (scripts/live-code/seed.sh runs seed_derived_data.py, which runs it), so
-    # cmux_next_route.py lists it in NATIVE_SCRIPT_INPUTS, and tests/test_web_bundle_key_inputs.sh, which the
-    # cmux-next checks run off the Linux guards (scripts/ci/check-pool-whole.txt), names that router: the walk
-    # fails open, as for e2e_warm_derived_data.py below.
-    assert route("scripts/ci/owned_build_state.py") is None
+    # compile admission runs it: macOS.
+    assert_routes("scripts/ci/owned_build_state.py", areas(macos=True))
     # job_input_fingerprint.py lists it as a Mac job input (the seed replay in
     # cmux-next.yml), and a nightly test that runs off the Linux guards names
     # that script, so the walk fails open, as for owned_spm_scratch.py.

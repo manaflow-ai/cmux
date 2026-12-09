@@ -161,7 +161,6 @@
 .github/workflows/cmux-tui-build-package.yml
 .github/workflows/cmux-tui-clippy-seed.yml
 .github/workflows/cmux-tui-headless-debug.yml
-.github/workflows/cmux-tui-release-cut.yml
 .github/workflows/cmux-tui-sdks.yml
 .github/workflows/cmux-tui-spec.yml
 .github/workflows/cmux-tui-team-signed.yml
@@ -184,7 +183,6 @@
 .github/workflows/gateway-e2e.yml
 .github/workflows/git-mirror-bundle.yml
 .github/workflows/indexnow.yml
-.github/workflows/ios-app-store.yml
 .github/workflows/ios-appstore-upload.yml
 .github/workflows/ios-beta-promote.yml
 .github/workflows/ios-beta-testflight.yml
@@ -198,9 +196,7 @@
 .github/workflows/ios-reliability-matrix.yml
 .github/workflows/ios-review-gate.yml
 .github/workflows/ios-screenshots.yml
-.github/workflows/ios-streamed-validate.yml
 .github/workflows/ios-testflight.yml
-.github/workflows/iroh-release-gate.yml
 .github/workflows/labels-sync.yml
 .github/workflows/language-boundaries.yml
 .github/workflows/machine-vault-e2e.yml
@@ -602,7 +598,7 @@ cmux-next-ios/scripts/demo-build.sh
 cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/verify/ACCEPTANCE.md
-cmux-next-ios/verify/agent-cli-hybrid/**
+cmux-next-ios/verify/agent-cli-hybrid
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
 cmux-next-ios/verify/parity-mac.md
