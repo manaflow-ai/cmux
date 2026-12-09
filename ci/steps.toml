@@ -4296,6 +4296,10 @@ if [ "$plan" = REUSED_ALL ]; then
 fi
 [ -n "$plan" ] || plan="$all_members"
 read -r -a members <<<"$plan"
+# cmux-next-base-linux.yml saves this build for the next base run when this step built here (even one cut at the
+# leg's deadline: every finished crate keeps its fingerprint). The bucket's other save comes from another runner
+# family, so its environment key never matched a base leg: every base run built 626 crates cold at one rustc.
+[ -z "${CMUX_TUI_TEST_TARGET_MARK:-}" ] || : > "$CMUX_TUI_TEST_TARGET_MARK"
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # The build env cmux-tui-artifacts.yml's feat-cmux-next push job tests with, so its saved target is fresh here: no
