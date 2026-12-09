@@ -123,6 +123,26 @@ jobs:
       reuse: ${{ steps.plan.outputs.reuse }}
       states: ${{ steps.plan.outputs.states }}
     steps:
+      # A persistent pool runner can retain another branch's tracked files. That makes actions/checkout report
+      # "Path '...' not uptodate; will not remove from working tree" while switching to this tip, then the plan
+      # reads an incomplete tree. Reset the repository to an empty seed while retaining the pool mirror as the
+      # checkout's object alternate. The same repair is used by cmux-next-hot-verify.yml.
+      - name: Drop a reused workspace's repository
+        if: runner.environment == 'self-hosted'
+        run: &drop-post-merge-workspace |
+          rm -rf "$GITHUB_WORKSPACE/.git"
+          m="${CMUX_GIT_MIRROR:-/var/lib/cmux-git/cmux.git}"
+          [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] && [ -e "$m/cmux-ready" ] && [ -d "$m/objects" ] || exit 0
+          git init -q "$GITHUB_WORKSPACE" && g=(git -C "$GITHUB_WORKSPACE") &&
+            "${g[@]}" config remote.origin.url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" &&
+            "${g[@]}" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' &&
+            printf '%s\n' "$m/objects" > "$GITHUB_WORKSPACE/.git/objects/info/alternates" &&
+            seed="$(GIT_AUTHOR_NAME=cmux-runner-pool GIT_AUTHOR_EMAIL=pool@cmux.invalid GIT_AUTHOR_DATE='1700000000 +0000' \
+              GIT_COMMITTER_NAME=cmux-runner-pool GIT_COMMITTER_EMAIL=pool@cmux.invalid GIT_COMMITTER_DATE='1700000000 +0000' \
+              "${g[@]}" commit-tree "$("${g[@]}" hash-object -w -t tree /dev/null)" -m 'cmux-runner-pool: empty seed HEAD')" &&
+            "${g[@]}" update-ref --no-deref HEAD "$seed" &&
+            echo "workspace repository seeded with the runner's git mirror ($m)" ||
+            { rm -rf "$GITHUB_WORKSPACE/.git"; echo "mirror seed failed: actions/checkout clones from github.com"; }
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -460,6 +480,9 @@ jobs:
       actions: write
       contents: read
     steps:
+      - name: Drop a reused workspace's repository
+        if: runner.environment == 'self-hosted'
+        run: *drop-post-merge-workspace
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -614,6 +637,9 @@ jobs:
       pieces: ${{ steps.judge.outputs.pieces }}
       piece: ${{ steps.judge.outputs.piece }}
     steps:
+      - name: Drop a reused workspace's repository
+        if: runner.environment == 'self-hosted'
+        run: *drop-post-merge-workspace
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -776,6 +802,9 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Drop a reused workspace's repository
+        if: runner.environment == 'self-hosted'
+        run: *drop-post-merge-workspace
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
