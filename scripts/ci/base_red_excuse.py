@@ -2960,6 +2960,45 @@ def annotation_evidence(name: str, base: str, placed: tuple, head: UnplacedSigna
                               base_run)
 
 
+# A placed head that names failing tests beside a red base verdict whose log is unplaced (BASE_UNPLACED_WHY), when the
+# whole-log comparison (unplaced_verdict, counts) refused it: the failing tests are compared by name. 2026-12-09,
+# cmux#77991 ('pr pipeline / linux', run 48324996622): a VM-image change failed test_cmux_next_route's
+# test_native_script_inputs_run_the_app_compiles and 14 of test_nightly_next_recovery's tests, all red on
+# feat-cmux-next too, and was refused at 15:40Z because the base log did not map onto its steps and the two whole logs
+# printed those tests' detail lines a different number of times. Excused only when: the head's failing tests are its
+# failed sections' own (a placed head: never a passing step's line), each by name (digits kept) fails in the base log
+# too; the base names no unnamed failure or crash and the head no crash; the head's failed steps are the base's; and
+# every error line of the head's failed sections that the base log never printed is a failing test's own detail
+# (TEST_DETAIL: an assertion, an exception line, a runner's diff or step-exit line), never a compile error, a guard or
+# a shell check. A test the base passes, or any other new error line, is the PR's own and still refused.
+TEST_DETAIL = re.compile(r"^(?:error: expect\(|Expected\b|Received\b|[-+](?: |$)|(?:[\w.]+\.)?\w*(?:Error|Exception)\b"
+                         r"|step \S+ exited #; see its log group$|FAILED(?::| \()|AssertionError\b)")
+TEST_NAME_WHY = "its failing tests were compared by name"
+
+
+def test_name_verdict(name: str, base: str, placed: tuple, found: UnplacedSignature, base_run: dict, *,
+                      crashed: bool = False) -> str:
+    """The audit line for placed red NAME (PLACED: signature(), its failed sections' (steps, tests, error lines)) whose
+    every failing test fails by name in FOUND, the unplaced whole-log signature of red base verdict BASE_RUN, by the
+    rule above; else Refused naming what differs. CRASHED: the head's failed sections name a crash."""
+    steps, tests, errors = placed
+    where = f"{base} run {base_run.get('id')}"
+    refused = f"'{name}': {BASE_UNPLACED_WHY}, and by test name"
+    if not tests:
+        raise Refused(f"{refused}: this head's failed steps name no failing test")
+    if crashed or found.crashes or found.unnamed:
+        raise Refused(f"{refused}: a crash or unnamed failure is named on one side")
+    if missing := sorted(set(steps) - {step for step, _ in found.steps}):
+        raise Refused(f"{refused}: its failed steps ({'; '.join(missing)[:300]}) are not {where}'s")
+    if new := sorted(test for test in tests if test not in found.tests):
+        raise Refused(f"{refused}: not failing on {where}: {'; '.join(new)[:500]}")
+    if own := sorted(error for error in errors if error not in found.errors and not TEST_DETAIL.match(error)):
+        raise Refused(f"{refused}: error lines {where} never printed that are no failing test's own detail: "
+                      f"{'; '.join(own)[:500]}")
+    return (f"excused '{name}': its base verdict's log does not map onto its steps, so {TEST_NAME_WHY}: each of its "
+            f"{len(tests)} failing test(s) fails on {where} too: {'; '.join(sorted(tests))[:400]}")
+
+
 def unplaced_verdict(repo: str, name: str, base: str, head: UnplacedSignature, found: UnplacedSignature,
                      base_run: dict, *, why: str | None = None) -> str:
     """The audit line for an unplaced red job NAME whose whole-log signature HEAD is FOUND's, the newest red base
@@ -5034,7 +5073,8 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
 # base's newest status of the same context beside it and the pool's own rerun as the next step (land-judge's
 # pool_rerun_note makes that POST once per head). Its description names no failure, so the base sharing it excuses
 # nothing.
-POOL_CONTROLLER_DEFAULT = "http://100.89.225.106:18765"  # scripts/ci/expected_wait.py DEFAULT_CONTROLLER
+import fleet_config  # noqa: E402
+POOL_CONTROLLER_DEFAULT = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
 def pool_controller() -> str:
@@ -10903,6 +10943,18 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             except Final:
                 raise
             except Refused as whole:
+                if head[1]:
+                    # By failing test name (test_name_verdict): what a whole-log count tells apart is the same tests'
+                    # detail lines printed more or less often (cmux#77991).
+                    try:
+                        audit.append(test_name_verdict(name, base, head, theirs, base_run,
+                                                       crashed=bool(crash_signals(view)))
+                                     + (f"; {aside}" if aside is not None else ""))
+                        continue
+                    except Final:
+                        raise
+                    except Refused as by_name:
+                        whole = Refused(f"{whole}; {by_name}")
                 try:
                     audit.append(by_step())
                     continue

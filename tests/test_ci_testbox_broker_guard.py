@@ -201,7 +201,9 @@ jobs:
             # RFD 0272: the fork branch may still name GitHub-hosted where the pool pick has not landed yet.
             sys.path.insert(0, str(ROOT / "tests"))
             import fork_pool
-            self.assertIn(label, {one_linux_label.CANONICAL, fork_pool.as_github_hosted(one_linux_label.CANONICAL)})
+            # A job reads the overflow switch before the label (CANONICAL); a feed or credentialed job keeps the plain tail.
+            shapes = {one_linux_label.CANONICAL, one_linux_label.CANONICAL.replace(f" || {one_linux_label.OVERFLOW}", "")}
+            self.assertIn(label, shapes | {fork_pool.as_github_hosted(shape) for shape in shapes})
         elif pool:
             self.assertEqual(pool.group(1), "linux_32")
             runners = json.loads((ROOT / ".github" / "runners.json").read_text(encoding="utf-8"))

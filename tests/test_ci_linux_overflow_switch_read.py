@@ -53,6 +53,7 @@ RUNS_ON = re.compile(r"^(\s*)runs-on:")
 
 # file -> runs-on values that name cmux-linux without the overflow switch tail. Only shrinks.
 REMAINING: dict[str, int] = {
+    "cmux-tui-spec.yml": 1,  # acpmux-sim-tests asks fromJSON('["cmux-linux","cmux-l"]'), its measured l class (cmux#77468)
     "agent-pane-acpmux-cache.yml": 1,
     "app-ffi-release.yml": 6,
     "app-ffi-repin.yml": 1,

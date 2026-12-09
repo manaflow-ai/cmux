@@ -26,6 +26,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>  // CADisplayLink: messages and a struct only, so no QuartzCore link flag
 #include <mach/mach_time.h>
+#include <unistd.h>
 
 @interface CGVirtualDisplayDescriptor : NSObject
 @property (retain, nonatomic) dispatch_queue_t queue;
@@ -227,6 +228,20 @@ static void printScreenLink(CGDirectDisplayID display) {
   if ([web hasPrefix:@"https://"]) printf("screen %s\n", web.UTF8String);
 }
 
+// BEGIN vdisplay_serial
+// A virtual display is keyed by (vendorID, productID, serialNum): a second one with the same triple is refused (the
+// init returns nil, "error: CGVirtualDisplay unavailable"). 2026-12-09: a 60 Hz "mini-ops 60 Hz" holder was the main
+// display on two fleet Macs, so every 120 Hz request failed there and the split-scale bench read no
+// value. The serial is a hash of the refresh rate, the size and this process, so holders never collide.
+static unsigned int vdisplaySerial(double hz, unsigned int width, unsigned int height, unsigned int pid) {
+  unsigned int h = 2166136261u;  // FNV-1a over four 32-bit words
+  unsigned int words[4] = {(unsigned int)(hz * 100.0 + 0.5), width, height, pid};
+  for (int i = 0; i < 4; i++)
+    for (int b = 0; b < 4; b++) { h ^= (words[i] >> (8 * b)) & 0xffu; h *= 16777619u; }
+  return h ? h : 1;  // 0 means "no serial"
+}
+// END vdisplay_serial
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -259,7 +274,7 @@ int main(int argc, char **argv) {
     descriptor.maxPixelsWide = width * factor;
     descriptor.maxPixelsHigh = height * factor;
     descriptor.sizeInMillimeters = CGSizeMake(600, 600.0 * height / width);  // about 81 dpi, as 1920x1080 at 600 x 340
-    descriptor.productID = 0x6d6f; descriptor.vendorID = 0x6d6f; descriptor.serialNum = 1;
+    descriptor.productID = 0x6d6f; descriptor.vendorID = 0x6d6f; descriptor.serialNum = vdisplaySerial(hz, width, height, (unsigned int)getpid());
     CGVirtualDisplay *display = [[CGVirtualDisplay alloc] initWithDescriptor:descriptor];
     if (!display) { printf("error: CGVirtualDisplay unavailable\n"); return 1; }
     CGVirtualDisplaySettings *settings = [CGVirtualDisplaySettings new];

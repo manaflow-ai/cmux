@@ -682,6 +682,9 @@ SHARED_TOKEN_ONLY = {
     ("resolve-nightly-cmux-tui-client", "Build the tip while its tree publishes"),
     ("resolve-nightly-cmux-tui-client", "Resolve cmux-tui client commit"),
     ("resolve-nightly-cmux-tui-client", "Leave the build slot to a newer nightly-next push"),
+    # Read-only run lookups on the one job's own github.token, no wait on its budget (the 2026-12-09 base entries).
+    ("resolve-nightly-cmux-tui-client", "Choose the build commit"),
+    ("build-nightly-app", "Shadow: compare with the golden Release compile"),
     # The tick wake after nightly-next-one, a workflow dispatch like retry-nightly-next's (which reads
     # github.token from its job env). The release App cannot dispatch (contents and workflows, not actions), so
     # github.token goes first and a refusal moves to cmux-bot and the CI pools (GH_TOKEN_SPARE, GH_TOKEN_SPARES)

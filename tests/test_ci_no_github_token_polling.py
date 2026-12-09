@@ -138,8 +138,8 @@ ALLOWED: dict[str, str] = {
         'waits at most 120 s when every pool is spent',
     'ci-macos.yml: Try parallel GitHub artifact transport':
         'retry only: an artifact download is retried after a failure, at most 4 tries, 1-8 s apart',
-    'ci-owned-pool-rescue.yml: Watch runs on persistent pools':
-        'watches owned-pool runs (up to 5 h for a sweeper): reads and mutations use the existing cmux-bot token, with github.token fallback; the routing App is never used',
+    'cloud-chat-proof.yml: Read the pinned zip\'s artifact again, resumably':
+        'a download, not a poll: at most 8 resumed reads of one artifact, 5 s growing between them, each bounded at 10 min and ending when the zip tests whole; one API call per read (the signed-URL redirect), none to learn a state',
     'cmux-next-batch.yml: Run the batch':
         'a batch, only when CMUX_NEXT_BATCH_ENABLED=1: the flagged loop pages GraphQL with one 10 s retry on a timeout; the batch also waits for its dispatched runs, one read every 15 s to find a run (10 min) and every 90 s for it to finish',
     'cmux-next-batch.yml: Wait for quiet, then dispatch a batch':

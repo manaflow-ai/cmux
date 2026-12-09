@@ -138,7 +138,7 @@ PDF = {"type": "application/pdf", "images": [], "embeds": 1}
 
 
 class FileTabStepTests(unittest.TestCase):
-    """image and pdf: the WebKit tab's document, read as measured on cmux-lawrence-2 (1.0.0-nightly.4680110030101)."""
+    """image and pdf: the WebKit tab's document, read as measured on lead-mac-2 (1.0.0-nightly.4680110030101)."""
 
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT

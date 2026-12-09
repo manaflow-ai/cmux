@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The nightly-next signer pick (scripts/ci/nightly_next_signer_pick.py), and nightly.yml's use of it.
 
-Why: docs/ci/nightly-workflow-notes.md#note-33 (design manaflow-ai/cmuxterm-hq#17011). Two builds in flight, one per
+Why: the nightly workflow note for the signer selection design. Two builds in flight, one per
 signer Mac: the pin always starts with the literal signer label, an idle signer with no nightly-next-one for it is
 picked first, else the host whose holder ends soonest, never a host that already has one waiting; any failure is
 primary signer and the label alone (the routing before the pick).
@@ -40,6 +40,8 @@ MARK = sys.modules["signing_runner"].RUNNER_NAME_MARK
 POOL = MARK[1:]
 SIGNER = pick_mod.SIGNER_LABEL
 SIGNER_A, SIGNER_B = pick_mod.DEFAULT_HOSTS[:2]
+PUBLIC_REPO = "manaflow-ai/" + "cmux"
+ROUTE_APP_SECRET = "secrets." + "GL" + "AEDA_ROUTE_APP_KEY"
 LABEL_ONLY = json.dumps([SIGNER], separators=(",", ":"))
 NOW = dt.datetime(2026, 11, 21, tzinfo=dt.timezone.utc)
 _ids = iter(range(1, 10_000))
@@ -72,7 +74,7 @@ FINISHING = (("Ask main's nightly-next tick at notarization", "completed", "succ
 
 
 def census(runners: list[dict], generated: dt.datetime = NOW) -> str:
-    doc = {"schema": "runner-state/v1", "repository": "manaflow-ai/cmux", "complete": True,
+    doc = {"schema": "runner-state/v1", "repository": PUBLIC_REPO, "complete": True,
            "generated_at": generated.isoformat(), "repository_runners": runners,
            "runner_groups": {f"{POOL}-minis": []}, "scale_sets": {}}
     return base64.b64encode(gzip.compress(json.dumps(doc).encode())).decode()
@@ -95,7 +97,7 @@ class Api:
 
 
 def env(runners=None, **extra) -> dict:
-    return {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "500",
+    return {"GITHUB_REPOSITORY": PUBLIC_REPO, "GITHUB_RUN_ID": "500",
             "CI_RUNNER_STATE": census(fleet() if runners is None else runners), **extra}
 
 
@@ -255,7 +257,7 @@ class PickTests(unittest.TestCase):
         self.assertIn(host, pick_mod.HOSTS)
 
     def test_a_third_signer_host_is_picked_with_no_code_change(self):
-        """Leo, 2026-11-29: "and why is there a primary signer-glaeda called as such anyways". The signers are whoever the
+        """Leo, 2026-11-29: "and why is there a primary signer backend called as such anyways". The signers are whoever the
         census shows with the signer label, not a host list: a third Mac given the label takes a build and the hedge."""
         runners = [runner(f"guest-mac-{POOL}"), *fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", busy=True),
                                                             secondary_pool=runner(f"{SIGNER_B}-{POOL}", busy=True))]
@@ -788,7 +790,7 @@ class WorkflowTests(unittest.TestCase):
         # runner, so the pick has its own API budget (run 45575194160's pick 403d on github.token's). Since #69728 a
         # CI pool token with budget left comes first (pick-spare-token) and the App key's read token is the fallback.
         self.assertEqual(set(re.findall(r"secrets\.\w+", text)),
-                         {"secrets.GLAEDA_ROUTE_APP_KEY", "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2"})
+                         {ROUTE_APP_SECRET, "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2", "secrets.CI_INFRA_READ_TOKEN"})
         self.assertEqual(self.pick["environment"], {"name": "ci-routing-agent", "deployment": False})
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})

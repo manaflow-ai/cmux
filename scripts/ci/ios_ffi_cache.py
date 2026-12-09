@@ -101,7 +101,9 @@ import time
 SCHEMA = "ios-ffi-v2"  # v2: the key is the sha256 of a component manifest the fleet store accepts
 COMPONENT = "ios-ffi"  # the fleet store's name for this entry (hq build-fleet components.go)
 FLEET_NAMESPACE = "dev"
-DEFAULT_CONTROLLER = "http://100.89.225.106:18765"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import fleet_config  # noqa: E402
+DEFAULT_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 EXPORT_DIR = "component-outputs"  # under $CI_JOB_DIR: the worker publishes what a step leaves here
 XCF_TAR = "CmuxMobileLinkFFI.xcframework.tar"
 SWIFT_FILE = "CmuxMobileLinkFFI.swift"

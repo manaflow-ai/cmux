@@ -19,6 +19,7 @@ scripts/ci/tests/test_fetch_xcodegen.sh
 scripts/ci/tests/test_fleet_compile_result.py
 scripts/ci/tests/test_ios_launch_samples.py
 scripts/ci/tests/test_ios_sim_release_build.py
+scripts/ci/tests/test_ios_sim_runtime_paths.py
 scripts/ci/tests/test_ios_sim_test_filter.py
 scripts/ci/tests/test_ios_sim_ui_products.py
 scripts/ci/tests/test_launch_tti_control.py
@@ -376,6 +377,7 @@ tests/test_cmux_next_release_build_retention.py
 tests/test_cmux_next_same_tree_failed.py
 tests/test_cmux_next_same_tree_status_never_silent.py
 tests/test_cmux_next_steps_after_checkout.py
+tests/test_cmux_next_swift_suites_only.py
 tests/test_cmux_next_warm_toolchain.py
 tests/test_cmux_next_web_bundle_cache.py
 tests/test_cmux_now_epoch.py
@@ -477,7 +479,9 @@ tests/test_new_red_only.py
 tests/test_next_closes_issues.py
 tests/test_next_line.py
 tests/test_nightly_artifact_alias.py
+tests/test_nightly_build_lease_wait.py
 tests/test_nightly_build_runner.py
+tests/test_nightly_build_state.py
 tests/test_nightly_build_src_worktree_prune.py
 tests/test_nightly_builder.py
 tests/test_nightly_cargo_net_retry.py
@@ -626,6 +630,7 @@ tests/test_seed_zig_package_archives.sh
 tests/test_setup_cmux_tui_rust_cargo_home.sh
 tests/test_shell_guards_reading_changes.py
 tests/test_shell_invocations.py
+tests/test_sign_fetch_published_chromium.py
 tests/test_signer_admission_twin.py
 tests/test_signer_parity_compare.py
 tests/test_signing_keychain_real_import_gate.py
@@ -646,6 +651,7 @@ tests/test_triage_radar.py
 tests/test_triage_rules.py
 tests/test_tui_clippy_seed_cargo_home.py
 tests/test_tui_focused_filter_guard.py
+tests/test_ui_proof_checked_outputs.py
 tests/test_ui_proof_post_refused.py
 tests/test_unittest_results.py
 tests/test_update_release_tag.py
@@ -662,3 +668,5 @@ tests/test_zig_package_mirror.py
 tests/test_nightly_golden.py
 tests/test_ci_routers_ratchet.py
 tests/test_ci_step_key_ignore.py
+tests/test_test_reds_go_timeout.py
+tests/test_test_reds_go_build_failed.py

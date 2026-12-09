@@ -46,6 +46,9 @@ LOOP = re.compile(r"\b(?:for|until|while)\s+(?:attempt|t|try|tries|i|delay)\b|\b
 
 # (file relative to the repo, a substring of the line) -> why it needs no retry.
 NO_RETRY_NEEDED = {
+    (".github/workflows/nightly.yml", 'ls-remote "$url" "$ref" | cut -f1'):
+        "the live-ref overlay's one resolve of ci-stable (cmux/live_ref_steps.py): a miss stops the job at once with a named "
+        "error and the job's rerun resolves again; no later step in the job depends on a half-resolved ref",
     ("scripts/ci/nightly-steps/app-host-build-root.sh", 'fetch --no-recurse-submodules -q --no-tags "$root/src"'):
         "a local path, not the network; `|| true` already tolerates a miss",
     ("scripts/ci/nightly-steps/ensure-gh.sh", "command -v curl"):

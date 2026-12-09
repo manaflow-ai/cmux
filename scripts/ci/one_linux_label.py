@@ -59,7 +59,10 @@ FORK_PR = f"{FORK_PR_TEST} && {FORK_POOL_PICK}"
 def sans_fork_pick(expr: str) -> str:
     """EXPR with the fork pool pick taken out: its Blacksmith default is the fork's runner, not a size to move."""
     return expr.replace(FORK_POOL_PICK, "''")
-CANONICAL = f"${{{{ {OWNER_GUARD} || {FORK_PR} || '{LABEL}' }}}}"
+# A same-repository job reads the overflow switch before the one label (cmux#75392, cmux#76204: no job waits on one
+# label; the switch is empty unless an overflow pool is on).
+OVERFLOW = "vars.CI_OVERFLOW_LINUX"
+CANONICAL = f"${{{{ {OWNER_GUARD} || {FORK_PR} || {OVERFLOW} || '{LABEL}' }}}}"
 
 # A term naming or choosing a Linux x64 size.
 PICKER = re.compile(

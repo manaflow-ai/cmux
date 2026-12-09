@@ -140,7 +140,7 @@ SIGNING_MATERIAL_UNPICKED = {
     "promote-nightly-next": "a main dispatch the signer refuses; its own route ends on the nightly slot "
                             "(test_nightly_trusted_routing.test_no_signing_job_reads_an_owned_runner_variable)",
     "promote-nightly-next-acked": "retired (if: false) twin of promote-nightly-next, same route",
-    "nightly-next-one": "builds and signs in one job on cmux15's signer label, a literal with no pick "
+    "nightly-next-one": "builds and signs in one job on the signer Mac's label, a literal with no pick "
                         "(tests/test_nightly_next_one_job.py)",
     "build-sign-notarize-nightly": "the dispatch-only split pipeline's signer, on the signer's label as a literal "
                                    "with no pick (pick-nightly-sign-runner retired: nightly-next-one signs nightly-next)",
@@ -175,7 +175,7 @@ def linux_snapshot(waits: dict[str, int], age_minutes: int = 2) -> dict:
 def job_limit(job: dict) -> int:
     """The job's timeout-minutes with one-mini mode off: the smaller limit, the one that must hold.
 
-    One-mini mode adds room for glaeda's capacity wait on cmux15 (tests/test_nightly_mini_gate_timeouts.py)."""
+    One-mini mode adds room for glaeda's capacity wait on the signer Mac (tests/test_nightly_mini_gate_timeouts.py)."""
     value = job["timeout-minutes"]
     return min(int(n) for n in re.findall(r"\b\d+\b", value)) if isinstance(value, str) else int(value)
 
