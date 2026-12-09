@@ -1698,18 +1698,16 @@ impl Hub {
         let mut busy = Vec::new();
         for session in self.sessions() {
             // Under its load lock: a log read now resumes its own queue (`log_load.rs`).
-            match session.log_load.try_lock() {
-                Ok(loaded) => {
-                    if *loaded {
-                        self.resume_restored(std::slice::from_ref(&session));
-                    }
+            let loaded = match session.log_load.try_lock() {
+                Ok(loaded) => loaded,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    busy.push(session.clone());
+                    continue;
                 }
-                Err(std::sync::TryLockError::Poisoned(e)) => {
-                    if *e.into_inner() {
-                        self.resume_restored(std::slice::from_ref(&session));
-                    }
-                }
-                Err(std::sync::TryLockError::WouldBlock) => busy.push(session),
+            };
+            if *loaded {
+                self.resume_restored(std::slice::from_ref(&session));
             }
         }
         if busy.is_empty() {
