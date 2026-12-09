@@ -6,14 +6,14 @@
 //! The request never names a computer: the app opens the page for the sender's computer, so a
 //! loopback address loads from that computer through its forward. The app reports the facts it
 //! alone can trust (the person's own last action in the sender's terminal on this Mac, how many
-//! pages that terminal opened lately, whether the sender's daemon forwards loopback); the sender
+//! pages that terminal opened lately, whether a loopback page reaches the sender's computer); the sender
 //! can say nothing about them. Nothing opens while the person does not attend the sender.
 //!
 //! - Not http or https, or no host: refused.
 //! - A loopback name (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, a v4-mapped loopback, and
-//!   the unspecified `0.0.0.0` and `::`, which a dev server prints for itself) from a sender whose
-//!   daemon has no loopback forward: refused with `update`, because the page must never load
-//!   this Mac's own loopback.
+//!   the unspecified `0.0.0.0` and `::`, which a dev server prints for itself) that cannot reach
+//!   the sender's computer (no loopback forward, or remote localhost off): refused with `update`,
+//!   because the page must never load this Mac's own loopback.
 //! - A terminal that opened [`OPEN_LIMIT`] pages in the app's window: held.
 //! - Any other http(s) address: opens only while the person attends the sender's terminal (their
 //!   last key there, or the click that started it, no more than [`ATTENDED_SECONDS`] ago); else
@@ -24,7 +24,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// How long after the person's last action in the sender's terminal a page opens at once: a
 /// sign-in (`gh auth login`: a few questions, then Enter) opens its page within seconds.
-pub const ATTENDED_SECONDS: f64 = 120.0;
+pub const ATTENDED_SECONDS: f64 = 60.0;
 
 /// Pages one terminal may open at once in the app's window (60 s); later ones wait for a click.
 pub const OPEN_LIMIT: u32 = 3;
@@ -41,7 +41,8 @@ pub struct Request {
     pub attended_seconds_ago: Option<f64>,
     /// Pages the sender's terminal opened at once in the app's window.
     pub recent_opens: u32,
-    /// The sender's daemon forwards loopback (`loopback-forward-v1`).
+    /// A loopback page of the sender's tab reaches the sender's computer: its daemon forwards loopback
+    /// (`loopback-forward-v1`), the tab is Chromium and the person did not turn remote localhost off.
     pub forward: bool,
 }
 
@@ -66,7 +67,8 @@ pub enum Reason {
     Attended,
     Unattended,
     Rate,
-    /// The sender's daemon cannot forward loopback: "update that machine".
+    /// A loopback page cannot reach the sender's computer: "update that machine" (or the app's
+    /// own reason, such as remote localhost turned off).
     Update,
     /// The person clicked a held page's Open.
     Clicked,

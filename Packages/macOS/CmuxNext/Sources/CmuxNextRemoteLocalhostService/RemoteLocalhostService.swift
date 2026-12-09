@@ -16,6 +16,7 @@ import os
 public final class RemoteLocalhostService {
     let machines: any RemoteLocalhostMachines
     let proxy = RemoteLocalhostProxy()
+    private(set) lazy var hostOpens = HostURLOpens(localhost: self) // a remote program's BROWSER (HostURLOpens.swift)
     /// Machines reached through a proxy of this Mac that another process runs for them, by machine id
     /// (``setProxyMachine(_:name:port:username:password:)``): a Cloud v2 chat's machine. No daemon of the app holds them.
     private(set) var proxyMachines: [String: (name: String, opener: CloudProxyLoopbackOpener, everyHost: Bool)] = [:]
@@ -184,27 +185,6 @@ public final class RemoteLocalhostService {
     }
 
     // MARK: Chat machine tabs
-
-    struct SignInBinding {
-        enum Callback {
-            case active(port: UInt16, owner: String?, current: @MainActor () -> Bool)
-            case restored
-
-            func allows(_ url: URL) -> Bool {
-                guard case .active(let port, _, let current) = self else { return false }
-                return url.scheme == "http" && url.host == "localhost" && url.port == Int(port)
-                    && url.path == "/callback" && url.user == nil && url.password == nil && current()
-            }
-        }
-
-        let machine: String?
-        let callback: Callback?
-
-        init(machine: String?, callback: Callback? = nil) {
-            self.machine = machine
-            self.callback = callback
-        }
-    }
 
     /// Pages made for a chat's machine (``expectPage(_:machine:)``) that no tab holds yet.
     private var expectedPages: [ObjectIdentifier: (binding: SignInBinding, until: ContinuousClock.Instant, close: (@MainActor () -> Void)?)] = [:]
