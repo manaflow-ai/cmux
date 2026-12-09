@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextTerminalGeometry
 import GhosttyNextKit
 
 /// What a layout change asks of a terminal before it shows (``TerminalHostView/commitWillResize(by:ready:)``).
@@ -17,5 +18,23 @@ extension TerminalSurfaceView {
         if frameOwnership.pendingAhead != nil { return false }
         guard frameOwnership.ahead != nil else { return true }
         return hostFrame(present: false) != GHOSTTY_HOST_FRAME_PENDING
+    }
+
+    /// `grid` goes to the program (``updateSurfaceSize(forceReport:justShown:drawingAhead:replacingAhead:revealResized:)``).
+    /// A grid that changes is noted on the output lane, which says whether the program cleared its primary screen in
+    /// answer to the grid before it. When it did, and a zoom moves this terminal's pane now, the terminal keeps its
+    /// last picture for the program's repaint at this grid (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``),
+    /// on the top edge of its area (``keepAtTopForRepaint()``).
+    /// The terminal's first grid is no change: nothing is noted for it.
+    func gridGoes(_ grid: TerminalGridSize) {
+        guard grid != frameOwnership.sentGrid else { return }
+        let first = frameOwnership.sentGrid == nil
+        frameOwnership.sentGrid = grid
+        guard !first, let lane else { return }
+        let clearedBefore = lane.gridWent()
+        let zooms = (superview as? TerminalHostView)?.commitMotionZooms == true
+        frameOwnership.keepsForRepaint = clearedBefore && zooms && !lane.showsAlternateScreen
+        // The kept picture stays where it stood in its pane: the layout placed it before the zoom began.
+        if frameOwnership.keepsForRepaint { keepAtTopForRepaint() }
     }
 }
