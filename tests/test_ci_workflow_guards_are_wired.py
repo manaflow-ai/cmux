@@ -234,9 +234,6 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that the nightly deltas are built without the Sparkle key, off
     # the whole-Mac hold; run it by hand after changing build-nightly-deltas, generate-nightly-deltas or their scripts.
     "tests/test_nightly_deltas_keyless_prebuild.py",
-    # lane = "manual" for the same rule. It checks that build-nightly-deltas waits for a quiet nightly-next loop
-    # before the keyed job asks for the signer Mac; run it by hand after changing the yield script or the delta jobs.
-    "tests/test_nightly_deltas_yield.py",
     # lane = "manual" for the same rule. It checks that the nightly-next delta republish ships the deltas R2 serves past
     # one failed upload and fails red when the live feed's newest item offers none; run it by hand after changing
     # nightly_next_delta_check.py or republish-deltas-upload-next-appcasts.sh.
