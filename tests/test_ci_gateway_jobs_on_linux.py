@@ -56,6 +56,8 @@ GATEWAY_MAC = frozenset({
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     # #74952: a signed-in Cloud move matrix, one fleet step and a wait, the same shape as readback-fleet.
     "cloud-move-matrix.yml#matrix-fleet",
+    # #78527: a stub Mac to Mac move matrix, two paired fleet steps and a wait, the same shape as cloud-move-matrix.
+    "mac-move-matrix.yml#matrix-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
@@ -171,6 +173,32 @@ def on_gateway(job: dict) -> bool:
     return "glaeda-gateway" in runs_on or "mac-gateway" in runs_on
 
 
+# The overflow switches (vars.CI_OVERFLOW_LINUX, vars.CI_GATE_LINUX) put a job on a hosted overflow VM, which is no
+# tailnet peer, so a job that must reach the tailnet-only controller never reads them; the owned cmux-linux slots
+# reach it (cmuxterm-hq build-fleet/owned-ci/README.md, "oc-net"). Swift packages on Linux run 48241880444: its Mac
+# fallback took an overflow VM and failed "has no route to the controller", leaving feat-cmux-next red.
+OVERFLOW_SWITCH = re.compile(r"vars\.CI_OVERFLOW_LINUX\b|vars\.CI_GATE_LINUX\b")
+NEEDS_CONTROLLER = re.compile(r"vars\.CMUX_FLEET_CONTROLLER\b|/\.github/actions/fleet-client\b|scripts/ci/fleet_client_fetch\.py")
+# Overflow jobs that ask the controller but carry on without a route: each is still green off the tailnet.
+OVERFLOW_ROUTE_TOLERANT = frozenset({
+    "swift-linux-packages.yml#swift-linux-packages",  # continue-on-error fetch; the suites then run on the runner itself
+    "cmux-next-ios-kit.yml#kit-sim-fleet",  # kit_sim_fleet.sh reach: tailnet, else OIDC to the public route, else skip
+    "cmux-next-ios-kit.yml#kit-sim-pool",
+    "cmux-next-pr-pipeline-ios-batch.yml#kit-sim-fleet",
+})
+
+
+def overflow_jobs_that_need_the_controller() -> list[str]:
+    found = []
+    for key, job in jobs():
+        if not OVERFLOW_SWITCH.search(yaml.safe_dump(job.get("runs-on", ""))):
+            continue
+        body = yaml.safe_dump({k: job.get(k) for k in ("env", "steps", "with")})
+        if NEEDS_CONTROLLER.search(body):
+            found.append(key)
+    return sorted(found)
+
+
 class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
@@ -233,6 +261,16 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(sorted(bare), [],
                          "a job that fetches the fleet client on the cmux-linux pool alone has no route to the controller "
                          "(\"runner NAME has no route to the controller\"): run it on the gateway runner (mac-gateway)")
+
+    def test_no_job_that_needs_the_controller_overflows_off_the_tailnet(self) -> None:
+        found = overflow_jobs_that_need_the_controller()
+        self.assertEqual([k for k in found if k not in OVERFLOW_ROUTE_TOLERANT], [],
+                         "an overflow VM (vars.CI_OVERFLOW_LINUX / CI_GATE_LINUX) is no tailnet peer, so this job's "
+                         "controller call fails \"has no route to the controller\": drop the switch from its runs-on "
+                         "(the owned cmux-linux slots reach the controller), or make it carry on without a route and "
+                         "list it in OVERFLOW_ROUTE_TOLERANT")
+        self.assertEqual(sorted(OVERFLOW_ROUTE_TOLERANT - set(found)), [],
+                         "a tolerated job that no longer overflows or asks the controller leaves OVERFLOW_ROUTE_TOLERANT")
 
     def test_batch_swift_reads_public_results_before_using_a_private_gateway(self) -> None:
         found = dict(jobs())
