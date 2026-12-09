@@ -48,7 +48,8 @@ public final class ComposerFieldSurfaceView: UIView {
     /// Grown while a finger is down on a drawn look, without Reduce Motion: the interactive glass's
     /// spring out and back (`ComposerFieldSurface`'s `TouchGrow` on the terminal's field).
     private func updateGrow() {
-        let grow = press.isDown && look != nil && !UIAccessibility.isReduceMotionEnabled
+        let grow = ComposerFieldLook.grows(isDown: press.isDown, drawn: look != nil,
+                                           reduceMotion: UIAccessibility.isReduceMotionEnabled)
         guard grow != isGrown else { return }
         isGrown = grow
         UIView.animate(springDuration: ComposerFieldLook.touchFade, bounce: ComposerFieldLook.touchGrowBounce,

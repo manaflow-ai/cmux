@@ -202,5 +202,11 @@ public struct ComposerFieldLook: Equatable, Sendable {
     /// (a spring of `touchFade` with this bounce); a drawn field does the same, not with Reduce Motion.
     public static let touchGrow: CGFloat = 1.6
     public static let touchGrowBounce: Double = 0.3
+
+    /// Whether a field's surface stands out by ``touchGrow``: a finger down on a drawn look, without
+    /// Reduce Motion. The terminal's SwiftUI surface and Chief's UIKit one both ask this.
+    public static func grows(isDown: Bool, drawn: Bool, reduceMotion: Bool) -> Bool {
+        isDown && drawn && !reduceMotion
+    }
 }
 #endif

@@ -38,6 +38,12 @@ final class ComposerTouchLightUITests: XCTestCase {
     /// After the lift the field is no brighter than it was by more than this (luma). It may be darker:
     /// the edit menu a press brings up can shade it.
     static let restDrift: Double = 2
+    /// A held frame is one asked for at least this long after the hold was sent (s): the finger lands
+    /// about 0.1 s after it.
+    static let heldFrom: Double = 0.1
+    /// The frames there must be while the finger is down: a screenshot takes about 0.12 s, so a 0.4 s
+    /// press gets 4 or 5; fewer means the frames came too slowly to read the light.
+    static let minHeldFrames = 2
 
     // MARK: The terminal composer, the reference
 
@@ -156,7 +162,7 @@ final class ComposerTouchLightUITests: XCTestCase {
         var frames: [Frame] = [rest.frame]
         let sent = Date()
         guard let hold = FieldHold.start(at: finger, lead: 0.3, hold: Self.hold) else {
-            throw XCTSkip("this XCTest has no runner session to play a touch without waiting for it")
+            XCTFail("\(name): this XCTest has no runner session to play a touch without waiting for it"); return
         }
         // While the finger is down: as many frames as fit, each named by its time.
         while !hold.isDone, Date().timeIntervalSince(sent) < 8 {
@@ -178,8 +184,10 @@ final class ComposerTouchLightUITests: XCTestCase {
                           finger: finger, reference: rest.pixels)
         if let after { frames.append(after.frame) }
 
-        // While held: every frame from when the hold was sent to when it was played out.
-        let held = frames.filter { $0.phase.hasPrefix("1-held") }
+        // While held: the frames asked for from `heldFrom` until the hold was played out. The runner plays
+        // the touch about 0.1 s after it is sent (the terminal's light shows from the frame asked for at
+        // 0.115 s); a frame asked for before that is taken before the finger lands.
+        let held = frames.filter { $0.phase.hasPrefix("1-held") && $0.t >= Self.heldFrom }
         let lift = held.map { $0.nearFinger - rest.frame.nearFinger }.max() ?? 0
         let grow = held.map { rest.frame.edge - $0.edge }.max() ?? 0
         let change = held.map(\.fieldDiff).max() ?? 0
@@ -198,7 +206,10 @@ final class ComposerTouchLightUITests: XCTestCase {
             data.lifetime = .keepAlways
             add(data)
         }
-        XCTAssertFalse(held.isEmpty, "\(name): no frame while the finger was down (\(summary))")
+        guard held.count >= Self.minHeldFrames else {
+            XCTFail("\(name): \(held.count) frames while the finger was down, want \(Self.minHeldFrames): the screenshots came too slowly, or the hold was played out early (lifted \(String(format: "%.2f", lifted)) s after it was sent) (\(summary))")
+            return
+        }
         XCTAssertTrue(lift >= Self.minLift || grow >= Self.minGrow || change >= Self.minFieldChange,
                       "\(name): the field does not light under the finger: +\(Int(lift)) beside the finger, edge out \(String(format: "%.2f", grow)) pt, field changed \(String(format: "%.1f", change)) (\(summary))")
         if let after {

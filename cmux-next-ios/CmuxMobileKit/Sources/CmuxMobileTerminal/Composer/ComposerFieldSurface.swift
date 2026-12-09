@@ -54,7 +54,7 @@ struct ComposerFieldSurface: ViewModifier {
                             .strokeBorder(drawn.rim[ring], lineWidth: ComposerFieldLook.ringWidth)
                     }
                 }
-                .modifier(TouchGrow(press: look == nil || reduceMotion ? nil : press))
+                .modifier(TouchGrow(press: press, drawn: look != nil, reduceMotion: reduceMotion))
                 .opacity(look == nil ? 0 : 1)
             }
             .glassEffect(look == nil ? .regular.interactive() : .identity, in: shape)
@@ -62,12 +62,14 @@ struct ComposerFieldSurface: ViewModifier {
 }
 
 /// The interactive glass grows about 1.6 pt a side under a finger and settles back as it lifts; the
-/// drawn surface does the same. Not with Reduce Motion.
+/// drawn surface does the same (`ComposerFieldLook.grows`, which Chief's UIKit surface asks too).
 private struct TouchGrow: ViewModifier {
     let press: ComposerFieldPress?
+    let drawn: Bool
+    let reduceMotion: Bool
 
     func body(content: Content) -> some View {
-        let down = press?.isDown ?? false
+        let down = ComposerFieldLook.grows(isDown: press?.isDown ?? false, drawn: drawn, reduceMotion: reduceMotion)
         content
             .padding(down ? -ComposerFieldLook.touchGrow : 0)
             .animation(.spring(duration: ComposerFieldLook.touchFade, bounce: ComposerFieldLook.touchGrowBounce), value: down)
