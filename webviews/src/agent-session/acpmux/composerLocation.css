@@ -884,6 +884,22 @@
   visibility: visible;
   pointer-events: auto;
 }
+/* The row's measured last steps (composerRowFit.ts ROW_LAST_STEPS), for a row still too long at its icon step: the
+   model button's effort goes (an effort chip of its own keeps its short name), then the mode's chevron, so the
+   shield stands alone. Never at a width: only when the row measures it has no room. */
+:is(.acpmux-composer-bar, .nt-pickers)[data-fit-effort="hidden"] [data-fit-part="effort"]:not([data-fit-forms~="hidden"]),
+:is(.acpmux-composer-bar, .nt-pickers)[data-fit-access="bare"] [data-fit-part="access"]:not([data-fit-forms~="bare"]) {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+:is(.acpmux-composer-bar, .nt-pickers)[data-fit-effort="hidden"] [data-fit-part="effort"][data-fit-forms~="hidden"] {
+  position: static;
+  visibility: visible;
+  pointer-events: auto;
+}
 /* The width steps below skip the plain quiet row only: ComposerFoot draws the same
    `.acpmux-composer-bar.acpmux-composer-foot` in both footer looks and marks only the plain one
    `data-footer-look="plain"`, so with the plain footer off its row takes these steps as the one row

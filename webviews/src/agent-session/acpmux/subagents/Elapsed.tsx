@@ -6,10 +6,24 @@
 // line joins, ends or changes its words) and the second changes one text node, in place: no element is
 // added or removed, and the time's tabular figures (`acpmux-summary-meta`) keep its width from moving
 // what sits beside it.
-import { useState, type ReactNode } from "react";
+import { createContext, use, useState, type ReactNode } from "react";
 import { Clock } from "../../../ui/Typography";
 import { formatDuration } from "../conversation/turns";
 import { useNow } from "./subagentGroupModel";
+
+/// Inside it, an `Elapsed` draws each unit as its own span ("3h", " 57m", " 30s"), numbered by place
+/// (`data-elapsed-place`, 0 for the leading unit), so a narrow row drops whole units from the end with CSS
+/// ("3h 57m", then "3h"), never cutting a figure (the composer hat's crown, crownFit.ts). Each span is keyed
+/// by its unit, so a tick still changes one text node in place.
+export const ElapsedUnits = createContext(false);
+
+function DurationUnits({ text }: { text: string }): ReactNode {
+  return text.split(" ").map((part, place) => (
+    <span key={part.replace(/[\d.]+/g, "")} data-elapsed-place={place}>
+      {place === 0 ? part : ` ${part}`}
+    </span>
+  ));
+}
 
 /// How long something has run, as formatDuration writes it: from `since` to `until`, or to now while
 /// `until` is unset, then ticking each second on the page clock (subagentGroupModel.ts `useNow`, which
@@ -29,10 +43,12 @@ export function Elapsed({
   ended?: boolean;
   clock?: string;
 }): ReactNode {
+  const units = use(ElapsedUnits);
   const now = useNow(until === undefined && !ended);
   const [stoppedAt, setStoppedAt] = useState<number | undefined>(ended ? now : undefined);
   if (ended && stoppedAt === undefined) setStoppedAt(now);
   else if (!ended && stoppedAt !== undefined) setStoppedAt(undefined);
   const text = formatDuration(Math.max(0, (until ?? (ended ? (stoppedAt ?? now) : now)) - since));
-  return clock === undefined ? text : <Clock className={clock} text={text} />;
+  if (clock !== undefined) return <Clock className={clock} text={text} />;
+  return units ? <DurationUnits text={text} /> : text;
 }

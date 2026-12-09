@@ -2056,7 +2056,7 @@ function PendingMode({ label, modeId, icon }: { label: string; modeId?: unknown;
         <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full">
           {label}
         </span>
-        <ChevronIcon />
+        <AccessChevronIcon />
       </span>
     </span>
   );
@@ -2271,7 +2271,7 @@ function AccessMenu({
             {/* The longest name, unseen and out of the row: the row's fit counts its room, the chip hugs its label. */}
             <span className="acpmux-mode-room" data-label={widest} aria-hidden="true" />
           </span>
-          <ChevronIcon />
+          <AccessChevronIcon />
         </MenuButton>
         <MenuPopup
           side={newTab ? "bottom" : "top"}
@@ -2997,17 +2997,22 @@ function Icon({
   size = 18,
   shield,
   modeIcon,
+  fit,
 }: {
   children: React.ReactNode;
   size?: number;
   shield?: string;
   modeIcon?: ModeIconName;
+  /** The row's fit unit this glyph belongs to and the forms it shows in (composerRowFit.ts). */
+  fit?: { part: string; forms: string };
 }) {
   return (
     <svg
       className="acpmux-icon"
       data-shield={shield}
       data-mode-icon={modeIcon}
+      data-fit-part={fit?.part}
+      data-fit-forms={fit?.forms}
       width={size}
       height={size}
       viewBox="0 0 16 16"
@@ -3086,6 +3091,14 @@ export function ModeIcon({ modeId, icon }: { modeId?: unknown; icon?: ModeIconNa
 }
 export const ChevronIcon = () => (
   <Icon size={14}>
+    <path d="M4.6 6.3 8 9.6l3.4-3.3" />
+  </Icon>
+);
+/** The mode chip's chevron. The row's last step lays it out of the row (composerRowFit.ts ROW_LAST_STEPS, `bare`),
+ *  so in the narrowest row the shield stands alone and still opens the menu. */
+const ACCESS_CHEVRON_FIT = { part: "access", forms: "full icon" };
+export const AccessChevronIcon = () => (
+  <Icon size={14} fit={ACCESS_CHEVRON_FIT}>
     <path d="M4.6 6.3 8 9.6l3.4-3.3" />
   </Icon>
 );
