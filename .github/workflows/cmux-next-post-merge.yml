@@ -79,13 +79,21 @@ on:
         description: "probe: a short hash of states, for the run's title (post_merge_batch.py Probe.states_key)."
         type: string
         default: ""
+      checkout_version:
+        description: "pr-pipeline-linux probe: use checkout-v2 to start from bounds established with exact-SHA checkouts."
+        type: string
+        default: ""
   push:
     branches:
       - lane/post-merge-drill-*
 
 run-name: >-
   ${{ inputs.mode == 'probe'
-      && format('probe {0} {1} at {2}{3}{4}', inputs.suite, inputs.only || 'all', inputs.sha, inputs.confirm && format(' confirm {0}', inputs.confirm) || '', inputs.states_key && format(' states {0}', inputs.states_key) || '')
+      && format('probe {0}{1} {2} at {3}{4}{5}',
+        inputs.suite == 'pr-pipeline-linux' && inputs.checkout_version == 'checkout-v2' && 'checkout-v2 ' || '',
+        inputs.suite, inputs.only || 'all', inputs.sha,
+        inputs.confirm && format(' confirm {0}', inputs.confirm) || '',
+        inputs.states_key && format(' states {0}', inputs.states_key) || '')
       || format('batch {0}', inputs.reason || github.event_name) }}
 
 permissions: {}
@@ -104,6 +112,8 @@ env:
 
 jobs:
   plan:
+    # A judge on the old workflow can still dispatch a continuation with bounds from a wrong-tree probe.
+    if: ${{ inputs.mode != 'probe' || inputs.suite != 'pr-pipeline-linux' || inputs.checkout_version == 'checkout-v2' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
@@ -570,6 +580,9 @@ jobs:
           path: ${{ runner.temp }}/gallery-reds
       - name: Judge the run
         id: judge
+        # A rate-limit deferral is an expected handoff. The following step turns other judge failures back into a
+        # failed job while allowing a marked deferral to stay green for the next tick's judge-only rerun.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
@@ -615,7 +628,7 @@ jobs:
     needs: [plan, judge-early, drill, cmux-tui-windows-check, acpmux-sim-sweep, chat-size-ladder, swift-acpmux-protocol, rust-workspaces, web, tip-test-compile, fast-tier, tooling-tests, pr-pipeline-linux, pr-pipeline-mac, pr-pipeline-ios, gallery-health, cmux-tui-sdks, cmux-tui-spec, ghosttykit-release-check]
     # A probe's judge also runs when its plan job died (a lost runner: drill-8 probe run 44980687386): it then
     # sees no verdict and dispatches the same probe again, so the bisect goes on instead of stopping.
-    if: ${{ !cancelled() && (needs.plan.result == 'success' || inputs.mode == 'probe') }}
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || inputs.mode == 'probe') && (inputs.mode != 'probe' || inputs.suite != 'pr-pipeline-linux' || inputs.checkout_version == 'checkout-v2') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
     # The read App's key lives in ci-routing-agent, which serves the base; elsewhere (a drill branch) the mint
@@ -739,8 +752,8 @@ jobs:
           PIECES: ${{ inputs.pieces }}
           CONFIRM: ${{ inputs.confirm }}
           STEP: ${{ inputs.step }}
-          # The plan's pick (an earlier run of this probe with a verdict), else the dispatch's own.
-          REUSE: ${{ needs.plan.outputs.reuse || inputs.reuse }}
+          # Linux takes the plan's validated receipt. Other suites can use the dispatch's receipt if the plan died.
+          REUSE: ${{ needs.plan.outputs.reuse || (inputs.suite != 'pr-pipeline-linux' && inputs.reuse) || '' }}
           STATES: ${{ inputs.states }}
           GALLERY_REDS_DIR: ${{ runner.temp }}/gallery-reds
           # 0: a new red's bisect does not probe its last green commit first (post_merge_batch.py good_anchor_on).
@@ -765,13 +778,15 @@ jobs:
             --step "$STEP" --reuse "$REUSE" --states "$STATES" --reds-dir "$GALLERY_REDS_DIR" --skip-suites "$SKIP_SUITES"
       # post_merge_batch.py DEFER_STEP: a judge rate limited past POST_MERGE_JUDGE_DEFER_SECONDS (default 180) gives
       # its runner back instead of sleeping on it up to 65 min; this step names that, and the tick reruns the judge alone.
-      - name: Rerun this judge after the GitHub rate limit resets
-        if: ${{ failure() && steps.judge.outcome == 'failure' }}
+      - name: Mark this judge for rerun after the GitHub rate limit resets
+        if: ${{ steps.judge.outcome == 'failure' }}
         run: |
           if [ -f "$RUNNER_TEMP/post-merge-judge-deferred" ]; then
-            echo "::error title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
-            exit 1
+            echo "::notice title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
+            exit 0
           fi
+          echo "::error title=Judge failed::The post-merge judge failed without a rate-limit deferral."
+          exit 1
       # The next batch starts as this one ends when the base has piled up NEXT_POST_MERGE_EVERY_MERGES merges since
       # this run's commit, so batches follow merges, not the 30-minute cron alone. It runs after a successful
       # judge only, and never fails it: a red here would make this batch read as untested.

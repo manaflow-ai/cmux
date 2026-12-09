@@ -1433,9 +1433,11 @@ class ReuseVerdictTest(unittest.TestCase):
                       confirm="", reuse="", summary=None)
         fields.update(over)
         out: dict = {}
-        runs = [{"id": 100 + n, "status": r.get("status", "completed"), "display_title": f"{pmb.PROBE} web web-tests at {'e' * 40}"}
+        runs = [{"id": 100 + n, "status": r.get("status", "completed"),
+                 "display_title": r.get("title", f"{pmb.PROBE} web web-tests at {'e' * 40}")}
                 for n, r in enumerate(earlier)]
-        jobs = {100 + n: [{"name": self.job, "status": "completed", "conclusion": r["conclusion"]}] for n, r in enumerate(earlier)}
+        jobs = {100 + n: [{"name": fields["job"], "status": "completed", "conclusion": r["conclusion"]}]
+                for n, r in enumerate(earlier)}
         with mock.patch.object(pmb, "list_runs", return_value=runs), \
                 mock.patch.object(pmb, "run_jobs", lambda repo, rid: jobs.get(int(rid), [])), \
                 mock.patch.object(pmb, "write_outputs", lambda path, values: out.update(values)):
@@ -1458,6 +1460,32 @@ class ReuseVerdictTest(unittest.TestCase):
     def test_the_dispatch_named_run_wins(self) -> None:
         out = self.plan([], reuse="77")
         self.assertEqual((out["suites"].strip(), out["reuse"]), ("", "77"))
+
+    def test_linux_reuse_requires_a_versioned_probe_for_the_requested_commit(self) -> None:
+        sha = "e" * 40
+        args = dict(suite="pr-pipeline-linux", job="pr-pipeline-linux / linux (1/6)", only="linux-1")
+        old = {"title": f"probe pr-pipeline-linux linux-1 at {sha}", "conclusion": "failure"}
+        other_sha = {"title": f"probe checkout-v2 pr-pipeline-linux linux-1 at {'c' * 40}", "conclusion": "failure"}
+        current = {"title": f"probe checkout-v2 pr-pipeline-linux linux-1 at {sha}", "conclusion": "success"}
+        for earlier, reuse in (([old], ""), ([old], "100"), ([other_sha], "100")):
+            with self.subTest(earlier=earlier, reuse=reuse):
+                out = self.plan(earlier, reuse=reuse, **args)
+                self.assertEqual((out["suites"], out["reuse"]), (" pr-pipeline-linux ", ""))
+        out = self.plan([old, current], reuse="100", **args)
+        self.assertEqual((out["suites"].strip(), out["reuse"]), ("", "101"))
+
+    def test_linux_dispatch_marks_the_new_receipts_and_gates_legacy_continuations(self) -> None:
+        sha = "e" * 40
+        probe = pmb.Probe("pr-pipeline-linux", "pr-pipeline-linux / linux (1/6)", "linux-1", sha, sha, "", "10")
+        version = probe.inputs()["checkout_version"]
+        self.assertEqual(pmb.probe_title(probe), f"probe {version} pr-pipeline-linux linux-1 at {sha}")
+        workflow = yaml.safe_load(WORKFLOW.read_text())
+        condition = f"inputs.checkout_version == '{version}'"
+        self.assertIn(condition, workflow["run-name"])
+        for name in ("plan", "judge"):
+            self.assertIn(condition, workflow["jobs"][name]["if"])
+        judge = next(step for step in workflow["jobs"]["judge"]["steps"] if step.get("id") == "judge")
+        self.assertIn("inputs.suite != 'pr-pipeline-linux' && inputs.reuse", judge["env"]["REUSE"])
 
     def test_unreadable_earlier_runs_run_the_suite(self) -> None:
         out: dict = {}
@@ -1645,12 +1673,15 @@ class DeeperReachTest(unittest.TestCase):
         for leg in legs[1:]:
             self.assertIn(f"galloping with its leg `{legs[0]}`", skipped[leg])
         with mock.patch.dict(os.environ, {"POST_MERGE_GALLOP_LEGS_ONE": "0"}):
-            gallops, skipped = go()
-        self.assertEqual([g[0] for g in gallops], legs, skipped)
+            all_gallops, uncoalesced = go()
+        self.assertEqual([g[0] for g in all_gallops], legs, uncoalesced)
         # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
         self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
-        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
-        gallops, skipped = go([green])
+        old_green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
+        self.assertEqual(go([old_green])[0], gallops)
+        self.jobs[72] = self.jobs[71]
+        green = run(72, "9" * 40, "2026-11-27T09:01:00Z", title=f"probe checkout-v2 pr-pipeline-linux linux-1 at {1:040x}")
+        gallops, skipped = go([green, old_green])
         self.assertEqual([g[0] for g in gallops], [legs[1]])
         self.assertIn(legs[2], skipped)
 

@@ -38,7 +38,10 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         self.assertEqual(len(want), len(got))
         for w, g in zip(want, got):
             if w.get("uses", "").startswith("actions/checkout"):
-                w["with"] = {"ref": "${{ inputs.sha || '' }}", **w["with"]}
+                w["with"] = {"ref": "${{ inputs.sha || github.sha }}", **w["with"]}
+            if w.get("name", "").startswith("Pool mirror: checkout"):
+                # The reusable workflow can be dispatched from a different commit than the one under test.
+                w["env"]["SHA"] = "${{ inputs.sha || github.sha }}"
             if w.get("id") == "run":
                 # The router's nightly gate (pr-pipeline's inputs.only, a step list) is the pull request's alone: the
                 # batch's inputs.only names a job (a bisect probe's `linux`), so it runs every step instead.
