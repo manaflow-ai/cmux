@@ -72,6 +72,28 @@ for f in fresh_home_launch_smoke.py nightly_next_launch_smoke.py frame-pacing/co
   [ -f "$ci/$f" ] || cannot_run "the smoke tooling has no scripts/ci/$f"
 done
 
+# Floor symbols first (cmux#72783): NIGHTLY 4683992994101 bound Logger.isEnabled(type:), which macOS 26.3's
+# libswiftos does not export, and died at launch there, while this smoke, on a macOS 27 build host, launched it fine.
+# floor_symbols.py checks every strong Swift import of an OS dylib against the record of what the oldest macOS we
+# run exports (floor-exports/macos-26.json.gz, written on the macos_26 image by nightly-next-update-e2e.yml). A
+# missing symbol is a crash at launch there: exit 1, so publish-nightly publishes nothing of it. A check that could
+# not run is a warning, like the smoke's own cannot-run.
+floor_record="$ci/floor-exports/macos-26.json.gz"
+if [ -f "$ci/floor_symbols.py" ] && [ -f "$floor_record" ]; then
+  floor_status=0
+  python3 -I "$ci/floor_symbols.py" "$dmg" --against "$floor_record" --json "$dir/floor-symbols.json" \
+    > "$dir/floor-symbols.txt" 2>&1 || floor_status=$?
+  cat "$dir/floor-symbols.txt"
+  { printf '### Floor symbols: exit %s\n\n```\n' "$floor_status"; cat "$dir/floor-symbols.txt"; printf '```\n'; } \
+    >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  if [ "$floor_status" = 1 ]; then
+    echo "::error title=nightly-next floor symbols::this build binds an OS symbol macOS 26 lacks, so it crashes at launch there; not published (floor-symbols.txt)"
+    exit 1
+  elif [ "$floor_status" != 0 ]; then
+    echo "::warning title=nightly-next floor symbols::the check could not run (exit $floor_status); the build is not held"
+  fi
+fi
+
 # Bundle code never runs while a signing keychain exists, and gets no credentials.
 # shellcheck source=/dev/null
 source "$ci/lib/signing-runtime-guard.sh"

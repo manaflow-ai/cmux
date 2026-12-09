@@ -11,6 +11,11 @@ name: nightly-next update e2e
 # that froze on 2026-11-05, so nothing noticed when an update stopped working. This runs it on every
 # change to it and every 6 hours.
 #
+# It also runs scripts/ci/floor_symbols.py on the feed's newest Nightly build first: this job's macos_26 image is the
+# oldest macOS the fleet runs, and a strong import of a symbol that macOS lacks is a crash at launch there (cmux#72783:
+# Logger.isEnabled(type:), which the SDK compiled at the macOS 14 floor with no warning). It names every such symbol at
+# once, where dyld names the first, and its own step is red; the update harness runs either way.
+#
 # GitHub runs a schedule only from the default branch, so this file is on main too (its twin on feat-cmux-next is
 # the same file); NOW pages kind nightly-autoupdate when the scheduled runs fail, go stale or this file leaves main.
 
@@ -24,10 +29,16 @@ on:
         required: false
         default: ''
         type: string
+      floor_builds:
+        description: Builds to run the floor-symbol check on too (digits, space separated), besides the newest.
+        required: false
+        default: ''
+        type: string
   pull_request:
     paths:
       - .github/workflows/nightly-next-update-e2e.yml
       - scripts/cmux-next/update-e2e.py
+      - scripts/ci/floor_symbols.py
 
 permissions: {}
 
@@ -61,6 +72,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/cmux-next/update-e2e.py
+            scripts/ci/floor_symbols.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
             cmux-tui/crates/acpmux/tests/fake_agent.py
@@ -69,7 +81,45 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: OS symbols the newest Nightly binds exist on this macOS
+        id: floor
+        timeout-minutes: 25
+        env:
+          FEED: https://files-next.cmux.com/nightly-next/appcast-arm64.xml
+          FLOOR_BUILDS: ${{ inputs.floor_builds }}
+        run: |
+          set -euo pipefail
+          newest="$(curl -fsS --retry 3 "$FEED" | python3 -I -c 'import re,sys; print(re.search(r"<sparkle:version>(\d+)<", sys.stdin.read()).group(1))')"
+          rc=0
+          for build in $newest ${FLOOR_BUILDS:-}; do
+            dmg="$RUNNER_TEMP/floor-$build.dmg"
+            curl -fsS --retry 3 -o "$dmg" "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$build.dmg"
+            echo "== build $build"
+            status=0
+            python3 -I scripts/ci/floor_symbols.py "$dmg" --json "$RUNNER_TEMP/floor-$build.json" | tee "$RUNNER_TEMP/floor-$build.txt" || status=$?
+            { echo "### Floor symbols, build $build: exit $status"; echo '```'; cat "$RUNNER_TEMP/floor-$build.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            # 1 is a missing symbol (red); 2 is a check that could not run (a warning, never red).
+            if [ "$status" = 1 ]; then rc=1; elif [ "$status" != 0 ]; then echo "::warning::floor symbols could not run on build $build"; fi
+            # The record the pre-publish gate (launch-smoke-gate.sh) checks against on the newer build hosts: what this
+            # macOS exports, for the OS dylibs this build links. A change to it is a PR to scripts/ci/floor-exports/.
+            if [ "$build" = "$newest" ]; then
+              # The record is checked against the same build at once: it must find what the dlsym check found.
+              if python3 -I scripts/ci/floor_symbols.py "$dmg" --write-exports "$RUNNER_TEMP/floor-exports-macos-26.json.gz"; then
+                python3 -I scripts/ci/floor_symbols.py "$dmg" --against "$RUNNER_TEMP/floor-exports-macos-26.json.gz" \
+                  | tee -a "$GITHUB_STEP_SUMMARY" || true
+              else
+                echo "::warning::the floor exports record could not be written"
+              fi
+            else
+              python3 -I scripts/ci/floor_symbols.py "$dmg" --against "$RUNNER_TEMP/floor-exports-macos-26.json.gz" \
+                | tee -a "$GITHUB_STEP_SUMMARY" || true
+            fi
+            rm -f "$dmg"
+          done
+          exit "$rc"
+
       - name: Update the published Nightly, end to end
+        if: ${{ !cancelled() }}
         timeout-minutes: 40
         env:
           FROM_BUILD: ${{ inputs.from_build }}
@@ -97,6 +147,9 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: update-e2e-${{ github.run_id }}
-          path: ${{ runner.temp }}/update-e2e.log
+          path: |
+            ${{ runner.temp }}/update-e2e.log
+            ${{ runner.temp }}/floor-*.json
+            ${{ runner.temp }}/floor-exports-*.json.gz
           if-no-files-found: ignore
           retention-days: 7  # retention-class: publish
