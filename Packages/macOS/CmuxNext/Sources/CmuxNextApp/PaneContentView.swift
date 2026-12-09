@@ -187,7 +187,6 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             // Reparenting invokes this refresh on the old pane before the new pane binds its callback.
             agent.onNativeToolOwnerChange = nil
             agent.onNativeToolMenuRequested = nil
-            agent.onNativeToolPopupClosed = nil
         }
         nativeToolOwner.model = displayedAgentPaneView?.model
         toolbar?.refresh()
@@ -311,7 +310,6 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             (previous as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
             (previous as? AgentPaneView)?.onNativeToolOwnerChange = nil
             (previous as? AgentPaneView)?.onNativeToolMenuRequested = nil
-            (previous as? AgentPaneView)?.onNativeToolPopupClosed = nil
             (previous as? BrowserChromeView)?.onSiteChromeARGBChange = nil
         }
         if let agent = view as? AgentPaneView {
@@ -323,10 +321,6 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             agent.onNativeToolMenuRequested = { [weak self, weak agent] id, menuItemID in
                 guard let self, let agent, self.content === agent, self.nativeToolOwner.model === ownerModel else { return }
                 self.toolbar?.view.presentNativeMenu(toolID: id, menuItemID: menuItemID)
-            }
-            agent.onNativeToolPopupClosed = { [weak self, weak agent] id, reason in
-                guard let self, let agent, self.content === agent, self.nativeToolOwner.model === ownerModel else { return }
-                self.toolbar?.view.pagePopupClosed(toolID: id, reason: reason)
             }
         }
         if let chrome = view as? BrowserChromeView {
@@ -378,7 +372,6 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         (shown as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
         (shown as? AgentPaneView)?.onNativeToolOwnerChange = nil
         (shown as? AgentPaneView)?.onNativeToolMenuRequested = nil
-        (shown as? AgentPaneView)?.onNativeToolPopupClosed = nil
         (shown as? BrowserChromeView)?.onSiteChromeARGBChange = nil
         content = nil
         refreshNativeToolOwner()

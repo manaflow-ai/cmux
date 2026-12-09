@@ -105,14 +105,9 @@ final class PaneToolbar: PaneControlsRefreshing {
             guard let model, owner?.model === model, model.tabRow.nativeToolsEnabled else { return }
             model.onTabRowToolInvoked?(id, menuItemID)
         }
-        view.onNativeToolPopup = { [weak model, weak owner] id, rect in
-            guard let model, owner?.model === model, model.tabRow.nativeToolsEnabled else { return false }
-            return model.onTabRowToolPopup?(id, rect) ?? false
-        }
-        view.onNativeToolPopupClose = { [weak model, weak owner] id in
-            guard let model, owner?.model === model else { return }
-            model.onTabRowToolPopupClose?(id)
-        }
+        view.onNativeToolPopup = { [weak model, weak owner] id, rect in model.flatMap { owner?.model === $0 && $0.tabRow.nativeToolsEnabled ? $0.tabRowPopups.open?(id, rect) : nil } ?? false }
+        view.onNativeToolPopupClose = { [weak model, weak owner] id in if let model, owner?.model === model { model.tabRowPopups.close?(id) } }
+        model?.tabRowPopups.closed = { [weak view] id, reason in view?.pagePopupClosed(toolID: id, reason: reason) }
         view.onNativeToolURL = { [weak model, weak owner, weak view] id, menuItemID, url in
             guard let model, let view, owner?.model === model, model.tabRow.nativeToolsEnabled else { return }
             view.openURL(url)

@@ -350,7 +350,7 @@ extension AgentPaneModel {
             }
             return AgentPaneReply.success()
         case .tabRowToolsPopupClosed(let id, let reason):
-            onTabRowToolPopupClosed?(id, reason)
+            tabRowPopups.closed?(id, reason)
             return AgentPaneReply.success()
         case .tabRowToolsOpenMenu(let id, let menuItemID):
             guard tabRow.nativeToolsEnabled else { return AgentPaneReply.success() }

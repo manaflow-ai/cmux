@@ -63,13 +63,8 @@ public final class PaneToolbarView: NSView {
     public var onNativeTool: ((String, String?) -> Void)?
     /// Owner-checked URL selection, paired with the tab-row event publication.
     public var onNativeToolURL: ((String, String?, URL) -> Void)?
-    /// Opens the page's popup for a ``PaneTabRowTool/popup`` tool at the button's frame in window coordinates; false
-    /// when the page cannot, and the button draws its own menu.
-    public var onNativeToolPopup: ((String, NSRect) -> Bool)?
-    /// Closes the page's popup for a tool (its button pressed again while open).
-    public var onNativeToolPopupClose: ((String) -> Void)?
-    /// The tool whose page popup is open, and the reveal hold that keeps the row shown meanwhile.
-    private var pagePopup: (id: String, hold: HoverReveal.Hold?)?
+    public var onNativeToolPopup: ((String, NSRect) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
+    var pagePopup: (id: String, hold: HoverReveal.Hold?)?
     /// Opens a validated native menu URL. Injectable for tests; production uses AppKit's workspace.
     public var openURL: (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }
     /// The pane's tab bar, a sibling: hovering its frame reveals the controls too, and once its tabs
@@ -222,11 +217,7 @@ public final class PaneToolbarView: NSView {
         nativeButtons = items.enumerated().map { index, item in
             let button = TitlebarBandButton(symbol: item.symbol, text: item.text)
             button.roundsAsTabBarControl = true
-            // The web header's icons, box and square, drawn natively (PaneToolbarHeaderGlyph, Leo 2026-12-09: "is it
-            // possible to keep the current icons but just make it in swift?").
-            button.controlSide = { PaneToolbarHeaderGlyph.side }
-            button.symbolPointSize = { PaneToolbarHeaderGlyph.box }
-            button.customImage = { name, box in PaneToolbarHeaderGlyph.image(name, box: box) ?? Self.packGlyph(name, box) }
+            PaneToolbarHeaderGlyph.style(button, fallback: Self.packGlyph)
             button.tag = index
             button.setAccessibilityLabel(item.label)
             button.setAccessibilityIdentifier("cmux.pane.native-toolbar.\(item.id)")
@@ -240,12 +231,7 @@ public final class PaneToolbarView: NSView {
             } else {
                 button.target = self
                 button.action = #selector(pressNative(_:))
-                // The page draws what it opens when it says so (RFD 0207); its rows are the fallback menu.
-                button.pressMenu = { [weak self, weak button] in
-                    guard let self else { return nil }
-                    if item.popup, let button, self.togglePagePopup(item, from: button) { return nil }
-                    return self.menu(for: item)
-                }
+                button.pressMenu = { [weak self, weak button] in self?.pressMenu(item, button) }
 #if DEBUG
                 let present = button.presentMenu
                 button.presentMenu = { [weak self] menu, source in
@@ -284,7 +270,7 @@ public final class PaneToolbarView: NSView {
         }
     }
 
-    private func menu(for tool: PaneTabRowTool) -> NSMenu? {
+    func menu(for tool: PaneTabRowTool) -> NSMenu? {
         menu(for: tool, only: nil)
     }
 
@@ -573,11 +559,7 @@ public final class PaneToolbarView: NSView {
         // bar's right-click and the palette a pin), the one at the edge narrows, its glyph scaling down with its frame
         // (TitlebarBandButton `scaleProportionallyDown`) and fading (applyTint), as the web row's did.
         let plan = foldPlan(room: bounds.width - Self.trailingGap)
-        // A trailing page tool smaller than the tab row's square keeps its center on the pane's trailing control
-        // column (``trailingGap``), as the square it replaces did: the row moves right by half the difference.
-        let trailingTool = zoomed ? nil : allButtons.indices.last { !plan.folded.contains($0) }.map { allButtons[$0] }
-        let nudge = trailingTool?.controlSide.map { max(0, (side - $0()) / 2) } ?? 0
-        var cursor = bounds.width - Self.trailingGap + nudge
+        var cursor = bounds.width - Self.trailingGap + PaneToolbarHeaderGlyph.nudge(allButtons, folded: plan.folded, zoomed: zoomed, side: side)
         zoomButton.frame = zoomFrame(trailing: bounds.width - Self.trailingGap)
         if zoomed { cursor -= side + gap }
         shrinkLeft = nil
@@ -597,9 +579,7 @@ public final class PaneToolbarView: NSView {
             let x = cursor - width
             // A button with no room left at all (nothing more can fold) hides instead of drawing over its neighbor.
             button.isHidden = width < 1 || x < 0
-            // A page's tool keeps the web header's square (``PaneToolbarHeaderGlyph/side``), centered on the row's line.
-            let height = button.controlSide?() ?? side
-            button.frame = NSRect(x: max(0, x), y: y + ((side - height) / 2).rounded(), width: max(1, width), height: height)
+            button.frame = PaneToolbarHeaderGlyph.frame(button, x: max(0, x), y: y, width: max(1, width), row: side)
             if index >= buttons.count {
                 let nativeIndex = index - buttons.count
                 if nativeGlassSurfaces.indices.contains(nativeIndex) {
@@ -784,40 +764,6 @@ public final class PaneToolbarView: NSView {
     @objc private func press(_ sender: TitlebarBandButton) {
         guard items.indices.contains(sender.tag) else { return }
         onPerform?(items[sender.tag].id)
-    }
-
-    /// Opens, or closes when it is open, the page's popup for `item` at `button`.
-    /// - Returns: false when the page could not take it.
-    private func togglePagePopup(_ item: PaneTabRowTool, from button: TitlebarBandButton) -> Bool {
-        if pagePopup?.id == item.id {
-            onNativeToolPopupClose?(item.id)
-            endPagePopup()
-            return true
-        }
-        guard let open = onNativeToolPopup, button.window != nil,
-              open(item.id, button.convert(button.bounds, to: nil)) else { return false }
-        endPagePopup()
-        pagePopup = (item.id, reveal.hold())
-        applyTint()
-        return true
-    }
-
-    private func endPagePopup() {
-        pagePopup?.hold?.release()
-        pagePopup = nil
-        applyTint()
-    }
-
-    /// The page closed the popup of `toolID` (`pane.tabRowTools.popupClosed`): the button unlights and, after Escape,
-    /// takes the keyboard back, as a web menu returns focus to its trigger.
-    public func pagePopupClosed(toolID: String, reason: String) {
-        guard pagePopup?.id == toolID else { return }
-        endPagePopup()
-        guard reason == "escape", let index = nativeItems.firstIndex(where: { $0.id == toolID }),
-              nativeButtons.indices.contains(index), let window else { return }
-        let button = nativeButtons[index]
-        button.takesKeyFocus = true
-        window.makeFirstResponder(button)
     }
 
     @objc private func pressNative(_ sender: TitlebarBandButton) {

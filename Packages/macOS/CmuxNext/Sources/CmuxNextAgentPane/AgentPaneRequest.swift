@@ -289,8 +289,7 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case newTabToolbarMenu(button: AgentPaneNewTabToolbarButton, x: Double, y: Double, width: Double, height: Double)
     /// `pane.tabRowTools.openMenu {id, menuItemId?}`: opens a native page menu for palette expansion.
     case tabRowToolsOpenMenu(id: String, menuItemID: String?)
-    /// `pane.tabRowTools.popupClosed {id, reason}`: the page closed what a native button opened (`escape`, `pick`,
-    /// `outside`, `replaced`); after Escape the host gives the keyboard back to the button.
+    /// `pane.tabRowTools.popupClosed {id, reason}`: the page closed what a native button opened (AgentPaneTabRowPopups).
     case tabRowToolsPopupClosed(id: String, reason: String)
     /// `/btw <question>` asks acpmux for one bounded inline side answer.
     case btwInline(question: String, sessionId: String)

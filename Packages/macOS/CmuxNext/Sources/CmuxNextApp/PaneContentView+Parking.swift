@@ -78,7 +78,6 @@ extension PaneContentView {
         guard view.superview === contentHost else { return }
         (view as? AgentPaneView)?.onNativeToolOwnerChange = nil
         (view as? AgentPaneView)?.onNativeToolMenuRequested = nil
-        (view as? AgentPaneView)?.onNativeToolPopupClosed = nil
         (view as? BrowserChromeView)?.onSiteChromeARGBChange = nil
         guard view is PaneParkableContent else {
             view.removeFromSuperview()
@@ -109,7 +108,6 @@ extension PaneContentView {
                 if view.superview == nil {
                     (view as? AgentPaneView)?.onNativeToolOwnerChange = nil
                     (view as? AgentPaneView)?.onNativeToolMenuRequested = nil
-                    (view as? AgentPaneView)?.onNativeToolPopupClosed = nil
                 }
                 return true
             }
@@ -117,7 +115,6 @@ extension PaneContentView {
             guard live?(view) ?? true else {
                 (view as? AgentPaneView)?.onNativeToolOwnerChange = nil
                 (view as? AgentPaneView)?.onNativeToolMenuRequested = nil
-                (view as? AgentPaneView)?.onNativeToolPopupClosed = nil
                 if keeps?(view) != true { view.removeFromSuperview() } // kept: its owner has it inside the window (moved, or still here and hidden until its turn at rest)
                 refreshNativeToolOwner()
                 return true

@@ -379,9 +379,7 @@ public final class AgentPaneView: NSView {
         model.onTabRowToolMenuRequested = { [weak self] id, menuItemID in
             self?.onNativeToolMenuRequested?(id, menuItemID)
         }
-        model.onTabRowToolPopup = { [weak self] id, rect in self?.openTabRowToolPopup(id, windowRect: rect) ?? false }
-        model.onTabRowToolPopupClose = { [weak self] id in self?.closeTabRowToolPopup(id) }
-        model.onTabRowToolPopupClosed = { [weak self] id, reason in self?.onNativeToolPopupClosed?(id, reason) }
+        bindTabRowPopups()
         openURL = { [weak self] url, modifiers in
             if let self { LinkRouter.shared.open(url, modifiers: modifiers, from: self) } else { Self.routedOpenURL(url, modifiers) }
         }
@@ -669,16 +667,13 @@ public final class AgentPaneView: NSView {
         model.transport.onRemoteApprovalsOff = nil
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
-        model.onTabRowToolPopup = nil
-        model.onTabRowToolPopupClose = nil
-        model.onTabRowToolPopupClosed = nil
+        unbindTabRowPopups()
         model.onCustomizationsMenuRequested = nil
         model.onNewTabToolbarMenuRect = nil
         toolbarMenuPresenter.dismiss()
         toolbarMenuAnchor?.removeFromSuperview()
         toolbarMenuAnchor = nil
         onNativeToolMenuRequested = nil
-        onNativeToolPopupClosed = nil
         model.transport.onQuestionStateChanged = nil
         model.onQuestionKeySessionChange = nil
         questionKeyBinding = nil
@@ -725,9 +720,6 @@ public final class AgentPaneView: NSView {
     public var onNativeToolOwnerChange: (() -> Void)?
     /// Called by the page's palette to open a native tab-row menu.
     public var onNativeToolMenuRequested: ((String, String?) -> Void)?
-    /// Called when the page closed what a native tab-row button opened (its id, why), so the button can unlight and,
-    /// after Escape, take the keyboard back.
-    public var onNativeToolPopupClosed: ((String, String) -> Void)?
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()

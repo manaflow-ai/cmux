@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 extension AgentPaneView {
     /// A native button or menu selection is outside the webview's input monitor. Authenticate
@@ -22,9 +23,22 @@ extension AgentPaneView {
         let zoom = max(0.01, webView.pageZoom * webView.magnification)
         let top = webView.isFlipped ? local.minY : webView.bounds.height - local.maxY
         let css = CGRect(x: local.minX / zoom, y: top / zoom, width: local.width / zoom, height: local.height / zoom)
-        if window.firstResponder !== webView { window.makeFirstResponder(webView) }
+        if window.firstResponder !== webView {
+            FocusRoute(.person, "a native tab-row button opened the page's popup").moveKeyboard(in: window, to: webView)
+        }
         pageEvents.publish(.tabRowToolPopup(id: id, rect: css))
         return true
+    }
+
+    func bindTabRowPopups() {
+        model.tabRowPopups.open = { [weak self] id, rect in self?.openTabRowToolPopup(id, windowRect: rect) ?? false }
+        model.tabRowPopups.close = { [weak self] id in self?.closeTabRowToolPopup(id) }
+    }
+
+    func unbindTabRowPopups() {
+        model.tabRowPopups.open = nil
+        model.tabRowPopups.close = nil
+        model.tabRowPopups.closed = nil
     }
 
     /// Closes the page's popup for native button `id` (the same button pressed again).

@@ -201,12 +201,7 @@ public final class AgentPaneModel {
     public private(set) var tabRowTools: [PaneTabRowTool] = []
     @ObservationIgnored public var onTabRowToolInvoked: ((String, String?) -> Void)?
     @ObservationIgnored public var onTabRowToolMenuRequested: ((String, String?) -> Void)?
-    /// Opens the page's popup for a native button at its frame in window coordinates; false when the page cannot.
-    @ObservationIgnored public var onTabRowToolPopup: ((String, CGRect) -> Bool)?
-    /// Closes the page's popup for a native button (the same button pressed again).
-    @ObservationIgnored public var onTabRowToolPopupClose: ((String) -> Void)?
-    /// The page closed a native button's popup, and why (`pane.tabRowTools.popupClosed`).
-    @ObservationIgnored public var onTabRowToolPopupClosed: ((String, String) -> Void)?
+    @ObservationIgnored public let tabRowPopups = AgentPaneTabRowPopups()
     /// Pops the app's Customizations menu at a point of the page (AgentPaneView); false when there is none.
     @ObservationIgnored public var onCustomizationsMenuRequested: ((CGPoint) -> Bool)?
     /// Supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).

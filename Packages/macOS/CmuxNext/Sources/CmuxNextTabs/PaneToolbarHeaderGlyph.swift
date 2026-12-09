@@ -71,7 +71,7 @@ enum PaneToolbarHeaderGlyph {
                 context.saveGState()
                 if layer.op.clears { context.setBlendMode(.destinationOut) } else { context.setAlpha(layer.alpha) }
                 context.addPath(path)
-                let ink = CGColor(gray: 0, alpha: 1)
+                let ink = CGColor(gray: 0, alpha: 1) // colour-allow: a template image's mask; the button tints it
                 if layer.op.strokes {
                     context.setStrokeColor(ink)
                     context.setLineWidth(layer.width)
@@ -91,5 +91,27 @@ enum PaneToolbarHeaderGlyph {
         }
         image.isTemplate = true
         return image
+    }
+
+    /// Styles a page tool's button as the web header drew it (Leo 2026-12-09: "is it possible to keep the current icons
+    /// but just make it in swift?"); `fallback` draws a name neither path knows.
+    @MainActor static func style(_ button: TitlebarBandButton, fallback: @escaping (String, CGFloat) -> NSImage?) {
+        button.controlSide = { side }
+        button.symbolPointSize = { box }
+        button.customImage = { name, box in image(name, box: box) ?? fallback(name, box) }
+    }
+
+    /// How far right the row starts so a trailing page tool, smaller than the tab row's square, keeps its center on
+    /// the pane's trailing control column, as the square it replaces did.
+    @MainActor static func nudge(_ buttons: [TitlebarBandButton], folded: Set<Int>, zoomed: Bool, side row: CGFloat) -> CGFloat {
+        guard !zoomed, let last = buttons.indices.last(where: { !folded.contains($0) }),
+              let own = buttons[last].controlSide?() else { return 0 }
+        return max(0, (row - own) / 2)
+    }
+
+    /// A button's frame in a row `row` tall: a page tool's square centered on the row's line, else the row's square.
+    @MainActor static func frame(_ button: TitlebarBandButton, x: CGFloat, y: CGFloat, width: CGFloat, row: CGFloat) -> NSRect {
+        let height = button.controlSide?() ?? row
+        return NSRect(x: x, y: y + ((row - height) / 2).rounded(), width: width, height: height)
     }
 }
