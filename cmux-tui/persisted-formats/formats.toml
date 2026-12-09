@@ -199,6 +199,18 @@ name = "cmux-tui-core/journal_checkpoint#JOURNAL_REDUCER_VERSION"
 policy = "unreviewed"
 
 [[format]]
+file = "crates/cmux-tui-core/src/journal_checkpoint/boundary.rs"
+const = "JOURNAL_BOUNDARY_VERSION"
+name = "journal-checkpoint-boundary-row"
+about = "a row of journal_checkpoints the daemon writes by itself (journal maintenance, a terminal host's reconnect, shutdown): the boundary that sealing and pruning read, with no session state in it"
+policy = "migrate"
+floor = 2
+fixtures = "journal-checkpoint-boundary-row"
+test = "cmux_next_persisted_journal_checkpoint_boundary_row"
+downgrade = "reads"
+downgrade_note = "an older daemon starts on a registry that holds a boundary row, lists it, and seals and prunes by it (none of those reads a row's state); it refuses a restore preview of one (\"unsupported checkpoint reducer version 2\") and changes nothing, until its own next checkpoint stores a state again"
+
+[[format]]
 file = "crates/cmux-tui-core/src/language_packs.rs"
 const = "MANIFEST_VERSION"
 name = "cmux-tui-core/language_packs#MANIFEST_VERSION"
