@@ -64,7 +64,7 @@ final class CEFPaneHost {
         self.lifecycleTrace = lifecycleTrace
         self.contextMenus = contextMenus
         hostView.liveResizeWillStart = { [weak self] in self?.visibleTab?.samplePageBackdrop() }
-        hostView.inTree.onAttached = { [weak self] in self?.visibleTab?.grantPendingFocusIfShown() }
+        hostView.inTree.onAttached = { [weak self] in self?.visibleTab?.applyPageBackground(); self?.visibleTab?.grantPendingFocusIfShown() }
         hostView.fileDrag.target = { [weak self] in self?.visibleTab }
         // The page holds the keyboard: its window is key, or its focus ask waits (a resize motion keeps it attached).
         hostView.layerHosting.holdsFocus = { [weak self] in
@@ -179,7 +179,7 @@ final class CEFPaneHost {
         // this turn's frame is committed: building or joining a Chromium window holds the main
         // thread (`create_window`, `tab_add`), and the tab's toolbar and themed page area must be
         // on screen in the frame of the key that asked for it (PL-cef-tab: < 10 ms).
-        if tab.browserID == nil, !tab.awaitsWindowMove { return createAfterCommit(tab) }
+        if tab.browserID == nil, !tab.awaitsWindowMove { createAfterCommit(tab); runtime.spareWindow.loadAhead(for: tab, in: self); return } // its address loads from this turn, in the page it takes after the frame
         ensureCreated(tab)
         if tab.awaitsWindowMove {
             // Still in its opener's window: activating it there would show
@@ -217,7 +217,7 @@ final class CEFPaneHost {
     /// Creates `tab`'s browser after the current run-loop pass committed its frame: one main
     /// run loop observer after every other one of the pass (Core Animation's commit runs before
     /// it), once. The run loop is woken after, so what the creation changed commits in the next pass.
-    private func createAfterCommit(_ tab: CEFTab) {
+    func createAfterCommit(_ tab: CEFTab) {
         guard !deferredCreations.contains(where: { $0.tab === tab }) else { return }
         deferredCreations.append(WeakCEFTab(tab))
         guard deferredCreations.count == 1 else { return }
@@ -229,7 +229,7 @@ final class CEFPaneHost {
         let waiting = deferredCreations.compactMap(\.tab)
         deferredCreations.removeAll()
         // A tab an agent's command made meanwhile (`CEFAgentRelay.createBrowser`) was shown by that creation.
-        for tab in waiting where !tab.isClosed && tabs.contains(where: { $0 === tab }) { ensureCreated(tab) }
+        for tab in waiting where !tab.isClosed && tabs.contains(where: { $0 === tab }) { ensureCreated(tab) }; if !waiting.isEmpty { runtime.spareWindow.closeAheadLeft(by: self) } // a page that loads ahead for a tab that closed meanwhile
     }
 
     /// Starts `tab`'s browser: a new Chromium window, or a tab of this host's live or coming one.

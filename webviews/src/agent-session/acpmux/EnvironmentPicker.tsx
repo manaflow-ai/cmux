@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocationShortcut } from "./composerControls";
 import { MacBookGlyph } from "./MacBookGlyph";
+import "./environmentIcon.css";
 import { DeviceGlyphShapes } from "../../ui/DeviceGlyph";
 import { DEVICE_GLYPH_VIEWBOX } from "../../ui/deviceGlyphPaths";
 import { type DeviceKind, useDeviceKind } from "../../ui/deviceKinds";
@@ -35,7 +36,7 @@ import {
 } from "./environments";
 import { isCloudMachineRow, retryCloudMachines, useCloudPlan } from "./cloudMachines";
 import { setCloudV2MachinePick } from "./cloudV2Machines";
-import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend } from "./cloudPlans";
+import { CLOUD_PLAN_IDS, CLOUD_PLANS } from "./cloudPlans";
 import { cloudGate } from "./cloudGate";
 import { openAppLink, settingsLink } from "./links";
 import { LockIcon } from "./GitHubIcons";
@@ -53,7 +54,7 @@ import {
   useMachineRefresh,
   autoCloudCapLabels,
 } from "./environmentPickerModel";
-import { WithFacts } from "./chips/FactsHoverCard";
+import { WithFacts, type FactsTrigger } from "./chips/FactsHoverCard";
 import { AutoIcon } from "./AutoWhere";
 
 /// The Cloud row's value (cloudRun.ts): not a machine id or a list action.
@@ -196,10 +197,7 @@ export function EnvironmentPicker({
   lastSeenLook?: LastSeenLook;
 }) {
   const lang = usePaneLanguage();
-  // No Cloud plan (`plan.state` `none`; `unknown` never locks): the Cloud row shows a lock and the plan that unlocks
-  // it. Picking it still picks Cloud; the Send then shows the pricing card (useCloudSend `cloudPlanHoldsSend`).
   const cloudPlan = useCloudPlan();
-  const cloudLocked = cloudPlanHoldsSend(cloudPlan);
   // Cloud only for a person the app has signed in, on a plan (cloudGate.ts): a pick otherwise signs in, or opens
   // Settings > Cloud's plans, and never chooses Cloud. Sandboxed runs on Cloud too, so it takes the same gate.
   const gate = cloudGate(cloudSignedIn, cloudPlan);
@@ -977,68 +975,68 @@ export function EnvironmentPicker({
         </WithFacts>
       );
     }
-    if (value === CLOUD_RUN && sandboxFace) {
-      return (
+    if (value === CLOUD_RUN) {
+      const checked = sandboxFace ? sandboxed : listRows === "where" ? cloudChecked : clouded;
+      // Only once the app said signed out does the row show the Sign in pill (cmux#75337): before its answer, or
+      // after a read that failed, the person may well be signed in, so the row says what Cloud is. A pick then still
+      // signs in first (cloudGate.ts); on no plan (`gate === "plan"`), the row shows the Upgrade pill. Both gated
+      // states stay one line with a `[lock ...]` pill matching locked machine sizes, and expose their detail on the
+      // hover card and accessible label.
+      const signInLocked = cloudSignedIn === false;
+      const showPlanLock = gate === "plan";
+      const gated = signInLocked || showPlanLock;
+      const gateDetail = signInLocked
+        ? t("composer.cloudSignIn")
+        : showPlanLock
+          ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
+          : undefined;
+      const rowLabel = sandboxFace ? t("composer.sandboxed") : t("composer.cloud");
+      const content = (facts?: FactsTrigger) => (
         <span
+          {...facts}
           className="acpmux-location-row acpmux-env-row acpmux-env-new"
           data-kind="cloud"
-          data-mode="sandboxed"
-          data-current={sandboxed ? "" : undefined}
+          data-mode={sandboxFace ? "sandboxed" : "cloud"}
+          data-sign-in-locked={signInLocked || undefined}
+          data-plan-locked={showPlanLock || undefined}
+          data-current={checked ? "" : undefined}
         >
           <EnvironmentIcon kind="cloud" />
           <span className="acpmux-menu-text acpmux-location-name">
-            <span className="acpmux-menu-label">{t("composer.sandboxed")}</span>
+            <span className="acpmux-menu-label">{rowLabel}</span>
+            {!sandboxFace && !gated && listRows === "run" && runDetails && (
+              <span className="acpmux-menu-description">{runDetails.cloud}</span>
+            )}
           </span>
-          <span className="acpmux-location-check" aria-hidden="true">
-            {sandboxed && <CheckIcon />}
-          </span>
-        </span>
-      );
-    }
-    // Cloud as where the new chat runs: one line like This Mac; behavior on its hover card. Says only
-    // Cloud, never the active team (https://github.com/manaflow-ai/cmux/issues/45695).
-    if (value === CLOUD_RUN) {
-      const checked = listRows === "where" ? cloudChecked : clouded;
-      // Only once the app said signed out does the row say Sign in for Cloud (cmux#75337): before its answer, or
-      // after a read that failed, the person may well be signed in, so the row says what Cloud is. A pick then still
-      // signs in first (cloudGate.ts); on no plan, the row names the plan that unlocks it.
-      const planNeeded =
-        cloudSignedIn === false && !sandboxFace
-          ? t("composer.cloudSignIn")
-          : cloudLocked
-            ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
-            : undefined;
-      return (
-        <WithFacts facts={[{ value: planNeeded ?? t("composer.cloudRunDetail") }]}>
-          {(facts) => (
-            <span
-              {...facts}
-              className="acpmux-location-row acpmux-env-row acpmux-env-new"
-              data-kind="cloud"
-              data-mode="cloud"
-              data-plan-locked={cloudLocked || undefined}
-              data-current={checked ? "" : undefined}
-            >
-              <EnvironmentIcon kind="cloud" />
-              <span className="acpmux-menu-text acpmux-location-name">
-                <span className="acpmux-menu-label">{t("composer.cloud")}</span>
-                {planNeeded ? (
-                  <span className="acpmux-menu-description">{planNeeded}</span>
-                ) : (
-                  listRows === "run" &&
-                  runDetails && <span className="acpmux-menu-description">{runDetails.cloud}</span>
-                )}
+          {signInLocked ? (
+            <span className="acpmux-location-lock-pill" data-sign-in-lock="" title={gateDetail} aria-label={gateDetail}>
+              <LockIcon />
+              <span>{t("source.github.signIn")}</span>
+            </span>
+          ) : (
+            showPlanLock && (
+              <span
+                className="acpmux-location-lock-pill"
+                data-plan-lock={CLOUD_PLAN_IDS[0]}
+                title={gateDetail}
+                aria-label={gateDetail}
+              >
+                <LockIcon />
+                <span>{t("computer.action.upgrade")}</span>
               </span>
-              {cloudLocked && (
-                <span className="acpmux-location-lock" data-plan-lock={CLOUD_PLAN_IDS[0]}>
-                  <LockIcon />
-                </span>
-              )}
-              <span className="acpmux-location-check" aria-hidden="true">
-                {checked && <CheckIcon />}
-              </span>
+            )
+          )}
+          {(!gated || checked) && (
+            <span className="acpmux-location-check" aria-hidden="true">
+              {checked && <CheckIcon />}
             </span>
           )}
+        </span>
+      );
+      if (sandboxFace && !gated) return content();
+      return (
+        <WithFacts facts={[{ value: gateDetail ?? t("composer.cloudRunDetail") }]}>
+          {(facts) => content(facts)}
         </WithFacts>
       );
     }

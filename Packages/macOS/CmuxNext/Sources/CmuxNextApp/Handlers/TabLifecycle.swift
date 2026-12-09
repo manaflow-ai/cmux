@@ -59,7 +59,7 @@ enum TabLifecycle {
             // Its cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
             // The chat's folder here, not the daemon's: its resolver skips chats (the strip, the dock's respawn).
             let chatStart = tabCwd ?? NewTerminalStart.inherited(besides: controller.selectedTab, in: pane, services: ctx.services)
-            let spawn = SpawnOptions(cwd: chatStart, size: controller.newTerminalSize, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+            let spawn = SpawnOptions(cwd: chatStart ?? NewTerminalStart.fallbackFolder(in: pane, on: ctx.services.daemon(for: pane)), size: controller.newTerminalSize, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
             var target: PaneController? = controller
             if invocation.origin == .user, ChatColumnPlacement.resolve(from: controller, services: ctx.services) != .dockChat { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
             // A pinned dock taking no tab (Home's before its `allow_tabs`, FC-1) refuses one: a column right of it (H1, H5).
@@ -72,10 +72,10 @@ enum TabLifecycle {
                                    placementOwner: homePlacement, then: placed)
             return
         }
-        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+        let daemon = ctx.services.daemon(for: pane), store = daemon.store
+        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon), size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
-        let daemon = ctx.services.daemon(for: pane), store = daemon.store
         let closed = store.pinnedDock(holding: pane.handle)?.takesTabs == false
         ctx.send("new-tab") { connection in
             let target = try await store.daemonTarget(handle)

@@ -272,6 +272,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests. Checks that retry-nightly-next's third failure in a row comments on (or opens) the nightly-next-feed-stale issue with the head, failing step and error line, and that the job may write issues; run python3 tests/test_nightly_next_retry_exhausted.py yourself after changing retry-ask-push-group.sh, nightly_next_retry_exhausted.py or the job's permissions (under 1 s, no Mac)."
 
 [[test]]
+path = "tests/test_nightly_next_retry_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_next_ring.py"
 lane = "linux-guard"
 
@@ -281,16 +285,15 @@ lane = "manual"
 reason = "Run by hand after changing nightly-next-rollback-drill.yml, nightly-next-rollback.yml's drill call or scripts/ci/nightly_next_rollback_drill.py: python3 tests/test_nightly_next_rollback_drill.py (no network, no secrets); kept manual under the 2026-10-23 no-new-CI rule, since lifted."
 
 [[test]]
-path = "tests/test_nightly_next_retry_guard.py"
+path = "tests/test_nightly_next_rolling_dmg_identity.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_same_sha.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_same_sha.py"
+lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_next_rolling_dmg_identity.py"
+path = "tests/test_nightly_next_signer_admission.py"
 lane = "linux-guard"
 
 [[test]]
@@ -362,6 +365,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_pr_list_publish.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_prebuild.py"
 lane = "linux-guard"
 
 [[test]]
@@ -501,4 +508,3 @@ reason = "Runs the warm nightly-next builder's checkout step from nightly.yml be
 [[test]]
 path = "tests/test_nightly_workflow_size.py"
 lane = "linux-guard"
-

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 import Foundation
@@ -100,8 +101,15 @@ extension AgentPaneView {
     /// over the page (``AgentPaneTopBar``). False when the page has no menu context (not a New Tab page).
     @discardableResult
     public func presentNewTabToolbarMenu(_ button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
-        guard anchor.window != nil, let context = model.onNewTabToolbarMenu?() else { return false }
-        return toolbarMenuPresenter.present(button, context: context, anchor: anchor)
+        guard anchor.window != nil, model.onNewTabToolbarMenu != nil else { return false }
+        if toolbarMenuPresenter.closeIfOpen(button) { return true }
+        MainRunLoopBlock.perform { [weak self, weak anchor] in
+            guard let self, let anchor, anchor.window != nil,
+                  !anchor.isHiddenOrHasHiddenAncestor, AgentPageDrawnParking.holding(self) == nil,
+                  let context = self.model.onNewTabToolbarMenu?() else { return }
+            _ = self.toolbarMenuPresenter.present(button, context: context, anchor: anchor)
+        }
+        return true
     }
 
     private static func menuBarSubmenu(_ id: NSUserInterfaceItemIdentifier, in menu: NSMenu?) -> NSMenu? {

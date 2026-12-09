@@ -35,6 +35,12 @@ public nonisolated struct BrowserSuggestion: Hashable, Sendable, Identifiable {
     public var inlineCompletable = true
     /// Switch to Tab rows: the tab to reveal.
     public var tabKey: String?
+    /// The typed words this row answers (Chromium's `AutocompleteInput`), set by the suggestion engine for its query:
+    /// the row draws them, or what it adds to them, in the match style (`OmniboxEmphasis`). Empty: no emphasis.
+    public var input = ""
+    /// The typed text itself as an address or a search (Chromium's what-you-typed match): its search names its
+    /// engine, so the row never reads as a copy of the field, and it draws in one weight.
+    public var isWhatYouTyped = false
 
     public var id: String { "\(kind)|\(url.absoluteString)" }
 

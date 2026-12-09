@@ -308,6 +308,9 @@ impl Rejoin {
                     params.insert("approvalPolicy".into(), v.clone());
                 }
                 params.insert("threadId".into(), Value::String(tid.clone()));
+                // The relay consumes this response; the chat already has its history.
+                // Hydrate the native runtime without serializing the full UI transcript.
+                params.insert("excludeTurns".into(), Value::Bool(true));
                 let mut msg = json!({"jsonrpc": "2.0", "id": format!("{OWN_ID}rejoin.{i}"),
                                      "method": "thread/resume", "params": params});
                 with_thread_env(&mut msg, thread_env);

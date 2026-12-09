@@ -129,6 +129,25 @@ pub(crate) async fn hold_for_calm(
     }
 }
 
+/// End `hold` (a wait the watch started on its own) once the owner app is gone (`gone` turns or
+/// is true), as if it ended calm. With the app gone no pane holds a connection, so the swap cuts
+/// nothing a person sees; held on, it lands once the relaunched app's panes have connected again.
+/// Leo's NIGHTLY, 2026-12-08 19Z-21Z: each nightly update quit the app, the new bundle replaced
+/// this daemon, the watch held the swap for load, the app came back 2.5 s later and its version
+/// handoff restarted the daemon under its fresh panes: one drop per update, 4 in 3 h. A daemon no
+/// app owns never sees `gone` turn true, so nothing changes for it.
+pub(crate) async fn until_owner_gone(
+    mut gone: tokio::sync::watch::Receiver<bool>,
+    hold: impl std::future::Future<Output = bool>,
+) -> bool {
+    let left = async move { gone.wait_for(|gone| *gone).await.is_ok() };
+    tokio::select! {
+        biased;
+        true = left => true,
+        held = hold => held,
+    }
+}
+
 /// Run `hold`, a wait the update watch started on its own (the update lock, chat starts, an
 /// overloaded host), unless a client asks for the swap meanwhile ([`request_swap`], `asked`):
 /// `Some` with the hold's answer, or `None` when the ask cut it short. The watch sits in the hold,
@@ -353,14 +372,24 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                     }
                 }
             }
-            if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
+            if !matches!(wake, Wake::Asked)
+                && crate::gauges::host_overloaded()
+                && super::owner_exit::owner_gone()
+            {
+                tracing::info!(
+                    "update: the host is overloaded, but the owner app is gone: swapping now, before its panes connect again"
+                );
+            } else if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
                 tracing::info!(
                     "update: the host is overloaded; holding the swap up to {}s",
                     LOAD_HOLD.as_secs()
                 );
                 match unless_asked(
                     &SWAP_NOW,
-                    hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                    until_owner_gone(
+                        super::owner_exit::gone_watch(),
+                        hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                    ),
                 )
                 .await
                 {

@@ -2,8 +2,10 @@ import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, use
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
 import { labsGateOf } from "../labsGates";
-import { Editor, editorFace } from "../editors/Editor";
-import { MenuFace, SwitchFace, useFaceWake, type WakeHandlers } from "../editors/EditorFace";
+import { Editor } from "../editors/Editor";
+import { editorFace } from "../editors/editorFaceKind";
+import { MenuFace, SwitchFace } from "../editors/EditorFace";
+import { useFaceWake, type WakeHandlers } from "../editors/useFaceWake";
 import { Switch } from "../editors/ToggleEditor";
 import { FONT_PREVIEWS } from "../fontPreviewModel";
 import { Icon } from "../icons";
@@ -14,6 +16,7 @@ import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
 import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
+import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, CloudGitHubLoginRowBody, useLocalGitHubAccountName } from "./CloudGitHubRows";
 import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
@@ -84,8 +87,14 @@ const SettingRowBody = memo(function SettingRowBody({
   const consent = asksConsent(row);
   const [asking, setAsking] = useState(false);
   const isEnglish = locale() === "en";
+  const localGitHubAccount = useLocalGitHubAccountName();
   const titleText = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
-  const summaryText = (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
+  const baseSummaryText =
+    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? (row.summary ? text(row.summary) : null);
+  const summaryText =
+    row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && isEnglish && localGitHubAccount
+      ? `Use @${localGitHubAccount} via this Mac while cmux is open.`
+      : baseSummaryText;
   const frame = useRef<HTMLDivElement | null>(null);
   const lazy = useFaceWake(lazyEditor, frame);
   const face = lazy.live || consent ? null : editorFace(row);
@@ -153,6 +162,7 @@ const SettingRowBody = memo(function SettingRowBody({
           onCancel={() => setAsking(false)}
         />
       )}
+      {row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && <CloudGitHubLoginRowBody />}
       {FONT_PREVIEWS[row.key] && <FontPreview row={row} value={state.value} disabled={disabled} />}
     </RowFrame>
   );
@@ -190,7 +200,7 @@ export function RowFrame({
   /** Outside the search filter: collapsed in place, inert and hidden from assistive technology. */
   filtered?: boolean;
   rowRef?: Ref<HTMLDivElement>;
-  /** A lazy editor's wake (EditorFace.tsx `useFaceWake`): the row's events that draw its editor. */
+  /** A lazy editor's wake (editors/useFaceWake.ts): the row's events that draw its editor. */
   wakeOn?: WakeHandlers;
   children: ReactNode;
   [data: `data-${string}`]: string | undefined;
