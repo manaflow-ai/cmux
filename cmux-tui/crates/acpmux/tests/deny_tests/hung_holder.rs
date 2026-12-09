@@ -267,8 +267,10 @@ async fn supervised_take_over_replaces_a_hung_holder_and_serves() {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let served = status(&dir);
-        if served.status.success() {
-            let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        let said: Value = serde_json::from_slice(&served.stdout).unwrap_or(Value::Null);
+        // `daemon status --json` exits 0 with `"running": false` while the new owner has not
+        // bound yet: only a status that names a pid is an answer.
+        if served.status.success() && !said["pid"].is_null() {
             assert_eq!(said["pid"], owner.id().unwrap(), "the supervised start serves: {said}");
             break;
         }
