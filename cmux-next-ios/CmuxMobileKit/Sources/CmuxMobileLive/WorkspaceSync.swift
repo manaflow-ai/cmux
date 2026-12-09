@@ -401,6 +401,8 @@ public final class WorkspaceSync {
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
         /// The setup asked for the list's first page (`prepare`'s `pages`), not the whole tree.
         var paged = false
+        /// When the setup batch went out (right after its channel opened): the list load's start.
+        var preparedAt: ContinuousClock.Instant = .now
     }
 
     /// Starts `channel`'s client and sends the whole setup in one write (one
@@ -418,6 +420,7 @@ public final class WorkspaceSync {
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
+        let preparedAt = ContinuousClock.now
         // The list's channel is opened with `DeflatedMessage.channelArgs` (LiveCoordinator+Links).
         let client = DaemonClient(channel: channel, orderedEvents: true, compressed: true)
         await client.start()
@@ -447,7 +450,7 @@ public final class WorkspaceSync {
             ConnectTimeline.shared.mark("first_daemon_response")
             return replies
         }
-        return Prepared(client: client, replies: replies, paged: pages)
+        return Prepared(client: client, replies: replies, paged: pages, preparedAt: preparedAt)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
@@ -473,6 +476,8 @@ public final class WorkspaceSync {
         // This line's daemon says what it serves in its own setup answer.
         daemonCapabilities = nil
         self.macID = macID
+        let loads = WorkspaceListLoadRecorder.shared
+        loads.begin(macID: macID, at: prepared.preparedAt)
         let client = prepared.client
         self.client = client
         lastLine = client
@@ -512,7 +517,9 @@ public final class WorkspaceSync {
             if case .failure(let error) = result { return error }
             return nil
         }.first
+        loads.setup(macID: macID, sent: prepared.preparedAt, replies: replies)
         if let error = transportError {
+            loads.finish(macID: macID, outcome: .failed, reason: "setup")
             lastError = LinkController.reason(error)
             identity = nil
             daemonCapabilities = nil
@@ -529,6 +536,7 @@ public final class WorkspaceSync {
             }
             identity = setup.identity
             daemonCapabilities = setup.capabilities
+            loads.capabilities(macID: macID, setup.capabilities ?? [])
             listsKnown = setup.listsKnown
             listsPages = setup.pages
             // A reconnect's list counts a prompt only by its own time (a turn already running
@@ -548,7 +556,9 @@ public final class WorkspaceSync {
                 // into the Mac's a round trip later. The rest (personal rows, rooms; `list-personal`
                 // can be megabytes) is read right after the list, as on every bind. A Mac without
                 // the document answers at once, and its first list is the daemon's order.
+                let documentSent = ContinuousClock.now
                 let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+                loads.read(macID: macID, "sidebar.get", sent: documentSent, bytes: document?.count ?? 0)
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
@@ -566,9 +576,11 @@ public final class WorkspaceSync {
                 await closeFailedClient(client)
                 return
             }
+            loads.mark(macID: macID, .applyStart)
             let next = try await projection.reset(snapshot: snapshot, macID: macID,
                                                   previous: previous,
                                                   agents: agents, activity: activity, arrangement: arrangement)
+            loads.mark(macID: macID, .applyEnd)
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
@@ -583,12 +595,17 @@ public final class WorkspaceSync {
             onTree?(next)
             onTerminalOutput?(nil)
             drain()
+            loads.mark(macID: macID, .live)
+            let rows = next.workspaces.reduce(0) { $0 + ($1.macID == macID ? 1 : 0) }
             // The Mac's own order and pins follow in one more round trip.
             Task {
+                // The load ends once those reads are in: they hold "Updating…" too.
+                defer { loads.finish(macID: macID, outcome: .complete, rows: rows) }
                 guard self.client === client else { return }
                 await refresh()
             }
         } catch {
+            loads.finish(macID: macID, outcome: .failed, reason: "list")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
@@ -1155,6 +1172,7 @@ public final class WorkspaceSync {
     /// no whole tree.
     private func showFirstRows(_ part: DaemonTree, of client: DaemonClient) {
         guard self.client === client, tree == nil, pendingPublication == nil else { return }
+        WorkspaceListLoadRecorder.shared.mark(macID: macID, .firstRows)
         onFirstRows?(part)
     }
 
@@ -1204,9 +1222,15 @@ public final class WorkspaceSync {
         let resume: WholeListResume? = freshResume
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
+        let loadMac = macID
         let page: @Sendable (Data) async throws -> Data = { json in
             let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-            return try await client.requestReceiving("list-workspaces", params: asked).data
+            let sent = ContinuousClock.now
+            let reply = try await client.requestReceiving("list-workspaces", params: asked)
+            WorkspaceListLoadRecorder.shared.request(macID: loadMac, cmd: "list-workspaces", sent: sent,
+                                                     firstByte: reply.firstByteAt, lastByte: reply.receivedAt,
+                                                     wireBytes: reply.wireBytes, bytes: reply.data.count)
+            return reply.data
         }
         return try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first, resume: resume,
                                         macID: macID, saved: saved, firstRows: firstRows, request: page)
@@ -1448,9 +1472,21 @@ public final class WorkspaceSync {
         arrangementStale = false
         // As large as a whole list (1.9 MB on a Mac with a long history): its deadline counts
         // from the last bytes received.
-        let personal = try? await client.requestReceiving("list-personal").data
+        let loads = WorkspaceListLoadRecorder.shared
+        let loadMac = macID
+        let personalSent = ContinuousClock.now
+        let personalReply = try? await client.requestReceiving("list-personal")
+        let personal = personalReply?.data
+        if let personalReply {
+            loads.request(macID: loadMac, cmd: "list-personal", sent: personalSent, firstByte: personalReply.firstByteAt,
+                          lastByte: personalReply.receivedAt, wireBytes: personalReply.wireBytes, bytes: personalReply.data.count)
+        }
+        let layoutSent = ContinuousClock.now
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
+        loads.read(macID: loadMac, "sidebar_layout.get", sent: layoutSent, bytes: layout?.count ?? 0)
+        let documentSent = ContinuousClock.now
         let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        loads.read(macID: loadMac, "sidebar.get", sent: documentSent, bytes: document?.count ?? 0)
         let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }

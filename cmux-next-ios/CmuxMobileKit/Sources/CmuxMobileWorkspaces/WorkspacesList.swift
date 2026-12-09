@@ -1530,7 +1530,12 @@ struct WorkspacesRefreshWatch: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: host.updatesOverRows, initial: true) { _, on in gate.update(down: on) }
+            .onChange(of: host.updatesOverRows, initial: true) { was, on in
+                gate.update(down: on)
+                // The refresh over the rows ended: where "Updating…" goes (shown or not yet past
+                // its quiet bound), the end of each Mac's list load (`WorkspaceListLoad`).
+                if was, !on { WorkspaceListLoadRecorder.shared.updatingCleared() }
+            }
             .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
                                                        partial: host.showsPartialList), initial: true) { _, shown in
                 if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }

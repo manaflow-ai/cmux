@@ -191,6 +191,9 @@ public final class ConnectTimeline: @unchecked Sendable {
     /// Seconds since the process started.
     public var sinceProcessStart: TimeInterval { Date().timeIntervalSince(processStart) }
 
+    /// The current attempt's name: `launch`, or `foreground` after a return to the front.
+    public var attemptName: String { lock.withLock { attempt } }
+
     /// Milliseconds since the current attempt began.
     public var elapsedMillis: Double {
         lock.withLock { Date().timeIntervalSince(attemptStart) * 1000 }

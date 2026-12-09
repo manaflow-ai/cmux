@@ -42,6 +42,9 @@ public actor DaemonClient {
     public private(set) var replyBytes: UInt64 = 0
     /// Bytes of the unterminated line at `buffer`'s start already counted in ``replyBytes``.
     private var partialCounted = 0
+    /// When the line still arriving at `buffer`'s start first showed (its first chunk), for its
+    /// ``ReceivedLine/firstByteAt``.
+    private var partialStartedAt: ContinuousClock.Instant?
     /// An unterminated line longer than this is a reply on its way: tree deltas and the other
     /// events on a list's channel are a few KiB.
     public static let eventSizeBound = 64 * 1024
@@ -68,6 +71,23 @@ public actor DaemonClient {
     public struct ReceivedLine: Sendable {
         public let data: Data
         public let sequence: UInt64
+        /// When the line's first bytes reached this client (nil when they came with its end in
+        /// one read), for the list's load timing (`WorkspaceListLoad`).
+        public var firstByteAt: ContinuousClock.Instant? = nil
+        /// When the line ended.
+        public var receivedAt: ContinuousClock.Instant = .now
+        /// Bytes the line took on the channel: its compressed size when it came deflated, else its
+        /// length and newline.
+        public var wireBytes: Int = 0
+
+        public init(data: Data, sequence: UInt64, firstByteAt: ContinuousClock.Instant? = nil,
+                    receivedAt: ContinuousClock.Instant = .now, wireBytes: Int? = nil) {
+            self.data = data
+            self.sequence = sequence
+            self.firstByteAt = firstByteAt
+            self.receivedAt = receivedAt
+            self.wireBytes = wireBytes ?? data.count + 1
+        }
     }
     public nonisolated let orderedEvents: AsyncStream<ReceivedLine>
     private let orderedContinuation: AsyncStream<ReceivedLine>.Continuation
@@ -475,6 +495,7 @@ public actor DaemonClient {
             }
         }
         guard envelopeIsReply == true else { return }
+        if partialCounted == 0 { partialStartedAt = partialStartedAt ?? .now }
         noteReplyProgress(count - partialCounted)
         partialCounted = count
     }
@@ -524,6 +545,7 @@ public actor DaemonClient {
         let count = buffer.count
         guard count > partialCounted else { return }
         guard count > Self.eventSizeBound || startsReplyWaitedFor() else { return }
+        if partialCounted == 0 { partialStartedAt = partialStartedAt ?? .now }
         noteReplyProgress(count - partialCounted)
         partialCounted = count
     }
@@ -549,7 +571,10 @@ public actor DaemonClient {
     private func route(_ line: Data, counted: Int = 0, wire: Int? = nil) async {
         guard !line.isEmpty else { return }
         sequence += 1
-        let received = ReceivedLine(data: line, sequence: sequence)
+        // A line that was counted while it arrived started then; the next line starts afresh.
+        let firstByteAt = counted > 0 ? partialStartedAt : nil
+        if counted > 0 { partialStartedAt = nil }
+        let received = ReceivedLine(data: line, sequence: sequence, firstByteAt: firstByteAt, wireBytes: wire ?? line.count + 1)
         guard Self.mayBeReply(line),
               let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let id = object["id"] as? String else {
