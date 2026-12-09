@@ -55,6 +55,17 @@ extension TabCell {
     }
 }
 
+extension TabStripView {
+    /// While `selected` stands and the strip slides to it (`standing`, its stand still on its cell): whether a tab is
+    /// drawn before it in the row (nil: not in the row). Nil when it does not stand (`TabOcclusion.update`'s `leads`).
+    func standingSides(_ selected: TabID?) -> ((TabID) -> Bool?)? {
+        guard let selected, let stand = standing, stand.id == selected, cells[selected]?.layer.animation(forKey: stand.key) != nil else { return nil }
+        let row = slotIndex.rowIndex
+        guard let at = row[selected] else { return nil }
+        return { id in row[id].map { $0 < at } }
+    }
+}
+
 /// A tab crossing under the selected tab (Move Tab Left/Right, a reflow, an open or a close)
 /// hides the part under the selected pill. At rest no tab overlaps another, so every mask comes off.
 enum TabOcclusion {
@@ -82,7 +93,16 @@ enum TabOcclusion {
 
     /// The part of a cell `frame` wide to keep visible under `cover` (both in the cell's layer), in the
     /// cell's coordinates: the larger side the pill leaves; nil when the pill does not cover it.
-    static func visible(frame: CGRect, cover: CGRect) -> CGRect? {
+    /// `leads` (the pill is a tab that stands while the strip slides to it, `update`'s `leads`): the cell is drawn before
+    /// the pill (true) or after it (false) and keeps only what is on that side of the pill; nil when all of it is.
+    /// The part kept is a window the cell's own size held at the pill's edge, which slides over the cell as the two
+    /// move: no width is clamped at 0, so the mask is exact between two samples of a path too.
+    static func visible(frame: CGRect, cover: CGRect, leads: Bool? = nil) -> CGRect? {
+        if let leads {
+            let hidden = leads ? frame.maxX - cover.minX : cover.maxX - frame.minX
+            guard hidden > 0.01 else { return nil }
+            return CGRect(x: leads ? -hidden : hidden, y: 0, width: frame.width, height: frame.height)
+        }
         let cover = cover.offsetBy(dx: -frame.minX, dy: -frame.minY).intersection(CGRect(origin: .zero, size: frame.size))
         guard !cover.isNull, cover.width > 0 else { return nil }
         let leading = CGRect(x: 0, y: 0, width: cover.minX, height: frame.height)
@@ -105,7 +125,11 @@ enum TabOcclusion {
     /// keyframes end (then the strip calls this again: at rest no mask is left).
     @MainActor
     /// `settle`: a path that ends within it counts as ended (the strip's move completion).
-    static func update(cells: [TabID: TabCell], selected: TabID?, band: CGFloat, settle: CFTimeInterval = 0.001) -> [TabID: CFTimeInterval] {
+    /// `leads` (`TabStripView.standingSides`): the selected tab stands while the strip slides to it, and this says whether
+    /// a tab is drawn before it (nil: not in the row). Such a tab shows only its own side of the pill, so it comes out
+    /// from under the pill at its full width and none of it shows on the pill's other side.
+    static func update(cells: [TabID: TabCell], selected: TabID?, band: CGFloat, settle: CFTimeInterval = 0.001,
+                       leads: ((TabID) -> Bool?)? = nil) -> [TabID: CFTimeInterval] {
         let now = CACurrentMediaTime()
         guard let selected, let cover = cells[selected], cover.frame.width > 0 else {
             for cell in cells.values { cell.occlude(visible: nil) }
@@ -123,9 +147,9 @@ enum TabOcclusion {
                 continue
             }
             let path = Path(cell, now: now)
-            let end = max(coverPath.end, path.end)
+            let end = max(coverPath.end, path.end), side = leads.flatMap { $0(id) }
             guard end > now + settle else {
-                cell.occlude(visible: visible(frame: cell.frame, cover: pill(cover.frame)))
+                cell.occlude(visible: visible(frame: cell.frame, cover: pill(cover.frame), leads: side))
                 continue
             }
             let times = MotionPath.times(from: now, to: end, count: MotionPath.sampleCount(seconds: end - now))
@@ -133,7 +157,7 @@ enum TabOcclusion {
             let rects = times.enumerated().map { index, time -> CGRect in
                 let last = index == times.count - 1
                 let frame = last ? cell.frame : path.frame(at: time)
-                let rect = visible(frame: frame, cover: pill(last ? cover.frame : coverPath.frame(at: time)))
+                let rect = visible(frame: frame, cover: pill(last ? cover.frame : coverPath.frame(at: time)), leads: side)
                 crossed = crossed || rect != nil
                 return rect ?? CGRect(origin: .zero, size: frame.size)
             }

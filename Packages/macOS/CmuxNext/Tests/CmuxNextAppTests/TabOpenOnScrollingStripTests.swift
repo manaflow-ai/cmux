@@ -14,13 +14,14 @@ import Testing
 ///
 /// Want: on a strip that has to scroll to show it, the new tab stands at its place, full width, inside the strip's
 /// visible bounds, from the first tick, and no other tab jumps on that tick (each starts where it was). Held Cmd-T:
-/// each new tab stands whole at the end, and the one before it slides out from under it on the edge of the tab before
-/// it, with no strip between the two and nothing of it past the new tab's pill. The same for a reopened tab and a
-/// duplicate: the same sync lists them.
+/// each new tab stands whole at the end, and the tabs before it slide out from under it, each at its slot's width on
+/// the edge of the tab before it, with no strip between two of them; of a tab before the standing one only what is
+/// before its start draws (nothing under its pill, nothing between its pill's end and the strip's end). The same for
+/// a reopened tab and a duplicate: the same sync lists them.
 ///
 /// The seam is `TabCloseMotionTests`': the strip in the app's pane content in no window, each 120 Hz tick read from
-/// the layers' animations at the move's begin plus k/120 s. Not asked here: the pixels (what the pill hides of the
-/// tabs under it is `TabOcclusion`'s mask; a film asks that).
+/// the layers' animations at the move's begin plus k/120 s. What draws of a tab the pill covers is read the same way,
+/// from its mask's path (`TabOcclusion`, `drawn`). Not asked here: the pixels (a film asks that).
 @MainActor @Suite(.serialized) struct TabOpenOnScrollingStripTests {
     /// Two device pixels at 2x and a rounding.
     static let edge: CGFloat = 0.75
@@ -103,6 +104,27 @@ import Testing
         rig.pane.layoutSubtreeIfNeeded()
     }
 
+    /// What of `cell` draws at media time `time`, as an x range of the strip: what it shows, cut to its mask (the part
+    /// the selected pill leaves of it, `TabOcclusion`); nil when none of it draws. The strip's own end cuts nothing here.
+    /// Read no earlier than the mask's keyframes begin (later in the same turn than the move's): before them the
+    /// mask's model, its end state, would be read.
+    static func drawn(_ cell: TabCell, at time: CFTimeInterval) -> (minX: CGFloat, maxX: CGFloat)? {
+        let mask = cell.layer.mask
+        var at = time
+        if let mask, let keyed = TabOcclusion.keys.compactMap({ mask.animation(forKey: $0) }).first {
+            at = max(time, mask.convertTime(keyed.beginTime, to: nil))
+        }
+        let shown = TabCloseMotionTests.shown(cell, at: at)
+        var low = shown.x, high = shown.x + shown.width
+        if let mask {
+            let width = MotionPath(mask, "bounds.size").value(at: at).x
+            let start = shown.x + MotionPath(mask, "position").value(at: at).x - mask.anchorPoint.x * width
+            low = max(low, start)
+            high = min(high, start + width)
+        }
+        return high - low > 0.01 ? (low, high) : nil
+    }
+
     /// The ticks of one open: its begin plus k/120 s, to its end.
     static func ticks(from begin: CFTimeInterval) throws -> [CFTimeInterval] {
         let seconds = Motion.tabs.duration(MotionTween.tabOpen, in: nil)
@@ -156,13 +178,13 @@ import Testing
     }
 
     /// Held Cmd-T: a second tab listed while the strip still slides for the first. The second stands whole at the
-    /// end; the first joins the slide from under its pill, on the edge of the tab before it, its own end never left
-    /// of the pill's start (no strip between the two) and, at any width that draws, never past the pill's end
-    /// (nothing of it beside the pill). At its slot at the end, as wide as its slot.
+    /// end; the first joins the slide from under its pill at its slot's width, on the edge of the tab before it, its
+    /// own end never left of the second's start (no strip between the two). Of the first and of the old last tab only
+    /// what is before the second's start draws: nothing under its pill, nothing between its pill's end and the strip's
+    /// end. At its slot at the end.
     ///
-    /// Two adds with no time between them: the tab before the first still ends past the pill's end at the second add
-    /// (the strip's last two insets, where its own end shows), and the first starts on that edge. Its end is then
-    /// held to that edge, not to the pill's.
+    /// Two adds with no time between them: the old last tab is still under the pill at the second add, and the first
+    /// starts on its end, a slot past the second's place.
     ///
     /// Not asked: that the tabs do not jump on the second add's first tick. The strip moves while the second sync
     /// runs, so no sample taken before it stands for that tick.
@@ -191,9 +213,6 @@ import Testing
             let last = try #require(strip.cells[TabID("tab\(Self.count - 1)")], "the old last tab has no cell")
             let earlier = try #require(strip.cells[TabID("tab\(Self.count - 2)")], "the tab before the old last one has no cell")
             let place = second.frame, low = strip.scrollMapping.band, high = strip.viewportWidth
-            let pillEnd = place.maxX - 2 * strip.metrics.tabBackgroundInset
-            let lastAtAdd = TabCloseMotionTests.shown(last, at: begin)
-            let reach = max(pillEnd, lastAtAdd.x + lastAtAdd.width)
 
             let ticks = try Self.ticks(from: begin)
             var off: [String] = []
@@ -210,8 +229,14 @@ import Testing
                 if joined.x + joined.width < new.x - Self.edge {
                     wrong.append(String(format: "the first new tab ends %.1f pt before the second's start", new.x - (joined.x + joined.width)))
                 }
-                if joined.width > Self.edge, joined.x + joined.width > reach + Self.edge {
-                    wrong.append(String(format: "the first new tab ends %.1f pt past the second's pill", joined.x + joined.width - pillEnd))
+                if abs(joined.width - first.frame.width) > Self.edge {
+                    wrong.append(String(format: "the first new tab is %.1f pt wide (its slot: %.1f)", joined.width, first.frame.width))
+                }
+                if let drawn = Self.drawn(first, at: time), drawn.maxX > place.minX + Self.edge {
+                    wrong.append(String(format: "the first new tab draws %.1f pt past the second's start", drawn.maxX - place.minX))
+                }
+                if let drawn = Self.drawn(last, at: time), drawn.maxX > place.minX + Self.edge {
+                    wrong.append(String(format: "the old last tab draws %.1f pt past the second's start", drawn.maxX - place.minX))
                 }
                 if abs(old.x - (older.x + older.width)) > Self.edge {
                     wrong.append(String(format: "the old last tab starts %+.1f pt from the end of the tab before it", old.x - (older.x + older.width)))
@@ -225,6 +250,67 @@ import Testing
             #expect(slotMeets, "the first new tab's slot is \(slot): want it ending where the second starts (\(place.minX))")
             let atRest = abs(rest.x - slot.minX) <= Self.edge && abs(rest.width - slot.width) <= Self.edge
             #expect(atRest, "the first new tab ends the slide at \(rest.x), \(rest.width) pt wide: its slot is \(slot)")
+        }
+    }
+
+    /// Held Cmd-T, three keys with no time between them: the third stands whole at the end, and every tab before it
+    /// slides on at its slot's width, each on the end of the one before it. Of those tabs only what is before the
+    /// third's start draws.
+    ///
+    /// 2026-12-09, held Cmd-T in the app: the earlier new tabs came out from under the pill narrower than their slots,
+    /// titles cut, and grew back. A tab that joined the slide started no wider than the pill hid and grew on the
+    /// tween; the next key slid the strip on while it was still short. It now starts at its slot's width, and what
+    /// the pill covers of it is masked by the side it is drawn on (`TabStripView.standingSides`).
+    @Test func ofThreeTabsListedInARowNoneIsNarrowerThanItsSlotAndOnlyWhatIsBeforeTheThirdDraws() throws {
+        try TabCloseMotionTests.withMotion(reduce: false) {
+            try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
+            let rig = try Self.rig(selected: Self.count - 1)
+            let strip = rig.strip
+            _ = try Self.add(Self.tab("first"), at: Self.count, in: rig)
+            _ = try Self.add(Self.tab("second"), at: Self.count + 1, in: rig)
+            let begin = try Self.add(Self.tab("third"), at: Self.count + 2, in: rig)
+            let third = try #require(strip.cells["third"], "the third new tab has no cell")
+            var before: [(name: String, cell: TabCell)] = []
+            for name in ["tab\(Self.count - 2)", "tab\(Self.count - 1)", "first", "second"] {
+                let cell = try #require(strip.cells[TabID(name)], "tab \(name) has no cell")
+                before.append((name, cell))
+            }
+            let place = third.frame, low = strip.scrollMapping.band, high = strip.viewportWidth
+
+            let ticks = try Self.ticks(from: begin)
+            var off: [String] = []
+            for (k, time) in ticks.enumerated() {
+                var wrong: [String] = []
+                let new = TabCloseMotionTests.shown(third, at: time)
+                let whole = abs(new.x - place.minX) <= Self.edge && abs(new.width - place.width) <= Self.edge
+                let inView = new.x >= low - Self.edge && new.x + new.width <= high + Self.edge
+                if !whole || !inView { wrong.append(String(format: "the third new tab is at %.1f, %.1f pt wide", new.x, new.width)) }
+                var end: CGFloat?
+                for (name, cell) in before {
+                    let shown = TabCloseMotionTests.shown(cell, at: time), slot = cell.frame.width
+                    if abs(shown.width - slot) > Self.edge {
+                        wrong.append(String(format: "%@ is %.1f pt wide (its slot: %.1f)", name, shown.width, slot))
+                    }
+                    if let end, abs(shown.x - end) > Self.edge {
+                        wrong.append(String(format: "%@ starts %+.1f pt from the end of the tab before it", name, shown.x - end))
+                    }
+                    end = shown.x + shown.width
+                    if let drawn = Self.drawn(cell, at: time), drawn.maxX > place.minX + Self.edge {
+                        wrong.append(String(format: "%@ draws %.1f pt past the third's start", name, drawn.maxX - place.minX))
+                    }
+                }
+                if !wrong.isEmpty { off.append(String(format: "tick %2d: ", k) + wrong.joined(separator: "; ")) }
+            }
+            #expect(off.isEmpty, "the third add (its place \(place.minX), \(place.width) pt wide, view \(low) to \(high)) is wrong on \(off.count) ticks:\n\(off.joined(separator: "\n"))")
+            let end = try #require(ticks.last)
+            var unsettled: [String] = []
+            for (name, cell) in before {
+                let rest = TabCloseMotionTests.shown(cell, at: end)
+                if abs(rest.x - cell.frame.minX) > Self.edge || abs(rest.width - cell.frame.width) > Self.edge {
+                    unsettled.append(String(format: "%@ ends the slide at %.1f, %.1f pt wide", name, rest.x, rest.width))
+                }
+            }
+            #expect(unsettled.isEmpty, "\(unsettled.count) tabs do not end the slide at their slots:\n\(unsettled.joined(separator: "\n"))")
         }
     }
 }
