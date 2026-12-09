@@ -361,7 +361,9 @@ class Wiring(unittest.TestCase):
             self.assertNotIn("needs", decide)
             self.assertEqual(runs_on,
                              "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}")
-        self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
+        # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
+        self.assertEqual(job["permissions"].get("issues"), "write")
+        self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
         # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
         text = json.dumps(job)

@@ -77,7 +77,6 @@
   "tests/test_ci_pr_trigger_paths.py": 32.8,
   "tests/test_ci_pull_request_caches_are_read_only.py": 1.6,
   "tests/test_ci_push_trigger_branches.py": 20.3,
-  "tests/test_ci_queue_janitor.py": 0.3,
   "tests/test_ci_quota_hold_gate.py": 62.8,
   "tests/test_ci_r2_cache_public_url.py": 0.2,
   "tests/test_ci_rd_host_macos_route.py": 15.6,

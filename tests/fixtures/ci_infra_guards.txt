@@ -630,6 +630,7 @@ tests/test_seed_zig_package_archives.sh
 tests/test_setup_cmux_tui_rust_cargo_home.sh
 tests/test_shell_guards_reading_changes.py
 tests/test_shell_invocations.py
+tests/test_short_timeout_guard_runs_on_every_pr.py
 tests/test_sign_fetch_published_chromium.py
 tests/test_signer_admission_twin.py
 tests/test_signer_parity_compare.py

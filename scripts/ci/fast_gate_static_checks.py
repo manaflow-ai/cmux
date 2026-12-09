@@ -111,6 +111,19 @@ GUARDS: list[Guard] = [
      ("schemas/settings/", "persisted-formats/", "cmux-tui/persisted-formats/", "cmux-tui/crates/",
       "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py",
       "scripts/ci/fast_gate_static_checks.py")),
+    # 2026-12-09: cmux#78738 fixed a red short-timeout ratchet on feat-cmux-next. Its one run was a step of `pr pipeline
+    # / linux`, which the router starts for some changes only, and that step was red on the base, so each pull request
+    # that added a hit in webviews/src/agent-session/, acpmux or the CmuxNext app merged with its new red excused.
+    # Here it runs on every change to a file it scans, and only finding lines the base does not print fail. The name
+    # is ci-guards.yml's step; the script and allowlist are each tree's own, as for every guard here.
+    ("Validate short timeout ratchet",
+     ["python3", "-I", "scripts/ci/check_short_timeouts.py", "--root", "{root}",
+      "--allowlist", "{root}/tests/short-timeout-allowlist.json"],
+     ("Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/", "Packages/macOS/CmuxNext/Sources/CmuxNextApp/",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextApps/", "cmux-tui/crates/acpmux/src/",
+      "cmux-tui/crates/cmux-tui/src/cli/", "webviews/src/agent-session/", "scripts/ci/check_short_timeouts",
+      "tests/short-timeout-allowlist.json", "tests/test_short_timeout_guard.py",
+      "scripts/ci/fast_gate_static_checks.py")),
 ]
 
 # The CI copy guard (ci/steps.d/ci-copy-of-cmux-infra.toml: a new file under scripts/ci/ or a hand edit of a file

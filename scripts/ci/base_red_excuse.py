@@ -8256,6 +8256,11 @@ def guard_group(repo: str, base: str, name: str, job: dict, head: "FailedView | 
     # to the pull request merely because the constrained replay was cut short.
     charged = head["new"] | head["unknown"] | head["tip"]
     if not charged:
+        # The guard runner can fail its group step while its comparison has already
+        # classified every red step as a base red or a base flake. Keep requiring
+        # named steps, then verify those names against the newest base verdict below.
+        charged = head["base"] | head["flaky"]
+    if not charged:
         raise Refused(f"'{name}': red, but names no red step of its own; nothing to compare with the base")
     found = guard_group_report(repo, base_job, github)
     url = base_run.get("html_url") or f"https://github.com/{repo}/actions/runs/{base_run['id']}"

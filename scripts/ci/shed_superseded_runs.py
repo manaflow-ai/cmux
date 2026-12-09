@@ -4,7 +4,7 @@
 Leo, 2026-11-19: "why are there even 20,000? What are the 20,000 [jobs] doing?" At 20:12Z 28,318 cmux jobs
 were queued, 12,848 of them for commits a newer push on the same branch had already replaced. The janitors
 that should shed them run on Blacksmith labels and queue behind what they would cancel, and
-scripts/ci/queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
+cmux main's queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
 
 One sweep (.github/workflows/ci-shed-superseded-runs.yml, every 10 minutes on an owned runner):
   1. one `git ls-remote --heads` for every branch tip,

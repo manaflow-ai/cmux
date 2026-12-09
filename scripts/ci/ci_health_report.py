@@ -9,8 +9,8 @@ on every main push, reruns of a tree nobody changed -- was found by somebody
 querying the Actions API by hand. This report asks those questions on a
 schedule instead.
 
-It only measures. Cancelling wasted demand is scripts/ci/queue_janitor.py's
-job (#13721); this script deliberately has no write access to runs, and reuses
+It only measures. Cancelling wasted demand is the queue janitor's job (cmux
+main's own queue_janitor.py, #13721; cmux-infra#3254 deleted this tree's copy); this script deliberately has no write access to runs, and reuses
 `parse_time`, `is_macos_job` and `linux_only_workflow_paths` (main's janitor rules)
 helpers rather than restating them.
 
@@ -1184,7 +1184,7 @@ def render_report(
     lines.append("")
     lines.append(
         "_This report only measures. Cancelling wasted demand is the queue janitor's job "
-        "(`scripts/ci/queue_janitor.py`). Thresholds and what to do when one trips: "
+        "(cmux main's `queue_janitor.py`). Thresholds and what to do when one trips: "
         "`docs/ci/health-report.md`._"
     )
     return "\n".join(lines) + "\n"

@@ -6,7 +6,8 @@ scripts/ci/cmux-next-ios-sim.sh --sign-in agent --arg pair-e2e --ref SHA`); the 
 pair-e2e words are reviewed-only, as for `Pair-E2E-Screens`. The phone is not used.
 
 1. A is the rig's tagged Mac app, signed in with the step's agent session. B is a copy of it under a second tag of
-   this run (its own bundle id, control socket, acpmux daemon and hub machine), signed in with the same session.
+   this run (its own bundle id, control socket, acpmux daemon and hub machine), signed in to the same account (the
+   step's agent session, or the CI auth profile's email and password on a VM run).
    A tagged build enrolls in the hub as `<host>-<tag>` (acpmux cli/cloud_join/enroll.rs enroll_name), so A and B are
    two of the account's machines, as two Macs are.
 2. Both daemons enroll; A's `acpmux machine ls` lists B and B's lists A.
@@ -74,7 +75,9 @@ def make_copy(app, tag, tag_b, work):
     plist_path = os.path.join(dest, "Contents/Info.plist")
     info = plistlib.load(open(plist_path, "rb"))
     bundle_a = info.get("CFBundleIdentifier", "")
-    info = _swap(info, tag, tag_b)
+    # reload.sh spells the tag in the bundle id with dots (com.cmuxterm.app.debug.iospair.<hex>.<pid>), and the app
+    # reads its tag, socket and state paths from both: swap both spellings, so B's bundle id names B's tag.
+    info = _swap(_swap(info, tag, tag_b), tag.replace("-", "."), tag_b.replace("-", "."))
     if info.get("CFBundleIdentifier") == bundle_a:  # a bundle id that does not spell the tag
         info["CFBundleIdentifier"] = bundle_a + "b"
     with open(plist_path, "wb") as f:
@@ -308,21 +311,32 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
         with open(os.path.join(b_rig, "cmux-next.json"), "w") as f:
             json.dump({}, f)
         creds = os.path.join(b_rig, "dev-auth.env")
-        os.close(os.open(creds, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
+        with os.fdopen(os.open(creds, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            if "password" in account:  # the CI auth profile's account (a VM run), as the rig writes A's
+                f.write(f"CMUX_UITEST_STACK_EMAIL={account['email']}\nCMUX_UITEST_STACK_PASSWORD={account['password']}\n")
         env_b = {k: v for k, v in exe_env.items() if not k.startswith("CMUX")}
         env_b.update(b_ls_env)
         env_b.update({k: v for k, v in exe_env.items() if k.startswith("CMUX_NEXT_") and k not in b_ls_env})
         env_b.update(CMUX_NEXT_CONFIG_FILE=os.path.join(b_rig, "cmux-next.json"), CMUX_AUTH_CREDENTIALS_FILE=creds,
                      CMUX_NEXT_MOBILE_DEVICE_NAME="0 e2e rig Mac B",
                      CMUX_NEXT_MOBILE_MACHINE_ID=exe_env.get("CMUX_NEXT_MOBILE_MACHINE_ID", "0")[:31] + "b")
-        store = token_store(b_app, b_bundle, b_exe, env_b, account["project"], home)
-        write_session(store, account["refresh_token"])
+        if "refresh_token" in account:  # the step's agent session (cmux-ci run --sign-in agent)
+            store = token_store(b_app, b_bundle, b_exe, env_b, account["project"], home)
+            write_session(store, account["refresh_token"])
         b_proc = launch([b_exe], os.path.join(out, "mac-app-b.log"), env_b)
         if not _wait_for(lambda: b_proc.poll() is None and "error" not in b.rpc("debug.focus", timeout=5), 180):
-            note(f"- move: B ({b_bundle}) never answered on its control socket in 180 s -> FAIL")
+            socks = sorted(glob.glob("/tmp/cmux-debug-*.sock"))
+            try:
+                tail_b = [l.strip()[:200] for l in open(os.path.join(out, "mac-app-b.log"), errors="replace")
+                          if "@" not in l][-6:]
+            except OSError:
+                tail_b = []
+            note(f"- move: B ({b_bundle}) never answered on its control socket {b_sock} in 180 s "
+                 f"(B {'runs' if b_proc.poll() is None else f'exited {b_proc.poll()}'}; sockets {socks}; "
+                 f"its log ends {tail_b}) -> FAIL")
             return False
         b_teardown.remember()
-        note(f"- move: B is a copy of A under tag {tag_b} ({b_bundle}), pid {b_proc.pid}, signed in with the same session")
+        note(f"- move: B is a copy of A under tag {tag_b} ({b_bundle}), pid {b_proc.pid}, signed in to the same account")
 
         made_files = write_harness(sorted({home, os.environ.get("HOME") or home}), fake_agent)
         for s in (a, b):
@@ -444,6 +458,7 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
                     b_proc.wait(15)
                 except subprocess.TimeoutExpired:
                     b_proc.kill()
+        shutil.rmtree(os.path.join(work, "move-b-rig"), ignore_errors=True)  # B's settings and credential file
         for path in made_files:
             try:
                 os.remove(path)

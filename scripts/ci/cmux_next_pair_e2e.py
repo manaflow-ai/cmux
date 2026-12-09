@@ -874,10 +874,7 @@ def main():
                 streams.append(stream)
                 return stream.proc
 
-            if "refresh_token" not in account:
-                note("- move: needs the step's agent session (cmux-ci run --sign-in agent) -> FAIL")
-                move_ok = False
-            else:
+            if account:  # the step's agent session, or the CI auth profile's email and password (a VM run)
                 move_ok = move_leg(mac_app=a.mac_app, tag=tag, mac_bundle=mac_bundle, sock=sock, rpc=rpc, exe_env=env,
                                    account=account, token_store=mac_token_store, write_session=write_mac_session,
                                    step_root=env["CMUX_NEXT_ACPMUX_ROOT"],
