@@ -1,20 +1,23 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { useStableCallback } from "../../../agent-session/acpmux/stableCallback";
-import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
+import { useSettingsRouter, useStore, useRowState, shallowEqual, useDevBuild, useSettingsSelector } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { parseLocation, sectionHref } from "../router";
 import { homes, shownSection } from "../categories";
 import { modelConnectionFocus } from "../sectionQueries";
 import { rowsByKey } from "../schema";
 import { placeCategory, visibleRowSection } from "../search";
-import { managedOf } from "../store";
+import { preparedSearchOptions, usePreparedSearch } from "../preparedSearch";
+import { managedOf, type SettingsState } from "../store";
 import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
 import { TryOnSlot } from "./TryOnBar";
 import { doctorTreatment } from "../customizeDoctor";
-import { buildSidebarSearch, SidebarSearchResults, type SidebarSearchItem } from "./SidebarSearchResults";
+import { SidebarSearchResults } from "./SidebarSearchResults";
+import { buildSidebarSearch, type SidebarSearchItem } from "./sidebarSearch";
 import { SectionList } from "./SectionList";
+import { SearchRehearsal } from "./SearchRehearsal";
 import { ScrollArea } from "../../../ui/ScrollArea";
 import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
@@ -26,6 +29,20 @@ const DoctorNoticeSlot = lazy(() =>
   import("./DoctorNotice").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
 );
 
+/** What the page's frame reads of the store: the read-only notice's parts and the glass switch. */
+const frameSlice = (state: SettingsState) => ({
+  connected: state.connected,
+  loaded: state.loaded,
+  readable: state.readable,
+  glassControls: glassControlsOn(state),
+});
+
+/** What the search's prepared text is built from (usePreparedSearch). */
+const searchSource = (state: SettingsState) => ({ loaded: state.loaded, rows: state.rows, revision: state.revision });
+
+const wholeState = (state: SettingsState) => state;
+const noState = () => null;
+
 /**
  * The page (P1): the search field and the categories (or live ranked search results while typing)
  * in the sidebar at the window's left; the real category page stays visible on the right, jumping
@@ -34,7 +51,10 @@ const DoctorNoticeSlot = lazy(() =>
 export function SettingsApp() {
   const router = useSettingsRouter();
   const store = useStore();
-  const state = useSettingsState();
+  // The page's frame subscribes to the parts it draws, not to the whole store: a host list, Models
+  // or Accounts change renders the card that shows it, not the frame, the sidebar and the route.
+  const frame = useSettingsSelector(frameSlice, shallowEqual);
+  const devBuild = useDevBuild();
   const href = useRouterState({ router, select: (routerState) => routerState.location.href });
   // `app.keyStyle` and `app.shortcutLayout` are this page's own rows: every list on it follows them
   // (the page gets no `display` event), the rows and search field (keyboard.ts) and its listboxes.
@@ -56,6 +76,21 @@ export function SettingsApp() {
   const [query, setFieldQuery] = useState(location.query);
   const written = useRef(location.query);
   const typed = useRef(location.query);
+  // The search's text is built in idle moments, not by the key that starts a search (searchPrepared.test),
+  // then one search is rehearsed unseen, unless a search already ran: the person's, or the one a
+  // route with a query opened (searchRehearsal.test).
+  const warmed = useRef(false);
+  const [rehearsing, setRehearsing] = useState(false);
+  const rehearse = useCallback(() => {
+    if (warmed.current) return;
+    warmed.current = true;
+    if (typed.current === "" && preparedSearchOptions.rehearse) setRehearsing(true);
+  }, []);
+  const endRehearsal = useCallback(() => setRehearsing(false), []);
+  // A query from anywhere (a key, the route) ends a rehearsal: it draws only beside an empty field, and
+  // one hidden by a query would otherwise come back when the field empties.
+  if (rehearsing && query !== "") setRehearsing(false);
+  const prepared = usePreparedSearch(useSettingsSelector(searchSource, shallowEqual), devBuild, rehearse);
   const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
   const routed = useRef(place);
   useEffect(() => {
@@ -77,20 +112,33 @@ export function SettingsApp() {
   );
   const setQuery = (next: string) => {
     typed.current = next;
+    // A search of the person's own warms the code. A rehearsal queued or drawn goes: this update
+    // follows any queued one, and the rehearsal never draws beside a query (below).
+    warmed.current = true;
+    setRehearsing(false);
     setFieldQuery(next);
   };
   const keepSearch = useCallback(() => {
     if (typed.current !== written.current) replaceSearch({ query: typed.current });
   }, [replaceSearch]);
-  const shownQuery = useDeferredValue(query);
+  // Once the search text is prepared, the results draw with the key that asks for them, in one pass
+  // (searchOneCommit.test): they are sidebar rows, and their search costs a fraction of a millisecond.
+  // Before, a key's results draw a pass after its letter: that search builds the text, and the field
+  // shows the letter first (searchPrepared.test). The deferred value is constant once prepared, so a
+  // key then schedules no second pass.
+  const settledQuery = useDeferredValue(prepared ? "" : query);
+  const shownQuery = prepared ? query : settledQuery;
   const searching = shownQuery.trim() !== "" && query.trim() !== "";
+  // The results read the whole state (values, notes, managed keys), so only a search shown follows
+  // every store change; with no search this is null and no store change renders the frame.
+  const searchState = useSettingsSelector(searching ? wholeState : noState);
 
   const sidebarModel = useMemo(
     () =>
-      searching
-        ? buildSidebarSearch(shownQuery, state)
+      searchState
+        ? buildSidebarSearch(shownQuery, searchState)
         : { sections: [], items: [], defaultActiveIndex: 0, totalCount: 0 },
-    [searching, shownQuery, state],
+    [shownQuery, searchState],
   );
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -161,7 +209,7 @@ export function SettingsApp() {
     },
     [router, store, reveal, keepSearch],
   );
-  const section = shownSection(location.section, state.host?.dev_build === true);
+  const section = shownSection(location.section, devBuild);
   const [pageShown, setPageShown] = useState(false);
   useEffect(() => whenPageShown(() => setPageShown(true)), []);
   const [openedOn, setOpenedOn] = useState(section);
@@ -218,7 +266,7 @@ export function SettingsApp() {
   const submit = () => {
     const trimmed = query.trim();
     if (!trimmed) return;
-    const liveModel = shownQuery === query ? sidebarModel : buildSidebarSearch(query, state);
+    const liveModel = shownQuery === query ? sidebarModel : buildSidebarSearch(query, store.getSnapshot());
     const idx = activeIndex ?? liveModel.defaultActiveIndex;
     const chosen = liveModel.items[Math.min(idx, Math.max(0, liveModel.items.length - 1))];
     if (chosen) {
@@ -231,14 +279,15 @@ export function SettingsApp() {
       className="settings"
       ref={keyboardRef}
       data-section-switched={switched ? "" : undefined}
-      data-searching={query !== "" || shownQuery !== "" ? "" : undefined}
       data-page-shown={pageShown ? "" : undefined}
-      data-glass-controls={glassControlsOn(state) ? "" : undefined}
+      data-glass-controls={frame.glassControls ? "" : undefined}
     >
-      <aside className="sidebar">
+      {/* The search's mark sits on the sidebar, not on the page's root: a root attribute restyles the
+          whole page on the key that starts a search and on the one that ends it (searchContained.test). */}
+      <aside className="sidebar" data-searching={query !== "" || shownQuery !== "" ? "" : undefined}>
         <SearchField query={query} onQuery={setQuery} onSubmit={submit} onStep={handleStep} onRest={keepSearch} />
         <ScrollArea fade className="sidebar-scroll" viewportClassName="sidebar-scroll-viewport">
-          {searching ? (
+          {searching && (
             <SidebarSearchResults
               query={shownQuery}
               model={sidebarModel}
@@ -247,14 +296,16 @@ export function SettingsApp() {
               onSelect={handleSelectItem}
               onHover={setActiveIndex}
             />
-          ) : (
-            <SectionList current={section} onSelect={selectSection} />
           )}
+          {/* Hidden, not unmounted, while the results show: the key that ends a search would
+              otherwise mount every category link again (searchKeepsList.test). */}
+          <SectionList current={section} onSelect={selectSection} hidden={searching} />
         </ScrollArea>
+        {rehearsing && query === "" && <SearchRehearsal onDone={endRehearsal} />}
       </aside>
       <main className="content" ref={content}>
         <div className="column">
-          <ReadOnlyNotice connected={state.connected} loaded={state.loaded} readable={state.readable} />
+          <ReadOnlyNotice connected={frame.connected} loaded={frame.loaded} readable={frame.readable} />
           <TryOnSlot />
           {doctorTreatment() === "banner" && (
             <Suspense fallback={null}>

@@ -55,10 +55,18 @@ enum BrowsingDataClear {
                             defaultRange: HistoryRange) throws {
         // An incognito window's tab names no profile (its data goes with the window): never the default's.
         let named = invocation.target?.kind == .browserProfile || invocation["browserProfile"] != nil
-        if !named, let (tab, _) = context.focusedBrowserTab(), context.services.cache.browserTabs.isIncognitoTab(tab.id) {
-            throw ActionFailure.invalidTarget(BrowserProfileAppStrings.incognitoTab)
+        let targetTab = invocation.target.flatMap { $0.kind == .tab ? context.services.cache.tabModel($0.id) : nil }
+        if !named {
+            let tabID = targetTab?.id ?? context.focusedBrowserTab()?.0.id
+            if let tabID, context.services.cache.browserTabs.isIncognitoTab(tabID) {
+                throw ActionFailure.invalidTarget(BrowserProfileAppStrings.incognitoTab)
+            }
         }
-        let profile = try context.browserProfile(invocation).engineProfile
+        let profile: BrowserProfileID = if !named, let targetTab {
+            context.services.browserProfiles.engineProfile(for: targetTab, incognito: false)
+        } else {
+            try context.browserProfile(invocation).engineProfile
+        }
         let range = invocation["range"]?.stringValue.flatMap(HistoryRange.init(rawValue:)) ?? defaultRange
         clear(kinds, of: profile, in: range, context.services)
     }

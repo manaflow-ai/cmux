@@ -61,4 +61,10 @@ public nonisolated struct AgentPaneOpenTab: Equatable, Sendable {
     /// (Lawrence 2026-11-11: "we should instead just open it as replacement of current page, so a
     /// navigation"). `newTab.picksFollowLinks` still sends terminals and chats where links go.
     public var navigatesInPlace: Bool { kind == .browser && !beside && !keep }
+
+    /// Whether this pick, on a page beside a lone chat, docks the chat left so the pick's pane is the column on its
+    /// right (main pane layout): a terminal, or a browser asked for in a new tab. A navigation docks nothing: the
+    /// address loads in the page's tab beside the chat's, as a lone chat's New Browser Tab stays a tab in its pane
+    /// (#49625; Lucas 2026-12-05: "it opens as a split to my 1st tab"). Nor do the create buttons or a setup action.
+    public var docksLoneChat: Bool { !keep && !inPlace && !navigatesInPlace }
 }

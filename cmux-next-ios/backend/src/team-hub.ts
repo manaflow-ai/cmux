@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import { primaryProject, type Caller } from "./auth.ts"
+import { ALIVE_WITHIN_MS, macVerdict } from "./connectivity-alerts.ts"
 import type { CachedIce } from "./ice.ts"
 import type { Env } from "./env.ts"
 import { MAILBOX_PENDING_LIMIT, MAILBOX_TTL_MS, MAILBOX_PAGE } from "./push.ts"
@@ -32,6 +33,11 @@ export interface Attachment {
   ingress?: Ingress
   /** The peer relay this Mac socket offers (`peer_relay`, PROTOCOL.md "Peer relays"): in its presence while it is open. */
   peerRelay?: { url: string; atMs: number }
+  /**
+   * The `awake` this Mac socket's team last heard in a `presence` frame (null: unknown), so the hub tells the team
+   * when it flips (`announceFlips`) and says nothing otherwise. Absent until a frame was built for the socket.
+   */
+  announcedAwake?: boolean | null
 }
 
 /**
@@ -278,6 +284,15 @@ export interface MacPresence {
   /** The peer relay the Mac offers its owner's other devices (PROTOCOL.md "Peer relays"); only while `online`. */
   peerRelay?: PeerRelayOffer
   /**
+   * The hub's verdict on whether the online Mac is awake (PROTOCOL.md "Mac liveness"), by the rule the incident desk
+   * uses (`macVerdict`): true when its open socket sent an application ping within ALIVE_WITHIN_MS, false when it
+   * pings but went quiet (asleep: the socket is half open), null when it never pinged (a host that predates the
+   * pings, or a connect that has not pinged yet). Only while `online`.
+   */
+  awake?: boolean | null
+  /** How long ago (ms, at most LAST_PING_AGE_CAP_MS) the open socket's last application ping was; absent when it never pinged. */
+  lastPingAgeMs?: number
+  /**
    * Why the Mac went offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"): only for an offline
    * Mac, and for an online one whose half-open socket said `sleep` (asleep). Absent when it went away without saying.
    */
@@ -317,6 +332,12 @@ export const FRESH_MS = 18_000
  * offline, last seen when it was last heard.
  */
 export const GONE_MS = 90_000
+
+/** The flip alarm comes this long after the verdict can change, so a ping that was in flight is counted. */
+export const FLIP_GRACE_MS = 1_000
+
+/** `lastPingAgeMs` never says more than this: a Mac quiet this long is gone (GONE_MS) or asleep for a good while. */
+export const LAST_PING_AGE_CAP_MS = 10 * 60_000
 
 /** A device registration as the Worker hands it to the hub (POST /v1/devices). */
 export interface HubDevice {
@@ -538,8 +559,9 @@ export class TeamHub extends DurableObject<Env> {
       else await tx.delete("turn-credentials")
     })
     const reapAt = this.reapSilentMacs(Date.now())
+    const flipAt = this.announceFlips(Date.now())
     const standbyAt = this.reapSilentStandby(Date.now())
-    const next = Math.min(iceUntil ?? Infinity, reapAt ?? Infinity, standbyAt ?? Infinity)
+    const next = Math.min(iceUntil ?? Infinity, reapAt ?? Infinity, flipAt ?? Infinity, standbyAt ?? Infinity)
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
 
@@ -583,6 +605,56 @@ export class TeamHub extends DurableObject<Env> {
     return next
   }
 
+  /**
+   * Tells the team when an open Mac socket's verdict changed from what it last heard (PROTOCOL.md "Mac liveness"):
+   * awake to asleep (no ping within ALIVE_WITHIN_MS, the socket still half open), or, when the hub happens to be
+   * awake, asleep to awake again. The frame is the ordinary `presence` (its `awake` and `lastPingAgeMs`). Returns when
+   * the next awake-to-asleep flip could be, for the alarm; undefined when none can or nobody is listening.
+   *
+   * This adds no wake of its own beyond one alarm chain, and only while a phone socket of the Mac's team is open
+   * (a hub with no phone listening schedules exactly what it did before): the alarm that was already armed for the
+   * reap, and the ones `armFlip` adds, each compute the verdicts of the open Mac sockets and send nothing when nothing
+   * flipped. A Mac that never pinged has no verdict to flip.
+   */
+  private announceFlips(now: number): number | undefined {
+    let next: number | undefined
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = this.attach(ws)
+      if (!att || att.kind !== "mac" || att.replaced || ws.readyState !== WebSocket.OPEN) continue
+      const { awake } = this.liveness(ws, now)
+      if (awake === null) continue
+      if ((awake === false) !== (att.announcedAwake === false)) {
+        const mac = this.macRow(att.deviceId)
+        if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId, now) }))
+      }
+      const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime()
+      if (awake && pinged !== undefined && this.listening(att.teamId)) next = Math.min(next ?? Infinity, pinged + ALIVE_WITHIN_MS + FLIP_GRACE_MS)
+    }
+    return next
+  }
+
+  /** Whether a phone socket of `teamId` is open: someone is there to hear a Mac fall asleep. */
+  private listening(teamId: string): boolean {
+    return this.ctx.getWebSockets().some((ws) => {
+      const att = this.attach(ws)
+      return !!att && att.kind === "phone" && !att.replaced && att.teamId === teamId && ws.readyState === WebSocket.OPEN
+    })
+  }
+
+  /** Arms the alarm that checks the team's Macs for a flip, when a phone is listening (called when a socket joins). */
+  private async armFlip(teamId: string) {
+    if (!this.listening(teamId)) return
+    let at: number | undefined
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = this.attach(ws)
+      if (!att || att.kind !== "mac" || att.replaced || att.teamId !== teamId || ws.readyState !== WebSocket.OPEN) continue
+      // The last ping when there is one, else the connect: a Mac that connected and pinged by then is checked then.
+      const heard = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? att.connectedAt
+      if (heard) at = Math.min(at ?? Infinity, heard + ALIVE_WITHIN_MS + FLIP_GRACE_MS)
+    }
+    if (at !== undefined) await this.armReap(Math.max(at, Date.now() + FLIP_GRACE_MS))
+  }
+
   /** Closes every standby socket not heard for ``GONE_MS`` (4005 `silent`), and returns when the next one would be. */
   private reapSilentStandby(now: number): number | undefined {
     let next: number | undefined
@@ -599,7 +671,7 @@ export class TeamHub extends DurableObject<Env> {
     return next
   }
 
-  /** Makes sure an alarm comes by `at` (a Mac socket's reap deadline), keeping an earlier one. */
+  /** Makes sure an alarm comes by `at` (a Mac socket's reap or flip deadline), keeping an earlier one. */
   private async armReap(at: number) {
     const current = await this.ctx.storage.getAlarm()
     if (current === null || current > at) await this.ctx.storage.setAlarm(at)
@@ -1409,6 +1481,8 @@ export class TeamHub extends DurableObject<Env> {
     this.setAttach(server, { ...att, connectedAt: Date.now() })
     this.live.set(att.deviceId, server)
     if (att.kind === "mac") await this.armReap(Date.now() + GONE_MS)
+    // A phone listening (or a Mac for a phone already listening): look for the Mac falling asleep (`announceFlips`).
+    await this.armFlip(att.teamId)
     if (att.kind === "mac") {
       this.sql.exec(
         `INSERT INTO macs (device_id, name, owner_user_id, owner_project_id, team_id, last_seen_at, model_kind) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1763,11 +1837,12 @@ export class TeamHub extends DurableObject<Env> {
     return rows.map((r) => this.presence(r.device_id)!)
   }
 
-  private presence(deviceId: string): MacPresence | undefined {
+  private presence(deviceId: string, now: number = Date.now()): MacPresence | undefined {
     const r = this.macRow(deviceId)
     if (!r) return undefined
     const ws = this.open(deviceId)
-    const quietMs = ws ? this.quietMs(ws, Date.now()) : undefined
+    const quietMs = ws ? this.quietMs(ws, now) : undefined
+    const live = ws ? this.liveness(ws, now) : undefined
     const standby = this.standbySocket(deviceId) !== undefined
     // What the Mac said before it let go: for an offline Mac, and for an online one only when it said `sleep` (its socket
     // stays half open while it sleeps). A `quit` still on an open socket is the moment before its close.
@@ -1782,10 +1857,23 @@ export class TeamHub extends DurableObject<Env> {
       machineId: r.machine_id ?? null,
       kind: r.model_kind ?? null,
       ...(quietMs !== undefined ? { quietMs } : {}),
+      ...(live ? { awake: live.awake, ...(live.lastPingAgeMs !== undefined ? { lastPingAgeMs: live.lastPingAgeMs } : {}) } : {}),
       ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {}),
       ...(standby ? { standby: true } : {}),
       ...(reason ? { offlineReason: reason, ...(r.offline_at ? { offlineAt: new Date(r.offline_at).toISOString() } : {}) } : {})
     }
+  }
+
+  /**
+   * The verdict on an open Mac socket at `now`, by the rule the incident desk uses (`macVerdict`, within
+   * ALIVE_WITHIN_MS). Only this socket speaks: an earlier socket's last ping says nothing about one that just
+   * connected, and a connect alone proves nothing (a dark wake), so a socket that has not pinged is `null`.
+   */
+  private liveness(ws: WebSocket, now: number): { awake: boolean | null; lastPingAgeMs?: number } {
+    const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? null
+    const verdict = macVerdict({ connected: true, lastPingAt: pinged, pings: pinged !== null }, now - ALIVE_WITHIN_MS)
+    const awake = verdict === "awake" ? true : verdict === "mac_asleep" ? false : null
+    return { awake, ...(pinged !== null ? { lastPingAgeMs: Math.min(LAST_PING_AGE_CAP_MS, Math.max(0, now - pinged)) } : {}) }
   }
 
   /**
@@ -1798,9 +1886,12 @@ export class TeamHub extends DurableObject<Env> {
     return heard > 0 ? Math.max(0, now - heard) : undefined
   }
 
-  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, peerRelay, offlineReason, offlineAt}`. */
-  private presenceOf(deviceId: string) {
-    const p = this.presence(deviceId)!
+  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, awake, lastPingAgeMs, peerRelay, offlineReason, offlineAt}`. */
+  private presenceOf(deviceId: string, now: number = Date.now()) {
+    const p = this.presence(deviceId, now)!
+    // What the team hears now is what `announceFlips` compares against.
+    const ws = p.online ? this.open(deviceId) : undefined
+    if (ws && p.awake !== undefined && this.attach(ws).announcedAwake !== p.awake) this.setAttach(ws, { ...this.attach(ws), announcedAwake: p.awake })
     return {
       deviceId: p.deviceId,
       name: p.name,
@@ -1809,6 +1900,8 @@ export class TeamHub extends DurableObject<Env> {
       ...(p.machineId ? { machineId: p.machineId } : {}),
       ...(p.kind ? { kind: p.kind } : {}),
       ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
+      ...(p.awake !== undefined ? { awake: p.awake } : {}),
+      ...(p.lastPingAgeMs !== undefined ? { lastPingAgeMs: p.lastPingAgeMs } : {}),
       ...(p.peerRelay ? { peerRelay: p.peerRelay } : {}),
       ...(p.standby ? { standby: true } : {}),
       ...(p.offlineReason ? { offlineReason: p.offlineReason, ...(p.offlineAt ? { offlineAt: p.offlineAt } : {}) } : {})

@@ -162,6 +162,8 @@ final class TerminalDemoDriver {
         if selected.contains("kbshell") { await keyboardOverShell() }
         if selected.contains("findlower") { await findThenLowerKeyboard() }
         if selected.contains("historyfling") { await historyFling() }
+        if selected.contains("photos") { await photoLibrary(keyboard: false) }
+        if selected.contains("photoskb") { await photoLibrary(keyboard: true) }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
@@ -565,6 +567,34 @@ final class TerminalDemoDriver {
         await wait(1.2)
         model.controller?.hideKeyboard()
         await wait(1.5)
+    }
+
+    /// `photos`, `photoskb` (opt-in): the composer's photo library opened and closed twice, as the attach menu's
+    /// Photo Library does (`showPhotoPicker`), with the keyboard down (`photos`) or up (`photoskb`); the first open
+    /// builds the lazy picker. PhotosPickerSlideUITests reads each sheet from the sheet trace. It goes around the menu:
+    /// in the simulator the attach menu ignores XCUITest's tap on its items, on the base as well
+    /// (PhotosPickerFirstTapUITests, T53).
+    private func photoLibrary(keyboard: Bool) async {
+        for open in ["first", "later"] {
+            if model.keyboardVisible != keyboard {
+                if keyboard { model.toggleKeyboard() } else { model.hideKeyboard() }
+                await wait(1.5)
+            }
+            if open == "first" {
+                // The composer has been on screen 10 s and more: the test reads the photo library count here,
+                // while the note still says so. The note changes in the same turn as the request below.
+                model.demoNote = "photos ready"
+                await wait(4)
+            }
+            mark("photo library \(open), keyboard \(keyboard ? "up" : "down")")
+            model.demoNote = "photos \(open)"
+            model.showPhotoPicker = true
+            // Held past the sheet's settling: a fresh simulator's first system picker can be slow to come up.
+            await wait(6)
+            model.showPhotoPicker = false
+            await wait(2)
+        }
+        model.demoNote = "photos done"
     }
 
     private func attachments() async {

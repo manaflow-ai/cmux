@@ -1014,6 +1014,16 @@ unsafe extern "C" fn on_dialog_dropped(_: *mut c_void, browser: c_int, token: i6
 }
 
 /// A find result of the running search (`rb.find.result` when it moved).
+/// The page's background facts changed (the shim's page reader, at load and
+/// when the page changes them): `rb.page` with the page's own background when
+/// the color it resolves to moved (`page_color.rs`).
+unsafe extern "C" fn on_page_colors(_: *mut c_void, browser: c_int, facts: *const c_char) {
+    let Some(color) = text(facts).as_deref().and_then(crate::page_color::background) else {
+        return;
+    };
+    page_changed(browser, PageChange::Background(color));
+}
+
 unsafe extern "C" fn on_find_result(
     _: *mut c_void,
     browser: c_int,
@@ -1292,6 +1302,7 @@ pub fn run(argv: &mut [*mut c_char], opts: Options) -> i32 {
         on_text_input: Some(on_text_input),
         on_dialog_dropped: Some(on_dialog_dropped),
         on_find_result: Some(on_find_result),
+        on_page_colors: Some(on_page_colors),
     };
     // SAFETY: argv, the strings and the callbacks outlive the call.
     unsafe {

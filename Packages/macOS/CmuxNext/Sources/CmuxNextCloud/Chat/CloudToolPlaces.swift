@@ -5,6 +5,9 @@
 /// chat's own Terminal never lands in a stale pane. `Pane` is held weakly: a pane closed meanwhile is no place.
 @MainActor
 public final class CloudToolPlaces<Pane: AnyObject> {
+    // A generic main-actor class: its isolated deinit crashes the Release optimizer (#23050).
+    nonisolated deinit {}
+
     /// A kept place: the pane the open came from, where in it, and what runs once the tab is made (a New Tab page
     /// closing itself).
     public struct Held {

@@ -18,12 +18,12 @@ import "./annotations.css";
 
 const EDITOR_WIDTH = 294;
 const FIELD_INSET = 16;
-let canvas: HTMLCanvasElement | undefined;
-const measureCanvas = () => (canvas ??= document.createElement("canvas"));
+/** The text row: one 24 px line per line typed, 10 above and 10 below (44 for one line), at most 4 lines. */
+const EDITOR_LINE = 24;
 const EDITOR_COLLAPSED = 44;
-const EDITOR_EXPANDED = 120;
-/** Edit mode: the text row is 36 tall, the Delete, Cancel and Save row 52 (88 in all). */
-const EDITOR_FOOTER = 44;
+const EDITOR_MAX_LINES = 4;
+/** Edit mode: the text row is 36 tall, the button row 44: 8 above the 28 px buttons, 8 under them (80 in all). */
+const EDITOR_FOOTER = 36;
 const GAP = 8;
 const HIGHLIGHT = "cmux-response-annotation";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -449,17 +449,21 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
 }) {
   const [value, setValue] = useState(annotation.annotation ?? "");
   const [commandHeld, setCommandHeld] = useState(false);
-  const [multiline, setMultiline] = useState(false);
+  const [lines, setLines] = useState(1);
+  const multiline = lines > 1;
   const field = useRef<HTMLTextAreaElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   // The words as typed, for handlers bound before the next draw.
   const valueRef = useRef(value);
   useHighlight(hidden ? undefined : marker.range);
 
-  const height = (multiline ? EDITOR_EXPANDED : EDITOR_COLLAPSED) + (mode === "edit" ? EDITOR_FOOTER : 0);
+  const footer = mode === "edit" ? EDITOR_FOOTER : 0;
+  const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
 
   // Place: 8 px above the selection (and above its marker when the editor would cover it), flipped
-  // below when there is no room, inside the surface's band.
+  // below when one line has no room, inside the surface's band. The side comes from the one-line
+  // height, so a line typed grows the editor away from the selection and never flips it (Lucas,
+  // 2026-12-06: "adding a single line completely layout shifts").
   const bounds = surface.bounds(doc, marker.range.startContainer);
   const clip = surface.clip(doc, marker.range.startContainer);
   // The comment's words start where the selected words start (the field's 16 px inset).
@@ -470,8 +474,9 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const coversMarker = marker.x + HALF > left && marker.x - HALF < left + EDITOR_WIDTH;
   const spanTop = coversMarker ? Math.min(marker.selection.top, marker.y - HALF) : marker.selection.top;
   const spanBottom = marker.selection.bottom;
-  let top = spanTop - GAP - height;
-  if (top < clip.top + GAP && spanBottom + GAP + height <= clip.bottom - GAP) top = spanBottom + GAP;
+  const oneLine = EDITOR_COLLAPSED + footer;
+  const below = spanTop - GAP - oneLine < clip.top + GAP && spanBottom + GAP + oneLine <= clip.bottom - GAP;
+  let top = below ? spanBottom + GAP : spanTop - GAP - height;
   top = Math.max(clip.top + GAP, Math.min(top, clip.bottom - GAP - height));
 
   const close = () => {
@@ -507,15 +512,17 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     field.current?.setSelectionRange(end, end);
   }, [focusTick]);
 
-  // One line until the words pass the field's width (measured in its own font) or hold a break.
+  // The lines the words take at the field's width: measured wrapped at no height, before the paint.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
-    if (value.includes("\n")) return setMultiline(true);
-    const context = measureCanvas().getContext("2d");
-    if (!context) return setMultiline(false);
-    context.font = getComputedStyle(node).font;
-    setMultiline(context.measureText(value).width > node.clientWidth);
+    const { whiteSpace, height: shown } = node.style;
+    node.style.whiteSpace = "pre-wrap";
+    node.style.height = "0px";
+    const taken = node.scrollHeight;
+    node.style.whiteSpace = whiteSpace;
+    node.style.height = shown;
+    setLines(Math.max(1, Math.round(taken / EDITOR_LINE)));
   }, [value]);
 
   // Escape anywhere (no menu or dialog open) acts as it does in the field; a press outside keeps or
@@ -561,7 +568,9 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   });
 
   const modifier = isMac ? "⌘" : "Ctrl+";
-  const canSend = Boolean(store.send) && mode === "create";
+  // ⌘Return sends in both modes; an opened annotation also shows Send beside Save (Lucas, 2026-12-06:
+  // "introduce send button to individual annotations (keep save there too)").
+  const canSend = Boolean(store.send);
   const sending = commandHeld && canSend;
   return (
     <Surface
@@ -576,7 +585,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
         if (event.animationName === "cv-annotation-shake") event.currentTarget.removeAttribute("data-shake");
       }}
     >
-      <div className="cv-annotation-editor__body" style={{ height: height - (mode === "edit" ? EDITOR_FOOTER : 0) }}>
+      <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
         <textarea
           ref={field}
           className="cv-annotation-editor__field"
@@ -616,7 +625,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
         ) : null}
       </div>
       {mode === "edit" ? (
-        <div className="cv-annotation-editor__footer">
+        <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
           <Button
             bare
             className="cv-annotation-editor__delete"
@@ -644,6 +653,17 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           >
             {labels.save}
           </Button>
+          {canSend ? (
+            <Button
+              bare
+              className="cv-annotation-editor__send"
+              title={`${labels.send} ${modifier}⏎`}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={sendNow}
+            >
+              {labels.send}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </Surface>

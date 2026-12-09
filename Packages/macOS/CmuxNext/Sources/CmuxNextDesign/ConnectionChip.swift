@@ -1,6 +1,7 @@
 public import CmuxNextDesignTokens
 public import SwiftUI
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// A connection state drawn as a small chip over the content, never a row or a sentence that pushes it (Leo,
 /// 2026-11-21: "typically for these connection indicstors you can just put a small unobtrusive thing somewhere
@@ -22,6 +23,7 @@ public struct ConnectionChip: View {
     }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         Label(word, systemImage: symbol)
             .labelStyle(.titleAndIcon)
             .font(Font(Typography.system(size: TypeScale.caption, weight: TypeScale.emphasis)))

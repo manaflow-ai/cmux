@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { resolveCloudEnvironmentForStart } from "./cloudOptions/envQuick";
+import { CLOUD_V2_OPTION } from "./cloudV2Moves";
 import {
   cloudV2Machine,
   cloudV2PendingChip,
   CLOUD_V2_HARNESS,
   cloudV2BrowserOpen,
+  cloudV2TerminalName,
   cloudV2TerminalOpen,
   cloudV2Meta,
   cloudV2Model,
@@ -16,6 +19,7 @@ import {
   type CloudV2Port,
   cloudV2ModelUnnamed,
   cloudV2ToolCommand,
+  cloudV2Stage,
 } from "./cloudV2";
 
 type Opened = Parameters<CloudV2Port["open"]>;
@@ -88,6 +92,58 @@ test("on: a Cloud send opens a chat on the bridge harness with the picks, then s
     ],
   ]);
   expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
+});
+
+test("on: a Cloud v2 start with no explicit environment auto-attaches the matching project environment synchronously", async () => {
+  const environments = [
+    {
+      id: "env_default",
+      scope: "personal" as const,
+      name: "Default",
+      is_default: true,
+      setup_script: null,
+      env_vars: [],
+      secrets: [],
+      network: { mode: "full" as const, package_managers: true, domains: [] },
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      updated_by: "u1",
+    },
+    {
+      id: "env_hq",
+      scope: "personal" as const,
+      name: "cmuxterm-hq",
+      is_default: false,
+      setup_script: null,
+      env_vars: [{ name: "APP_MODE", value: "preview" }],
+      secrets: [],
+      network: { mode: "full" as const, package_managers: true, domains: [] },
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      updated_by: "u1",
+    },
+  ];
+  const v2 = port({
+    resolveEnvironment: (cwd, repo) => resolveCloudEnvironmentForStart(environments, cwd, repo),
+  });
+  const start = cloudV2Start(v2.value);
+  await start({ task: "check env", cwd: "/Users/cmux/manaflow/cmuxterm-hq", harness: "claude" }, "k1");
+  expect(v2.opened[0]![2].options[CLOUD_V2_OPTION.environment]).toBe("env_hq");
+
+  // Unmatched folder with an empty Default sends no unnecessary cloud_environment override.
+  await start({ task: "plain", cwd: "/Users/cmux/manaflow/other-repo", harness: "claude" }, "k2");
+  expect(v2.opened[1]![2].options[CLOUD_V2_OPTION.environment]).toBeUndefined();
+
+  // Explicit environment always wins over folder auto-match.
+  await start(
+    { task: "explicit", cwd: "/Users/cmux/manaflow/cmuxterm-hq", environment: "env_explicit", harness: "claude" },
+    "k3",
+  );
+  expect(v2.opened[2]![2].options[CLOUD_V2_OPTION.environment]).toBe("env_explicit");
+
+  // Configured Default (vars/secrets/script/limited network) IS sent when no project-specific env matches.
+  const withDefaultVars = [{ ...environments[0]!, env_vars: [{ name: "GLOBAL_FLAG", value: "1" }] }, environments[1]!];
+  expect(resolveCloudEnvironmentForStart(withDefaultVars, "/Users/cmux/manaflow/other-repo")).toBe("env_default");
 });
 
 test("on: a start with no folder, or a repository with no folder on this Mac, opens in no folder", async () => {
@@ -338,6 +394,49 @@ test("a v2 chat's machine reads as a machine record: its size by name and number
   ).toEqual({ id: "", name: "4xl", stage: "", size: { cpu: 64 } });
 });
 
+// https://github.com/manaflow-ai/cmux/issues/76198: Session Info read Waking for a chat whose machine ran. The control
+// plane's thread statuses are starting, ready, working, idle and error (protocol ThreadInfo); ready and working were
+// unknown here, and a start's stage outlived the start.
+test("a v2 machine's state follows the thread's real statuses: ready, working and idle are awake, never Waking", () => {
+  expect(cloudV2Stage({ status: "ready" })).toBe("ready");
+  expect(cloudV2Stage({ status: "working" })).toBe("ready");
+  expect(cloudV2Stage({ status: "idle" })).toBe("ready");
+  // A stage left over from the start never makes a running thread's machine read as waking.
+  expect(cloudV2Stage({ status: "working", stage: "harness" })).toBe("ready");
+  expect(cloudV2Stage({ status: "ready", stage: "machine" })).toBe("ready");
+  expect(cloudV2Stage({ status: "error" })).toBe("failed");
+  // Starting: on its way up only while the start gets the machine; past that the machine is awake.
+  expect(cloudV2Stage({ status: "starting", stage: "machine" })).toBe("creating");
+  expect(cloudV2Stage({ status: "starting", stage: "clone" })).toBe("ready");
+  expect(cloudV2Stage({ status: "starting", stage: "harness" })).toBe("ready");
+  expect(cloudV2Stage({ status: "starting" })).toBe("creating");
+  expect(cloudV2Stage({ status: "starting" }, "ready")).toBe("ready");
+  // The listed machine says when it paused under an idle thread; a working thread's machine is up whatever it says.
+  expect(cloudV2Stage({ status: "idle" }, "paused")).toBe("paused");
+  expect(cloudV2Stage({ status: "working" }, "paused")).toBe("ready");
+  expect(cloudV2Stage(undefined, "paused")).toBe("paused");
+});
+
+test("a v2 chat's machine is named by the account's list: its real name and state, its size from the bridge", () => {
+  const t = (key: string) => ({ "cloudV2.machine.size.sm": "Small" })[key] ?? key;
+  const summary = {
+    harness: "cloud-v2",
+    cloudV2: { machineId: "m_7", status: "idle", size: { id: "sm", vcpu: 2, memGiB: 4, diskGiB: 20 } },
+  };
+  const listed = [
+    { id: "m_1", name: "machine-1", stage: "ready" },
+    { id: "m_7", name: "machine-3", stage: "paused", size: { cpu: 2, memoryMb: 4096, diskMb: 20480 } },
+  ];
+  expect(cloudV2Machine(summary, t as never, "Cloud", listed)).toEqual({
+    id: "m_7",
+    name: "machine-3",
+    stage: "paused",
+    size: { cpu: 2, memoryMb: 4096, diskMb: 20480 },
+  });
+  // Not listed (yet): the size's word names it, and the thread's status says its state.
+  expect(cloudV2Machine(summary, t as never, "Cloud", [listed[0]!])).toMatchObject({ name: "Small", stage: "ready" });
+});
+
 test("a command typed for a v2 chat's terminal rides to the bridge as --run, in the argv and in the typed line", () => {
   const cloudV2 = {
     machineId: "m_1",
@@ -411,6 +510,17 @@ test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named,
   // No shell to open yet, or not a v2 chat: nothing.
   expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2: {} }, "Cloud")).toBeUndefined();
   expect(cloudV2TerminalOpen({ harness: "claude", cloudV2: { terminal: "term" } }, "Cloud")).toBeUndefined();
+});
+
+test("a v2 chat's Cloud terminal tab is named after its project, as a local terminal is", () => {
+  const cloudV2 = { machineId: "m_1", terminal: "term --thread th_1" };
+  const open = (cwd?: string) => cloudV2TerminalOpen({ harness: "cloud-v2", cwd, cloudV2 }, "Cloud")?.machine.name;
+  expect(open("/Users/me/manaflow/cmuxterm-hq")).toBe("cmuxterm-hq");
+  expect(open("/home/cmux/manaflow/cmuxterm-hq/")).toBe("cmuxterm-hq");
+  // No project of its own: the machine's name, as before.
+  for (const cwd of [undefined, "", "/home/cmux", "/root", "/Users/me", "/home/cmux/chats/th_1"])
+    expect(open(cwd)).toBe("Cloud");
+  expect(cloudV2TerminalName("/home/cmux/chats/folders/s_1/site")).toBe("site");
 });
 
 test("the App's native opens name the tool, the chat and a browser's web address", () => {

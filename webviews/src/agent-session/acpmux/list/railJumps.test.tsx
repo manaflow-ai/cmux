@@ -787,21 +787,3 @@ test("a pending tick whose rows render before the read answers lands with the an
   expect(highlighted).toEqual(["user-4"]);
   expect(writers()).toEqual(["anchor"]);
 });
-
-test("the full-height map: a click on a reply's mark puts the reply at the landing through the engine", async () => {
-  (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "full" };
-  const view = await mount({ rows: rowsOf(22) });
-  const rail = doc.querySelector<HTMLElement>(".acpmux-scrollmap")!;
-  const replies = [...rail.querySelectorAll<HTMLElement>('.acpmux-scrollmap__mark[data-kind="agent"]')];
-  expect(replies).toHaveLength(22);
-  // A mark is drawn 5 px over its place on the rail; jsdom lays nothing out, so the rail's top is 0.
-  const y = Number(/translateY\(([-\d.]+)px\)/.exec(replies[5]!.style.transform)![1]) + 5;
-  expect(view.drawn("t5-answer")).toBe(false);
-  const writers = traceWrites();
-  await pointer("pointerdown", rail, { clientY: y, pointerId: 1 });
-  await pointer("pointerup", rail, { clientY: y, pointerId: 1 });
-  expect(writers()).toEqual(["anchor"]);
-  await settle();
-  expect(view.screenY("t5-answer")).toBe(LANDING_OFFSET);
-  expect(writers()).toEqual(["anchor"]);
-});

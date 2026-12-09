@@ -106,6 +106,18 @@
       "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
       "after_minutes": 5
     },
+    "CI_OVERFLOW_LINUX_L": {
+      "fallback": "unset by default, so the Rust build jobs that read it run on the cmux-linux literal",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_XL": {
+      "fallback": "unset by default, so the Rust build jobs that read it run on the cmux-linux literal",
+      "after_minutes": 5
+    },
+    "CI_GATE_LINUX": {
+      "fallback": "unset by default, so the gate jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal",
+      "after_minutes": 5
+    },
     "CI_FORK_LINUX_RUNNER": {
       "fallback": "another runner pool",
       "after_minutes": 5,
@@ -353,8 +365,20 @@
       "fallback": "another runner pool",
       "after_minutes": 10
     },
-    "SIGNER_HANDOFF_RUNNER": {
-      "fallback": "none by design: unset skips the one-shot job (its if: needs the variable), and the keys must land on the one signing Mac named, so no other pool may take it",
+    "CI_OVERFLOW_LINUX_L": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_XL": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CMUX_TUI_NIGHTLY_RUNNER": {
+      "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-gcp-nightly-x64 pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CMUX_TUI_PUBLISH_RUNNER": {
+      "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-gcp-nightly-x64 pool label; a rerun attempt takes cmux-linux",
       "after_minutes": 5
     }
   },
@@ -511,6 +535,36 @@
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
     },
+    "cmux-macos-vm-1": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-2": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-3": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-4": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-5": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
     "cmux-lawrence-2": {
       "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
       "after_minutes": 10,
@@ -624,6 +678,78 @@
       "array_pin": "glaeda-runner-",
       "constrained_by": "Kept in the maintainers' notes.",
       "empty_falls_back_to": "recover-nightly-next-notarization reads sign_owned only on the current attempt, then falls back to glaeda-trusted-next-signing. verify-recovered-nightly-next reads the build runner picker, then vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
+    },
+    "nightly.yml:runner-preflight.vm_host_0": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_1": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_2": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_3": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_4": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_5": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
     }
   }
 }

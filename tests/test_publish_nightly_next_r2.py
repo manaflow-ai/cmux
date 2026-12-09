@@ -56,6 +56,10 @@ class SignatureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write(self, name: str, text: str) -> Path:
         path = Path(self.dir.name) / name
@@ -81,11 +85,88 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(r2.signature([unsigned], dmg, out), 1)
         self.assertFalse(out.exists())
 
+    def test_archive_adds_sha256_and_signed_at_and_rejects_mismatch_or_partial_pq(self) -> None:
+        dmg = "cmux-nightly-next-macos-arm64-200.dmg"
+        payload = b"cmux archive bytes for sha256 check"
+        archive = Path(self.dir.name) / dmg
+        archive.write_bytes(payload)
+        f = self.write("appcast-arm64.xml", feed((200, GH + dmg, len(payload))))
+        out = Path(self.dir.name) / f"{dmg}.signature.json"
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, signed_at=1_796_500_000), 0)
+        data = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(data["sha256"], hashlib.sha256(payload).hexdigest())
+        self.assertEqual(data["signedAt"], 1_796_500_000)
+        self.assertNotIn("pqSignature", data)
+
+        # Archive length mismatch, invalid name, malformed inline PEM (no secret leak), and partial PQ options fail closed.
+        archive.write_bytes(payload + b"tampered")
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, signed_at=1_796_500_000), 1)
+        archive.write_bytes(payload)
+        self.assertEqual(r2.signature([f], "../evil.dmg", out, archive=archive, signed_at=1_796_500_000), 1)
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, pq_key_id="k1"), 1)
+        self.assertEqual(r2.signature([f], dmg, out, archive=archive, pq_key_pem="  ", pq_key_id="k1"), 1)
+        self.assertEqual(r2.signature([f], dmg, out, pq_key_pem="-----BEGIN PRIVATE KEY-----\n", pq_key_id="k1"), 1)
+        with self.assertRaises(RuntimeError) as ctx:
+            r2.sign_mldsa87(b"msg", "SUPER_SECRET_INLINE_KEY_LEAK_TEST\nLINE2")
+        self.assertNotIn("SUPER_SECRET_INLINE_KEY_LEAK_TEST", str(ctx.exception))
+
+    def test_mldsa87_hybrid_signing_roundtrip_when_openssl_supports_mldsa87(self) -> None:
+        import base64
+        import shutil
+        openssl = None
+        for cand in (os.environ.get("CMUX_OPENSSL_BIN", "").strip(),
+                     "/opt/homebrew/opt/openssl@4/bin/openssl",
+                     "/opt/homebrew/opt/openssl@3/bin/openssl",
+                     shutil.which("openssl") or ""):
+            if cand and os.path.isfile(cand):
+                probe = subprocess.run([cand, "list", "-signature-algorithms"], capture_output=True, text=True)
+                if probe.returncode == 0 and "ML-DSA-87" in probe.stdout:
+                    openssl = cand
+                    break
+        if openssl is None:
+            self.skipTest("OpenSSL with ML-DSA-87 not installed")
+        root = Path(self.dir.name)
+        priv, pub = root / "mldsa87.priv.pem", root / "mldsa87.pub.pem"
+        subprocess.run([openssl, "genpkey", "-algorithm", "ML-DSA-87", "-out", str(priv)], check=True)
+        subprocess.run([openssl, "pkey", "-in", str(priv), "-pubout", "-out", str(pub)], check=True)
+        dmg = "cmux-nightly-next-macos-arm64-200.dmg"
+        payload = b"cmux nightly-next hybrid ML-DSA-87 archive payload"
+        archive = root / dmg
+        archive.write_bytes(payload)
+        f = self.write("appcast-arm64.xml", feed((200, GH + dmg, len(payload))))
+        out = root / f"{dmg}.signature.json"
+        for key_arg in (str(priv), priv.read_text(encoding="utf-8")):
+            self.assertEqual(
+                r2.signature([f], dmg, out, archive=archive, pq_key_pem=key_arg,
+                             pq_key_id="sparkle-pq-2026-12", signed_at=1_796_500_123, openssl_bin=openssl),
+                0,
+            )
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["pqAlgorithm"], "ML-DSA-87")
+            self.assertEqual(data["pqKeyId"], "sparkle-pq-2026-12")
+            sig_bytes = base64.b64decode(data["pqSignature"])
+            self.assertEqual(len(sig_bytes), 4627)
+            msg = r2.canonical_pq_message(dmg, len(payload), data["sha256"], 1_796_500_123, "sig")
+            msg_file, sig_file = root / "msg.bin", root / "sig.bin"
+            msg_file.write_bytes(msg)
+            sig_file.write_bytes(sig_bytes)
+            ok = subprocess.run([openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", str(pub),
+                                 "-in", str(msg_file), "-sigfile", str(sig_file)], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            msg_file.write_bytes(msg + b"x")
+            bad = subprocess.run([openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", str(pub),
+                                  "-in", str(msg_file), "-sigfile", str(sig_file)], capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+
 
 class RewriteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.dict(os.environ, ENV)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -133,6 +214,10 @@ class FeedWriteCase(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = mock.patch.dict(os.environ, ENV)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -864,6 +949,10 @@ class ReadbackTests(unittest.TestCase):
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_SPARKLE_PQ_")}
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for patcher in (mock.patch.dict(os.environ, ENV), mock.patch.object(r2, "guard_key", lambda key: None),
                         mock.patch.object(r2, "_sleep", lambda seconds: None)):
             patcher.start()
@@ -903,6 +992,38 @@ class ReadbackTests(unittest.TestCase):
     def test_a_public_base_serving_another_length_fails(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "serves"):
             self.upload_storing(b"the built dmg", public=3)
+
+    def test_a_transient_public_length_mismatch_does_not_repeat_readback(self) -> None:
+        size = self.path.stat().st_size
+        digest = r2.file_sha256(self.path)
+        key = ENV["NIGHTLY_NEXT_R2_PREFIX"] + self.path.name
+        with mock.patch.object(r2.subprocess, "run") as write, \
+                mock.patch.object(r2, "stored_digest", return_value=(size, digest)) as readback, \
+                mock.patch.object(r2, "public_length", side_effect=[size - 1, size]) as public:
+            self.assertIn(self.path.name, r2.upload_one(self.path))
+        write.assert_called_once()
+        self.assertIn("--write-once", write.call_args.args[0])
+        readback.assert_called_once_with(key)
+        url = BASE + "/" + self.path.name
+        self.assertEqual(public.call_args_list, [mock.call(url), mock.call(url)])
+
+    def test_a_transient_readback_failure_is_retried(self) -> None:
+        calls = 0
+
+        def fake_run(args, *rest, **kwargs):
+            nonlocal calls
+            if "--download-to" in args:
+                calls += 1
+                if calls == 1:
+                    raise subprocess.CalledProcessError(1, args)
+                Path(args[args.index("--download-to") + 1]).write_bytes(b"the built dmg")
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(r2.subprocess, "run", fake_run), \
+                mock.patch.object(r2, "public_length", lambda url, attempts=5: len(b"the built dmg")), \
+                mock.patch.dict(os.environ, {"CMUX_R2_VERIFICATION_RETRY_DELAY": "0"}):
+            self.assertIn("SHA-256", r2.upload_one(self.path))
+        self.assertEqual(calls, 2)
 
     def test_a_failed_readback_fails(self) -> None:
         def fake_run(args, *rest, **kwargs):

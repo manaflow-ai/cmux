@@ -295,6 +295,67 @@ describe("cmux.watch: typed errors", () => {
   })
 })
 
+describe("cmux.watch: github.pulls says why in one short line", () => {
+  // Leo, 2026-12-05: "sidebar "my pull requests" odd, not good". His local My pull requests app ran
+  // sandboxed, so the gh gateway refused it, and the section told him to connect GitHub.
+  const sandboxed = { ok: false, body: { code: "scope.missing", message: "the app runs sandboxed: no network", retryable: false } }
+
+  test("a sandboxed install says Run sandboxed, not connect GitHub, and asks no public API", async () => {
+    const host = new FakeHost(section("github.pulls", `{ roles: ["author"] }`))
+    host.handlers["integration.request"] = () => sandboxed
+    host.mount("m", "render")
+    await host.settle()
+    expect(host.eval("[w().status, w().error.code, w().error.details.sandboxed]")).toEqual(["error", "scope.missing", true])
+    const message = String(host.eval("w().error.message"))
+    expect(message).toContain("Run sandboxed")
+    expect(message).not.toContain("Connect GitHub")
+    expect(reads(host, "net.fetch")).toBe(0)
+  })
+
+  test("a sandboxed install with a login set still says Run sandboxed", async () => {
+    const host = new FakeHost(section("github.pulls", `{ login: "octo", roles: ["author"] }`))
+    host.handlers["integration.request"] = () => sandboxed
+    host.handlers["net.fetch"] = () => sandboxed
+    host.mount("m", "render")
+    await host.settle()
+    expect(String(host.eval("w().error.message"))).toContain("Run sandboxed")
+  })
+
+  test("no gh sign-in and no login says to sign in, in one line", async () => {
+    const host = new FakeHost(section("github.pulls"))
+    host.handlers["integration.request"] = () => ({ ok: false, body: { code: "integration.unavailable", message: "GitHub is not signed in on this machine (gh auth login), or gh did not answer" } })
+    host.mount("m", "render")
+    await host.settle()
+    expect(host.eval("w().error.message")).toBe("Sign in to GitHub: run gh auth login.")
+  })
+
+  test("a busy gateway is retried on the gateway, not reported as signed out", async () => {
+    const host = new FakeHost(section("github.pulls", `{ login: "octo" }`))
+    host.handlers["integration.request"] = () => ({ ok: false, body: { code: "app.limit", message: "too many GitHub reads in flight", retryable: true } })
+    host.mount("m", "render")
+    await host.settle()
+    expect(host.eval("w().error.code")).toBe("app.limit")
+    expect(reads(host, "net.fetch")).toBe(0)
+  })
+
+  test("every refusal fits one sidebar line", async () => {
+    const answers = [
+      { code: "scope.missing", message: "the app runs sandboxed: no network" },
+      { code: "scope.missing", message: "a preview runs without grants" },
+      { code: "integration.unavailable", message: "no gh" }
+    ]
+    for (const body of answers) {
+      const host = new FakeHost(section("github.pulls"))
+      host.handlers["integration.request"] = () => ({ ok: false, body: { ...body, retryable: false } })
+      host.mount("m", "render")
+      await host.settle()
+      const message = String(host.eval("w().error.message"))
+      expect(message.includes("\n")).toBe(false)
+      expect(message.length).toBeLessThanOrEqual(80)
+    }
+  })
+})
+
 describe("cmux.watch: github.pulls reader", () => {
   test("merges roles by id, keeps why each PR is listed, newest first", async () => {
     const host = new FakeHost(section("github.pulls"))

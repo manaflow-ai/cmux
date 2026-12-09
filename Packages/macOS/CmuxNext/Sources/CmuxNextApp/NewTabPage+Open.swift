@@ -64,7 +64,7 @@ extension NewTabPage {
         // A moved page (another pane, workspace or window) acts in the pane that shows it now; it
         // opened its pick in the pane it left, or nowhere once that pane closed. Its folder stays
         // the one the page shows (`page.cwd`), as a split's page does.
-        let machineID = pane.daemon.machineID, cloud = CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: services)
+        let machineID = pane.daemon.machineID, cloud = CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: services)
         var handler = Self.handler(services, cwd: cwd) { [weak pane, weak services] key, request in
             guard let target = services.flatMap({ Self.hosting(key, $0, onMachine: machineID) }) ?? pane else { return }
             if let cloud, Self.opensOnCloud(request, chat: cloud, in: target, services: target.services, close: closingPage(key, in: target)) { return }
@@ -101,8 +101,10 @@ extension NewTabPage {
         // Skip a second `showNow` when `openAgentTab`'s `apply` already presented this tab.
         let selectedKey = pane.stripModel.selectedID?.rawValue
         let alreadyShown = selectedKey != nil && selectedKey != beforeKey && pane.currentTabKey == selectedKey && pane.view.hostsContent
-        let showedSpare = alreadyShown || (pane.selectedContentIsAlive && services.presentation.showNow(pane))
-        if showedSpare {
+        let wasAlive = alreadyShown || pane.selectedContentIsAlive
+        // Present New Tab synchronously even on cold opens so its native omnibar swaps atomically with the strip pill.
+        let showedNow = alreadyShown || services.presentation.showNow(pane)
+        if showedNow {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
         } else {
@@ -110,7 +112,7 @@ extension NewTabPage {
             BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }
             CATransaction.commit()
         }
-        services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
+        services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && wasAlive, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
                                            milliseconds: NewTabSparePool.milliseconds(since: start), refit: spare?.refit == true))
         fillPaletteActions(services)
     }
@@ -153,7 +155,7 @@ extension NewTabPage {
         // A page beside a lone chat, the main pane: the pick takes the page's place, then the chat docks left and the
         // pick's pane is the column on its right, as for a link (Leo 2026-10-30: "not to open it up in the
         // main pane").
-        let docksChat = !keep && !request.inPlace && Self.docksChat(pane) // the create buttons dock nothing either
+        let docksChat = !keep && request.docksLoneChat && Self.docksChat(pane) // not a navigation, nor the create buttons
         let close: @MainActor (SurfaceID) -> Void = { [weak pane] surface in
             guard !keep else { return }
             closeFrame.scheduleFrame { BenchSpans.measure("newTab.closePage") { pane?.close([StripTabID(key)]) } }
@@ -214,7 +216,7 @@ extension NewTabPage {
         let services = pane.services, chat = (machine: pane.daemon.machineID, key: key) // chat: the Cloud v2 chat a machine terminal opens from
         let closePage = closesPage ? closingPage(key, in: pane) : {}
         // `after`: a kept place's own follow-up (its New Tab page closing), once the tab is in the pane.
-        let makeTab: CloudFrontedChats.HeldMake = { target, placed, after in
+        let makeTab: CloudChatFocus.HeldMake = { target, placed, after in
             let landed: @MainActor (SurfaceID) -> Void = { surface in
                 placed?(surface)
                 closePage()
@@ -239,7 +241,7 @@ extension NewTabPage {
             }
         }
         let make: LinkOpener.Make = { makeTab($0, $1, nil) }
-        if request.cloudTerminal != nil, CloudFrontedChats.placeHeldTerminal(ofChat: key, services: services, make: makeTab) { return } // asked for from a machine tab: in its pane
+        if request.cloudTerminal != nil, CloudChatFocus.placeHeldTerminal(ofChat: key, services: services, make: makeTab) { return } // asked for from a machine tab: in its pane
         services.linkOpener.open(from: pane, kind: request.kind.rightColumnKind, opening: .tool, make)
     }
 
@@ -284,7 +286,7 @@ extension NewTabPage {
             services.pages.register(WebPageTab(.nativeNewTab, symbol: "square.grid.2x2", title: Strings.untitledBrowser,
                                                view: { [weak services] key in services?.paneController(showingTab: key).map { nativeView(key, in: $0) } }))
         }
-        let cloud = CloudFrontedChats.cloudChat(shownBy: pane.selectedTab, services: services)
+        let cloud = CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: services)
         let opened = services.pages.open(.nativeNewTab, in: pane.pane.id, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
                                          window: services.windowController(showing: pane))
         Self.recordCloudOrigin(opened, cloud: cloud, services: services)
@@ -359,7 +361,7 @@ extension NewTabPage {
         }
         guard let request = NewTabSubmit.nativeRequest(text: trimmed, kind: kind, search: search, cwd: cwd,
                                                        resolver: page.services.cache.suggestionEngine.resolver) else { return false }
-        let besidePage = ChatColumnPlacement.keepsNewTabPage(in: page) || Self.docksChat(page) || (!request.navigatesInPlace && key.map { Self.opensBeside($0, in: page, kind: request.kind) } == true)
+        let besidePage = ChatColumnPlacement.keepsNewTabPage(in: page) || (request.docksLoneChat && Self.docksChat(page)) || (!request.navigatesInPlace && key.map { Self.opensBeside($0, in: page, kind: request.kind) } == true)
         if request.kind.opensBesideChat && besidePage { return servicesOpenNativeTool(request, from: page) }
         switch (request.kind, request.text.isEmpty) {
         case (.terminal, _): page.newTerminalTab(cwd: cwd, typing: nativeTerminalTyping(request))

@@ -162,31 +162,22 @@ import Testing
         LinkFileArtifactSource(macName: "Studio", baseDirectory: "/Users/me", availableCapacity: { _ in Int64.max }) { link }
     }
 
-    @Test func aRefusedReadExplainsWhy() async {
-        let link = OneChannelLink(RefusingChannel(refusal: LinkError(code: "forbidden", message: "path is outside the workspace roots")))
-        let source = Self.source(link)
-        do {
-            _ = try await source.load(TerminalArtifact(reference: "/tmp/sample.md", kind: .markdown))
-            Issue.record("a refused read must not load")
-        } catch let error as ArtifactUnavailable {
-            #expect(error.message == "sample.md is outside the folders Studio shares with this phone. "
-                + "Open a workspace in that folder on the Mac, or add it in Settings › General › Chats › Chat Folders.")
-        } catch {
-            Issue.record("unexpected \(error)")
-        }
-    }
-
-    @Test func aMacSharingNoFoldersSaysSo() async {
-        let link = OneChannelLink(RefusingChannel(refusal: LinkError(code: "forbidden", message: "no workspace roots are shared")))
-        let source = Self.source(link)
-        do {
-            _ = try await source.load(TerminalArtifact(reference: "notes.md", kind: .markdown))
-            Issue.record("a refused read must not load")
-        } catch let error as ArtifactUnavailable {
-            #expect(error.message == "Studio isn't sharing folders with this phone. "
-                + "Open a workspace in that folder on the Mac, or add it in Settings › General › Chats › Chat Folders.")
-        } catch {
-            Issue.record("unexpected \(error)")
+    /// T45 (Aziz: "Everything should be allowed by default."): the phone asks the Mac for any path
+    /// (outside a workspace folder too) and shows an older Mac's refusal as it comes, with no
+    /// phone-side "folders this Mac shares" rule or Chat Folders steps.
+    @Test func aRefusedReadShowsTheMacsOwnWords() async {
+        for refusal in ["path is outside the workspace roots", "no workspace roots are shared"] {
+            let channel = RefusingChannel(refusal: LinkError(code: "forbidden", message: refusal))
+            let source = Self.source(OneChannelLink(channel))
+            do {
+                _ = try await source.load(TerminalArtifact(reference: "/tmp/sample.md", kind: .markdown))
+                Issue.record("a refused read must not load")
+            } catch let error as ArtifactUnavailable {
+                #expect(error.message == refusal)
+                #expect(!error.message.contains("Chat Folders"))
+            } catch {
+                Issue.record("unexpected \(error)")
+            }
         }
     }
 

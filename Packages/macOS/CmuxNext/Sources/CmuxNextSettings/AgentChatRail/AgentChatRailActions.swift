@@ -57,7 +57,7 @@ public final class AgentChatRailActions {
         }
     }
 
-    /// The chat's edge shows the rail or the full map (`agentPane.display.minimap` is not `off`).
+    /// The chat's edge shows the rail (`agentPane.display.minimap` is not `off`).
     static func isMinimapShown(_ display: AgentPaneDisplaySetting) -> Bool {
         display.values["agentPane.display.minimap"] != .string("off")
     }

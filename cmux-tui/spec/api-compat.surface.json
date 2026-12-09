@@ -16541,6 +16541,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/pane_id": {
+        "ty": "string",
+        "nullable": true
+      },
       "/ratio": {
         "ty": "float32",
         "nullable": true
@@ -18820,6 +18824,10 @@
       "/generation": {
         "ty": "string",
         "required": true
+      },
+      "/hand_listener_to": {
+        "ty": "string",
+        "nullable": true
       },
       "/if_idle": {
         "ty": "boolean"

@@ -39,7 +39,7 @@ import Testing
             ("nope", "Hi", [], "Enter a valid email address."),
             ("you@example.com", "  ", [], "Enter a message before sending."),
             ("you@example.com", String(repeating: "a", count: 4_001), [], "Your message is too long."),
-            ("you@example.com", "Hi", Array(repeating: "/tmp/a.png", count: 11), "You can attach up to 10 images."),
+            ("you@example.com", "Hi", Array(repeating: "/tmp/a.png", count: 11), "You can attach up to 10 files."),
         ]
         for item in cases {
             await #expect(throws: ControlError(code: "invalid_params", message: item.message)) {

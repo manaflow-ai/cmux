@@ -35,7 +35,7 @@ export type ListKeys = {
 
 /// `toLatest`: what End and Cmd-Down do besides moving focus to the last row (Jump to latest's move).
 export function useListKeys(
-  engine: ListEngine,
+  engine: Pick<ListEngine, "node" | "scrollToRow">,
   view: {
     rows: readonly AcpmuxRow[];
     sessionId: string | undefined;

@@ -302,10 +302,13 @@ test("an effort sent with a model that has no effort levels is not applied, and 
   expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { model: "particle-ai/particle-1" })).toEqual([]);
   expect(await applyWant(e.set as never, e.st as never, HARNESSES.claude, { effort: "medium" })).toEqual([]);
   expect(e.sent).toEqual([{ configId: "model", value: "particle-ai/particle-1" }]);
-  // A session that never had efforts still says so when one is asked for.
+  // A harness whose efforts go with the model (a session that never had them, as a resumed one): still no error.
   const d = { st: { configOptions: [structuredClone(model)] as never[] }, set: a.set };
-  expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
-  expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { model: "particle-ai/particle-1", effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
+  expect(await applyWant(d.set as never, d.st as never, HARNESSES.claude, { effort: "medium" })).toEqual([]);
+  // Any other harness that never had efforts still says so when one is asked for.
+  const plain = { ...HARNESSES.claude, effortsByModel: undefined } as never;
+  const f = { st: { configOptions: [structuredClone(model)] as never[] }, set: a.set };
+  expect(await applyWant(f.set as never, f.st as never, plain, { effort: "medium" })).toEqual(["Claude Code: could not set effort medium: this harness has no effort picker"]);
 });
 
 // ---------- what the composer renders ----------
@@ -641,6 +644,27 @@ test("a start with its own env runs on the warm process where the adapter takes 
   expect(codex.ready).toBe(1);
   expect(said(await turn(own, "hi"))).toBe("hi");
   expect(readFileSync(join(dir, "log"), "utf8")).not.toContain("session-env ");
+});
+
+test("a start whose env the machine already runs with takes the warm session as it is: no new session", async () => {
+  // A machine passes its machine env with every start; the agent was launched with that same env.
+  const h = makeHost("", { ROUTE_TOKEN: "t" });
+  h.fill(1);
+  await until(() => h.ready === 1);
+  const s = await open(h, { env: { ROUTE_TOKEN: "t" } });
+  expect(s.warmHit).toBe(true);
+  expect(said(await turn(s, "hi"))).toBe("hi");
+  let log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l === "session/new").length).toBe(1); // the warm one only
+  expect(log).not.toContain("session/close");
+  expect(log.some((l) => l.startsWith("session-env "))).toBe(false);
+
+  // Only what differs is the session's own env.
+  await until(() => h.ready === 1);
+  const t = await open(h, { env: { ROUTE_TOKEN: "t", ROUTE_URL: "u" } });
+  expect(said(await turn(t, "hi"))).toBe("hi");
+  log = readFileSync(join(h.dir, "log"), "utf8").split("\n");
+  expect(log.filter((l) => l.startsWith("session-env ")).map((l) => l.split(" ")[2])).toEqual(["ROUTE_URL"]);
 });
 
 test("a start that arrives while the warm instance is still being made waits for it: one adapter, not two", async () => {

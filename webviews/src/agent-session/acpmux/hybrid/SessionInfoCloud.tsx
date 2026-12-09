@@ -64,12 +64,15 @@ export type SessionInfoCloudControl = {
 export function MachinePlaceStatus({
   control,
   moveLine = true,
+  gateLine = true,
 }: {
   control: SessionInfoCloudControl;
   moveLine?: boolean;
+  /// The gate's line (what a move to Cloud needs); none where the row offers no move.
+  gateLine?: boolean;
 }) {
   const t = useT();
-  const gate = machinePlaceGate(control.blocked);
+  const gate = gateLine ? machinePlaceGate(control.blocked) : undefined;
   const move = control.move;
   return (
     <>
@@ -194,10 +197,13 @@ export function SessionInfoCloudRows({
   control,
   look = "where",
   toggleLook = "rainbow",
+  runsOn = true,
 }: {
   control: SessionInfoCloudControl;
   look?: SessionInfoCloudLook;
   toggleLook?: HybridLook;
+  /// Whether Runs On's menu (Local, Auto, Cloud: a move of the chat) is drawn.
+  runsOn?: boolean;
 }) {
   const t = useT();
   const { view } = control;
@@ -238,7 +244,7 @@ export function SessionInfoCloudRows({
           )}
         </li>
       )}
-      {(look === "where" || !setLit) && !control.modes?.length && (
+      {runsOn && (look === "where" || !setLit) && !control.modes?.length && (
         // The row itself opens the menu, as the Environment list's other action rows (the folder,
         // Share Screen) are whole-row buttons; the choice is its muted end value, as the machine
         // row's kind (cmux#56150: a ghost pill here drew WebKit's bezel, the pane has no ui.css).

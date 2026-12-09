@@ -14,7 +14,11 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "daemon")
 @Observable
 public final class WorkspaceSync {
     public private(set) var tree: DaemonTree? {
-        didSet { tabsBySurface = nil }
+        didSet {
+            tabsBySurface = nil
+            // A program ended lately: the list without its tab may be its close (`noteExitCloses`).
+            if !exitedSurfaces.isEmpty, let oldValue, let tree { noteExitCloses(from: oldValue, to: tree) }
+        }
     }
     public private(set) var identity: String?
     /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line), nil until
@@ -33,6 +37,10 @@ public final class WorkspaceSync {
     /// with (`bind(_:macID:cached:owner:)`: the coordinator's link), so a loss is credited to the
     /// link its channel was on, not to whichever link serves the Mac when it is said.
     @ObservationIgnored var onChannelLost: (@MainActor (_ owner: any MacLink) -> Void)?
+    /// Why the Mac closed the channel last lost (``DaemonClient/closedBy``), read with `onChannelLost`: a real link
+    /// opens the channel and the Mac's host then refuses it with a code (`unpaired`, `unavailable`), so a refusal
+    /// comes as a loss, not as a failed open. Nil when the Mac said nothing, and from the next bind on.
+    @ObservationIgnored public private(set) var lostTo: LinkError?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// The first rows of a line's first list, while its later pages are read (`WholeListPages`): a
@@ -45,6 +53,17 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
     @ObservationIgnored public var onNotification: (@MainActor (NotificationPost) -> Void)?
+    /// What the Mac closed, as each close event comes, before the list without it: a screen on it
+    /// lands at once instead of holding it as a reconnect's partial list (`AppStore.noteClosed`).
+    /// The second set: the closed tabs whose program ended just before (`surface-exited`).
+    @ObservationIgnored public var onClosed: (@MainActor (DaemonCloses, Set<String>) -> Void)?
+    /// Surfaces whose program ended lately (`surface-exited`), so the close that follows says why.
+    @ObservationIgnored private var exitedSurfaces: [Int: Date] = [:]
+    /// Tabs a close event named lately, by surface: a `surface-exited` after it says why
+    /// (`noteExited`).
+    @ObservationIgnored private var closedByEvent: [Int: (tab: String, workspace: String, at: Date)] = [:]
+    /// How long a program's end and a close event wait for each other.
+    private static let exitPairing: TimeInterval = 30
     /// A terminal tab drew output on the Mac (`surface-output`), or (nil) any
     /// may have: the event stream started again, so output in between was not
     /// heard. Grid cards read the Mac's screen only after this.
@@ -58,6 +77,8 @@ public final class WorkspaceSync {
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// The lists `refreshTask` runs and who waits for which (``refresh(joining:)``).
+    @ObservationIgnored private var refreshRuns: ListRuns?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
     /// The projection the current line maps into (tests read it to see who writes to it).
     @ObservationIgnored private(set) var projection = WorkspaceProjection()
@@ -265,7 +286,6 @@ public final class WorkspaceSync {
     /// the rights (panes, screens, tab groups, tab order) stayed read-only after each redial until
     /// something else it read changed (review M1 of #66704).
     private var initializing = false
-    @ObservationIgnored private var dirty = false
     /// The daemon takes `known` on `list-workspaces` (`list-workspaces-known-v1` in its
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older
     /// daemon (and the Mac lane in front of it, which refuses a field it does not know) never gets it.
@@ -273,6 +293,20 @@ public final class WorkspaceSync {
     /// The daemon pages `list-workspaces` (`list-workspaces-page-v1`): the whole tree is then read
     /// as pages (``wholeList(params:pages:request:)``), never as one reply.
     @ObservationIgnored private var listsPages = false
+    /// Where the last paged read of this Mac's list stopped, if it did not finish: the next line goes
+    /// on from there (`WholeListResume`). Kept across lines (a rebind, a new link); a read of another
+    /// Mac does not use it.
+    @ObservationIgnored var listResume: WholeListResume?
+    /// The last line's client, kept after it went: whether the Mac answered on it (`replyBytes`).
+    @ObservationIgnored private(set) var lastLine: DaemonClient?
+    /// How long a stopped read is gone on from: past it the Mac's list has likely moved on, and the
+    /// read starts over (a read that finishes, or a reply that is not paged, clears it at once).
+    nonisolated static let listResumeAge: TimeInterval = 10 * 60
+    /// `listResume`, unless it is too old to go on from.
+    var freshResume: WholeListResume? {
+        guard let listResume, Date().timeIntervalSince(listResume.savedAt) < Self.listResumeAge else { return nil }
+        return listResume
+    }
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -331,6 +365,7 @@ public final class WorkspaceSync {
     /// A channel and the link it came on, or none (unbind).
     private func bind(line: (channel: any LinkChannel, owner: any MacLink)?, macID: String, cached: [Workspace]) async {
         stopUpdates()
+        lostTo = nil
         let oldClient = client
         client = nil
         let serial = connectionSerial
@@ -348,7 +383,8 @@ public final class WorkspaceSync {
             await channel.close(code: "eof", reason: "binding superseded")
             return
         }
-        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID))
+        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
+                                          known: Self.pagedBefore(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -378,7 +414,7 @@ public final class WorkspaceSync {
     /// as fast for 1,000 workspaces as for 10, and the list draws its first rows from it while
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
-        _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false,
+        _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -394,7 +430,7 @@ public final class WorkspaceSync {
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? ["known": [String: Any](), "limit": Self.wholeListPageLimit] : [:]),
+                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true) : [:]),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
@@ -429,6 +465,7 @@ public final class WorkspaceSync {
         self.macID = macID
         let client = prepared.client
         self.client = client
+        lastLine = client
         setupTask = prepared.replies
         // This line holds the rows from here: nothing the line before handed on runs after this.
         connectionSerial += 1
@@ -437,7 +474,8 @@ public final class WorkspaceSync {
             for await line in events {
                 guard !Task.isCancelled else { break }
                 let event = DaemonEvent.parse(line.data)
-                await self?.receive(event, sequence: line.sequence, from: client)
+                let exited = event == .treeChanged ? DaemonEvent.surfaceEnd(line.data) : nil
+                await self?.receive(event, sequence: line.sequence, from: client, exited: exited)
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
             guard !Task.isCancelled else { return }
@@ -468,6 +506,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             daemonCapabilities = nil
+            lostTo = client.closedBy
             await closeFailedClient(client)
             onChannelLost?(owner)
             return
@@ -585,6 +624,7 @@ public final class WorkspaceSync {
         updateTask?.cancel()
         eventTask = nil
         refreshTask = nil
+        refreshRuns = nil
         updateTask = nil
         queued.removeAll()
         snapshotSequence = 0
@@ -613,9 +653,9 @@ public final class WorkspaceSync {
         topologyHeld = false
         heldForMotionSince = nil
         connectionSerial += 1
+        forgetAllExits()
         if asksWaiting { handOnAsks() }
         initializing = false
-        dirty = false
     }
 
     /// The bound channel closed under this sync while it was bound (2026-11-28: the Mac's daemon
@@ -627,6 +667,7 @@ public final class WorkspaceSync {
     private func channelClosed(_ closed: DaemonClient, owner: any MacLink) async {
         guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
+        lostTo = closed.closedBy
         await closeFailedClient(closed)
         onChannelLost?(owner)
     }
@@ -678,12 +719,81 @@ public final class WorkspaceSync {
         await candidate.close()
     }
 
-    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient) {
+    private func receive(_ event: DaemonEvent, sequence: UInt64, from client: DaemonClient, exited: DaemonEvent.SurfaceEnd? = nil) {
         guard self.client === client else { return }
+        if let exited { noteExited(exited) }
         enqueue(event, sequence: sequence)
     }
 
+    /// A close event, read against the tree on screen before the list without it arrives.
+    private func noteClose(_ delta: DaemonTreeDelta) {
+        // The newest tree this phone holds: a frame's publication not handed on yet is newer.
+        guard let onClosed, let current = pendingPublication?.tree ?? self.tree else { return }
+        let closes = current.closes(of: delta)
+        guard !closes.isEmpty else { return }
+        let now = Date()
+        forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
+        let exited = Set(closes.tabs.keys.filter { tab in current.surfaces[tab].map { exitedSurfaces[$0] != nil } ?? false })
+        for (tab, workspace) in closes.tabs {
+            guard let surface = current.surfaces[tab] else { continue }
+            if exited.contains(tab) {
+                // Said with its close: the list without it says nothing more (`noteExitCloses`).
+                exitedSurfaces[surface] = nil
+            } else {
+                closedByEvent[surface] = (tab, workspace, now)
+            }
+        }
+        onClosed(closes, exited)
+    }
+
+    /// A program ended on the Mac (`surface-exited`). A terminal the Mac's daemon runs itself says
+    /// its tab's close first and this after: when its program ended by itself (`end.kind`
+    /// `exited`), that is why it closed (close on exit). A close kills its program too (a signal):
+    /// that says nothing more. One the Mac hosts says this first and then lists the tree without
+    /// the tab, with no close event: the list without it says it (`noteExitCloses`).
+    private func noteExited(_ end: DaemonEvent.SurfaceEnd) {
+        let now = Date()
+        forgetExits(before: now.addingTimeInterval(-Self.exitPairing))
+        if let closed = closedByEvent.removeValue(forKey: end.surface) {
+            if end.endedByItself { onClosed?(DaemonCloses(tabs: [closed.tab: closed.workspace]), [closed.tab]) }
+            return
+        }
+        // A host the Mac lost keeps its tabs: nothing closes after it.
+        guard !end.hostLost else { return }
+        exitedSurfaces[end.surface] = now
+    }
+
+    /// A line going takes its programs' ends with it: the next line's first list is read on its own.
+    private func forgetAllExits() {
+        exitedSurfaces = [:]
+        closedByEvent = [:]
+    }
+
+    private func forgetExits(before cutoff: Date) {
+        if !exitedSurfaces.isEmpty { exitedSurfaces = exitedSurfaces.filter { $0.value > cutoff } }
+        if !closedByEvent.isEmpty { closedByEvent = closedByEvent.filter { $0.value.at > cutoff } }
+    }
+
+    /// The tree after a program's end, in place of the one before: a tab whose program ended and
+    /// that the list no longer has closed on exit (the Mac said no close event for it), with its
+    /// workspace when that went too (its last tab).
+    private func noteExitCloses(from old: DaemonTree, to new: DaemonTree) {
+        forgetExits(before: Date().addingTimeInterval(-Self.exitPairing))
+        guard let onClosed, !exitedSurfaces.isEmpty else { return }
+        let closes = old.exitCloses(to: new, exited: Set(exitedSurfaces.keys))
+        guard !closes.isEmpty else { return }
+        for tab in closes.tabs.keys { if let surface = old.surfaces[tab] { exitedSurfaces[surface] = nil } }
+        onClosed(closes, Set(closes.tabs.keys))
+    }
+
     func handle(_ event: DaemonEvent) { enqueue(event, sequence: nil) }
+
+    /// One line of the daemon's event stream, read as the line's task reads it (tests).
+    func receiveLine(_ line: Data) {
+        let event = DaemonEvent.parse(line)
+        if event == .treeChanged, let exited = DaemonEvent.surfaceEnd(line) { noteExited(exited) }
+        enqueue(event, sequence: nil)
+    }
 
     /// Returns once every queued event has been applied to the projection (tests).
     func waitForUpdates() async {
@@ -700,6 +810,7 @@ public final class WorkspaceSync {
 
     private func enqueue(_ event: DaemonEvent, sequence: UInt64?) {
         guard event != .other else { return }
+        if case .delta(let delta) = event, delta.kind.isClose { noteClose(delta) }
         if case .surfaceOutput(let surface) = event {
             terminalOutput(surface)
             return
@@ -1048,43 +1159,103 @@ public final class WorkspaceSync {
         }
     }
 
+    /// Where this line's paged read is, kept for the next line of the same Mac to go on from
+    /// (`WholeListResume`): only while `client` is still the line, so a line that went says nothing.
+    private func resumeSaver(for client: DaemonClient) -> @Sendable (WholeListResume?) async -> Void {
+        { [weak self] resume in await self?.saveResume(resume, from: client) }
+    }
+
+    private func saveResume(_ resume: WholeListResume?, from client: DaemonClient) {
+        guard self.client === client else { return }
+        listResume = resume
+    }
+
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
     /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
     private func firstList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
-        // The Mac paged at its last setup and does not now (an older build runs there): what it
-        // answered a `limit` it may not know is not read as a tree. Its whole list, as one reply.
-        guard pages else { return try await client.requestReceiving("list-workspaces").data }
-        let params = try JSONSerialization.data(withJSONObject: ["known": [String: Any]()])
-        return try await Self.wholeList(params: params, pages: true, first: first, firstRows: firstRowsHandler(for: client)) { json in
-            let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-            return try await client.requestReceiving("list-workspaces", params: fields).data
+        // The Mac does not page (an older build runs there): a whole tree it answered anyway (it
+        // ignored the `limit`) is the list; a refusal of the field is read again as one reply.
+        guard pages else {
+            if let whole = Page(first), whole.next == nil { return first }
+            return try await client.requestReceiving("list-workspaces").data
         }
+        // Typed one by one: the one-expression form crashed the compiler's type checker on iOS
+        // ("failed to produce diagnostic for expression", kit run 48061278809).
+        let takesKnown: Bool = daemonCapabilities?.contains(Self.knownCapability) == true
+        var fields: [String: Any] = [:]
+        if takesKnown { fields["known"] = [String: Any]() }
+        let params: Data = try JSONSerialization.data(withJSONObject: fields)
+        let resume: WholeListResume? = freshResume
+        let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
+        let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
+        let page: @Sendable (Data) async throws -> Data = { json in
+            let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            return try await client.requestReceiving("list-workspaces", params: asked).data
+        }
+        return try await Self.wholeList(params: params, pages: true, first: first, resume: resume, macID: macID,
+                                        saved: saved, firstRows: firstRows, request: page)
     }
 
     /// The Macs whose daemon paged `list-workspaces` at their last setup (`list-workspaces-page-v1`
-    /// in its `identify`), by Mac id: the next setup with one asks for the first page. A setup is
-    /// one write sent before the Mac says what it serves, and an older Mac refuses a `limit`, so
-    /// the phone asks a Mac for pages only after it has said it pages. Kept across launches: a
-    /// cold launch's first list is the one that matters.
+    /// in its `identify`), and those whose daemon did not, by Mac id. Kept across launches: a cold
+    /// launch's first list is the one that matters.
+    ///
+    /// A setup is one write sent before the Mac says what it serves, so a Mac the phone has not
+    /// seen yet is asked for the first page too (2026-12-07): a Mac that pages answers 64 KiB, and an
+    /// older one answers its whole tree anyway or refuses the field, and `firstList` reads it whole
+    /// then. Before, a first connection asked for the whole tree in one reply: 5.6 MB for a Mac of
+    /// 1,280 workspaces, which over cellular never came within the setup's bound.
     nonisolated static let pagedMacsKey = "cmuxMobile.workspaces.pagedMacs"
+    nonisolated static let unpagedMacsKey = "cmuxMobile.workspaces.unpagedMacs"
     nonisolated static let pagedMacsLimit = 64
 
-    /// Whether the next setup with `macID` asks for the list's first page. The developer switch
-    /// `workspaces.firstList` set to `whole` keeps the one-reply list, to compare the two.
+    /// Forgets every Mac's paging record (sign-out: the next account's Macs are asked afresh).
+    nonisolated static func forgetAllPages() {
+        UserDefaults.standard.removeObject(forKey: pagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+    }
+
+    /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
+    /// not page at the last setup. The developer switch `workspaces.firstList` set to `whole` keeps
+    /// the one-reply list, to compare the two.
     nonisolated static func listsFirstPage(_ macID: String) -> Bool {
         let defaults = UserDefaults.standard
         guard defaults.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
-        return defaults.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
+        return defaults.stringArray(forKey: unpagedMacsKey)?.contains(macID) != true
+    }
+
+    /// Whether `macID`'s daemon paged at an earlier setup, so it takes `known` too (a daemon that pages
+    /// is new enough). A Mac not seen yet is asked for its first page with `limit` alone: an older
+    /// daemon refuses `known` (its Mac lane does not take the field from a phone), and a setup is sent
+    /// before the Mac says what it serves (`WorkspaceSyncKnownTests.anOlderDaemonNeverGetsKnown`).
+    nonisolated static func pagedBefore(_ macID: String) -> Bool {
+        UserDefaults.standard.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
+    }
+
+    /// The setup's `list-workspaces` for its first page.
+    nonisolated static func firstPageParams(known: Bool) -> [String: Any] {
+        known ? ["known": [String: Any](), "limit": wholeListPageLimit] : ["limit": wholeListPageLimit]
     }
 
     nonisolated static func notePages(_ pages: Bool, macID: String) {
+        note(macID, in: pagedMacsKey, pages)
+        note(macID, in: unpagedMacsKey, !pages)
+    }
+
+    private nonisolated static func note(_ macID: String, in key: String, _ listed: Bool) {
         let defaults = UserDefaults.standard
-        var macs = defaults.stringArray(forKey: pagedMacsKey) ?? []
-        guard macs.contains(macID) != pages else { return }
+        var macs = defaults.stringArray(forKey: key) ?? []
+        guard macs.contains(macID) != listed else { return }
         macs.removeAll { $0 == macID }
-        if pages { macs.append(macID) }
+        if listed { macs.append(macID) }
         if macs.count > pagedMacsLimit { macs.removeFirst(macs.count - pagedMacsLimit) }
-        defaults.set(macs, forKey: pagedMacsKey)
+        defaults.set(macs, forKey: key)
+    }
+
+    /// Forgets what the phone learned about `macID`'s paging (a removed Mac, tests).
+    nonisolated static func forgetPages(macID: String) {
+        note(macID, in: pagedMacsKey, false)
+        note(macID, in: unpagedMacsKey, false)
     }
 
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.
@@ -1119,30 +1290,44 @@ public final class WorkspaceSync {
         await refresh()
     }
 
-    public func refresh() async {
-        if let refreshTask {
-            dirty = true
-            await refreshTask.value
+    /// Lists the Mac again and returns once a list that started after this call has answered (or
+    /// failed, or the line went). `joining`: a list already out will do (pull to refresh: the
+    /// events after that list's position keep the rows current, so a second list adds nothing).
+    ///
+    /// Lists coalesce (``ListRuns``): the lists asked for while one is out share one more, and a
+    /// caller waits for at most the list out and that one. Before, every caller waited for the
+    /// task's whole chain, which grew by one list for each list asked for while another was out
+    /// (chats, creation, arrangement): a pull that joined it on a busy Mac waited tens of seconds.
+    public func refresh(joining: Bool = false) async {
+        if let runs = refreshRuns {
+            await runs.wait(for: runs.ask(joining: joining))
             return
         }
         guard let client, !initializing else { return }
         let projection = projection
+        let runs = ListRuns()
+        let first = runs.ask(joining: joining)
         let task = Task { [weak self] in
+            // Every caller still waiting goes on once the task ends, however it ends.
+            defer { runs.end() }
             guard let self else { return }
             // Let a delta already being mapped commit before replacing its snapshot.
             await updateTask?.value
             await onResumed?(.listWaited)
             defer {
-                if self.client === client {
+                // This task's lists, not a later one's: a bind of the same client is a new line
+                // whose own task this one must not clear.
+                if refreshRuns === runs {
                     refreshTask = nil
+                    refreshRuns = nil
                     drain()
                 }
             }
-            repeat {
-                // A list whose line went while it waited clears nothing: `dirty` is then the
-                // next line's "list again". Cancelled too: a bind of the same client is a new line.
+            while runs.wantsAnother {
+                // A list whose line went while it waited clears nothing: a list asked for then is
+                // the next line's. Cancelled too: a bind of the same client is a new line.
                 guard self.client === client, !Task.isCancelled else { return }
-                dirty = false
+                runs.start()
                 do {
                     let reloadArrangement = arrangementStale
                     let arrangementCoveredThrough = await client.receivedPosition
@@ -1166,10 +1351,15 @@ public final class WorkspaceSync {
                     let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
                     // A line with no tree yet (its setup's list failed) shows the pages as they come.
                     let firstRows = firstRowsHandler(for: client)
-                    let reply = try await Self.wholeList(params: params, pages: listsPages, firstRows: firstRows) { json in
-                        let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-                        return try await client.requestReceiving("list-workspaces", params: fields).data
+                    // Typed one by one, as in `firstList` (the one-expression form crashed the type checker).
+                    let resume: WholeListResume? = freshResume
+                    let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
+                    let page: @Sendable (Data) async throws -> Data = { json in
+                        let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                        return try await client.requestReceiving("list-workspaces", params: asked).data
                     }
+                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: resume, macID: macID,
+                                                         saved: saved, firstRows: firstRows, request: page)
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply) {
                         let next = await projection.rearrange(arrangement)
@@ -1187,6 +1377,7 @@ public final class WorkspaceSync {
                             // gathered now, so a caller of `listNow` reads it in `tree`.
                             flushPublication()
                         }
+                        runs.finish()
                         continue
                     }
                     let next = try await projection.reset(snapshot: reply, macID: macID,
@@ -1200,16 +1391,18 @@ public final class WorkspaceSync {
                     tree = next
                     lastError = nil
                     onTree?(next)
+                    runs.finish()
                 } catch {
                     guard self.client === client, !Task.isCancelled else { return }
                     lastError = LinkController.reason(error)
                     log.error("list-workspaces failed: \(String(describing: error), privacy: .public)")
                     return
                 }
-            } while dirty && !Task.isCancelled
+            }
         }
         refreshTask = task
-        await task.value
+        refreshRuns = runs
+        await runs.wait(for: first)
     }
 
     /// Coalesces with an in-flight list and requires a new list after it, so a

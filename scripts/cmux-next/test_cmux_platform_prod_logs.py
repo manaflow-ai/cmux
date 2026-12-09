@@ -977,6 +977,13 @@ class NeverBoundTests(unittest.TestCase):
         for msg in ("cloud.create.submit", "cloud.start.submit", "cloud.start.trace"):
             self.assertIn(msg, logs.PLATFORM_MSGS)
 
+    def test_a_spare_read_keeps_the_repause_and_spare_lines(self):
+        """A read of a spare that never turned ready (production 2026-12-06 06:02Z) dropped 10
+        cloud.machine.inbound_repause_confirmed lines as unlisted (cmux-platform CloudCore.ts, CloudDO.ts)."""
+        for msg in ("cloud.machine.inbound_repause_confirmed", "cloud.spare.restarting", "machines.spare.settle",
+                    "machines.spare.running", "machines.spare.fill"):
+            self.assertIn(msg, logs.PLATFORM_MSGS)
+
     def test_a_mesh_503_keeps_its_op_kind_and_type(self):
         """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
         `mesh.authority.unavailable` with which authority call failed and how (Mesh.ts hubFailure kinds)."""
@@ -1593,6 +1600,22 @@ class CountTests(unittest.TestCase):
                                ("cloud.carrier.delete", "destroy", "ours"): 2,
                                ("cloud.carrier.delete", "size_mismatch", "user"): 1,
                                ("cloud.carrier.delete", "destroy", None): 1})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
+    def test_count_splits_carrier_deletes_by_requester_with_no_ids(self):
+        # cloud-lane-vm-vanishes: a 7-day count splits the CLI's stuck-start delete (requested_by cli_stuck_start)
+        # from a person's; any other requester word reads `other`, and no id passes.
+        def delete(requested_by, machine):
+            return event({"msg": "cloud.carrier.delete", "team": TEAM, "machine": machine, "site": "destroy",
+                          "owner_kind": "user", **({"requested_by": requested_by} if requested_by else {})},
+                         status=200)
+        lines = [delete("cli_stuck_start", VM), delete("cli_stuck_start", "vm_other"), delete("Acme Corp", VM),
+                 delete(None, VM)]
+        _, rows = logs.count_totals({"cloud.carrier.delete": (lines, 1, 0)}, 1)
+        got = {r.get("requested_by"): r["n"] for r in rows}
+        self.assertEqual(got, {"cli_stuck_start": 2, "other": 1, None: 1})
         text = json.dumps(rows)
         for secret in (TEAM, VM, "vm_other", "Acme"):
             self.assertNotIn(secret, text)

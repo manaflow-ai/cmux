@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState, type RefObject, memo, useId, useLayoutEffect, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
+import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Popover, type UiAnchor } from "../../../ui/Popover";
 import { VirtualList } from "../../../ui/VirtualList";
 import { postNative } from "../native";
 import { NativeError } from "../nativeError";
 import { useT, type Translate } from "../i18n";
+import {
+  applyGitHubCloudSetupChoice,
+  persistGitHubCloudSetupChoice,
+  readCloudGitHubAuthMode,
+  readLocalGitHubAccount,
+  shouldShowGitHubCloudSetup,
+  type GitHubCloudSetupChoice,
+  type GitHubCloudSetupState,
+} from "../githubCloudSetup";
 import { type AttachedCloudRepo } from "./cloudRepositoryPickerModel";
 import { knownRepos } from "./lastKnownRepos";
 
@@ -15,7 +25,14 @@ export type CloudRepo = {
   source?: "local" | "recent" | "installation";
 };
 
-type ListReply = { repos?: CloudRepo[]; connect?: { install_url?: string } };
+type ListReply = {
+  repos?: CloudRepo[];
+  connect?: { install_url?: string };
+  github_auth_mode?: unknown;
+  use_my_github_login?: unknown;
+  local_account?: unknown;
+  app_connected?: unknown;
+};
 type AddReply = { state?: string; repo?: string; folder?: string; head?: string };
 type LocalReply = {
   repos?: CloudRepo[];
@@ -23,6 +40,22 @@ type LocalReply = {
   complete?: boolean;
   connect?: { install_url?: string };
 };
+
+function setupFromListReply(
+  reply: ListReply | undefined,
+  repos: readonly CloudRepo[],
+): GitHubCloudSetupState | undefined {
+  const mode = readCloudGitHubAuthMode(reply?.github_auth_mode);
+  if (!mode) return undefined;
+  const appConnected = reply?.app_connected === true || repos.some((repo) => repo.source === "installation");
+  const localAccount = readLocalGitHubAccount(reply?.local_account);
+  return {
+    githubAuthMode: mode,
+    useMyGitHubLogin: reply?.use_my_github_login === true,
+    appConnected,
+    ...(localAccount ? { localAccount } : {}),
+  };
+}
 
 async function syncRepoCatalog(_session: string): Promise<string | undefined> {
   try {
@@ -179,6 +212,8 @@ export function CloudRepositoryPicker({
   onOpenChange,
   onAttached,
   request = postNative,
+  githubSetup,
+  onGitHubSetupChoice,
 }: {
   session: string;
   anchor: RefObject<HTMLElement | null>;
@@ -188,6 +223,10 @@ export function CloudRepositoryPicker({
   onOpenChange: (open: boolean) => void;
   onAttached: (repo: AttachedCloudRepo) => void;
   request?: <T = unknown>(method: string, params?: Record<string, unknown>) => Promise<T>;
+  /// Optional first-time Cloud GitHub setup state override (tests and galleries).
+  githubSetup?: GitHubCloudSetupState;
+  /// Optional callback notified when the user picks an option on the first-time Cloud GitHub setup card.
+  onGitHubSetupChoice?: (choice: GitHubCloudSetupChoice) => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -216,6 +255,13 @@ export function CloudRepositoryPicker({
     return focusRoute(row, "person", "Tab to the next repository");
   };
   const [connectUrl, setConnectUrl] = useState<string>();
+  const [replySetup, setReplySetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  const [prevPropSetup, setPrevPropSetup] = useState<GitHubCloudSetupState | undefined>(githubSetup);
+  if (githubSetup !== prevPropSetup) {
+    setPrevPropSetup(githubSetup);
+    setReplySetup(githubSetup);
+  }
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [loading, setLoading] = useState(false);
   const [attaching, setAttaching] = useState<string>();
   const [error, setError] = useState<string>();
@@ -254,6 +300,11 @@ export function CloudRepositoryPicker({
             lastRepos.set(key, { repos, ...(connectUrl ? { connectUrl } : {}) });
             setRepos(repos);
             setConnectUrl(connectUrl);
+            const detected = setupFromListReply(reply, repos);
+            if (detected)
+              setReplySetup((current) =>
+                current?.githubAuthMode && current.githubAuthMode !== "unset" ? current : detected,
+              );
           })
           .catch(() => {
             // A last-known list stays; the read is tried again on the next open.
@@ -266,7 +317,23 @@ export function CloudRepositoryPicker({
       query.trim() ? 120 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [open, query, request, session, t]);
+  }, [open, query, reloadNonce, request, session, t]);
+
+  const showOnboarding = replySetup !== undefined && shouldShowGitHubCloudSetup(replySetup);
+  const chooseSetup = (choice: GitHubCloudSetupChoice) => {
+    setError(undefined);
+    if (replySetup) setReplySetup(applyGitHubCloudSetupChoice(replySetup, choice));
+    onGitHubSetupChoice?.(choice);
+    void persistGitHubCloudSetupChoice((method, params) => request(method, params), choice)
+      .then(() => {
+        if (choice === "app") return request("github.connect", {}).catch(() => undefined);
+        if (choice === "local") setReloadNonce((n) => n + 1);
+        return undefined;
+      })
+      .catch(() => {
+        setError(t("cloudRepository.loadFailed"));
+      });
+  };
 
   const attach = (fullName: string) => {
     if (attaching) return;
@@ -369,17 +436,42 @@ export function CloudRepositoryPicker({
             {error}
           </div>
         )}
-        {connectUrl && (
-          // The folder menu's own Connect GitHub (`github.connect`): the install comes back to cmux, which finishes
-          // it and lists the repositories, instead of a web link that ends on the console (#46018).
-          <button
-            type="button"
-            className="acpmux-cloud-repository-connect"
-            data-action="connect-github"
-            onClick={() => void request("github.connect", {}).catch(() => undefined)}
-          >
-            {t("cloudRepository.connect")}
-          </button>
+        {showOnboarding ? (
+          <div className="acpmux-cloud-repository-actions" data-github-cloud-actions="">
+            <Button
+              bare
+              type="button"
+              className="acpmux-cloud-repository-connect"
+              data-action="connect-github"
+              data-choice="app"
+              onClick={() => chooseSetup("app")}
+            >
+              {t("cloudRepository.connect")}
+            </Button>
+            <Button
+              bare
+              type="button"
+              className="acpmux-cloud-repository-connect"
+              data-action="use-local-github"
+              data-choice="local"
+              onClick={() => chooseSetup("local")}
+            >
+              {t("githubCloudSetup.local.title")}
+            </Button>
+          </div>
+        ) : (
+          connectUrl && (
+            // The folder menu's own Connect GitHub (`github.connect`): the install comes back to cmux, which finishes
+            // it and lists the repositories, instead of a web link that ends on the console (#46018).
+            <button
+              type="button"
+              className="acpmux-cloud-repository-connect"
+              data-action="connect-github"
+              onClick={() => void request("github.connect", {}).catch(() => undefined)}
+            >
+              {t("cloudRepository.connect")}
+            </button>
+          )
         )}
       </div>
     </Popover>

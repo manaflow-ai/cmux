@@ -6,6 +6,8 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileResources
+import CmuxMobileSentry
 import CmuxMobileShell
 import CmuxMobileVoice
 #if DEBUG
@@ -19,11 +21,29 @@ struct CmuxMobileApp: App {
     /// Push registration and notification taps (CmuxMobileShell).
     @UIApplicationDelegateAdaptor(CmuxMobileAppDelegate.self) private var appDelegate
     @State private var auth: CmuxMobileAuthModel
+    /// Unclean-exit sentinel, MetricKit and the foreground resource sampler (docs/OBSERVABILITY.md, "Resources").
+    @State private var resources: ResourceObservability
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // Launch to first interaction (LaunchMarks): dyld, static initializers and UIKit's start end here.
         LaunchMarks.shared.mark("app_init")
+        // Crashes, app hangs and out-of-memory terminations to Sentry: first, so the crash handler covers the
+        // rest of launch. Starts only with a DSN in the build and the policy's say-so (IOSSentryPolicy); the
+        // account and the Share diagnostics choice move it later without a relaunch.
+        IOSSentry.shared.launch(IOSSentryBuild(config: .current))
+        // First, so a launch that dies early still leaves its sentinel for the next one. Free disk space is not
+        // sampled in App Store builds: the manifest's disk-space reason covers checks before a write, not telemetry.
+        #if CMUX_MOBILE_APPSTORE
+        let samplesDiskSpace = false
+        #else
+        let samplesDiskSpace = true
+        #endif
+        let resources = ResourceObservability(memoryWarnings: { MemoryPressure.shared.warnings }, includesDiskSpace: samplesDiskSpace)
+        resources.start()
+        _resources = State(initialValue: resources)
+        // Latency, launch and usage windows follow the app in front (docs/OBSERVABILITY.md).
+        ConnectTimeline.followApplicationState()
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.
@@ -61,6 +81,8 @@ struct CmuxMobileApp: App {
         // Developer switches (`devswitch.*`): an old key moves to its switch, and a launch argument's
         // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
         DevSwitches.prepareAtLaunch()
+        // The live performance dashboard's sampler (`perf.dashboard` switch; off does nothing).
+        PerfDashboardSampler.shared.startIfRequested()
         #endif
         // No audio messages while voice is hidden (UnfinishedFeature.voice, off in Release): Chief's
         // composers draw no record button. Read after the switches above, before any composer exists.
@@ -96,6 +118,8 @@ struct CmuxMobileApp: App {
         LiveFeedFixture.shared.startIfRequested()
         // CMUX_MOBILE_FEED_TERMINAL_FIXTURE=1 (or =before): terminal agents' events from a fixed Mac.
         TerminalFeedFixture.shared.startIfRequested()
+        // `-cmux-mobile-sheet-trace`: every presented sheet's top edge as drawn, per frame (PhotosPickerSlideUITests).
+        SheetSlideTrace.startIfRequested()
         #endif
     }
 
@@ -123,6 +147,8 @@ struct CmuxMobileApp: App {
                 PagedListLabRoot()
             } else if SpinnerLabRoot.isRequested {
                 SpinnerLabRoot()
+            } else if CodeBoxesLabRoot.isRequested {
+                CodeBoxesLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {

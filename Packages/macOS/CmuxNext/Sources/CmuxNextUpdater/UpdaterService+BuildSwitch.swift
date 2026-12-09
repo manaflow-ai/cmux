@@ -47,17 +47,35 @@ extension UpdaterService {
         return await UpdateDropBack(self).failure(to: build, stateDirectories: pulledWatch.stateDirectories(), claimed: true)
     }
 
+    /// Wires pre-download pulled-build and CMUX-2531 PQ/freshness gates onto the Sparkle controller.
+    func wireSparkleUpdateGates(on controller: UpdateController) {
+        controller.refusesUpdate = { [weak self] in self?.isKnownPulled($0) ?? false }
+        controller.prepareUpdate = { [weak self] in
+            guard let self else { return }
+            await self.pulledWatch.refresh().value
+        }
+        controller.verifyUpdateItem = { [weak self] item in
+            guard let self else { return nil }
+            return await ArchiveSignaturePQ.verifyUpdateItem(item, isTestFeed: self.testFeedURL != nil, now: self.now())
+        }
+    }
+
     /// Downloads, checks and keeps `build` for ``switchToBuild(_:)``, moving
     /// ``buildSwitchProgress`` along; nil once kept, else what the person reads.
     private func downloadForSwitch(_ build: String) async -> String? {
         guard let source = await switchDownload(for: build) else { return UpdaterStrings.channelsSwitchGone }
-        // The EdDSA check Sparkle makes of every update: the feed item's signature, else the one
-        // published beside the DMG. A build published before that file has neither and is refused.
-        var published = source.signature
-        if published == nil { published = await ArchiveSignature.published(for: source.url) }
-        guard let signature = published else {
-            log.append("switch: \(build) has no published signature")
-            return UpdaterStrings.channelsSwitchUnsigned
+        // The EdDSA + hybrid ML-DSA-87 check (CMUX-2531): always fetch `<dmg>.signature.json`
+        // status-aware and fail closed on transport/5xx/corrupt JSON errors or feed disagreement.
+        let sidecar = await ArchiveSignature.fetchPublished(for: source.url)
+        let signature: ArchiveSignature
+        switch ArchiveSignature.resolve(feed: source.signature, sidecar: sidecar) {
+        case .success(let resolved):
+            signature = resolved
+        case .failure(let reason):
+            log.append("switch: \(build) signature check failed: \(reason)")
+            return reason == "build has no published signature"
+                ? UpdaterStrings.channelsSwitchUnsigned
+                : UpdaterStrings.channelsSwitchFailed
         }
         log.append("switch: downloading \(build) from \(source.url.absoluteString)")
         let started = ContinuousClock.now
@@ -74,10 +92,17 @@ extension UpdaterService {
                     : RevertProgress(step: .verifying, target: build)
             }
         }
+        // Historical build switches inspect immutable `--write-once` sidecars, so omit the 30-day
+        // forward-update age ceiling while still enforcing ML-DSA-87, SHA-256, non-future `signedAt`,
+        // and the one-way PQ ratchet (never arming `.standard` when using a test feed override).
+        let switchPolicy = ArchiveSignaturePQPolicy.fromBundle().withoutAgeCeiling
+        let switchRatchet: ArchiveSignaturePQRatchet? = testFeedURL == nil ? .standard : nil
         // The running app's team is its own code's: no file read.
         if let failure = await BuildSwitchDownload(store: keptVersions, bundleIdentifier: identity.bundleIdentifier,
                                                    teamID: UpdateDropBack.runningTeam,
                                                    publicEDKey: Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+                                                   pqPolicy: switchPolicy,
+                                                   pqRatchet: switchRatchet,
                                                    progress: progress)
             .keep(build: build, from: source.url, signature: signature) {
             // The reason names the step and its error: the log keeps it, the person reads plain words.
@@ -129,6 +154,10 @@ nonisolated struct BuildSwitchDownload: Sendable {
     var teamID: String?
     /// The running app's `SUPublicEDKey`; nil refuses every download.
     var publicEDKey: String?
+    /// Hybrid ML-DSA-87 + freshness policy (CMUX-2531); defaults to Info.plist keys.
+    var pqPolicy: ArchiveSignaturePQPolicy = ArchiveSignaturePQPolicy.fromBundle()
+    /// One-way PQ downgrade ratchet; nil in isolated unit tests, `.standard` in production.
+    var pqRatchet: ArchiveSignaturePQRatchet? = nil
     var downloader: any AppChannelDownloading = URLSessionAppChannelDownloader()
     var mounter: any DiskImageMounting = HdiutilDiskImageMounter()
     var inspector: any AppSignatureInspecting = SecurityAppSignatureInspector()
@@ -159,7 +188,13 @@ nonisolated struct BuildSwitchDownload: Sendable {
         }
         progress(BuildSwitchProgress(build: build, stage: .verify))
         // Before the mount: hdiutil never opens an image this app's key did not sign.
-        if let failure = signature.failure(checking: image, publicKey: publicEDKey) { return failure }
+        if let failure = signature.failure(
+            checking: image,
+            publicKey: publicEDKey,
+            archiveName: url.lastPathComponent,
+            pqPolicy: pqPolicy,
+            pqRatchet: pqRatchet
+        ) { return failure }
         let volume: URL
         do { volume = try await mounter.attach(image) } catch { return "could not open the disk image: \(error)" }
         let failure = keepApp(build: build, volume: volume, bundleIdentifier: bundleIdentifier, teamID: teamID)

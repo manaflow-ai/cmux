@@ -8,7 +8,7 @@
 //!
 //! - `plain`: a small folder that is no git checkout (its files go as a pack);
 //! - `dirty`: a clone of a repository with an origin, with an uncommitted edit and two untracked
-//!   files (`--carry-changes`);
+//!   files (carried by default);
 //! - `no-origin`: a repository with commits and no origin, dirty the same way (its branches go as
 //!   a bundle).
 //!
@@ -28,7 +28,8 @@ use std::time::Instant;
 const GITHUB: &str = "https://github.com/shapes/project.git";
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = Command::new("nice")
+        .args(["-n", "19", "git"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
         .args(args)
         .current_dir(dir)
@@ -74,6 +75,7 @@ fn expected(shape: &str) -> Vec<(&'static str, &'static str)> {
             ("README.md", "base\nedited, not committed\n"),
             ("new-a.txt", "untracked a\n"),
             ("new-b.txt", "untracked b\n"),
+            ("target/nested/sentinel", "registered lane data\n"),
         ],
     }
 }
@@ -112,6 +114,12 @@ fn folder(shape: &str, home: &Path, scratch: &Path, mb: usize) -> PathBuf {
         }
         other => panic!("no shape {other}"),
     }
+    if shape != "plain" {
+        std::fs::create_dir_all(cwd.join(".cmux")).unwrap();
+        std::fs::create_dir_all(cwd.join("target/nested")).unwrap();
+        std::fs::write(cwd.join(".cmux/lane-data.json"), br#"["target"]"#).unwrap();
+        std::fs::write(cwd.join("target/nested/sentinel"), "registered lane data\n").unwrap();
+    }
     cwd
 }
 
@@ -119,6 +127,19 @@ fn folder(shape: &str, home: &Path, scratch: &Path, mb: usize) -> PathBuf {
 /// the move sends its target runs here under bash with the target's home, and clones of
 /// [`GITHUB`] fetch the bare origin.
 fn ssh_shim(from: &Daemon, to: &Daemon, scratch: &Path, tag: &str) -> PathBuf {
+    ssh_shim_after(from, to, scratch, tag, None)
+}
+
+/// [`ssh_shim`] that, with `after` (a bash script), runs it once after the first folder script
+/// the move sends, and logs each call to `scratch/calls-TAG`: the source changes while staging
+/// runs, as an agent still working would change it.
+fn ssh_shim_after(
+    from: &Daemon,
+    to: &Daemon,
+    scratch: &Path,
+    tag: &str,
+    after: Option<&Path>,
+) -> PathBuf {
     let shim = scratch.join(format!("shim-{tag}"));
     std::fs::create_dir_all(&shim).unwrap();
     let script = format!(
@@ -133,9 +154,22 @@ if known:
     os.execv(orig, [orig] + args)
 os.environ.update({{'HOME': {home}, 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': {key},
                    'GIT_CONFIG_VALUE_0': {github}}})
-os.execvp('bash', ['bash', '-c', cmd])
+import subprocess
+hook = {hook}
+log = {log}
+done = subprocess.run(['bash', '-c', cmd]).returncode
+with open(log, 'a') as f:
+    f.write('call\n')
+n = sum(1 for _ in open(log))
+if hook and n == 1:
+    subprocess.run(['bash', hook, str(n)])
+    with open(log, 'a') as f:
+        f.write('hook %d\n' % n)
+sys.exit(done)
 "#,
         orig = json!(from.home.join("bin").join("ssh")),
+        hook = json!(after.map(|p| p.display().to_string()).unwrap_or_default()),
+        log = json!(scratch.join(format!("calls-{tag}")).display().to_string()),
         home = json!(to.home),
         // `file://`: the clone goes through git's pack transport, as one from a remote does (a
         // plain path is hardlinked).
@@ -157,11 +191,12 @@ struct Hop {
 }
 
 async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, shape: &str) -> Hop {
+    let mut rpc = Rpc::connect(&from.socket).await;
+    let before = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
+    let source_cwd = PathBuf::from(before["cwd"].as_str().expect("source cwd"));
+    drop(rpc);
     let mut command = daemon_env::tokio_command(&from.home, daemon_env::Agents::Deny);
     command.args(["--json", "session", "move", id, "--machine", "target"]);
-    if shape != "plain" {
-        command.arg("--carry-changes");
-    }
     command
         .env(
             "PATH",
@@ -197,6 +232,17 @@ async fn hop(from: &Daemon, shim: &Path, scratch: &Path, id: &str, shape: &str) 
         .or_else(|| serde_json::from_str::<Value>(&stdout).ok())
         .unwrap_or(Value::Null);
     let row = receipt["moves"][0].clone();
+    if row["moved"] == true {
+        assert_eq!(row["receipt"]["schema"], "move-receipt/1", "{row}");
+        assert_eq!(row["receipt"]["outcome"], "moved", "{row}");
+        assert_eq!(row["receipt"]["source_retained"], false, "{row}");
+        assert!(!source_cwd.exists(), "source checkout remains: {}: {row}", source_cwd.display());
+        assert!(row["receipt"]["readback"].is_object(), "{row}");
+        if shape != "plain" {
+            assert!(row["receipt"]["bytes_copied"].as_u64().unwrap() > 0, "{row}");
+            assert_eq!(row["receipt"]["lane_data"], json!(["target"]));
+        }
+    }
     let error = if out.status.success() && row["moved"] == true {
         None
     } else {
@@ -276,4 +322,62 @@ async fn move_shapes_there_and_back_with_stage_times() {
     }
     println!("MOVESHAPES ok={ok}/{total} runs={runs} mb={mb}");
     assert!(failures.is_empty(), "moves that failed: {failures:#?}");
+}
+
+/// A change to the source folder that lands between the stage and the freeze reaches the target:
+/// the folder made there before the freeze is brought up to date in place (a plain folder's new
+/// file, a checkout's new commit with and without an origin). `late-1.txt` is made right after
+/// the first folder script the move sends, while the source is still in the staging window.
+#[tokio::test]
+async fn move_source_changes_between_staging_and_freeze_reach_the_target() {
+    let mut failures = Vec::new();
+    for (index, shape) in ["plain", "dirty", "no-origin"].into_iter().enumerate() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (a, b) = (format!("lat{index}a"), format!("lat{index}b"));
+        let first = Daemon::spawn(&a, Some(Daemon::place(&b)), json!({})).await;
+        let second = Daemon::spawn(&b, Some(Daemon::place(&a)), json!({})).await;
+        let cwd = folder(shape, &first.home, scratch.path(), 1);
+        let hook = scratch.path().join("late.sh");
+        let commit = if shape == "plain" {
+            String::new()
+        } else {
+            "git -c user.name=t -c user.email=t@t add late-$1.txt \
+             && git -c user.name=t -c user.email=t@t commit -q -m late-$1 -- late-$1.txt"
+                .to_owned()
+        };
+        std::fs::write(
+            &hook,
+            format!("set -e\ncd '{}'\necho late > late-$1.txt\n{commit}\n", cwd.display()),
+        )
+        .unwrap();
+        let shim = ssh_shim_after(&first, &second, scratch.path(), "a", Some(&hook));
+        let mut here = Rpc::connect(&first.socket).await;
+        let made = here.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+        let id = made["sessionId"].as_str().unwrap().to_owned();
+        here.call("session/prompt", prompt(&id, "p-hi", "hi")).await;
+        let done = hop(&first, &shim, scratch.path(), &id, shape).await;
+        let calls = std::fs::read_to_string(scratch.path().join("calls-a")).unwrap_or_default();
+        let hooks = calls.lines().filter(|l| l.starts_with("hook")).count();
+        let error = match done.error {
+            Some(error) => Some(error),
+            None if hooks == 0 => Some("the source never changed during the move".to_owned()),
+            None => {
+                let mut rpc = Rpc::connect(&second.socket).await;
+                let info = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
+                let there = info["cwd"].as_str().map(PathBuf::from);
+                match there {
+                    None => Some(format!("the chat has no folder there: {info}")),
+                    Some(there) => match std::fs::read_to_string(there.join("late-1.txt")) {
+                        Ok(text) if text == "late\n" => arrived_wrong(&second, &id, shape).await,
+                        other => Some(format!("late-1.txt in {}: {other:?}", there.display())),
+                    },
+                }
+            }
+        };
+        println!("MOVELATE shape={shape} hooks={hooks} ok={}", error.is_none());
+        if let Some(error) = error {
+            failures.push(format!("{shape}: {error}"));
+        }
+    }
+    assert!(failures.is_empty(), "changes made during the move that did not arrive: {failures:#?}");
 }

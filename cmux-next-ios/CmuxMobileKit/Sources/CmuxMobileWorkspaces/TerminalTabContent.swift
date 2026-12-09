@@ -5,7 +5,8 @@ import SwiftUI
 
 /// What a terminal tab's page needs to know from the tabs chrome.
 public struct TerminalTabContext {
-    /// Status bar (top) and tab toolbar (bottom) over the page.
+    /// Status bar (top) and tab toolbar (bottom) over the page, and the screen's side insets
+    /// (`TabsKitContentContext.safeAreaInsets`): keep the rows and controls between them.
     public var safeAreaInsets: EdgeInsets
     /// The page is settled full screen and takes input.
     public var isInteractive: Bool
@@ -115,9 +116,18 @@ public protocol TerminalTabContent: AnyObject {
     /// on screen does not change), and it attaches to the Mac's terminal. What was typed while
     /// it waited goes to that terminal.
     func rebind(from provisionalID: String, to tab: WorkspaceTab, in workspace: Workspace)
+    /// What was typed in the tab's composer and not sent (nil: nothing): the close notice offers
+    /// to copy it once the Mac closed the tab.
+    func unsentText(for tabID: String) -> String?
+    /// The Mac closed the tab (`ClosedLedger`): its host goes now, not after the reconnect grace,
+    /// so its attach, its size claim and its reattach end with it, and its kept draft goes (the
+    /// close notice holds it).
+    func tabClosed(_ tabID: String)
 }
 
 extension TerminalTabContent {
+    public func unsentText(for tabID: String) -> String? { nil }
+    public func tabClosed(_ tabID: String) {}
     public func accessory(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView? { nil }
     public func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction] { [] }
     public func prepareCard(for tab: WorkspaceTab, in workspace: Workspace) {}
@@ -204,6 +214,9 @@ struct PlaceholderTerminalPage: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
+                // Inside the screen's side insets (the black still runs under them).
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
                 .padding(.bottom, insets.bottom + 8)
             }
             .ignoresSafeArea()

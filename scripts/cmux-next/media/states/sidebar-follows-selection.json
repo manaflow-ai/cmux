@@ -1,0 +1,1147 @@
+{
+  "title": "The sidebar follows the selection: Cmd-Shift-] / [ (workspaces as tabs) and cmux workspace focus scroll the selected row into view, clear of the Needs You tray over the list's bottom. 45 one-line workspaces, W45 on top, W01-W03 waiting on you (the tray); 30 presses of Cmd-Shift-] select W15, below the fold. Record with: cmux-ci capture SHA --state scripts/cmux-next/media/states/sidebar-follows-selection.json",
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "Workspaces as tabs: Cmd-Shift-] / [ step the sidebar's workspaces",
+      "cmux": [
+        "settings",
+        "set",
+        "sidebar.workspacesAsTabs",
+        "true"
+      ],
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "Workspace W01",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W01"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W02",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W02"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W03",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W03"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W04",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W04"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W05",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W05"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W06",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W06"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W07",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W07"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W08",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W08"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W09",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W09"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W10",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W10"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W11",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W11"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W12",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W12"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W13",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W13"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W14",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W14"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W15",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W15"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W16",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W16"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W17",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W17"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W18",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W18"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W19",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W19"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W20",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W20"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W21",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W21"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W22",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W22"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W23",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W23"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W24",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W24"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W25",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W25"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W26",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W26"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W27",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W27"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W28",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W28"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W29",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W29"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W30",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W30"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W31",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W31"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W32",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W32"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W33",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W33"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W34",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W34"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W35",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W35"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W36",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W36"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W37",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W37"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W38",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W38"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W39",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W39"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W40",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W40"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W41",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W41"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W42",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W42"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W43",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W43"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W44",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W44"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Workspace W45",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "W45"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Session tree on: the Needs You tray lists waiting rows",
+      "cmux": [
+        "settings",
+        "set",
+        "sidebar.sessionTree",
+        "true"
+      ],
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "W01 waits on you",
+      "cmux": [
+        "status",
+        "set",
+        "needs-you-demo",
+        "Waiting for you",
+        "--target",
+        "name:W01",
+        "--state",
+        "waiting",
+        "--owner",
+        "none"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "W02 waits on you",
+      "cmux": [
+        "status",
+        "set",
+        "needs-you-demo",
+        "Waiting for you",
+        "--target",
+        "name:W02",
+        "--state",
+        "waiting",
+        "--owner",
+        "none"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "W03 waits on you",
+      "cmux": [
+        "status",
+        "set",
+        "needs-you-demo",
+        "Waiting for you",
+        "--target",
+        "name:W03",
+        "--state",
+        "waiting",
+        "--owner",
+        "none"
+      ],
+      "wait": 0.3,
+      "shot": false
+    },
+    {
+      "title": "Show the top row (W45)",
+      "cmux": [
+        "workspace",
+        "name:W45",
+        "focus"
+      ],
+      "wait": 1.5,
+      "shot": false
+    },
+    {
+      "title": "Sidebar before stepping: W45 selected at the top",
+      "rpc": {
+        "method": "debug.window_snapshot",
+        "params": {
+          "kind": "main",
+          "path": "{collect}"
+        }
+      },
+      "collect": "sidebar-start.png",
+      "wait": 0.3
+    },
+    {
+      "title": "Cmd-Shift-] #1",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #2",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #3",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #4",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #5",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #6",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #7",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #8",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #9",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #10",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #11",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #12",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #13",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #14",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #15",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #16",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #17",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #18",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #19",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #20",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #21",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #22",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #23",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #24",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #25",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #26",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #27",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #28",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #29",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-] #30",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "]",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Rows after 30 presses (the selected row's frame)",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "wait": 0.5,
+      "shot": false
+    },
+    {
+      "title": "After 30 Cmd-Shift-] presses: the selected workspace (W15) must be in view",
+      "rpc": {
+        "method": "debug.window_snapshot",
+        "params": {
+          "kind": "main",
+          "path": "{collect}"
+        }
+      },
+      "collect": "sidebar-after-shortcut.png",
+      "wait": 0.3
+    },
+    {
+      "title": "Cmd-Shift-[ #1",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "[",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-[ #2",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "[",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "Cmd-Shift-[ #3",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "[",
+          "modifiers": [
+            "cmd",
+            "shift"
+          ]
+        }
+      },
+      "wait": 0.35,
+      "shot": false
+    },
+    {
+      "title": "CLI: focus the top workspace W45 from far below",
+      "cmux": [
+        "workspace",
+        "name:W45",
+        "focus"
+      ],
+      "wait": 1.2,
+      "shot": false
+    },
+    {
+      "title": "Rows after the CLI focus",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "wait": 0.5,
+      "shot": false
+    },
+    {
+      "title": "After cmux workspace W45 focus: W45 must be in view",
+      "rpc": {
+        "method": "debug.window_snapshot",
+        "params": {
+          "kind": "main",
+          "path": "{collect}"
+        }
+      },
+      "collect": "sidebar-after-cli.png",
+      "wait": 0.3
+    }
+  ]
+}

@@ -426,6 +426,8 @@ public final class CmuxMobileAuthModel {
         errorMessage = nil
         defer { busyProvider = nil }
         if isMock {
+            // As long as the provider's sheet and the token exchange would take (the row's spinner shows).
+            await mockRecordingPause()
             mockSignedIn = true
             return true
         }
@@ -468,8 +470,8 @@ public final class CmuxMobileAuthModel {
         try await coordinator?.verifyCode(code)
     }
 
-    /// DEBUG mock only, `CMUX_MOBILE_MOCK_AUTH_DELAY=SECONDS`: the email code's send and check take
-    /// that long, so a recording can film their buttons' and fields' spinners. Recording pace, not
+    /// DEBUG mock only, `CMUX_MOBILE_MOCK_AUTH_DELAY=SECONDS`: the email code's send and check, and a
+    /// provider row's sign-in, take that long, so a recording can film their buttons' and fields' spinners. Recording pace, not
     /// synchronization (as `CMUX_MOBILE_MOCK_TEAMS_DELAY`).
     private func mockRecordingPause() async {
         #if DEBUG

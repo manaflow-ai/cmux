@@ -13,6 +13,11 @@ terminal's original process group. Use `password` or `cmuxOnly` when untrusted
 code may run inside a cmux terminal. `allowAll` also grants
 access to other local macOS users and is unsafe on a shared Mac.
 
+cmux-next reads the same `automation.socketControlMode` value and also accepts
+the older spellings `disabled` (off) and `restricted` (cmuxOnly). A value it
+does not recognize is named in the log, with the mode that is in effect, instead
+of being silently replaced by the default (`automation`).
+
 ## Ghostty config live reload
 
 cmux reads terminal settings from the Ghostty config: `~/.config/ghostty/config` and
@@ -740,8 +745,8 @@ cmux puts a monochrome cmux icon in the macOS menu bar. Its menu, top to bottom:
 
 - Your cmux account: your name, email and team (the team row opens the team picker), or Sign In to cmux… when you are signed out.
 - Agents working: N, and Needs input: N (it jumps to the newest unread), when agents run or wait.
-- Open cmux (shows the Show/Hide All Windows key when `app.globalHotKey` is on), New Workspace, Go to Home, Message the Chief, Start Agent…
-- Send Feedback, cmux Documentation…, Troubleshooting and Support.
+- Open cmux (shows the Show/Hide All Windows key when `app.globalHotKey` is on), New Workspace, Go to Home, Start Agent…
+- Send Feedback, cmux Documentation, Troubleshooting and Support.
 - Join the cmux Discord, Follow @cmux on X, cmux on GitHub, What's New in cmux.
 - About cmux, Check for Updates… (Restart to Update instead when an update is downloaded; cmux restarts only when you choose it), Settings….
 - Reveal Logs in Finder (this build's error journal folder) and Copy Logs (the build, macOS version and the problems of the last 3 days, redacted, as text to paste into a bug report).
@@ -758,10 +763,6 @@ The Help menu and the command palette have the same Troubleshooting, Discord, X,
 ```
 
 Or turn off Settings > General > Show Menu Bar Icon. With the icon off and no cmux window open, background mode still shows its own menu bar item, so there is always a way back to cmux. A build started by an agent (`CMUX_NEXT_NO_ACTIVATE=1`) shows no menu bar item.
-
-## Message the Chief from any app
-
-Message the Chief (command palette) shows the floating Chief pet with its reply box open. With the pet off, it shows the pet for that message only and hides it again when the box closes; `home.chiefPetEnabled` stays off. Its system-wide key is a separate Keyboard Shortcuts row, Message the Chief from Any App (default Ctrl+Option+Cmd+C), rebound with `shortcuts.bindings["home.messageChiefFromAnyApp"]`. It works from any app, cmux included, while the Chief pet is on (`home.chiefPetEnabled`, Settings > Home > Show Chief Pet or View > Show Chief Pet). With the pet off, cmux leaves the key to other apps; use Message the Chief in the command palette. When another app already holds the key, the Keyboard Shortcuts row shows a warning and the key works only inside cmux.
 
 ## The Chief's + menu and `home.clipboardHistory`
 
@@ -1027,8 +1028,9 @@ Behavior notes:
 
 ## `agents.remoteChains.claudeKeychainLogin`
 
-A remote chain is an agent session that a paired device or a peer starts on this Mac. Its
-Claude Code runs in the remote chain sandbox, which cannot open the macOS keychain. When this
+A remote chain is an agent session that a paired device or a peer starts on this Mac. The owner's
+approved phone with Full access on starts no remote chain: its chats run as the app's do. A remote
+chain's Claude Code runs in the remote chain sandbox, which cannot open the macOS keychain. When this
 setting is `true`, acpmux reads this Mac's Claude login (the keychain item
 `Claude Code-credentials`) for each remote chain spawn and gives its access token to that Claude
 Code by env. The default is `false`: a remote party never causes a keychain read. Then a remote

@@ -37,7 +37,7 @@ RUNS_ON_LINE = re.compile(r"^    runs-on:(.*)$")
 # labels (persistent runners carry them too, decisions/junctions.md) and the shared Linux label.
 # Write-token pool readers left where they are, each with why.
 NOT_YET_MOVED: dict = {}
-OWNED_LABEL = re.compile(r"^(?:cmux-fleet-|cmux-gcp-|cmux-linux$|cmux-runner-pool-|glaeda-|self-hosted$)")
+OWNED_LABEL = re.compile(r"^(?:cmux-fleet-|cmux-need-|cmux-linux$|cmux-runner-pool-|glaeda-|self-hosted$)")
 
 
 def pools() -> dict[str, dict]:

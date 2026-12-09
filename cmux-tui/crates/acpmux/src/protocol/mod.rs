@@ -44,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 5;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -318,7 +318,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TEAM_AUDIT, Request),
         untyped(method::MUX_WORKSPACE_PURGE, Request),
         untyped(method::MUX_REVIEW_QUEUE, Request),
-        untyped(method::MUX_REVIEW_BRIEF, Request),
         untyped(method::MUX_REVIEW_VERDICT, Request),
         untyped(method::MUX_AUDIT, Request),
         untyped(method::MUX_GITHUB_ACTION, Request),
@@ -339,7 +338,6 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::MemoryResolveParams>(method::MUX_MEMORY_RESOLVE, Request),
         keyed::<params::AgentHomeParams>(method::MUX_AGENT_HOME, Request),
         keyed::<params::AgentHomeResolveParams>(method::MUX_AGENT_HOME_RESOLVE, Request),
-        keyed::<params::PromptCoachParams>(method::MUX_PROMPT_COACH, Request),
         keyed::<params::PullRequestActionParams>(method::MUX_PULL_REQUEST_ACTION, Request),
         untyped(method::MUX_PROMPT_WITHDRAW, Request),
         untyped(method::MUX_INBOX_DIGEST, Request),
@@ -454,6 +452,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::WarmParams>(method::MUX_WARM, Request),
         keyed::<params::PrewarmParams>(method::MUX_PREWARM, Request),
         keyed::<params::StartModeParams>(method::MUX_START_MODE, Request),
+        untyped(method::MUX_PICK_NEXT, Request),
         keyed::<params::QueueRemoveParams>(method::MUX_QUEUE_REMOVE, Request),
         keyed::<params::QueueEditParams>(method::MUX_QUEUE_EDIT, Request),
         keyed::<params::QueueApproveParams>(method::MUX_QUEUE_APPROVE, Request),
@@ -705,6 +704,10 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_OWNER_PHONE_CHANGED, Request),
         untyped(method::MUX_MACHINE_CONSENT_SET, Request),
         untyped(method::MUX_MACHINE_CONSENT_GET, Request),
+        untyped(method::MUX_READ_GRANTS_GET, Request),
+        untyped(method::MUX_READ_GRANT_SET, Request),
+        untyped(method::MUX_READ_GRANT_ANSWER, Request),
+        untyped(method::MUX_READ_GRANT_REVOKE, Request),
         untyped(method::MUX_MACHINE_CONSENT_REFUSED, Request),
         untyped(method::MUX_CONSENT_REMOTE_STATUS, Request),
         untyped(method::MUX_CONSENT_REMOTE_SET, Request),

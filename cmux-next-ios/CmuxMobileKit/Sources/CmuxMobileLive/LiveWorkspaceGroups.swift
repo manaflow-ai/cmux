@@ -76,6 +76,13 @@ extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
         await settleGroups()
     }
 
+    public func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws {
+        let client = try daemonClient(macID)
+        try await resource(client, "workspace_group.update", ["workspace_group": group.id, "color": MacWorkspaceGroup.noColor],
+                           key: "cmux-next-ios-group-update")
+        await settleGroups()
+    }
+
     public func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws {
         let client = try daemonClient(macID)
         try await resource(client, "workspace_group.delete", ["workspace_group": group.id], key: "cmux-next-ios-group-delete")
@@ -85,7 +92,7 @@ extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
     /// `workspace.place` params: the workspace's resource id and its group (null: none).
     nonisolated static func placeParams(_ workspace: Workspace, group: String?) throws -> [String: Any] {
         guard let resource = workspace.resourceID else {
-            throw WorkspaceCreationError("This Mac's cmux doesn't group workspaces from a phone yet", isForPerson: true)
+            throw WorkspaceCreationError("This Mac's cmux can't group workspaces yet. Update cmux on the Mac.", isForPerson: true)
         }
         return ["workspace": resource, "group": group.map { $0 as Any } ?? NSNull()]
     }

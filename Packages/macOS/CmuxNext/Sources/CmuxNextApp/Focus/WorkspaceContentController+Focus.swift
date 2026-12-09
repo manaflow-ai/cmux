@@ -134,6 +134,7 @@ extension WorkspaceContentController {
     /// shows that now, not at its store observation a turn later, and the focus reducer gives the stand-in's successor
     /// (the pane it was split from) the focus at once: the next key never acts on the closed stand-in (P0 STATUS 1584).
     func showCancelledCreation() {
+        LayoutSizingBatch.cancelPendingSplitSizing(in: layoutModel)
         if panes.values.contains(where: { daemon.store.pane($0.pane.handle) == nil }) { applyCurrent() }
     }
 

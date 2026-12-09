@@ -855,8 +855,9 @@ private struct LinkOf: MacLinkDialer {
         #expect(store.openingTab(for: real)?.id == "s11")
     }
 
-    /// A web link tapped in a terminal opens a cmux browser tab at that page beside it, in
-    /// the same workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. Only web links.
+    /// A link tapped in a terminal opens a cmux browser tab at that page beside it, in the same
+    /// workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. T45: any scheme goes to
+    /// the Mac, a file link too; the Mac decides.
     @Test func aTappedLinkOpensABrowserTabBesideTheTerminal() async throws {
         let log = CommandLog()
         let (store, creator, _) = try await connected(false, log)
@@ -869,10 +870,13 @@ private struct LinkOf: MacLinkDialer {
         #expect(log.names["new-browser-tab"] == "https://cmux.com/docs")
         #expect(opened.id == "s11")
         #expect(opened.kind == .browser)
-        let file = try #require(URL(string: "file:///etc/passwd"))
-        await #expect(throws: WorkspaceCreationError.self) {
-            _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
-        }
+        let file = try #require(URL(string: "file:///etc/hosts"))
+        _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "file:///etc/hosts")
+        // A page's new tab (View Page Source) goes to the Mac too.
+        let source = try #require(URL(string: "view-source:https://cmux.com/docs"))
+        _ = try await creator.backend.openBrowserTab(source, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "view-source:https://cmux.com/docs")
     }
 
     @Test func refusalRemovesThePlaceholder() async throws {
@@ -923,7 +927,7 @@ final class Counter: @unchecked Sendable {
         guard case .userMessage(let text, "p", "t", _, _)? = records.map(user).first else { Issue.record("no user message"); return }
         #expect(text == "go")
         let result = json(#"{"seq":9,"dir":"mux","kind":"turn_result","msg":{"status":"failed","turnId":"t","errorText":"boom"}}"#)
-        guard case .turnResult("t", .failed, "boom", _)? = records.map(result).first else { Issue.record("no result"); return }
+        guard case .turnResult("t", .failed, "boom", _, _)? = records.map(result).first else { Issue.record("no result"); return }
         let decision = json(#"{"seq":10,"dir":"mux","kind":"permission_decision","msg":{"permissionId":"perm","outcome":{"outcome":"cancelled"}}}"#)
         #expect(records.map(decision) == [.permissionDecision(permissionId: "perm", optionId: nil)])
     }

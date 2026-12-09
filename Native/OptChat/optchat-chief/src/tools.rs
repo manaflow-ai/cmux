@@ -761,13 +761,24 @@ pub fn command(tool: &str, args: &[&str]) -> Result<Command, String> {
             "reply",
             &serde_json::json!({"id": id, "text": text.join(" ")}),
         ),
-        ("send", ["--reply-to", id, text @ ..]) if !text.is_empty() => Call::parse(
-            "send",
-            &serde_json::json!({"reply_to": id, "text": text.join(" ")}),
-        ),
-        ("send", text) if !text.is_empty() && text[0] != "--reply-to" => {
-            Call::parse("send", &serde_json::json!({"text": text.join(" ")}))
-        }
+        ("send", ["--reply-to", id, text @ ..]) if !text.is_empty() => match send_payload(text) {
+            Some(Ok(mut v)) => {
+                if v.get("reply_to").is_none_or(Value::is_null) {
+                    v["reply_to"] = serde_json::json!(id);
+                }
+                Call::parse("send", &v)
+            }
+            Some(Err(())) => return Ok(Command::Usage(usage(tool))),
+            None => Call::parse(
+                "send",
+                &serde_json::json!({"reply_to": id, "text": text.join(" ")}),
+            ),
+        },
+        ("send", text) if !text.is_empty() && text[0] != "--reply-to" => match send_payload(text) {
+            Some(Ok(v)) => Call::parse("send", &v),
+            Some(Err(())) => return Ok(Command::Usage(usage(tool))),
+            None => Call::parse("send", &serde_json::json!({"text": text.join(" ")})),
+        },
         ("cloud-workspace" | "cloud_workspace", words) if !words.is_empty() => {
             // `[--size S] [--machine M] TITLE...`, the flags in any place.
             let mut v = serde_json::json!({});
@@ -904,6 +915,25 @@ pub fn command(tool: &str, args: &[&str]) -> Result<Command, String> {
     call.map(Command::Call)
 }
 
+/// `chief send '{"text": ..., "reply_to": ..., "attachments": [...]}'`: the
+/// `send(text, attachments, reply_to)` call as one JSON object, the form the
+/// JSON commands (`memory_write`, `automation`) take. `None`: the words are the
+/// message. `Err`: one word that is a JSON object (or looks like one) but no
+/// `send` call; it is refused, never posted as the message
+/// (https://github.com/manaflow-ai/cmux/issues/77096).
+fn send_payload(words: &[&str]) -> Option<Result<Value, ()>> {
+    let [word] = words else { return None };
+    let word = word.trim();
+    if !(word.starts_with('{') && word.ends_with('}')) {
+        return None;
+    }
+    // Only an object answers `get`: an array or a number is no call.
+    Some(match serde_json::from_str::<Value>(word) {
+        Ok(v) if ["text", "attachments"].iter().any(|k| v.get(k).is_some()) => Ok(v),
+        _ => Err(()),
+    })
+}
+
 /// `usage: optchat-chief TOOL ARGS`.
 pub fn usage(tool: &str) -> String {
     format!(
@@ -913,7 +943,8 @@ pub fn usage(tool: &str) -> String {
             "date" => "ID",
             "react" => "ID like|love|laugh|emphasize|question|dislike|ack",
             "reply" => "ID \"text\"",
-            "send" => "[--reply-to ID] \"text\"",
+            "send" =>
+                "[--reply-to ID] \"text\" | '{\"text\": \"...\", \"reply_to\": ID, \"attachments\": [\"/abs/path.png\"]}'",
             "stop" => "",
             "transcript" => "[N] [--before SEQ]",
             "sleep" => "SECONDS [\"note\"]",

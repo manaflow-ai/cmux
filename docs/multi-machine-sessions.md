@@ -226,9 +226,9 @@ Each machine keeps, for every peer, a local record (`DeviceTrust`, extended):
 | --- | --- | --- | --- |
 | `view` | See this machine's workspaces and chats, read files in chat roots | on (today's phone lanes) | off: chosen on the first-contact card or later |
 | `control` | Type into terminals, answer agents, open and close tabs and workspaces (today's phone lanes) | on (today) | Ask |
-| `run` | Start agents and workspaces in listed folders (typed request; no command strings) | off | Ask |
-| `install` | Install a cmux build it sends, signed by the cmux release key or by a build key enrolled here | never | Ask |
-| `move` | Move a workspace in or out, with its chats, terminals' state and folder (a move in is also a write to its folder, so the card names both) | off | Ask |
+| `run` | Start agents and workspaces in listed folders (typed request; no command strings) | on (T45: the owner's approved phone has the Mac app's rights) | Ask |
+| `install` | Install a cmux build it sends, signed by the cmux release key or by a build key enrolled here | none (a phone has no build to send) | Ask |
+| `move` | Move a workspace in or out, with its chats, terminals' state and folder (a move in is also a write to its folder, so the card names both) | on (T45) | Ask |
 | `screen` | See this Mac's screen (View) or also drive its mouse and keyboard (Control) | Ask | Ask |
 
 Pairing alone grants nothing. A paired machine with no grant may open only
@@ -271,9 +271,10 @@ The target never trusts the claim upward: an
 `agent` request never uses `install` or `screen` Control, and `run` and
 `move` from an agent always ask, whatever "Always" says. Grants are set only
 on the machine they protect, never by the peer, the hub or the registry. A
-phone gets no `install` at all: a phone has no build to send, and installing
-from a phone is not a lane a paired phone may have
-([SECURITY.md](../cmux-next-ios/SECURITY.md)).
+phone opens no `install` lane of its own: it has no build to send. Through its
+Mac, the owner's approved phone acts with the Mac app's rights (T45,
+2026-12-06; [SECURITY.md](../cmux-next-ios/SECURITY.md) "An approved phone has
+the Mac app's rights").
 
 ## Actions
 
@@ -589,7 +590,7 @@ service until `auth` passes, exactly as phones are.
 | `run` | Yes, by design: it starts an agent that runs commands as the person. The launcher is the receiver's own, the agent an enum, the start folder in the grant's list, and the agent's permission mode the receiver's default, which the request cannot raise; the request has no command-bearing field. | The request creates a new workspace and names no existing object; the agent it starts can touch what the person's user can, under its own permission prompts. | The request answers only the receipt; the agent can read what the person's user can. |
 | `move` (in) | Starts terminals in the moved workspace's folders with the receiver's own shell; recreates chats through acpmux's transfer, which carries history, not commands. | Creates new objects; a move out takes only the workspace named by a one-use ticket the source minted from its own UI. | The source's pumps serve only the ticket's workspace, chats and folder. |
 | `screen` | Shows the screen (View) or injects input (Control) through the screen-sharing worker; Control never from an `agent` origin; the indicator and Stop always show. | No. | The screen, by design: that is the grant. |
-| `control` (today's phone lanes) | Unchanged: `policy.rs` allowlists, command params denied. | Unchanged ID scoping (`owned_check`). | Unchanged. |
+| `control` (today's phone lanes) | For a machine peer, unchanged: `policy.rs` allowlists, command params denied. The owner's approved phone has none of these limits since T45 (SECURITY.md "An approved phone has the Mac app's rights"). | Unchanged ID scoping (`owned_check`) for a machine peer. | Unchanged. |
 
 Command-bearing params (`command`, `initial_command`, `tmux_start_command`,
 `pane_start_command`, `argv`, `env`) stay denied on every method.

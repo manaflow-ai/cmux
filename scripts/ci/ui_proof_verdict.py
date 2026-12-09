@@ -81,6 +81,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
+import gate_read  # noqa: E402
 import proof_record  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
@@ -1592,9 +1593,12 @@ def main(argv: list[str] | None = None) -> int:
             print("error\tUI proof not read: REPO, PR, SHA and GH_TOKEN are needed")
             return 0
         try:
-            state, desc = proof_record.with_tokens(lambda token: gate_now(repo, pr, sha, token, bots), tokens)
-        except Exception as e:  # noqa: BLE001 - unread is an error state, never a pass
-            state, desc = "error", f"UI proof not read ({proof_record.read_error(e)}): see job log"
+            state, desc = gate_read.read(
+                lambda: proof_record.with_tokens(lambda token: gate_now(repo, pr, sha, token, bots), tokens),
+                what="the UI proof", describe=gate_read.kind)
+        except gate_read.Unread as e:  # unknown: pending, never a pass and never a red (gate_read.py)
+            print(proof_record.unread_line("UI proof", e))
+            return 0
         print(f"{state}\t{desc}")
         return 0
     if args.cmd == "record":

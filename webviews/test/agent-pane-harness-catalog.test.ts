@@ -542,25 +542,37 @@ await requireBrowserLane("agent-pane-harness-catalog.test.ts", async () => {
     },
   );
 
-  test("the Harnesses page has Claude Code ready", async () => {
+  test("Add harness in the compact model menu opens Settings > Models", async () => {
     const page = await browser!.newPage({
       viewport: { width: 900, height: 760 },
     });
     await page.goto(url());
     await page.getByText("Hi there.").waitFor();
-    // Add harness… in the compact menu's harness rail opens Harnesses in place. The
+    // Add harness… in the compact menu's harness rail opens Settings > Models via app link. The
     // started-chat harness switch is enabled so this chat offers the harness rail and its action.
     // Cmd-Ctrl-M and the model button open this same compact picker.
-    await page.evaluate(() => window.cmuxAcpmuxComposer?.({ harnessSwitch: true }));
+    await page.evaluate(() => {
+      const opened: string[] = [];
+      (window as unknown as { __openedLinks?: string[] }).__openedLinks = opened;
+      window.addEventListener("click", (event) => {
+        const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement) as
+          | HTMLAnchorElement
+          | undefined;
+        if (link?.href) {
+          opened.push(link.href);
+          event.preventDefault();
+        }
+      });
+      window.cmuxAcpmuxComposer?.({ harnessSwitch: true });
+    });
     await page.locator(MODEL_PICKER).waitFor();
     await page.keyboard.press("Meta+Control+m");
     // The rail makes it the columns menu; Add harness… ends its rail.
     const menu = page.locator(COMPACT_MODEL_MENU).first();
     await menu.waitFor();
     await menu.locator(".acpmux-cols-tab-add, .acpmux-quick-rail-add").click();
-    const claude = page.locator("[data-harness-row]").filter({ hasText: "Claude Code" });
-    await claude.waitFor();
-    expect(await claude.getAttribute("data-harness-status")).toBe("ready");
+    const opened = await page.evaluate(() => (window as unknown as { __openedLinks?: string[] }).__openedLinks ?? []);
+    expect(opened).toEqual(["cmux://settings/models"]);
     await page.close();
   });
 });
