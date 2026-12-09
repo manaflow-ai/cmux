@@ -10,8 +10,10 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 - **Who sends:** cmux team accounts and TestFlight (cmux INTERNAL) builds always; App Store builds by default, with
   Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records carry no name, email or account id, but they are not anonymous: a random
   per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives, and may keep under its own retention, the address of the connection that delivers a crash report, and derives an approximate location (country, region, city) from it that it keeps with the report: for now the Sentry project does not turn on "Prevent Storing of IP Addresses" (a decision of 2026-12-05), and the privacy policy, `docs/privacy.md` and the App Store label (Coarse Location) say so. Axiom deletes the records 30 days after they arrive (dataset retention, set 2026-12-08). The service decides the audience from the verified
-  token; the phone never claims it. Turning the App Store default on waits for the privacy-policy decision
-  (PrivacyInfo.xcprivacy, App Store Connect label, review note), so it ships default-off until that lands.
+  token; the phone never claims it. The App Store default is on (`TelemetryPreference.appStoreDefaultOn`, Aziz,
+  2026-12-08): a new install shares until the person turns the switch off, and an install that never chose starts
+  sharing with the update that carries this. The privacy policy, `docs/privacy.md`, PrivacyInfo.xcprivacy and the App
+  Store Connect label must say so before a build with it ships.
 
 ## Principles
 
@@ -171,7 +173,7 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   workflows read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
-  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
@@ -182,7 +184,8 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   1Password and the workflow secret, never in the repository.
 - **Privacy:** `App/PrivacyInfo.xcprivacy` declares `CrashData`, `PerformanceData` and `OtherDiagnosticData` (not linked,
   no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
-  the same three types before `appStoreDefaultOn` is turned on (App Store reports are off until the person shares).
+  the same three types before a build with `appStoreDefaultOn` on ships (App Store reports are on until the person
+  turns Share diagnostics off).
 
 ## Resources
 

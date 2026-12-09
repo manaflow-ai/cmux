@@ -121,7 +121,8 @@ d51739d41cab8a9511157a8bfeeda7fb79b68220eebe9c4bfa53037f40296469  scripts/ci/cha
 ea5a0ce582f12af07c5b4e6238a97cddac06bb9b448bae0792a167c436ec0bfc  scripts/ci/check-bash32-parse.sh
 ca0f6e4bc15df21756596a8253257a8db02aef642ce2c688f48d97b4a6426352  scripts/ci/check-browser-data-import-absent.sh
 1995e6e06f82d6b932e384cc1761a3c83296fb8063fdd8deb7be623b725a7ab6  scripts/ci/check-cmux-tui-lib-deps.py
-544763b0c0bedc5b5d00c2999bdd260a9c3a875b2fb6ff939e134e652aa300aa  scripts/ci/check-edge-hashes.sh
+22dd3dafe6fcba85765a85647eae132453566cecc6632fbf33b9badda5c8dffd  scripts/ci/check-edge-hashes-test.sh
+36b03d72d37784debb5ad5da88c1fd842dd097c221e1df5b579208d0789d3325  scripts/ci/check-edge-hashes.sh
 a1fc246aa0b4fa51c5fa55054e5a25e5738e9026fb9b8ee4aa41f29cbb4c512e  scripts/ci/check-ios-loading-placeholders.py
 fcc33d8b6dcfa7ab4b8c2ba00788c0a7cb139e15f91796b18f8cbb90fe7a0429  scripts/ci/check-ios-presence-claims.py
 9e9afe678a8ed6154f05ebb86ee94fbf79e40163aae8deca8fa1d92cc5a4514d  scripts/ci/check-password-import-readers.sh
@@ -227,7 +228,7 @@ a790c2dc88786f304637cf2238564fdb4d325038755a9453dd3756ef9e236b12  scripts/ci/cmu
 8b8f35b1827868b3fbb5a29b7977ca8ff912df377424dc17082bab5686fe3679  scripts/ci/cmux-next-steps/daemon-test-fleet-step.sh
 4ba25dfd1b7fadeaae83eca8e3b1121221f2c7d2fdbf2e1a16a5eda0bbc5f33f  scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
 6bd1b289f75e508423836ea9b1947119b1ba80b1602b47168d08ab298b0d3e1b  scripts/ci/cmux-next-steps/daemon-test-give-the-generated-files-verdict.sh
-4c5fa88e429d7af56cc4fc46349c139bfa0e121dfe13b8d75992f87504a98ba6  scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh
+2e03c3098a910f1744bb8f111be5044334de0434f159a1cb9a1398787a31a52e  scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh
 95b68328274c6d753a1f323163049c8e1107978e4f2b74e048a6bc3ed627f85a  scripts/ci/cmux-next-steps/daemon-test-reuse-that-pass.sh
 dd8bd94d04a9824558d528593e11cbcf8b129ece73f2939434ed427f0c84fda0  scripts/ci/cmux-next-steps/dev-daily-place-place-the-dev-compile-on-the-nearest-cache.sh
 ba205aecafeeff71d95253e1bdaf32a33ed85ffbcef996e106ba6ec8aaa56ec1  scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh

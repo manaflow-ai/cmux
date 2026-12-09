@@ -144,7 +144,9 @@ extension SidebarViewComponents {
             // row's pill is inset `horizontalInset` in its frame, as the region metrics' inset is.
             var listMetrics = metrics
             listMetrics.trailingTrim = SidebarStyle.rowTrailingTrim
-            let blocks = SidebarListBlocks(sections: Dictionary(docSections.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first }),
+            // A band whose groups sit between its items draws one block per run, each under its group's rows.
+            let cut = SidebarBandRuns.cut(docSections, orders: model.bandOrders, groups: model.bandGroups)
+            let blocks = SidebarListBlocks(sections: cut.sections, bands: cut.bands,
                                            infos: selectedInfos.filter { shownIDs.contains($0.key) }, collapsed: model.collapsedLayoutSections, look: look,
                                            metrics: listMetrics,
                                            drawsLines: Borders.drawsLines, appHeights: appHeights(docSections, width: width), busyUnreadMark: busyUnread)

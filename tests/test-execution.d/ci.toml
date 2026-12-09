@@ -1565,6 +1565,10 @@ path = "tests/test_ci_tui_clippy_skipped_stops_job.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_cold_darwin_reroute.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
 lane = "linux-guard"
 

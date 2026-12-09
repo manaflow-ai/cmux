@@ -293,9 +293,9 @@ APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 # keeps this list in step with the workflow.
 # The exit codes each scanner's verdicts use (audited 2026-11-11): 0 for none and 1 for findings, all of them. Exit 2
 # is a refusal to judge in check-crash-safety.sh (not a git checkout), check-state-roots.sh, check-no-process-scan.py,
-# check-no-raw-spawn.py, check-no-raw-flock.py and check-visible-only.py (a bad baseline row; for the last also an
-# ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts use other codes
-# names them here.
+# check-no-raw-spawn.py, check-no-raw-flock.py, check-display-writes.py and check-visible-only.py (a bad baseline row;
+# for the last also an ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts
+# use other codes names them here.
 SCANNER_VERDICT_CODES: dict[str, tuple[int, ...]] = {}
 DEFAULT_VERDICT_CODES = (0, 1)
 
@@ -342,6 +342,12 @@ SCANNERS = (
      ["python3", "-I", "{s}/check-focus-routes.py", "{root}"], (PKG + "/", "webviews/src/", "scripts/cmux-next/focus-routes-baseline.tsv")),
     ("No raw file locks (cmux_file_lock::FileLock, lane c-agenthost lock audit)",
      ["python3", "-I", "{s}/check-no-raw-flock.py", "{root}"], ("cmux-tui/", "scripts/cmux-next/raw-flock-baseline.tsv")),
+    # The display-pass audit (2026-12-07): a view marked while Core Animation displays the layers (updateLayer,
+    # viewWillDraw, draw) makes AppKit display the window a second time in the same commit and walk every layer of
+    # the app: 28% of the main thread's busy samples in an idle sidebar flick.
+    ("A display hook writes layers only (display-pass audit)",
+     ["python3", "-I", "{s}/check-display-writes.py", "{root}"],
+     (PKG + "/Sources/", "scripts/cmux-next/check-display-writes.py", "scripts/cmux-next/display-writes-baseline.tsv")),
     ("No app id special cases (zero first-party privilege, docs/app-store-platonic-ideal.md 5)",
      ["python3", "-I", "{s}/check-app-id-special-cases.py", "{root}"],
      (PKG + "/", "cmux-tui/", "first-party-apps/", "scripts/cmux-next/app-id-special-cases-baseline.tsv")),
@@ -590,6 +596,7 @@ CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
 # system-blue, type-scale, app-size): their CI checks read the pushed tree's own copy.
 RATCHET_BASELINES = {
     "focus-routes-baseline.tsv": ((0,), 1),
+    "display-writes-baseline.tsv": ((0,), 1),
     "process-scan-baseline.tsv": ((0,), 1),
     "keychain-no-prompt-baseline.tsv": ((0,), 1),
     "state-roots-baseline.tsv": ((0,), 1),

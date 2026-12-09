@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextPages
 
 /// A browser pane: toolbar, progress line, and tab content with find/prompt/error overlays.
 public final class BrowserChromeView: NSView {
@@ -309,7 +310,7 @@ public final class BrowserChromeView: NSView {
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
             toolbarHeight,
-            hosted.rowField.keep(density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) }, of: self),
+            hosted.rowField.keep(density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { [weak self] in self.map { OmnibarStyle.toolbarZoneMargin(for: $0, scale: scale()) } ?? OmnibarStyle.barMargin(scale: scale()) }, of: self),
             density.bind(toolbarButtons.leadingAnchor.constraint(equalTo: extensionSlot.trailingAnchor)) { OmnibarStyle.buttonSpacing(scale: scale()) },
             // Just under required, the one link of the row that gives: a pane's content area starts at zero size, where
             // the row cannot fit. With every link required AppKit broke links inside the omnibar there and the long URL
@@ -478,6 +479,7 @@ public final class BrowserChromeView: NSView {
     }
 
     public override func layout() {
+        PageOffscreenParking.noteChromeLayout(of: self) // a parked New Tab spare's row laid out: counted where it waits
         applyToolbarLayout()
         super.layout()
         // Auto Layout may defer a subtree's frames: the address bar's (the card follows it after this pass), and a

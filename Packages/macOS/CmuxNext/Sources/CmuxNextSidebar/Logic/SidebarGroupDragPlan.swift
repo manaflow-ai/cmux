@@ -25,6 +25,8 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
         var head: SidebarRow
         /// The node index right after the block: past a group's subgroups, which are nodes of the section too.
         var nextIndex: Int
+        /// Where the block's first row is in the rows it was cut from (``blocks(of:from:)``).
+        var row = 0
     }
 
     /// The base's blocks, top to bottom.
@@ -74,6 +76,19 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
         self.allowed = made?.allowed ?? Array(repeating: true, count: blocks.count + 1)
     }
 
+    /// A plan over a run of the base's blocks (`SidebarGroupDragSlots`): `blocks` and the slots around them as they
+    /// are, with no origin of its own. `allowed`: per slot (0 through `blocks.count`); nil: every slot.
+    init(window blocks: [Block], groupTop: CGFloat, card: CGFloat, lead: CGFloat, trail: CGFloat, allowed: [Bool]? = nil) {
+        self.blocks = blocks
+        self.carried = []
+        self.groupTop = groupTop
+        self.card = card
+        self.lead = lead
+        self.trail = trail
+        self.origin = 0
+        self.allowed = allowed ?? Array(repeating: true, count: blocks.count + 1)
+    }
+
     /// The slot a card whose centre is at `centre` (list coordinates) takes.
     ///
     /// The card's centre in base space is its top (the gap the card stands in collapses to the slot's top): the
@@ -102,14 +117,24 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
     /// the gap, and the dragged rows in the gap (a row past the cut stands at the card's bottom, under the card).
     /// The gap is marked (`gapY`, `gapShift`) for the drop probe; nothing draws in it but the card.
     func layout(_ base: SidebarLayout, slot: Int) -> SidebarLayout {
+        Self.layout(base, top: top(of: slot), card: card, gap: gap, carried: carried)
+    }
+
+    /// ``layout(_:slot:)`` for a slot whose top is `slotTop`: `base` with a gap `gap` tall opened there for a card
+    /// `card` tall and the `carried` rows in it.
+    static func layout(_ base: SidebarLayout, top slotTop: CGFloat, card: CGFloat, gap: CGFloat, carried: [SidebarRow]) -> SidebarLayout {
         var layout = base
-        let slotTop = top(of: slot)
         let inGap = carried.map { row in
             var row = row
             row.y = slotTop + min(row.y, max(0, card - row.height))
             return row
         }
-        let first = layout.rows.firstIndex(where: { $0.y >= slotTop - 0.5 }) ?? layout.rows.count
+        // The first row at or below the slot's top: the base's rows are in y order.
+        var (first, end) = (0, layout.rows.count)
+        while first < end {
+            let middle = (first + end) / 2
+            if layout.rows[middle].y >= slotTop - 0.5 { end = middle } else { first = middle + 1 }
+        }
         layout.replaceRows(first..<first, with: inGap, shiftingFollowingBy: gap)
         if let y = layout.pinnedChatsY, y >= slotTop - 0.5 { layout.pinnedChatsY = y + gap }
         if let y = layout.earlierChatsY, y >= slotTop - 0.5 { layout.earlierChatsY = y + gap }
@@ -138,13 +163,31 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
     /// its members, its "Done" and "Show more" rows and every subgroup under it (rows deeper than the top level),
     /// so a parent and its subgroups are one block. A loose workspace's block is its row.
     static func blocks(of rows: [SidebarRow]) -> [Block] {
+        blocks(of: rows[...], from: 0)
+    }
+
+    /// ``blocks(of:)`` for a run of a list's rows that starts at row `start` of the list: each block's `row` is its
+    /// first row's place in the list. The run's blocks are the list's when it starts where a block starts (a block's
+    /// first row leaves nothing of the rows above it to read) and ends where one ends.
+    static func blocks(of rows: ArraySlice<SidebarRow>, from start: Int) -> [Block] {
         // A group's one row starts its group's block, as its header did (`SidebarLayout+SoleMember`).
         let heads = rows.map { $0.standingHeader ?? $0 }
         guard let answer = call(Wire.Blocks(rows: heads.map(Wire.Row.init)), as: Wire.BlocksReply.self) else { return [] }
         return answer.blocks.compactMap { block in
             guard heads.indices.contains(block.head) else { return nil }
             return Block(range: CGFloat(block.low)...CGFloat(max(block.low, block.high)), head: heads[block.head],
-                         nextIndex: block.next_index)
+                         nextIndex: block.next_index, row: start + block.head)
+        }
+    }
+
+    /// Whether `row` (a group's one row as its header, ``blocks(of:)``) starts a block whatever rows are above it: a
+    /// top-level row that is not a group's member. Some rows that start a block are not known by this alone (a row
+    /// of another kind inside a group): a false answer only says the rows above must be read to tell.
+    static func startsBlock(_ row: SidebarRow) -> Bool {
+        guard row.height > 0, row.depth == 0 else { return false }
+        switch row.key {
+        case .workspace, .item, .doneFold, .showMore: return row.group == nil
+        default: return true
         }
     }
 
