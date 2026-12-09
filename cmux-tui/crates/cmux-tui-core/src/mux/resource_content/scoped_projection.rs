@@ -605,19 +605,36 @@ pub(crate) const CHANGED_WORKSPACES_MAX: usize = 8;
 /// write it) or a pane's name, tabs or active tab differ. `None` when the change needs the
 /// full projection (see [`Mux::changed_state_projection_locked`]).
 pub(crate) fn changed_workspaces(before: &State, after: &State) -> Option<Vec<WorkspacePublicId>> {
-    if after.workspaces.len() < before.workspaces.len() {
-        return None;
+    changed_workspaces_closing(before, after, None)
+}
+
+/// [`changed_workspaces`] for a change that also closed the one workspace at position `closed`
+/// of `before`: `after` does not list it and the answer does not name it. Each other workspace
+/// is compared with what it was (the ones after the closed one were one position further), so
+/// the answer is the workspaces that the change changed beside the close. `None` also when
+/// `after` is not `before` without that one workspace.
+pub(super) fn changed_workspaces_closing(
+    before: &State,
+    after: &State,
+    closed: Option<usize>,
+) -> Option<Vec<WorkspacePublicId>> {
+    match closed {
+        Some(_) if after.workspaces.len() + 1 != before.workspaces.len() => return None,
+        None if after.workspaces.len() < before.workspaces.len() => return None,
+        _ => {}
     }
     let mut changed = Vec::new();
     for (index, workspace) in after.workspaces.iter().enumerate() {
-        let Some(old) = before.workspaces.get(index) else {
+        // Where this workspace was in `before`.
+        let was = index + usize::from(closed.is_some_and(|closed| index >= closed));
+        let Some(old) = before.workspaces.get(was) else {
             changed.push(workspace.public_id.clone());
             continue;
         };
         if old.id != workspace.id || old.public_id != workspace.public_id {
             return None;
         }
-        let focus = (index == before.active_workspace) != (index == after.active_workspace);
+        let focus = (was == before.active_workspace) != (index == after.active_workspace);
         if !focus && !workspace_differs(before, old, after, workspace) {
             continue;
         }
