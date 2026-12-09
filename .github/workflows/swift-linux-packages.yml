@@ -402,7 +402,7 @@ jobs:
             awk -F'\t' '{ printf "| %s | `%s` | %s |\n", $1, $2, $3 }' "$RUNNER_TEMP/linux-failed.tsv"
           } >> "$GITHUB_STEP_SUMMARY"
           while IFS=$'\t' read -r _ package _; do
-            echo "::warning title=linux-fallback::$package failed on Linux; the mac-fallback job reruns it on a Mac"
+            echo "::warning title=linux-fallback::$package failed on Linux; the mac-fallback-fleet job reruns it on a Mac"
           done < "$RUNNER_TEMP/linux-failed.tsv"
           cp "$RUNNER_TEMP/linux-failed.tsv" "linux-failed-${{ matrix.group }}.tsv"
 
@@ -479,16 +479,19 @@ jobs:
   # runs only in manaflow-ai and a fork pull request hands nothing over); its hosted branches only say so.
   #
   # Fleet step (Leo, 2026-11-29: a single-label runner must never take over a whole Mac; RFD 0030: a runner is a slot
-  # that routes steps to machines granted by capacity): the job runs on cmux-linux and sends each handed row to the
-  # build-fleet controller as one `cmux-ci run --kinds mac` step (scripts/ci/swift-mac-fallback-rerun.sh at this
-  # commit), which the controller places on a mini whose capacity ledger fits the light class, beside that mini's
-  # other work. The runner only waits; no Mac's GitHub runner is taken. No repository variable moves it back to a
-  # Mac runner (goal linux-pickers-gone): the runner path below is the fork-owner branch's (macos-26).
-  mac-fallback:
+  # that routes steps to machines granted by capacity): the job sends each handed row to the build-fleet controller
+  # as one `cmux-ci run --kinds mac` step (scripts/ci/swift-mac-fallback-rerun.sh at this commit), which the
+  # controller places on a mini whose capacity ledger fits the light class, beside that mini's other work. The
+  # runner only waits. It waits on mac-gateway, a tailnet runner, like every other fleet driver: the controller is
+  # tailnet-only, and on cmux-linux or the CI_OVERFLOW_LINUX Blacksmith overflow the client fetch failed with
+  # "has no route to the controller" (run 48288380665; docs/handbook fleet-waiter-job-holds-its-mini.md). The id
+  # ends in -fleet so the gateway's job-started hook admits it. The runner path below is the fork-owner branch's
+  # (macos-26).
+  mac-fallback-fleet:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     timeout-minutes: 40
     env:
       # Restates runs-on's fleet branch for the steps.

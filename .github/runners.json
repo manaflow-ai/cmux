@@ -744,7 +744,7 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "swift-linux-packages.yml#mac-fallback": {
+    "swift-linux-packages.yml#mac-fallback-fleet": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },

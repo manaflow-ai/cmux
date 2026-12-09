@@ -315,7 +315,7 @@
   "storage-maintenance.yml:pr-media",
   "swift-acpmux-protocol.yml:check",
   "swift-acpmux-protocol.yml:ratchet",
-  "swift-linux-packages.yml:mac-fallback",
+  "swift-linux-packages.yml:mac-fallback-fleet",
   "test-ios.yml:detect-ios-changes",
   "test-ios.yml:full-carry",
   "test-ios.yml:runner",

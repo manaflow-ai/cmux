@@ -77,7 +77,7 @@
     "pr-pipeline.yml:mac-fallback": {"class": "mac-build", "warm": [], "exempt": "cold: the hosted-Mac fallback; swift build of the changed targets starts from an empty .build"},
     "repro-capsule-journey.yml:replay": {"class": "linux-rust", "warm": ["actions-cache"]},
     "runnable-link.yml:measure": {"class": "linux-js", "warm": [], "exempt": "cold: bun runs one TypeScript test and the link probe straight from source; nothing compiles to keep"},
-    "swift-linux-packages.yml:mac-fallback": {"class": "mac-build", "warm": ["actions-cache"]},
+    "swift-linux-packages.yml:mac-fallback-fleet": {"class": "mac-build", "warm": ["actions-cache"]},
     "test-ios.yml:mobile-core-linux": {"class": "linux-build", "warm": [], "exempt": "cold: the Linux mobile-core build starts from an empty cargo target; no warm source wired yet"},
     "backend.yml:promote-production": {"class": "linux-js", "warm": ["actions-cache"]},
     "ci-web.yml:agent-pane-real-acpmux": {"class": "webview", "warm": ["actions-cache"]},

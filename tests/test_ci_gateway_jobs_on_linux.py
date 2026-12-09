@@ -36,6 +36,9 @@ GATEWAY_MAC = frozenset({
     # The fast tier fallback when the Linux fleet client has no verdict: one ledger-admitted fleet Mac step, frozen to the
     # label like its siblings above (the controller is tailnet-only: no cmux-linux route; 2026-12-05-fast-tier-grant-label.md).
     "cmux-next.yml#fast-tier-mac-fleet",
+    # The Swift packages Mac fallback: one ledger-admitted fleet Mac step per handed row. On CI_OVERFLOW_LINUX it ran on
+    # Blacksmith, off the tailnet, and its client fetch had "no route to the controller" (run 48288380665).
+    "swift-linux-packages.yml#mac-fallback-fleet",
     # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
     # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
     "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
@@ -225,10 +228,15 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_fleet_client_job_names_only_the_pool(self) -> None:
         bare = []
         for key, job in jobs():
-            uses = [str(s.get("uses", "")) for s in job.get("steps") or [] if isinstance(s, dict)]
-            if any(u.endswith("/.github/actions/fleet-client") for u in uses) and not on_gateway(job) \
-                    and "vars.CI_EVAL_STEP_GATEWAY" not in yaml.safe_dump(job.get("runs-on", "")) \
-                    and "cmux-linux" in yaml.safe_dump(job.get("runs-on", "")):
+            steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+            uses = [str(s.get("uses", "")) for s in steps]
+            # The action, or the fetch it wraps run inline (swift-linux-packages.yml's Mac fallback did, on
+            # CI_OVERFLOW_LINUX, and failed every run with no route: run 48288380665).
+            fetches = any(u.endswith("/.github/actions/fleet-client") for u in uses) \
+                or any("fleet_client_fetch.py fetch" in str(s.get("run", "")) for s in steps)
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            if fetches and not on_gateway(job) and "vars.CI_EVAL_STEP_GATEWAY" not in runs_on \
+                    and ("cmux-linux" in runs_on or "vars.CI_OVERFLOW_LINUX" in runs_on):
                 bare.append(key)
         self.assertEqual(sorted(bare), [],
                          "a job that fetches the fleet client on the cmux-linux pool alone has no route to the controller "
