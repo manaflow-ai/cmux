@@ -38,11 +38,17 @@ final class PaletteFooterView: NSView {
     /// glass alone read flat on a dark card). Under Reduce Transparency the theme's hover fill with a hairline rim.
     private let glassPill = Glass.makePanel(style: .regular, cornerRadius: PaletteLayout.footPillHeight / 2) // radius-allow: Yab's foot capsule
     private let fillPill = NSView()
+    /// The pill's outer hairline, brighter than its 1 pt rim: Raycast's rim is two-toned, a bright outer pixel
+    /// over a softer inner one, which reads as Liquid Glass's edge catching the light.
+    private let outerRim = CALayer()
     private var pill: NSView { ReduceTransparency.shared.isEnabled ? fillPill : glassPill }
     private var menuOpen = false
-    /// The glass pill's lift and rim: the ink at these alphas (Raycast's foot, measured).
-    static let pillLift: CGFloat = 0.045
-    static let pillRim: CGFloat = 0.08
+    /// The glass pill's lift, rim and outer hairline: the ink at these alphas. Raycast's foot on a 2x capture
+    /// (Lucas 2026-12-08: "more like raycast, with the liquid glass"): the pill 14 levels over the card, its rim 30
+    /// and its outer pixel 44; the old 4.5 % and 8 % gave 9 and 18.
+    static let pillLift: CGFloat = 0.07
+    static let pillRim: CGFloat = 0.14
+    static let pillOuterRim: CGFloat = 0.1
 
     /// How far the pill ends from the foot's right edge: the Actions panel anchors its right edge there.
     static var pillTrailing: CGFloat { PaletteLayout.footInset }
@@ -59,6 +65,7 @@ final class PaletteFooterView: NSView {
         actionsLabel.stringValue = PaletteStrings.actions
         glassPill.translatesAutoresizingMaskIntoConstraints = true
         fillPill.wantsLayer = true
+        fillPill.layer?.addSublayer(outerRim)
         addSubview(glassPill)
         addSubview(fillPill)
         primaryButton.onClick = { [weak self] in self?.onPrimary?() }
@@ -122,12 +129,15 @@ final class PaletteFooterView: NSView {
                 fillPill.layer?.backgroundColor = Palette.hoverFill.cgColor
                 fillPill.layer?.borderColor = Palette.separator.cgColor
                 fillPill.layer?.borderWidth = hairline
+                outerRim.borderWidth = 0
             } else {
-                // Raycast's foot pill on its dark card (2x recording): the ink at 4.5 % over the glass lifts it 12
-                // levels, and a 1 pt rim at 8 % catches the light all round.
+                // Raycast's foot pill on its dark card: a lift over the glass, a 1 pt rim all round, and a brighter
+                // outer hairline on the rim's outside pixel.
                 fillPill.layer?.backgroundColor = Palette.textPrimary.withAlphaComponent(Self.pillLift).cgColor
                 fillPill.layer?.borderColor = Palette.textPrimary.withAlphaComponent(Self.pillRim).cgColor
                 fillPill.layer?.borderWidth = 1
+                outerRim.borderColor = Palette.textPrimary.withAlphaComponent(Self.pillOuterRim).cgColor
+                outerRim.borderWidth = hairline
             }
             if !hints.isEmpty {
                 // Set only on a change: a text field's value set on every pass asks for another one.
@@ -168,6 +178,12 @@ final class PaletteFooterView: NSView {
             glassPill.cornerRadius = frame.height / 2
             fillPill.layer?.cornerRadius = frame.height / 2
             fillPill.layer?.cornerCurve = .continuous
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            outerRim.frame = fillPill.bounds
+            outerRim.cornerRadius = frame.height / 2
+            outerRim.cornerCurve = .continuous
+            CATransaction.commit()
             leftEnd = pill.frame.minX - Metrics.space4
         }
         let labelX = pageIcon.isHidden ? padding - PaletteText.textInset(pageLabel) : pageIcon.frame.maxX + Metrics.space3
