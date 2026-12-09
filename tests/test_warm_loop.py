@@ -4,6 +4,7 @@ import importlib.util
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
@@ -48,6 +49,53 @@ class Choose(unittest.TestCase):
         self.assertEqual(loop.choose(slots, "x")["host"], "c")
         self.assertEqual(loop.choose(slots, "z")["host"], "b")
         self.assertIsNone(loop.choose([], "x"))
+
+
+class SlotPhase(unittest.TestCase):
+    """status, lease and pick share one "is it free" predicate (a slot in setup once printed `free`, then lease said
+    "no free slot")."""
+    NOW = 1000.0
+
+    def slot(self, **kw):
+        return {"host": "h", "slot": "a", "ready": True, "busy": False, "load": [1], **kw}
+
+    def test_setup_is_not_free_anywhere(self):
+        s = self.slot(ready=False, busy=True, owner="setup by x", busy_since=self.NOW - 30, state="setup")
+        self.assertEqual(loop.slot_phase(s, self.NOW)[0], "setup")
+        self.assertFalse(loop.slot_is_free(s, self.NOW))
+        self.assertFalse(loop.lease_free(s, self.NOW))
+        self.assertIsNone(loop.choose([s], None))
+
+    def test_move_back_after_release_reads_setup_with_progress(self):
+        s = self.slot(ready=False, busy=True, owner=loop.KEEP_WARM_OWNER, busy_since=self.NOW - 42)
+        phase, detail = loop.slot_phase(s, self.NOW)
+        self.assertEqual(phase, "setup")
+        self.assertIn(loop.BASE_BRANCH, detail)
+        self.assertIn("42 s", detail)
+
+    def test_free_and_keep_warm_build_are_leasable(self):
+        self.assertTrue(loop.lease_free(self.slot(), self.NOW))
+        kw = self.slot(busy=True, owner=loop.KEEP_WARM_OWNER)
+        self.assertTrue(loop.lease_free(kw, self.NOW))
+
+    def test_push_busy_leased_and_unhealthy_are_not_leasable(self):
+        live = {"id": "i", "holder": "me", "expires_at": self.NOW + 60}
+        for s, phase in ((self.slot(busy=True, owner="push"), "busy"), (self.slot(lease=live), "leased"),
+                         (self.slot(unhealthy=["no app"]), "unhealthy")):
+            self.assertEqual(loop.slot_phase(s, self.NOW)[0], phase)
+            self.assertFalse(loop.lease_free(s, self.NOW))
+        self.assertTrue(loop.lease_free(self.slot(lease={**live, "expires_at": self.NOW - 1}), self.NOW))
+
+    def test_leased_slot_is_never_picked(self):
+        live = {"id": "i", "holder": "me", "expires_at": time.time() + 9999}
+        self.assertIsNone(loop.choose([self.slot(lease=live)], None))
+
+    def test_error_names_the_real_state(self):
+        s = self.slot(ready=False, busy=True, owner=loop.KEEP_WARM_OWNER, busy_since=self.NOW - 5)
+        msg = loop.no_free_error([s], "a", self.NOW)
+        self.assertIn("setting up", msg)
+        self.assertIn(loop.BASE_BRANCH, msg)
+        self.assertNotEqual(msg, "no free slot")
 
 
 class Snapshot(unittest.TestCase):
