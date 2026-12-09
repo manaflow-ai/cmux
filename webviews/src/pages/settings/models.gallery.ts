@@ -165,6 +165,45 @@ export default settingsPageEntry({
         wait('[data-connection-sign-in="claude-login"] .signin[data-state="waiting"]'),
       ],
     },
+    // Leo, 2026-12-08, on the Connect dialogs: their styling is broken (paraphrased). One
+    // primary per sign-in dialog, no paragraphs; ChatGPT's code is a quiet link.
+    "connect-chatgpt": {
+      ...page,
+      models: mockModels.macLogins,
+      accounts: signInHost,
+      note: "Add a Connection > ChatGPT: Sign in with ChatGPT (the browser), Use a code instead as a link.",
+      steps: [...pick("chatgpt"), wait('[data-models-action="chatgptBrowser"]')],
+    },
+    "connect-claude": {
+      ...page,
+      models: mockModels.macLogins,
+      accounts: signInHost,
+      note: "Add a Connection > Claude: one Connect; Paste a token instead stays a collapsed link.",
+      steps: [...pick("claude"), wait("[data-models-dialog] .models-footer-buttons")],
+    },
+    "connect-claude-update": {
+      ...page,
+      models: mockModels.macLogins,
+      // acpmux harness health's `updateNeeded` (minimum.rs): the one record the Update prompt reads.
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [
+          {
+            id: "claude",
+            name: null,
+            kind: "claude-stdio",
+            source: "path",
+            problem: null,
+            version: "2.0.5",
+            updateNeeded: true,
+          },
+        ],
+      },
+      accounts: signInHost,
+      note: "Claude Code below the minimum: the one action updates it in place; no red line.",
+      steps: [...pick("claude"), wait("[data-models-claude-update]")],
+    },
     "mac-only": { ...page, models: mockModels.macOnly },
     "signed-out": { ...page, models: mockModels.signedOut },
     dropdown: {
