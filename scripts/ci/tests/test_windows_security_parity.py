@@ -245,7 +245,7 @@ class WindowsSecurityParityGateTests(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, str(GATE_SCRIPT), "--repo-root", str(REPO_ROOT)],
             capture_output=True,
-            text=True,
+            text=True, stdin=subprocess.DEVNULL
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
@@ -273,7 +273,7 @@ class WindowsSecurityParityGateTests(unittest.TestCase):
                     str(bad_msi),
                 ],
                 capture_output=True,
-                text=True,
+                text=True, stdin=subprocess.DEVNULL
             )
             self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("App-Bound Encryption", proc.stderr + proc.stdout)

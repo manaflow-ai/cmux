@@ -244,9 +244,6 @@ UNWIRED: set[str] = {
     # lane = "manual" for the same rule. It checks that nightly-next-one's Release compile has its own step bound;
     # run it by hand after changing that step or the job's timeout.
     "tests/test_nightly_next_build_step_bound.py",
-    # lane = "manual" for the same rule. It runs decide's browser-import block from nightly.yml in node and
-    # checks the outputs the build and publish jobs read; run it by hand after changing that block.
-    "tests/test_nightly_next_notary_full_import.py",
     # lane = "manual" for the same rule (their tests/test-execution.toml entries say so: wiring them as
     # linux-guard reddened tooling-tests on every pull request). Run each by hand after changing what it reads:
     # .github/runners.json linux_sizes or a Blacksmith Linux runs-on (#30360);
