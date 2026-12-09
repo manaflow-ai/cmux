@@ -337,6 +337,19 @@ def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
 PROOF_COPY_PATTERN = r"/_work/_temp/nightly/[^/]*\.app/Contents/"
 
 
+# The NIGHTLY session's headless owner (`.../cmux NIGHTLY.app/Contents/Resources/bin/cmux --headless --session
+# cmux-app-nightly`, run 48136800878), wherever its bundle lives: /Applications or a runner slot's RUNNER_TEMP.
+SESSION_OWNER_PATTERN = r"/bin/cmux[^ ]* --headless --session cmux-app-nightly( |$)"
+# `daemon stop` waits up to 120 s (the CLI's default) for the owner's restore before it stops it; the proof's old
+# 30 s timeout cut every slow stop short and recorded it as a pass.
+OWNER_STOP_TIMEOUT = 150
+
+
+def stop_session_owner() -> tuple[int, str, str]:
+    """`cmux daemon stop` with the time it needs. Non-zero when the owner did not stop, a timeout included (124)."""
+    return cmux("daemon", "stop", timeout=OWNER_STOP_TIMEOUT)
+
+
 def process_lines(pattern: str) -> list[str]:
     """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
     try:
@@ -1125,8 +1138,18 @@ if launchable_cleanup and SHIPPED_APP:
     # refusal says (`cmux daemon stop`), so an owner started from a binary outside any bundle goes too.
     evidence["owners_before_launch"] = process_lines("cmux-tui")
     stop_bundle(app_path, "stop leftover proof copies of the app", pattern=PROOF_COPY_PATTERN)
-    stop_code, stop_out, stop_err = cmux("daemon", "stop", timeout=30)
-    record("stop the app session's owner", 0, stop_out, stop_err, daemon_stop_exit=stop_code)
+    stop_code, stop_out, stop_err = stop_session_owner()
+    record("stop the app session's owner", stop_code, stop_out, stop_err, daemon_stop_exit=stop_code)
+    if stop_code != 0:
+        # The owner would not stop on its own (run 48136800878: `daemon stop` timed out after 30 s, was recorded
+        # as a pass, and the launch then waited on that owner's stalled restore until "launched app ready" timed
+        # out). Stop the owner's own process, bounded: SIGTERM, then SIGKILL after its grace.
+        killed = stop_bundle(app_path, "stop the stuck session owner's process", grace=10.0,
+                             pattern=SESSION_OWNER_PATTERN)
+        left = bundle_pids(app_path, SESSION_OWNER_PATTERN)
+        record("session owner gone", 1 if left else 0, "", "", pids=killed, left=left)
+        if left:
+            finish("fail: stop the app session's owner")
 if launchable_cleanup:
     try:
         LAUNCH_STARTED = time.time()
