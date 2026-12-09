@@ -10,7 +10,7 @@
 import { expect, test } from "bun:test";
 import { layoutConversation, type AcpmuxRow } from "../model";
 import { shapeThoughts, withTurnEndKept } from "./thoughts";
-import { liveThoughtRows, TurnEndKeep } from "./turnEndKeep";
+import { liveThoughtRows, stoppedFoldClosed, TurnEndKeep } from "./turnEndKeep";
 
 const THOUGHT =
   "The user wants the jump gone. The thought stays where it was drawn until it leaves the screen, so nothing under it moves.";
@@ -117,5 +117,20 @@ test("a turn that ends with nothing to copy keeps the live line's slot until it 
   expect(height(ended)).toBeGreaterThan(0);
   expect(keep.release(["think", "s2"])).toBe(false);
   expect(keep.release(["p0"])).toBe(true);
-  expect(pass(keep, [prompt, thinking(false), cancelled], false).find((each) => each.id === "s2")?.turnEndKept).toBeUndefined();
+  expect(
+    pass(keep, [prompt, thinking(false), cancelled], false).find((each) => each.id === "s2")?.turnEndKept,
+  ).toBeUndefined();
+});
+
+test("a stopped turn keeps its fold closed, as the live turn drew it, until its footer is off screen", () => {
+  const stopped = row("s9", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
+  expect(stoppedFoldClosed([prompt, reply, stopped])).toBe("closed:worked-p1");
+  expect(stoppedFoldClosed([prompt, reply, summary])).toBeUndefined();
+  const keep = new TurnEndKeep();
+  pass(keep, [prompt, thinking(true), reply], true);
+  pass(keep, [prompt, thinking(false), reply, stopped], false);
+  expect([...keep.folds]).toEqual(["closed:worked-p1"]);
+  expect(keep.release(["a1", "s9"])).toBe(false);
+  expect(keep.release(["p2"])).toBe(true);
+  expect([...keep.folds]).toEqual([]);
 });

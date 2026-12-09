@@ -1,0 +1,628 @@
+diff --git a/webviews/src/agent-session/acpmux/App.tsx b/webviews/src/agent-session/acpmux/App.tsx
+index f6eb62e84f39..0895ec1e09ef 100644
+--- a/webviews/src/agent-session/acpmux/App.tsx
++++ b/webviews/src/agent-session/acpmux/App.tsx
+@@ -778,7 +778,8 @@ import { useCheckpoints } from "./checkpoints/controller";
+ import { PermissionPanel } from "./permissions/Panel";
+ import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
+ import { usePermissionUpkeep } from "./permissions/upkeep";
+-import { shapeThoughts } from "./conversation/thoughts";
++import { shapeThoughts, withTurnEndKept } from "./conversation/thoughts";
++import { TurnEndKeep } from "./conversation/turnEndKeep";
+ import { checkpointStrings } from "./checkpoints/strings";
+ import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
+ import { QuickSurface } from "./QuickSurface";
+@@ -1909,6 +1910,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
+   });
+   /// Set when the next shaped rows close that Worked for with the view at the latest row: the transcript folds it in the turn's end motion (VirtualTranscript `heldWorkedClosing`).
+   const heldWorkedClosing = useRef(false);
++  /// What a turn's end keeps on screen for a reader at the latest row until it is off it: the thought
++  /// the live turn drew and the folds the end would close (conversation/turnEndKeep.ts).
++  const turnEndKeep = useRef<TurnEndKeep | null>(null);
++  turnEndKeep.current ??= new TurnEndKeep();
++  /// The rows on screen now, following or not (VirtualTranscript `onScreenNow`).
++  const transcriptOnScreen = useRef<(() => readonly string[] | null) | undefined>(undefined);
++  /// Bumps when the turn end's keep lets go, so the rows shape again without it.
++  const [turnEndLetGo, letGoTurnEnd] = useReducer((count: number) => count + 1, 0);
++  /// Lets go of the turn end's keep once none of it is on screen (set below, read by `seenRows`).
++  const turnEndOffScreen = useRef<(() => void) | undefined>(undefined);
+   // Reset once the render handing over those rows has committed; the transcript read it there.
+   useLayoutEffect(() => {
+     heldWorkedClosing.current = false;
+@@ -2920,11 +2931,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
+     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
+     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
+     // (conversation/oneRecap.ts).
+-    return shapeThoughts(
+-      oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed),
+-      rowsWorking,
+-      chatThoughts,
+-    );
++    const recapped = oneRecap(withHookRuns(rows, chatHooks), () => recapsDismissed);
++    // An ended turn's rows keep the thought the live turn drew until it is off screen, so the end
++    // takes nothing out from under a reader (conversation/turnEndKeep.ts). Shaped again when it lets go.
++    void turnEndLetGo;
++    const kept = turnEndKeep.current!.keptFor(shownSessionId, rowsWorking, recapped);
++    return shapeThoughts(withTurnEndKept(recapped, kept), rowsWorking, chatThoughts);
+   }, [
+     snapshot.rows,
+     snapshot.permissionGroups,
+@@ -2933,6 +2945,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
+     chatThoughts,
+     recapsDismissed,
+     chatHooks,
++    shownSessionId,
++    turnEndLetGo,
+   ]);
+   // A call the permission panel asks about is drawn by the panel's row while waiting
+   // (withoutAskedCalls).
+@@ -3161,6 +3175,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
+         heldRuns,
+         heldWorked,
+         heldWorkedClosing,
++        turnEndKeep,
++        transcriptOnScreen,
+         snapshot: {
+           isWorking: rowsWorking,
+           canLoadNewer: snapshot.canLoadNewer,
+@@ -6938,6 +6954,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
+   const seenRows = useCallback(
+     (rows: readonly AcpmuxRow[]) => {
+       if (shownSessionId) directClient.current?.markSeenRows(shownSessionId, rows);
++      // What a turn's end kept goes once it scrolled off screen (conversation/turnEndKeep.ts).
++      turnEndOffScreen.current?.();
+     },
+     [shownSessionId],
+   );
+@@ -8059,6 +8077,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
+     )
+       releaseCalls();
+   }, []);
++  // A turn's end kept what it would have taken off screen (conversation/turnEndKeep.ts): it goes once
++  // the reader is at the latest row and none of it is on screen, where nothing in view moves.
++  const letGoOffScreen = useCallback(() => {
++    const keep = turnEndKeep.current;
++    if (!keep?.holding || !followingTranscript.current) return;
++    if (!keep.release(transcriptOnScreen.current?.())) return;
++    letGoTurnEnd();
++    releaseCalls();
++  }, []);
++  turnEndOffScreen.current = letGoOffScreen;
++  useEffect(letGoOffScreen);
+   /// Oldest row the followed transcript draws; the client sheds no held record above it (direct.ts `setKeepFrom`).
+   const onTranscriptKeepFrom = useCallback(
+     (rowId: string | null, at?: number) => directClient.current?.setKeepFrom(rowId, at),
+@@ -11551,6 +11580,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
+                                                                   inViewNow={
+                                                                     quick || childRows ? undefined : transcriptInView
+                                                                   }
++                                                                  onScreenNow={
++                                                                    quick || childRows ? undefined : transcriptOnScreen
++                                                                  }
+                                                                   heldWorkedClosing={
+                                                                     quick || childRows ? undefined : heldWorkedClosing
+                                                                   }
+diff --git a/webviews/src/agent-session/acpmux/VirtualTranscript.tsx b/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
+index d495effb913c..4b95268903f9 100644
+--- a/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
++++ b/webviews/src/agent-session/acpmux/VirtualTranscript.tsx
+@@ -824,6 +824,7 @@ function TranscriptView({
+   anchorNow,
+   placeNow,
+   inViewNow,
++  onScreenNow,
+   onSeenRows,
+   heldWorkedClosing,
+   rowsAreCopy = false,
+@@ -881,6 +882,9 @@ function TranscriptView({
+   /// Ids of the rows in the reader's view now, or null while following the latest message (a turn's
+   /// end keeps those rows open, conversation/turnEndHold.ts).
+   inViewNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;
++  /// Ids of the rows on screen now, with no overscan, following the latest message or not (a turn's
++  /// end keeps them in place for a followed reader too, conversation/turnEndKeep.ts).
++  onScreenNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;
+   /// The rows truly on screen, with no overscan, whenever the visible layout range changes.
+   onSeenRows?: (rows: readonly AcpmuxRow[]) => void;
+   /// Set by the pane when the next rows close a turn's Worked for held open while the reader was
+@@ -6290,6 +6294,17 @@ function TranscriptView({
+     });
+     return () => fillRef(inViewNow, undefined);
+   }, [inViewNow]);
++  useEffect(() => {
++    if (!onScreenNow) return;
++    fillRef(onScreenNow, () => {
++      const node = ref.current;
++      if (!node || node.clientHeight === 0) return null;
++      const { layout: placed, rows: shown } = latestLayout.current;
++      const view = visibleLayoutRange(placed, layoutScrollTop(node), node.clientHeight, 0);
++      return shown.slice(view.first, view.last).map((row) => row.id);
++    });
++    return () => fillRef(onScreenNow, undefined);
++  }, [onScreenNow]);
+   // The send's motion tokens, read in a quiet moment ahead of the send: read in its commit they each
+   // recalculated page style (13.5 ms of a 99 ms Enter at 2,001 rows,
+   // cmuxterm-hq docs/findings/2026-11-23-agent-pane-send-paint.md). motionTokens.ts keeps them per page and theme.
+diff --git a/webviews/src/agent-session/acpmux/conversation/thoughts.ts b/webviews/src/agent-session/acpmux/conversation/thoughts.ts
+index a3429b25ce62..24f6ba35d109 100644
+--- a/webviews/src/agent-session/acpmux/conversation/thoughts.ts
++++ b/webviews/src/agent-session/acpmux/conversation/thoughts.ts
+@@ -100,8 +100,9 @@ function thoughtShaper(hide: boolean): (rows: AcpmuxRow[], live?: boolean) => Ac
+   /// with reasoning in its text as its thoughts and its words (``inlineThoughtRows``).
+   function quietRow(row: AcpmuxRow): readonly AcpmuxRow[] {
+     const pieces = inlineThoughtRows(row);
+-    if (!pieces) return quietPiece(row, row.live === true);
+-    if (row.live === true) return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
++    if (!pieces) return quietPiece(row, row.live === true || row.turnEndKept === true);
++    if (row.live === true || row.turnEndKept === true)
++      return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
+     return pieces.flatMap((piece) => quietPiece(piece, false));
+   }
+ 
+@@ -163,6 +164,31 @@ export const withoutQuietThoughts = thoughtShaper(false);
+ /// for the live line's "Thinking" and its heard clock; it goes once the turn moves past it.
+ export const withoutThoughts = thoughtShaper(true);
+ 
++/// One copy per row object, so a kept row keeps its identity from pass to pass.
++const turnEndKeptCopies = new WeakMap<AcpmuxRow, AcpmuxRow>();
++
++/// `rows` with the rows in `keep` marked `turnEndKept`: an ended turn's rows draw as its live turn
++/// drew them (its thought, its footer's slot) until they are off screen (turnEndKeep.ts), so the end
++/// takes nothing out from under the reader. The kept rows are the last turns', near the end: the
++/// walk goes back from it.
++export function withTurnEndKept(rows: AcpmuxRow[], keep: ReadonlySet<string> | undefined): AcpmuxRow[] {
++  if (!keep || keep.size === 0) return rows;
++  let out: AcpmuxRow[] | undefined;
++  let left = keep.size;
++  for (let index = rows.length - 1; index >= 0 && left > 0; index -= 1) {
++    const row = rows[index]!;
++    if (!keep.has(row.id)) continue;
++    left -= 1;
++    let copy = turnEndKeptCopies.get(row);
++    if (!copy) {
++      copy = { ...row, turnEndKept: true };
++      turnEndKeptCopies.set(row, copy);
++    }
++    (out ??= rows.slice())[index] = copy;
++  }
++  return out ?? rows;
++}
++
+ /// The rows a chat draws by whether its level shows thoughts (chatDetail.ts `detailParts`).
+ export const shapeThoughts = (rows: AcpmuxRow[], live: boolean, thoughts: boolean): AcpmuxRow[] =>
+   (thoughts ? withoutQuietThoughts : withoutThoughts)(rows, live);
+diff --git a/webviews/src/agent-session/acpmux/conversation/turnEndKeep.test.ts b/webviews/src/agent-session/acpmux/conversation/turnEndKeep.test.ts
+new file mode 100644
+index 000000000000..5d1daf9a652e
+--- /dev/null
++++ b/webviews/src/agent-session/acpmux/conversation/turnEndKeep.test.ts
+@@ -0,0 +1,136 @@
++// l10n-allow-file: test fixture text, not shipped UI.
++// A turn's end takes nothing out from under a reader at the latest row (Leo, 2026-12-09: "thinking..
++// then you stream your text response. and it completes. then your thinking disappears. then your
++// response's icons appear. ok. There's layout shift. we need to prevent layout shifts on all manner
++// of completions."). The Normal level drew the live turn's thought while the chat worked and dropped
++// it in the commit that ended the turn (thoughts.ts `keepLast`), so the reply under it jumped up by
++// the thought's height. These pin the model half: the ended turn draws the same rows the live turn
++// drew, at the same height, until they are off screen; the browser half is
++// test/completion-no-shift.browser.test.ts.
++import { expect, test } from "bun:test";
++import { layoutConversation, type AcpmuxRow } from "../model";
++import { shapeThoughts, withTurnEndKept } from "./thoughts";
++import { liveThoughtRows, stoppedFoldClosed, TurnEndKeep } from "./turnEndKeep";
++
++const THOUGHT =
++  "The user wants the jump gone. The thought stays where it was drawn until it leaves the screen, so nothing under it moves.";
++
++const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
++  id,
++  kind,
++  version: 1,
++  at,
++  ...extra,
++});
++const thinking = (live: boolean) =>
++  row("think", "activity", 1_000, {
++    items: [{ kind: "thought", text: THOUGHT, startedAt: 1_000, endedAt: 4_000 }],
++    ...(live ? { live: true } : {}),
++  });
++const prompt = row("p1", "user", 0, { text: "Fix the jump" });
++const reply = row("a1", "assistant", 5_000, { text: "Fixed: the end moves nothing now." });
++const summary = row("s1", "turnSummary", 6_000, { status: "completed", durationMs: 6_000 });
++
++/// The rows the pane draws at the Normal level (no thoughts) for one pass, as App.tsx shapes them.
++const pass = (keep: TurnEndKeep, rows: AcpmuxRow[], working: boolean) =>
++  shapeThoughts(withTurnEndKept(rows, keep.keptFor("chat", working, rows)), working, false);
++
++const ids = (rows: readonly AcpmuxRow[]) => rows.map((each) => each.id);
++const thoughtsIn = (rows: readonly AcpmuxRow[]) =>
++  rows.flatMap((each) => (each.items ?? []).filter((item) => item.kind === "thought").map((item) => item.text));
++
++test("the live turn's thought rows are the last row and the rows marked live, back to the prompt", () => {
++  expect([...liveThoughtRows([prompt, thinking(true), reply])]).toEqual(["think"]);
++  expect([...liveThoughtRows([prompt, thinking(false)])]).toEqual(["think"]);
++  expect([...liveThoughtRows([thinking(true), prompt, reply])]).toEqual([]);
++});
++
++test("base: Normal drops the live thought in the commit that ends the turn", () => {
++  const live = shapeThoughts([prompt, thinking(true), reply], true, false);
++  const ended = shapeThoughts([prompt, thinking(false), reply, summary], false, false);
++  expect(thoughtsIn(live)).toEqual([THOUGHT]);
++  expect(thoughtsIn(ended)).toEqual([]);
++  // The detector: what the old end took out from under the reply, in layout height.
++  const above = (rows: AcpmuxRow[]) => layoutConversation(rows, 720).tops[rows.findIndex((each) => each.id === "a1")]!;
++  expect(above(live) - above(ended)).toBeGreaterThan(0);
++});
++
++test("the turn's end keeps the thought and the reply's top while the thought is on screen", () => {
++  const keep = new TurnEndKeep();
++  const live = pass(keep, [prompt, thinking(true), reply], true);
++  const ended = pass(keep, [prompt, thinking(false), reply, summary], false);
++  expect(thoughtsIn(ended)).toEqual([THOUGHT]);
++  expect(ids(ended).slice(0, 3)).toEqual(ids(live).slice(0, 3));
++  const top = (rows: AcpmuxRow[]) => layoutConversation(rows, 720).tops[rows.findIndex((each) => each.id === "a1")]!;
++  expect(top(ended)).toBe(top(live));
++  // Still on screen: kept, pass after pass.
++  expect(keep.release(["think", "a1", "s1"])).toBe(false);
++  expect(thoughtsIn(pass(keep, [prompt, thinking(false), reply, summary], false))).toEqual([THOUGHT]);
++});
++
++test("the kept thought goes once it is off screen, and only then", () => {
++  const keep = new TurnEndKeep();
++  pass(keep, [prompt, thinking(true), reply], true);
++  pass(keep, [prompt, thinking(false), reply, summary], false);
++  expect(keep.release(null)).toBe(false);
++  // The kept footer on screen holds it too: it keeps the live line's slot.
++  expect(keep.release(["a1", "s1"])).toBe(false);
++  // The next turn scrolled the ended one off screen.
++  expect(keep.release(["p2", "b1"])).toBe(true);
++  expect(keep.holding).toBe(false);
++  expect(thoughtsIn(pass(keep, [prompt, thinking(false), reply, summary], false))).toEqual([]);
++});
++
++test("a fold the end held open for the followed reader goes with its rows off screen", () => {
++  const keep = new TurnEndKeep();
++  pass(keep, [prompt, thinking(true), reply], true);
++  pass(keep, [prompt, thinking(false), reply, summary], false);
++  expect(keep.takeEnded()).toBe(true);
++  expect(keep.takeEnded()).toBe(false);
++  keep.hold(["worked-t1"], ["call-1"]);
++  expect(keep.release(["call-1", "a1"])).toBe(false);
++  expect([...keep.folds]).toEqual(["worked-t1"]);
++  expect(keep.release(["p2", "b1"])).toBe(true);
++  expect([...keep.folds]).toEqual([]);
++});
++
++test("another chat shown lets go of what the last one kept", () => {
++  const keep = new TurnEndKeep();
++  pass(keep, [prompt, thinking(true), reply], true);
++  pass(keep, [prompt, thinking(false), reply, summary], false);
++  expect(keep.keptFor("other", false, [prompt]).size).toBe(0);
++  expect(keep.holding).toBe(false);
++});
++
++test("a turn that ends with nothing to copy keeps the live line's slot until it is off screen", () => {
++  const keep = new TurnEndKeep();
++  const cancelled = row("s2", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
++  pass(keep, [prompt, thinking(true)], true);
++  const ended = pass(keep, [prompt, thinking(false), cancelled], false);
++  const height = (rows: AcpmuxRow[]) => {
++    const layout = layoutConversation(rows, 720);
++    return layout.heights[rows.findIndex((each) => each.id === "s2")]!;
++  };
++  // Base: the empty footer takes no height, so the bottom lost the live line's slot at the end.
++  expect(height([prompt, cancelled])).toBe(0);
++  expect(ended.find((each) => each.id === "s2")?.turnEndKept).toBe(true);
++  expect(height(ended)).toBeGreaterThan(0);
++  expect(keep.release(["think", "s2"])).toBe(false);
++  expect(keep.release(["p0"])).toBe(true);
++  expect(
++    pass(keep, [prompt, thinking(false), cancelled], false).find((each) => each.id === "s2")?.turnEndKept,
++  ).toBeUndefined();
++});
++
++test("a stopped turn keeps its fold closed, as the live turn drew it, until its footer is off screen", () => {
++  const stopped = row("s9", "turnSummary", 6_000, { status: "cancelled", durationMs: 6_000 });
++  expect(stoppedFoldClosed([prompt, reply, stopped])).toBe("closed:worked-p1");
++  expect(stoppedFoldClosed([prompt, reply, summary])).toBeUndefined();
++  const keep = new TurnEndKeep();
++  pass(keep, [prompt, thinking(true), reply], true);
++  pass(keep, [prompt, thinking(false), reply, stopped], false);
++  expect([...keep.folds]).toEqual(["closed:worked-p1"]);
++  expect(keep.release(["a1", "s9"])).toBe(false);
++  expect(keep.release(["p2"])).toBe(true);
++  expect([...keep.folds]).toEqual([]);
++});
+diff --git a/webviews/src/agent-session/acpmux/conversation/turnEndKeep.ts b/webviews/src/agent-session/acpmux/conversation/turnEndKeep.ts
+new file mode 100644
+index 000000000000..33008255c12d
+--- /dev/null
++++ b/webviews/src/agent-session/acpmux/conversation/turnEndKeep.ts
+@@ -0,0 +1,154 @@
++// A turn's end moves nothing on screen, for the reader following it too (Leo, 2026-12-09: "thinking..
++// then you stream your text response. and it completes. then your thinking disappears. then your
++// response's icons appear. ok. There's layout shift. we need to prevent layout shifts on all manner
++// of completions.").
++//
++// The end took three things out from under a reader at the latest row, in the commit that ended the
++// turn:
++//   - the live turn's thought, which a level without thoughts (Normal) keeps only while the chat
++//     works (thoughts.ts `keepLast`);
++//   - the live line's slot, when the turn ended with nothing to copy (cancelled, interrupted before
++//     it spoke, an empty answer): its footer is empty (turns.ts isEmptyFooter) and takes no height,
++//     so the bottom lost the slot the live line held for the footer (transcriptGrid.ts
++//     MARK_FOOTER_SLOT);
++//   - the rows the end's folds close (turnEndFold.ts plays that fold as motion, but rows on screen
++//     still left, and the reply under them moved);
++//   - and the other way, the rows a stopped turn's fold opens (turns.ts `turnFoldOpensOpen`): the
++//     live turn drew it closed, and the end opened it over the reply.
++// A scrolled-up reader already kept the folds in place (turnEndHold.ts). Now every reader keeps all
++// three: whatever the end would take off the screen stays drawn as the live turn drew it (rows marked
++// `turnEndKept`, folds held open), and goes once it is off the screen, where a pinned bottom (or a
++// scrolled-up reader's anchor) keeps everything in view still. The turn's "Worked for" still always
++// closes (Lucas, 2026-11-11), never under the reader's eyes.
++import type { AcpmuxRow } from "../model";
++import { isThought } from "./thoughts";
++import { CLOSED_TURN_FOLD, isStopped, WORKED } from "./turns";
++
++/// Rows of the running turn whose last thought the live view draws (thoughts.ts `keepLast`): the
++/// last row, and any row the turns mark `live`. The walk stops at the turn's prompt, so it is bounded
++/// by the running turn, never the chat.
++export function liveThoughtRows(rows: readonly AcpmuxRow[]): Set<string> {
++  const ids = new Set<string>();
++  for (let index = rows.length - 1; index >= 0; index -= 1) {
++    const row = rows[index]!;
++    if (row.kind === "user") break;
++    if ((index === rows.length - 1 || row.live === true) && row.items?.some(isThought)) ids.add(row.id);
++  }
++  return ids;
++}
++
++/// The last turn's footer (its `turnSummary`), if it came: the walk stops at the turn's prompt.
++export function endedFooter(rows: readonly AcpmuxRow[]): string | undefined {
++  for (let index = rows.length - 1; index >= 0; index -= 1) {
++    const row = rows[index]!;
++    if (row.kind === "user") return undefined;
++    if (row.kind === "turnSummary") return row.id;
++  }
++  return undefined;
++}
++
++/// The key that keeps the last turn's fold closed when the turn stopped (cancelled or interrupted):
++/// a stopped turn's fold opens by default (turns.ts `turnFoldOpensOpen`), the live turn drew it
++/// closed. Undefined for any other end.
++export function stoppedFoldClosed(rows: readonly AcpmuxRow[]): string | undefined {
++  let stopped = false;
++  for (let index = rows.length - 1; index >= 0; index -= 1) {
++    const row = rows[index]!;
++    if (row.kind === "user") return stopped ? `${CLOSED_TURN_FOLD}${WORKED}-${row.id}` : undefined;
++    if (row.kind === "turnSummary" && !stopped) {
++      if (!isStopped(row)) return undefined;
++      stopped = true;
++    }
++  }
++  return undefined;
++}
++
++/// What one chat's turn end keeps on screen, until it is off it.
++export class TurnEndKeep {
++  private session: string | undefined;
++  private working = false;
++  /// The running turn's rows that draw their thought, read on each working pass.
++  private live: ReadonlySet<string> = new Set();
++  /// The turn ended before its footer came: the next passes look for it.
++  private footerDue = false;
++  /// Set by the pass that saw the turn end; taken once by the pane's shaping (`takeEnded`).
++  private ended = false;
++  /// Ended turns' rows drawn as the live turn drew them (`turnEndKept`: thoughts.ts
++  /// `withTurnEndKept`): its thought rows, and its footer, which keeps the live line's slot.
++  kept: ReadonlySet<string> = new Set();
++  /// Folds the end would have closed over rows on screen, held open.
++  folds: ReadonlySet<string> = new Set();
++  /// The rows those folds keep on screen: the hold lets go once none is on screen.
++  private watched: ReadonlySet<string> = new Set();
++
++  /// The rows to draw as the live turn drew them in this pass, given whether the chat works. The
++  /// pass that sees the turn end keeps the rows the live turn drew a thought in, and its footer.
++  keptFor(session: string | undefined, working: boolean, rows: readonly AcpmuxRow[]): ReadonlySet<string> {
++    if (session !== this.session) {
++      this.session = session;
++      this.working = working;
++      this.live = new Set();
++      this.ended = false;
++      this.footerDue = false;
++      this.clear();
++    }
++    if (working) {
++      this.working = true;
++      this.footerDue = false;
++      this.live = liveThoughtRows(rows);
++      return this.kept;
++    }
++    if (this.working) {
++      this.working = false;
++      this.ended = true;
++      this.footerDue = true;
++      if (this.live.size > 0) this.kept = new Set([...this.kept, ...this.live]);
++      this.live = new Set();
++    }
++    if (this.footerDue) {
++      const footer = endedFooter(rows);
++      if (footer !== undefined) {
++        this.footerDue = false;
++        this.kept = new Set([...this.kept, footer]);
++        // A stopped turn's fold stays closed as the live turn drew it, while its footer is on screen.
++        const closed = stoppedFoldClosed(rows);
++        if (closed !== undefined) this.folds = new Set([...this.folds, closed]);
++      }
++    }
++    return this.kept;
++  }
++
++  /// True once, in the pass after the turn ended.
++  takeEnded(): boolean {
++    const ended = this.ended;
++    this.ended = false;
++    return ended;
++  }
++
++  /// Holds `keys` open while any of `rows` stays on screen.
++  hold(keys: readonly string[], rows: readonly string[]): void {
++    if (keys.length === 0) return;
++    this.folds = new Set([...this.folds, ...keys]);
++    this.watched = new Set([...this.watched, ...rows]);
++  }
++
++  /// Whether anything is kept.
++  get holding(): boolean {
++    return this.kept.size > 0 || this.folds.size > 0;
++  }
++
++  /// Lets go of what is kept once no kept or watched row is on screen (`onScreen`, the rows truly in
++  /// view, read while the reader is at the latest row). True when it let go: the pane shapes again.
++  release(onScreen: readonly string[] | null | undefined): boolean {
++    if (!this.holding || !onScreen) return false;
++    for (const id of onScreen) if (this.watched.has(id) || this.kept.has(id)) return false;
++    this.clear();
++    return true;
++  }
++
++  private clear(): void {
++    this.kept = new Set();
++    this.folds = new Set();
++    this.watched = new Set();
++  }
++}
+diff --git a/webviews/src/agent-session/acpmux/conversation/turns.ts b/webviews/src/agent-session/acpmux/conversation/turns.ts
+index f33552f3fcb1..5373fda4a64e 100644
+--- a/webviews/src/agent-session/acpmux/conversation/turns.ts
++++ b/webviews/src/agent-session/acpmux/conversation/turns.ts
+@@ -246,6 +246,8 @@ const footerSays = (row: AcpmuxRow) =>
+ /// buttons shold also leav eif they expired").
+ export const isEmptyFooter = (row: AcpmuxRow) =>
+   row.kind === "turnSummary" &&
++  // The turn that just ended keeps the live line's slot until it is off screen (turnEndKeep.ts).
++  row.turnEndKept !== true &&
+   !row.text &&
+   !row.githubConnect &&
+   (failureExpired(row) || (row.status !== "failed" && row.status !== "error" && !endsOnWork(row)));
+diff --git a/webviews/src/agent-session/acpmux/model.ts b/webviews/src/agent-session/acpmux/model.ts
+index 8fef26b626fe..2615846b6f55 100644
+--- a/webviews/src/agent-session/acpmux/model.ts
++++ b/webviews/src/agent-session/acpmux/model.ts
+@@ -788,6 +788,10 @@ export type AcpmuxRow = {
+   frame?: string;
+   /// The live turn's latest row, whose last thought may still stream (conversation/turns.ts).
+   live?: boolean;
++  /// An ended turn's row drawn as its live turn drew it until it is off screen
++  /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
++  /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
++  turnEndKept?: true;
+   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
+   doing?: string;
+   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
+@@ -2977,6 +2981,7 @@ export function finalFooterId(rows: readonly AcpmuxRow[]): string | undefined {
+ }
+ /// turns.ts isEmptyFooter, which this module cannot import.
+ const isBlankFooter = (row: AcpmuxRow) =>
++  row.turnEndKept !== true &&
+   !row.text &&
+   !row.githubConnect &&
+   ((row.recovered === true && (row.status === "failed" || row.status === "error")) ||
+diff --git a/webviews/src/agent-session/acpmux/pane/useTurnActions.ts b/webviews/src/agent-session/acpmux/pane/useTurnActions.ts
+index 865a6a2f5318..7e1df801b41f 100644
+--- a/webviews/src/agent-session/acpmux/pane/useTurnActions.ts
++++ b/webviews/src/agent-session/acpmux/pane/useTurnActions.ts
+@@ -20,6 +20,7 @@ import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerMode
+ import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
+ import type { RetryModel } from "../conversation/retryModelSections";
+ import { shapeThoughts } from "../conversation/thoughts";
++import type { TurnEndKeep } from "../conversation/turnEndKeep";
+ import { oneRecap } from "../conversation/oneRecap";
+ import { splitSilentTurnsFull } from "../conversation/silentTurns";
+ import { commandSaid } from "../conversation/commandActions";
+@@ -103,6 +104,10 @@ export interface TurnRowsShownDeps {
+   /// `letGo`: held Worked for folds the reader's click released (App.tsx `toggleActivity`); not held again.
+   heldWorked: RefObject<Held & { letGo?: ReadonlySet<string> }>;
+   heldWorkedClosing: RefObject<boolean>;
++  /// What a turn's end keeps on screen for a reader at the latest row (conversation/turnEndKeep.ts).
++  turnEndKeep?: RefObject<TurnEndKeep | null>;
++  /// The rows on screen now, following or not (VirtualTranscript `onScreenNow`).
++  transcriptOnScreen?: RefObject<(() => readonly string[] | null) | undefined>;
+   /// Only the fields the memo's deps array names.
+   snapshot: Pick<
+     AcpmuxSnapshot,
+@@ -256,6 +261,8 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
+     heldRuns,
+     heldWorked,
+     heldWorkedClosing,
++    turnEndKeep,
++    transcriptOnScreen,
+     snapshot,
+     messageBreaks,
+     supersededReplyIds,
+@@ -339,9 +346,9 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
+     if (heldFolds.current.session !== shownSessionId) heldFolds.current = { session: shownSessionId, keys: new Set() };
+     // Open folds plus what a turn's end holds: the reader's held folds and a deferred Worked for.
+     const heldOpen = () =>
+-      heldWorked.current.keys.size === 0
++      heldWorked.current.keys.size === 0 && !turnEndKeep?.current?.folds.size
+         ? heldFolds.current.keys
+-        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys]);
++        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys, ...(turnEndKeep?.current?.folds ?? [])]);
+     let turns = shape(withHeldFolds(folds, heldOpen()));
+     const inView = ownChange ? null : transcriptInView.current?.();
+     if (inView) {
+@@ -368,6 +375,25 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
+         turns = shape(withHeldFolds(folds, heldOpen()));
+       }
+     }
++    // The reader at the latest row: a turn's end keeps open each fold it would close over rows on screen, until they are off it (conversation/turnEndKeep.ts). Scrolled up, the holds above do it.
++    const keep = turnEndKeep?.current;
++    if (keep?.takeEnded() && !inView && !ownChange) {
++      const screen = transcriptOnScreen?.current?.();
++      if (screen && screen.length > 0) {
++        const worked = new Set<string>();
++        const held = foldsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, screen, folds, worked);
++        if (held.length > 0 || worked.size > 0) {
++          const drawn = new Set<string>();
++          for (let index = turns.reusedRows ?? 0; index < turns.rows.length; index += 1)
++            drawn.add(turns.rows[index]!.id);
++          keep.hold(
++            [...held, ...worked],
++            screen.filter((id) => !drawn.has(id)),
++          );
++          turns = shape(withHeldFolds(folds, heldOpen()));
++        }
++      }
++    }
+     // A command the live line named but no longer names stays out of its run while the reader is scrolled up (turnEndHold.ts, cmux#33200).
+     let lined = linedCallOf(turns.rows);
+     // A held, still-running command the line would name again (a newer call took the line and finished) goes back to the line, so it is never in neither its run nor the line. Shaped from every row only while one is held.
+diff --git a/webviews/src/agent-session/acpmux/transcriptGrid.ts b/webviews/src/agent-session/acpmux/transcriptGrid.ts
+index 3ecc0685e8bd..207a160ed4d9 100644
+--- a/webviews/src/agent-session/acpmux/transcriptGrid.ts
++++ b/webviews/src/agent-session/acpmux/transcriptGrid.ts
+@@ -225,6 +225,8 @@ type MarkedRow = {
+   githubConnect?: unknown;
+   /// What the live line says the turn does (model.ts `liveState`).
+   liveState?: string;
++  /// A footer the turn that just ended keeps at the live line's slot (conversation/turnEndKeep.ts).
++  turnEndKept?: true;
+ };
+ export function rowMark(row: MarkedRow): number {
+   if (row.kind === "user" && !row.incoming && !row.received) return MARK_PROMPT;
+@@ -242,11 +244,12 @@ export function rowMark(row: MarkedRow): number {
+   if (row.kind === "working" || row.kind === "thinking" || (row.kind === "worked" && row.turnPhase === "running"))
+     return MARK_INDICATOR;
+   if (row.kind === "turnSummary")
+-    // Inverse of turns.ts isEmptyFooter, inline to stay import-free.
++    // Inverse of turns.ts isEmptyFooter, inline to stay import-free (a kept footer, turnEndKeep.ts,
++    // is never empty).
+     return row.status !== "failed" &&
+       row.status !== "error" &&
+       !row.githubConnect &&
+-      ((row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
++      (row.turnEndKept === true || (row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
+       ? MARK_FOOTER_ROW
+       : MARK_FOOTER;
+   return MARK_OTHER;

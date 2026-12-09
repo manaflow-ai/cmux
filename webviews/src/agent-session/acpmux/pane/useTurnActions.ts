@@ -348,11 +348,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
     const heldOpen = () =>
       heldWorked.current.keys.size === 0 && !turnEndKeep?.current?.folds.size
         ? heldFolds.current.keys
-        : new Set([
-            ...heldFolds.current.keys,
-            ...heldWorked.current.keys,
-            ...(turnEndKeep?.current?.folds ?? []),
-          ]);
+        : new Set([...heldFolds.current.keys, ...heldWorked.current.keys, ...(turnEndKeep?.current?.folds ?? [])]);
     let turns = shape(withHeldFolds(folds, heldOpen()));
     const inView = ownChange ? null : transcriptInView.current?.();
     if (inView) {
@@ -388,7 +384,8 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
         const held = foldsToHold(rows, turns.rows, last?.turns.rows, turns.reusedRows, screen, folds, worked);
         if (held.length > 0 || worked.size > 0) {
           const drawn = new Set<string>();
-          for (let index = turns.reusedRows ?? 0; index < turns.rows.length; index += 1) drawn.add(turns.rows[index]!.id);
+          for (let index = turns.reusedRows ?? 0; index < turns.rows.length; index += 1)
+            drawn.add(turns.rows[index]!.id);
           keep.hold(
             [...held, ...worked],
             screen.filter((id) => !drawn.has(id)),
