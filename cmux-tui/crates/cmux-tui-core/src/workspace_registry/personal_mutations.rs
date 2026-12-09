@@ -799,7 +799,7 @@ impl WorkspaceRegistry {
         if changed {
             let moved = order.remove(old);
             order.insert(new, moved);
-            write_order(tx, "personal_groups", "group_id", &order)?;
+            crate::state::sidebar_doc_slot::write_moved_order(tx, &order, id)?;
             commit_personal(
                 tx,
                 "personal.group.moved",
