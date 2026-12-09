@@ -4645,6 +4645,7 @@ nightly = [
   "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
   "nightly.yml:nightly-next-prebuild:Generate third-party notices (cmux-next)",
   "nightly.yml:build-nightly-app:Generate third-party notices (cmux-next)",
+  "nightly.yml:nightly-next-build:Generate third-party notices (cmux-next)",
 ]
 inputs = [
   "**/Cargo.toml",
