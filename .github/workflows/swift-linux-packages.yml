@@ -493,7 +493,18 @@ jobs:
     # slots reach it; tests/test_ci_gateway_jobs_on_linux.py keeps every controller job off the switch.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'cmux-linux' }} # owned-only: the tailnet-only controller
     timeout-minutes: 40
+    # The run's own OIDC token is this job's credential to the controller (RFD 0253, /github/ci): the controller
+    # verifies it against GitHub's keys and admits only this run's own steps of this repository's commit, a fork's run
+    # never. The job runs only on the owned cmux-linux slots (above), never the overflow switch. Before this, the Mac
+    # fallback submitted with no token and the controller's 403 for a tag:macbuilder-only runner (2026-12-06 security
+    # fix) turned this workflow red on the base.
+    permissions:
+      contents: read
+      id-token: write
     env:
+      # The fleet client reaches the controller's /github/ci route on the tailnet API with the run's OIDC token.
+      CMUX_CI_REACH: public
+      CMUX_CI_PUBLIC_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}/github/ci
       # Restates runs-on's fleet branch for the steps.
       VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '1' || '0' }}
     defaults:
