@@ -65,11 +65,14 @@ import Testing
     }
 
     /// Sets the machine list's rows as `edit` leaves them and shows the set as the sidebar's observer of a
-    /// structural change does (`SidebarListView.showModelChange`): under a held drag the list reloads at once.
+    /// structural change does (`SidebarListView.showModelChange`), as a change the user asked for: under a held drag
+    /// the list reloads at once. One that nobody here asked for waits under the drag until the release
+    /// (`SidebarHeldDragChangeTests`), which reads the drop again as this reload does.
     static func change(_ list: SidebarListView, _ edit: (inout [SidebarNode]) -> Void) {
         var sections = list.model.sections
         edit(&sections[0].nodes)
         list.model.sections = sections
+        list.model.noteUserIntent()
         list.showModelChange(animates: false)
     }
 
