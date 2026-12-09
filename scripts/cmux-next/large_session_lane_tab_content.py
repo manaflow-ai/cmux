@@ -18,8 +18,9 @@ mock chats take turns. Round by round, interleaved, so each round is a pair on t
             Ghostty (the shell's own marks: tab_content_targets.py); a switch to a terminal tab (`debug.tab_switch`)
   chat      a new agent chat tab to its page painted and its loading state gone (`debug.chat_open_trace`); its target
             is a display frame for the first paint and Chrome's light page for the rest
-  pages     the New Tab page through the same trace; a markdown file, a diff, a source file and Settings to the first
-            frame of their page (`debug.page`: `painted_uptime`); their target is Chrome's light page
+  pages     the New Tab page to its page shown ready (`debug.action_stages`: `content`; see `staged_open` for why not
+            the chat's trace); a markdown file, a diff, a source file and Settings to the first frame of their page
+            (`debug.page`: `painted_uptime`); their target is Chrome's light page
 
 The result: `pairs` (every round of every row: each side's marks in ms), `rows` (p50, p95 and the ratio to the target),
 `content_ready` ([{kind, cmux_ms, competitor_ms}] of the p50s, the report's pass line: within 10% of the target),
@@ -35,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import action_stages  # noqa: E402  (its `uptime`: the app's clock, and one that exists where the unit tests run)
 import tab_content_pages as pages_module  # noqa: E402
 import tab_content_targets as targets  # noqa: E402
 
@@ -46,6 +48,10 @@ SWITCH_KINDS = ("light", "heavy_js", "media")
 DISCARD_KINDS = ("light", "heavy_js")
 ENGINES = ("chromium", "webkit")
 WAIT_S = 15.0
+# The stages a staged open's row keeps (ms from the action): the action's own turn, the frame that shows the tab, its
+# page shown ready, no picture standing in for it.
+STAGED_MARKS = ("commit", "chrome", "content", "live")
+STAGED_TIMEOUT_MS = 15000
 # Workspaces shown in between so the bench workspace leaves the app's parked set (ParkedWorkspaceBudget is 8).
 CROWD = 12
 
@@ -88,6 +94,66 @@ def ready_rows(rows: dict, targets_of: dict) -> list:
                 out.append({"kind": f"{name}:{side}", "cmux_ms": mine, "competitor_ms": theirs, "competitor": target,
                             "ratio": round(mine / theirs, 2) if theirs else None, "within_10pct": mine <= theirs * 1.1})
     return out
+
+
+def opening_kind(before, after):
+    """How the app opened the New Tab page of one round, by its own record (`debug.new_tab`'s `openings`, the newest
+    last, at most 64 kept): `spare` (a page kept ready), `idle` (an idle page the tab took), `cold` (a page made for
+    it). None when the record did not change (pure)."""
+    if not isinstance(after, list) or not after or after == before or not isinstance(after[-1], dict):
+        return None
+    return "spare" if after[-1].get("spare") else "idle" if after[-1].get("idle") else "cold"
+
+
+def staged_entry(reply, call_ms=None, opening=None) -> dict:
+    """One round of a staged open from its `debug.action_stages` reply (pure): STAGED_MARKS in ms from the action,
+    the wait for the main thread, the kind of content shown, and `timed_out` when the page did not report ready within
+    the wait. A run that did not run, or whose tab never showed, is an `error` in the app's own words and no time."""
+    entry: dict = {"call_ms": call_ms, "opening": opening}
+    stages = reply.get("stages_ms") if isinstance(reply, dict) else None
+    if not isinstance(stages, dict):
+        if not isinstance(reply, dict):
+            entry["error"] = "no reply"
+        elif reply.get("error"):
+            entry["error"] = str(reply["error"])[:200]
+        elif reply.get("refused"):
+            entry["error"] = f"refused: {reply.get('refusal') or reply.get('dispatch') or 'the action did not run'}"[:200]
+        else:
+            entry["error"] = str(reply)[:200]
+        return entry
+    entry.update({mark: round(stages[mark], 1) for mark in STAGED_MARKS if number(stages.get(mark)) is not None})
+    entry.update({"input_wait_ms": reply.get("input_wait_ms"), "content_kind": reply.get("content_kind"),
+                  "applied": number(stages.get("local")) is not None, "missing": list(reply.get("missing") or []),
+                  "stand_in": reply.get("stand_in_at_chrome") or reply.get("stand_in_at_end")})
+    if not entry["applied"]:
+        entry["error"] = f"the tab never showed (missing: {', '.join(entry['missing']) or 'local'})"
+    elif "content" not in entry:
+        entry["timed_out"] = True
+    return entry
+
+
+def staged_row(pairs: list) -> dict:
+    """The row of a staged open from its rounds (pure): each mark's spread, how many rounds timed out (the page did
+    not report ready) or kept a picture, and how the app opened each page. A row no round of which reached a ready
+    page carries `error`: the first round's own, else that every round timed out."""
+    rounds = [pair.get("cmux") or {} for pair in pairs]
+    row: dict = {"rounds": len(rounds), "signal": "debug.action_stages content: the page shown ready",
+                 "cmux": {key: spread([entry.get(key) for entry in rounds]) for key in STAGED_MARKS + ("input_wait_ms", "call_ms")},
+                 "timed_out": sum(1 for entry in rounds if entry.get("timed_out")),
+                 "stand_ins": sum(1 for entry in rounds if entry.get("stand_in"))}
+    for key, name in (("opening", "openings"), ("content_kind", "content_kinds")):
+        counted: dict = {}
+        for entry in rounds:
+            if entry.get(key):
+                counted[str(entry[key])] = counted.get(str(entry[key]), 0) + 1
+        if counted:
+            row[name] = counted
+    errors = [str(entry["error"]) for entry in rounds if entry.get("error")]
+    if errors:
+        row["errors"] = len(errors)
+    if rounds and not any(number(entry.get("content")) is not None for entry in rounds):
+        row["error"] = errors[0] if errors else f"the page did not report ready within {STAGED_TIMEOUT_MS} ms in any of {len(rounds)} rounds"
+    return row
 
 
 def process_memory(root_pids: list) -> dict:
@@ -448,6 +514,41 @@ class Lane:
         self.say(f"{row}: first content p50 {(spread([e.get('first_content_ms') for e in ran]) or {}).get('p50')} ms, "
                  f"loading left p50 {(spread([e.get('loading_left') for e in ran]) or {}).get('p50')} ms")
 
+    def new_tab_openings(self):
+        return self.arm.call("debug.new_tab", {"action": "state"}, timeout=30).get("openings")
+
+    def staged_open(self, row: str, action: str, rounds: int):
+        """`action` under the app's stage timer (`debug.action_stages`): the frame that shows the new tab and the
+        moment its page is shown ready (in the window, drawn, its handshake done: the stage `content`).
+
+        The New Tab page's row. It was timed with the chat's trace (`traced_open`) and timed out every round: that
+        trace binds a page only where its loading state begins (`AgentPaneView.beginLoadingState`), which returns at
+        its first line for a New Tab page that had painted before it was asked for, and the app keeps such a page
+        ready (a spare, or an idle page the tab takes). No `loading_left` is marked for it, so the trace's wait ran
+        its whole 15 s on a page that was ready in the action's own turn. The keyboard's place is the stage lane's
+        row (`new_tab`), so this one leaves it out."""
+        arm, misses = self.arm, 0
+        for index in range(rounds):
+            before = self.new_tab_openings()
+            began = action_stages.uptime()
+            reply = arm.call("debug.action_stages", {"id": row, "run": action, "expect": "tab", "focus": False,
+                                                     "timeout_ms": STAGED_TIMEOUT_MS, "sent_at": began}, timeout=60)
+            call_ms = round((action_stages.uptime() - began) * 1000, 1)
+            entry = staged_entry(reply, call_ms, opening_kind(before, self.new_tab_openings()))
+            self.pair(row, {"round": index, "cmux": entry})
+            if entry.get("applied"):
+                arm.act("closeTab")  # the tab the action made is the one in front
+            if entry.get("error") or entry.get("timed_out"):
+                misses += 1
+                if misses >= 2:  # each miss waited its whole timeout
+                    break
+            time.sleep(1.0)  # the spare page refills
+        ran = [p["cmux"] for p in self.pairs.get(row, [])]
+        self.say(f"{row}: chrome p50 {(spread([e.get('chrome') for e in ran]) or {}).get('p50')} ms, "
+                 f"page ready p50 {(spread([e.get('content') for e in ran]) or {}).get('p50')} ms, "
+                 f"timed out {sum(1 for e in ran if e.get('timed_out'))} of {len(ran)}"
+                 + "".join(f", ERROR {e['error']}" for e in ran[:1] if e.get("error")))
+
     # ----- the other page kinds: markdown, diff, file, settings
 
     def page_fixture(self) -> dict:
@@ -479,9 +580,9 @@ class Lane:
         arm = self.arm
         for index in range(rounds):
             before = self.page_instances(page)
-            began = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+            began = action_stages.uptime()
             reply = arm.act(action, **args)
-            entry: dict = {"call_ms": round((time.clock_gettime(time.CLOCK_UPTIME_RAW) - began) * 1000, 1)}
+            entry: dict = {"call_ms": round((action_stages.uptime() - began) * 1000, 1)}
             if reply.get("error"):
                 entry["error"] = str(reply["error"])[:160]
             deadline = time.monotonic() + 10
@@ -536,7 +637,7 @@ class Lane:
                 self.traced_open("chat_new", "new.agentChat.tab", self.rounds)
             else:
                 self.not_measured["chat_new"] = "no mock agent in this arm"
-            self.traced_open("new_tab_page_new", "new.newTabPage.tab", self.rounds)
+            self.staged_open("new_tab_page_new", "new.newTabPage.tab", self.rounds)
             self.page_kinds()
             self.kept_alive()
             self.prepare_restore()
@@ -653,6 +754,8 @@ class Lane:
                 rows[name] = {"rounds": len(pairs), "cmux": {k: spread([(p.get("cmux") or {}).get(k) for p in pairs]) for k in ("painted", "call_ms")},
                               "prepainted": sum(1 for p in pairs if (p.get("cmux") or {}).get("prepainted")),
                               "reused": sum(1 for p in pairs if (p.get("cmux") or {}).get("reused"))}
+            elif name == "new_tab_page_new":
+                rows[name] = staged_row(pairs)
             elif name == "terminal_switch_warm":
                 keys = sorted({k for p in pairs for k in (p.get("cmux") or {})})
                 rows[name] = {"rounds": len(pairs), "cmux": {k: spread([(p.get("cmux") or {}).get(k) for p in pairs]) for k in keys}}
@@ -673,8 +776,10 @@ class Lane:
         # A chat page's content against Chrome's light page (the rest of its target, a first paint within a frame of
         # the chrome, is the chrome lane's to pair).
         light = ((rows.get("browser_new:light") or {}).get("chrome") or {}).get("p50")
+        # Each row's own "its content is there": a chat's loading state gone, the New Tab page shown ready, a page's first frame.
+        marks = {"chat_new": "loading_left", "new_tab_page_new": "content"}
         for name in ("chat_new", "new_tab_page_new", "markdown_new", "diff_new", "file_new", "settings_new"):
-            mine = (((rows.get(name) or {}).get("cmux") or {}).get("loading_left" if name in ("chat_new", "new_tab_page_new") else "painted") or {}).get("p50")
+            mine = (((rows.get(name) or {}).get("cmux") or {}).get(marks.get(name, "painted")) or {}).get("p50")
             if number(mine) is not None and number(light) is not None:
                 ready.append({"kind": name, "cmux_ms": mine, "competitor_ms": light, "competitor": "chrome light page",
                               "ratio": round(mine / light, 2) if light else None, "within_10pct": mine <= light * 1.1})
