@@ -4,7 +4,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToString } from "react-dom/server";
 import { usePopupPadding } from "../../../ui/popupInset";
-import { setTabRow } from "./tabRow";
+import { setTabRow, useTabRow } from "./tabRow";
 
 function Padding() {
   const padding = usePopupPadding();
@@ -29,4 +29,14 @@ test("the row ending gives the page's top back", () => {
   setTabRow({ height: 28, trailingInset: 0 });
   setTabRow({});
   expect(padding()).toBe("5 5 5 5");
+});
+
+test("native row tools with zero overlap preserve nativeRowTools and zero popup top inset", () => {
+  function NativeFlag() {
+    const row = useTabRow();
+    return <i>{`${row.height}:${row.nativeRowTools === true}`}</i>;
+  }
+  setTabRow({ height: 0, trailingInset: 0, nativeRowTools: true });
+  expect(padding()).toBe("5 5 5 5");
+  expect(renderToString(<NativeFlag />).replace(/<\/?i>/g, "")).toBe("0:true");
 });
