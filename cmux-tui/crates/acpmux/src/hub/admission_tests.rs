@@ -9,6 +9,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
         force: false,
         can_force: false,
         person: true,
+        chief: false,
         name: None,
         who: "test",
         local: false,
@@ -396,6 +397,7 @@ fn agent_ask(person: bool, force: bool) -> Ask<'static> {
         force,
         can_force: true,
         person,
+        chief: false,
         name: None,
         who: "test",
         local: true,
@@ -421,6 +423,23 @@ fn an_over_cap_saturated_host_holds_a_create_no_person_asked_for() {
     assert!(!holds_saturated(true, true, &agent_ask(true, false), false));
     assert!(!holds_saturated(true, true, &agent_ask(false, true), false));
     assert!(!holds_saturated(true, true, &agent_ask(false, false), true));
+}
+
+/// Leo, 2026-12-09: "i dont think the chief should be limited like this. it should be granted an
+/// exception". Past the cap with the host saturated and the hold on, the Chief's own session is
+/// admitted (and logged as exempt); an ordinary agent's create is still refused.
+#[test]
+fn the_chief_is_admitted_at_cap_and_saturated_and_an_ordinary_session_is_still_refused() {
+    let chief = Ask { chief: true, caller: None, ..agent_ask(false, false) };
+    assert!(!holds_saturated(true, true, &chief, false), "the Chief is never held");
+    assert!(chief_exempt(true, true, &chief, false), "and its admission is logged as exempt");
+    let ordinary = agent_ask(false, false);
+    assert!(holds_saturated(true, true, &ordinary, false), "an ordinary create is still refused");
+    assert!(!chief_exempt(true, true, &ordinary, false));
+    // Nothing to log where the hold would not have refused anyway.
+    assert!(!chief_exempt(false, true, &chief, false), "hold off");
+    assert!(!chief_exempt(true, false, &chief, false), "host calm");
+    assert!(!chief_exempt(true, true, &chief, true), "moved to a peer");
 }
 
 /// The hold is off unless the registry or the environment turns it on; `0` wins over both.

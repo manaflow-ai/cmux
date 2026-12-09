@@ -122,6 +122,9 @@ pub(super) fn ask<'a>(
     let can_force = can_force(conn.origin);
     let force = can_force && force_asked(params);
     let person = person_asks(conn);
+    // The Chief's own session, declared by its tags from this machine (where `forceAdmit` is
+    // honoured too): the saturated hold lets it through (Leo, 2026-12-09).
+    let chief = can_force && chief_asked(params);
     // A Web client, here or through a peer, learns no host name or path.
     let web =
         super::remote_guard::control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
@@ -145,6 +148,7 @@ pub(super) fn ask<'a>(
         force,
         can_force,
         person,
+        chief,
         who,
         local: !web,
         peers,
@@ -210,6 +214,17 @@ pub(super) fn force_asked(params: &Value) -> bool {
         .and_then(|m| m.get(crate::hub::admission::FORCE_FIELD))
         .and_then(Value::as_bool)
         == Some(true)
+}
+
+/// Whether a create declares itself the Chief's own session: `_meta.acpmux.tags` carries
+/// `cmux.chief` (`hub/admission.rs` `CHIEF_TAG`) with a non-empty value, as optchat-chief's
+/// `session_meta` sends for its turns and compactor nodes.
+pub(super) fn chief_asked(params: &Value) -> bool {
+    mux_meta(params)
+        .and_then(|m| m.get("tags"))
+        .and_then(|t| t.get(crate::hub::admission::CHIEF_TAG))
+        .and_then(Value::as_str)
+        .is_some_and(|home| !home.trim().is_empty())
 }
 
 /// Whether this connection's `forceAdmit` is honoured: this host's unix socket

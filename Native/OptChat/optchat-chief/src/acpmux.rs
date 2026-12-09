@@ -1320,6 +1320,20 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
         "harness": spec.harness,
         "tags": {(PRIORITY_TAG): INTERACTIVE},
     });
+    // The Chief's own session says so at create (`cmux.chief`, `cmux.chief.role`), not only in
+    // the `_acpmux/tag` after it: acpmux's saturated hold lets the Chief's own session through
+    // (acpmux `hub/admission.rs` `CHIEF_TAG`; Leo, 2026-12-09: "i dont think the chief should be
+    // limited like this. it should be granted an exception").
+    for key in [CHIEF_TAG, CHIEF_ROLE_TAG] {
+        if let Some(value) = spec.tags.get(key) {
+            meta["tags"][key] = json!(value);
+        }
+    }
+    // And it asks past the hold itself (`forceAdmit`, `acpmux new --force-admit`), so a daemon
+    // without the exemption admits it too. Only on this machine: a peer never honours it.
+    if spec.peer.is_none() && spec.tags.contains_key(CHIEF_TAG) {
+        meta[FORCE_ADMIT] = json!(true);
+    }
     if spec.peer.is_none() || matches!(spec.policy.as_str(), "ask" | "deny-all") {
         meta["policy"] = json!(spec.policy);
     }
@@ -1359,6 +1373,10 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
 pub const PRIORITY_TAG: &str = "priority";
 /// The class [`PRIORITY_TAG`] asks for.
 pub const INTERACTIVE: &str = "interactive";
+
+/// acpmux's `_meta.acpmux` key that admits a create past its saturated hold (acpmux
+/// `hub/admission.rs` `FORCE_FIELD`); the Chief's own sessions send it.
+pub const FORCE_ADMIT: &str = "forceAdmit";
 
 /// acpmux's `_meta.acpmux` key for a session's stop condition, and its session/new answer's flag
 /// that the session keeps it (acpmux `hub/stop_condition.rs`).
@@ -2152,6 +2170,29 @@ mod wait_start_tests {
                 "{what}: {meta}"
             );
         }
+    }
+
+    /// The Chief's own sessions (its turns and compactor nodes) declare `cmux.chief` at create,
+    /// which acpmux's saturated hold exempts (Leo, 2026-12-09); a subagent never does.
+    #[test]
+    fn the_chiefs_own_sessions_declare_the_chief_tag_at_create() {
+        for role in ["turn", super::COMPACTOR_ROLE] {
+            let spec = SessionSpec {
+                tags: chief_tags("home", role),
+                ..SessionSpec::default()
+            };
+            let meta = session_meta(&spec, None);
+            assert_eq!(meta["tags"][super::CHIEF_TAG], "home", "{role}: {meta}");
+            assert_eq!(meta["tags"][super::CHIEF_ROLE_TAG], role, "{role}: {meta}");
+            assert_eq!(meta[super::FORCE_ADMIT], true, "{role}: {meta}");
+        }
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let meta = session_meta(&subagent, None);
+        assert!(meta["tags"].get(super::CHIEF_TAG).is_none(), "{meta}");
+        assert!(meta.get(super::FORCE_ADMIT).is_none(), "{meta}");
     }
 
     /// cmuxterm-hq#9636: a compactor node's session asks acpmux to keep no long prompt body; a
