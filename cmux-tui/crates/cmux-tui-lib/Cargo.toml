@@ -305,6 +305,12 @@ cmux-mock-codex = { path = "../cmux-mock-codex" }
 
 [target.'cfg(windows)'.dependencies]
 tokio.workspace = true
+# A Windows machine hosts a Remote Space over OpenSSH (src/remote_cli_windows.rs:
+# remote-probe, remote-link --stdio, remote-sidecar); the unix section above has both.
+cmux-remote.workspace = true
+cmux-remote-protocol.workspace = true
+# The session's start lock (remote_cli_windows.rs); the unix section has it too.
+cmux-file-lock.workspace = true
 windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
 
 # Every file in tests/ is a module of this one test binary (tests/it/main.rs): a change below
