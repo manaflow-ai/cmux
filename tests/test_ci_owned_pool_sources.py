@@ -532,8 +532,10 @@ class WorkflowTwins(unittest.TestCase):
     def test_the_known_drift_file_reads_back(self) -> None:
         rows = workflow_twins.known_drift()
         self.assertTrue(all(path.startswith(f"{sources.WORKFLOWS_DIR}/") for path, _ in rows), rows)
-        self.assertNotIn((f"{sources.WORKFLOWS_DIR}/ui-proof-stale-sweep.yml", "sweep"), rows,
-                         "cmux#63743's twin is fixed here; it is no known drift")
+        # cmux#64086 fixed ui-proof-stale-sweep's twin; #76467 moved feat-cmux-next's runs-on to cmux-need-* while main
+        # kept cmux-gcp-*-jit, and #77322 recorded that drift for it as for the 12 others. The guard of a twin's runner
+        # and floor is find_drift's own test, not a fixed row here.
+        self.assertTrue(all(len(row) == 2 and row[1] for row in rows), rows)
 
 
 # A main twin is a workflow both branches carry because main's copy is the one that runs (a schedule fires the
