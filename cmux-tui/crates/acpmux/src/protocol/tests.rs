@@ -81,13 +81,17 @@ fn protocol_registry_names_every_served_method() {
     ];
     // Prefixes the dispatcher matches on, not method names.
     let prefixes = ["_acpmux/chat", "_acpmux/transfer_"];
+    // Served only behind the `fleet-hands` feature (internal fleet tooling, never a shipped build's
+    // protocol): the registry names it only when that feature is on, so a default build's IR omits it.
+    let internal_only = ["_acpmux/hands_call"];
     for source in sources {
         // The served code, not the test modules at the end of each file: a test may name a
         // method the server doesn't serve (`request_admission_tests` sends `_acpmux/unknown`).
         let served = source.split("\n#[cfg(test)]\nmod ").next().unwrap_or_default();
         for capture in literal.captures_iter(served) {
             let name = &capture[1];
-            if !names.contains(name) && !prefixes.contains(&name) {
+            if !names.contains(name) && !prefixes.contains(&name) && !internal_only.contains(&name)
+            {
                 missing.insert(name.to_owned());
             }
         }
