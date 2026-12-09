@@ -74,9 +74,9 @@ fn the_history_setting_is_on_unless_false() {
 /// nested keys alike.
 #[test]
 fn the_setting_is_off_by_default_and_names_the_level() {
-    assert_eq!(level_of(&json!({})), None);
+    assert_eq!(level_of(&json!({})), Some(3));
     assert_eq!(level_of(&json!({"agents.chats.coldSegments": false})), None);
-    assert_eq!(level_of(&json!({"agents.chats.coldSegmentsLevel": 9})), None);
+    assert_eq!(level_of(&json!({"agents.chats.coldSegmentsLevel": 9})), Some(9));
     assert_eq!(level_of(&json!({"agents.chats.coldSegments": true})), Some(3));
     assert_eq!(
         level_of(&json!({"agents": {"chats": {"coldSegments": true, "coldSegmentsLevel": 7}}})),
@@ -247,4 +247,44 @@ fn a_chat_past_its_store_budget_is_told_and_compressed_losslessly() {
     // A second pass still over (or under now): never told twice for the same size.
     let again = hub.session_store_pass_of(vec!["w".into()], budget, true);
     assert!(!again.iter().any(|(_, a)| matches!(a, crate::session_store::Action::Warn { .. })));
+}
+
+/// A synthetic month of a coordinator chat (30 days, ~1000 records a day): with the default
+/// setting every sealed segment goes cold, the raw segments are retired, and the chat reads the
+/// same. Prints the before and after bytes (`--nocapture`).
+#[test]
+fn a_month_long_chat_stops_at_a_fraction_of_its_raw_size() {
+    fn dir_bytes(path: &Path) -> u64 {
+        std::fs::read_dir(path)
+            .map(|rd| rd.flatten().map(|e| e.metadata().map(|m| m.len()).unwrap_or(0)).sum())
+            .unwrap_or(0)
+    }
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), SEGMENT).unwrap()));
+    hub.store.save(&meta("month")).unwrap();
+    let total = 30 * 1000;
+    for seq in 1..=total {
+        hub.store.append("month", &record(seq)).unwrap();
+    }
+    hub.store.flush().unwrap();
+    let raw = dir_bytes(&sessions.join("month").join("events"));
+    // The default: no setting file, no override.
+    let level = level_of(&json!({}));
+    assert!(level.is_some(), "on by default");
+    loop {
+        let (_, more) = hub.cold_segments_of("month", level).unwrap();
+        if !more {
+            break;
+        }
+    }
+    let chat = sessions.join("month");
+    let after = dir_bytes(&chat.join("events")) + dir_bytes(&chat.join("cold-segments"));
+    eprintln!(
+        "month-long chat: {total} records, {raw} bytes raw, {after} bytes after ({:.1}x)",
+        raw as f64 / after as f64
+    );
+    assert_eq!(hot_sealed(&sessions, "month"), 0, "raw sealed segments retired");
+    assert!(after * 3 < raw, "{raw} -> {after}");
+    assert_eq!(all(hub.store.as_ref(), "month").len() as u64, total);
 }

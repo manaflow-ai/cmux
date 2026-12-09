@@ -665,6 +665,25 @@ impl Hub {
     }
 
     /// How many chats are evicted now, and how many were evicted and rehydrated since the start.
+    /// Why each chat of `sessions` still sits in memory ([`Hub::kept_because`], the first reason
+    /// that holds; `"evictable"` for one the next pass takes), counted: `daemon status` shows it
+    /// as `evicted.keptBecause`, so the resident chats that are not live agents have a name.
+    /// Empty while eviction is off.
+    pub(crate) fn kept_census(
+        &self,
+        sessions: &[Arc<Session>],
+    ) -> std::collections::BTreeMap<&'static str, usize> {
+        let mut census = std::collections::BTreeMap::new();
+        let Some(after) = self.evicted.after() else { return census };
+        let after = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
+        let now = self.clock_now();
+        for s in sessions {
+            let why = self.kept_because(s, now, after).unwrap_or("evictable");
+            *census.entry(why).or_insert(0) += 1;
+        }
+        census
+    }
+
     pub(crate) fn eviction_counts(&self) -> (usize, u64, u64) {
         (
             self.evicted.len(),
