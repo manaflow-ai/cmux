@@ -1,0 +1,15 @@
+# Part 4 of 4 of the linux-guard Python tests that read a file this change edits. One step ran them all, and a pull
+# request that edits a workflow selects every reader of .github/workflows (about 200 tests): the step ran past its
+# timeout with no test red (cmux#75058, cmux#77571). Each part is balanced by measured seconds
+# (python_tests_reading_changes.py --shard K/N, scripts/ci/python-test-lane-seconds.json), so a part that runs past
+# its time beside the other steps is run again alone with a quarter of the work. Detector:
+# tests/test_python_tests_reading_changes.py (each part runs --shard K/4 and routes on the same derived reads).
+[step.python-tests-reading-changes-4]
+job = "linux"
+land_gate = true
+timeout = 900
+title = "Python tests that read a changed file, part 4 of 4, judged against the base"
+about = "part 4 of 4 (balanced by measured seconds) of the linux-guard Python tests that name, import or read a path this change edits (scripts/ci/python_tests_reading_changes.py); fails only on a red the base passes"
+inputs = ["ci/steps.d/python-tests-reading-changes-4.toml", "scripts/ci/new_red_only.sh"]
+inputs_from = "ci/test-reads.txt"
+run = "scripts/ci/new_red_only.sh python-tests-reading-changes-4 -- python3 scripts/ci/python_tests_reading_changes.py --shard 4/4"
