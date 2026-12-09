@@ -228,7 +228,7 @@ EOF
 chmod +x "$stubs"/*
 np() {
   NP_LOG="$nl/$1.log"; : >"$NP_LOG"; shift
-  env NP_LOG="$NP_LOG" NP_VOL="$nl/vol" HDIUTIL="$stubs/hdiutil" SECURITY="$stubs/security" DITTO="$stubs/ditto" \
+  env CMUX_SIGNING_KEYCHAIN=build.keychain NP_LOG="$NP_LOG" NP_VOL="$nl/vol" HDIUTIL="$stubs/hdiutil" SECURITY="$stubs/security" DITTO="$stubs/ditto" \
     BUILD_PKG="$stubs/buildpkg" KEYCHAIN_TOOL="$stubs/keychain" UPLOAD="$stubs/upload" GUARD="$stubs/guard" \
     APPLE_CERTIFICATE_BASE64=x APPLE_CERTIFICATE_PASSWORD=y R2_ENDPOINT=https://r2 NIGHTLY_NEXT_R2_BUCKET=b \
     NIGHTLY_NEXT_R2_PREFIX=nightly-next/ CHANNEL_DMG_PREFIX=cmux-nightly-next-macos NIGHTLY_VARIANT=arm64 RUNNER_TEMP="$TMP" \

@@ -679,7 +679,6 @@ import { cloudGitHubSignIn } from "./cloudGitHubSignIn";
 import { archiveRow, markUnreadRow } from "./header/archiveRow";
 import { archiveClosesTab, deleteClosesTab } from "./header/archiveClose";
 import { avatarRows } from "./header/avatarRow";
-import { useChatMini } from "./header/miniRow";
 import { removeAgentAvatar, setAgentAvatar, useAgentAvatar } from "./agentAvatar";
 import { instructionsRow, projectFilesRow } from "./header/instructionsRow";
 import { sideChatPlace, sideChatRefusal, sideChatRow } from "./header/sideChatRow";
@@ -2522,6 +2521,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       authority: trustAuthority,
       visit: trustVisit,
       reread: newTabAdoptions,
+      runs: promptCount > 0 || snapshot.isWorking || (snapshot.summary?.turnCount ?? 0) > 0,
     },
     answersTrust,
     !directClient.current?.trustPeer && healthLocal && snapshot.origin !== "remote" && snapshot.origin !== "peer",
@@ -9886,8 +9886,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     t,
   );
-  // What the host's mini shows (the Chief or one chat): the menu's Show in Mini row reads it.
-  useChatMini(quick ? undefined : snapshot.sessionId);
   useEffect(() => {
     const run = (event: Event) => {
       const name = (event as CustomEvent<unknown>).detail;

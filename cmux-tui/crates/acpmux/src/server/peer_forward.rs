@@ -7,7 +7,7 @@ use super::*;
 mod link_wait;
 mod prompt_order;
 pub(super) use link_wait::{PROMPT_LINK_WAIT, await_link};
-use prompt_order::gated;
+use prompt_order::gated_timed;
 
 use link_wait::*;
 
@@ -457,7 +457,7 @@ pub(super) async fn forward(
     {
         return Some(Err(e));
     }
-    let reply = gated(hub, conn, m, params).await;
+    let reply = gated_timed(hub, conn, m, params).await;
     // A message this daemon handed to a peer's session is a cross-host send (`xhost_audit.rs`).
     // A prompt kept for its peer's link (`queue_for_link`) is sent by the outbox, which records it.
     if matches!(m, method::SESSION_PROMPT | method::MUX_SEND_QUEUE)

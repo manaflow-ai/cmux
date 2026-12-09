@@ -267,7 +267,6 @@ pub(super) fn cancel_on_connection(hub: &Hub, conn: &Conn, params: Option<&Value
         && let Ok(s) = hub.resolve(key)
     {
         conn.cancel_preparation(&s.id);
-        s.abandon_prepared_connection(&conn.id);
     }
 }
 
@@ -324,7 +323,6 @@ pub(super) async fn handle_notification(
                     && moved.is_none()
                 {
                     conn.cancel_preparation(&s.id);
-                    s.abandon_prepared_connection(&conn.id);
                     // The person's Stop holds the agents' messages behind it (`hub/cancel.rs`),
                     // a peer's person's too (`person_stop.rs`).
                     if let Err(e) = person_stop::stop(hub, conn, &params, &s).await {
@@ -2367,7 +2365,6 @@ async fn dispatch_method(
         method::SESSION_CANCEL => {
             let s = hub.resolve(session_key(&params)?)?;
             conn.cancel_preparation(&s.id);
-            s.abandon_prepared_connection(&conn.id);
             if let Err(e) = person_stop::stop(hub, conn, &params, &s).await {
                 tracing::debug!(conn = %conn.id, "cancel: {e}");
             }
@@ -3159,7 +3156,8 @@ async fn dispatch_method(
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
             // Recorded here, not on a peer: only a folder that exists here (`remote_guard.rs`).
             if m == method::ACP_TRUST_SET && conn.origin != Origin::Local {
-                super::remote_guard::local_trust_folder(hub, conn.app_origin(hub), &params).await?;
+                let origin = conn.app_origin(hub);
+                super::remote_guard::local_trust_folder(hub, origin, conn.auth, &params).await?;
             }
             super::trust_gate::answer(hub, m, &params).await
         }
@@ -3237,13 +3235,13 @@ async fn dispatch_method(
                 .get("generation")
                 .and_then(Value::as_u64)
                 .ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let attempt_id = params
+            params
                 .get("attempt_id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| RpcError::invalid_params("attempt_id is required"))?;
-            Ok(
-                json!({"abandoned": s.abandon_prepared(prompt_id, generation, attempt_id, &conn.id)}),
-            )
+            // Cloud turn preparation is retired (above), so no prepared turn exists to abandon.
+            let _ = (s, prompt_id, generation);
+            Ok(json!({"abandoned": false}))
         }
         method::MUX_INBOX_SUBSCRIPTION_SET
         | method::MUX_INBOX_SUBSCRIPTION_REMOVE
@@ -3399,7 +3397,7 @@ async fn dispatch_method(
                 if attach_shows(conn, &params) {
                     hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
                     if person_asks(conn) {
-                        hub.release_session_hold_for_person(&s);
+                        hub.release_for_view(&s);
                     }
                 }
                 view::attach(
@@ -3560,7 +3558,7 @@ async fn dispatch_method(
             {
                 hub.wake_for(&session, super::trust_gate::for_web(conn.origin, &params), "click");
                 if person_asks(conn) {
-                    hub.release_session_hold_for_person(&session);
+                    hub.release_for_view(&session);
                 }
             }
             Ok(done)
@@ -3653,8 +3651,7 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
-            // A page reads the log from disk: off the runtime's workers (`qos::off_worker`).
-            crate::qos::off_worker(|| events::handle(hub, m, &params, conn.caller()))
+            events::dispatch(hub, m, &params, conn.caller()).await
         }
         // A read, for whoever may read the log, as `_acpmux/attachment`.
         method::MUX_TURN_SHOTS => {
@@ -3803,7 +3800,7 @@ async fn dispatch_method(
             if purge && crate::hub::soft_delete::asks_grace(&params) {
                 return heap(|| hub.soft_delete(&s, condition, why)).await;
             }
-            heap(|| hub.stop_why(&s, purge, condition, why)).await?;
+            heap(|| hub.stop_then_hold(&s, purge, condition, why, &params)).await?;
             Ok(json!({"sessionId": s.id, "purged": purge}))
         }
         // Hibernate an idle session now, or start a hibernated one's agent now (`hub/pause.rs`).
@@ -4303,30 +4300,6 @@ fn preparation_budget(deadline: Option<&Value>, now: u64) -> Result<std::time::D
             RpcError::invalid_params("prepare deadline must be within the next 600 seconds")
         })?;
     Ok(std::time::Duration::from_millis(remaining))
-}
-
-/// No task or timer survives a ready response: the deadline bounds waiting, not snapshot time.
-async fn bounded_preparation<T>(
-    preparation: impl std::future::Future<Output = Result<T, RpcError>>,
-    expires: tokio::time::Instant,
-    mut ended: tokio::sync::watch::Receiver<bool>,
-    mut cancellation: tokio::sync::watch::Receiver<bool>,
-) -> Result<T, RpcError> {
-    let stopped = || RpcError::invalid_params("preparation was canceled or disconnected");
-    if *ended.borrow() || *cancellation.borrow() {
-        return Err(stopped());
-    }
-    let result = tokio::select! {
-        biased;
-        _ = ended.changed() => Err(stopped()),
-        _ = cancellation.changed() => Err(stopped()),
-        _ = tokio::time::sleep_until(expires) => Err(RpcError::invalid_params("prepare deadline has expired")),
-        result = preparation => result,
-    };
-    if *ended.borrow() || *cancellation.borrow() {
-        return Err(stopped());
-    }
-    result
 }
 
 /// A request forwarded to a peer failed: what was forwarded and why, keeping the peer's
