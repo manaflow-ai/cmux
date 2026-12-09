@@ -64,7 +64,7 @@ mod restore;
 pub(crate) use disk::tests::{
     thread_allocations, thread_peak_bytes, thread_peak_start, thread_peak_take,
 };
-use disk::{Appender, Head, Key, Writer, record_bytes, seq_of};
+use disk::{Head, Key, Writer, record_bytes, seq_of};
 #[cfg(debug_assertions)]
 pub(crate) use restore::reads_fail;
 /// A listed row as the owner compares its copy with it (`journal_restore_tests.rs`).
@@ -103,8 +103,6 @@ const QUEUED_BYTES: u64 = if cfg!(test) { 64 << 10 } else { 16 << 20 };
 const WARM_QUEUED_BYTES: u64 = QUEUED_BYTES / 2;
 /// How long new records wait before their write, so a streaming turn writes every few seconds,
 /// not on every token.
-/// What an appended file may hold past twice its content before it is written whole again.
-const APPEND_SLACK: u64 = 64 << 10;
 const FLUSH_AFTER: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 2000 });
 /// Bytes a second the store's timed writes may put on disk, all copies together: a copy is
 /// rewritten whole (`disk::write`), so with many chats streaming at once, each written every
@@ -682,10 +680,6 @@ struct Kept {
     /// [`disk::content_hash`] of the file this run last wrote for it: a write with the same
     /// content (only `capturedAt` moved) leaves the file as it is. None: not written this run.
     written: Option<u64>,
-    /// The newest seq of the file this run last wrote for it, while every record it holds up to
-    /// that seq is as that file has it: a write then only appends the records after it
-    /// (`disk::append`). None: the next write is whole.
-    tail: Option<u64>,
     /// The `since` the hook last took ([`Written`]); this run's only.
     told_since: u64,
 }
@@ -712,7 +706,6 @@ impl Kept {
             fresh_link: None,
             told_since: 0,
             written: None,
-            tail: None,
         }
     }
 }
@@ -752,11 +745,6 @@ enum Fate {
 struct Store {
     root: PathBuf,
     write: Writer,
-    append: Appender,
-    /// The buffers every write encodes into (`disk::encode_into`, `disk::encode_append`), kept
-    /// so a write does not grow new ones to a copy's size each time.
-    buf: Vec<u8>,
-    appended: Vec<u8>,
     scanned: bool,
     scan_retry: Option<(Instant, Duration)>,
     copies: HashMap<Key, Kept>,
@@ -829,9 +817,6 @@ impl Store {
         Self {
             root,
             write: crate::config::write_atomic,
-            append: disk::append_synced,
-            buf: Vec::new(),
-            appended: Vec::new(),
             scanned: false,
             scan_retry: None,
             copies: HashMap::new(),
@@ -1360,10 +1345,6 @@ impl Store {
             }
             if !same {
                 c.lines.remove(&seq);
-                // One the file holds changed (or a gap in it filled): the next write is whole.
-                if c.tail.is_some_and(|tail| seq <= tail) {
-                    c.tail = None;
-                }
             }
             let bytes = record_bytes(&r);
             if let Some(old) = held.insert(seq, r) {
@@ -1450,7 +1431,6 @@ impl Store {
                     crate::gauges::peer_notices().snapshot_unloads.fetch_add(1, Ordering::Relaxed);
                     c.records = None;
                     c.lines = disk::Lines::new();
-                    c.tail = None;
                     self.memory -= std::mem::take(&mut c.memory);
                 }
                 continue;
@@ -1554,7 +1534,6 @@ impl Store {
                     c.head = head;
                     c.records = Some(records);
                     c.lines = disk::Lines::new();
-                    c.tail = None;
                     c.memory = bytes;
                 }
                 self.memory += bytes;
@@ -1810,92 +1789,6 @@ impl Store {
         self.wake = due.into_iter().chain(retries.into_iter().flatten().map(|(at, _)| at)).min();
     }
 
-    /// Puts `key`'s loaded copy on disk, encoded into `bytes` (and what an append adds into
-    /// `appended`): nothing when the file holds it already, the records it gained when the
-    /// file holds all the others as they are, else the whole copy. Answers whether it is on disk
-    /// (false: it is not kept, or not loaded).
-    fn put(
-        &mut self,
-        key: &Key,
-        bytes: &mut Vec<u8>,
-        appended: &mut Vec<u8>,
-    ) -> anyhow::Result<bool> {
-        let Some(c) = self.copies.get_mut(key) else { return Ok(false) };
-        let Some(records) = &c.records else { return Ok(false) };
-        disk::encode_into(&c.head, records, &mut c.lines, bytes);
-        let (hash, last) = (disk::content_hash(&c.head, bytes), (c.written, c.disk));
-        let newest = records.keys().next_back().copied().unwrap_or(0);
-        // Its head line as `encode` wrote it, not serialized again; an empty one did not serialize.
-        let head = match bytes.iter().position(|b| *b == b'\n') {
-            Some(0) | None => u64::MAX,
-            Some(len) => len as u64,
-        };
-        if !disk::head_fits(head) || bytes.len() as u64 > FILE_BYTES {
-            // Its head (its row) is past what a copy may hold, as a restart reads it: not kept.
-            tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot past its bound; not kept");
-            self.remove(key);
-            return Ok(false);
-        }
-        let whole = bytes.len() as u64;
-        // What the file would be appended to: within its bound, and within twice what it holds
-        // (a file of records cut or appended past that is written whole again, smaller).
-        let append = c.tail.filter(|_| last.0.is_some() && last.1 > 0).and_then(|after| {
-            disk::encode_append(&bytes[..=head as usize], &c.lines, after, appended);
-            let size = last.1 + appended.len() as u64;
-            (size <= FILE_BYTES && size <= 2 * whole + APPEND_SLACK).then_some(size)
-        });
-        if !self.evict_disk(Some(key), append.unwrap_or(whole).max(whole)) {
-            anyhow::bail!("no room within the peer snapshots' total bound");
-        }
-        // The same content as the file this run wrote, but for its capture time: nothing on
-        // disk is touched (no temporary file, no rename), while that file is still there whole
-        // (a stat, no read; a file gone or cut from under the store is written again).
-        let path = disk::path(&self.root, key);
-        let same = last.0 == Some(hash)
-            && path.as_deref().is_some_and(|p| {
-                std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == last.1)
-            });
-        let gauges = crate::gauges::peer_notices();
-        let mut written = None;
-        if same {
-            written = Some(last.1);
-        } else if append.is_some() {
-            match disk::append(self.append, &self.root, key, last.1, appended) {
-                Ok(added) => {
-                    self.bytes_written += added;
-                    gauges.snapshot_appends.fetch_add(1, Ordering::Relaxed);
-                    gauges.snapshot_bytes_written.fetch_add(added, Ordering::Relaxed);
-                    written = Some(last.1 + added);
-                }
-                // Written whole instead: whatever the append left, the rename replaces.
-                Err(e) => {
-                    tracing::debug!(peer = %key.0, session = %key.1, "peer snapshot: append failed, written whole: {e:#}");
-                }
-            }
-        }
-        let written = match written {
-            Some(written) => written,
-            None => {
-                let written = disk::write(self.write, &self.root, key, bytes)?;
-                self.bytes_written += written;
-                gauges.snapshot_writes.fetch_add(1, Ordering::Relaxed);
-                gauges.snapshot_bytes_written.fetch_add(written, Ordering::Relaxed);
-                if let Some(path) = path {
-                    // The write took the place of a file whose removal was refused.
-                    self.dead.remove(&path);
-                }
-                written
-            }
-        };
-        if let Some(c) = self.copies.get_mut(key) {
-            c.disk = written;
-            c.written = Some(hash);
-            c.tail = Some(newest);
-            (c.due, c.retry, c.failures) = (None, None, 0);
-        }
-        Ok(true)
-    }
-
     fn write_one(&mut self, key: &Key) -> anyhow::Result<()> {
         if !self.scanned {
             anyhow::bail!("the snapshot directory does not read");
@@ -1916,12 +1809,48 @@ impl Store {
         if stops_before_write(key) {
             anyhow::bail!("tests only: the daemon stopped before the copy's file was written");
         }
-        let (mut bytes, mut appended) =
-            (std::mem::take(&mut self.buf), std::mem::take(&mut self.appended));
-        let put = self.put(key, &mut bytes, &mut appended);
-        (self.buf, self.appended) = (bytes, appended);
-        if !put? {
+        let Some(c) = self.copies.get_mut(key) else { return Ok(()) };
+        let Some(records) = &c.records else { return Ok(()) };
+        let bytes = disk::encode_with(&c.head, records, &mut c.lines);
+        let (hash, last) = (disk::content_hash(&c.head, &bytes), (c.written, c.disk));
+        // Its head line as `encode` wrote it, not serialized again; an empty one did not serialize.
+        let head = match bytes.iter().position(|b| *b == b'\n') {
+            Some(0) | None => u64::MAX,
+            Some(len) => len as u64,
+        };
+        if !disk::head_fits(head) || bytes.len() as u64 > FILE_BYTES {
+            // Its head (its row) is past what a copy may hold, as a restart reads it: not kept.
+            tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot past its bound; not kept");
+            self.remove(key);
             return Ok(());
+        }
+        if !self.evict_disk(Some(key), bytes.len() as u64) {
+            anyhow::bail!("no room within the peer snapshots' total bound");
+        }
+        // The same content as the file this run wrote, but for its capture time: nothing on
+        // disk is touched (no temporary file, no rename), while that file is still there whole
+        // (a stat, no read; a file gone or cut from under the store is written again).
+        let path = disk::path(&self.root, key);
+        let size = bytes.len() as u64;
+        let same = last == (Some(hash), size)
+            && path.as_deref().is_some_and(|p| {
+                std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == size)
+            });
+        let written = if same {
+            last.1
+        } else {
+            let written = disk::write(self.write, &self.root, key, &bytes)?;
+            self.bytes_written += written;
+            if let Some(path) = path {
+                // The write took the place of a file whose removal was refused.
+                self.dead.remove(&path);
+            }
+            written
+        };
+        if let Some(c) = self.copies.get_mut(key) {
+            c.disk = written;
+            c.written = Some(hash);
+            (c.due, c.retry, c.failures) = (None, None, 0);
         }
         if crate::hub::journal_restore::rules_of_a088() {
             // a088585e: told after the write, kept as told whatever the outbox's save did.
@@ -2187,7 +2116,7 @@ impl Hub {
 mod clear;
 pub(crate) use clear::clear_offline;
 mod read;
-pub(super) mod warm;
+mod warm;
 
 #[cfg(test)]
 #[path = "peer_snapshot_tests.rs"]
