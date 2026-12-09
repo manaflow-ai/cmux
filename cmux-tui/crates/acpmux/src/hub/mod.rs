@@ -442,6 +442,7 @@ mod startup_wait_tests;
 mod steer_end;
 #[cfg(test)]
 mod steer_on_start_tests;
+pub(crate) mod stop_cause;
 pub(crate) mod stop_condition;
 pub(crate) mod stop_if_idle;
 #[cfg(test)]
@@ -2642,6 +2643,7 @@ impl Hub {
             cancel_forced_result_turn: StdMutex::new(None),
             stopping: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
+            stop_cause: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
             stop_respawn: AtomicU64::new(0),
             taps: AtomicU64::new(0),
