@@ -324,7 +324,6 @@ jobs:
       # A refusal ("API rate limit exceeded for installation": every workflow's github.token shares one hourly
       # budget) moves the dispatch to the cmux-bot App's token, then waits only a minute: this job is bounded at 5.
       - id: cmux-bot-token
-        continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -333,8 +332,8 @@ jobs:
           permission-actions: write
       - name: Start the next build at the current head
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           SHA: ${{ github.sha }}
         run: |
