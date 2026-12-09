@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextPalette
 import CmuxNextRemote
 import CmuxNextServer
 import CmuxNextWakeups
@@ -40,6 +41,44 @@ final class RemoteSpaceWiring {
         if let machine { return ((machine.targetValue?.id ?? machine.stringValue).flatMap(services.machines.daemon(machine:)), false) }
         guard coordinator.resolution(for: space).isRemote else { return (nil, false) }
         return (coordinator.daemonOrWait(for: space, windowID: windowID), true)
+    }
+
+    /// Set Space Computer… and Set Space Folder… (``SpaceComputerActions``).
+    private(set) lazy var computers = SpaceComputerActions(registry: services.registry, coordinator: coordinator, defaults: services.roomDefaults, host: .init(
+        room: { [unowned services] in try AppActionContext(services: services).room($0) },
+        home: { [unowned services] in services.machines.local },
+        hosts: { [unowned self] in self.hosts.choices().map { ActionEnumCase(value: $0.destination, title: $0.title) } },
+        destination: { [weak services] in services?.machines.sshSession($0)?.host.destination.description },
+        pickFolder: { [unowned self] in self.pickFolder(on: $0, start: $1, title: $2, chosen: $3) }))
+
+    /// The cmux picker over `daemon`'s folders: this Mac's, or a remote computer's through its daemon (`fs.list`),
+    /// never over SSH from this app. False when the remote computer is offline or does not share its folders.
+    private func pickFolder(on daemon: DaemonService, start: String?, title: String?, chosen: @escaping @MainActor (String) -> Void) -> Bool {
+        let finish: ([URL]?) -> Void = { urls in urls?.first.map { chosen($0.path) } }
+        let startURL = start.map { URL(fileURLWithPath: $0, isDirectory: true) }, window = services.windows.active?.window
+        guard !daemon.isLocal else {
+            services.palette.show(page: services.viewers.picker.openPage(.init(choose: .folders, startDirectory: startURL, title: title), onFinish: finish), relativeTo: window)
+            return true
+        }
+        guard let startURL, daemon.connection != nil, daemon.supports(FileSystemListRequest.requiredCapability ?? "") else { return false }
+        let environment = PickerEnvironment(home: startURL, list: { [weak daemon] url, _, limit in
+            let page = await SpaceComputerActions.folders(in: url.path, limit: limit, on: daemon)
+            let failure: FolderListingFailure? = switch page.failure {
+            case nil: nil
+            case .notFound?: .notFound
+            case .permissionDenied?: .permissionDenied
+            case .notAFolder?: .notAFolder
+            case .other?: .other(0)
+            }
+            return FolderListing(entries: page.folders.map { FolderEntry(name: $0, isDirectory: true) }, remaining: page.remaining, failure: failure)
+        }, fileExists: { _ in true }, createFolder: { _ in throw CocoaError(.featureUnsupported) })
+        services.palette.show(page: PickerSession(environment: environment, title: title, onFinish: finish).page(for: FolderPickerState(mode: PickerMode(kind: .open(.folders)), start: startURL)), relativeTo: window)
+        return true
+    }
+
+    /// The Space dot: whether `space`'s computer needs the person (its machine link offline, sign-in, install).
+    func needsAttention(_ space: ProfileID) -> Bool {
+        coordinator.needsAttention(space) { [weak services] in services?.machines.sshSession($0)?.linkStatus.needsAttention }
     }
 
     /// Which computer each Space runs on.

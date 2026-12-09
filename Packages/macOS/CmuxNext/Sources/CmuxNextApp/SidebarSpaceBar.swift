@@ -11,6 +11,6 @@ import CmuxNextSidebar
         let incognito = windows.incognitoSpaceMarks.hidden(except: windows.incognitoSpaces[window])
         let instances = windows.spaceInstances.bySpace.isEmpty ? [] : windows.spaceInstances.hidden(local.store.profileIDs, for: windows.instance(ofWindow: window))
         return SidebarMapping.spaces(local.store, image: IconAssetImages.shared.sidebarIcon(owner: local),
-                                     hiding: instances.isEmpty ? incognito : incognito.union(instances))
+                                     hiding: instances.isEmpty ? incognito : incognito.union(instances), attention: { windows.services.remoteSpaces.needsAttention($0) })
     }
 }

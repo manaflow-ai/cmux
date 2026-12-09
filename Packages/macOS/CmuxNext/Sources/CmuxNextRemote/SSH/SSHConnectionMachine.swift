@@ -51,6 +51,16 @@ public struct SSHConnectionMachine: Hashable, Sendable {
             default: false
             }
         }
+
+        /// The person must act before the machine serves its workspaces: nothing redials it (offline), a daemon
+        /// waits to be installed, or a first connection needs recovery (sign-in, host key, failure). A Space on
+        /// this machine shows a dot for it; connecting and reconnecting do not.
+        public var needsAttention: Bool {
+            switch self {
+            case .offline, .needsInstall: true
+            default: needsRecovery
+            }
+        }
     }
 
     /// Events that may let a blocked attempt succeed.
