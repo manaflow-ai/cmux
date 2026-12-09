@@ -1,17 +1,18 @@
 import AppKit
 
 // A held group drag (plans/cmux-next/sidebar-owner.md, "Group drag: design for the rewrite"; Lawrence 2026-10-23).
-// At lift the list without the group is laid out once (the base); the card is cut to its header and three rows. The
-// base's top-level blocks and each slot's drop are worked out where the card is (`SidebarGroupDragSlots`), so a lift
-// and a pointer move cost the rows near the card, not the list. A pointer move only asks for the slot under the
-// card's centre, and a slot change only sets the rows' targets (`SidebarGroupDragPlan.layout`). A group drag
-// reorders top-level blocks only (u9772): it never drops into another group.
+// At lift the base is the list without the group: the shown layout with the group's rows taken out (`groupBase`),
+// laid out only when that cannot be done. The card is cut to its header and three rows. The base's top-level blocks
+// and each slot's drop are worked out where the card is (`SidebarGroupDragSlots`), so a lift and a pointer move cost
+// the rows near the card, not the list. A pointer move only asks for the slot under the card's centre, and a slot
+// change only sets the rows' targets (`SidebarGroupDragPlan.layout`). A group drag reorders top-level blocks only
+// (u9772): it never drops into another group.
 extension SidebarListViewComponents {
     /// Freezes the drag of a lifted group (`lifted`: its rows, `card`: the lifted card's frame) and cuts the card
-    /// to its header and three rows on the move spring. Call with the drag set and its acceptance table taken.
+    /// to its header and three rows, at once (`DragLiftView.cap`). Call with the drag set and its acceptance table taken.
     func beginGroupDrag(_ drag: Drag, lifted rows: [SidebarRow], card: NSRect) {
         let first = rows.first?.y ?? card.minY, last = rows.last?.maxY ?? card.maxY
-        let cut = SidebarGroupDragPlan.cardHeight(rows: rows.map { $0.y...$0.maxY }, top: first, full: last - first)
+        let cut = SidebarGroupDragPlan.cardHeight(rows: rows.lazy.map { $0.y...$0.maxY }, top: first, full: last - first)
         // The spacing the list keeps around the group, as it is drawn at lift: to the shown row right under it and
         // from the one right above it. The rows are in y order, so both are found next to the lifted rows.
         var (trail, lead) = (displayed.rowSpacing, displayed.rowSpacing)
@@ -27,11 +28,15 @@ extension SidebarListViewComponents {
         }
         drag.group = groupDrag(drag, groupTop: first, card: cut, lead: lead, trail: trail, carried: carried)
         if cut < last - first - 0.5 { drag.lift.cap(to: card.height - (last - first - cut), fade: min(SidebarGroupDragPlan.fade, cut / 3)) }
+        // The rows whose own views the list gave away get new ones, and the card's rows past its cut get theirs, a
+        // frame at a time (`SidebarListView+LiftRows`).
+        fillDragRows(drag)
     }
 
     /// A pointer move of a held group drag: the slot under the card's centre; the rows move only when it changes.
     func updateGroupDrag(_ drag: Drag) {
-        if drag.group.map({ $0.revision != model.sectionsRevision }) == true { rebaseGroupDrag(drag) }
+        // Not while a change waits under the drag: its frozen base is what the list draws (`holdsChangeUnderDrag`).
+        if !holdsChangeUnderDrag, drag.group.map({ $0.revision != model.sectionsRevision }) == true { rebaseGroupDrag(drag) }
         guard let group = drag.group else { return }
         let slot = group.slots.slot(cardCentre: groupCardCentre(drag, group))
         guard slot != group.slot else { return }
@@ -81,13 +86,30 @@ extension SidebarListViewComponents {
     /// above it, else before the block below it: each is asked for when the card first comes near it.
     private func groupDrag(_ drag: Drag, groupTop: CGFloat, card: CGFloat, lead: CGFloat, trail: CGFloat,
                            carried: [SidebarRow]) -> SidebarGroupDrag {
-        let base = SidebarLayout.make(sections: listSections, metrics: metrics, options: options(includeGap: false))
+        let base = groupBase(drag)
         let geometry = model.docDrag.map { $0.geometry(base, width: bounds.width, acceptance: drag.docAcceptance, blocks: blockBases()) }
         let section = drag.origin?.section
         let slots = SidebarGroupDragSlots(base: base, groupTop: groupTop, card: card, lead: lead, trail: trail, carried: carried) { [weak self] block, after in
             self?.groupDrop(beside: block, after: after, geometry: geometry, section: section)
         }
         return SidebarGroupDrag(slots: slots, revision: model.sectionsRevision)
+    }
+
+    /// The list as drawn without the dragged group. At the lift the list still shows the full layout of the model
+    /// (`spliceBase`), and the base is that layout with the group's rows taken out (`SidebarLayout.lifting`): no row
+    /// is laid out, whatever the list holds. Any doubt lays the list out as before: a model change under the held
+    /// drag (the list shows the drag's look by then), a shown layout of another revision, other options or other
+    /// metrics, a change that waits for the pointer to leave, a row whose new height the list has not shown.
+    private func groupBase(_ drag: Drag) -> SidebarLayout {
+        let o = options(includeGap: false)
+        if case let .group(group) = drag.payload, let shown = spliceBase, shown.revision == model.sectionsRevision, !holdsModelChange,
+           pendingHeights == nil, spacePages.shownMetrics == metrics {
+            var plain = o
+            plain.excludedGroup = nil
+            let head = drag.standingWorkspace.map(SidebarRowKey.workspace) ?? .group(group)
+            if plain == shown.options, let base = displayed.lifting(group, headed: head, from: listSections, options: plain) { return base }
+        }
+        return SidebarLayout.make(sections: listSections, metrics: metrics, options: o)
     }
 
     /// A drop right after (or before) `block`: first in a section after its header, beside a top-level row's item,

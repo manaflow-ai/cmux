@@ -55,6 +55,7 @@ const batch = (records: Array<unknown>, client = clientBlock()) => ({ version: 1
 const launchCatalog = files["launch.json"]!
 const connection = files["connection_window.json"]!
 const appExit = files["app_exit.json"]!
+const latency = files["latency_window.json"]!
 
 // MARK: Harness: the Worker's own fetch with an env we control, and a fake Axiom.
 
@@ -175,6 +176,72 @@ describe("a record is checked against its catalog", () => {
       }
     }
   }
+
+  // What a link to a Mac measured about itself (docs/OBSERVABILITY.md, "What the link lane feeds it").
+  const LINK_COUNTS = [
+    "probe_count",
+    "probe_late_count",
+    "probe_lane_count",
+    "repair_on_count",
+    "repair_rebuilt_count",
+    "held_ms",
+    "held_bytes",
+    "peak_up_bytes",
+    "peak_down_bytes",
+    "drop_count",
+    "drop_busy_count",
+    "drop_probe_count"
+  ]
+  const linkContext = { transport: { code: "wireguard" }, path: { code: "relay" }, network: { code: "cellular" }, app_foreground: true }
+
+  it("accepts a link's own counts as a link_quality record, each bounded by the catalog", async () => {
+    for (const key of LINK_COUNTS) expect(latency.fields[key], key).toMatchObject({ type: "number", max: expect.any(Number) })
+    expect(latency.fields.surface!.values).toContain("link_quality")
+    const calls = fakeAxiom()
+    const counts = Object.fromEntries(LINK_COUNTS.map((key, i) => [key, i + 1]))
+    const quality = record(latency, { fields: { surface: { code: "link_quality" }, op: { code: "link" }, ...linkContext, ...counts } })
+    // The two new durations ride the surface and keys every Worker since telemetry-v1 knows: only their op is new.
+    const durations = ["path_change", "busy"].map((op) =>
+      record(latency, { fields: { surface: { code: "link_rtt" }, op: { code: op }, ...linkContext, latency_ms: { histogram: HISTOGRAM }, count: 12, ok_count: 10, fail_count: 0, timeout_count: 2 } })
+    )
+    const r = await post(batch([quality, ...durations]))
+    expect(r.json).toMatchObject({ accepted: 3, rejected: [] })
+    const [event, moved] = calls[0]!.events
+    expect(event).toMatchObject({ kind: "latency_window", surface: "link_quality", op: "link", transport: "wireguard", path: "relay", network: "cellular", ...counts, build: "450", app_version: "1.2.0", config: "TestFlight" })
+    expect(event).not.toHaveProperty("latency_ms")
+    expect(moved).toMatchObject({ surface: "link_rtt", op: "path_change", timeout_count: 2, latency_ms_count: 10, latency_ms_p50: 50 })
+  })
+
+  it("refuses a link_quality record with a count above its bound or a key the catalog does not list, and keeps the rest of the batch", async () => {
+    fakeAxiom()
+    const base = { surface: { code: "link_quality" }, op: { code: "link" }, ...linkContext }
+    const good = record(latency, { fields: { ...base, drop_count: 1, drop_busy_count: 1 } })
+    const r = await post(
+      batch([
+        record(latency, { fields: { ...base, held_ms: 86_400_001 } }),
+        record(latency, { fields: { ...base, probe_count: -1 } }),
+        record(latency, { fields: { ...base, peak_up_bytes: "fast" } }),
+        record(latency, { fields: { ...base, mac_name: { code: "studio" } } }),
+        good
+      ])
+    )
+    expect(r.json.accepted).toBe(1)
+    expect(r.json.rejected.map((x: any) => x.reason)).toEqual(["out_of_range", "out_of_range", "bad_field_type", "unknown_field"])
+  })
+
+  it("a Worker built before the link counts refuses that record alone: the durations and every other record still land", () => {
+    // The rollout order in docs/OBSERVABILITY.md: a phone that knows the new keys can reach a Worker that does not.
+    const older = structuredClone(latency)
+    for (const key of LINK_COUNTS) delete older.fields[key]
+    older.fields.surface!.values = older.fields.surface!.values!.filter((v) => v !== "link_quality")
+    const before = compileCatalog(older)
+    expect(before.fields.get("surface")).toMatchObject({ type: "code" })
+    expect((before.fields.get("surface") as { values: ReadonlySet<string> }).values.has("link_quality")).toBe(false)
+    expect(before.fields.has("drop_count")).toBe(false)
+    // An op is a free code in both, so `link_rtt` with op `path_change` or `busy` needs no catalog change.
+    expect(before.fields.get("op")).toEqual({ type: "code" })
+    expect((before.fields.get("surface") as { values: ReadonlySet<string> }).values.has("link_rtt")).toBe(true)
+  })
 
   it("accepts a partly filled record and one without a window", async () => {
     fakeAxiom()

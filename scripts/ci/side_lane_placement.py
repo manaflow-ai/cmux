@@ -421,6 +421,11 @@ def healthy_role_label(live: str, runners: Sequence[Mapping[str, Any]] | None, s
 # session label (session_runner).
 SESSION_SPILL_JOBS = ("daemon-test", "generated-files")
 
+# These jobs need a logged-in GUI session for their Mac fallback. A packed side
+# runner can execute each run step through overmacd when the owned GUI and
+# session labels have no room.
+OVERMAC_JOBS = ("swift-test", "daemon-test", "generated-files")
+
 
 def _queue_depth(online: int, idle: int, queued: int) -> float:
     """Jobs ahead of a new one per online runner: below 0 while a runner is idle beyond the queue."""
@@ -1398,6 +1403,19 @@ def _main(env: Mapping[str, str] = os.environ) -> int:
     if session_jobs:
         why += (f"; no idle side runner for {', '.join(session_jobs)}, and `{spill_session}`'s queue is shorter "
                 f"than `{route or label}`'s, so they take it")
+
+    overmac_runner = ""
+    overmac_jobs: tuple[str, ...] = ()
+    if not gui_route and not session_route and runners is not None:
+        candidate = (env.get("OVERMAC_RUNNER") or route or label).strip()
+        online, _ = _role_online(candidate, runners)
+        if online:
+            overmac_jobs = tuple(job for job in OVERMAC_JOBS if job in (env.get("JOBS") or "").split())
+            if overmac_jobs:
+                overmac_runner = candidate
+                env = without_jobs(env, overmac_jobs)
+                why += (f"; owned GUI and session routes have no room, so {', '.join(overmac_jobs)} "
+                        f"take packed `{overmac_runner}` runners through overmacd leases")
     # The side jobs nothing above took: an idle lender pool (the gui label) while the side route is backed up and the
     # lender has nothing queued, after this run's own GUI-label jobs, within BORROW_CAP (borrow_route()).
     runs = (env.get("CASCADE_RUNS") or "").split() if "CASCADE_RUNS" in env else (env.get("JOBS") or "").split()
@@ -1488,6 +1506,7 @@ def _main(env: Mapping[str, str] = os.environ) -> int:
             free_session = free_session_route_label(label, runners)
             handle.write(f"owned_jobs={delimited(owned)}\nfallback_jobs={delimited(fallback)}\n"
                          f"runner={route}\ndeferred_runner={route or label}\ngui_runner={gui_route}\n"
+                         f"overmac_runner={overmac_runner}\novermac_jobs={delimited(overmac_jobs)}\n"
                          f"session_runner={session_route}\n"
                          f"session_spill_runner={spill_session}\nsession_jobs={delimited(session_jobs)}\n"
                          f"free_gui_runner={free_gui}\nfree_session_runner={free_session}\n"
@@ -1520,6 +1539,7 @@ def _timeout_fallback(env: Mapping[str, str]) -> int:
             handle.write(
                 f"owned_jobs=\nfallback_jobs=\nrunner={cascade.SMALL}\ndeferred_runner=\n"
                 f"gui_runner=\nsession_runner=\nfree_gui_runner=\nfree_session_runner=\n"
+                f"overmac_runner=\novermac_jobs=\n"
                 f"gui_overflow={cascade.SMALL}\nsession_lane_runner=\n"
                 f"nightly_runner_ready=\nfast_runner=\nfresh_runner=\nfresh_jobs=\nlight_runner=\nlight_jobs=\n"
                 f"gateway_runner=\ngateway_attempt=\npromote_runner=\nwatch=false\n"

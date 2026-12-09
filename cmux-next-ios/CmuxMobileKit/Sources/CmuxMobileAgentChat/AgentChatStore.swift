@@ -27,6 +27,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var startedAt: Date?
     public var endedAt: Date?
     public var errorText: String?
+    /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+    /// the fold says "You stopped after" only for `person` (``MacTurnFold/label(_:_:calls:cause:)``).
+    public var stopCause: String?
     /// The model request is being retried (attempt, of at most), while the turn runs.
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
@@ -242,6 +245,9 @@ public final class AgentChatStore {
     /// That page comes off this phone's disk. A page the Mac reads goes in before every turn held,
     /// so the newer side pages while it is on its way (a slow link never stops a scroll down).
     @ObservationIgnored private var isPoppingEarlier = false
+    /// The older page being read is the Mac's: it is not on this phone, in memory or on its disk
+    /// (the transcript's top spinner shows at once for it, `ChatEdgeSpinners`).
+    public var isLoadingEarlierFromMac: Bool { isLoadingEarlier && !isPoppingEarlier }
     /// The main actor's time spent putting older pages in, in all (the scroll-up bench reads it
     /// per frame: a page that lands costs the frame it lands in).
     @ObservationIgnored public private(set) var earlierApplyTime: Duration = .zero
@@ -1229,12 +1235,13 @@ public final class AgentChatStore {
         case .queuePaused(let paused, let reason):
             queuePaused = paused
             queuePauseReason = paused ? reason : nil
-        case .turnResult(let turnId, let status, let errorText, let at):
+        case .turnResult(let turnId, let status, let errorText, let at, let stopCause):
             mutateTurn(turnId) { turn in
                 turn.retry = nil
                 turn.status = status
                 turn.endedAt = at
                 turn.errorText = errorText
+                turn.stopCause = stopCause
                 for index in turn.items.indices {
                     switch turn.items[index] {
                     case .tool(var call) where call.isRunning:
@@ -1443,6 +1450,16 @@ public final class AgentChatStore {
         loadEarlier()
     }
 
+    /// `CMUX_MOBILE_STRESS_DISK_DELAY_MS=N` (DEBUG): a page off this phone's disk takes that long, so
+    /// the bench can see what a slow disk read shows.
+    private static func benchDiskDelay() async {
+        #if DEBUG
+        if let ms = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_DISK_DELAY_MS"].flatMap(Int.init), ms > 0 {
+            try? await Task.sleep(for: .milliseconds(ms))
+        }
+        #endif
+    }
+
     /// The reader reached the oldest turn shown: the source reads the page before it.
     public func loadEarlier() {
         guard hasEarlierHistory, !isLoadingEarlier, !isSeeking else { return }
@@ -1452,6 +1469,7 @@ public final class AgentChatStore {
         if let spill, turnsOnDisk > 0 {
             isPoppingEarlier = true
             Task { @MainActor [weak self] in
+                await Self.benchDiskDelay()
                 let page = await spill.pop()
                 self?.restoreSpilled(page)
             }
@@ -1619,7 +1637,7 @@ public final class AgentChatStore {
         case .userMessage(_, _, let turnId, _, _):
             inSpilledTurn = spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
             return inSpilledTurn
-        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
+        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _, _), .turnSeq(let turnId, _),
              .promptSeq(let turnId, _), .promptFrom(let turnId, _), .backgroundEnd(let turnId, _):
             return spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
         case .update:
@@ -1902,6 +1920,7 @@ public final class AgentChatStore {
         guard newerOnDisk > 0, !isLoadingNewer, !isPoppingEarlier, let newerSpill else { return }
         isLoadingNewer = true
         Task { @MainActor [weak self] in
+            await Self.benchDiskDelay()
             let page = await newerSpill.popBottom()
             self?.restoreNewer(page.reversed())
         }
