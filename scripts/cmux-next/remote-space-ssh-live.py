@@ -1,30 +1,35 @@
 #!/usr/bin/env python3
-"""Live proof: a Space on an SSH host (Remote Spaces S2, S3, S6, S7) against a real host.
+"""Live end-to-end gate: a Space on an SSH host, in three lanes (terminal, browser, chat), against a real host.
 
-  scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> [--app PATH] [--out DIR] [--port N]
+  scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N]
 
-GUI host only (a tagged DEBUG build; never the person's own Mac). `--host` is an ssh destination that this
-account reaches with key-only ssh (BatchMode); the script never edits keys or ssh config. It runs:
+GUI host only (a tagged DEBUG build; never the person's own Mac). `--host` is an ssh destination this account
+reaches with key-only ssh (BatchMode); the script never edits keys or ssh config. The app connects the host
+(`remote.connect`; `remote.install` on a first connect), a new Space is bound to the host's session, and then:
 
-  S2  the app connects the host (`remote.connect`, installing its pinned cmux-tui there on a first connect),
-      a new Space is bound to the host's session (default session + follow, as the Create a Space page's
-      Computer row saves it), the window enters it, and Cmd-N (`newTab`) makes a workspace on the host's
-      daemon: the terminal reports the host's hostname and a shell pid that runs on the host.
-  S3  a dev server on the host prints `http://localhost:PORT/`; a Cmd-click on it (`debug.terminal.links`)
-      opens a browser split whose page came from the host (the server's hop log names the host's cmux-tui
-      daemon as the peer), and no listener for PORT exists on this Mac.
-  S6  the ssh process of the link is ended by its recorded pid. While a decoy server answers PORT on this
-      Mac, a reload shows an error page or the host's page, never the decoy. After the link is back the
-      same shell pid runs on the host, the terminal still shows its earlier output, and a reload is served
-      by the host again.
-  S7  `remote.disconnect`: Cmd-N in the Space and New Workspace in Space are refused, no workspace or
-      terminal starts on this Mac, and a page request gets the error page that names the host.
+  terminal  T1 the Space's computer is the host  T2 entering it shows a host workspace  T3 Cmd-N (`newTab`) makes
+            the workspace on the host, nothing on this Mac  T4 its shell runs on the host (hostname, pid)
+            T5 after the link's ssh process is ended by pid: same shell, scrollback kept  T6 offline: Cmd-N refused
+            with "not connected"  T7 offline: New Workspace in Space refused, nothing starts on this Mac
+  browser   B1 a Cmd-click on the host server's `http://localhost:PORT/` opens a browser split  B2 the page came
+            from the host, whose server saw the host's cmux-tui daemon as the peer  B3 no listener for PORT here
+            B4 WebSocket echo  B5 server-sent events  B6 a 64 MiB download, length and SHA-256 intact
+            B7 this Mac's localhost:PORT (a local workspace) and the host's stay separate side by side
+            B8 during the outage a decoy on this Mac's PORT is never reached  B9 after it the host serves again
+            B10 offline: the error page names the host, the decoy is never reached
+  chat      C1 a new chat in the Space runs its agent on the host (pid, hostname), none on this Mac  C2 its tool
+            call edits a file on the host, not here  C3 the streaming answer shows (chat state, window snapshot)
+            C4 the turn runs on through the link drop and the transcript is complete after it  C5 a link in the
+            chat opens with the chat's computer
 
-Artifacts (`--out`, default $NX_ARTIFACTS): app.log, steps.jsonl (every check with its evidence), hop.jsonl
-(the host server's log). Exits 1 when a check fails. The app quits and the tag's daemons stop at the end; the
-host's dev server and the remote daemon session stop by their exact pids.
+The chat's agent is a scripted stand-in (remote-space-proof/agent.py over acpmux's fake_agent.py): no model, no
+credentials, nothing copied from a Mac but the two scripts. One line per check: `LANE <lane> <id> PASS|FAIL|
+UNVERIFIED <what>`; a check whose setup failed is UNVERIFIED. Artifacts (`--out`, default $NX_ARTIFACTS):
+app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server's log), chat-*.json, *.png.
+Exits 1 unless every check passes. The app quits and the tag's daemons stop at the end; the host's server, the
+harness profile and the test folder are removed by exact path or pid.
 """
-import argparse, json, os, plistlib, random, shlex, socket, subprocess, sys, tempfile, time
+import argparse, hashlib, json, os, plistlib, random, re, socket, subprocess, sys, tempfile, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
@@ -42,17 +47,55 @@ os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
 PORT = opts.port or random.randint(41000, 48999)
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
 REMOTE_DIR = f"/tmp/rs-proof-{opts.tag}"
-failures, steps = [], open(os.path.join(opts.out, "steps.jsonl"), "a")
+HARNESS = "rs-proof"
+HARNESS_FILE = f"~/.config/cmux/harnesses/{HARNESS}.toml"
+BIG_MB = 64
+LANES = {
+    "terminal": {"T1": "the Space's computer is the host", "T2": "entering the Space shows a workspace on the host",
+                 "T3": "Cmd-N in the Space makes the workspace on the host, nothing on this Mac",
+                 "T4": "the terminal's shell runs on the host (hostname, pid)",
+                 "T5": "after the link drop: same shell on the host, scrollback kept",
+                 "T6": "offline: Cmd-N in the Space is refused with not connected",
+                 "T7": "offline: New Workspace in Space is refused, nothing starts on this Mac"},
+    "browser": {"B1": "Cmd-click on the host's localhost link opens one browser split",
+                "B2": "the page came from the host; its server's peer is the host's cmux-tui daemon",
+                "B3": "no listener for the port on this Mac", "B4": "WebSocket echo through the host",
+                "B5": "server-sent events from the host", "B6": f"a {BIG_MB} MiB download arrives intact",
+                "B7": "this Mac's and the host's localhost:PORT stay separate side by side",
+                "B8": "during the link drop the decoy on this Mac's port is never reached",
+                "B9": "after the link is back the host serves the page again",
+                "B10": "offline: the error page names the host, the decoy is never reached"},
+    "chat": {"C1": "a new chat in the Space runs its agent on the host, none on this Mac",
+             "C2": "the chat's tool call edits a file on the host, not on this Mac",
+             "C3": "the streaming answer shows in the chat pane (state and window snapshot)",
+             "C4": "the turn runs on through the link drop; the transcript is complete after reconnect",
+             "C5": "a link in the chat opens with the chat's computer"},
+}
+results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
 
 
-def check(ok, what, **evidence):
-    safe_print(("ok   " if ok else "FAIL ") + what + (f"  {json.dumps(evidence)[:600]}" if evidence else ""), flush=True)
-    steps.write(json.dumps({"t": time.time(), "ok": bool(ok), "what": what, **evidence}) + "\n")
+def record(lane, cid, verdict, **evidence):
+    what = LANES[lane][cid]
+    if (lane, cid) not in results or verdict == "FAIL":
+        results[(lane, cid)] = (verdict, evidence)
+    safe_print(f"{verdict:<10} {cid} {what}" + (f"  {json.dumps(evidence, default=str)[:700]}" if evidence else ""),
+               flush=True)
+    steps.write(json.dumps({"t": time.time(), "lane": lane, "id": cid, "verdict": verdict, "what": what, **evidence},
+                           default=str) + "\n")
     steps.flush()
-    if not ok:
-        failures.append(what)
-    return ok
+
+
+def check(lane, cid, ok, **evidence):
+    record(lane, cid, "PASS" if ok else "FAIL", **evidence)
+    return bool(ok)
+
+
+def note(what, **evidence):
+    safe_print(f"note       {what}  {json.dumps(evidence, default=str)[:700]}", flush=True)
+    steps.write(json.dumps({"t": time.time(), "note": what, **evidence}, default=str) + "\n")
+    steps.flush()
 
 
 def rpc(method, params=None, timeout=60):
@@ -99,6 +142,11 @@ def machine():
     return next((m for m in rows if m.get("destination") == opts.host or m.get("name") == opts.host), None)
 
 
+def linked():
+    row = machine() or {}
+    return row if row.get("session_id") and str(row.get("link")).lower() == "connected" else None
+
+
 def workspaces():
     return {w.get("id"): w for w in (rpc("snapshot.get").get("topology") or {}).get("workspaces") or []}
 
@@ -110,6 +158,10 @@ def remote_workspace_ids():
 def tabs(workspace):
     return [tab | {"pane": pane.get("id")} for screen in (workspace or {}).get("screens") or []
             for pane in screen.get("panes") or [] for tab in pane.get("tabs") or []]
+
+
+def all_tabs():
+    return [t | {"workspace": wid} for wid, w in workspaces().items() for t in tabs(w)]
 
 
 def terminal_text(tab_id):
@@ -124,14 +176,24 @@ def send(tab_id, text):
     return act("terminal.sendText", {"text": text}, target={"kind": "tab", "id": tab_id}, focus=False)
 
 
+def page_eval(tab_id, script):
+    return rpc("browser.page.eval", {"tab": tab_id, "script": script}).get("value")
+
+
 def page_text(tab_id):
-    reply = rpc("browser.page.eval", {"tab": tab_id, "script": "document.title + '\\n' + document.body.innerText"})
-    return reply.get("value") if isinstance(reply.get("value"), str) else ""
+    value = page_eval(tab_id, "document.title + '\\n' + document.body.innerText")
+    return value if isinstance(value, str) else ""
 
 
 def hop_log():
     raw = ssh(f"cat {REMOTE_DIR}/hop.jsonl 2>/dev/null || true")
     return [json.loads(line) for line in raw.splitlines() if line.startswith("{")]
+
+
+def daemon_hops(since, path_prefix=""):
+    """The host server's hops since `since` on paths starting with `path_prefix`, and whether a cmux-tui owns each."""
+    hops = [h for h in hop_log() if h.get("t", 0) >= since - 2 and str(h.get("path", "")).startswith(path_prefix)]
+    return hops, bool(hops) and all(str(h.get("owner") or "").startswith("cmux-tui") for h in hops)
 
 
 def mac_listeners():
@@ -149,6 +211,29 @@ def descendants(root):
         found += layer
         frontier = {row[0] for row in layer}
     return found
+
+
+def mac_static_server(text):
+    """A static server on this Mac's PORT that answers `text`, logging each request to a new file."""
+    folder = tempfile.mkdtemp(prefix="rs-proof-mac-", dir=SCRATCH)
+    with open(os.path.join(folder, "index.html"), "w") as f:
+        f.write(f"<title>{text}</title><p>{text}</p>\n")
+    log = os.path.join(opts.out, f"{text.lower()}.log")
+    proc = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "--bind", "127.0.0.1", "--directory", folder],
+                            stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    wait(lambda: mac_listeners() != "", f"{text} listens", 10)
+    return proc, log
+
+
+def stop(proc):
+    if proc and proc.poll() is None:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def gets(log):
+    with open(log) as f:
+        return [line.strip() for line in f if "GET" in line]
 
 
 CLI_ENV = {}
@@ -170,7 +255,7 @@ def capture_cli_env():
     if os.path.exists(path):
         with open(path) as f:
             CLI_ENV.update(dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line))
-    return made, term
+    return (made or [None])[0], term
 
 
 def cli(args):
@@ -178,7 +263,7 @@ def cli(args):
     env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", **CLI_ENV}
     done = subprocess.run([binary, *args], capture_output=True, text=True, env=env, timeout=60)
     safe_print(f"cmux {' '.join(args)}: {done.returncode} {done.stdout.strip()[:300]} {done.stderr.strip()[:300]}", flush=True)
-    return done.returncode, done.stdout.strip()[:300], done.stderr.strip()[:300]
+    return done.returncode, done.stdout.strip(), done.stderr.strip()
 
 
 def find_space(name):
@@ -188,7 +273,7 @@ def find_space(name):
         rows = json.loads(out) if code == 0 else []
     except ValueError:
         rows = []
-    rows = rows.get("rooms") or rows.get("profiles") or [] if isinstance(rows, dict) else rows
+    rows = (rows.get("rooms") or rows.get("profiles") or []) if isinstance(rows, dict) else rows
     return next((r.get("id") for r in rows if isinstance(r, dict) and r.get("name") == name), None)
 
 
@@ -198,16 +283,49 @@ def local_terminals():
                   for t in tabs(w) if t.get("kind") in ("terminal", "pty"))
 
 
+def chat(action, **params):
+    result = rpc("debug.agent_pane", dict({k: v for k, v in params.items() if v is not None}, action=action), timeout=40)
+    if isinstance(result, dict) and isinstance(result.get("result"), str):
+        try:
+            result = dict(result, result=json.loads(result["result"]))
+        except ValueError:
+            pass
+    return result
+
+
+def chat_state(pane):
+    reply = chat("chat_state", pane=pane)
+    state = reply.get("result") if isinstance(reply.get("result"), dict) else reply
+    return state if isinstance(state, dict) and "error" not in state else {}
+
+
+def owns(*cids):
+    """A step that judges `cids`; when it raises (its setup failed), each of them not yet judged is UNVERIFIED."""
+    def decorate(step):
+        def run():
+            try:
+                step()
+            except Exception as error:  # noqa: BLE001 - a crash must leave every check judged
+                note(f"step {step.__name__} raised", error=repr(error), trace=traceback.format_exc()[-1500:])
+                for cid in cids:
+                    name = next(n for n, checks in LANES.items() if cid in checks)
+                    if (name, cid) not in results:
+                        record(name, cid, "UNVERIFIED", why=f"{step.__name__} raised {error!r}")
+        return run
+    return decorate
+
+
 with open(os.path.join(opts.app, "Contents/Info.plist"), "rb") as f:
     BINARY = os.path.join(opts.app, "Contents/MacOS", plistlib.load(f)["CFBundleExecutable"])
 SCRATCH = tempfile.mkdtemp(prefix=f"remote-space-{opts.tag}-")
 CONFIG = os.path.join(SCRATCH, "cmux.json")
 with open(CONFIG, "w") as f:
     f.write("{}\n")
+S = {}  # what the lanes share: ids, pids, the marker
 host_name = ssh("hostname")
-check(not host_name.startswith("ERROR"), "key-only ssh reaches the host", host=opts.host, hostname=host_name,
-      mac=socket.gethostname())
-check(mac_listeners() == "", f"no listener on port {PORT} on this Mac before the run", port=PORT)
+note("key-only ssh reaches the host", host=opts.host, hostname=host_name, mac=socket.gethostname(),
+     ok=not host_name.startswith("ERROR"))
+note("listener on the port before the run", port=PORT, lsof=mac_listeners())
 teardown = TagTeardown(opts.app)
 teardown.install()
 if os.path.exists(SOCKET):
@@ -219,168 +337,289 @@ app = subprocess.Popen([BINARY], env={
     "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,860"},
     stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 safe_print(f"app pid {app.pid}, port {PORT}, out {opts.out}", flush=True)
-decoy = None
-remote_pids = {}
-try:
-    check(bool(wait(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket", 180)), "app socket")
+procs = {}
+
+
+@owns("T1", "T2", "T3", "T4")
+def setup_and_terminal():
+    wait(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket", 180)
     if not wait(lambda: rpc("debug.focus").get("windows"), "a window", 20):
         act("newWindow")
-    check(bool(wait(lambda: rpc("debug.focus").get("windows"), "a window", 60)), "a window")
-    local_ws, local_term = capture_cli_env()
-    check(bool(CLI_ENV), "a local terminal gives the daemon environment for the bundled CLI", keys=sorted(CLI_ENV),
-          workspace=local_ws)
-
-    # S2: connect the host through the app's own path (install its pinned cmux-tui on a first connect).
+    wait(lambda: rpc("debug.focus").get("windows"), "a window", 60)
+    S["local_ws"], S["local_term"] = capture_cli_env()
+    note("a local terminal gives the daemon environment for the bundled CLI", keys=len(CLI_ENV), workspace=S["local_ws"])
     act("remote.connect", {"destination": opts.host})
     row = wait(machine, "the host's machine row", 60)
-    check(bool(row), "remote.connect lists the host", machine=row)
-    if row and not row.get("session_id"):
-        if wait(lambda: (machine() or {}).get("session_id"), "connected", 45) is None:
-            act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
+    if row and not row.get("session_id") and wait(lambda: (machine() or {}).get("session_id"), "connected", 45) is None:
+        act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
     session = wait(lambda: (machine() or {}).get("session_id"), "the host daemon's session id", 600)
     row = machine() or {}
-    check(bool(session), "the host's daemon is connected and reports its session id", session=session,
-          status=row.get("status"), link=row.get("link"), version=row.get("daemon_version"),
-          compatibility=row.get("compatibility"), missing=row.get("missing_features"))
-    remote_daemon = ssh("ps -eo pid=,args= | grep -F 'cmux-tui' | grep -v grep | head -5")
-    check("cmux-tui" in remote_daemon, "a cmux-tui daemon runs on the host", ps=remote_daemon)
-
-    # The Space and its computer: the same two daemon writes the Create a Space page's Computer row makes
-    # (RemoteSpaceCoordinator.bind: update-profile default_session_id, set-profile-follows).
+    note("the host's daemon", session=session, status=row.get("status"), link=row.get("link"),
+         version=row.get("daemon_version"), compatibility=row.get("compatibility"), missing=row.get("missing_features"),
+         ps=ssh("ps -eo pid=,args= | grep -F 'cmux-tui' | grep -v grep | head -5"))
+    rooms = cli(["room", "list", "--json"])[1]
+    note("spaces right after remote.connect (which follows the host's session)", rooms=rooms[:1200])
+    # The Space and its computer: the two daemon writes the Create a Space page's Computer row makes
+    # (RemoteSpaceCoordinator.bind: update-profile default_session_id, set-profile-follows). No action or CLI verb
+    # binds a Space to a computer, so the bind is the bundled daemon CLI, run as a terminal of this app runs it.
     before = set(workspaces())
     act("space.new", {"name": f"rs-proof {opts.tag}"}, focus=False)
-    space = wait(lambda: find_space(f"rs-proof {opts.tag}"), "the new space", 20)
-    check(bool(space), "space.new made the Space", space=space)
-    made_local = sorted(set(workspaces()) - before - remote_workspace_ids())
-    check(True, "workspaces space.new made on this Mac (the composer closes such a provisional one)", made=made_local)
-    # No action or CLI verb binds a Space to a computer (only the composer page's Create does), so the bind
-    # is the daemon CLI `room update --default-session` run as a terminal of this app's own daemon runs it.
+    space = S["space"] = wait(lambda: find_space(f"rs-proof {opts.tag}"), "the new space", 20)
+    note("workspaces space.new made on this Mac (the composer closes such a provisional one)",
+         made=sorted(set(workspaces()) - before - remote_workspace_ids()))
     bound = cli(["room", space, "update", "--default-session", session])
     followed = cli(["room", space, "follow", "--sessions", session])
-    profile = cli(["room", "list", "--json"])
-    check(bound[0] == 0 and followed[0] == 0, "the Space's default computer is the host's session", update=bound,
-          follow=followed, profile=profile)
+    check("terminal", "T1", bool(space) and bound[0] == 0 and followed[0] == 0, space=space, update=bound[:2],
+          follow=followed[:2], surface="bundled cmux CLI (room update/follow); no action binds a Space to a computer")
     remote_before = remote_workspace_ids()
     act("space.switch", {"space": space})
     first = wait(lambda: sorted(remote_workspace_ids() - remote_before), "a workspace on the host after entering", 60)
-    check(bool(first), "entering the Space shows a workspace on the host's daemon (S2)", workspaces=first)
-    remote_before = remote_workspace_ids()
-    local_before = local_terminals()
+    check("terminal", "T2", bool(first), workspaces=first)
+    remote_before, local_before = remote_workspace_ids(), local_terminals()
     act("newTab", {"focus": True})
     made = wait(lambda: sorted(remote_workspace_ids() - remote_before), "Cmd-N's workspace on the host", 60)
-    check(bool(made), "Cmd-N in the Space makes the workspace on the host's daemon (S2)", workspaces=made)
-    check(local_terminals() == local_before, "Cmd-N started no terminal on this Mac", local=local_terminals())
-    ws = workspaces().get((made or [None])[0])
-    term = next((t["id"] for t in tabs(ws) if t.get("kind") in ("terminal", "pty")), None)
-    check(bool(term), "the host workspace has a terminal", tab=term)
-    marker = f"RSPROOF-{random.randint(10**5, 10**6)}"
+    check("terminal", "T3", bool(made) and local_terminals() == local_before, workspaces=made,
+          new_local_terminals=sorted(set(local_terminals()) - set(local_before)))
+    S["ws"] = (made or [None])[0]
+    term = S["term"] = next((t["id"] for t in tabs(workspaces().get(S["ws"])) if t.get("kind") in ("terminal", "pty")), None)
+    marker = S["marker"] = f"RSPROOF-{random.randint(10**5, 10**6)}"
     send(term, f"printf '{marker} host=%s pid=%s\\n' \"$(hostname)\" \"$$\"\n")
     line = wait(lambda: next((l for l in terminal_text(term).splitlines() if l.startswith(marker)), None), "marker", 30)
     fields = dict(part.split("=", 1) for part in (line or "").split()[1:] if "=" in part)
-    shell_pid = fields.get("pid")
-    on_host = ssh(f"ps -o pid=,ppid=,comm= -p {shell_pid}") if shell_pid else ""
-    check(fields.get("host") == host_name and bool(on_host) and not on_host.startswith("ERROR"),
-          "the terminal's shell runs on the host (hostname and pid seen on the host)", line=line, ps_on_host=on_host)
+    S["shell_pid"] = fields.get("pid")
+    on_host = ssh(f"ps -o pid=,ppid=,comm= -p {S['shell_pid']}") if S["shell_pid"] else ""
+    check("terminal", "T4", fields.get("host") == host_name and bool(on_host) and not on_host.startswith("ERROR"),
+          tab=term, line=line, ps_on_host=on_host)
 
-    # S3: a dev server on the host; Cmd-click its link; the page comes from the host through its daemon.
+
+@owns("B1", "B2", "B3", "B4", "B5", "B6", "B7")
+def browser_lane():
+    term, ws = S["term"], S["ws"]
     ssh(f"mkdir -p {REMOTE_DIR}/www")
-    for name in ("devserver.py", "linuxsockets.py", "macsockets.py"):
-        subprocess.run(["scp", "-q", "-o", "BatchMode=yes", os.path.join(HERE, "proxy-demo", name),
-                        f"{opts.host}:{REMOTE_DIR}/{name}"], check=True, timeout=60)
-    send(term, f"python3 {REMOTE_DIR}/devserver.py --port {PORT} --root {REMOTE_DIR}/www --hop-log {REMOTE_DIR}/hop.jsonl "
+    files = [os.path.join(HERE, "proxy-demo", n) for n in ("devserver.py", "linuxsockets.py", "macsockets.py")]
+    files += [os.path.join(HERE, "remote-space-proof", n) for n in ("server.py", "agent.py")]
+    files += [os.path.join(REPO, "cmux-tui", "crates", "acpmux", "tests", "fake_agent.py")]
+    subprocess.run(["scp", "-q", "-o", "BatchMode=yes", *files, f"{opts.host}:{REMOTE_DIR}/"], check=True, timeout=120)
+    send(term, f"python3 {REMOTE_DIR}/server.py --port {PORT} --root {REMOTE_DIR}/www --hop-log {REMOTE_DIR}/hop.jsonl "
                f"2>{REMOTE_DIR}/server.log & echo $! > {REMOTE_DIR}/server.pid; echo http://localhost:{PORT}/\n")
-    healthy = wait(lambda: ssh(f"curl -s -m 2 http://127.0.0.1:{PORT}/healthz") == "ok", "dev server up", 30)
-    remote_pids["server"] = ssh(f"cat {REMOTE_DIR}/server.pid")
-    check(bool(healthy), "the dev server answers on the host's loopback", pid=remote_pids["server"])
+    healthy = wait(lambda: ssh(f"curl -s -m 2 http://127.0.0.1:{PORT}/healthz") == "ok", "the host server", 30)
+    S["server_pid"] = ssh(f"cat {REMOTE_DIR}/server.pid")
+    note("the host server answers on the host's loopback", ok=bool(healthy), pid=S["server_pid"])
     rpc("debug.terminal.links", {"clear": True})
+    start = time.time()
     click = rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": term})
-    browser = wait(lambda: next((t for t in tabs(workspaces().get(made[0])) if t.get("kind") == "browser"), None),
-                   "a browser tab in the workspace", 30)
-    check(bool(browser) and browser.get("pane") != next((t["pane"] for t in tabs(workspaces().get(made[0])) if t["id"] == term), None),
-          "the Cmd-click opened a browser split beside the terminal", click=click, browser=browser)
-    bid = (browser or {}).get("id")
+    browser = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == "browser"), None), "browser tab", 30)
+    term_pane = next((t["pane"] for t in tabs(workspaces().get(ws)) if t["id"] == term), None)
+    bid = S["browser"] = (browser or {}).get("id")
     text = wait(lambda: (lambda s: s if "through the workspace proxy" in s or "direct" in s else None)(page_text(bid)),
                 "the page's hop line", 45) or page_text(bid)
-    hops = [h for h in hop_log() if h.get("path") in ("/", "/hop")]
-    owners = sorted({h.get("owner") or "none" for h in hops})
-    daemon_pid = (owners[0].rpartition(":")[2] if owners and owners[0] != "none" else "")
-    daemon_ps = ssh(f"ps -o pid=,args= -p {daemon_pid}") if daemon_pid.isdigit() else ""
-    check(bool(hops) and all(o.startswith("cmux-tui") for o in owners) and "cmux-tui" in daemon_ps,
-          "the host's server saw only the host's cmux-tui daemon as the peer (S3)", owners=owners, daemon=daemon_ps,
-          page=text[:300])
-    check("cmux proxy demo" in text and "through the workspace proxy" in text, "the page content came from the host (S3)",
-          page=text[:300])
-    check(mac_listeners() == "", f"no listener for {PORT} on this Mac (S3)", lsof=mac_listeners())
     rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": term})
-    count = len([t for t in tabs(workspaces().get(made[0])) if t.get("kind") == "browser"])
-    check(count == 1, "a second Cmd-click on the same URL opens no second tab (S3)", browser_tabs=count)
-    check(True, "proxy report after S3", report=rpc("debug.remote-localhost"))
+    count = len([t for t in tabs(workspaces().get(ws)) if t.get("kind") == "browser"])
+    check("browser", "B1", bool(browser) and browser.get("pane") != term_pane and count == 1, click=click,
+          browser=browser, browser_tabs_after_second_click=count)
+    hops, by_daemon = daemon_hops(start, "/")
+    owner = next((h.get("owner") for h in hops if h.get("owner")), "") or ""
+    pid = owner.rpartition(":")[2]
+    daemon_ps = ssh(f"ps -o pid=,args= -p {pid}") if pid.isdigit() else ""
+    check("browser", "B2", by_daemon and "cmux-tui" in daemon_ps and "through the workspace proxy" in text,
+          owners=sorted({h.get("owner") or "none" for h in hops}), daemon=daemon_ps, page=text[:300])
+    check("browser", "B3", mac_listeners() == "", lsof=mac_listeners(), proxy=rpc("debug.remote-localhost"))
+    expected = hashlib.sha256(bytes(range(256)) * 4096 * BIG_MB).hexdigest()
+    start = time.time()
+    started = page_eval(bid, """(() => { const r = window.__rs = {};
+      try { const ws = new WebSocket('ws://' + location.host + '/ws');
+        ws.onopen = () => ws.send('ping-rs'); ws.onmessage = (e) => { r.ws = e.data; ws.close(); };
+        ws.onerror = () => { r.ws = r.ws || 'error'; }; } catch (e) { r.ws = 'threw ' + e; }
+      const es = new EventSource('/ticks?count=5'), got = [];
+      es.onmessage = (e) => got.push(e.data);
+      es.addEventListener('done', () => { r.sse = got.slice(); es.close(); });
+      es.onerror = () => { r.sseErrors = (r.sseErrors || 0) + 1; if (r.sseErrors > 3) { r.sse = r.sse || got.slice(); es.close(); } };
+      const t0 = performance.now();
+      fetch('/big?mb=%d', {cache: 'no-store'}).then(async (resp) => { const b = await resp.arrayBuffer();
+        const d = crypto.subtle ? await crypto.subtle.digest('SHA-256', b) : null;
+        r.big = {status: resp.status, len: b.byteLength, ms: Math.round(performance.now() - t0), header: resp.headers.get('x-sha256'),
+                 sha: d ? Array.from(new Uint8Array(d)).map((x) => x.toString(16).padStart(2, '0')).join('') : null}; })
+        .catch((e) => { r.big = {error: String(e)}; });
+      return 'started'; })()""" % BIG_MB)
+    got = wait(lambda: (lambda v: v if v and all(k in v for k in ("ws", "sse", "big")) else None)(
+        json.loads(page_eval(bid, "JSON.stringify(window.__rs || null)") or "null")), "WebSocket, events, download", 120)
+    got = got or json.loads(page_eval(bid, "JSON.stringify(window.__rs || null)") or "null") or {}
+    hops = [h for h in hop_log() if h.get("t", 0) >= start - 2]
+    owners = {p: sorted({h.get("owner") or "none" for h in hops if str(h.get("path")).startswith(p)}) for p in ("/ws", "/ticks", "/big")}
+    daemon = lambda p: owners[p] and all(o.startswith("cmux-tui") for o in owners[p])  # noqa: E731
+    check("browser", "B4", got.get("ws") == f"echo:ping-rs host={host_name}" and daemon("/ws"), started=started,
+          ws=got.get("ws"), owners=owners["/ws"])
+    sse = got.get("sse") or []
+    check("browser", "B5", sse == [f"tick-{i} host={host_name}" for i in range(1, 6)] and daemon("/ticks"), sse=sse,
+          errors=got.get("sseErrors"), owners=owners["/ticks"])
+    big = got.get("big") or {}
+    check("browser", "B6", big.get("len") == BIG_MB << 20 and big.get("sha") == expected and daemon("/big"), big=big,
+          expected=expected, owners=owners["/big"])
+    # B7: this Mac's own localhost:PORT in a local workspace, beside the host's in the Space.
+    mac_server, mac_log = mac_static_server("THIS-MAC-PAGE")
+    rpc("debug.terminal.links", {"open": f"http://localhost:{PORT}/", "tab": S["local_term"]})
+    local_browser = wait(lambda: next((t["id"] for t in tabs(workspaces().get(S["local_ws"])) if t.get("kind") == "browser"),
+                                      None), "a browser in the local workspace", 30)
+    local_text = wait(lambda: (lambda s: s if "THIS-MAC-PAGE" in s else None)(page_text(local_browser)), "Mac page", 30) or ""
+    mark = time.time()
+    rpc("browser.page.reload", {"tab": bid})
+    host_text = wait(lambda: (lambda s: s if "through the workspace proxy" in s else None)(page_text(bid)), "host page", 30) or ""
+    hops, by_daemon = daemon_hops(mark, "/")
+    stop(mac_server)
+    check("browser", "B7", "THIS-MAC-PAGE" in local_text and "THIS-MAC-PAGE" not in host_text and by_daemon
+          and "cmux proxy demo" in host_text and len(gets(mac_log)) >= 1, local_tab=local_browser,
+          local_page=local_text[:120], host_page=host_text[:160], mac_server_gets=gets(mac_log)[:4], host_hops=hops[-2:])
 
-    # S6: drop the link (the ssh process of its carrier, by recorded pid) with a decoy on this Mac's PORT.
-    decoy_log = os.path.join(opts.out, "decoy.log")
-    decoy = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "--bind", "127.0.0.1",
-                              "--directory", SCRATCH], stdout=open(decoy_log, "w"), stderr=subprocess.STDOUT)
-    with open(os.path.join(SCRATCH, "index.html"), "w") as f:
-        f.write("DECOY-ON-THE-GUI-MAC\n")
-    wait(lambda: mac_listeners() != "", "decoy listens", 10)
+
+@owns("C1", "C2", "C3")
+def chat_lane():
+    wrote = ssh(f"mkdir -p ~/.config/cmux/harnesses && test ! -e {HARNESS_FILE} && printf '%s\\n' 'id = \"{HARNESS}\"' "
+                f"'name = \"rs-proof stand-in\"' 'command = \"/usr/bin/python3\"' 'args = [\"{REMOTE_DIR}/agent.py\"]' > {HARNESS_FILE}")
+    S["harness_written"] = not wrote.startswith("ERROR")
+    note("the stand-in harness profile on the host", written=S["harness_written"], reply=wrote,
+         profile=ssh(f"cat {HARNESS_FILE}"))
+    # The chat's own pane in the Space's workspace: split the browser's pane down, open a chat there.
+    split = act("splitDown", {}, target={"kind": "tab", "id": S["browser"]}, focus=False)
+    new_term = next((c for c in split.get("created") or [] if str(c).startswith(("term_", "tab_"))), None)
+    new_tab = next((c for c in split.get("created") or [] if str(c).startswith("tab_")), new_term)
+    opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "tab", "id": new_tab})
+    agent_tab = wait(lambda: next((t for t in tabs(workspaces().get(S["ws"])) if t.get("kind") not in
+                                   ("terminal", "pty", "browser")), None), "the chat tab in the Space's workspace", 30)
+    pane = S["chat_pane"] = (agent_tab or {}).get("pane")
+    note("the chat tab", split=split.get("created"), opened=opened, tab=agent_tab)
+    state = wait(lambda: (lambda s: s if s.get("connection") else None)(chat_state(pane)), "the chat page", 60) or {}
+    made = chat("new_chat", pane=pane, harness=HARNESS, cwd=REMOTE_DIR) if not state.get("sessionId") else {}
+    trust_shown = lambda: bool((chat("query", pane=pane, selector=".acpmux-trust-ask-action").get("elements")))  # noqa: E731
+    started = wait(lambda: chat_state(pane).get("sessionId") or ("trust" if trust_shown() else None), "session or trust", 60)
+    if started == "trust":
+        note("the host folder's trust question shows; answering Trust", click=chat("click", pane=pane, text="Trust"))
+        started = wait(lambda: chat_state(pane).get("sessionId"), "the chat session", 60)
+    note("the chat session", new_chat=made, session=started, state=chat_state(pane))
+    path, word = f"{REMOTE_DIR}/chat-edit.txt", f"edited-by-chat-{random.randint(10**5, 10**6)}"
+    S["ticks"], S["chat_url"] = 60, f"http://localhost:{PORT}/chat-link"
+    S["chat_sent"] = time.time()
+    sent = chat("send_prompt", pane=pane, text=f"rs-proof: {path} {word} {S['ticks']} 500 {S['chat_url']}")
+    said = wait(lambda: (lambda s: s if "agent host=" in s else None)(((chat_state(pane).get("lastAssistant") or {}).get("text") or "")),
+                "the agent's first words", 60) or ""
+    fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
+    on_host = ssh(f"ps -o pid=,args= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
+    here = [r for r in descendants(1) if f"{REMOTE_DIR}/agent.py" in r[2] or "fake_agent.py" in r[2]]
+    check("chat", "C1", fields.get("host") == host_name and "agent.py" in on_host and fields.get("cwd") == REMOTE_DIR
+          and not here, sent=sent, said=said[:200], ps_on_host=on_host, agent_processes_on_this_mac=here)
+    content = ssh(f"cat {path}")
+    check("chat", "C2", content == word and not os.path.exists(path), host_file=content, word=word,
+          exists_on_this_mac=os.path.exists(path))
+    samples = []
+    for _ in range(8):
+        last = chat_state(pane).get("lastAssistant") or {}
+        samples.append((last.get("streaming"), len(re.findall(r"tick-\d+", last.get("text") or ""))))
+        time.sleep(0.4)  # sleep-ok: sampling the stream's progress, the check compares the samples
+    shot = rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "chat-streaming.png")})
+    with open(os.path.join(opts.out, "chat-streaming.json"), "w") as f:
+        json.dump(chat_state(pane), f, indent=1)
+    check("chat", "C3", any(s for s, _ in samples) and samples[-1][1] > samples[0][1] and not shot.get("error"),
+          samples=samples, snapshot=shot)
+
+
+@owns("T5", "B8")
+def outage():
+    """The link drop: the ssh process of the carrier, ended by its pid, with a decoy on this Mac's PORT."""
+    decoy, S["decoy_log"] = mac_static_server("DECOY-ON-THE-GUI-MAC")
+    procs["decoy"] = decoy
     tree = descendants(app.pid)
     carrier = next((r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2]), None)
     ssh_proc = next((r for r in tree if carrier and r[1] == carrier[0] and "/ssh" in r[2].split()[0]), None)
-    check(bool(ssh_proc), "found the link's ssh process under the app", carrier=carrier and carrier[:2], ssh=ssh_proc and ssh_proc[:2])
-    if ssh_proc:
-        dropped_at = time.time()
-        os.kill(ssh_proc[0], 15)
-        down = wait(lambda: (machine() or {}).get("link") not in ("connected", "Connected", None) and machine(),
-                    "the link leaves connected", 20)
-        rpc("browser.page.reload", {"tab": bid})
-        outage = wait(lambda: page_text(bid) or None, "a page during the outage", 20) or ""
-        check("DECOY-ON-THE-GUI-MAC" not in outage, "during the outage the page never came from this Mac (S6)",
-              link=(down or {}).get("link"), page=outage[:300], seconds=round(time.time() - dropped_at, 1))
-        back = wait(lambda: (machine() or {}).get("session_id") and "onnected" in str((machine() or {}).get("link")) and machine(),
-                    "the link back", 180)
-        check(bool(back), "the link reconnects (S6)", link=(back or {}).get("link"), seconds=round(time.time() - dropped_at, 1))
-        alive = ssh(f"ps -o pid=,comm= -p {shell_pid}")
-        check(bool(alive) and not alive.startswith("ERROR"), "the same shell still runs on the host (S6)", ps=alive)
-        check(bool(wait(lambda: marker in terminal_text(term), "scrollback", 30)), "the terminal still shows its earlier output (S6)")
-        mark = time.time()
-        rpc("browser.page.reload", {"tab": bid})
-        again = wait(lambda: (lambda s: s if "through the workspace proxy" in s else None)(page_text(bid)), "reloaded page", 45)
-        fresh = [h for h in hop_log() if h.get("t", 0) >= mark - 2]
-        check(bool(again) and fresh and all((h.get("owner") or "").startswith("cmux-tui") for h in fresh),
-              "after the reconnect the page loads from the host again (S6)", hops=fresh[-3:], page=(again or "")[:200])
+    note("the link's ssh process under the app", carrier=carrier and carrier[:2], ssh=ssh_proc and ssh_proc[:2])
+    S["chat_working_at_drop"] = chat_state(S["chat_pane"]).get("isWorking") if S.get("chat_pane") else None
+    dropped = S["dropped"] = time.time()
+    os.kill(ssh_proc[0], 15)
+    down = wait(lambda: not linked() and machine(), "the link leaves connected", 20)
+    if S.get("browser"):
+        rpc("browser.page.reload", {"tab": S["browser"]})
+        page = wait(lambda: page_text(S["browser"]) or None, "a page during the drop", 20) or ""
+        names = any(n and n in page for n in (host_name, opts.host, "cmux proxy demo"))
+        check("browser", "B8", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"]) and names,
+              link=(down or {}).get("link"),
+              page=page[:300], seconds=round(time.time() - dropped, 1))
+    back = wait(linked, "the link back", 180)
+    note("the link reconnects", link=(back or {}).get("link"), seconds=round(time.time() - dropped, 1))
+    alive = ssh(f"ps -o pid=,comm= -p {S['shell_pid']}")
+    kept = wait(lambda: S["marker"] in terminal_text(S["term"]), "scrollback", 30)
+    check("terminal", "T5", bool(back) and bool(alive) and not alive.startswith("ERROR") and bool(kept), ps=alive,
+          scrollback_has_marker=bool(kept), reconnect_seconds=round(time.time() - dropped, 1))
 
-    # S7: the host offline: Cmd-N and New Workspace in Space are refused; nothing starts on this Mac.
+
+@owns("B9")
+def browser_after():
+    mark = time.time()
+    rpc("browser.page.reload", {"tab": S["browser"]})
+    again = wait(lambda: (lambda s: s if "through the workspace proxy" in s else None)(page_text(S["browser"])), "reload", 45)
+    hops, by_daemon = daemon_hops(mark, "/")
+    check("browser", "B9", bool(again) and by_daemon, hops=hops[-3:], page=(again or "")[:200])
+
+
+@owns("C4", "C5")
+def chat_after():
+    pane = S["chat_pane"]
+    done = wait(lambda: (lambda s: s if not s.get("isWorking") and "RSPROOF-DONE" in ((s.get("lastAssistant") or {}).get("text") or "")
+                         else None)(chat_state(pane)), "the turn's end", 120) or chat_state(pane)
+    with open(os.path.join(opts.out, "chat-after.json"), "w") as f:
+        json.dump(done, f, indent=1)
+    text = (done.get("lastAssistant") or {}).get("text") or ""
+    ticks = [int(n) for n in re.findall(r"tick-(\d+)", text)]
+    check("chat", "C4", ticks == list(range(1, S["ticks"] + 1)) and "RSPROOF-DONE" in text and S.get("chat_working_at_drop"),
+          ticks=len(ticks), first_gap=next((i + 1 for i, n in enumerate(ticks) if n != i + 1), None), tail=text[-160:],
+          working_at_drop=S.get("chat_working_at_drop"), log=str(chat("acp_log", pane=pane, limit=5))[:400])
+    before = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
+    mark = time.time()
+    click = chat("click", pane=pane, text=S["chat_url"])
+    opened = wait(lambda: next((t for t in all_tabs() if t.get("kind") == "browser" and t["id"] not in before), None),
+                  "the chat link's browser tab", 30)
+    page = wait(lambda: (lambda s: s if "chat link host=" in s else None)(page_text((opened or {}).get("id"))), "chat link page", 30) or ""
+    hops, by_daemon = daemon_hops(mark, "/chat-link")
+    check("chat", "C5", f"chat link host={host_name}" in page and by_daemon and not gets(S["decoy_log"]), click=click,
+          tab=opened, page=page[:160], hops=hops[-2:])
+
+
+@owns("T6", "T7", "B10")
+def offline():
     row = machine() or {}
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
-    offline = wait(lambda: not (machine() or {}).get("session_id") or "onnected" not in str((machine() or {}).get("link")),
-                   "offline", 30)
-    check(bool(offline), "remote.disconnect takes the host offline", machine=machine())
+    gone = wait(lambda: not linked(), "offline", 30)
+    note("remote.disconnect takes the host offline", ok=bool(gone), machine=machine())
     local_before, all_before = local_terminals(), set(workspaces())
     refused = act("newTab", {"focus": True})
-    in_space = act("space.newWorkspace", {"space": space})
-    time.sleep(3)  # sleep-ok: an observation window; the checks after it assert that nothing started
+    time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
-    check("not connected" in json.dumps(refused).lower(), "Cmd-N in the offline Space is refused with not connected (S7)",
-          reply=refused)
-    check(not started and local_terminals() == local_before, "nothing started on this Mac (S7)",
-          new_local_workspaces=started, space_new_workspace=in_space, link=(machine() or {}).get("link"))
-    rpc("browser.page.reload", {"tab": bid})
-    page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(bid)), "offline page", 20) or page_text(bid)
-    check("DECOY-ON-THE-GUI-MAC" not in page and (host_name in page or opts.host in page or (row.get("name") or "?") in page),
-          "an offline page request gets the error page naming the host, never this Mac's localhost (S7)", page=page[:400])
-    decoy.terminate()
-    decoy.wait(timeout=10)
-    with open(decoy_log) as f:
-        hits = [line for line in f if "GET" in line]
-    check(not hits, "the decoy on this Mac's port saw no request in the whole run", hits=hits[:5])
+    check("terminal", "T6", "not connected" in json.dumps(refused).lower() and not started and local_terminals() == local_before,
+          reply=refused, new_local_workspaces=started)
+    all_before = set(workspaces())
+    in_space = act("space.newWorkspace", {"space": S["space"]})
+    time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
+    started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
+    check("terminal", "T7", "not connected" in json.dumps(in_space).lower() and not started and local_terminals() == local_before,
+          reply=in_space, new_local_workspaces=started)
+    rpc("browser.page.reload", {"tab": S["browser"]})
+    page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
+        or page_text(S["browser"])
+    stop(procs.get("decoy"))
+    hits = gets(S["decoy_log"])
+    check("browser", "B10", not hits and "DECOY-ON-THE-GUI-MAC" not in page
+          and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], decoy_gets=hits[:5])
+
+
+try:
+    for step in (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, offline):
+        step()
 finally:
-    if decoy and decoy.poll() is None:
-        decoy.terminate()
-    if remote_pids.get("server", "").isdigit():
-        safe_print(ssh(f"kill {remote_pids['server']}; true"), flush=True)
-    log = ssh(f"cat {REMOTE_DIR}/hop.jsonl 2>/dev/null || true")
+    stop(procs.get("decoy"))
+    if str(S.get("server_pid", "")).isdigit():
+        safe_print(ssh(f"kill {S['server_pid']}; true"), flush=True)
     with open(os.path.join(opts.out, "hop.jsonl"), "w") as f:
-        f.write(log + "\n")
+        f.write(ssh(f"cat {REMOTE_DIR}/hop.jsonl 2>/dev/null || true") + "\n")
+    if S.get("harness_written"):
+        ssh(f"rm -f {HARNESS_FILE}")
+    ssh(f"rm -rf {REMOTE_DIR}")
     rpc("action.run", {"action": "quitEndSessions"})
     try:
         app.wait(timeout=30)
@@ -389,5 +628,10 @@ finally:
         app.wait()
     teardown.end()
 
-safe_print(f"RESULT {'FAIL' if failures else 'PASS'} ({len(failures)} failed)", flush=True)
-sys.exit(1 if failures else 0)
+for name, checks in LANES.items():
+    for cid in checks:
+        verdict = results.get((name, cid), ("UNVERIFIED",))[0]
+        safe_print(f"LANE {name:<8} {cid:<3} {verdict:<10} {checks[cid]}", flush=True)
+bad = [(n, c) for n in LANES for c in LANES[n] if results.get((n, c), ("UNVERIFIED",))[0] != "PASS"]
+safe_print(f"RESULT {'FAIL' if bad else 'PASS'} ({len(bad)} not passed)", flush=True)
+sys.exit(1 if bad else 0)
