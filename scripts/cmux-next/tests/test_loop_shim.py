@@ -95,6 +95,36 @@ class ShimRefreshedOnPush(unittest.TestCase):
         self.assertTrue(os.access(self.shim, os.X_OK))
         self.assertEqual(sorted(p.name for p in self.p["bin"].iterdir()), ["xcodebuild"], "no temp file left")
 
+    def test_a_cached_build_compiles_one_swift_file_per_job(self):
+        # Xcode 27.2 crashes replaying a cached batch job (cmux#77461); the slot's own CAS crashed the same way.
+        script = self.p["checkout"] / "scripts/ci/fleet-compilation-cache.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/bin/bash\necho SWIFT_ENABLE_PREFIX_MAPPING=YES\n")
+        script.chmod(0o755)
+        recorder = self.home / "real-xcodebuild"
+        argv_out = self.home / "argv"
+        recorder.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {argv_out}\n')
+        recorder.chmod(0o755)
+        self.push()
+        shim = self.shim.read_text().replace("real=/usr/bin/xcodebuild", f"real={recorder}")
+        self.shim.write_text(shim)
+        subprocess.run([str(self.shim), "-scheme", "cmux", "build"], check=True)
+        args = argv_out.read_text().splitlines()
+        self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES", args)
+        self.assertIn("SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))",
+                      args)
+        self.assertIn("CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO", args)
+        self.assertIn("CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES", args)
+
+    def test_no_cache_keeps_batch_mode(self):
+        os.environ["LOOP_CAS"] = "0"
+        try:
+            self.push()
+        finally:
+            os.environ.pop("LOOP_CAS", None)
+        body = self.shim.read_text()
+        self.assertIn("cas=''", body)  # the macros sit inside the cas-on branch only
+
     def test_a_current_shim_is_left_alone(self):
         self.push()
         mtime = self.shim.stat().st_mtime_ns

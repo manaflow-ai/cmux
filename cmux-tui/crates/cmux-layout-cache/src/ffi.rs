@@ -214,6 +214,26 @@ pub unsafe extern "C" fn cmux_layout_cache_shift_score(
     })
 }
 
+/// Whether a chat's saved render seed draws: `header_json` is the seed's `SeedHeader`; the answer
+/// is `SeedUse` as JSON (`{"use":"draw"}` or `{"use":"refuse","why":...}`), or null for bad input.
+///
+/// # Safety
+/// Both strings are null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_layout_cache_seed_use(
+    header_json: *const c_char,
+    session_id: *const c_char,
+    protocol_version: u32,
+) -> *mut c_char {
+    let (h, s) = (unsafe { c_str(header_json) }, unsafe { c_str(session_id) });
+    guard(std::ptr::null_mut(), || {
+        let (Some(h), Some(s)) = (parse::<crate::seed::SeedHeader>(h), s) else {
+            return std::ptr::null_mut();
+        };
+        json_out(&crate::seed::seed_use(&h, s, protocol_version))
+    })
+}
+
 /// How many ms more the real launch window waits under stage 0; 0 swaps now. `kind`: 0 image,
 /// 1 plain, 2 bare (anything else reads as plain). Now when `ready >= visible`; never more than
 /// the kind's bound (400, 150, 1500 ms) minus `elapsed_ms` since stage 0 showed.
