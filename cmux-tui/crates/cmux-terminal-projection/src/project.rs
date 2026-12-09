@@ -707,6 +707,10 @@ pub fn rows_back(term: &Terminal, end: usize, cols: usize, want: usize, compact:
 struct Shape {
     /// Per row: it continues the row above it (a soft wrap).
     continues: Vec<bool>,
+    /// Per row: its line holds a shell prompt (OSC 133). Ghostty marks each
+    /// row a marked host row lands on; a line is marked whole or not at all
+    /// but for output that goes on in a prompt's own line.
+    prompts: Vec<bool>,
     /// Rows through the last line with something in it, or the cursor's.
     end: usize,
     cursor: usize,
@@ -724,6 +728,7 @@ impl Shape {
             term.history.iter().skip(from).chain(term.primary_rows().iter()).collect();
         let cursor_row = history_len - from + cursor_y;
         let mut continues = Vec::new();
+        let mut prompts = Vec::new();
         let mut keep = 0;
         let mut cursor = None;
         let mut start = 0;
@@ -740,13 +745,14 @@ impl Shape {
                 cursor = Some(continues.len() + row);
             }
             continues.extend((0..wrapped.rows.len()).map(|k| k > 0));
+            prompts.resize(continues.len(), line.iter().any(|row| row.prompt));
             if !wrapped.empty {
                 keep = continues.len();
             }
             start = end + 1;
         }
         let cursor = cursor?;
-        Some(Shape { continues, end: keep.max(cursor + 1), cursor, above: from })
+        Some(Shape { continues, prompts, end: keep.max(cursor + 1), cursor, above: from })
     }
 
     /// Rows below the cursor's, with `pad` rows below the content.
@@ -767,15 +773,57 @@ impl Shape {
     /// A change of rows only (PageList.resizeWithoutReflow): fewer rows trim
     /// blank ones from the bottom first; more rows pull scrollback down when
     /// the cursor is on the last row, else add blank rows at the bottom.
+    ///
+    /// A frame under the cursor (a row below the cursor's has text: the
+    /// status rows of an inline TUI, a right prompt that wrapped) keeps its
+    /// end at the bottom (Resize.anchor_frame_bottom): fewer rows leave the
+    /// first blank row below it, and with at most one blank row below it
+    /// more rows pull the rows the running command drew.
     fn rows_changed(&self, rows: usize, pad: usize, new_rows: usize) -> usize {
+        let frame = self.end > self.cursor + 1;
         match new_rows.cmp(&rows) {
-            Ordering::Less => pad - pad.min(rows - new_rows),
-            Ordering::Greater if self.below_cursor(pad) == 0 => {
+            Ordering::Less => {
+                let trim = if frame { pad.saturating_sub(1) } else { pad };
+                pad - trim.min(rows - new_rows)
+            }
+            Ordering::Greater => {
+                let more = new_rows - rows;
+                let pull = if self.below_cursor(pad) == 0 {
+                    more
+                } else if frame && pad <= 1 {
+                    self.frame_rows_above(pad, rows, more)
+                } else {
+                    0
+                };
+                if pull == 0 {
+                    return pad + more;
+                }
+                // Blank rows for what is not pulled, and for the rows the
+                // scrollback does not have.
+                let pad = pad + (more - pull);
                 pad + new_rows.saturating_sub(self.above + self.end + pad)
             }
-            Ordering::Greater => pad + (new_rows - rows),
             Ordering::Equal => pad,
         }
+    }
+
+    /// The rows above the active area (the last `rows` rows), at most `max`,
+    /// that the running command drew: up to the last row of a shell prompt
+    /// (PageList.frameRowsInHistory). A prompt row on the screen, at the
+    /// cursor's row or above it, means none: the frame started there.
+    fn frame_rows_above(&self, pad: usize, rows: usize, max: usize) -> usize {
+        let top = (self.end + pad).saturating_sub(rows);
+        let on_screen = self.prompts.get(top..=self.cursor);
+        if on_screen.is_none_or(|marks| marks.contains(&true)) {
+            return 0;
+        }
+        let above = self.prompts.get(..top).unwrap_or_default();
+        let drawn = above.iter().rev().take(max).take_while(|&&prompt| !prompt).count();
+        if drawn == above.len() {
+            // No prompt row in the rows laid out: the older ones count too.
+            return max.min(drawn + self.above);
+        }
+        drawn
     }
 }
 
