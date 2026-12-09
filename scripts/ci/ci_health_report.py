@@ -11,7 +11,7 @@ schedule instead.
 
 It only measures. Cancelling wasted demand is scripts/ci/queue_janitor.py's
 job (#13721); this script deliberately has no write access to runs, and reuses
-`parse_time`, `is_macos_job` and `linux_only_workflow_paths` (main's janitor rules)
+the janitor's `parse_time`, `is_macos_job` and `linux_only_workflow_paths`
 helpers rather than restating them.
 
 What it reports for a window:
@@ -52,9 +52,15 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+# The janitor already owns "what does a timestamp mean", "is this a macOS job"
+# and "can this workflow schedule macOS work at all". Importing them keeps one
+# answer in the tree instead of two that can drift apart.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pr_runner_pool import persistent as owned_pool  # noqa: E402
-from pr_runner_pool import sim_first  # noqa: E402
+from queue_janitor import (  # noqa: E402
+    is_macos_job,
+    linux_only_workflow_paths,
+    parse_time,
+)
 from runner_label_policy import (  # noqa: E402
     PolicyUnreadable,
     drifted_runner_variables,
@@ -63,49 +69,6 @@ from runner_label_policy import (  # noqa: E402
 
 API = "https://api.github.com"
 UTC = dt.timezone.utc
-
-
-# "What does a timestamp mean", "is this a macOS job" and "can this workflow
-# schedule macOS work at all", kept here since queue_janitor.py left this
-# branch (ci-v2 R4); main's janitor holds the same rules.
-def parse_time(value: str | None) -> dt.datetime | None:
-    if not value:
-        return None
-    try:
-        return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def workflow_may_use_macos(text: str) -> bool:
-    """False only when a workflow file cannot schedule a macOS job.
-
-    Reusable workflows are followed by the text check on the caller: any
-    workflow that calls a local reusable workflow is treated as macOS-capable.
-    """
-    lowered = text.lower()
-    return "macos" in lowered or "uses: ./.github/workflows/" in lowered
-
-
-def linux_only_workflow_paths(workflows_dir: Path) -> frozenset[str]:
-    """Workflow paths on the default branch that never run macOS jobs."""
-    paths = set()
-    if not workflows_dir.is_dir():
-        return frozenset()
-    for path in sorted(workflows_dir.glob("*.y*ml")):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if not workflow_may_use_macos(text):
-            paths.add(f".github/workflows/{path.name}")
-    return frozenset(paths)
-
-
-def is_macos_job(job: Mapping[str, Any]) -> bool:
-    """An owned Mac pool label, glaeda's sim-first label, or a label naming macOS."""
-    labels = [str(label) for label in job.get("labels") or ()]
-    return any(owned_pool(label) or sim_first(label) or "macos" in label.lower() for label in labels)
 
 DEFAULT_WINDOW_HOURS = 6
 DEFAULT_MAX_RUN_PAGES = 10

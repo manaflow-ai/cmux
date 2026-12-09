@@ -49,11 +49,6 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              it on every landing head again (land_ask_only_on);
   trunk_only true for a callee that runs on the feat-cmux-next tip instead (its own coalesced push trigger): it
              starts on no pull request unless $CI_NIGHTLY_PR_BUILD_PER_PR=1 (per_pr_on);
-  post_merge_only
-             true for a callee that runs on the feat-cmux-next tip after the merge (its own push trigger) and starts
-             on no pull request: a PR check over 5 min that the base-red watch can judge after the merge
-             (.github/pr-slow-checks.json class post_merge). $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests
-             again (post_merge_only_on);
   draft      true for a workflow that also runs on a draft head (scripts/ci/head_tier.py's cheap tier);
              any other callee starts on a draft only with full-ci, and runs when the PR is marked ready
              for review, so every callee must listen to `ready_for_review` (`check` says so).
@@ -141,11 +136,6 @@ def handoff_label_skip() -> bool:
 def per_pr_on() -> bool:
     """Whether a trunk_only callee also starts on pull requests ($CI_NIGHTLY_PR_BUILD_PER_PR, off unless 1)."""
     return os.environ.get("CI_NIGHTLY_PR_BUILD_PER_PR", "0").strip() == "1"
-
-
-def post_merge_only_on() -> bool:
-    """Whether a post_merge_only callee waits for the merge ($CI_PR_POST_MERGE_ONLY, on unless 0)."""
-    return os.environ.get("CI_PR_POST_MERGE_ONLY", "1").strip() != "0"
 
 
 def land_ask_only_on() -> bool:
@@ -360,10 +350,6 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
         if config.get("trunk_only") and not per_pr_on():
             why[name] = ("trunk only: runs once per 30-minute window on the feat-cmux-next tip (base-red-watch bisects a "
                          "red); $CI_NIGHTLY_PR_BUILD_PER_PR=1 starts it on pull requests too")
-            continue
-        if config.get("post_merge_only") and post_merge_only_on():
-            why[name] = ("post merge: runs on the feat-cmux-next push after the merge (.github/pr-slow-checks.json); "
-                         "the base-red watch names the owner of a red; $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests")
             continue
         if config.get("land_handoff_only") and train_tip and action in ("opened", "reopened", "synchronize"):
             # The merge train's combined tip is the tree its last member squashes to: the one head whose build a

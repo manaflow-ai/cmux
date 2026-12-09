@@ -42,10 +42,6 @@ class Contended(AdmissionError):
     pass
 
 
-class Duplicate(Contended):
-    """Another live run holds this source's reservation: it builds and publishes this source."""
-
-
 @dataclass(frozen=True)
 class Owner:
     run_id: int
@@ -215,7 +211,7 @@ class Reservation:
 
     def acquire(
         self, owner, *, wait, terminal, status_interval=120,
-        clock=time.monotonic, sleep=time.sleep, exit_if_building=False,
+        clock=time.monotonic, sleep=time.sleep,
     ):
         deadline = clock() + wait
         delay = 5
@@ -241,12 +237,6 @@ class Reservation:
                         owner_status[current] = (owner_terminal, clock() + status_interval)
                 if owner_terminal is True and self.write(etag, owner):
                     return
-                if owner_terminal is False and exit_if_building:
-                    # Another run builds this same source; waiting for it only holds a runner and the
-                    # feed alarm, then finds the source published (2026-12-09: 33 minutes).
-                    raise Duplicate(f"Run {current.run_id} attempt {current.attempt} is building this source")
-            except Duplicate:
-                raise
             except Exception as error:
                 if not r2_cas.transient(error):
                     raise
@@ -308,10 +298,6 @@ def main():
     acquire = commands.add_parser("acquire")
     acquire.add_argument("--wait-seconds", type=int, required=True)
     acquire.add_argument("--public-owner-status", action="store_true")
-    acquire.add_argument(
-        "--exit-if-building", action="store_true",
-        help="exit 4 at once when another live run holds this source, instead of waiting for it",
-    )
     commands.add_parser("adopt").add_argument("--job-id", type=int, required=True)
     commands.add_parser("release").add_argument("--job-id", type=int)
     args = parser.parse_args()
@@ -339,7 +325,7 @@ def main():
                     raise AdmissionError("Public owner status is restricted to manaflow-ai/cmux")
                 reservation.acquire(
                     Owner(run_id, attempt), wait=args.wait_seconds, terminal=public_terminal,
-                    status_interval=PUBLIC_STATUS_INTERVAL, exit_if_building=args.exit_if_building,
+                    status_interval=PUBLIC_STATUS_INTERVAL,
                 )
             else:
                 if args.wait_seconds != 0:
@@ -347,15 +333,11 @@ def main():
                 reservation.acquire(
                     Owner(run_id, attempt), wait=0,
                     terminal=lambda owner: exact_status(f"repos/{repo}", api_url, owner),
-                    exit_if_building=args.exit_if_building,
                 )
         else:
             if args.job_id is not None and not positive_int(args.job_id):
                 raise AdmissionError("--job-id must be positive")
             reservation.update(Owner(run_id, attempt, args.job_id), adopt=args.command == "adopt")
-    except Duplicate as error:
-        print(f"Signer reservation: {error}", file=sys.stderr)
-        return 4
     except Contended as error:
         print(f"Signer reservation: {error}", file=sys.stderr)
         return 3

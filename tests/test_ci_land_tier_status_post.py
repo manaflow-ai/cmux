@@ -89,7 +89,7 @@ class LandTierStatusPost(unittest.TestCase):
                    "APP_TOKEN": app_token, "JOB_TOKEN": "job", "REPO": "manaflow-ai/cmux", "SHA": "a" * 40,
                    "STATE": state, "RUN_URL": "https://example.invalid/run", "LAND_STATUS_RETRY_S": "0",
                    "GITHUB_RUN_ID": "123", "GITHUB_OUTPUT": str(Path(tmp, "output")), "POOL_TOKENS": pools,
-                   "FAIL_MESSAGE": failure, "LAND_STATUS_MAX_WAIT_S": max_wait, "RESET_AT": reset,  # short knob: 0 or a case's value: the wait for a fake quota reset; the fake gh answers at once
+                   "FAIL_MESSAGE": failure, "LAND_STATUS_MAX_WAIT_S": max_wait, "RESET_AT": reset,
                    "APP_RESET_AT": app_reset or reset, "RECOVER_AFTER_SLEEP": "1" if recover else "0",
                    "SLEEPS": str(Path(tmp, "sleeps")), "DENY_TOKENS": deny, "DEAD_TOKENS": dead}
             if limit_green:

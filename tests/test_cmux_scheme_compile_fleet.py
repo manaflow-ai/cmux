@@ -26,8 +26,7 @@ def load(name, rel):
     return mod
 
 
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import fleet_compile_result as reader  # noqa: E402
+reader = load("fleet_compile_result", "scripts/ci/fleet_compile_result.py")
 parity = load("app_bundle_parity", "scripts/ci/app_bundle_parity.py")
 SHA = "a" * 40
 
@@ -40,13 +39,10 @@ class Workflow(unittest.TestCase):
         cls.mac = cls.jobs["cmux-scheme-compile"]
 
     def step(self, job, name):
-        # A compile step may end its name with its cache receipt: "Compile the cmux scheme (${{ ... }} DerivedData)".
-        return next(s for s in job["steps"] if s.get("name") == name or str(s.get("name") or "").startswith(name + " ("))
+        return next(s for s in job["steps"] if s.get("name") == name)
 
     def test_the_fleet_job_holds_no_mac(self):
-        # A Linux build-fleet label, or the same label behind the Linux overflow switch (cmux#77009 shape):
-        # either way the job never takes a Mac.
-        self.assertIn(self.fleet["runs-on"], ("cmux-linux", "${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"))
+        self.assertEqual(self.fleet["runs-on"], "cmux-linux")
         self.assertEqual(self.fleet["name"], "cmux app scheme compile (build fleet)")
         checkout = next(s for s in self.fleet["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci", "scripts/cmux-next"])

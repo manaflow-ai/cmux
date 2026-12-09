@@ -101,7 +101,7 @@ def _run_focused_with_output(
                 "RUNNER_TEMP": str(root),
                 "GITHUB_OUTPUT": str(github_output),
                 **(extra_env or {}),
-            }, stdin=subprocess.DEVNULL
+            },
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
         outputs = github_output.read_text(encoding="utf-8")
@@ -161,7 +161,7 @@ def _run_gate(**env_overrides: str) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "gate.sh"
         script.write_text(step["run"], encoding="utf-8")
-        run = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        run = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True)
     return run.returncode, run.stdout + run.stderr
 
 
@@ -284,7 +284,7 @@ fi
                 str(ignored_names),
                 str(runnable_names),
             ],
-            check=False, stdin=subprocess.DEVNULL
+            check=False,
         )
 
     assert result.returncode == 17
@@ -369,7 +369,7 @@ def _run_full_step(
             text=True,
             cwd=work,
             env={"PATH": f"{root}:/usr/bin:/bin", "MODE": "full", "TEST_FILTER": "", "RUNNER_TEMP": str(root),
-                 "GITHUB_WORKSPACE": str(ROOT)}, stdin=subprocess.DEVNULL
+                 "GITHUB_WORKSPACE": str(ROOT)},
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
     return result.returncode, calls
@@ -606,7 +606,7 @@ def test_hosted_verification_gate_reports_every_selected_job_before_failing() ->
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "gate.sh"
         script.write_text(step["run"], encoding="utf-8")
-        run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
     output = run.stdout + run.stderr
     assert run.returncode == 1, output
     assert "lint finished with result 'failure'" in output, output
