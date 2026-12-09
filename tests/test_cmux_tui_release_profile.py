@@ -51,7 +51,10 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
         self.assertEqual(release["codegen-units"], 16)
         for package, options in release.get("package", {}).items():
             with self.subTest(package=package):
-                self.assertNotIn("codegen-units", options)
+                if package == "acpmux":
+                    self.assertEqual(options.get("codegen-units"), 1)
+                else:
+                    self.assertNotIn("codegen-units", options)
 
     def test_stable_release_is_an_explicit_size_optimized_profile(self):
         self.assertEqual(self.profiles["release-stable"],
