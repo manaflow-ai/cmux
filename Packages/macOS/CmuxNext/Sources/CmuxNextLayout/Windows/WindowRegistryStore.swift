@@ -129,6 +129,14 @@ public final class WindowRegistryStore {
         return build()
     }
 
+    /// Orders every window of `registry` like `live` after a transition's own step, the ids sent through the order rule
+    /// counted in `membershipWork`. The rule carries every window's list and every live id to the reducer and reads
+    /// every list back.
+    public func order(_ registry: inout WindowRegistry, like live: [String]) {
+        membershipWork.orderedIDs += live.count
+        registry.order(like: live)
+    }
+
     /// The windows a selection repair visits, counted in `closeWork`: every window, or window `only` alone. A close
     /// names its window: the rows it hides are that window's, and no other window lists them (one window owns a
     /// workspace, `WindowRegistry.violations`), so no other selection can change and no other list is read.

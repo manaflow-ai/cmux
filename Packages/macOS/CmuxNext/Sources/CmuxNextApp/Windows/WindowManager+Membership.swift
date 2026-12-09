@@ -27,7 +27,7 @@ extension WindowManager {
         let changes = registry.apply { registry in
             let changes = body(&registry)
             shareSpaces(&registry) // the guests follow the owners in the same registry write (`WindowManager+SharedSpaces`)
-            registry.order(like: live)
+            self.registry.order(&registry, like: live)
             return changes
         }
         if registry.value != before || !preferred.isEmpty {
