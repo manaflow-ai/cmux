@@ -576,7 +576,7 @@ fn classic_window_dock_is_planned_deduped_and_baselined() {
     // Once the dock is recorded done and live, it is skipped as already_migrated.
     let dock_key = "dock:classic-win-0".to_string();
     ledger.workspaces.insert(dock_key, Entry::new(Stage::Done, Some("next-dock"), None));
-    let mut live_with_dock = live.clone();
+    let mut live_with_dock = live;
     live_with_dock.insert("next-dock".to_string());
     let done = plan::plan(&snapshot, Some(&ledger), &live_with_dock, &set(&[]), Mode::Manual);
     assert_eq!(done.skipped.get("dock:classic-win-0"), Some(&Skip::AlreadyMigrated));
