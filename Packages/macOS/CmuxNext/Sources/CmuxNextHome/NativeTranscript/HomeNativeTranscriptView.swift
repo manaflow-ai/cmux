@@ -32,15 +32,8 @@ public final class HomeNativeTranscriptView: NSView {
     let firstRun = HomeFirstRunView()
     /// Meet Chief on the empty Chief chat (HomeNativeTranscriptView+ChiefOnboarding.swift); hidden while none shows.
     let chiefOnboarding = HomeChiefOnboardingCard()
-    /// The Chief's model picker: one floating panel under the header's name pill, opened by that pill and by the
-    /// pill in Meet Chief's messages (HomeNativeTranscriptView+ChiefPicker.swift).
-    let chiefPicker = HomeChiefPickerController()
-    /// What the picker shows (the host's last ``showChiefPicker(_:)``); nil: this chat has no picker.
-    var chiefPickerState: HomeChiefOnboardingState?
     /// A click on Meet Chief's card; the host runs it on the app's ``ChiefOnboarding``.
     public var onChiefOnboarding: (HomeChiefOnboardingAction) -> Void = { _ in }
-    /// A message Meet Chief held is going out now (``sendChiefOnboardingHeld(_:)``): Meet Chief does not take it again.
-    var sendsChiefOnboardingHeld = false
     var starterSent = false
     var starterIntakes = 0 { didSet { updateStarterAvailability() } }
     let me: ParticipantID
@@ -235,17 +228,7 @@ public final class HomeNativeTranscriptView: NSView {
         wantsLayer = true
         addSubview(transcript)
         addSubview(firstRun)
-        chiefOnboarding.isHidden = true
-        chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
-        // While Meet Chief shows, a message typed in the box goes through it: Chief's greeting is kept as the chat's
-        // first messages, then the message goes to the Chief (at once, or when the startup check answers).
-        transcript.onTakeSend = { [weak self] text in self?.chiefOnboardingAnswered(text) ?? false }
-        // The keyboard reaches Meet Chief's controls from the message box with Tab, and comes back with Tab past
-        // the last one or Esc.
-        transcript.onComposerTab = { [weak self] backward in self?.chiefOnboarding.takeKeyboard(backward: backward) ?? false }
-        chiefOnboarding.onLeaveKeyboard = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
-        wireChiefPicker()
-        addSubview(chiefOnboarding)
+        wireChiefOnboarding()
         noticeLabel.isHidden = true
         noticeLabel.font = Typography.caption
         noticeLabel.alignment = .center
@@ -557,7 +540,7 @@ public final class HomeNativeTranscriptView: NSView {
         let top = transcript.headerHeight + pinnedSectionClearance
         let panel = CGRect(x: 0, y: top, width: bounds.width, height: max(0, transcript.fieldTop - top))
         if firstRun.frame != panel { firstRun.frame = panel }
-        layoutChiefOnboarding(in: panel)
+        chiefOnboarding.place(in: panel)
         layoutNotice()
         layoutFind()
         followToasts()
@@ -619,11 +602,13 @@ public final class HomeNativeTranscriptView: NSView {
     /// window's resize-drag followers (`HomeNativeTranscriptView+PaneResize`): one off that list hears no drag.
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { chiefPicker.close() }  // the model picker belongs to the window the chat leaves
         cursorHold?.remove(self)
         cursorHold = nil
         paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
+
+    /// The chat hid (its tab or workspace went behind another): the Chief's model picker does not stay over the next one.
+    public override func viewDidHide() { super.viewDidHide(); chiefOnboarding.picker.close() }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

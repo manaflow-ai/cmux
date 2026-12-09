@@ -5,6 +5,24 @@ public import AppKit
 /// first-run panel's place, between the header (and anything pinned under it) and the message box. The message box
 /// stays live: the first message the person sends ends it, with Chief's greeting kept above that message.
 extension HomeNativeTranscriptView {
+    /// Meet Chief's view joins the chat, hidden, with its clicks, the message box and the keyboard wired (once, as
+    /// the chat is made). A message typed in the box while it shows goes through it; Tab reaches its controls from
+    /// the box, and Tab past the last one or Esc comes back.
+    func wireChiefOnboarding() {
+        chiefOnboarding.isHidden = true
+        chiefOnboarding.onAction = { [weak self] action in self?.onChiefOnboarding(action) }
+        chiefOnboarding.pickerAnchor = namePill
+        transcript.onTakeSend = { [weak self] text in self?.chiefOnboarding.takeSend(text) ?? false }
+        transcript.onComposerTab = { [weak self] backward in self?.chiefOnboarding.takeKeyboard(backward: backward) ?? false }
+        chiefOnboarding.onLeaveKeyboard = { [weak self] in self?.transcript.focusPrimaryInputForTyping() }
+        addSubview(chiefOnboarding)
+    }
+
+    /// The Chief's model picker (HomeChiefOnboardingCard+Picker.swift) shows `state`'s values; nil: this chat has none.
+    public func showChiefPicker(_ state: HomeChiefOnboardingState?) { chiefOnboarding.showPicker(state) }
+    /// The name pill's click: the picker opens under it, or closes. False: this chat has no picker to open.
+    @discardableResult public func toggleChiefPicker() -> Bool { chiefOnboarding.togglePicker() }
+
     /// Shows Meet Chief at `state`, or removes it (nil). It rises in the first time it shows; a new state changes
     /// its content in place.
     /// - Parameter state: What Meet Chief shows, nil for none.
@@ -24,50 +42,18 @@ extension HomeNativeTranscriptView {
         if appearing { chiefOnboarding.animateIn() }
     }
 
-    /// A click on Meet Chief: the host runs it.
-    func chiefOnboardingClicked(_ action: HomeChiefOnboardingAction) {
-        onChiefOnboarding(action)
-    }
-
-    /// A message sent from the box while Meet Chief shows: Meet Chief takes it (true, and the box clears), keeps
-    /// Chief's greeting in the chat, and sends it on (``sendChiefOnboardingHeld(_:)``). False sends it as usual: no
-    /// Meet Chief on screen, or the message is the one it sends on.
-    func chiefOnboardingAnswered(_ text: String) -> Bool {
-        guard !sendsChiefOnboardingHeld, !chiefOnboarding.isHidden, chiefOnboarding.state != nil else { return false }
-        onChiefOnboarding(.send(text))
-        return true
-    }
-
     /// Sends `text` to the Chief as the person's own message: the one Meet Chief took from the box, or a prompt
     /// clicked under Chief's messages. What the person typed in the box meanwhile stays there.
     /// - Parameter text: The message.
     public func sendChiefOnboardingHeld(_ text: String) {
         let typed = transcript.draftText
-        sendsChiefOnboardingHeld = true
+        chiefOnboarding.sendsHeld = true
         transcript.setDraft(text)
         let refused = transcript.sendDraft()
-        sendsChiefOnboardingHeld = false
+        chiefOnboarding.sendsHeld = false
         // Refused (the transcript is not ready): the text stays in the box for the person to send.
         if refused == nil { transcript.setDraft(typed) }
         transcript.focusPrimaryInputForTyping()
-    }
-
-    /// Places Meet Chief as the chat's first messages (the lab's inline variant): the column runs from the
-    /// transcript's leading edge to its trailing edge, 20 points in (each side's tail reaches past it), Chief's
-    /// side no wider than its own column; it starts 16 points under the top of `panel` (the first-run panel's
-    /// frame). A conversation taller than the pane keeps its newest step above the message box, as a chat scrolled
-    /// to the end does: the answered steps go up under the header.
-    func layoutChiefOnboarding(in panel: CGRect) {
-        guard !chiefOnboarding.isHidden else { return }
-        let scale = chiefOnboarding.scale, tail = HomeChiefOnboardingBubble.tailReach * scale
-        let edge = 20 * scale
-        let width = max(0, panel.width - 2 * edge + 2 * tail).rounded()
-        let height = chiefOnboarding.height(for: width)
-        // Taller than the room: it ends 12 pt above the composer, not on it (Lucas 2026-12-08).
-        let top = panel.minY + 16 * scale, bottom = panel.maxY - 12 * scale
-        let y = height > bottom - top ? bottom - height : top
-        let frame = CGRect(x: (panel.minX + edge - tail).rounded(), y: y.rounded(), width: width, height: height)
-        if chiefOnboarding.frame != frame { chiefOnboarding.frame = frame }
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS

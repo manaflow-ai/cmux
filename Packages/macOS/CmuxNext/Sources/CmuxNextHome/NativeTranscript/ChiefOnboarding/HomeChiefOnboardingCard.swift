@@ -6,8 +6,8 @@ import CmuxNextHomeModel
 /// no button that must be pressed. Chief's messages are its own received bubbles: who it is, what it does, and what
 /// it runs on. While the startup check reads the connected models, a small spinner stands where that last message
 /// will be. Then one glass pill (``HomeChiefModelPill``) shows every engine choice (harness, model, effort,
-/// permission mode); a click opens the Chief's model picker under the header's name pill (`onPicker`: the chat owns
-/// the picker, so nothing here moves), and four prompts under it send themselves into the chat. The message box stays live the whole time: a message typed during the check shows as sent and goes
+/// permission mode); a click opens the Chief's model picker under the header's name pill (its own panel, so
+/// nothing here moves; HomeChiefOnboardingCard+Picker.swift), and four prompts under it send themselves into the chat. The message box stays live the whole time: a message typed during the check shows as sent and goes
 /// when the check answers.
 ///
 /// On a Mac with nothing connected, Chief says so and offers two ways on in the pill's place: start on Particle-1
@@ -47,13 +47,15 @@ final class HomeChiefOnboardingCard: NSView {
     let dev: HomeChiefOnboardingDevBar?
     /// The page a fixed light or dark stage draws on.
     let stageFill = NSView()
-    /// The pill was clicked (nil: the chat's model picker opens under the header's name pill, or closes), or the
-    /// DEV bar picked a layout (the picker opens in it).
-    var onPicker: (HomeChiefPickerStyle?) -> Void = { _ in }
-    /// The picker's look changed (the chat's colours, the DEV bar's stage): an open picker takes ``pickerInk``.
-    var onLook: () -> Void = {}
-    /// Whether the chat's model picker is open (its layout keys work then, also with Meet Chief off screen).
-    var pickerIsOpen: () -> Bool = { false }
+    /// The chat's model picker, what it shows (the host's last ``showPicker(_:)``; nil: this chat has none) and the
+    /// header's name pill it opens under (HomeChiefOnboardingCard+Picker.swift). It works after Meet Chief ended too.
+    let picker = HomeChiefPickerController()
+    var pickerState: HomeChiefOnboardingState?
+    weak var pickerAnchor: NSView?
+    /// A message Meet Chief held is going out now: Meet Chief does not take it again.
+    var sendsHeld = false
+    /// Whether the chat's window had the keys at its last report (``windowStateChanged(key:)``).
+    private var windowIsKey = false
     private(set) var state: HomeChiefOnboardingState?
     var onAction: (HomeChiefOnboardingAction) -> Void = { _ in }
     /// The keyboard leaves Meet Chief's controls (Tab past the last one, Shift-Tab before the first, or Esc): the
@@ -85,6 +87,7 @@ final class HomeChiefOnboardingCard: NSView {
             .filter { $0 != HomeChiefOnboardingEngine.particle })
         dev = HomeChiefOnboardingDev.isEnabled ? HomeChiefOnboardingDevBar() : nil
         super.init(frame: frame)
+        wirePicker()
         stageFill.wantsLayer = true
         stageFill.layer?.cornerCurve = .continuous
         stageFill.isHidden = true
@@ -106,7 +109,7 @@ final class HomeChiefOnboardingCard: NSView {
             label.setAccessibilityRole(.staticText)
             addSubview(label)
         }
-        pill.onClick = { [weak self] in self?.onPicker(nil) }
+        pill.onClick = { [weak self] in self?.togglePicker() }
         addSubview(pill)
         for (button, text) in zip(starters, HomeChiefOnboardingStrings.starters) {
             button.onClick = { [weak self] in self?.onAction(.send(text)) }
@@ -203,7 +206,7 @@ final class HomeChiefOnboardingCard: NSView {
     private func choose(_ style: HomeChiefPickerStyle) {
         HomeChiefPickerStyle.current = style
         dev?.show(style: style, stage: stage, simulated: state?.setup.simulated ?? false)
-        if window != nil { onPicker(style) }
+        if window != nil { openPicker(in: style) }
     }
 
     private func choose(_ stage: HomeChiefOnboardingStage) {
@@ -211,7 +214,7 @@ final class HomeChiefOnboardingCard: NSView {
         self.stage = stage
         dev?.show(style: .current, stage: stage, simulated: state?.setup.simulated ?? false)
         applyStoredColors()
-        onLook()
+        refreshPicker()
         needsLayout = true
         superview?.needsLayout = true
     }
@@ -219,7 +222,7 @@ final class HomeChiefOnboardingCard: NSView {
     /// Control-Option-1 to 4 pick a layout (dev builds), while Meet Chief shows or the picker is open; true when
     /// the key was one of them.
     func takeStyleKey(_ event: NSEvent) -> Bool {
-        guard dev != nil, pickerIsOpen() || (state != nil && !isHiddenOrHasHiddenAncestor),
+        guard dev != nil, picker.isOpen || (state != nil && !isHiddenOrHasHiddenAncestor),
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock]) == [.control, .option],
               let style = Self.styleKeys[event.keyCode] else { return false }
         choose(style)
@@ -277,22 +280,28 @@ final class HomeChiefOnboardingCard: NSView {
         return true
     }
 
+    /// A message sent from the box while Meet Chief shows: Meet Chief takes it (true, and the box clears), keeps
+    /// Chief's greeting in the chat, and sends it on (the host's `sendChiefOnboardingHeld`). False sends it as usual:
+    /// no Meet Chief on screen, or the message is the one it sends on.
+    func takeSend(_ text: String) -> Bool {
+        guard !sendsHeld, !isHidden, state != nil else { return false }
+        onAction(.send(text))
+        return true
+    }
+
     // MARK: Coming back to cmux
 
+    /// The model picker belongs to the window the chat leaves.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if let window { NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window) }
+        if newWindow !== window { picker.close() }
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard let window else { return }
-        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)), name: NSWindow.didBecomeKeyNotification, object: window)
-    }
-
-    /// The person is back in cmux, perhaps from a sign-in: on a Mac with nothing connected the check runs again.
-    @objc private func windowBecameKey(_ note: Notification) {
-        guard let state, state.needsConnection, !state.setup.simulated, !isHiddenOrHasHiddenAncestor else { return }
+    /// The chat's window turned key or gave the keys up (the chat's own window observer tells it, so Meet Chief adds
+    /// none). The person back in cmux, perhaps from a sign-in: on a Mac with nothing connected the check runs again.
+    func windowStateChanged(key: Bool) {
+        defer { windowIsKey = key }
+        guard key, !windowIsKey, let state, state.needsConnection, !state.setup.simulated, !isHiddenOrHasHiddenAncestor else { return }
         onAction(.recheck)
     }
 

@@ -133,10 +133,7 @@ fn auth_file_kind(env: &BTreeMap<String, String>) -> Option<AuthFileKind> {
     let bytes = std::fs::read(path).ok()?;
     let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     let obj = json.as_object()?;
-    if obj
-        .get("tokens")
-        .and_then(serde_json::Value::as_object)
-        .is_some_and(|t| !t.is_empty())
+    if obj.get("tokens").and_then(serde_json::Value::as_object).is_some_and(|t| !t.is_empty())
         || obj.get("auth_mode").and_then(serde_json::Value::as_str) == Some("chatgpt")
     {
         return Some(AuthFileKind::ChatGpt);
@@ -237,26 +234,21 @@ pub(crate) fn transparency(
     }
 
     match auth {
-        super::Auth::SignedOut => (
-            "Not signed in".into(),
-            env_base.unwrap_or_else(|| "api.openai.com".into()),
-        ),
-        super::Auth::Expired => (
-            "Sign-in expired".into(),
-            env_base.unwrap_or_else(|| "api.openai.com".into()),
-        ),
-        super::Auth::SignedIn => (
-            "Codex sign-in".into(),
-            env_base.unwrap_or_else(|| "chatgpt.com".into()),
-        ),
-        super::Auth::Unknown if !login_in_file && cfg!(target_os = "macos") => (
-            "Codex sign-in (keychain)".into(),
-            env_base.unwrap_or_else(|| "chatgpt.com".into()),
-        ),
-        super::Auth::Unknown => (
-            "Sign-in not detected".into(),
-            env_base.unwrap_or_else(|| "api.openai.com".into()),
-        ),
+        super::Auth::SignedOut => {
+            ("Not signed in".into(), env_base.unwrap_or_else(|| "api.openai.com".into()))
+        }
+        super::Auth::Expired => {
+            ("Sign-in expired".into(), env_base.unwrap_or_else(|| "api.openai.com".into()))
+        }
+        super::Auth::SignedIn => {
+            ("Codex sign-in".into(), env_base.unwrap_or_else(|| "chatgpt.com".into()))
+        }
+        super::Auth::Unknown if !login_in_file && cfg!(target_os = "macos") => {
+            ("Codex sign-in (keychain)".into(), env_base.unwrap_or_else(|| "chatgpt.com".into()))
+        }
+        super::Auth::Unknown => {
+            ("Sign-in not detected".into(), env_base.unwrap_or_else(|| "api.openai.com".into()))
+        }
     }
 }
 

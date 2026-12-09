@@ -362,31 +362,6 @@ public final class HomeChiefOnboardingChief {
                                          efforts: efforts, effort: shownEffort, groups: groups, modelChosen: model != nil)
     }
 
-    /// The snapshot the titles read for `harness`: the brain's own while it is the harness the brain runs; another
-    /// harness's models from the catalog, with nothing it runs yet (each "Default" says only Default).
-    static func view(of snapshot: HomeChiefSnapshot, harness: String?, running: String?, model: String?, effort: String?,
-                     catalog: JSONValue?) -> HomeChiefSnapshot {
-        var view = snapshot
-        view.model = model
-        view.effort = effort
-        guard let harness, harness != running || snapshot.models.isEmpty else { return view }
-        let models = catalogModels(harness, catalog: catalog)
-        view.harness = harness
-        view.models = models
-        view.efforts = models.first(where: { $0.efforts?.isEmpty == false })?.efforts ?? []
-        view.speeds = []
-        view.effective = ChiefEngineReport.Engine(harness: harness)
-        return view
-    }
-
-    /// The efforts model `value` takes on `harness` (nil value: the harness's default's).
-    static func efforts(of value: String?, harness: String?, catalog: JSONValue?, shown: HomeChiefSnapshot?) -> [String] {
-        guard let shown else { return [] }
-        let running = HomeChiefOnboardingEngine.card(for: shown.harness ?? shown.effective?.harness ?? ChiefBackend.claude.id)
-        let titles = HomeChiefEngineTitles(view(of: shown, harness: harness, running: running, model: value, effort: nil, catalog: catalog))
-        return titles.namedEfforts.map(\.value)
-    }
-
     /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,
     /// without the ones this account cannot run. `keepDefault` keeps acpmux's "default" row, whose
     /// `resolvedModel` says which model the harness's default runs.

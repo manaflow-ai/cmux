@@ -5,6 +5,21 @@ public import CmuxNextHomeModel
 import CmuxNextCompat
 
 extension ChiefOnboarding {
+    /// Settings > Chief, where the model picker's "More Settings…" goes.
+    public static let chiefSettingsRoute = "#/settings/chief"
+    /// Settings > Agents, where each harness has its sign-in and its install.
+    public static let agentsSettingsRoute = "#/settings/agents"
+
+    /// Meet Chief greeted the person in this launch: its greeting stands where the welcome stood, so the welcome
+    /// counts as shown in `conversation` and never plays after it. False when Meet Chief did not start (the
+    /// welcome plays).
+    public func standsForWelcome(_ intro: ChiefIntroStore, in transcript: HomeNativeTranscriptView?, conversation: ConversationID) -> Bool {
+        guard startedThisLaunch else { return false }
+        intro.markShown(.welcome, for: conversation)
+        transcript?.welcomesInChat = false
+        return true
+    }
+
     /// Shows Meet Chief on `transcript` where ``place(chatAt:shownAt:otherChiefs:)`` says (the first run on the
     /// person's only, empty Chief chat; from the palette on any Chief chat), runs its clicks on this model and on
     /// `chief`, and ends it for good when a message arrives while it shows (the person started chatting). Every Home
@@ -20,14 +35,13 @@ extension ChiefOnboarding {
     ///   - archivedChiefs: The archived and deleted Chiefs' agent ids (``HomeArchivedChiefs``), read on each change.
     ///   - registry: The app's actions.
     ///   - chief: The Chief it introduces (its engine, the startup check, its name); nil shows the settings only.
-    ///   - settings: Opens Settings > Chief (the model picker's "More Settings…").
-    ///   - connect: Opens the sign-in or install of a harness (its acpmux id).
+    ///   - openSettings: Opens Settings at a route: ``chiefSettingsRoute`` (the model picker's "More Settings…"),
+    ///     or ``agentsSettingsRoute`` (a harness's sign-in or install: each harness has both there).
     /// - Returns: The watch; the caller cancels it with its view.
     public func follow(in transcript: HomeNativeTranscriptView, conversation id: ConversationID, store: HomeStore,
                        archivedChiefs: @escaping @MainActor @Sendable () -> Set<String>,
                        registry: ActionRegistry, chief: HomeChiefOnboardingChief? = nil,
-                       settings: @escaping @MainActor () -> Void = {},
-                       connect: @escaping @MainActor (String) -> Void = { _ in }) -> Task<Void, Never> {
+                       openSettings: @escaping @MainActor (String) -> Void = { _ in }) -> Task<Void, Never> {
         transcript.onChiefOnboarding = { [weak self, weak transcript] action in
             guard let self else { return }
             switch action {
@@ -50,10 +64,10 @@ extension ChiefOnboarding {
                     return
                 }
                 chief.send(text) { [weak transcript] held in transcript?.sendChiefOnboardingHeld(held) }
-            case .connect(let harness): connect(harness)
+            case .connect: openSettings(Self.agentsSettingsRoute)
             case .recheck: _ = chief?.refresh(fresh: true)
             case .simulate(let simulation): chief?.simulate(simulation)
-            case .moreSettings: settings()
+            case .moreSettings: openSettings(Self.chiefSettingsRoute)
             }
         }
         // The startup check's default is written only while Meet Chief introduces this Chief (below): a Chief the

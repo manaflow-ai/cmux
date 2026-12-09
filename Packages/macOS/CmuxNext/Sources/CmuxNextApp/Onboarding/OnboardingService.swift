@@ -229,15 +229,11 @@ final class OnboardingService {
     /// A new person's first launch opens a new agent chat, composer ready, in its own workspace (cmux#48416), after any tool window closes; none over a top page, for terminal-first, or when Meet Chief handled the first run (keeps the person right in Chief).
     @discardableResult
     func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {
-        await presenter.untilClosed()
-        let metChief = chief.shows || chief.startedThisLaunch
-        await chief.untilEnded()
+        await presenter.untilClosed(); let metChief = await chief.untilEndedAfterMeeting() // Home and Meet Chief stay in front until Meet Chief ended
         let terminalFirst = (firstRunChoices.pickedWorkStyle ?? firstRunChoices.currentChoices().workStyle) == .terminal
         guard services.agentTabs.canHost(on: services.daemon), services.windows.active?.shownTopPage == nil,
               OnboardingWindowPresenter.claimFirstChat(isFirstRun: isFirstRun, steps: services.environment.launchSteps,
-                                                       terminalFirst: terminalFirst, defaults: defaults) else { return nil }
-        // Meet Chief already put the person in Chief with the composer focused: no new workspace opens over it.
-        if metChief { return nil }
+                                                       terminalFirst: terminalFirst, defaults: defaults), !metChief else { return nil }
         var spawn = WorkspaceSpawn(cwd: nil)
         spawn.firstChat = AgentPaneSeed()
         do { return try await services.windows.createWorkspace(spawn, into: services.windows.active?.state.id) } catch {

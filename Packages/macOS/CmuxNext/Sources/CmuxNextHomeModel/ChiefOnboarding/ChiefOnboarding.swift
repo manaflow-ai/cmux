@@ -85,6 +85,14 @@ public final class ChiefOnboarding {
         for await shows in ObservationStream({ self.shows }) where !shows { return }
     }
 
+    /// ``untilEnded()``, and whether Meet Chief showed or started in this launch: the person is then already in
+    /// Chief with the message box ready, and the first run opens no chat workspace over it.
+    public func untilEndedAfterMeeting() async -> Bool {
+        let met = shows || startedThisLaunch
+        await untilEnded()
+        return met
+    }
+
     /// The steps, in order: one. Meet Chief is one conversation in the chat (the rules' `access` and `look` names
     /// of an older three step card decode to it).
     public var steps: [ChiefOnboardingStep] { [.meet] }

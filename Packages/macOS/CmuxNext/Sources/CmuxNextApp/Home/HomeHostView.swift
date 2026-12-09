@@ -90,15 +90,10 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         #endif
         transcript.linkScheme = services.linkScheme  // "Copy Link" names messages in this build's scheme
         transcript.setNamePillHelp(HomeEngineStrings.pillHelp)
-        // The header's name: the Chief's settings over a Chief; a DM's or group's info otherwise.
+        // The header's name: a Chief on this Mac's model picker, else the Chief's settings (a cloud Chief, or the card is open); a DM's or group's info otherwise.
         transcript.onNamePill = { [weak self, weak services, weak service] in
             guard let self else { return }
-            // Over a Chief on this Mac: its model picker, the one place its harness, model, effort and permission
-            // mode change ("More Settings…" at its base opens Settings > Chief). A Chief whose engine is not this
-            // Mac's to pick (a cloud Chief) keeps the settings card.
-            if card.isShown { toggleChiefSettings(); return }
-            if isChief, service?.isCloudConversation(id) == false, transcript.toggleChiefPicker() { return }
-            if isChief { toggleChiefSettings(); return }
+            if isChief || card.isShown { if card.isShown || service?.isCloudConversation(id) != false || !transcript.toggleChiefPicker() { toggleChiefSettings() }; return }
             _ = services?.registry.perform("home.conversationInfo",
                                            invocation: ActionInvocation(arguments: ["conversation": .string(conversation)], origin: .user))
         }
@@ -249,43 +244,10 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         let onboarding = services.onboarding.chief
         let archived: @MainActor @Sendable () -> Set<String> = { service.directory.archivedChiefs }
         chiefIntroWatch = intro.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, holds: { onboarding.holdsWelcome }) { [weak transcript] in
-            // Meet Chief greeted the person in this launch: its greeting stands where the welcome stood, and the
-            // welcome never plays after it.
-            if onboarding.startedThisLaunch {
-                intro.markShown(.welcome, for: id)
-                transcript?.welcomesInChat = false
-                return true
-            }
-            return service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
-                                      intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
+            onboarding.standsForWelcome(intro, in: transcript, conversation: id) || service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection, intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
         }
-        // Meet Chief's Chief: its engine, the startup check (the daemon's harness health and model catalog: no Keychain
-        // prompt, no chat turn), and the greeting it keeps as the chat's first messages once the person sends one.
-        let meetChief = HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in
-            guard let services else { return nil }
-            return try? await services.agentHarnesses.models().daemonValue
-        }, health: { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
-            guard let services else { return nil }
-            return try? await services.agentHarnesses.health().map(\.daemonValue)
-        }, keep: { [weak service] texts in
-            guard let service, !service.isCloudConversation(id), let connection = service.chief.connection else { return }
-            intro.markShown(.welcome, for: id)
-            await ChiefWelcome.keepOnboarding(texts, in: id, source: service.homeSource, connection: connection)
-        }, rename: { [weak service] name in
-            guard let service else { return .noConnection }
-            return await service.renameChief(conversation: id.rawValue, to: name)
-        })
-        meetChief.freshHealth = { [weak services] () async -> [CmuxNextDaemon.JSONValue]? in
-            guard let services else { return nil }
-            return try? await services.agentHarnesses.health(refresh: true).map(\.daemonValue)
-        }
-        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry,
-                                                 chief: meetChief, settings: { [weak services] in
-            try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
-        }) { [weak services] _ in
-            // A harness's sign-in or install: Settings > Agents, where each harness has both.
-            try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/agents")
-        }
+        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), models: { [weak services] in try await services?.agentHarnesses.models() }, health: { [weak services] fresh in try await services?.agentHarnesses.health(refresh: fresh) },
+            keep: { [weak service] texts in guard let service else { return }; await ChiefWelcome.keepOnboarding(texts, in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection, intro: intro) }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) })) { [weak services] route in try? services?.settingsWindow.show(section: nil, focus: true, route: route) }
         // The first-run rows' shortcuts and the Switching card follow rebinds
         // (Settings, cmux.json, keybindings.json) while the view lives.
         let switchKeys = services.homeSwitchKeys
@@ -581,7 +543,6 @@ extension HomeHostView {
     /// computer's live view goes (the next turn brings it back).
     private func closeChiefSurfaces() {
         card.close()
-        transcript.closeChiefPicker()
         computerPopup?.follow(working: false)
         computerPopup?.removeFromSuperview()
         computerPopup = nil
