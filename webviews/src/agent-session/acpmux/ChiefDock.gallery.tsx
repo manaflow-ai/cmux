@@ -2,7 +2,7 @@
 import { componentEntry } from "../../gallery/format";
 import { session } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import { ChiefDock, type ChiefMascot } from "./ChiefDock";
+import { ChiefDock } from "./ChiefDock";
 
 const base = [
   session({
@@ -58,18 +58,21 @@ const wallpaperGlassPlay = async (ctx: PlayContext) => {
 };
 
 const toggleStack = async (ctx: PlayContext) => {
-  await ctx.click({ role: "button", name: "Agent Chat" });
+  // The rail's last button folds and unfolds the stack.
+  const expand = { selector: ".acpmux-chief-dock-rail .acpmux-chief-dock-tool:last-child" };
+  await ctx.click(expand);
+  await ctx.waitFor(() => ctx.document.querySelector('.acpmux-chief-dock[data-expanded="true"]'));
+  await ctx.click(expand);
   await ctx.waitFor(() => ctx.document.querySelector('.acpmux-chief-dock[data-expanded="false"]'));
-  await ctx.click({ role: "button", name: "Agent Chat" });
+  await ctx.click(expand);
   await ctx.waitFor(() => ctx.document.querySelector('.acpmux-chief-dock[data-expanded="true"]'));
 };
 
-const mascotOption = (mascot: ChiefMascot, note: string) => ({
+const openStack = (note: string) => ({
   note,
   props: {
     sessions: base,
     currentId: "chief-working",
-    mascot,
     defaultExpanded: true,
     onSelect: () => undefined,
     onNewChat: () => undefined,
@@ -78,7 +81,7 @@ const mascotOption = (mascot: ChiefMascot, note: string) => ({
 });
 
 const controlSizeOption = (size: number, note: string) => ({
-  ...mascotOption("orb", note),
+  ...openStack(note),
   play: async (ctx: PlayContext) => {
     await wallpaperGlassPlay(ctx);
     for (const icon of ctx.document.querySelectorAll<SVGElement>(".acpmux-chief-dock-tool > svg")) {
@@ -117,7 +120,7 @@ export default componentEntry({
     ),
     "controls-large": controlSizeOption(22, "Large: 22px rail icons, more prominent than the card actions."),
     baseline: {
-      note: "The default Chief orb with a stacked set of working, attention and quiet agent chats; spawned child chats stay folded.",
+      note: "A stacked set of working, attention and quiet agent chats; spawned child chats stay folded.",
       props: {
         sessions: base,
         currentId: "chief-working",
@@ -139,30 +142,6 @@ export default componentEntry({
       },
       play: wallpaperGlassPlay,
     },
-    "mascot-orb-spark": mascotOption("orb-spark", "Mascot option: a soft star-marked orb with a friendly pixel face."),
-    "mascot-orb-hood": mascotOption("orb-hood", "Mascot option: a hooded night orb with a compact silhouette."),
-    "mascot-machine": mascotOption(
-      "machine",
-      "Mascot option: a tiny friendly machine with a compact, readable pixel silhouette.",
-    ),
-    "mascot-machine-cyan": mascotOption("machine-cyan", "Mascot option: a round cyan-lit machine companion."),
-    "mascot-machine-blue": mascotOption(
-      "machine-blue",
-      "Mascot option: a blue-eared machine with a playful product silhouette.",
-    ),
-    "mascot-moon": mascotOption(
-      "moon",
-      "Mascot option: a soft moon-moth companion, kept as an alternate Chief personality.",
-    ),
-    "mascot-moon-blue": mascotOption("moon-blue", "Mascot option: a blue cloud companion with a simple star antenna."),
-    "mascot-fox": mascotOption("fox", "Mascot option: a warm pixel fox Chief with a clear, expressive silhouette."),
-    "mascot-fox-arctic": mascotOption("fox-arctic", "Series 2: the fox in arctic silver-blue with an indigo cape."),
-    "mascot-machine-violet": mascotOption(
-      "machine-violet",
-      "Series 2: the machine with violet leaves and pink lights.",
-    ),
-    "mascot-machine-gold": mascotOption("machine-gold", "Series 2: the machine with gold leaves and sky-blue lights."),
-    "mascot-moon-rose": mascotOption("moon-rose", "Series 2: the moon-moth with rose and orchid wings."),
     "attention-stack": {
       note: "Two agents need input; the badge and attention dots keep the important work visible first.",
       props: {
@@ -175,7 +154,7 @@ export default componentEntry({
       },
     },
     "toggle-stack": {
-      note: "The mascot rail folds and unfolds the glass stack while preserving its anchor and focus target.",
+      note: "The rail folds and unfolds the glass stack while preserving its anchor and focus target.",
       props: {
         sessions: base,
         currentId: "chief-input",

@@ -140,9 +140,20 @@ public final class CmuxDialogButtonView: ClickableButton {
         return resigned
     }
 
-    /// Space presses the focused button (Return always presses the default).
+    /// Accessibility presses never activate `personOnly` buttons (only hardware mouse clicks do).
+    public override func accessibilityPerformPress() -> Bool {
+        guard !button.personOnly else { return false }
+        return super.accessibilityPerformPress()
+    }
+
+    /// Space presses the focused button (Return always presses the default), except for
+    /// `personOnly` buttons which require a hardware mouse click by the person.
     public override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == " " { performClick(nil) } else { super.keyDown(with: event) }
+        if event.charactersIgnoringModifiers == " " {
+            if !button.personOnly { performClick(nil) }
+        } else {
+            super.keyDown(with: event)
+        }
     }
 
     /// Overrides the button's height (for example, a 34 pt full-width primary CTA or 30 pt sheet footer button).

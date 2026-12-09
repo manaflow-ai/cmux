@@ -37,7 +37,9 @@ What stays, and why:
   connections, and a phone never claiming the Mac app's install identity or another device's.
 - **The approval step.** Settings > Mobile > Allow iPhone Connections
   (`mobile.allowIPhoneConnections`, its default unchanged), the Mac's "Allow <phone> to connect?"
-  prompt, `mobile.autoApprovePhones` off, and removing a phone. A phone never approves a pairing:
+  prompt, `mobile.autoApprovePhones` off, and removing a phone. The phone's copy that sends the
+  person to that prompt ("Pair again, then click Allow on the Mac" for a Mac that hasn't approved
+  it, `MacWorkspacesRefusal`) is part of this step. A phone never approves a pairing:
   hostd refuses `pairing-response` and `pairing_request.resolve`, and the daemon refuses an
   approval from a remote device even on the app's own connection (`pairing_gate_tests.rs`). A
   phone cannot turn its own Full access on or issue a credential (acpmux's `pair_set` and
@@ -97,7 +99,10 @@ where a section below says otherwise, this section wins.
   (Settings > Mobile, `SessionExposure`) is their own choice and stays.
 - **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
   credential, as before. Turning its Full access off ends its open connections, and it connects
-  again under acpmux's Web rules.
+  again under acpmux's Web rules. What it sent as the app and that has not run yet (a queued
+  prompt, a steer its agent reads only after the turn it went into ended) is refused then with
+  `remote.full_access_ended` (`Hub::phone_as_app_ended`); the phone sends it again under the
+  rules it has now.
 
 ## Who the peer is
 

@@ -384,10 +384,19 @@ final class ChiefTabUITests: XCTestCase {
             stack += node.children
         }
         let buttons = inside.sorted { $0.frame.minY < $1.frame.minY }.map { found -> XCUIElement in
-            let matches = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", found.label, found.identifier))
-            // The one in the bar, should the same label and identifier name another button too.
-            return matches.allElementsBoundByIndex.first { frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
-                ?? matches.firstMatch
+            // By label: the side bar laid out again (the device turned) gives its buttons their
+            // identifiers a moment later, so the identifier in `tree` may already be another one.
+            let matches = app.buttons.matching(NSPredicate(format: "label == %@", found.label))
+            // The one in the bar, should the label name another button too (the header's "Chief").
+            // `snapshot()` throws for a button gone since the count, where reading `frame` fails the test.
+            for index in 0..<matches.count {
+                let element = matches.element(boundBy: index)
+                guard let shot = try? element.snapshot(),
+                      frame.contains(CGPoint(x: shot.frame.midX, y: shot.frame.midY)) else { continue }
+                if shot.identifier.isEmpty { return element }
+                return app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", found.label, shot.identifier)).firstMatch
+            }
+            return matches.firstMatch
         }
         return RootTabBar(frame: frame, buttons: buttons)
     }
