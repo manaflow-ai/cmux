@@ -167,6 +167,12 @@ pub(super) use admit::codex_unanswered;
 pub(super) mod deadline;
 #[path = "inbox_fold.rs"]
 mod fold;
+#[path = "inbox_persons.rs"]
+mod persons;
+use persons::{capped, first_work_waits, prompt_waits};
+pub(super) use persons::{
+    notice_held, persons_prompt, persons_prompt_waits, persons_turn, persons_turn_steer_refused,
+};
 #[path = "inbox_point.rs"]
 pub(super) mod inbox_point;
 #[path = "inbox_page_rule.rs"]
@@ -209,6 +215,16 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 /// (`cold_wake::cache_expires_at`), so the turn it starts still reads warm; a result's own
 /// deadline (15 minutes) is later still.
 pub const WARM_HOLD_MS: u64 = 5 * 60 * 1000;
+/// Whether a notice's answer says its agent process no longer had the chat's conversation
+/// (`-32602 unknown session <agent session id>`): the prompt was written, but no model read it.
+/// 2026-12-08: eight Codex chats on one machine answered their inbox notice so after their agent
+/// restarted without loading its conversation, and each notice was logged answered with that
+/// error, so the other agents' messages it carried were dropped; `acpmux retry` of the same
+/// notice went in. Its messages now wait again and go in on the refused notice's backoff.
+pub(super) fn agent_lost_conversation(result: &super::queue::Answer) -> bool {
+    matches!(result, Err(e) if e.code == -32602 && e.message.starts_with("unknown session"))
+}
+
 /// A notice the chat refused is tried again no sooner than this.
 pub const REFUSED_RETRY_MS: u64 = 30_000;
 /// The minimum interval between turns started solely to carry FYIs. Keeping the
@@ -1381,88 +1397,6 @@ fn reply_hint(items: &[&Item]) -> Option<String> {
     })
 }
 
-/// Whether the person's (or any) prompt waits in the queue: no notice steers into the running
-/// turn then, so it is never held up behind them. One a failed turn holds or that waits for the
-/// owner (`QueuedPrompt::aside`) runs nothing, so it holds no notice back.
-fn prompt_waits(session: &Session) -> bool {
-    session.queue.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|q| !q.aside())
-}
-
-/// Whether one of the person's prompts waits in the queue (not held, no agent's message): no other
-/// agent's steer goes into the running turn then (`turns.rs`), so the turn can end for it.
-/// Other agents' messages waiting do not hold one: they never held each other up.
-pub(super) fn persons_prompt_waits(session: &Session) -> bool {
-    let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.iter().any(|q| !q.aside() && q.run.agent.is_none())
-}
-
-/// Whether a chat's first work waits in its queue ([`FIRST_WORK`] on its provenance), as one a
-/// person's prompt went ahead of does, and one a restart rebuilt with no hold of its own.
-fn first_work_waits(session: &Session) -> bool {
-    let queue = session.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.iter().any(|q| !q.aside() && is_first_work(q.run.provenance.as_ref()))
-}
-
-/// Whether a prompt is the person's own (module docs): no other agent's message, and none of
-/// acpmux's own prompts (a notice, a digest, the turn cap's notice, a subagent's retry, a cut
-/// turn's continuation, the cache compaction), whose turns take notices and steers as before.
-pub(super) fn persons_prompt(agent: Option<&str>, provenance: Option<&Value>) -> bool {
-    let kind = provenance.and_then(|p| p.get("kind")).and_then(Value::as_str);
-    let auto_resume = matches!(
-        kind,
-        Some(
-            "auto_resume"
-                | super::idle::cache_compact::KIND
-                | super::cold_wake::KIND
-                | super::plan_first::GO_KIND
-        )
-    );
-    agent.is_none()
-        && !auto_resume
-        && !is_notice(provenance)
-        && !super::digest::inbox_digest::is_digest(provenance)
-        && !super::turn_cap::is_notice(provenance)
-        && !super::subagent_retry::is_retry(provenance)
-        && !is_subagent_resume(provenance)
-}
-
-/// Whether a prompt is the Resume of a stopped subagent (`subagent_resume.rs`): acpmux's own ask
-/// of the chat's agent, never the person's words.
-fn is_subagent_resume(provenance: Option<&Value>) -> bool {
-    provenance.and_then(|p| p.get("kind")).and_then(Value::as_str)
-        == Some(super::subagent_resume::PROVENANCE_KIND)
-}
-
-/// Whether the running turn is one the person's own prompt started: no notice and no other
-/// agent's steer goes into it (module docs).
-pub(super) fn persons_turn(session: &Session) -> bool {
-    session.turn().is_some_and(|t| t.persons)
-}
-
-/// The refusal of another agent's steer-only prompt while the person's own turn runs (module
-/// docs): it goes in after that turn, as a turn of its own.
-pub(super) fn persons_turn_steer_refused() -> RpcError {
-    RpcError::invalid_params(
-        "steer.unavailable: the person's own turn runs; another agent's message goes in after it, as a turn of its own, so send without steer-only to queue",
-    )
-    .with_data(json!({"reason": "steer.unavailable", "turnCap": false, "personsTurn": true}))
-}
-
-/// Whether a notice may not steer into the running turn now: a prompt waits, the person's own
-/// prompt started the turn, or the turn is past its cap (`turns.rs` checks it again at dispatch).
-pub(super) fn notice_held(session: &Session) -> bool {
-    let turn = session.turn();
-    prompt_waits(session)
-        || review_box(session)
-        || turn.as_ref().is_some_and(|t| t.persons)
-        || turn.is_some_and(|t| capped(&session.meta(), t.started_at, now_ms()))
-}
-
-/// Whether the session's running turn is past its cap.
-fn capped(meta: &SessionMeta, started_at: u64, now: u64) -> bool {
-    super::turn_cap::turn_cap_ms(meta).is_some_and(|cap| now.saturating_sub(started_at) >= cap)
-}
-
 /// What the inbox does now.
 #[derive(Clone, Copy)]
 enum Next {
@@ -1591,7 +1525,9 @@ impl Hub {
             // Read under the inbox's lock, as `inbox_accept` reads it: a chat closed since
             // answers its waiting senders here, else `inbox_closed` did or will.
             let closed = super::queue::closing(session);
-            if went_in {
+            // Written, but the agent never read it: no answer of the model's, so its messages
+            // wait again as for a notice that did not go in (`agent_lost_conversation`).
+            if went_in && !agent_lost_conversation(&result) {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
                 let answer = Arc::new(if closed { Err(closed_error(session)) } else { result });
