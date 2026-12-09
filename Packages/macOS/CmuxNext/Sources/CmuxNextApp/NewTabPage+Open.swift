@@ -37,8 +37,7 @@ extension NewTabPage {
                      then: (@MainActor (String) -> Void)? = nil) {
         let start = ContinuousClock.now
         let services = pane.services
-        // Swift floating overlay (`newTab.overlay` tunable) or in-tab native page (`tabs.nativeNewTabPage`). An open that
-        // places a tab (`then`, a strip slot already reserved) never takes the overlay: the slot must get its key.
+        // Swift floating overlay (`newTab.overlay`; never for a placing open, `then`) or in-tab native page (`tabs.nativeNewTabPage`).
         if seed == nil, then == nil, services.newTabOverlay.openOrToggle(enabled: AgentPaneTunables.newTabOverlay.value && pane.daemon.isLocal, reusingShown: reusingShown, window: pane.view.window, anchor: pane.view, makeModel: { let model = nativeViewModel(nil, in: pane); model.ranksInRust = true; return model }, afterPresent: { _ in }) {
             return services.newTabSpares.record(.init(spare: false, crossWindow: false, milliseconds: NewTabSparePool.milliseconds(since: start), refit: false))
         }
