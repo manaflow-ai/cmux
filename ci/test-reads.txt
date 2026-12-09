@@ -88,9 +88,7 @@
 .github/workflows/ci-guards.yml
 .github/workflows/ci-health-report.yml
 .github/workflows/ci-macos.yml
-.github/workflows/ci-owned-pool-rescue.yml
 .github/workflows/ci-pr-superseded-cancel.yml
-.github/workflows/ci-queue-janitor.yml
 .github/workflows/ci-web.yml
 .github/workflows/ci.yml
 .github/workflows/classic-api-guard.yml

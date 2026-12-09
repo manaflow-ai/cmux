@@ -47,21 +47,26 @@ if [[ -n "$installed_key" ]]; then
   fi
   exit 0
 fi
+# RFD 0279: tree-commit-marker.sh ready answers from the marker, else from the build commit's own tree
+# key (its Rust input digest, from git objects) and tree/<key> itself, so this wait ends when the tree
+# publishes, not when a later mark-tree-commits job (queued behind the artifacts chain) writes the marker.
+started=$(date +%s)
 while :; do
   rc=0
-  bash "$here/scripts/cmux-next/tree-commit-marker.sh" check "$BUILD_SHA" >/dev/null || rc=$?
+  out="$(bash "$here/scripts/cmux-next/tree-commit-marker.sh" ready "$BUILD_SHA")" || rc=$?
   if (( rc == 0 )); then
-    body="$(curl -fsS --proto '=https' --connect-timeout 20 --max-time 60 --retry 3 "$marker?t=$(date +%s)")"
-    read -r key published_by < <(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["key"], d["publishedBy"])' "$body")
-    [[ "$key" == "$KEY" ]] || { echo "::error title=tree marker::$marker names tree $key, not the build's $KEY; nothing is published"; exit 1; }
+    key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$out") | head -1)"
+    published_by="$(sed -n 's/^publishedBy=//p' < <(printf '%s\n' "$out") | head -1)"
+    via="$(sed -n 's/^via=//p' < <(printf '%s\n' "$out") | head -1)"
+    [[ "$key" == "$KEY" ]] || { echo "::error title=tree marker::the build commit $BUILD_SHA has tree ${key:-none} (${via:-?}), not the build's $KEY; nothing is published"; exit 1; }
     if [[ "$published_by" != "$INSTALLED" ]]; then
-      echo "::error title=tree marker::tree $KEY was published by $published_by, but this build installed the client of $INSTALLED; nothing is published (the next build takes the published tree)"
+      echo "::error title=tree marker::tree $KEY was published by ${published_by:-nobody}, but this build installed the client of $INSTALLED; nothing is published (the next build takes the published tree)"
       exit 1
     fi
-    echo "tree $KEY is published by $INSTALLED, the client this build installed; $marker is written"
+    echo "tree $KEY is published by $INSTALLED, the client this build installed (ready via ${via:-marker}, waited $(( $(date +%s) - started ))s)"
     exit 0
   fi
-  (( rc == 1 || rc == 3 )) || { echo "error: tree-commit-marker.sh check exited $rc" >&2; exit 1; }
-  (( $(date +%s) < deadline )) || { echo "::error title=tree marker::$marker is not written in time; nothing is published"; exit 1; }
+  (( rc == 1 || rc == 3 )) || { echo "error: tree-commit-marker.sh ready exited $rc" >&2; exit 1; }
+  (( $(date +%s) < deadline )) || { echo "::error title=tree marker::$marker not written in time, and tree $KEY of $BUILD_SHA is not published either; nothing is published"; exit 1; }
   sleep "${CMUX_TREE_MARKER_POLL_SECONDS:-20}"
 done
