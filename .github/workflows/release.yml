@@ -115,6 +115,8 @@ jobs:
   resolve-release-cmux-tui-client:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
+      # actions: write requests an unpublished tree (cmux-tui-tree-request.yml) and reads its runs.
+      actions: write
       contents: read
     timeout-minutes: 55
     outputs:
@@ -131,18 +133,11 @@ jobs:
       - name: Resolve this commit's cmux-tui client
         id: resolve
         env:
+          GH_TOKEN: ${{ github.token }}
           CMUX_TUI_TREE_WAIT_SECONDS: "2700"
           RELEASE_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          # Prints commit=, key=, source_commit= (this commit), tip_key=, behind=0
-          # and behind_hours=0 lines and writes them to the step summary.
-          resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"
-          printf '%s\n' "$resolved"
-          grep -Eq '^commit=[0-9a-f]{40}$' <<<"$resolved"
-          grep -Eq '^key=[0-9a-f]{40}$' <<<"$resolved"
-          grep -Fxq "source_commit=$RELEASE_SHA" <<<"$resolved"
-          printf '%s\n' "$resolved" >> "$GITHUB_OUTPUT"
+        # Requests the tree when nothing publishes it, then waits on that publisher.
+        run: scripts/cmux-next/release-resolve-cmux-tui-client.sh
 
   # Leo, 2026-10-28: the release signing jobs may run on our own Macs ("we can just read the code").
   # Picks build-sign-notarize's runner (scripts/ci/signing_runner.py): a drained owned Mac on attempt 1 while
