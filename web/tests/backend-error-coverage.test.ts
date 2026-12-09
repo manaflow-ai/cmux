@@ -71,6 +71,15 @@ mock.module("../services/vms/workflows", () => ({
   runVmWorkflow: async () => workflowOutcome(),
 }));
 
+mock.module("../services/vms/stackSessionRevocationStore", () => ({
+  databaseStackSessionRevocationStore: () => ({
+    claimDue: async () => [],
+    listOpen: async () => [],
+    markRevoked: async () => {},
+    recordFailure: async () => null,
+  }),
+}));
+
 const retentionModule = await import("../services/apns/deviceRevocationRetention");
 let pruneOutcome: () => Promise<number> = async () => 0;
 mock.module("../services/apns/deviceRevocationRetention", () => ({
@@ -107,6 +116,7 @@ const { reportError } = await import("../services/observability/report");
 const { resetCronFailureReportsForTesting } = await import("../services/observability/cronMonitor");
 const { withApiRouteSpan } = await import("../services/telemetry");
 const vmReaper = await import("../app/api/cron/vm-reaper/route");
+const vmReconcile = await import("../app/api/cron/vm-reconcile/route");
 const vmRuntimeLimits = await import("../app/api/cron/vm-runtime-limits/route");
 const hexclaveInbox = await import("../app/api/cron/hexclave-inbox/route");
 const pushTokenRevocations = await import("../app/api/cron/push-token-revocations/route");
@@ -138,6 +148,7 @@ beforeEach(() => {
   events.length = 0;
   checkIns.length = 0;
   flushes = 0;
+  workflowOutcome = async () => ({});
   resetCronFailureReportsForTesting();
 });
 
@@ -225,6 +236,26 @@ describe("route span records a caught error behind a 5xx", () => {
 });
 
 describe("cron routes report failures and check in", () => {
+  test("a failed team-tunnel revocation pass alerts while preserving VM status work", async () => {
+    workflowOutcome = async () => ({
+      checked: 2, updated: 1, destroyed: 0, skipped: 1, repaused: 0, skippedNoGetStatus: false,
+      teamTunnelReconciliation: { checked: 2, detached: 1, failed: 1, incomplete: false },
+    });
+    try {
+      const response = await vmReconcile.GET(cronRequest("vm-reconcile"));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true, checked: 2, updated: 1,
+        teamTunnelReconciliation: { checked: 2, detached: 1, failed: 1, incomplete: false },
+      });
+      expect(checkIns.map((entry) => entry.checkIn.status)).toEqual(["in_progress", "error"]);
+      await eventsSettled(1);
+      expect(events[0]!.tags).toMatchObject({ cron: "vm-reconcile", "cron.stage": "team_tunnel_reconcile" });
+    } finally {
+      workflowOutcome = async () => ({});
+    }
+  });
+
   test("an unauthorized probe never checks in", async () => {
     expect((await vmReaper.GET(cronRequest("vm-reaper", "Bearer wrong"))).status).toBe(401);
     expect(checkIns).toEqual([]);
