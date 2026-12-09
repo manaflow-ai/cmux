@@ -851,9 +851,6 @@ async function resolveStackTeamMembership(
   user: StackUserLike,
   options: VerifyRequestOptions,
 ): Promise<{ selectedTeam: BillingTeamLike | null; listedTeams: BillingTeamLike[]; completeTeamList: boolean }> {
-  if (options.accountCleanupOnly) {
-    return { selectedTeam: null, listedTeams: [], completeTeamList: false };
-  }
   const selectedTeam = billingTeamFromUnknown(user.selectedTeam);
   if (options.requireFreshTeamMembership) {
     // An empty list here must mean "no teams", never "could not list".
@@ -930,7 +927,9 @@ async function authedUserFromStackUser(
   if (!options.allowDeletingAccount && await isAccountDeletionAuthBlocked(user)) {
     return null;
   }
-  const { selectedTeam, listedTeams, completeTeamList } = await resolveStackTeamMembership(user, options);
+  const { selectedTeam, listedTeams, completeTeamList } = options.accountCleanupOnly
+    ? { selectedTeam: null, listedTeams: [], completeTeamList: false }
+    : await resolveStackTeamMembership(user, options);
   const teamIds = uniqueStrings([
     selectedTeam?.id,
     ...listedTeams.map((team) => team.id),
