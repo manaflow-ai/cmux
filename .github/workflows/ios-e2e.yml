@@ -209,7 +209,8 @@ jobs:
     # while trying to connect to the docker API"; `sudo: a password is required`). It takes GitHub-hosted
     # Ubuntu, the one-job label for root / fresh-host jobs (#69303, scripts/ci/check_runs_on_pools.py ONE_JOB_MARK).
     runs-on: ubuntu-24.04 # ephemeral-required: joins the tailnet as a fresh host, runs Docker and sudo, holds the ios-e2e environment
-    timeout-minutes: 260
+    # Outlives the macOS job's 330 (GitHub-hosted jobs stop at 360).
+    timeout-minutes: 350
     environment: ios-e2e
     permissions:
       contents: read
@@ -383,9 +384,9 @@ jobs:
         if: needs.route.outputs.run_clients == 'true'
         # Above the macOS job's own ceiling, so the backend is never the first
         # thing to disappear under a live client.
-        timeout-minutes: 250
+        timeout-minutes: 340
         env:
-          CMUX_E2E_WAIT_TIMEOUT_SECONDS: "14700"
+          CMUX_E2E_WAIT_TIMEOUT_SECONDS: "20100"
         run: ./scripts/e2e/backend-up.sh hold
 
       - name: Upload backend logs
@@ -419,7 +420,10 @@ jobs:
     # 43 minutes and the Mac app build was still running after 55 more when the old 120-minute
     # ceiling cancelled run 48024282187 (also 47901138144); the simulator build and the test follow.
     runs-on: macos-26 # ephemeral-required: joins the tailnet as a fresh host; an owned Mac already runs Tailscale (require-fresh-tailnet-host.sh)
-    timeout-minutes: 240
+    # The cold Mac build alone took 7102 s (run 48049421757) and 9732 s (run 48159895440); at 240 the
+    # second was cancelled before the iOS build started, with no verdict. 330 leaves the iOS build and
+    # the flows about two hours after a 200-minute Mac build.
+    timeout-minutes: 330
     environment: ios-e2e
     permissions:
       contents: read
@@ -601,10 +605,12 @@ jobs:
         # wait (up to 2700 s) for a tree whose publisher run was cancelled. The run check
         # read GitHub unauthenticated from a shared runner IP, got "unknown" and never
         # failed fast. The token lets it see the ended run; the cap bounds the rest.
+        # The cap is above the cold build itself: reload.sh took 7102 s and 9732 s on this runner (runs
+        # 48049421757, 48159895440), so a 75-minute cap made every cold run red.
         env:
           GH_TOKEN: ${{ github.token }}
           CMUX_TUI_TREE_WAIT_SECONDS: "900"
-        timeout-minutes: 75
+        timeout-minutes: 200
         run: |
           set -euo pipefail
           ./scripts/reload.sh \
