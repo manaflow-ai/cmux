@@ -6,8 +6,9 @@ import Testing
 @testable import CmuxMobileLive
 
 /// The Mac refuses this iPhone's agent chats on its acpmux channel: the person removed the phone
-/// from the Mac (`device.revoked`), or the Mac's cmux is older than the phone's lane
-/// (`acpmux.outdated`, `daemon.outdated`). Each request then comes back refused, the Mac's English
+/// from the Mac (`device.revoked`), its daemon is older than the phone's lane (`daemon.outdated`),
+/// or its cmux is finishing an update (`acpmux.outdated`, `daemon.updating`). Each request then
+/// comes back refused, the Mac's English
 /// in `error.message` and the reason in `error.data.reason`. Every place the phone says such a
 /// refusal (a message that came back, a chat's status, details and hand-off, the Chats list and
 /// its actions, the chat menu, Toggle Terminal and Chat, a new chat's start) says the phone's own
@@ -16,8 +17,9 @@ import Testing
 @Suite struct AgentChatsRefusedForThisIPhoneTests {
     static let refusals: [(reason: String, english: String)] = [
         ("device.revoked", "this phone was removed from this Mac"),
-        ("acpmux.outdated", "this Mac's agent service is from an older cmux and takes this phone's chats once it updates"),
         ("daemon.outdated", "this Mac's cmux daemon is older than this phone's lane"),
+        ("acpmux.outdated", "cmux on this Mac is finishing an update; try again in a moment"),
+        ("daemon.updating", "cmux on this Mac is finishing an update; try again in a moment"),
     ]
 
     /// The Mac's acpmux: it lists and attaches the chat `s1`, lists Claude, and refuses each
