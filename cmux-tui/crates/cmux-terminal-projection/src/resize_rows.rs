@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 
 use crate::project::{joins_at, line_start, wrap_line};
-use crate::terminal::{Row, Terminal};
+use crate::terminal::{Cell, Row, Terminal};
 
 /// The host's last lines laid out at some width, as a terminal of that
 /// width holds them (Ghostty's reflow): which rows continue a soft wrap,
@@ -14,12 +14,17 @@ use crate::terminal::{Row, Terminal};
 struct Shape {
     /// Per row: it continues the row above it (a soft wrap).
     continues: Vec<bool>,
-    /// Per row: its line holds a shell prompt (OSC 133). Ghostty marks each
-    /// row a marked host row lands on; a line is marked whole or not at all
-    /// but for output that goes on in a prompt's own line.
+    /// Per row: a host row of its line has a shell prompt mark (OSC 133).
+    /// Ghostty's reflow marks the rows a marked host row lands on, so a
+    /// line with marked and unmarked host rows has more marks here.
     prompts: Vec<bool>,
     /// Rows through the last line with something in it, or the cursor's.
     end: usize,
+    /// Rows through the last row with text. A cell that holds only a
+    /// background color is something a line keeps and is no text
+    /// (Cell.hasText): Ghostty's trim and its frame rule take such a row
+    /// for a blank one.
+    text_end: usize,
     cursor: usize,
     /// Rows above `continues` (at least: an older line takes one or more).
     above: usize,
@@ -37,6 +42,7 @@ impl Shape {
         let mut continues = Vec::new();
         let mut prompts = Vec::new();
         let mut keep = 0;
+        let mut text_end = 0;
         let mut cursor = None;
         let mut start = 0;
         while start < rows.len() {
@@ -48,8 +54,20 @@ impl Shape {
                 (start..=end).contains(&cursor_row).then(|| (cursor_row - start, cursor_x));
             let line = rows.get(start..=end).unwrap_or_default();
             let wrapped = wrap_line(term, line, term.cols, cols, in_line, compact);
+            let first = continues.len();
             if let Some((row, _)) = wrapped.cursor {
-                cursor = Some(continues.len() + row);
+                cursor = Some(first + row);
+            }
+            // The line's last row with text. Compact drops spaces a program
+            // printed, which are text: the line's first row stands for them.
+            let has_text = |cells: &[Cell]| cells.iter().any(|cell| cell.ch != 0);
+            let text_row = wrapped
+                .rows
+                .iter()
+                .rposition(|row| has_text(&row.cells))
+                .or_else(|| line.iter().any(|row| has_text(&row.cells)).then_some(0));
+            if let Some(row) = text_row {
+                text_end = first + row + 1;
             }
             continues.extend((0..wrapped.rows.len()).map(|k| k > 0));
             prompts.resize(continues.len(), line.iter().any(|row| row.prompt));
@@ -59,7 +77,7 @@ impl Shape {
             start = end + 1;
         }
         let cursor = cursor?;
-        Some(Shape { continues, prompts, end: keep.max(cursor + 1), cursor, above: from })
+        Some(Shape { continues, prompts, end: keep.max(cursor + 1), text_end, cursor, above: from })
     }
 
     /// Rows below the cursor's, with `pad` rows below the content.
@@ -85,19 +103,21 @@ impl Shape {
     /// status rows of an inline TUI, a right prompt that wrapped) keeps its
     /// end at the bottom (Resize.anchor_frame_bottom): fewer rows leave the
     /// first blank row below it, and with at most one blank row below it
-    /// more rows pull the rows the running command drew.
+    /// more rows pull the rows the running command drew. A row with no text
+    /// is a blank row for this rule, also one that holds a background color.
     fn rows_changed(&self, rows: usize, pad: usize, new_rows: usize) -> usize {
-        let frame = self.end > self.cursor + 1;
+        let frame = self.text_end > self.cursor + 1;
+        let blank = pad + self.end.saturating_sub(self.text_end);
         match new_rows.cmp(&rows) {
             Ordering::Less => {
-                let trim = if frame { pad.saturating_sub(1) } else { pad };
+                let trim = if frame { pad.min(blank.saturating_sub(1)) } else { pad };
                 pad - trim.min(rows - new_rows)
             }
             Ordering::Greater => {
                 let more = new_rows - rows;
                 let pull = if self.below_cursor(pad) == 0 {
                     more
-                } else if frame && pad <= 1 {
+                } else if frame && blank <= 1 {
                     self.frame_rows_above(pad, rows, more)
                 } else {
                     0
@@ -128,6 +148,9 @@ impl Shape {
         let drawn = above.iter().rev().take(max).take_while(|&&prompt| !prompt).count();
         if drawn == above.len() {
             // No prompt row in the rows laid out: the older ones count too.
+            // A phone wider than the host joins wrapped lines, so the rows
+            // laid out can be fewer than the pull, and a prompt row older
+            // than them is not seen.
             return max.min(drawn + self.above);
         }
         drawn
