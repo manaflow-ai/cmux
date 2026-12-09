@@ -168,7 +168,7 @@ def run(source_runs, jobs, publish_runs=()):
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS.replace("SCRIPT", script_body()))
         result = subprocess.run(["node", str(Path(tmp) / "run.js"), str(Path(tmp) / "fixture.json")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         failures.append(f"the script failed:\n{result.stderr}")
         return []

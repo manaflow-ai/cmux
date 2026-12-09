@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""The CI copy guard runs on every pull request that touches the copy, on the cheap tier too.
+
+cmux#77612 added scripts/ci/overflow_memory_floor.py by hand. The guard that refuses that
+(ci/steps.d/ci-copy-of-cmux-infra.toml) was only a land_gate step of pr-pipeline.yml's linux job, which the router
+starts only on the full tier, so its cheap-tier run judged nothing and the head merged with the guard's red unread.
+scripts/ci/fast_gate_static_checks.py (the fast gates' "static checks (changed inputs)" job, started on every pull
+request whose change selects a guard) now carries the guard, routed by the step's own inputs.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import fast_gate_static_checks as mod  # noqa: E402
+
+# cmux#77612's changed files (head e31b351be40c797a875f269ddabe0d852f23a357).
+PR_77612 = [
+    ".github/workflows/agent-pane-acpmux-cache.yml",
+    ".github/workflows/app-ffi-release.yml",
+    ".github/workflows/cas-replay.yml",
+    ".github/workflows/cmux-next-base-autofix.yml",
+    ".github/workflows/cmux-next-fast-gates.yml",
+    ".github/workflows/cmux-next-react-doctor.yml",
+    ".github/workflows/cmux-tui.yml",
+    ".github/workflows/nightly-interaction-latency.yml",
+    ".github/workflows/web-bundle-matrix.yml",
+    "ci/steps.d/overflow-memory-floor.toml",
+    "scripts/ci/overflow_memory_floor.py",
+]
+
+
+def guard() -> tuple:
+    return next(g for g in mod.GUARDS if g[0] == mod.COPY_GUARD)
+
+
+class CopyGuardRoutes(unittest.TestCase):
+    def test_77612_new_scripts_ci_file_routes_the_copy_guard(self):
+        self.assertIn(mod.COPY_GUARD, [g[0] for g in mod.selected(PR_77612)])
+        with tempfile.TemporaryDirectory() as tmp:
+            changed = Path(tmp) / "changed.txt"
+            changed.write_text("\n".join(PR_77612) + "\n")
+            out = subprocess.check_output(
+                ["python3", "-I", str(ROOT / "scripts/ci/fast_gate_static_checks.py"), "--route", "--changed",
+                 str(changed)], text=True)
+        self.assertEqual(out.strip(), "true")
+
+    def test_every_copy_path_routes_it(self):
+        # cmux#77627 hand-edited scripts/ci/one_linux_label.py.
+        for path in ("scripts/ci/one_linux_label.py", "scripts/ci/nested/new.sh", "tests/test_anything.py",
+                     ".github/ci-infra.manifest", ".github/ci-infra.pin"):
+            self.assertIn(mod.COPY_GUARD, [g[0] for g in mod.selected([path])], path)
+        for path in ("docs/x.md", "Packages/macOS/CmuxNext/Sources/A.swift", "tests/fixtures/x.json"):
+            self.assertNotIn(mod.COPY_GUARD, [g[0] for g in mod.selected([path])], path)
+
+    def test_inputs_are_the_steps_own(self):
+        step_file = ROOT / mod.COPY_STEP_FILE
+        if not step_file.is_file():
+            self.skipTest(f"{mod.COPY_STEP_FILE} is cmux's; run against a cmux checkout (run_guards.py --cmux)")
+        import tomllib
+        inputs = tomllib.loads(step_file.read_text())["step"][mod.COPY_STEP]["inputs"]
+        self.assertEqual(guard()[2], tuple(mod.glob_prefix(p) for p in inputs))
+
+    def test_glob_prefix(self):
+        self.assertEqual(mod.glob_prefix("scripts/ci/**"), "scripts/ci/")
+        self.assertEqual(mod.glob_prefix("tests/test_*"), "tests/test_")
+        self.assertEqual(mod.glob_prefix(".github/ci-infra.pin"), ".github/ci-infra.pin")
+
+
+class CopyGuardJudges(unittest.TestCase):
+    """The guard's command on a merge like #77612's is red and the pull request's; on its base, green."""
+
+    def git(self, root: Path, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@invalid",
+                               "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+                               *args], check=True, capture_output=True, text=True).stdout
+
+    def test_77612_merge_is_red_and_its_base_green(self):
+        test = ROOT / "tests/test_scripts_ci_moved_to_cmux_infra.py"
+        if not test.is_file():
+            self.skipTest("the copy test is cmux's; run against a cmux checkout (run_guards.py --cmux)")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / "tests").mkdir(parents=True)
+            (repo / "scripts/ci").mkdir(parents=True)
+            (repo / ".github").mkdir()
+            shutil.copy(test, repo / "tests" / test.name)
+            (repo / "scripts/ci/listed.py").write_text("x = 1\n")
+            import hashlib
+            digest = hashlib.sha256(b"x = 1\n").hexdigest()
+            (repo / ".github/ci-infra.manifest").write_text(f"# copy\n{digest}  scripts/ci/listed.py\n")
+            (repo / ".github/ci-infra.pin").write_text("0" * 40 + "\n")
+            git_fixture_env.init_repo(repo)
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "base")
+            self.git(repo, "commit", "-q", "--allow-empty", "-m", "base tip")
+            base = self.git(repo, "rev-parse", "HEAD").strip()
+            self.assertEqual(mod.run(guard()[1], repo)[0], 0)
+            (repo / "scripts/ci/overflow_memory_floor.py").write_text("print('floor')\n")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "#77612")
+            rc, out, _ = mod.run(guard()[1], repo)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("scripts/ci/overflow_memory_floor.py", out)
+            with tempfile.TemporaryDirectory() as base_tree:
+                mod.export(repo, base, Path(base_tree))
+                base_rc, base_out, _ = mod.run(guard()[1], Path(base_tree))
+            self.assertEqual(base_rc, 0, base_out)
+            self.assertEqual(mod.judge({mod.COPY_GUARD: (rc, out, 0.0)},
+                                       {mod.COPY_GUARD: (base_rc, base_out, 0.0)}), [mod.COPY_GUARD])
+
+
+if __name__ == "__main__":
+    unittest.main()
