@@ -396,10 +396,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): its "
         "pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off and the declared macos_26 pool "
         "otherwise, so a stuck or refused job ends at its 75-minute timeout and the person re-dispatches it",
-    ".github/workflows/measure-swift-typecheck.yml":
-        "a path-filtered 15-minute type-check of scripts/measure/*.swift: attempt 1 takes the light mini when "
-        "CI_PR_POOL_OWNED allows and a re-run (attempt 2 on) takes the declared macos_15 pool, so a stuck or "
-        "refused job ends at its timeout and a person's re-run lands off the minis",
 }
 SIDE_WORKFLOW_PATHS = frozenset({
     # cmux NEXT Stable: its UI tests, suites, perf and dry-run signing take the owned gui pool on attempt 1
