@@ -8476,27 +8476,27 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-reel-1.md
     permissions:
       contents: write
+    env:
+      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
-      # A .git that borrows the mirror's history: the older-tree step below runs git on this tree.
-      - name: Checkout the scripts and the media action at the build commit (host git mirror)
+      - name: Checkout the scripts and the media action at the workflow commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ github.sha }}
           sparse: |
             scripts
             .github/actions/pr-media-publish
-          keep-git: true
-      - name: Checkout the scripts and the media action at the build commit
+      - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts
@@ -8504,16 +8504,23 @@ jobs:
       - *wait-through-github-api-rate-l
 
       - *download-artifact-step
-      - *older-tree-step-scripts-plain
+      - name: Find the PRs with clips
+        id: clips
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "0"
+          PR_MEDIA_PRIVATE_TERMS: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
+        run: bash scripts/ci/nightly-steps/reel-discover.sh
       - name: Install ffmpeg
+        if: steps.clips.outputs.found == 'true'
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
         run: bash -e scripts/ci/nightly-steps/reel-install-ffmpeg.sh
       - name: Build and publish the reel
+        if: steps.clips.outputs.found == 'true'
         uses: ./.github/actions/pr-media-publish
-        env:
-          NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
         with:
           private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
           agent-authors: ${{ vars.PR_MEDIA_AGENT_AUTHORS }}
@@ -8523,6 +8530,8 @@ jobs:
             # The notes this run signed and published, checked against the content key.
             python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
+      - name: Summarize the reel
+        run: |
             # The page the reel lists its clips on: raw.githubusercontent.com shows
             # index.html as text, so the summary carries the list itself.
             python3 - "$RUNNER_TEMP/reel/reel.json" "$RUNNER_TEMP/reel.log" >> "$GITHUB_STEP_SUMMARY" <<'PY'
