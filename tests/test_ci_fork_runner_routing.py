@@ -18,6 +18,26 @@ from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Name
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
+# A fork pull request's run in this repository (pull_request, and pull_request_target, whose run carries the base
+# repo's name) still evaluates `github.repository_owner` to manaflow-ai, so the owner branch below never fires for it.
+# Every runs-on in a workflow a pull request reaches therefore leads with the head-repository branch: a fork head goes
+# to a fresh GitHub-hosted VM and never to an owned host (2026-12-06/07, fork heads' pull_request_target jobs ran on
+# owned -el runners through cmux-gcp-*-jit labels). Leo, 2026-12-08: "why wold you self-ddos and admit instead of
+# just putting that on blacksmith/namespace?" The rest of this file checks what follows the branch.
+HEAD_FORK_BRANCH = "github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && "
+HEAD_FORK_OPERAND = re.compile(
+    re.escape(HEAD_FORK_BRANCH) + r"(?:'(?:ubuntu-[0-9.]+|ubuntu-latest|macos-\d+|windows-\d+)'|matrix\.hosted_runner) \|\| "
+)
+PULL_REQUEST_TRIGGER = re.compile(
+    r"(?m)^\s*(?:pull_request|pull_request_target|workflow_call)\s*:|^on:.*pull_request|^\s*-\s*pull_request"
+)
+
+
+def workflow_text(path: Path) -> str:
+    """The workflow with each runs-on's head-repository fork operand taken out, so the checks below see the rest."""
+    return HEAD_FORK_OPERAND.sub("", path.read_text(encoding="utf-8"))
+
+
 FORK_LINUX_BRANCH = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
 # A fork running CI in its own repository compiles on GitHub-hosted macos-26,
 # the image and Xcode main compiles with, so it can hit main's public caches.
@@ -498,7 +518,7 @@ def secret_jobs() -> list[tuple[str, str, object, dict]]:
     """(workflow, job, runs-on, job) for every job that holds a secret or a GitHub App key."""
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        text = path.read_text(encoding="utf-8")
+        text = workflow_text(path)
         document = yaml.load(text, Loader=yaml.BaseLoader) or {}
         # A workflow-level env reaches every job, so a secret there counts for each.
         shared = yaml.safe_dump(document.get("env") or {}, sort_keys=False, width=100000)
@@ -542,7 +562,7 @@ def app_key_jobs() -> list[tuple[str, str, str]]:
     """(workflow, job, runs-on) for every job that holds a GitHub App private key."""
     found = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        text = path.read_text(encoding="utf-8")
+        text = workflow_text(path)
         jobs = re.search(r"(?ms)^jobs:\n(.*)", text)
         if jobs is None:
             continue
@@ -1074,7 +1094,7 @@ def _job_runner_values(job: dict) -> list[str]:
 def pull_request_workflows() -> list[Path]:
     result: list[Path] = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        text = path.read_text(encoding="utf-8")
+        text = workflow_text(path)
         if re.search(r"(?m)^  pull_request:\s*(?:$|\[|\{)", text):
             result.append(path)
     return result
@@ -1099,7 +1119,7 @@ def outsider_triggered_workflows() -> list[Path]:
     return [
         path
         for path in sorted(WORKFLOWS.glob("*.y*ml"))
-        if OUTSIDER_TRIGGER.search(triggers_block(path.read_text(encoding="utf-8")))
+        if OUTSIDER_TRIGGER.search(triggers_block(workflow_text(path)))
     ]
 
 
@@ -1167,7 +1187,7 @@ def fork_exercised_workflows(roots: list[Path] | None = None) -> list[Path]:
         if path in seen:
             continue
         seen.add(path)
-        text = path.read_text(encoding="utf-8")
+        text = workflow_text(path)
         for name in LOCAL_WORKFLOW_CALL.findall(text):
             called = WORKFLOWS / name
             if called.is_file() and called not in seen:
@@ -1461,7 +1481,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         checked = 0
         failures = []
         for path in fork_exercised_workflows():
-            text = path.read_text(encoding="utf-8")
+            text = workflow_text(path)
             dispatch_inputs_are_empty = not has_workflow_call_trigger(text)
             for number, line in enumerate(text.splitlines(), start=1):
                 if line.lstrip().startswith("#"):
@@ -1498,7 +1518,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         failures = []
         seen_exempt = set()
         for path in fork_exercised_workflows():
-            jobs = (yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}).get("jobs") or {}
+            jobs = (yaml.load(workflow_text(path), Loader=yaml.BaseLoader) or {}).get("jobs") or {}
             for name, job in jobs.items():
                 if not isinstance(job, dict):
                     continue
@@ -1569,7 +1589,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         checked = 0
         failures = []
         for path in fork_exercised_workflows():
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for number, line in enumerate(workflow_text(path).splitlines(), start=1):
                 if line.lstrip().startswith("#") or not re.search(r"vars\.CMUX_(?:CI|CI_HELPER)_XCODE_APP_PR\b", line):
                     continue
                 checked += 1
@@ -1589,7 +1609,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         wrong = []
         for path in sorted(workflows.glob("*.yml")):
             job = None
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for number, line in enumerate(workflow_text(path).splitlines(), start=1):
                 match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
                 if match:
                     job = match.group(1)
@@ -1603,7 +1623,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         saw_macos = 0
 
         for path in fork_exercised_workflows():
-            text = path.read_text(encoding="utf-8")
+            text = workflow_text(path)
             # Rows are YAML (`hosted_runner: macos-15`) or JSON literals in a
             # matrix `include` expression (`"hosted_runner": "macos-15"`).
             hosted_rows = re.findall(r"(?m)^\s+hosted_runner:\s*(\S+)\s*$", text)
@@ -1681,7 +1701,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertIn(WORKFLOWS / "cla.yml", roots)
         errors: list[str] = []
         for path in fork_exercised_workflows(roots):
-            errors.extend(outsider_runner_errors(path.name, unrung(path.read_text(encoding="utf-8"))))
+            errors.extend(outsider_runner_errors(path.name, unrung(workflow_text(path))))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
 
     def test_outsider_runner_check_rejects_variables_and_self_hosted_labels(self) -> None:
@@ -1726,7 +1746,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
         for workflow, job in TRUSTED_RUNNER_JOBS:
             with self.subTest(workflow=workflow, job=job):
-                text = unrung((WORKFLOWS / workflow).read_text(encoding="utf-8"))
+                text = unrung(workflow_text(WORKFLOWS / workflow))
                 block = re.search(rf"(?ms)^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", text)
                 self.assertIsNotNone(block, f"{workflow} has no job {job}")
                 runs_on = [line for line in block.group(1).splitlines() if re.match(r"^    runs-on:", line)]
@@ -1842,7 +1862,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             self.assertNotEqual(runner_label_errors(owned), [], owned)
 
     def test_the_classic_nightly_app_key_pickers_start_on_the_jit_label(self) -> None:
-        jobs = yaml.load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        jobs = yaml.load(workflow_text(WORKFLOWS / "nightly.yml"), Loader=yaml.BaseLoader)["jobs"]
         for name in ("pick-nightly-app-runner", "pick-classic-prepare-runner"):
             runs_on = jobs[name]["runs-on"]
             self.assertIn("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64'", runs_on, name)
@@ -2028,7 +2048,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         """
         errors: list[str] = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            errors.extend(ungated_blacksmith_labels(path.name, path.read_text(encoding="utf-8")))
+            errors.extend(ungated_blacksmith_labels(path.name, workflow_text(path)))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
 
     def test_ungated_blacksmith_fallbacks_are_rejected(self) -> None:
@@ -2093,6 +2113,22 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             with self.subTest(name=name, environment=environment):
                 context = {"runner.environment": environment, "runner.name": name}
                 self.assertIs(evaluate_runner_condition(guard, context), fails)
+
+    def test_fork_heads_never_reach_an_owned_runner(self) -> None:
+        """Every runs-on a pull request can reach that may name a self-hosted label leads with the head-repository
+        branch to a GitHub-hosted label, so fork code never runs on an owned host or next to its secrets."""
+        errors = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            text = path.read_text(encoding="utf-8")
+            if not PULL_REQUEST_TRIGGER.search(text):
+                continue
+            for number, line in enumerate(text.splitlines(), start=1):
+                m = re.match(r"^\s*runs-on:\s*(\$\{\{.*?\}\})", line)
+                if not m or "github.repository_owner != 'manaflow-ai'" not in m.group(1):
+                    continue
+                if not HEAD_FORK_OPERAND.match(m.group(1).removeprefix("${{ ")):
+                    errors.append(f"{path.name}:{number} does not lead with the fork-head branch: {line.strip()}")
+        self.assertEqual(errors, [])
 
     def test_owner_gated_blacksmith_fallbacks_pass(self) -> None:
         text = (
