@@ -9,8 +9,9 @@ extension SidebarListViewComponents {
     /// selection (`selectionReveal`) when it changed, or its row when it moved
     /// or was pushed out of view, by anyone (sidebar-focused-visible: the
     /// focused row is always in view); the reveal animates with `Motion`
-    /// (instant under Reduce Motion, and to a new row, Cmd-N's, cx-evo3q) and
-    /// is the only scroll this change makes.
+    /// (instant under Reduce Motion, to a new row, Cmd-N's, cx-evo3q, and when
+    /// it is too long to slide, `slides(to:)`) and is the only scroll this
+    /// change makes.
     func applyKeepingViewport(_ layout: SidebarLayout, animated: Bool) {
         let active = selectionRevealKey
         let previousActive = revealedActive
@@ -53,7 +54,8 @@ extension SidebarListViewComponents {
                                    padding: SidebarLayout.revealPadding, userMoved: userMoved,
                                    extent: selectionReveal(in: layout, height: height))
         // A workspace new to the model (Cmd-N). A known one the selection lists again (a collapsed group's member, a
-        // Done row out of its fold, Cmd-1…9) is a move like any other: it opens in its gap while the list scrolls.
+        // Done row out of its fold, Cmd-1…9) is a move like any other: it opens in its gap while the list slides (a
+        // reveal too long to slide jumps, and the row stands whole where it lands, as below).
         let toNewRow = active.map { displayed.row(for: $0) == nil && layout.row(for: $0) != nil && isNewToModel($0) } ?? false
         // A user action (e.g. unpinning a workspace to the top of the unpinned list) while the list is already at its
         // top: keep offset at 0 so the newly entered top workspace shows at the top instead of being anchored above the
@@ -90,16 +92,27 @@ extension SidebarListViewComponents {
         // anchor and then jumped, a reopened window far down its list built its rows twice before its first frame).
         // A Cmd-N row is new to a list that shows workspace rows already; the launch's restored rows are all new to a list
         // that shows none yet (only its section's header), so they jump too.
+        // So does a reload with motion whose reveal is too long to slide (`slides(to:)`). No row in sight stays in
+        // sight, so no row has a place on screen to move from: the rows stand in their slots where the list lands, with
+        // no motion. Applied with motion and then jumped, a row the reload moved with the selection (Move to Top, a
+        // sort) crossed the list on its spring after the list was there, its slot empty meanwhile, and a row the
+        // reload listed again opened from nothing in a gap already open.
         let firstWorkspaceRows = toNewRow && !displayed.rows.contains { if case .workspace = $0.key { true } else { false } }
-        let jumps = !animated && (!toNewRow || firstWorkspaceRows) && abs(target - clip.bounds.minY) > 0.25
+        let tooFar = animated && !slides(to: target)
+        let jumps = (!animated || tooFar) && (!toNewRow || firstWorkspaceRows) && abs(target - clip.bounds.minY) > 0.25
         if jumps {
             if frame.height < after.content { setFrameSize(NSSize(width: frame.width, height: after.content)) }
             isShiftingViewport = true
-            clip.setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: target))
-            enclosingScrollView?.reflectScrolledClipView(clip)
+            if animated {
+                enclosingScrollView?.jumpContent(toY: target) // a reveal's slide still under way ends here
+            } else {
+                clip.setBoundsOrigin(NSPoint(x: clip.bounds.minX, y: target))
+                enclosingScrollView?.reflectScrolledClipView(clip)
+            }
             isShiftingViewport = false
         }
-        apply(layout, animated: animated, newRowsInPlace: toNewRow && !keepsOffset && abs(target - clip.bounds.minY) > 0.25)
+        apply(layout, animated: animated && !jumps,
+              newRowsInPlace: toNewRow && !keepsOffset && abs(target - clip.bounds.minY) > 0.25)
         if abs(target - clip.bounds.minY) > 0.25 { scrollClip(to: target, animated: animated && !toNewRow) }
         // The jump ends as the instant scroll it replaces did: the old viewport's rows park, a group editor follows, the
         // hover follows the scroll. Apply already realized the rows in view, so this makes no row view.
@@ -176,8 +189,27 @@ extension SidebarListViewComponents {
         }
         return layout.revealExtent(id: id, row: .block(section), span: frame.map { (row.y + $0.minY, $0.height) }, height: height)
     }
+    /// Scrolls the list to `y`: the one scroll of a selection's reveal, a reload's reveal and Reveal Workspace in
+    /// Sidebar. With `animated` it slides (`Motion.move`) while a row in sight stays in sight; a scroll as long as the
+    /// rows in sight, or longer, jumps in this turn (`slides(to:)`).
     func scrollClip(to y: CGFloat, animated: Bool) {
-        enclosingScrollView?.scrollContent(toY: y, animated: animated) { [weak self] in self?.realizeVisibleRows() }
+        guard let scroll = enclosingScrollView else { return }
+        let realize: @MainActor () -> Void = { [weak self] in self?.realizeVisibleRows() }
+        guard animated, !slides(to: y) else { return scroll.scrollContent(toY: y, animated: animated, moved: realize) }
+        // A row still opening where the jump lands stands whole in its slot, as a new row does after a reveal's jump
+        // (`apply(_:animated:newRowsInPlace:)`): its gap is open there already, and a row growing from nothing in it
+        // shows an empty slot (Reveal Workspace in Sidebar after it opened a fold).
+        settleOpenings()
+        scroll.jumpContent(toY: y)
+        realize()
+    }
+
+    /// Whether an animated scroll of the list to `y` slides (`SidebarLayout.slides`): it is shorter than the rows in
+    /// sight, the clip less what covers its ends (`coveredEnds`). No clip, or one with no height: it does not.
+    func slides(to y: CGFloat) -> Bool {
+        guard let clip = enclosingScrollView?.contentView else { return false }
+        let covered = coveredEnds
+        return SidebarLayout.slides(from: clip.bounds.minY, to: y, height: clip.bounds.height - covered.top - covered.bottom)
     }
 }
 

@@ -9,7 +9,7 @@ impl Hub {
             .get_or_init(|| {
                 crate::tailnet::embedded::Controller::new(
                     crate::tailnet::embedded::state_dir(&crate::config::home()),
-                    crate::hand::pair::hostname(),
+                    crate::tailnet::embedded::node_hostname(),
                 )
             })
             .clone()
