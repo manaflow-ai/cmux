@@ -14,6 +14,10 @@ on:
         description: The calling workflow's file stem, so each caller's upload has its own name.
         type: string
         required: true
+      gate:
+        description: The caller is a gate the land waits on (pr router), so the fetch takes the gate label, not the shared cmux-linux pool.
+        type: boolean
+        default: false
     secrets:
       CI_INFRA_READ_TOKEN:
         required: false
@@ -25,7 +29,7 @@ permissions: {}
 jobs:
   fetch:
     name: cmux-infra scripts/ci at ci-stable
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.gate && github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 5
     permissions: {}
     steps:
