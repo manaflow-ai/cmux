@@ -76,11 +76,18 @@ extension DaemonStore {
         closedLooks.reopening.append((transaction, look))
     }
 
-    /// The reopened browser tab on `surface` shows the title and icon `look`'s tab closed with until its page
-    /// reports its own: the daemon reopens a browser tab with neither, and the strip showed its address for the
-    /// frames until the page loaded.
+    /// What the reopened tab on `surface` shows of `look`'s tab until the daemon's records say it themselves.
+    ///
+    /// The name the person gave the tab: the daemon lists a reopened tab without it and renames it one event later
+    /// (it makes the tab, then restores its details), so the tab that took the stand-in's cell showed the shell's own
+    /// title for that event and the strip faded the name back in. The rename that follows carries the same name.
+    ///
+    /// A browser tab's title and icon, until its page reports its own: the daemon reopens a browser tab with neither,
+    /// and the strip showed its address for the frames until the page loaded.
     func carry(_ look: ClosedTabLook, to surface: SurfaceID) {
-        guard let tab = tabsBySurface[surface], tab.kind == .browser else { return }
+        guard let tab = tabsBySurface[surface] else { return }
+        if let name = look.snapshot.name, !name.isEmpty, tab.name?.isEmpty != false { tab.setName(name) }
+        guard tab.kind == .browser else { return }
         let kept = look.snapshot.title
         if !kept.isEmpty, tab.titleText.isEmpty || tab.titleText == look.snapshot.url { tab.setTitle(kept, activity: nil) }
         if tab.faviconURL == nil { tab.faviconURL = look.snapshot.faviconURL }
