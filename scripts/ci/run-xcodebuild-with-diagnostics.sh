@@ -167,7 +167,29 @@ mkfifo "$output_fifo"
 tee "$output_log" <"$output_fifo" &
 tee_pid=$!
 
-"$@" >"$output_fifo" 2>&1 &
+# Xcode 27.2's build service aborts (bad_optional_access in
+# swift::FileSpecificDiagnosticConsumer::subconsumerForLocation, under
+# replayCachedDiagnostics) when it replays the cached diagnostics of a batch
+# Swift job; nightly-next builds hit it and then rebuilt without the cache.
+# One file per Swift job replays cleanly (a 60-file repro on 27.2: batch mode
+# crashed on the second cached build, batch off passed with cache hits; #77461
+# sets the same for compile admission on main). So a build that turns the
+# compilation cache on compiles Swift one file per job, unless the caller
+# chose batch mode itself. Only the command that runs gets it: the crash rerun
+# below rebuilds from the caller's own arguments.
+run_cmd=("$@")
+cache_on=0
+batch_given=0
+for arg in "$@"; do
+  [[ "$arg" == COMPILATION_CACHE_ENABLE_CACHING=YES ]] && cache_on=1
+  [[ "$arg" == SWIFT_ENABLE_BATCH_MODE=* ]] && batch_given=1
+done
+if (( cache_on && ! batch_given )); then
+  run_cmd+=(SWIFT_ENABLE_BATCH_MODE=NO)
+  echo "xcodebuild: compilation cache on, so Swift compiles one file per job (SWIFT_ENABLE_BATCH_MODE=NO; Xcode 27.2 crashes replaying a cached batch job)"
+fi
+
+"${run_cmd[@]}" >"$output_fifo" 2>&1 &
 child_pid=$!
 interrupted_signal=0
 handle_signal() {
