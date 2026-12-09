@@ -1,0 +1,17 @@
+[step.chat-renderer-placement]
+job = "mac"
+class = "named"
+tier = "manual"
+timeout = 1200
+alone = true
+reuse = false
+title = "Chat renderer placement (NIGHTLY)"
+about = "Read page-to-renderer placement from a scratch copy of the installed Nightly on a display worker; no performance sample is written."
+inputs = ["scripts/measure/chat-renderer-placement.py"]
+run = '''
+if [[ -z "${CMUX_CI_STEP_KEY:-}" ]]; then
+  echo "Placement readback requires an interactive display worker: cmux-ci run --step chat-renderer-placement --display --ref SHA"
+  exit 0
+fi
+python3 -I scripts/measure/chat-renderer-placement.py
+'''
