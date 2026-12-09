@@ -217,6 +217,7 @@ struct SettingsRowAnchorResolutionTests {
         "setting:computers:discovery",
         "setting:betaFeatures:feed",
         "setting:betaFeatures:customSidebars",
+        "setting:betaFeatures:cmuxIconPack",
         "setting:betaFeatures:remoteTmux",
         "setting:betaFeatures:remoteTmuxNewWorkspaceOnHost",
         "setting:betaFeatures:remoteTmuxOriginColors",

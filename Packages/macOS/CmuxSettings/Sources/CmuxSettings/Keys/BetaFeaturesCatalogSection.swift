@@ -43,6 +43,16 @@ public struct BetaFeaturesCatalogSection: SettingCatalogSection {
         userDefaultsKey: "windowHints.beta.enabled"
     )
 
+    /// D1 icon-pack rollout: opt in to the cmux semantic icon set as its
+    /// generated renderer lands. Until a pack asset is available for a
+    /// requested icon, the catalog's SF Symbol fallback remains in use.
+    /// Defaults off so existing icon rendering is unchanged.
+    public let cmuxIconPack = DefaultsKey<Bool>(
+        id: "icons.beta.cmuxPack.enabled",
+        defaultValue: false,
+        userDefaultsKey: "icons.beta.cmuxPack.enabled"
+    )
+
     /// Custom sidebars: user/agent-authored sidebars (interpreted Swift or
     /// JSON) discovered from `~/.config/cmux/sidebars/` and selectable in the
     /// sidebar button's provider picker. Defaults on; while off, no custom
