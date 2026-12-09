@@ -491,14 +491,13 @@ impl Mux {
             .kept_terminals()
             .unwrap_or_default();
         // An agent idle or done with a harness session id: a respawn resumes it
-        // (`terminal_respawn/prefill.rs`), as the app's freeing tier judges it. The value: its
-        // session ended (`Done`).
-        let resumable: HashMap<TerminalPublicId, bool> = self
+        // (`terminal_respawn/prefill.rs`), as the app's freeing tier judges it.
+        let resumable: HashSet<TerminalPublicId> = self
             .list_agents(None, None)
             .into_iter()
             .filter(|agent| matches!(agent.state, AgentState::Idle | AgentState::Done))
             .filter(|agent| agent.agent_session_id.is_some())
-            .map(|agent| (agent.terminal_id, matches!(agent.state, AgentState::Done)))
+            .map(|agent| agent.terminal_id)
             .collect();
         // Pinned and kept-awake workspaces keep their shells, as the app's planner keeps them.
         let presentation = self.presentation_snapshot();
@@ -572,8 +571,7 @@ impl Mux {
                             || runtime.terminal_last_input().is_some()
                             || runtime.terminal_last_command().is_some(),
                         shell,
-                        resumable_agent: resumable.contains_key(&id),
-                        agent_ended: resumable.get(&id).copied().unwrap_or(false),
+                        resumable_agent: resumable.contains(&id),
                     },
                     surfaces,
                 }

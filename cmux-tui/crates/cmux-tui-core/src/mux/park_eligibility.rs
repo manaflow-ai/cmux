@@ -19,8 +19,7 @@
 //! Three waivers, each only where a caller's rules allow it ([`ParkRules`]):
 //! - an idle Claude Code or Codex TUI whose session a respawn resumes (the agent roster: idle or
 //!   done, with a harness session id) parks with its shell's children
-//!   (`workspaces.freeing.agents`, on by default); an ended agent with a command after it
-//!   (`claude`, `/exit`, `vim`) is not the program, so the command's own rule decides;
+//!   (`workspaces.freeing.agents`, on by default);
 //! - a quiet running command parks with its shell when the person chose
 //!   `workspaces.freeing.runningCommands: relaunch` (the freed shell offers it again); an
 //!   interactive one (`in_use`: vim, ssh, a REPL) never does, since relaunching it loses its buffer
@@ -98,8 +97,6 @@ pub(crate) struct ParkFacts {
     pub(crate) shell: bool,
     /// An agent TUI is idle in it with a session a respawn resumes (the agent roster).
     pub(crate) resumable_agent: bool,
-    /// That agent's session ended (`Done`): it no longer runs in the terminal.
-    pub(crate) agent_ended: bool,
 }
 
 /// The waivers a caller allows (module docs).
@@ -134,8 +131,7 @@ pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRe
         return Some(ParkRefusal::StateNotSaved);
     }
     // The agent path: the respawn resumes the session, so the agent (the shell's child) may end.
-    // An ended agent with a command after it is not that child: resuming it would replace the command.
-    if rules.agents && facts.resumable_agent && !(facts.agent_ended && facts.command_running) {
+    if rules.agents && facts.resumable_agent {
         return None;
     }
     if facts.program_reported {

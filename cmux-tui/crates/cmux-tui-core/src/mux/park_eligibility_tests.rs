@@ -120,40 +120,6 @@ fn an_interactive_command_never_parks_even_under_relaunch() {
 }
 
 #[test]
-fn an_ended_agent_does_not_waive_the_command_after_it() {
-    // `claude`, `/exit`, then vim: the roster still lists the ended agent with its session.
-    let vim_after_agent = ParkFacts {
-        resumable_agent: true,
-        agent_ended: true,
-        command_running: true,
-        interactive_command: true,
-        children: Some(true),
-        prompt_since_ms: None,
-        ..idle_shell()
-    };
-    let relaunch = ParkRules { running_commands: true, ..PARK_TABS };
-    for rules in [PARK_TABS, relaunch] {
-        assert_eq!(
-            park_refusal(&vim_after_agent, rules),
-            Some(ParkRefusal::CommandRunning),
-            "resuming the ended agent would replace the vim, under {rules:?}"
-        );
-    }
-    // At its prompt the ended agent still parks and resumes, as before.
-    let at_prompt = ParkFacts {
-        command_running: false,
-        interactive_command: false,
-        children: Some(false),
-        prompt_since_ms: Some(5),
-        ..vim_after_agent
-    };
-    assert_eq!(park_refusal(&at_prompt, PARK_TABS), None);
-    // A live idle agent is the command itself: it still parks with its session.
-    let idle_agent = ParkFacts { agent_ended: false, ..vim_after_agent };
-    assert_eq!(park_refusal(&idle_agent, PARK_TABS), None);
-}
-
-#[test]
 fn an_unused_starting_shell_parks_only_through_park_tabs() {
     let starting = ParkFacts { prompt_since_ms: None, used: false, ..idle_shell() };
     assert_eq!(park_refusal(&starting, PARK_TABS), None);
