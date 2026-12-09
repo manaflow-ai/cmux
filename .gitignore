@@ -187,3 +187,7 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /schemas/settings/two-tone-fixture.json
 # The CI reachability map: build output of scripts/ci/reach_map.py build.
 /ci/reach-map.json
+
+# CI test and shell guard read maps are built from the tree when routed.
+/ci/test-reads.txt
+/ci/shell-guard-reads.txt
