@@ -6495,6 +6495,7 @@ jobs:
       contents: read
       actions: write # cancel a superseded queued run
     steps:
+      - *github-token-for-git
       - uses: *a-checkout
         with:
           persist-credentials: false
