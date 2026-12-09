@@ -7,9 +7,8 @@ import CmuxNextCompat
 /// Chief, what permissions does it have, what does it do for me" was the moment he would have left).
 ///
 /// Three steps, simplest first (``ChiefOnboardingStep``): who Chief is with what it does (agents, memory,
-/// follow-ups); what it may do on this Mac, with the choice of ``ChiefPermissionMode`` and where to change it later;
-/// then how cmux looks (density and text size, live). Cloud and the app store are not on a first run. Skip ends it
-/// at any step.
+/// follow-ups); the harness and model of its turns, and whether it routes subagents; then its name, photo and
+/// ``ChiefPermissionMode``. Cloud and the app store are not on a first run. Skip ends it at any step.
 ///
 /// It starts once per install, on a fresh one only (``begin(freshInstall:)``), and ends for good when the person
 /// finishes or skips it; a relaunch while it is pending shows it again from the first step. Until the launch decided
@@ -49,6 +48,8 @@ public final class ChiefOnboarding {
     private var now = View()
     /// The person's permission pick while its write runs (optimistic), else nil.
     private var pendingMode: ChiefPermissionMode?
+    /// The person's subagent routing pick while its write runs (optimistic), else nil.
+    private var pendingAutoRoute: Bool?
     /// The newest write: an older write's answer never undoes a newer pick.
     @ObservationIgnored private var newestWrite: UUID?
     @ObservationIgnored private let defaults: UserDefaults
@@ -141,37 +142,18 @@ public final class ChiefOnboarding {
         return write { try await settings.setMode(mode) }
     }
 
-    // MARK: How cmux looks
+    // MARK: Subagents
 
-    /// The density in effect (nil: one Meet Chief does not offer); the default with no settings.
-    public var density: ChiefOnboardingDensity? { settings.map(\.density) ?? .cozy }
-    /// The interface text size in effect, in points.
-    public var textSize: Double { settings?.textSize ?? 12 }
-    /// Whether the text can get one point smaller.
-    public var canShrinkText: Bool { settings.map { look($0).canShrink } ?? false }
-    /// Whether the text can get one point larger.
-    public var canGrowText: Bool { settings.map { look($0).canGrow } ?? false }
+    /// Whether Chief routes each subagent to the best agent: the person's pick while it saves, else the setting's.
+    public var autoRoute: Bool { pendingAutoRoute ?? settings?.autoRouteSubagents ?? false }
 
-    /// The person picks `density`; it applies live.
+    /// The person turns subagent routing on or off; it shows at once and is written as their own setting.
     /// - Returns: The write (tests wait on it); nil when nothing is written.
     @discardableResult
-    public func chooseDensity(_ density: ChiefOnboardingDensity) -> Task<Void, Never>? {
-        guard let settings, density != self.density else { return nil }
-        return write { try await settings.setDensity(density) }
-    }
-
-    /// The text gets one point smaller (`by: -1`) or larger (`by: 1`), within the setting's range; it applies live.
-    /// - Returns: The write (tests wait on it); nil at the end of the range.
-    @discardableResult
-    public func changeTextSize(by points: Double) -> Task<Void, Never>? {
-        guard let settings, let size = look(settings, by: points).size else { return nil }
-        return write { try await settings.setTextSize(size) }
-    }
-
-    /// The look step's text size rules (`welcome.onboardingLook`) over the setting's size and range.
-    private func look(_ settings: any ChiefOnboardingSettings, by points: Double = 0) -> LookReply {
-        let input = LookInput(size: settings.textSize, min: settings.textSizeRange.lowerBound, max: settings.textSizeRange.upperBound, points: points)
-        return welcomeRule("welcome.onboardingLook", input, fallback: LookReply(canShrink: false, canGrow: false, size: nil))
+    public func chooseAutoRoute(_ on: Bool) -> Task<Void, Never>? {
+        guard let settings, on != autoRoute else { return nil }
+        pendingAutoRoute = on
+        return write { try await settings.setAutoRouteSubagents(on) }
     }
 
     /// Runs one settings write; its failure sets ``writeFailed`` and drops a pending pick, unless a newer write
@@ -187,6 +169,7 @@ public final class ChiefOnboarding {
             guard let self, self.newestWrite == id else { return }
             self.newestWrite = nil
             self.pendingMode = nil
+            self.pendingAutoRoute = nil
             self.now.writeFailed = failed
         }
     }
@@ -200,6 +183,4 @@ public final class ChiefOnboarding {
     private nonisolated struct Reply: Decodable { var view: View, store: String?, started: Bool }
     private nonisolated struct PlaceInput: Encodable { var state: View, lastSeq: UInt64, shownAt: UInt64?, otherChiefs: Int }
     private nonisolated struct PlaceReply: Decodable { var place: ChiefOnboardingPlace }
-    private nonisolated struct LookInput: Encodable { var size, min, max, points: Double }
-    private nonisolated struct LookReply: Decodable { var canShrink, canGrow: Bool, size: Double? }
 }

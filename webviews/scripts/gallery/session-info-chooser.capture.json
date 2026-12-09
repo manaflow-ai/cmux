@@ -5,26 +5,6 @@
   ],
   "shots": [
     {
-      "name": "chooser-under-panel",
-      "entry": "agent-pane.hybrid-session-info-cloud",
-      "variant": "machine-chooser-list",
-      "width": 420,
-      "height": 420,
-      "deviceScaleFactor": 2,
-      "setup": "document.querySelector('[data-menu=\"Machine\"]').click()",
-      "arms": { "open": "" }
-    },
-    {
-      "name": "chooser-under-panel-on-cloud",
-      "entry": "agent-pane.hybrid-session-info-cloud",
-      "variant": "machine-chooser-on-cloud",
-      "width": 420,
-      "height": 420,
-      "deviceScaleFactor": 2,
-      "setup": "document.querySelector('[data-menu=\"Machine\"]').click()",
-      "arms": { "open": "" }
-    },
-    {
       "name": "chooser-list",
       "entry": "agent-pane.hybrid-session-info-cloud",
       "variant": "machine-chooser-list",
