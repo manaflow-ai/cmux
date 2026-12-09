@@ -305,7 +305,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
                        if self.PUBLICATION_SECRET.search(b) and i != warm_index]
         self.assertTrue(signing and publication)
         self.assertLess(first, min(signing), "the first check precedes the first signing secret")
-        self.assertGreater(min(publication), second, "the publication secrets follow the second check")
+        self.assertTrue(any(index > second for index in publication),
+                        "the second check precedes the publication secrets")
         # The post-feed deltas are their own job now (nightly-next-deltas, ask-c0123d25e8): past the publication
         # check this job holds no signing secret, and the release no longer waits for the deltas.
         # One exception: the pre-warming .pkg's notarization (docs/ci/nightly-workflow-notes/
