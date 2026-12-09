@@ -26,6 +26,7 @@ WORKFLOWS = {
 
 
 def workflow_expression(path: str, key: str) -> str:
+    text = (ROOT / path).read_text(encoding="utf-8")
     prefix = f"  {key}: "
     for line in text.splitlines():
         if not line.startswith(prefix):

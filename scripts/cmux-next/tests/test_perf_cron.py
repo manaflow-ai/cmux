@@ -5459,7 +5459,8 @@ class LinuxMatrixTests(unittest.TestCase):
                          "RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
         self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 1, "RUNNER_CLASS")
         # runs-on inlines the plan's linux_runner expression (cmux#76467: no picker job), so it takes the same label.
-        plan_line = next(line for line in wf.splitlines() if line.lstrip().startswith("linux_runner:"))
+        plan_line = next(line for line in wf.splitlines()
+                           if line.lstrip().startswith("linux_runner:") and "${{" in line)
         plan = gh_expressions.STRIPPED.fullmatch(plan_line.split(":", 1)[1].split("#", 1)[0].strip()).group(1)
         self.assertIn(f"runs-on: ${{{{ inputs.linux_runner || ({plan}) }}}}", wf)
 
