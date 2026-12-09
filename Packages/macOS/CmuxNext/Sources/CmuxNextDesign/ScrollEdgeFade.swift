@@ -253,9 +253,16 @@ public final class ScrollEdgeFadeView: NSView {
                           topCurve: [CGPoint]? = nil) -> [CGFloat] {
         let clip = min(max(0, topClip) / max(height, 1), max(0, 1 - fractions.top - fractions.bottom))
         let n = CGFloat(bandSamples), topSpan = holdsTop ? 0 : fractions.top
-        let top = topCurve.map { curve in curve.map { holdsTop ? 0 : min(max(0, $0.x) / max(height, 1), fractions.top) } }
-            ?? (0...bandSamples).map { clip + topSpan * CGFloat($0) / n }
-        let bottom = (0...bandSamples).map { 1 - fractions.bottom + fractions.bottom * CGFloat($0) / n }
+        // Typed in steps: the one-expression form (map ?? map) hit "unable to type-check this
+        // expression in reasonable time" in the Release (-Onone) compile.
+        let h = max(height, 1), topFraction = fractions.top, bottomFraction = fractions.bottom
+        let top: [CGFloat]
+        if let topCurve {
+            top = topCurve.map { (point: CGPoint) -> CGFloat in holdsTop ? 0 : min(max(0, point.x) / h, topFraction) }
+        } else {
+            top = (0...bandSamples).map { (i: Int) -> CGFloat in clip + topSpan * CGFloat(i) / n }
+        }
+        let bottom: [CGFloat] = (0...bandSamples).map { (i: Int) -> CGFloat in 1 - bottomFraction + bottomFraction * CGFloat(i) / n }
         return top + bottom
     }
 
