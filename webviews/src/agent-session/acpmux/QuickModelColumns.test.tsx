@@ -1293,7 +1293,7 @@ test("the card keeps harnesses apart from accounts; a harness pick moves the che
       current: node.getAttribute("aria-current") === "true",
     }));
   const addRow = () => card.querySelector(".acpmux-cols-add .acpmux-cols-name")?.textContent;
-  expect(captions()).toEqual(["Harness", "Accounts on Claude Code (sr2 internal)"]);
+  expect(captions()).toEqual(["Agent", "Accounts on Claude Code (sr2 internal)"]);
   expect(harnessRows()).toEqual([
     { name: "Claude Code", current: false },
     { name: "Claude Code (sr2 internal)", current: true },

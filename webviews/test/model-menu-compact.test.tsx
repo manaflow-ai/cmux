@@ -270,7 +270,7 @@ const modelNames = (popup: HTMLElement) => modelRows(popup).map(nameOf);
 const tune = () => cols()!.querySelector<HTMLElement>(".acpmux-cols-tune")!;
 const levels = () => [...tune().querySelectorAll<HTMLElement>('[role="radio"]')];
 const fastSwitch = () => tune().querySelector<HTMLElement>('[role="switch"]');
-/// The harness rail's tabs (Add harness… is a button, not a tab).
+/// The harness rail's tabs (Add agent… is a button, not a tab).
 const railTabs = () => [...cols()!.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]')];
 const railTab = (name: string) => railTabs().find((tab) => tab.getAttribute("aria-label") === name)!;
 const captions = () =>
@@ -550,7 +550,7 @@ test("every harness tab on the rail is a mark with no visible text, its name onl
   }
   expect(railTab("Glyph harness").querySelector(".acpmux-cols-initial")?.textContent).toBe("G");
   const add = cols()!.querySelector<HTMLElement>(".acpmux-cols-tab-add")!;
-  expect(add.getAttribute("aria-label")).toBe("Add harness…");
+  expect(add.getAttribute("aria-label")).toBe("Add agent…");
   expect(add.textContent).toBe("");
 });
 
@@ -593,7 +593,7 @@ test("the current machine profile keeps its compact model list without a rail", 
 
 // More models is no submenu now: the Legacy models follow the tab's own in one plain list, with no
 // caption between them (#41212, standup 2026-11-12: "we don't need labels").
-test("Add harness… is the last item in the harness strip, and Legacy models sit under the tab's own", async () => {
+test("Add agent… is the last item in the harness strip, and Legacy models sit under the tab's own", async () => {
   const { added } = await mount({ routes: [] });
   await open();
   const listbox = cols()!.querySelector<HTMLElement>('[role="listbox"]')!;
@@ -604,12 +604,12 @@ test("Add harness… is the last item in the harness strip, and Legacy models si
   // The tab's models and its Legacy ones, each once: a Legacy row never repeats a top model.
   expect(names.length).toBeGreaterThan(1);
   expect(new Set(names).size).toBe(names.length);
-  expect(listbox.textContent).not.toContain("Add harness…");
+  expect(listbox.textContent).not.toContain("Add agent…");
   expect(doc().querySelector(".acpmux-mp")).toBeNull();
   const rail = cols()!.querySelector<HTMLElement>(".acpmux-cols-rail")!;
   const add = rail.lastElementChild as HTMLElement;
   expect(add.classList.contains("acpmux-cols-tab-add")).toBe(true);
-  expect(add.getAttribute("aria-label")).toBe("Add harness…");
+  expect(add.getAttribute("aria-label")).toBe("Add agent…");
   await click(add);
   expect(added).toEqual(["add"]);
   expect(cols()).toBeNull();
@@ -916,8 +916,8 @@ test("a model picked in the full picker keeps the chat's level and Fast", async 
 
 // cmux#55750: "it should be the same picker here so i can fork to a different agent as well". A
 // started chat's model button opens the same columns picker as a New Tab's (it replaced the compact
-// list menu with no rail, Leo 2026-10-19): the harness rail, every harness's tab, and Add harness….
-test("a started chat's menu is the shared picker, with the harness rail and Add harness…", async () => {
+// list menu with no rail, Leo 2026-10-19): the harness rail, every harness's tab, and Add agent….
+test("a started chat's menu is the shared picker, with the harness rail and Add agent…", async () => {
   const { added } = await mount({ routes: [] }, { turnCount: 1 });
   await open();
   expect(cols()).not.toBeNull();
@@ -927,7 +927,7 @@ test("a started chat's menu is the shared picker, with the harness rail and Add 
   expect(names.filter((name) => name !== "Starred" && name !== "Claude Code").length).toBeGreaterThan(0);
   expect(modelNames(cols()!).length).toBeGreaterThan(0);
   const add = cols()!.querySelector<HTMLElement>(".acpmux-cols-rail .acpmux-cols-tab-add")!;
-  expect(add.getAttribute("aria-label")).toBe("Add harness…");
+  expect(add.getAttribute("aria-label")).toBe("Add agent…");
   await click(add);
   expect(added).toEqual(["add"]);
 });

@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This build can't list harnesses."
+            "value" : "This build can't list agents."
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "لا يمكن لهذا الإصدار عرض الأدوات."
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لهذا الإصدار عرض الوكلاء."
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ova verzija ne može prikazati harnesse."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ova verzija ne može prikazati agente."
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Denne build kan ikke vise harnesses."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne build kan ikke vise agenter."
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dieser Build kann keine Harnesses auflisten."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Build kann keine Agenten auflisten."
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Esta compilación no puede listar harnesses."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta compilación no puede listar agentes."
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cette version ne peut pas lister les harnesses."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette version ne peut pas lister les agents."
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Questa build non può elencare gli harness."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa build non può elencare gli agenti."
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このビルドではハーネスを一覧表示できません。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "このビルドではエージェントを一覧表示できません。"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "build នេះមិនអាចបង្ហាញ harness បានទេ។"
+          "stringUnit": {
+            "state": "translated",
+            "value": "build នេះមិនអាចបង្ហាញភ្នាក់ងារបានទេ។"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "이 빌드는 하네스 목록을 표시할 수 없습니다."
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 빌드는 에이전트 목록을 표시할 수 없습니다."
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Denne versjonen kan ikke vise harnesser."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne versjonen kan ikke vise agenter."
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ta wersja nie może wyświetlić harnessów."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ta wersja nie może wyświetlić agentów."
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Esta versão não consegue listar harnesses."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versão não consegue listar agentes."
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Эта сборка не может показать список harness."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта сборка не может показать список агентов."
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "บิลด์นี้แสดงรายการ harness ไม่ได้"
+          "stringUnit": {
+            "state": "translated",
+            "value": "บิลด์นี้แสดงรายการเอเจนต์ไม่ได้"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bu derleme harness'ları listeleyemez."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu derleme ajanları listeleyemez."
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ця збірка не може показати список harness."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ця збірка не може показати список агентів."
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bản dựng này không thể liệt kê harness."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bản dựng này không thể liệt kê tác tử."
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "此版本无法列出 harness。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本无法列出代理。"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "此版本無法列出 harness。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "此版本無法列出代理。"
           }
         }
       }

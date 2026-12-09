@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "المتابعة في أداة أخرى"
+          "stringUnit": {
+            "state": "translated",
+            "value": "المتابعة في وكيل آخر"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nastavi u drugom harnessu"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nastavi u drugom agentu"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fortsæt i en anden harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsæt i en anden agent"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "In einem anderen Harness fortsetzen"
+          "stringUnit": {
+            "state": "translated",
+            "value": "In einem anderen Agenten fortsetzen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Continue in another harness"
+            "value" : "Continue in another agent"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continuar en otro harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar en otro agente"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continuer dans un autre harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuer dans un autre agent"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continua in un altro harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continua in un altro agente"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "別のハーネスで続ける"
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のエージェントで続ける"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "បន្តនៅក្នុង harness ផ្សេង"
+          "stringUnit": {
+            "state": "translated",
+            "value": "បន្តនៅក្នុងភ្នាក់ងារផ្សេង"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "다른 하네스에서 계속"
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 에이전트에서 계속"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fortsett i en annen harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsett i en annen agent"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kontynuuj w innym harnessie"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontynuuj w innym agencie"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Continuar em outro harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar em outro agente"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Продолжить в другом harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить в другом агенте"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ทำต่อใน harness อื่น"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ทำต่อในเอเจนต์อื่น"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Başka bir harness'ta devam et"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Başka bir ajanda devam et"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Продовжити в іншому harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продовжити в іншому агенті"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tiếp tục trong harness khác"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tiếp tục trong tác tử khác"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "在另一个 harness 中继续"
+          "stringUnit": {
+            "state": "translated",
+            "value": "在另一个代理中继续"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "在另一個 harness 中繼續"
+          "stringUnit": {
+            "state": "translated",
+            "value": "在另一個代理中繼續"
           }
         }
       }

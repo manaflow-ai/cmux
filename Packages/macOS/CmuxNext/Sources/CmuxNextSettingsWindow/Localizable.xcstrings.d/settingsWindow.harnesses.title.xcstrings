@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Harnesses"
+            "value" : "Installed agents"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "أدوات الوكلاء"
+          "stringUnit": {
+            "state": "translated",
+            "value": "الوكلاء المثبّتون"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Okruženja agenata"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalirani agenti"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agentmiljøer"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installerede agenter"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agenten-Harnesses"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installierte Agenten"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Entornos de agentes"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentes instalados"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Environnements d'agents"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents installés"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ambienti degli agenti"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenti installati"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ハーネス"
+          "stringUnit": {
+            "state": "translated",
+            "value": "インストール済みのエージェント"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "កម្មវិធីភ្នាក់ងារ"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារដែលបានដំឡើង"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "하네스"
+          "stringUnit": {
+            "state": "translated",
+            "value": "설치된 에이전트"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Agentmiljøer"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installerte agenter"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Środowiska agentów"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zainstalowani agenci"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ambientes de agentes"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentes instalados"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Среды агентов"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установленные агенты"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "สภาพแวดล้อมเอเจนต์"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ที่ติดตั้งแล้ว"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ajan ortamları"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yüklü ajanlar"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Середовища агентів"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установлені агенти"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Môi trường tác nhân"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử đã cài"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "代理环境"
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装的代理"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "代理環境"
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安裝的代理"
           }
         }
       }

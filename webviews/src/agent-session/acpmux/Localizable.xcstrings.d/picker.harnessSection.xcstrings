@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أداة التشغيل"
+          "stringUnit": {
+            "state": "translated",
+            "value": "الوكيل"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI agent"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI-agent"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-Agent"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Harness"
+            "value" : "Agent"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent IA"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ハーネス"
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェント"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារ"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "하네스"
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "KI-agent"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent AI"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Оболочка"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajan"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Оболонка"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "运行环境"
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "執行環境"
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理"
           }
         }
       }
