@@ -348,18 +348,20 @@ class Notice(unittest.TestCase):
 class Wiring(unittest.TestCase):
     JOBS = yaml.safe_load(expand((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")))["jobs"]
 
-    def test_preflight_and_decide_run_in_parallel_before_source_resolution(self) -> None:
+    def test_decide_waits_for_the_preflight_which_never_runs_on_what_it_judges(self) -> None:
         job = self.JOBS["runner-preflight"]
-        self.assertNotIn("needs", self.JOBS["decide"])
+        self.assertEqual(self.JOBS["decide"]["needs"], "runner-preflight")
         self.assertEqual(job["if"], self.JOBS["decide"]["if"], "the preflight runs exactly when decide would")
-        resolver = self.JOBS["resolve-nightly-cmux-tui-client"]
-        self.assertEqual(set(resolver["needs"]), {"runner-preflight", "decide"})
-        self.assertNotIn("always()", resolver["if"])
+        runs_on = workflow_jobs.single_runs_on(job)
+        # decide's own route, never GitHub-hosted: the org-wide hosted queue held it 1h25m+ on 2026-11-18 (run
+        # 44207617943). In one-mini mode it stays on vars.CI_NIGHTLY_MINI with the rest of the run
+        # (tests/test_nightly_one_mini.py), so it never waits longer than decide would.
+        self.assertEqual(runs_on, workflow_jobs.single_runs_on(self.JOBS["decide"]))
         self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
         # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
         text = json.dumps(job)
-        self.assertLessEqual(workflow_jobs.secret_names(job), {"CI_INFRA_READ_TOKEN"})
+        self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
         self.assertIn("/scripts/ci/deadline_http.py", next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]["sparse-checkout"])
         step_env = job["steps"][-1]["env"]

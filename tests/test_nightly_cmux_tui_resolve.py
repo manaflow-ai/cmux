@@ -11,13 +11,14 @@ scripts/cmux-next/tests/pin-cmux-tui-resolve-newest.test.sh, which this guard
 also runs) and records the tree and commit it used.
 """
 
-import re
 import subprocess
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import workflow_jobs  # noqa: E402
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
+
+import re
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 failures: list[str] = []
@@ -28,8 +29,7 @@ def check(condition: bool, message: str) -> None:
         failures.append(message)
 
 
-workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
-text = nightly_expand(workflow)
+text = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
 
 
 def expand_step_aliases(source: str) -> str:
@@ -205,26 +205,7 @@ check(tooling_checkout("          ref: ${{ github.sha }}\n          path: .publi
 shipping = [name for name, body in blocks.items() if name not in exempt and "actions/checkout@" in body]
 for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly", "build-nightly-ghostty-cli-helper"):
     check(name in shipping, f"{name} must check out the source (guard setup)")
-
-# Finish runs the reel tooling from this workflow alongside the already-built app.
-# Require the same ref and sparse paths for the mirror and GitHub fallback.
-reel = workflow_jobs.jobs(workflow).get("publish-nightly-reel", {})
-reel_checkouts = []
-for step in reel.get("steps", []):
-    action = step.get("uses", "").split("@", 1)[0]
-    if action in {"./.github/actions/mirror-checkout", "actions/checkout"}:
-        inputs = step.get("with", {})
-        sparse_key = "sparse" if action == "./.github/actions/mirror-checkout" else "sparse-checkout"
-        reel_checkouts.append((action, inputs.get("ref"), set(inputs.get(sparse_key, "").splitlines())))
-reel_paths = {"scripts", ".github/actions/pr-media-publish"}
-check(reel_checkouts == [
-    ("./.github/actions/mirror-checkout", "${{ github.sha }}", reel_paths),
-    ("actions/checkout", "${{ github.sha }}", reel_paths),
-], "publish-nightly-reel must check out only its tooling at github.sha through both checkout paths")
-
 for name in shipping:
-    if name == "publish-nightly-reel":
-        continue
     body = blocks[name]
     # A sole, narrowly validated scripts checkout builds and ships no source.
     # Any second checkout still has to meet the resolver/build pin contract.

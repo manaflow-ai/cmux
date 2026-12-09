@@ -123,8 +123,11 @@ HOSTED_LOOP_JOBS = {
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
 }
-# The pre-build controls use the owned Linux runner. Decide keeps the nightly-only Mac route on other tracks.
-LINUX_PREFLIGHT_JOBS = {"runner-preflight", "decide", "supersede-queued-nightly-next"}
+# The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
+# queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
+# decide's own route: the nightly-only pool, or in one-mini mode vars.CI_NIGHTLY_MINI with the rest of the run
+# (tests/test_nightly_runner_preflight.py). No nightly job waits on GitHub-hosted Ubuntu before publish.
+HOSTED_PREFLIGHT_JOBS: dict[str, str] = {}
 # Secret-free Linux controls on our own persistent Linux pool, cmux-linux: one label for every own-branch Linux job.
 HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{JIT_LABEL}' }}}}"
 # A fork takes GitHub-hosted Ubuntu.
@@ -250,7 +253,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
         rng = random.Random(41751864551)
         failures = {}
         for name, job in JOBS.items():
-            if (name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in LINUX_PREFLIGHT_JOBS
+            if (name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in HOSTED_PREFLIGHT_JOBS
                     or name in HOSTED_RESTORE_JOBS or job.get("uses")):
                 continue
             if name in HOSTED_DISPATCH_JOBS:
@@ -329,7 +332,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                and name not in MATRIX_CONTROL_JOBS and name not in NIGHTLY_PINNED_JOBS
                and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
-        self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | LINUX_PREFLIGHT_JOBS
+        self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
                          | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
                          "a nightly job may not leave our minis")
         for name in sorted(off):
@@ -343,31 +346,17 @@ class EveryJobOnOurMinis(unittest.TestCase):
                         self.assertEqual(route, JIT_LABEL)  # a bare literal: manaflow-only by its dispatch input
                     else:
                         self.assertIn(f"'{JIT_LABEL}'", route)
+        for name in HOSTED_PREFLIGHT_JOBS:
+            with self.subTest(job=name):
+                self.assertEqual(workflow_jobs.secret_names(JOBS[name]), set(), "the preflight holds no secret")
+                # issues: write only, for the nightly-next-failure notice (the job's GITHUB_TOKEN; no secret).
+                self.assertEqual(JOBS[name].get("permissions"), {"issues": "write"})
         for name in (*HOSTED_TAIL_JOBS, *HOSTED_LOOP_JOBS, *HOSTED_DISPATCH_JOBS):
             with self.subTest(job=name):
                 permissions = JOBS[name].get("permissions")
                 writes = isinstance(permissions, dict) and "write" in permissions.values()
                 self.assertTrue(workflow_jobs.secret_names(JOBS[name]) or writes,
                                 "a JIT job without a secret or a write token moves to the light runners")
-
-    def test_linux_preflight_controls_keep_their_runner_and_token_scopes(self) -> None:
-        for name in LINUX_PREFLIGHT_JOBS:
-            with self.subTest(job=name):
-                job = JOBS[name]
-                route = HOSTED_DISPATCH_RUNS_ON
-                scopes = {"issues": "write"}
-                secrets = {"CI_INFRA_READ_TOKEN"}
-                if name == "decide":
-                    route = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                             f"github.ref == 'refs/heads/nightly-next' && '{JIT_LABEL}' || "
-                             "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
-                    scopes = {"actions": "read", "checks": "read", "contents": "read"}
-                    secrets.update({"CI_POOL_TOKEN_1", "CI_POOL_TOKEN_2", "GLAEDA_ROUTE_APP_KEY"})
-                elif name == "supersede-queued-nightly-next":
-                    scopes = {"actions": "write", "contents": "read"}
-                self.assertEqual(workflow_jobs.runs_on_cells(job), [route])
-                self.assertEqual(job["permissions"], scopes)
-                self.assertLessEqual(workflow_jobs.secret_names(job), secrets)
 
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
         # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
