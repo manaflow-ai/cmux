@@ -94,7 +94,7 @@ swift_dump() { # dump-package needs the Swift 6.2 tools. The checkout is mounted
 manifests_key() { # the tracked Package.swift files' paths and contents: what dump-package reads
   local files
   files="$(git -C "$1" ls-files -- '*Package.swift' '*Package@swift-*.swift')" && [[ -n "$files" ]] || return 1
-  (cd "$1" && while IFS= read -r f; do printf '%s\n' "$f"; cat -- "$f"; done <<<"$files") | git hash-object --stdin
+  (cd "$1" && while IFS= read -r f; do printf '%s\n' "$f"; cat -- "$f"; done < <(printf '%s\n' "$files")) | git hash-object --stdin
 }
 
 package_dump() { # REPO: the package-dump job's dump while its manifests are REPO's, else a dump made here
