@@ -198,10 +198,13 @@ impl Splicer {
     pub(super) async fn take(&mut self, line: &[u8]) -> Result<bool, BridgeError> {
         while self.tasks.try_join_next().is_some() {}
         let text = std::str::from_utf8(line).unwrap_or_default();
+        // First: the declaration names `loopback-forward-v1` itself (and often the kind
+        // `loopback-forward`), so it also matches the loopback test below.
+        if text.contains("\"set-client-info\"") {
+            self.observe_client_info(text);
+            return Ok(false);
+        }
         if !text.contains("\"loopback-") {
-            if text.contains("\"set-client-info\"") {
-                self.observe_client_info(text);
-            }
             return Ok(false);
         }
         if !self.declared || self.shared.fallback.load(Ordering::Acquire) {
