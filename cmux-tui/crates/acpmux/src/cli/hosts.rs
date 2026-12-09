@@ -26,7 +26,7 @@ mod host_lock;
 #[path = "host_migrate.rs"]
 mod host_migrate;
 #[path = "host_update.rs"]
-pub(crate) mod host_update;
+mod host_update;
 pub(crate) use host_auto_update::{
     NO_AUTO_UPDATE, UPDATE_SERVICE, UPDATE_TIMER, install_script, take_auto_update_off,
 };

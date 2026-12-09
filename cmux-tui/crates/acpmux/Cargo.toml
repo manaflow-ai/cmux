@@ -16,11 +16,6 @@ categories = ["command-line-utilities", "development-tools"]
 name = "acpmux"
 path = "src/main.rs"
 
-# One per chat: the agent host alone (src/bin/agent_host.rs), so each copy relocates less at load.
-[[bin]]
-name = "acpmux-agent-host"
-path = "src/bin/agent_host.rs"
-
 # Dev only: the pause-policy replay (src/bin/pause_replay.rs) scores Cloud agent VM pause
 # policies over recorded session timelines. Never in a shipped build.
 [[bin]]
