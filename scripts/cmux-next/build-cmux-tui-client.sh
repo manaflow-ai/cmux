@@ -99,11 +99,22 @@ fi
 # shellcheck source=scripts/lib/cargo-heal.sh
 source "$repo_root/scripts/lib/cargo-heal.sh"
 say "==> building cmux-tui for tree $key ($commit)"
+# CARGO_PROFILE_RELEASE_CODEGEN_UNITS (the pool's fast dev builds) does not reach the crates
+# cmux-tui/Cargo.toml holds at one unit by package (acpmux, cmux-tui-core, cmux-tui): cargo reads no
+# environment variable for a [profile.release.package.NAME] entry. `--config` arguments do
+# (cmuxterm-hq docs/handbook/release-build-is-one-thread.md).
+giant_units_config=()
+if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
+  for giant in acpmux cmux-tui-core cmux-tui; do
+    giant_units_config+=(--config "profile.release.package.$giant.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
+  done
+fi
 # A kept target that lost a build script's output fails every later build the
 # same way; its release tree is wiped and built once more (scripts/lib/cargo-heal.sh).
 (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
   env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
-  CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked >&2)
+  CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
+  ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
 install -m 755 "$target_dir/release/cmux-tui" "$stage/cmux-tui"
 # The slim terminal host of the same build (one cargo invocation, one identity).
 install -m 755 "$target_dir/release/cmux-tui-host" "$stage/cmux-tui-host"

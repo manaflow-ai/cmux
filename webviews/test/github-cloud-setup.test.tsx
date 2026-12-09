@@ -246,7 +246,13 @@ async function openSourcePickerGitHub(store: ReturnType<typeof createGitHubPicke
   return root;
 }
 
-test("SourcePicker shows first-time onboarding card and choosing App triggers github.connect and marks mode app", async () => {
+function paletteRow(id: string): HTMLElement | undefined {
+  return [...doc().querySelectorAll<HTMLElement>(".acpmux-add-project-palette [data-source]")].find(
+    (el) => el.dataset.source === id,
+  );
+}
+
+test("SourcePicker keeps the palette search UI and choosing Connect triggers github.connect and marks mode app", async () => {
   const gh = makeGitHubHost({
     "github.status": {
       state: "not_connected",
@@ -260,22 +266,30 @@ test("SourcePicker shows first-time onboarding card and choosing App triggers gi
   });
   const root = await openSourcePickerGitHub(gh.store);
   try {
-    const card = doc().querySelector("[data-github-cloud-setup]")!;
-    expect(card).not.toBeNull();
-    expect(card.textContent).toContain("Choose how Cloud accesses GitHub");
-    await act(async () => card.querySelector<HTMLButtonElement>('[data-choice="app"]')!.click());
+    // Palette search input stays mounted and no bulky onboarding card replaces it.
+    expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
+    expect(doc().querySelector<HTMLInputElement>(".acpmux-add-project-input")?.placeholder).toBe("Search repositories");
+    const connectRow = paletteRow("\0connection")!;
+    const localRow = paletteRow("\0localLogin")!;
+    expect(connectRow).toBeDefined();
+    expect(connectRow.textContent).toContain("Connect to GitHub");
+    expect(connectRow.textContent).toContain("Recommended");
+    expect(localRow).toBeDefined();
+    expect(localRow.textContent).toContain("Use my Mac's GitHub login");
+    expect(localRow.textContent).toContain("@octocat");
+
+    await act(async () => connectRow.click());
     await settle();
     expect(gh.calls).toContainEqual(["cloud.github.setAuthMode", { mode: "app" }]);
     expect(gh.calls.some(([method]) => method === "github.connect")).toBe(true);
     expect(gh.store.snapshot().status?.githubAuthMode).toBe("app");
-    expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     await settleReact();
   }
 });
 
-test("SourcePicker choosing Mac GitHub login explicitly opts in and marks mode local", async () => {
+test("SourcePicker choosing Mac GitHub login explicitly opts in, marks mode local, and loads repos", async () => {
   const gh = makeGitHubHost({
     "github.status": {
       state: "not_connected",
@@ -287,8 +301,10 @@ test("SourcePicker choosing Mac GitHub login explicitly opts in and marks mode l
   });
   const root = await openSourcePickerGitHub(gh.store);
   try {
-    const card = doc().querySelector("[data-github-cloud-setup]")!;
-    expect(card).not.toBeNull();
+    expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
+    const localRow = paletteRow("\0localLogin")!;
+    expect(localRow).toBeDefined();
+    expect(localRow.textContent).toContain("Use my Mac's GitHub login");
     gh.answers["github.status"] = {
       state: "ready",
       repos_scope: "all",
@@ -301,60 +317,34 @@ test("SourcePicker choosing Mac GitHub login explicitly opts in and marks mode l
       repos: [{ full_name: "octocat/demo", private: true, default_branch: "main" }],
       truncated: false,
     };
-    await act(async () => card.querySelector<HTMLButtonElement>('[data-choice="local"]')!.click());
+    await act(async () => localRow.click());
     await settle();
     expect(gh.calls).toContainEqual(["cloud.github.setAuthMode", { mode: "local", use_my_github_login: true }]);
     expect(gh.store.snapshot().status?.githubAuthMode).toBe("local");
     expect(gh.store.snapshot().status?.useMyGitHubLogin).toBe(true);
-    expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
+    expect(paletteRow("octocat/demo")).toBeDefined();
   } finally {
     await act(async () => root.unmount());
     await settleReact();
   }
 });
 
-test("SourcePicker choosing Skip dismisses onboarding card and marks mode none", async () => {
+test("SourcePicker lists repositories directly when App is connected without showing connect or local login rows", async () => {
   const gh = makeGitHubHost({
-    "github.status": {
-      state: "not_connected",
-      repos_scope: null,
-      github_auth_mode: "unset",
-      use_my_github_login: false,
+    "github.status": { state: "ready", repos_scope: "selected", github_auth_mode: "unset", use_my_github_login: false },
+    "github.repos.list": {
+      repos: [{ full_name: "acme/web", private: false, default_branch: "main" }],
+      truncated: false,
     },
-    "cloud.github.setAuthMode": { ok: true },
   });
   const root = await openSourcePickerGitHub(gh.store);
   try {
-    const card = doc().querySelector("[data-github-cloud-setup]")!;
-    expect(card).not.toBeNull();
-    await act(async () => card.querySelector<HTMLButtonElement>('[data-choice="none"]')!.click());
-    await settle();
-    expect(gh.calls).toContainEqual(["cloud.github.setAuthMode", { mode: "none", use_my_github_login: false }]);
-    expect(gh.store.snapshot().status?.githubAuthMode).toBe("none");
     expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
+    expect(paletteRow("\0localLogin")).toBeUndefined();
+    expect(paletteRow("acme/web")).toBeDefined();
   } finally {
     await act(async () => root.unmount());
     await settleReact();
-  }
-});
-
-test("SourcePicker does NOT show onboarding card for returning users (App connected or mode already set)", async () => {
-  for (const status of [
-    { state: "ready", repos_scope: "selected", github_auth_mode: "unset", use_my_github_login: false },
-    { state: "not_connected", repos_scope: null, github_auth_mode: "none", use_my_github_login: false },
-    { state: "not_connected", repos_scope: null, github_auth_mode: "app", use_my_github_login: false },
-  ]) {
-    const gh = makeGitHubHost({
-      "github.status": status,
-      "github.repos.list": { repos: [], truncated: false },
-    });
-    const root = await openSourcePickerGitHub(gh.store);
-    try {
-      expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
-    } finally {
-      await act(async () => root.unmount());
-      await settleReact();
-    }
   }
 });
 
@@ -481,7 +471,7 @@ test("CloudStartView shows onboarding card on first-time seed.needs_github and h
 
 // ---- CloudRepositoryPicker integration test ----
 
-test("CloudRepositoryPicker shows first-time onboarding card when list reports unset mode, and Skip reveals repo list", async () => {
+test("CloudRepositoryPicker keeps search and repo list visible with inline App and Mac login actions when unset", async () => {
   const calls: Array<[string, Record<string, unknown>]> = [];
   const request = async <T = unknown,>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
     calls.push([method, params]);
@@ -517,15 +507,18 @@ test("CloudRepositoryPicker shows first-time onboarding card when list reports u
   try {
     await act(async () => root.render(<Harness />));
     await settle();
-    const card = doc().querySelector("[data-github-cloud-setup]")!;
-    expect(card).not.toBeNull();
-    expect(card.textContent).toContain("Choose how Cloud accesses GitHub");
-
-    await act(async () => card.querySelector<HTMLButtonElement>('[data-choice="none"]')!.click());
-    await settle();
-    expect(calls).toContainEqual(["cloud.github.setAuthMode", { mode: "none", use_my_github_login: false }]);
     expect(doc().querySelector("[data-github-cloud-setup]")).toBeNull();
     expect(doc().querySelector(".acpmux-cloud-repository-search")).not.toBeNull();
+    const actions = doc().querySelector("[data-github-cloud-actions]")!;
+    expect(actions).not.toBeNull();
+    expect(actions.querySelector('[data-choice="app"]')).not.toBeNull();
+    const localBtn = actions.querySelector<HTMLButtonElement>('[data-choice="local"]')!;
+    expect(localBtn).not.toBeNull();
+
+    await act(async () => localBtn.click());
+    await settle();
+    expect(calls).toContainEqual(["cloud.github.setAuthMode", { mode: "local", use_my_github_login: true }]);
+    expect(doc().querySelector("[data-github-cloud-actions]")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     await settleReact();

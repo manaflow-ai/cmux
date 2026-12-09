@@ -24,8 +24,8 @@ A .plist or .mobileconfig result must still be well-formed XML the same way.
 
 Generated files merge through this too (scripts/cmux-next/generated_merge.py says which):
 
-  cmux-export-v1     a file only a Mac's export rewrites (the settings schema, docs/mdm, the action
-                     exports): this merge as is, so both sides' rows stay and a real conflict stops
+  cmux-export-v1     a file only a Mac's export rewrites (the action exports, the CI target graph):
+                     this merge as is, so both sides' rows stay and a real conflict stops
                      the merge naming the file. It used to keep this branch's copy, which dropped
                      every row the base added (cmux#45928, cmux#47525).
   cmux-generated-v1  a file `generated_merge.py regenerate` rebuilds on any host (--generated):

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OWN_LOGIN_CHECK, ownLoginCheck, preclaimSkipReason, spareLoginReceipt, stubCodexAuth, WARM_HOME_COMMAND, warmHomeCommand, warmMissText, warmSpareOnly } from "./cloud-journey";
+import { NO_WARM_PATH, OWN_LOGIN_CHECK, ownLoginCheck, preclaimSkipReason, spareLoginReceipt, stubCodexAuth, WARM_HOME_COMMAND, warmHomeCommand, warmMissText, warmSpareOnly } from "./cloud-journey";
 import { FIXTURE_LOGIN, runJourney } from "./cloud-journey-fake";
 
 // The journey plays the app's part on a warm spare (--preclaim-login): before create it copies the login on the
@@ -59,6 +59,19 @@ describe("the production journey copies the login on spare.ready, as the app's S
     const pre = steps.find((s) => s.step === "preclaim login (spare.ready)");
     expect(pre?.detail ?? "").not.toContain("refused");
     expect(pre?.status).toBe("pass");
+  });
+
+  test("without --v1-spare-warm the retired warm is never asked: the step skips naming no warm path, not a 404", () => {
+    // cmux-platform#3568 retired POST /v1/cloud/spare/warm with Cloud v1; every run after it skipped with "the cmux
+    // platform refused the reservation (404 )" and measured a cold create anyway.
+    const { steps, log, probe } = runJourney({ preclaim: { receipt: true, noV1Warm: true }, login: FIXTURE_LOGIN });
+    const pre = steps.find((s) => s.step === "preclaim login (spare.ready)");
+    expect(pre?.status).toBe("skip");
+    expect(pre?.detail).toBe(NO_WARM_PATH);
+    expect(pre?.detail ?? "").not.toContain("refused");
+    expect(log).not.toContain("fs/write credential");
+    expect(steps.find((s) => s.step === "create machine")?.status).toBe("pass");
+    expect(probe.login_path).toBe("launch");
   });
 
   test("without --preclaim-login the login goes with the agent's start, as the app sends it (cmux#40159), never a copy", () => {

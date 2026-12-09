@@ -283,8 +283,6 @@ export type HostLists = {
   web_updates?: WebUpdatesState | null;
   /** Updates > App Update: status, download progress, buttons; host-localized. */
   app_update?: AppUpdateState | null;
-  /** Settings > Chief > Voice input: Debug toggle home.voiceInput; null in Release. */
-  voice_input?: { on: boolean } | null;
   /** Settings > Menus: each right-click menu's rows and the person's arrangement. */
   context_menus?: ContextMenusHostState;
   /**
@@ -663,6 +661,8 @@ export type GitHubConnectionState = {
   connections: Array<{
     id: string;
     account: string;
+    /** Canonical installation/account key (`github:installation:<id>`) when reported by the host. */
+    accountKey?: string | null;
     status: string;
     permissions: string[];
     canDisconnect: boolean;
@@ -861,9 +861,11 @@ export interface AccountUsage {
   /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
   seats?: { used: number; total: number; can_manage?: boolean } | null;
   bars: AccountUsageBar[];
-  /** Top-up credits: one balance for machine time and model usage alike. An older backend answers one wallet
-   * per kind; the page then shows their sum. */
+  /** Top-up credits for model usage (with `machine_credits`), or, on a backend with one balance, for machine time
+   * and model usage alike. An older backend answers one wallet per kind; the page then shows their sum. */
   credits: AccountCredits | AccountCreditWallet[];
+  /** Machine minutes bought apart from model usage, in vCPU-minutes; absent where the backend has one balance. */
+  machine_credits?: { minutes: number; can_buy?: boolean; expires_at?: number | null } | null;
   /** How much of the team's credits the reader may draw, where the team sets a limit per member. */
   credit_draw?: { used: number; limit: number | null } | null;
   retained: {
@@ -885,7 +887,16 @@ export interface AccountUsage {
     max_cap_usd: number;
     used_usd: number;
   };
-  packs: { id: string; price_usd: number; credits: number }[];
+  /** `kind` and `minutes`: a pack of machine minutes, where the backend sells them apart; `grants`: the credits
+   * the pack adds where that is more than the cents paid. */
+  packs: {
+    id: string;
+    price_usd: number;
+    credits: number;
+    grants?: number;
+    kind?: AccountCreditKind;
+    minutes?: number;
+  }[];
   can_grant: boolean;
 }
 
@@ -2890,8 +2901,6 @@ export type SettingsOps = {
   "cmux.settings.web_updates.rollback": [Record<string, never>, Record<string, never>];
   /** Native: General > Language's Relaunch: relaunches so menus take app.language (person's gesture only). */
   "cmux.settings.language.relaunch": [Record<string, never>, Record<string, never>];
-  /** Native: Settings > Chief > Voice input switch writes home.voiceInput (person's gesture only). */
-  "cmux.settings.voice_input.set": [{ on: boolean }, Record<string, never>];
   /** Native: Settings > Menus saves a menu's arrangement; null (Reset) removes it (person's gesture only). */
   "cmux.settings.context_menus.set": [{ menu: string; layout: MenuLayout | null }, Record<string, never>];
   /** Native: Settings > Menus toggles Customize Menu… at the end of every menu. */
@@ -3023,11 +3032,15 @@ export type SettingsOps = {
   /** Native, person's click: a local key's value is deleted (record stays, revoked); a provider
    * key is deleted at the provider. */
   "cmux.settings.keys.revoke": [{ id: string }, unknown];
-  /** Native: Settings > Agents > Worktree Setup: session host's `project.list`, `git.worktree.setup`
-   * and (on click) `project.update` field `worktree`, on the app's own connection; a page can't reach them. */
+  /** Native: Settings > Agents > Worktree Setup & Settings > Environments: session host's `project.list`,
+   * `git.worktree.setup`, (on click) `project.update` field `worktree`, project/GitHub icon lookup,
+   * native macOS folder picker, and connected GitHub repositories list. */
   "cmux.settings.worktree.list": [{ limit?: number }, unknown];
   "cmux.settings.worktree.read": [{ path: string }, unknown];
   "cmux.settings.worktree.save": [Mutation<{ path: string; worktree: WorktreeRecipe | null }>, unknown];
+  "cmux.settings.worktree.icon": [{ path?: string; repo?: string }, { src?: string; glyph?: string }];
+  "cmux.settings.worktree.pick_folder": [Record<string, never>, unknown];
+  "cmux.settings.worktree.github_repos": [{ query?: string }, unknown];
   /** Native: Settings > Extensions: daemon `apps.settings.list` and (on click or key)
    * `apps.settings.set {app, values}`. A `null` value resets the setting; the daemon refuses
    * values the manifest disallows (`cmux.apps.settings.invalid`). */
