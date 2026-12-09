@@ -333,15 +333,27 @@ jobs:
           subprocess.run([sys.argv[1]], env=dict(os.environ, CMUX_CI_XCODE_APP=pick), check=True)
           PY
 
+      # The builder ref's CI helpers (the RC commit may predate them).
+      - name: Checkout the builder's CI helpers
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-helpers
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      # XcodeGen: the pinned, checksum-verified release, not Homebrew (fleet Mac jobs run as their own users and
+      # cannot write /opt/homebrew; run 48220008091). Its PATH line is written last, so it wins.
       - name: Tools (xcodegen, Rust)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
-          command -v xcodegen >/dev/null || brew install xcodegen
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           fi
           { echo "/opt/homebrew/bin"; echo "$HOME/.cargo/bin"; } >> "$GITHUB_PATH"
+          bash .ci-helpers/scripts/ci/ensure-xcodegen.sh
 
       # The RC commit's own testflight-build.sh (it has the Beta configuration this branch's copy may predate).
       - name: Archive (Beta configuration, com.cmux.app.beta)

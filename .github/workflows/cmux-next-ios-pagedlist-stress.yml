@@ -111,10 +111,11 @@ jobs:
         # The simulator driver otherwise skips the FFI cache on GitHub runners. Give it a
         # root so either suite can restore the input-matched framework from the shared seed.
         run: printf 'CMUX_CI_CACHE_DIR=%s\n' "${CMUX_CI_CACHE_DIR:-$RUNNER_TEMP/cmux-ci-cache}" >> "$GITHUB_ENV"
-      - name: Install xcodegen
+      # No XcodeGen step: cmux-next-ios-sim.sh fetches its own pinned copy (fetch-xcodegen.sh). The `brew install
+      # xcodegen` this step had failed on fleet Macs, whose job users cannot write /opt/homebrew (run 48220008091).
+      - name: iOS simulator runtime
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
       # One phone, so runs compare: iPhone 17 Pro on the newest runtime that has it (a host's newest
       # runtime is not always one with the phone: iOS 27.2's iPhone19,4 runtime lists only the

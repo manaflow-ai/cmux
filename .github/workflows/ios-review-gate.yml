@@ -710,6 +710,7 @@ jobs:
             cmux-next-ios/AppStoreReview
             cmux-next-ios/UITests
             .github/scripts
+            scripts/ci
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: The source is the NEXT app
@@ -725,10 +726,14 @@ jobs:
           cp .review-gate/cmux-next-ios/UITests/AppReviewGateUITests.swift cmux-next-ios/UITests/
           mkdir -p cmux-next-ios/AppStoreReview
           cp .review-gate/cmux-next-ios/AppStoreReview/rejection-history.json cmux-next-ios/AppStoreReview/
+      # The gate's pinned, checksum-verified XcodeGen (the app source may predate the helper), not Homebrew:
+      # fleet Mac jobs cannot write /opt/homebrew (run 48220008091).
       - name: Install xcodegen
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
+          bash .review-gate/scripts/ci/ensure-xcodegen.sh
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
       - name: Pick the ${{ matrix.family }} simulator
         env:

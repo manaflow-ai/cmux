@@ -147,10 +147,13 @@ jobs:
         with:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.ffi-key.outputs.key }}
+      # The pinned, checksum-verified XcodeGen, not Homebrew: fleet Mac jobs cannot write /opt/homebrew (run 48220008091).
       - name: Install xcodegen
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
+          bash scripts/ci/ensure-xcodegen.sh
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
       - name: Build the app and the journey for testing
         working-directory: cmux-next-ios

@@ -817,6 +817,10 @@ path = "tests/test_ci_no_bare_urlopen.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_brew_install_on_fleet_macs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_no_github_hosted_macos.py"
 lane = "linux-guard"
 

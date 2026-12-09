@@ -702,6 +702,8 @@ jobs:
         # idle) after scripts/ci/ios_sim_udid.py's pick came in (#69532). No iOS
         # runtime fails the step, naming the runtimes the host has: the slot
         # never passes skipped.
+        env:
+          XCODEGEN_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           listing="$(xcrun simctl list -j runtimes devicetypes)"
@@ -752,7 +754,9 @@ jobs:
               xcodebuild test -scheme "$package-Package" -only-testing:BillingStoreKitTests "${common[@]}" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log_path"
               ;;
             project)
-              command -v xcodegen >/dev/null || brew install xcodegen
+              # The pinned XcodeGen, not Homebrew: fleet Mac jobs cannot write /opt/homebrew (run 48220008091).
+              xcodegen="$(GH_TOKEN="$XCODEGEN_TOKEN" bash "$GITHUB_WORKSPACE/scripts/ci/ensure-xcodegen.sh")"
+              PATH="$(dirname "$xcodegen"):$PATH"
               xcodegen generate -q
               if [[ "$STOREKIT_PATH" == cmux-next-ios ]]; then
                 xcodebuild test -project CmuxMobileApp.xcodeproj -scheme BillingStoreKitTests "${common[@]}" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log_path"
