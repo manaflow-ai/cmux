@@ -151,8 +151,16 @@ export function useRenderFrame(
           });
       }
     };
+    const onTheme = () => {
+      if (!sent) return;
+      frame.current?.contentWindow?.postMessage({ type: "cmux-render-theme", css: renderFrameCSS() }, "*");
+    };
     addEventListener("message", onMessage);
-    return () => removeEventListener("message", onMessage);
+    addEventListener("cmux-theme", onTheme);
+    return () => {
+      removeEventListener("message", onMessage);
+      removeEventListener("cmux-theme", onTheme);
+    };
   }, [html, actionsEnabled]);
   return { frame, height: reportedHeight ?? RENDER_FRAME_MIN_HEIGHT, reported: reportedHeight !== undefined };
 }

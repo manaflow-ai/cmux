@@ -24,7 +24,7 @@ open class ChromeLabel: NSView {
     // MARK: Text
 
     /// The text, without the label's font and color (see ``attributedStringValue``).
-    private var content = NSAttributedString()
+    var content = NSAttributedString()
 
     open var stringValue: String {
         get { content.string }
@@ -46,7 +46,7 @@ open class ChromeLabel: NSView {
         }
     }
 
-    private var hasRunAttributes = false
+    var hasRunAttributes = false
 
     open var font: NSFont? { didSet { if font != oldValue { textDidChange() } } }
     open var textColor: NSColor? { didSet { if textColor != oldValue { needsDisplay = true } } }
@@ -254,6 +254,7 @@ open class ChromeLabel: NSView {
 
     private func textDidChange() {
         measured.removeAll()
+        coloredDrawKey = nil
         endSelection()
         invalidateIntrinsicContentSize()
         needsDisplay = true
@@ -262,16 +263,18 @@ open class ChromeLabel: NSView {
     // MARK: Drawing
 
     /// The text color, masked by ``glyphs``.
-    private let fill = CALayer()
-    private let glyphs = CALayer()
+    let fill = CALayer()
+    let glyphs = CALayer()
     /// What ``glyphs`` shows now and in which stem weight; a different one draws them again.
-    private var drawn: (ink: Ink, weight: Int)?
+    var drawn: (ink: Ink, weight: Int)?
+    /// Drawn state when ``content`` carries per-run foreground colors (``ChromeLabel+AttributedColor``).
+    var coloredDrawKey: ColoredDrawKey?
     /// The glyph image of `drawn.ink` per stem weight: a color change between two weights (a
     /// selected row's color and its plain one) swaps images and draws each weight once.
     private var images: [Int: CGImage] = [:]
     /// How many times the glyphs were drawn into a new image (a swap to a kept weight's image and an empty text are not one). For tests
     /// that name the labels a pane width change draws again (HomeResizeChromeWasteTests, HomeResizeHistoryLabelTests).
-    private(set) var glyphDraws = 0
+    internal(set) var glyphDraws = 0
 
     nonisolated override open var wantsUpdateLayer: Bool { true }
 
@@ -288,10 +291,20 @@ open class ChromeLabel: NSView {
         }
         // AppKit runs this with the view's appearance as the drawing appearance: dynamic colors
         // resolve as they do in `draw(_:)`.
+        let scale = window?.backingScaleFactor ?? layer.contentsScale
+        if hasPerRunColors {
+            updateColoredLayer(in: layer, scale: scale)
+            return
+        }
+        if fill.mask !== glyphs {
+            glyphs.removeFromSuperlayer()
+            fill.mask = glyphs
+            drawn = nil
+            coloredDrawKey = nil
+        }
         layer.backgroundColor = drawsBackground ? backgroundColor?.cgColor : nil
         fill.backgroundColor = textColor?.cgColor
         fill.isHidden = selection != nil
-        let scale = window?.backingScaleFactor ?? layer.contentsScale
         if fill.frame != layer.bounds { fill.frame = layer.bounds }
         let color = textColor?.cgColor, weight = GlyphMask.weight(of: color)
         let ink = Ink(text: inkText(color: nil), shape: shape, size: bounds.size, scale: scale)
@@ -321,7 +334,8 @@ open class ChromeLabel: NSView {
         defer { ctx.restoreGState() }
         ctx.setAllowsFontSmoothing(true)
         ctx.setShouldSmoothFonts(ProcessFontSmoothing.chrome.smoothsStems)
-        LabelText.draw(inkText(color: textColor ?? .labelColor), shape: shape, in: bounds.size, context: ctx)
+        let text = hasPerRunColors ? resolvedColoredText() : inkText(color: textColor ?? .labelColor)
+        LabelText.draw(text, shape: shape, in: bounds.size, context: ctx)
     }
 
     override open func viewDidChangeBackingProperties() {
@@ -329,6 +343,16 @@ open class ChromeLabel: NSView {
         measured.removeAll()
         invalidateIntrinsicContentSize()
         needsDisplay = true
+    }
+
+    override open func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, isSmoothingStale { needsDisplay = true }
+    }
+
+    override open func viewDidUnhide() {
+        super.viewDidUnhide()
+        if isSmoothingStale { needsDisplay = true }
     }
 
     /// The glyph coverage, upright, in the text color's stem weight, at the backing scale.
@@ -342,7 +366,7 @@ open class ChromeLabel: NSView {
     }
 
     /// What the glyphs show (not their color).
-    private struct Ink: Equatable {
+    struct Ink: Equatable {
         var text: NSAttributedString
         var shape: LabelText.Shape
         var size: CGSize
@@ -427,40 +451,5 @@ open class ChromeLabel: NSView {
     override open func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
         guard range.location >= 0, NSMaxRange(range) <= content.length else { return nil }
         return attributedStringValue.attributedSubstring(from: range)
-    }
-}
-
-/// The label defaults of AppKit's label factories, read once.
-private struct LabelDefaults {
-    var font: NSFont?
-    var textColor: NSColor?
-    var alignment: NSTextAlignment
-    var lineBreakMode: NSLineBreakMode
-    var wraps: Bool
-    var maximumNumberOfLines: Int
-    var truncatesLastVisibleLine: Bool
-    var allowsDefaultTightening: Bool
-    var lineBreakStrategy: NSParagraphStyle.LineBreakStrategy
-    var isSelectable: Bool
-    /// Content hugging and compression resistance per axis.
-    var priorities: [(NSLayoutConstraint.Orientation, NSLayoutConstraint.Priority, NSLayoutConstraint.Priority)]
-
-    static let label = LabelDefaults(NSTextField(labelWithString: ""))
-    static let wrapping = LabelDefaults(NSTextField(wrappingLabelWithString: ""))
-
-    init(_ field: NSTextField) {
-        font = field.font
-        textColor = field.textColor
-        alignment = field.alignment
-        lineBreakMode = field.lineBreakMode
-        wraps = field.cell?.wraps ?? false
-        maximumNumberOfLines = field.maximumNumberOfLines
-        truncatesLastVisibleLine = field.cell?.truncatesLastVisibleLine ?? false
-        allowsDefaultTightening = field.allowsDefaultTighteningForTruncation
-        lineBreakStrategy = field.lineBreakStrategy
-        isSelectable = field.isSelectable
-        priorities = [NSLayoutConstraint.Orientation.horizontal, .vertical].map {
-            ($0, field.contentHuggingPriority(for: $0), field.contentCompressionResistancePriority(for: $0))
-        }
     }
 }

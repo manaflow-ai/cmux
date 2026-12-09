@@ -30,7 +30,7 @@ public nonisolated struct HomeRecipientLook: Hashable, Sendable {
 
 /// A suggestion row's avatar disc: the Chief's picture or text avatar (an
 /// emoji on the grey disc), else the name's initials, as the Home list draws them.
-final class HomeRecipientAvatarView: NSView {
+final class HomeRecipientAvatarView: NSView, FontSmoothingRefreshable {
     private var text = ""
     private var picture: NSImage?
     private var loading: URL?
@@ -98,6 +98,10 @@ final class HomeRecipientAvatarView: NSView {
             let font = Typography.system(size: circle.height * scale, weight: .semibold)
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: Palette.textPrimary]
             let size = text.size(withAttributes: attributes)
+            let context = NSGraphicsContext.current?.cgContext
+            context?.saveGState()
+            defer { context?.restoreGState() }
+            if let context { ProcessFontSmoothing.apply(to: context) }
             text.draw(at: NSPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2), withAttributes: attributes)
         }
     }

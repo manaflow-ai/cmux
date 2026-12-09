@@ -1,10 +1,10 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 
 /// The outline over the native element being pointed at, with a chip naming it ("Tab · notes.md"). It never
 /// takes the mouse; one is reused for the whole pick.
 @MainActor
-public final class UIPointerHighlightView: NSView {
+public final class UIPointerHighlightView: NSView, FontSmoothingRefreshable {
     /// How the outline draws: `outline` (tint and 2pt ring, the default), `filled` (a stronger tint), `brackets`
     /// (corner marks only, the content stays clear).
     public enum Look: String, CaseIterable { case outline, filled, brackets }
@@ -79,6 +79,10 @@ public final class UIPointerHighlightView: NSView {
             .map { NSRect(x: max(box.minX, 0), y: $0, width: width, height: Self.chipHeight) } ?? inside
         blue.setFill()
         NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         text.draw(with: pill.insetBy(dx: 6, dy: 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 

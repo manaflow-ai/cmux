@@ -15,10 +15,10 @@ enum PaletteTone {
     }
 }
 
-/// A one-line label whose text color follows its view's theme scope: it
-/// re-resolves on every theme change (`viewDidChangeEffectiveAppearance`)
-/// and when its tone changes.
-final class PaletteLabel: NSTextField {
+/// A one-line label whose text color follows its view's theme scope and whose font smoothing
+/// follows ``ProcessFontSmoothing/chrome`` live: it re-resolves on every theme change
+/// (`viewDidChangeEffectiveAppearance`) and when its tone changes.
+final class PaletteLabel: ChromeLabel {
     /// Nil leaves the color to the owner (attributed titles).
     var tone: PaletteTone? = .primary {
         didSet { if tone != oldValue { applyTone() } }

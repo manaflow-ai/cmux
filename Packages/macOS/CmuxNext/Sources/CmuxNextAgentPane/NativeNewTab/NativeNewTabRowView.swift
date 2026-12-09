@@ -10,14 +10,14 @@ final class NativeNewTabRowView: NSView {
     static let height: CGFloat = 30
 
     private let symbol = NSImageView()
-    private let title = NSTextField(labelWithString: "")
-    private let detail = NSTextField(labelWithString: "")
-    private let hint = NSTextField(labelWithString: "")
+    private let title = ChromeLabel(labelWithString: "")
+    private let detail = ChromeLabel(labelWithString: "")
+    private let hint = ChromeLabel(labelWithString: "")
     private(set) var content: NativeNewTabRowContent?
     /// The title label (tests read its frame).
-    var titleField: NSTextField { title }
+    var titleField: ChromeLabel { title }
     /// The detail label (tests read its frame).
-    var detailField: NSTextField { detail }
+    var detailField: ChromeLabel { detail }
     private(set) var selected = false
     /// Runs the row, as a click on it does: with the click's event, or nil for an accessibility press (no event of its
     /// own: `NSApp.currentEvent` then is an older, unrelated one).
@@ -33,12 +33,11 @@ final class NativeNewTabRowView: NSView {
         detail.textColor = .secondaryLabelColor
         hint.textColor = .tertiaryLabelColor
         hint.alignment = .right
-        // One line, never wrapping: a wrapping cell (maximumNumberOfLines) measures its intrinsic
-        // width against its current frame, so a row's first layout gave each label a few points.
+        // One line, never wrapping.
         for label in [title, detail, hint] {
-            label.usesSingleLineMode = true
-            label.cell?.wraps = false
-            label.cell?.isScrollable = false
+            label.maximumNumberOfLines = 1
+            label.wraps = false
+            label.truncatesLastVisibleLine = true
         }
         for view in [symbol, title, detail, hint] as [NSView] { addSubview(view) }
         setAccessibilityElement(true)
@@ -125,13 +124,12 @@ final class NativeNewTabRowView: NSView {
     }
 
     /// The label's text on one line, measured from the text (not from the label's current frame).
-    private func textWidth(_ label: NSTextField) -> CGFloat {
-        let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        return ceil(label.cell?.cellSize(forBounds: unbounded).width ?? label.attributedStringValue.size().width)
+    private func textWidth(_ label: ChromeLabel) -> CGFloat {
+        ceil(label.naturalSize.width)
     }
 
-    private func centered(x: CGFloat, width: CGFloat, label: NSTextField) -> NSRect {
-        let height = ceil(label.intrinsicContentSize.height)
+    private func centered(x: CGFloat, width: CGFloat, label: ChromeLabel) -> NSRect {
+        let height = ceil(label.naturalSize.height)
         return NSRect(x: x, y: floor((bounds.height - height) / 2), width: width, height: height)
     }
 

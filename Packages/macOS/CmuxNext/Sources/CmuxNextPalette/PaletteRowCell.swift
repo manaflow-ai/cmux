@@ -263,7 +263,7 @@ final class PaletteRowCell: NSTableCellView {
         }
     }
 
-    private func centered(x: CGFloat, width: CGFloat, field: NSTextField) -> NSRect {
+    private func centered(x: CGFloat, width: CGFloat, field: PaletteLabel) -> NSRect {
         let height = PaletteText.height(field)
         return pixelAligned(NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height))
     }

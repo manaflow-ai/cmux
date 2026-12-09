@@ -7,7 +7,7 @@ final class BrowserSectionOverlayView: NSView {
     /// Called once: the selection on mouse-up, or nil on Esc or a click.
     var onFinish: ((BrowserSectionSelection?) -> Void)?
     private var selection: BrowserSectionSelection
-    private let hint = NSTextField(labelWithString: String(
+    private let hint = ChromeLabel(labelWithString: String(
         localized: "browser.screenshotSection.hint", defaultValue: "Drag to capture a section. Press Esc to cancel.",
         bundle: .localizedModule))
 

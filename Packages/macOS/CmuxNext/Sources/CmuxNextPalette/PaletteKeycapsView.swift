@@ -8,7 +8,7 @@ import CmuxNextDesign
 /// and delete print as the keyboard's glyphs (↩ ⇥ ⌫), escape as "esc" (``legend(_:)``). `keycaps` keeps the keys as
 /// the shortcut has them (↩, ⇥: what search and the ranker read); a chord's second stroke (⌘J then S) draws after a
 /// plain "then", never as a third plate of one shortcut.
-final class PaletteKeycapsView: NSView {
+final class PaletteKeycapsView: NSView, FontSmoothingRefreshable {
     var keycaps: [String] = [] {
         didSet {
             guard keycaps != oldValue else { return }
@@ -126,6 +126,10 @@ final class PaletteKeycapsView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         var x: CGFloat = 0
         let size = PaletteLayout.keycapSize
         let y = (bounds.height - size) / 2

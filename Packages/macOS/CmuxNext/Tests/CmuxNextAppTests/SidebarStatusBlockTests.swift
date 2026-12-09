@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBridge
 @testable import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextSettings
 @testable import CmuxNextSidebar
 import Testing
@@ -74,7 +75,7 @@ struct SidebarStatusBlockTests {
         view.updateLayer()
         view.layoutSubtreeIfNeeded()
 
-        let labels = view.subviews.compactMap { $0 as? NSTextField }
+        let labels = view.subviews.compactMap { $0 as? ChromeLabel }
         let pills = view.subviews.filter { type(of: $0) == NSView.self }
         #expect(labels.count == 4) // three entries plus the folded "1 more" line
         #expect(pills.count == 4)
@@ -88,7 +89,7 @@ struct SidebarStatusBlockTests {
         #expect(pills[2].isHidden)
         #expect(labels[0].frame.width < view.bounds.width)
         // The pill label is wide enough for its text, so nothing truncates.
-        #expect(labels[0].frame.width >= ceil(labels[0].cell?.cellSize.width ?? 0))
+        #expect(labels[0].frame.width >= ceil(labels[0].naturalSize.width))
         // A pill keeps the plain status line height, so rows do not grow.
         #expect(labels[0].frame.height == labels[2].frame.height)
     }

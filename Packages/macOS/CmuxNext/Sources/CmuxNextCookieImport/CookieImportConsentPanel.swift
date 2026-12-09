@@ -41,10 +41,10 @@ final class CookieImportConsentPanel {
     private var finish: ((CookieImportAnswer) -> Void)?
     /// Answers Deny once ``limit`` passes without an answer.
     private let deadline = DemandTimer(owner: "CookieImportConsentPanel.deadline")
-    private let limitNote = NSTextField(labelWithString: "")
+    private let limitNote = ChromeLabel(labelWithString: "")
     /// The lines and boxes the theme colors, recolored on every theme change (`body`).
-    private var primaryLines: [NSTextField] = []
-    private var secondaryLines: [NSTextField] = []
+    private var primaryLines: [ChromeLabel] = []
+    private var secondaryLines: [ChromeLabel] = []
     private var boxes: [NSBox] = []
     /// Reveals the requester's tab (the person's click; nil when the requester has none).
     private let onShowRequester: (() -> Void)?
@@ -86,7 +86,7 @@ final class CookieImportConsentPanel {
     var isShown: Bool { panel.parent != nil }
 
     private func makeContent() -> NSView {
-        let title = NSTextField(labelWithString: CookieImportStrings.title)
+        let title = ChromeLabel(labelWithString: CookieImportStrings.title)
         title.font = .systemFont(ofSize: TypeScale.title, weight: TypeScale.emphasis)
         primaryLines = [title]
         secondaryLines = [limitNote]
@@ -184,24 +184,23 @@ final class CookieImportConsentPanel {
         }
     }
 
-    private func caption(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
+    private func caption(_ text: String) -> ChromeLabel {
+        let label = ChromeLabel(labelWithString: text)
         label.font = .systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
         secondaryLines.append(label)
         return label
     }
 
-    private func wrapping(_ text: String, size: CGFloat, weight: NSFont.Weight = TypeScale.regular, secondary: Bool = false) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: text)
+    private func wrapping(_ text: String, size: CGFloat, weight: NSFont.Weight = TypeScale.regular, secondary: Bool = false) -> ChromeLabel {
+        let label = ChromeLabel(wrappingLabelWithString: text)
         label.font = .systemFont(ofSize: size, weight: weight)
         if secondary { secondaryLines.append(label) } else { primaryLines.append(label) }
         label.isSelectable = true
-        label.focusRingType = .none
         label.setContentCompressionResistancePriority(.required, for: .vertical)
         return label
     }
 
-    private func boxed(_ label: NSTextField, id: String) -> NSView {
+    private func boxed(_ label: ChromeLabel, id: String) -> NSView {
         let box = NSBox()
         box.boxType = .custom
         box.cornerRadius = Metrics.insetCornerRadius

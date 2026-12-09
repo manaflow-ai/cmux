@@ -21,7 +21,7 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     private let showError: @MainActor (String) -> Void
     /// The item whose name is being edited (Rename, or a new item's first name).
     private var renaming: URL?
-    private let header = NSTextField(labelWithString: "")
+    private let header = ChromeLabel(labelWithString: "")
     /// Shown while the root is a protected folder the person has not asked to see (``FileExplorerModel/held``).
     private let showContents = NSButton(title: FileExplorerStrings.showProtectedContents, target: nil, action: nil)
     let table = FileExplorerTableView()

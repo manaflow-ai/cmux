@@ -13,7 +13,7 @@ public import AppKit
 /// stack.addArrangedSubview(button)
 /// ```
 @MainActor
-public final class SignInButton: ClickableButton {
+public final class SignInButton: ClickableButton, FontSmoothingRefreshable {
     /// The default title, "Sign In".
     public nonisolated static var defaultTitle: String { String(localized: "signIn.button", defaultValue: "Sign In", bundle: .localizedModule) }
     /// The identifier every Sign In button carries, so automation and tests find it.

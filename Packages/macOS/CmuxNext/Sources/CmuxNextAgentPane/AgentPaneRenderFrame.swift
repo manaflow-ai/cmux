@@ -114,6 +114,12 @@ nonisolated enum AgentPaneRenderFrame {
         theme.textContent = typeof data.css === "string" ? data.css : "";
         var head = document.head || document.documentElement;
         head.insertBefore(theme, head.firstChild);
+        addEventListener("message", function (ev) {
+          var next = ev.data;
+          if (ev.source === host && next && next.type === "cmux-render-theme" && typeof next.css === "string") {
+            theme.textContent = next.css;
+          }
+        });
         var ro = new ResizeObserver(size);
         ro.observe(document.documentElement);
         if (document.body) ro.observe(document.body);
@@ -262,6 +268,12 @@ nonisolated enum AgentPaneRenderFrame {
         theme.textContent = typeof data.css === "string" ? data.css : "";
         var head = document.head || document.documentElement;
         head.insertBefore(theme, head.firstChild);
+        callFn(addListener, window, "message", function (ev) {
+          var next = ev.data;
+          if (ev.source === host && next && next.type === "cmux-render-theme" && typeof next.css === "string") {
+            theme.textContent = next.css;
+          }
+        });
         var ro = new ResizeObserver(size);
         ro.observe(document.documentElement);
         if (document.body) ro.observe(document.body);

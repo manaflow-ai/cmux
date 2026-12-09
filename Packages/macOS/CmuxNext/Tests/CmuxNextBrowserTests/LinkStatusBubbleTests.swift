@@ -97,8 +97,8 @@ import Testing
         #expect(label.font == BrowserMetrics.captionFont, "the caption font, not the default label font")
     }
 
-    private static func label(in view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField { return field }
+    private static func label(in view: NSView) -> ChromeLabel? {
+        if let field = view as? ChromeLabel { return field }
         return view.subviews.lazy.compactMap { label(in: $0) }.first
     }
 

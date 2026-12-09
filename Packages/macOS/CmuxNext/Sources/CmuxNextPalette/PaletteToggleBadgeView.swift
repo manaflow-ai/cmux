@@ -5,7 +5,7 @@ import CmuxNextDesign
 /// as plain text (with a dot in one style), an "On"/"Off" pill or a checkmark. Never a switch: the
 /// row itself flips. Drawn directly (no subviews, no control): the row is a reused table cell and a
 /// control there would take clicks and focus.
-final class PaletteToggleBadgeView: NSView {
+final class PaletteToggleBadgeView: NSView, FontSmoothingRefreshable {
     /// Whether the state is on now.
     var isOn = false {
         didSet { if isOn != oldValue { needsDisplay = true } }
@@ -53,6 +53,10 @@ final class PaletteToggleBadgeView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         performWithTheme {
             switch style {
             case .stateWord, .stateWordStrongOff:

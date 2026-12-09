@@ -7,9 +7,16 @@ import CmuxNextFiles
 final class FileSidebarCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("FileSidebarCell")
     private let symbol = NSImageView()
-    private let label = NSTextField(labelWithString: "")
+    private let label = ChromeLabel(labelWithString: "")
     private let ejectButton = NSButton()
     private var onEject: (() -> Void)?
+    /// The label's ink when the row is not selected; a selected source-list row draws it in the
+    /// selection's text color (a ``ChromeLabel`` does not follow `backgroundStyle` by itself).
+    private var restingTextColor: NSColor = .labelColor
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { applyTextColor() }
+    }
 
     init() {
         super.init(frame: .zero)
@@ -31,7 +38,6 @@ final class FileSidebarCell: NSTableCellView {
             symbol.widthAnchor.constraint(equalToConstant: 16),
         ])
         imageView = symbol
-        textField = label
     }
 
     @available(*, unavailable)
@@ -46,7 +52,9 @@ final class FileSidebarCell: NSTableCellView {
             symbol.isHidden = true
             label.stringValue = title
             label.font = Typography.system(size: TypeScale.caption, weight: .semibold)
-            label.textColor = .secondaryLabelColor
+            restingTextColor = .secondaryLabelColor
+            applyTextColor()
+            setAccessibilityLabel(title)
         case .favorite(_, let name, let symbolName):
             show(name, symbolName: symbolName)
         case .volume(let volume, let symbolName):
@@ -64,7 +72,13 @@ final class FileSidebarCell: NSTableCellView {
         symbol.contentTintColor = .secondaryLabelColor
         label.stringValue = name
         label.font = Typography.system(size: TypeScale.body)
-        label.textColor = .labelColor
+        restingTextColor = .labelColor
+        applyTextColor()
+        setAccessibilityLabel(name)
+    }
+
+    private func applyTextColor() {
+        label.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : restingTextColor
     }
 
     @objc private func eject() { onEject?() }

@@ -11,7 +11,7 @@ final class WorkspaceStatusView: NSView {
     private static var pillHorizontalPadding: CGFloat { Metrics.space2 }
     private static let pillFillAlpha: CGFloat = 0.16
 
-    private var labels: [NSTextField] = []
+    private var labels: [ChromeLabel] = []
     private var pills: [NSView] = []
     private var status = SidebarWorkspaceStatus()
     private var reservesBar = false
@@ -133,10 +133,9 @@ final class WorkspaceStatusView: NSView {
         return false
     }
 
-    /// The cells own size includes the text fields inset, so the label fits
-    /// its text without truncating it.
-    private static func pillWidth(for label: NSTextField, maxWidth: CGFloat) -> CGFloat {
-        let natural = label.cell?.cellSize.width ?? label.intrinsicContentSize.width
+    /// The label's own natural width includes its padding, so it fits its text without truncating.
+    private static func pillWidth(for label: ChromeLabel, maxWidth: CGFloat) -> CGFloat {
+        let natural = label.naturalSize.width
         return min(maxWidth, ceil(natural) + pillHorizontalPadding * 2)
     }
 

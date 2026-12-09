@@ -81,7 +81,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     private enum Chrome { case bar, strip, rest }
     private let backdrop = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, interactive: true)
     private let bar = NSView()
-    private let title: NSTextField
+    private let title: ChromeLabel
     private let dockButton = NSButton()
     private let hideButton = NSButton()
     /// The see-through styles' veil under the message box, so what is typed stays readable over any workspace.
@@ -110,7 +110,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     ///   - launcher: The window the panel floats in, over every app; nil floats it inside the window.
     ///   - actions: The bar's buttons and the hand moves.
     public init(title: String, launcher: ChiefLauncherPanel? = nil, actions: Actions) {
-        self.title = NSTextField(labelWithString: title)
+        self.title = ChromeLabel(labelWithString: title)
         self.launcher = launcher
         self.actions = actions
         super.init(frame: .zero)

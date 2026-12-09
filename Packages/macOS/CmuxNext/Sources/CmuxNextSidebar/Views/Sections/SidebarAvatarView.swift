@@ -7,7 +7,7 @@ import CmuxNextDesign
 /// the square item. The avatar alone opens the menu, as browser profile
 /// buttons do. It draws inside a `SidebarItemRowView`, which owns the hover
 /// pill, the click and accessibility.
-final class SidebarAvatarView: NSView {
+final class SidebarAvatarView: NSView, FontSmoothingRefreshable {
     var avatar: SidebarAvatar? { didSet { if avatar != oldValue { needsDisplay = true } } }
     /// Full strength under the pointer or keyboard focus, secondary at rest
     /// (the same rule as the sidebar's other icon items).
@@ -56,6 +56,10 @@ final class SidebarAvatarView: NSView {
         let scale: CGFloat = avatar.initial.count > 1 ? 0.44 : 0.56
         let font = NSFont.systemFont(ofSize: circle.height * scale, weight: TypeScale.strong)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: text]
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         avatar.initial.draw(at: initialOrigin(avatar.initial, font: font, in: circle,
                                               flipped: NSGraphicsContext.current?.isFlipped ?? true),
                             withAttributes: attributes)

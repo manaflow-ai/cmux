@@ -43,7 +43,14 @@ export function renderFrameCSS(): string {
   const read = (name: string | null, fallback: string) => (name && style.getPropertyValue(name).trim()) || fallback;
   const scheme = style.colorScheme.includes("dark") ? "dark" : "light";
   const tokens = RENDER_TOKENS.map(([name, source, fallback]) => `${name}:${read(source, fallback)}`);
-  return `:where(:root){color-scheme:${scheme};${tokens.join(";")}}${BASE}`;
+  const smoothing = document.documentElement.getAttribute("data-cmux-font-smoothing");
+  const smoothingCSS =
+    smoothing === "subpixel"
+      ? ":root,:root *,:root *::before,:root *::after{-webkit-font-smoothing:subpixel-antialiased !important}"
+      : smoothing === "antialiased"
+        ? ":root,:root *,:root *::before,:root *::after{-webkit-font-smoothing:antialiased !important}"
+        : "";
+  return `:where(:root){color-scheme:${scheme};${tokens.join(";")}}${BASE}${smoothingCSS}`;
 }
 
 // The base sets colors, fonts and sizes only where the page leaves them to the browser, and

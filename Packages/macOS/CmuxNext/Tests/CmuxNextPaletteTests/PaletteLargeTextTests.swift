@@ -135,7 +135,7 @@ struct PaletteLargeTextTests {
         try checkLongPlaceholder(width: view.searchBar.bounds.width, label)
 
         var labels = 0
-        for text in textFields(in: view) where text !== field && !text.isHiddenOrHasHiddenAncestor && !text.stringValue.isEmpty {
+        for text in chromeLabels(in: view) where !text.isHiddenOrHasHiddenAncestor && !text.stringValue.isEmpty {
             guard let parent = text.superview, let font = text.font else { continue }
             labels += 1
             if let style = (text as? PaletteLabel)?.fontSource?() {
@@ -146,8 +146,7 @@ struct PaletteLargeTextTests {
                     "\(label): \"\(text.stringValue)\" spans \(text.frame.minY)...\(text.frame.maxY) in a \(parent.bounds.height) pt row")
             if isChrome(text) {
                 // Chips and footer buttons are sized to their words; they never truncate them.
-                let unbounded = NSRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-                let natural = text.cell?.cellSize(forBounds: unbounded).width ?? 0
+                let natural = text.naturalSize.width
                 #expect(text.frame.width >= natural - 0.5,
                         "\(label): \"\(text.stringValue)\" is \(text.frame.width) pt wide and needs \(natural) pt")
             }
@@ -191,8 +190,8 @@ struct PaletteLargeTextTests {
         sequence(first: view, next: \.superview).contains { $0 is PaletteSearchBar || $0 is PaletteFooterView }
     }
 
-    private static func textFields(in view: NSView) -> [NSTextField] {
-        ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(textFields(in:))
+    private static func chromeLabels(in view: NSView) -> [ChromeLabel] {
+        ((view as? ChromeLabel).map { [$0] } ?? []) + view.subviews.flatMap(chromeLabels(in:))
     }
 
     private static func writeSheet(_ images: [(String, NSImage)]) throws {

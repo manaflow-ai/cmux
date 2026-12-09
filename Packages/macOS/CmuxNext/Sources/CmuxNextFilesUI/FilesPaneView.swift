@@ -37,7 +37,7 @@ public final class FilesPaneView: NSView {
     private let layoutControl = NSSegmentedControl()
     private let filterField = NSSearchField()
     private let content = NSView()
-    private let status = NSTextField(labelWithString: "")
+    private let status = ChromeLabel(labelWithString: "")
     let zoomSlider = NSSlider(value: 96, minValue: 32, maxValue: 256, target: nil, action: nil)
     private var available: (folder: URL, bytes: Int64?)?
     private var views: [FileViewMode: any FileContentView] = [:]

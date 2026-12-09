@@ -1,3 +1,4 @@
+public import CoreGraphics
 public import Foundation
 
 /// Whether this process's native text darkens glyph stems, fixed for the life of the process.
@@ -43,27 +44,94 @@ public nonisolated struct ProcessFontSmoothing: Sendable, Equatable {
     // same way, and UserDefaults is Apple-documented thread-safe.
     public static let current = ProcessFontSmoothing(defaults: .standard)
 
-    /// The smoothing of the text cmux draws into its own bitmaps (``GlyphMask``: ``ChromeLabel``,
-    /// ``ChromeTextLayer``, so the sidebar, tabs and most chrome), which follows
-    /// `appearance.fontSmoothing` live, as web pages do.
-    ///
-    /// It reads the app's defaults now, where ``apply(_:to:)`` writes the setting at launch and on
-    /// each change: at launch it is ``current``; after a change it is the new value, while AppKit's
-    /// own text keeps ``current`` until a restart (https://github.com/manaflow-ai/cmux/issues/44844:
-    /// the sidebar kept the launch's weight after a change while pages changed at once).
-    public static var chrome: ProcessFontSmoothing { ProcessFontSmoothing(defaults: .standard) }
+    /// Dedicated volatile `UserDefaults` domain holding the live preview override (in-memory only,
+    /// never persisted to disk, never mutates `UserDefaults.argumentDomain`) while Settings or the
+    /// Command Palette previews `appearance.fontSmoothing`.
+    private static let previewDomain = "com.cmuxterm.app.fontSmoothingPreview"
+    private static let previewKey = "smoothsStems"
 
-    /// ``apply(_:to:)`` to the app's defaults, for a settings change while the app runs: when
-    /// ``chrome`` changes, every ``ChromeLabel`` and ``ChromeTextLayer`` in the app's windows draws
-    /// again in it (``GlyphMask/weight(of:smoothing:)`` keys their images by it).
+    /// The smoothing of the text cmux draws into its own bitmaps (``GlyphMask``: ``ChromeLabel``,
+    /// ``ChromeTextLayer``, so the sidebar, tabs, palette and most chrome), which follows
+    /// `appearance.fontSmoothing` live (including previews), as web pages do.
+    ///
+    /// It returns the active preview override if one is in flight, else reads the app's defaults now,
+    /// where ``apply(_:to:)`` writes the setting at launch and on each change: at launch it is
+    /// ``current``; after a change it is the new value, while stock AppKit text keeps ``current``
+    /// until a restart (https://github.com/manaflow-ai/cmux/issues/44844).
+    public static var chrome: ProcessFontSmoothing {
+        if let value = UserDefaults.standard.volatileDomain(forName: previewDomain)[previewKey] as? NSNumber {
+            return ProcessFontSmoothing(smoothsStems: value.intValue != 0)
+        }
+        return ProcessFontSmoothing(defaults: .standard)
+    }
+
+    private static func setPreview(_ smoothing: ProcessFontSmoothing?) {
+        UserDefaults.standard.removeVolatileDomain(forName: previewDomain)
+        if let smoothing {
+            UserDefaults.standard.setVolatileDomain([previewKey: smoothing.smoothsStems ? 2 : 0], forName: previewDomain)
+        }
+    }
+
+    /// The smoothing `mode` produces without writing `defaults`: `.antialiased` off, `.subpixel` on,
+    /// and `.auto` the Mac's global `AppleFontSmoothing` choice (ignoring any saved app override).
+    public static func resolved(_ mode: FontSmoothing, defaults: UserDefaults = .standard) -> ProcessFontSmoothing {
+        switch mode {
+        case .antialiased:
+            return ProcessFontSmoothing(smoothsStems: false)
+        case .subpixel:
+            return ProcessFontSmoothing(smoothsStems: true)
+        case .auto:
+            let global = defaults.persistentDomain(forName: UserDefaults.globalDomain)?[defaultsKey] as? NSNumber
+            return ProcessFontSmoothing(smoothsStems: global.map { $0.intValue != 0 } ?? true)
+        }
+    }
+
+    /// Previews `mode` live for chrome text without writing persistent `UserDefaults`: when ``chrome``
+    /// changes, every ``ChromeLabel``, ``ChromeTextLayer``, and ``FontSmoothingRefreshable`` in the
+    /// app's windows draws again in it. Call ``endPreview()`` or ``applyLive(_:)`` when the preview ends.
+    ///
+    /// - Returns: the smoothing chrome text now draws with.
+    @MainActor @discardableResult
+    public static func previewLive(_ mode: FontSmoothing) -> ProcessFontSmoothing {
+        let before = chrome
+        let after = resolved(mode)
+        setPreview(after)
+        if after != before { ChromeTextRefresh.all() }
+        return after
+    }
+
+    /// Ends any active ``previewLive(_:)`` and restores ``chrome`` to the saved defaults, redrawing
+    /// chrome text if the smoothing changed.
+    ///
+    /// - Returns: the smoothing chrome text now draws with.
+    @MainActor @discardableResult
+    public static func endPreview() -> ProcessFontSmoothing {
+        let before = chrome
+        setPreview(nil)
+        let after = chrome
+        if after != before { ChromeTextRefresh.all() }
+        return after
+    }
+
+    /// ``apply(_:to:)`` to the app's defaults, for a settings change while the app runs: clears any
+    /// preview override, writes the defaults, and when ``chrome`` changes, every ``ChromeLabel``,
+    /// ``ChromeTextLayer``, and ``FontSmoothingRefreshable`` in the app's windows draws again in it
+    /// (``GlyphMask/weight(of:smoothing:)`` keys their images by it).
     ///
     /// - Returns: the smoothing chrome text now draws with.
     @MainActor @discardableResult
     public static func applyLive(_ mode: FontSmoothing) -> ProcessFontSmoothing {
         let before = chrome
+        setPreview(nil)
         let after = apply(mode, to: .standard)
         if after != before { ChromeTextRefresh.all() }
         return after
+    }
+
+    /// Applies ``chrome`` font smoothing to a Core Graphics drawing context (`draw(_:)`).
+    public static func apply(to context: CGContext) {
+        context.setAllowsFontSmoothing(true)
+        context.setShouldSmoothFonts(chrome.smoothsStems)
     }
 
     /// Writes `mode` for AppKit to read at its first text draw, and returns what text then draws.

@@ -213,7 +213,7 @@ struct DaemonRestartTests {
         #expect(Self.shown("daemon.restart", in: view) != nil)
 
         try Self.pressRestart(view)
-        let status = { Self.control("daemon.recoveryStatus", in: view, as: NSTextField.self) }
+        let status = { Self.control("daemon.recoveryStatus", in: view, as: ChromeLabel.self) }
         await Self.wait {
             standIn.ensures().contains { $0.contains("--replace-unresponsive") } && status()?.isHidden == false
         }

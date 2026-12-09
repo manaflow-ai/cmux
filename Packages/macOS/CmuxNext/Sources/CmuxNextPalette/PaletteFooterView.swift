@@ -17,7 +17,7 @@ final class PaletteFooterView: NSView {
     var onClose: (() -> Void)?
     /// A click on footer segment `index` (`PalettePageSpec.crumbs`).
     var onCrumb: ((Int) -> Void)?
-    private var crumbs: [(button: PaletteClickView, label: NSTextField)] = []
+    private var crumbs: [(button: PaletteClickView, label: PaletteLabel)] = []
 
     private let pageIcon = NSImageView()
     private let pageLabel = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
@@ -267,7 +267,7 @@ final class PaletteFooterView: NSView {
     /// to its plates, 5 after them (7 from the pill's round end for the last button). The label's capitals and the
     /// plates' legends center on the foot's middle, so every button shares one center line at every text size
     /// (#48512). Returns the button's left edge.
-    private func layoutButton(_ button: NSView, label: NSTextField, keys: PaletteKeycapsView, right: CGFloat, height: CGFloat) -> CGFloat {
+    private func layoutButton(_ button: NSView, label: PaletteLabel, keys: PaletteKeycapsView, right: CGFloat, height: CGFloat) -> CGFloat {
         let midY = bounds.midY
         let inset = PaletteText.textInset(label)
         // A Return label naming a long row truncates rather than pushing the page title out.

@@ -171,6 +171,10 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
                                        attributes: [.font: OmnibarStyle.font, .foregroundColor: NSColor.labelColor])
         let size = NSSize(width: min(ceil(label.size().width) + 8, 360), height: ceil(label.size().height) + 4)
         let image = NSImage(size: size, flipped: false) { rect in
+            let context = NSGraphicsContext.current?.cgContext
+            context?.saveGState()
+            defer { context?.restoreGState() }
+            if let context { ProcessFontSmoothing.apply(to: context) }
             label.draw(with: rect.insetBy(dx: 4, dy: 2), options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin])
             return true
         }

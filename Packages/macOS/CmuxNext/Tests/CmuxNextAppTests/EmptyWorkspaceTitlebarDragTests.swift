@@ -19,7 +19,7 @@ import Testing
         empty.failure = "refused"
         let shown = stack.arrangedSubviews.filter { !$0.isHidden }
         #expect(shown.count == 1)
-        #expect((shown.first as? NSTextField)?.stringValue.contains("refused") == true)
+        #expect((shown.first as? ChromeLabel)?.stringValue.contains("refused") == true)
     }
 
     @Test func aPressInTheEmptyWorkspacesTopRowMovesTheWindow() throws {

@@ -7,7 +7,7 @@ import CmuxNextFiles
 final class FileIconItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("FileIconItem")
     private let icon = NSImageView()
-    private let label = NSTextField(wrappingLabelWithString: "")
+    private let label = ChromeLabel(wrappingLabelWithString: "")
     private var thumbnailTask: Task<Void, Never>?
     private(set) var name: String?
 
@@ -35,7 +35,6 @@ final class FileIconItem: NSCollectionViewItem {
         ])
         view = root
         imageView = icon
-        textField = label
     }
 
     /// Shows `entry` at `size` points, starting a thumbnail when the type has one.

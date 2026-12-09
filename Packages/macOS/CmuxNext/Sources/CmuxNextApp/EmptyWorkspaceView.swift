@@ -18,7 +18,7 @@ final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
         }
     }
 
-    private let detailLabel = NSTextField(wrappingLabelWithString: "")
+    private let detailLabel = ChromeLabel(wrappingLabelWithString: "")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -42,7 +42,6 @@ final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
         detail.font = Typography.body
         detail.alignment = .center
         detail.isSelectable = true
-        detail.focusRingType = .none
         detail.isHidden = true
         detail.preferredMaxLayoutWidth = 520
 

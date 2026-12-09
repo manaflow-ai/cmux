@@ -108,7 +108,7 @@ public final class SettingsController {
     /// The launch's read (`readAtLaunch`), adopted by the first load.
     @ObservationIgnored private var launchRead: LaunchRead?
     /// Writes `appearance.fontSmoothing` to the app's defaults on each load (the app's controller only).
-    @ObservationIgnored private let appliesFontSmoothing: Bool
+    @ObservationIgnored let appliesFontSmoothing: Bool
     /// Writes `setSetting` validated and made, by dotted key (tests check
     /// that palette actions write through it).
     @ObservationIgnored var validatedWrites: [String: Int] = [:]
@@ -557,13 +557,9 @@ public final class SettingsController {
             previewSnapshot = nil
             // The look's own font files first, so the families it names resolve as it applies.
             themeFonts.use(loaded.themes.overlay?.fontFiles ?? [])
+            // Update chrome font smoothing first so `WebTheme` reads the new `ProcessFontSmoothing.chrome`.
+            if appliesFontSmoothing { ProcessFontSmoothing.applyLive(loaded.snapshot.fontSmoothing) }
             var problems = applier.apply(loaded.snapshot)
-            // For the next launch: AppKit keeps this launch's text weight (ProcessFontSmoothing).
-            // The chrome text cmux draws itself (the sidebar, tabs) takes the new weight now, as
-            // web pages do (https://github.com/manaflow-ai/cmux/issues/44844).
-            if appliesFontSmoothing {
-                ProcessFontSmoothing.applyLive(loaded.snapshot.fontSmoothing)
-            }
             let effective = loaded.effective
             // Each observed value is written only when it changed (`update`): an edit of one key of the file
             // re-runs the readers of what that edit changed, not every reader of the settings. Readers of one
@@ -590,6 +586,8 @@ public final class SettingsController {
             update(\.diagnostics, to: problems)
             file.managedGuard.update(effective.managedKeys)
             reportManagedStatus(managed: loaded.inputs.managed, team: loaded.inputs.team, effective: effective)
+        } else if previewingKey == nil, appliesFontSmoothing {
+            ProcessFontSmoothing.endPreview()
         }
         loadCount += 1
         let ready = loadWaiters.filter { $0.count <= loadCount }

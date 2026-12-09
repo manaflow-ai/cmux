@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
@@ -140,7 +141,7 @@ struct SpaceSwitchRowViewsTests {
         window.contentView?.layoutSubtreeIfNeeded()
         block.updateLayer()
         window.contentView?.layoutSubtreeIfNeeded()
-        let line = try #require(block.subviews.compactMap { $0 as? NSTextField }.first, "the block has no line")
+        let line = try #require(block.subviews.compactMap { $0 as? ChromeLabel }.first, "the block has no line")
         try #require(line.frame.width == 200, "the line is \(line.frame.width) pt wide in a block of 200 pt")
         try #require(!block.needsLayout, "the block did not lay out")
         block.frame = NSRect(x: 0, y: 0, width: 120, height: 40)

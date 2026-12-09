@@ -22,7 +22,7 @@ final class SuggestionRowView: NSView {
     var textLeading: CGFloat = 33 { didSet { needsLayout = true } }
 
     let icon = NSImageView()
-    let label = NSTextField(labelWithString: "")
+    let label = ChromeLabel(labelWithString: "")
     private var tracking: NSTrackingArea?
     private var title = ""
     private var detail = ""
@@ -48,7 +48,8 @@ final class SuggestionRowView: NSView {
         layer?.cornerCurve = .continuous
         icon.imageScaling = .scaleNone
         label.lineBreakMode = .byTruncatingTail
-        label.cell?.truncatesLastVisibleLine = true
+        label.maximumNumberOfLines = 1
+        label.truncatesLastVisibleLine = true
         addSubview(icon)
         addSubview(label)
 

@@ -175,6 +175,10 @@ extension VerticalTabListView {
 
     private func drawTitle(_ title: String, font: NSFont, color: NSColor, in rect: CGRect) {
         guard rect.width > 4 else { return }
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         let text = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])

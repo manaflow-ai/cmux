@@ -9,7 +9,7 @@ import CmuxNextIcons
 /// targets, actions, and accessibility without letting AppKit draw a stock `.inline` bezel or
 /// double-chevron indicator.
 @MainActor
-final class HomeChiefQuietPopUpButton: NSPopUpButton {
+final class HomeChiefQuietPopUpButton: NSPopUpButton, FontSmoothingRefreshable {
     /// Visible pill height (26pt, matching V3 `.sel { height: 26px }`) plus 1pt top/bottom shadow room.
     static let pillInset: CGFloat = 1
     static let pillHeight: CGFloat = 26
@@ -210,6 +210,10 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
             width: textRect.width,
             height: ceil(textSize.height)
         )
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        defer { context?.restoreGState() }
+        if let context { ProcessFontSmoothing.apply(to: context) }
         (text as NSString).draw(in: drawRect, withAttributes: attributes)
     }
 

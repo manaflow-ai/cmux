@@ -21,7 +21,7 @@ final class PermissionAppTile: NSView, NSDraggingSource {
         translatesAutoresizingMaskIntoConstraints = false
         let icon = NSImageView(image: image)
         icon.imageScaling = .scaleProportionallyUpOrDown
-        let name = NSTextField(labelWithString: Self.displayName(appURL))
+        let name = ChromeLabel(labelWithString: Self.displayName(appURL))
         name.font = .systemFont(ofSize: TypeScale.body, weight: TypeScale.emphasis)
         name.textColor = Palette.textPrimary
         let stack = NSStackView(views: [icon, name])

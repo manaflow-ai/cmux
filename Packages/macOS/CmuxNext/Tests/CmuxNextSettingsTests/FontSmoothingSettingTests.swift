@@ -1,5 +1,6 @@
+import CmuxNextActions
 import CmuxNextDesign
-import CmuxNextSettings
+@testable import CmuxNextSettings
 import Foundation
 import Testing
 
@@ -70,5 +71,50 @@ struct FontSmoothingSettingTests {
         #expect(reader.domain == ManagedPreferences.domain)
         #expect(ManagedPreferenceLocation.reader(keys: [], environment: [ManagedPreferences.fileOverrideKey: "/tmp/m.plist"])
             is PlistManagedPreferenceReader)
+    }
+
+    /// Previewing `appearance.fontSmoothing` (as Settings and Cmd+Shift+P do) updates `ProcessFontSmoothing.chrome`
+    /// live alongside `DesignSettings.fontSmoothing` without mutating `UserDefaults`, and `endPreview()` restores it.
+    @MainActor
+    @Test func previewAndEndPreviewUpdateChromeFontSmoothingLive() async throws {
+        let key = ProcessFontSmoothing.defaultsKey as CFString
+        let savedDefault = CFPreferencesCopyValue(key, kCFPreferencesCurrentApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        defer {
+            ProcessFontSmoothing.endPreview()
+            if let savedDefault {
+                UserDefaults.standard.set(savedDefault, forKey: ProcessFontSmoothing.defaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ProcessFontSmoothing.defaultsKey)
+            }
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "fs-preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "cmux.json")
+        try Data(#"{"appearance": {"fontSmoothing": "subpixel"}}"#.utf8).write(to: file)
+
+        let launch = SettingsController.readAtLaunch(file: CmuxConfigFile.LaunchFile(url: file, createdEmpty: false))
+        let design = DesignSettings()
+        let controller = SettingsController(
+            registry: ActionRegistry.standard(),
+            design: design,
+            fileURL: file,
+            managedReader: FixedManagedPreferenceReader(ManagedPreferences()),
+            launch: launch
+        )
+        await controller.reload()
+        #expect(design.fontSmoothing == .subpixel)
+        #expect(ProcessFontSmoothing.chrome.smoothsStems == true)
+
+        let descriptor = try #require(SettingsSchema.descriptor(for: FontSmoothingSetting.configPath))
+        let defaultsBeforePreview = UserDefaults.standard.integer(forKey: ProcessFontSmoothing.defaultsKey)
+        #expect(controller.preview(descriptor, .string("antialiased")))
+        #expect(design.fontSmoothing == .antialiased)
+        #expect(ProcessFontSmoothing.chrome.smoothsStems == false)
+        #expect(UserDefaults.standard.integer(forKey: ProcessFontSmoothing.defaultsKey) == defaultsBeforePreview)
+
+        controller.endPreview()
+        #expect(design.fontSmoothing == .subpixel)
+        #expect(ProcessFontSmoothing.chrome.smoothsStems == true)
     }
 }

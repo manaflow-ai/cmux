@@ -14,7 +14,7 @@ import CmuxNextDesign
 public final class DaemonConnectingView: NSView {
     let mark = LaunchMarkView()
     private let titleLabel = ChromeLabel(labelWithString: "")
-    private let detailLabel = NSTextField(wrappingLabelWithString: "")
+    private let detailLabel = ChromeLabel(wrappingLabelWithString: "")
     private let copyDetailsButton = ThemedBezelButton(title: "", target: nil, action: nil)
     private let recoveryControls: DaemonRecoveryControls?
     private let recovery: DaemonRecovery?
@@ -52,7 +52,6 @@ public final class DaemonConnectingView: NSView {
         detailLabel.alignment = .center
         detailLabel.maximumNumberOfLines = 4
         detailLabel.isSelectable = true
-        detailLabel.focusRingType = .none
         copyDetailsButton.title = DaemonRecoveryStrings.copyDetails
         copyDetailsButton.controlSize = .small
         copyDetailsButton.target = self
