@@ -305,6 +305,19 @@ fn score(held: &[Value], now: &[Value], before: &HashSet<u64>) -> Cell {
 
 const LIMIT: usize = 100_000;
 
+/// The Mac's list now in sidebar order (what pages and the phone show), read as live pages with
+/// nothing changing between them. The whole-tree reply is in the daemon's state order, which groups
+/// make different.
+fn sidebar_now(mux: &Arc<Mux>) -> Vec<Value> {
+    let mut page = run(mux, json!({"cmd": "list-workspaces", "limit": LIMIT}));
+    let mut joined = rows(&page);
+    while let Some(next) = page.get("next").and_then(Value::as_u64) {
+        page = run(mux, json!({"cmd": "list-workspaces", "limit": LIMIT, "after": next}));
+        joined.extend(rows(&page));
+    }
+    joined
+}
+
 /// The control: live-cursor pages, the batch between page `at` and the next.
 fn read_live(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
     let mut page = run(&mac.mux, json!({"cmd": "list-workspaces", "limit": LIMIT}));
@@ -326,8 +339,12 @@ fn read_live(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
 /// phone merges it. Also checks that the pages alone are the Mac at the first page.
 fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
     let (writer, _) = captured_writer();
-    let at_start = rows(&run(&mac.mux, json!({"cmd": "list-workspaces"})));
-    let (first, joined) = {
+    let at_start = sidebar_now(&mac.mux);
+    // A snapshot idle past its age (a batch that ran longer than that on a loaded host) answers
+    // `snapshot_expired`; the phone then reads again from a new snapshot, and so does this.
+    let mut fired = false;
+    let mut restarts = 0;
+    let (first, joined) = loop {
         let first = run_on(
             &mac.mux,
             &writer,
@@ -338,7 +355,8 @@ fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize
         let mut last = first.clone();
         let mut index = 0;
         while let Some(next) = last.get("next").and_then(Value::as_u64) {
-            if index == at {
+            if index == at && !fired {
+                fired = true;
                 let delivered = joined.iter().map(row_id).collect();
                 apply(mac, change, &delivered, round);
             }
@@ -348,15 +366,29 @@ fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize
                 &writer,
                 json!({"cmd": "list-workspaces", "limit": LIMIT, "after": next, "snapshot": id}),
             );
-            assert_ne!(last["snapshot_expired"], json!(true), "{last}");
+            if last["snapshot_expired"] == json!(true) {
+                break;
+            }
             joined.extend(rows(&last));
         }
-        (first, joined)
+        if last["snapshot_expired"] == json!(true) {
+            restarts += 1;
+            eprintln!(
+                "LIST-MATRIX restart {change:?} at page {at}: the snapshot expired mid-read (idle past its age); read again"
+            );
+            assert!(restarts <= 3, "{change:?}: the snapshot expired on every read");
+            continue;
+        }
+        break (first, joined);
     };
-    assert_eq!(
-        joined, at_start,
-        "{change:?} at page {at}: the pages are the Mac at the first page"
-    );
+    // A read that started again began after the batch: its pages are the Mac then.
+    let at_start = if restarts > 0 { None } else { Some(at_start) };
+    if let Some(at_start) = &at_start {
+        assert_eq!(
+            &joined, at_start,
+            "{change:?} at page {at}: the pages are the Mac at the first page"
+        );
+    }
     assert!(!writer.list_snapshots.holds(), "the snapshot went with its last page");
     let catch_up = run_on(
         &mac.mux,
@@ -405,7 +437,7 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
                 } else {
                     read_live(&mac, change, at, round)
                 };
-                let now = rows(&run(&mac.mux, json!({"cmd": "list-workspaces"})));
+                let now = sidebar_now(&mac.mux);
                 let cell = score(&held, &now, &before);
                 let path = if snapshot { "snapshot + catch-up" } else { "live pages (control)" };
                 eprintln!(

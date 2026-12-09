@@ -290,6 +290,7 @@ actor PagingMatrixMac: LinkChannel {
             data["groups"] = held.groups.enumerated().map { ["id": $0.element, "name": $0.element, "index": $0.offset] }
         } else {
             rows = order
+            cut = nil
             data["groups"] = groupsJSON
         }
         let end = min(rows.count, after + min(limit, perPage))
