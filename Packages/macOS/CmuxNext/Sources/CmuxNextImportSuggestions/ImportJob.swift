@@ -1,5 +1,6 @@
 public import CmuxNextBrowserImport
 public import Foundation
+import os
 
 /// One import a card started, kept on disk after every step so it survives
 /// a quit or crash: a browser import is one step per profile; the other
@@ -154,6 +155,29 @@ public nonisolated struct ImportJobLedger: Codable, Sendable, Equatable {
 
     public init(jobs: [ImportJob] = []) {
         self.jobs = jobs
+    }
+
+    /// Each job alone: one this build cannot read (a source it no longer has, as AutoCloud after #76577) is
+    /// dropped, never the whole ledger with every other job's progress.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try container.decode(Int.self, forKey: .schema)
+        jobs = try container.decode([Readable].self, forKey: .jobs).compactMap(\.job)
+    }
+
+    private enum CodingKeys: String, CodingKey { case schema, jobs }
+
+    private struct Readable: Decodable {
+        let job: ImportJob?
+        init(from decoder: any Decoder) throws {
+            do {
+                job = try ImportJob(from: decoder)
+            } catch {
+                job = nil
+                Logger(subsystem: "com.cmuxterm.app.next", category: "import")
+                    .error("import ledger: dropped a job it cannot read: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     public func job(_ id: String) -> ImportJob? { jobs.first { $0.id == id } }
