@@ -810,7 +810,7 @@ fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
                 paths,
                 target,
                 deadline,
-                &mut super::first_ready::Machine,
+                &mut super::first_ready::Machine(paths),
                 // As [`check`]: commit from the last [`stopped`] look on; a stop flips nothing.
                 || {
                     let commit = Committing::enter();
@@ -991,7 +991,7 @@ fn check_inner(
     let Some(target) = channel::local_target() else {
         return Outcome::Off(format!("no build for {}", channel::local_platform()));
     };
-    let payload = match read_channel() {
+    let payload = match read_channel(paths) {
         Ok(payload) => payload,
         Err(e) => return Outcome::Failed(e),
     };
@@ -1106,7 +1106,7 @@ pub fn adopt(paths: &Paths) -> Outcome {
     let Some(target) = channel::local_target() else {
         return Outcome::Off(format!("no build for {}", channel::local_platform()));
     };
-    let payload = match read_channel() {
+    let payload = match read_channel(paths) {
         Ok(payload) => payload,
         Err(e) => return Outcome::Failed(e),
     };
@@ -1367,9 +1367,17 @@ fn free_bytes(path: &Path) -> Option<u64> {
 /// Last verified channel ([`channel::Cache`]).
 static CHANNEL_CACHE: Mutex<channel::Cache> = Mutex::new(channel::Cache::new());
 
-/// Conditional GET, verified now.
-pub(super) fn read_channel() -> Result<channel::Payload, String> {
-    read_channel_from(&CHANNEL_CACHE, CHANNEL_URL, "=https", &channel::trusted_keys(), now())
+/// Conditional GET, verified now against the machine's persistent PQ ratchet.
+pub(super) fn read_channel(paths: &Paths) -> Result<channel::Payload, String> {
+    let ratchet = paths.at(super::STATE_DIR).join("pq-ratchet.json");
+    read_channel_from_with_ratchet(
+        &CHANNEL_CACHE,
+        CHANNEL_URL,
+        "=https",
+        &channel::trusted_keys(),
+        now(),
+        Some(&ratchet),
+    )
 }
 
 /// Room for the status line and headers `--include` puts before the body.
@@ -1377,12 +1385,24 @@ const HEAD_MAX_BYTES: u64 = 32 << 10;
 
 /// Conditional GET over `proto`; [`channel::Cache::take`] verifies a file or
 /// 304. Cache unlocked during GET.
+#[cfg(test)]
 pub(super) fn read_channel_from(
     cache: &Mutex<channel::Cache>,
     url: &str,
     proto: &str,
     keys: &[(String, [u8; 32])],
     now: u64,
+) -> Result<channel::Payload, String> {
+    read_channel_from_with_ratchet(cache, url, proto, keys, now, None)
+}
+
+fn read_channel_from_with_ratchet(
+    cache: &Mutex<channel::Cache>,
+    url: &str,
+    proto: &str,
+    keys: &[(String, [u8; 32])],
+    now: u64,
+    ratchet_path: Option<&Path>,
 ) -> Result<channel::Payload, String> {
     let (etag, last_modified) = cache.lock().unwrap_or_else(|e| e.into_inner()).validators();
     let mut headers = Vec::new();
@@ -1399,7 +1419,7 @@ pub(super) fn read_channel_from(
     cache
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take(answer, keys, now)
+        .take_at(answer, keys, now, ratchet_path)
         .map_err(|e| format!("refusing {url}: {e}"))
 }
 

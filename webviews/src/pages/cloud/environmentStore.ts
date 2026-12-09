@@ -74,6 +74,7 @@ const refusals: Record<string, EnvironmentState["error"]> = {
   // The app saves an environment only on the person's own click (AgentPaneModel's cloud.environment gate);
   // a click another process posted is refused. Say so, instead of the generic "try again" that hides why.
   "transport.gesture_required": "click",
+  "cmux.settings.user_only": "click",
 };
 
 /** One draft for every entry point; stale reads never resurrect a closed or different editor. */
@@ -197,13 +198,22 @@ export class EnvironmentStore {
         this.error("file");
     }
   }
-  async save() {
+  async save({
+    stayOpen = false,
+    silentInvalid = false,
+    silentGesture = false,
+  }: { stayOpen?: boolean; silentInvalid?: boolean; silentGesture?: boolean } = {}): Promise<boolean> {
     const { original, draft, saving } = this.state;
-    if (!original || !draft || saving) return;
+    if (!original || !draft || saving) return false;
     const invalid = validateEnvironment(draft, { routes: secretRoutesSupported(original) });
-    if (invalid) return this.error(invalid);
-    if (draft.secrets.some((row) => !row.value && !original.secrets.some((secret) => secret.name === row.name)))
-      return this.error("secret");
+    if (invalid) {
+      if (!silentInvalid) this.error(invalid);
+      return false;
+    }
+    if (draft.secrets.some((row) => !row.value && !original.secrets.some((secret) => secret.name === row.name))) {
+      if (!silentInvalid) this.error("secret");
+      return false;
+    }
     if (
       draft.secrets.some((row) =>
         secretNeedsValue(
@@ -211,27 +221,51 @@ export class EnvironmentStore {
           original.secrets.find((secret) => secret.name === row.name),
         ),
       )
-    )
-      return this.error("retype");
+    ) {
+      if (!silentInvalid) this.error("retype");
+      return false;
+    }
     const patch = environmentPatch(original, draft);
-    if (!Object.keys(patch).length) return this.close();
+    if (!Object.keys(patch).length) {
+      if (!stayOpen) this.close();
+      return false;
+    }
+    const generation = this.generation;
+    const revisionAtStart = this.draftRevision;
     this.set({ saving: true, error: undefined });
     try {
       const reply = await this.client.update(original.id, patch);
+      if (generation !== this.generation) return false;
       if (droppedRoutes(patch, reply).length) {
         // The service saved the value but not where it goes: it is a plain variable on the machine now. Keep
         // the sheet open on what is stored, so the person sees it and can remove it; never report success.
         // No automatic removal: a second write to a service that just misread the first is no safer.
-        return this.set({ saving: false, original: reply, draft: environmentDraft(reply), error: "dropped" });
+        this.set({ saving: false, original: reply, draft: environmentDraft(reply), error: "dropped" });
+        return false;
+      }
+      if (stayOpen) {
+        const nextDraft =
+          this.draftRevision === revisionAtStart
+            ? {
+                ...draft,
+                secrets: draft.secrets.map((row) => (row.value ? { ...row, value: "" } : row)),
+              }
+            : this.state.draft;
+        this.set({ saving: false, original: reply, draft: nextDraft, error: undefined });
+        return true;
       }
       this.set({ saving: false });
       this.close();
+      return true;
     } catch (error) {
+      if (generation !== this.generation) return false;
       const code = error instanceof Object && "code" in error ? error.code : undefined;
+      const mapped = (typeof code === "string" && Object.hasOwn(refusals, code) && refusals[code]) || "save";
       this.set({
         saving: false,
-        error: (typeof code === "string" && Object.hasOwn(refusals, code) && refusals[code]) || "save",
+        error: silentGesture && mapped === "click" ? undefined : mapped,
       });
+      return false;
     }
   }
 }

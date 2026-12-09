@@ -159,7 +159,7 @@ struct NewTerminalStartInheritanceTests {
         services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
             WorkspaceSnapshot(id: 1, key: nil, name: "page-only", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [page])])]),
             WorkspaceSnapshot(id: 2, key: nil, name: "with-terminal", screens: [
-                ScreenSnapshot(id: 2, layout: .split(axis: .horizontal, ratio: 0.5, first: .leaf(2), second: .leaf(3)),
+                ScreenSnapshot(id: 2, layout: .split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(2), b: .leaf(3)),
                                panes: [PaneSnapshot(id: 2, tabs: [terminal]), PaneSnapshot(id: 3, tabs: [browser])]),
             ]),
         ]))

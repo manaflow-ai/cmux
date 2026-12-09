@@ -68,18 +68,6 @@ nonisolated enum HomeChiefCardRules {
         return (try? HomeRules.call("chief_settings.popupItems", request)) ?? Popup(items: [], selected: 0)
     }
 
-    private struct MenuRequest: Encodable {
-        var entries: [HomeChiefModelMenu.WireEntry]
-        var current: String?
-        var strings = HomeChiefRuleStrings()
-    }
-
-    /// The Model popup's selected index ("Default" is 0; headers count).
-    static func modelMenuSelected(_ menu: HomeChiefModelMenu, current: String?) -> Int {
-        let request = MenuRequest(entries: menu.entries.map(HomeChiefModelMenu.WireEntry.init), current: current)
-        return (try? HomeRules.call("chief_settings.modelMenuSelected", request)) ?? 0
-    }
-
     // MARK: Computer picker
 
     private struct Machine: Encodable {
@@ -227,14 +215,5 @@ nonisolated enum HomeChiefCardRules {
 
     static func profileControl(_ state: ControlState) -> ProfileControl {
         (try? HomeRules.call("chief_settings.profileControl", state)) ?? ProfileControl(barHidden: true, takesInput: false)
-    }
-}
-
-nonisolated extension HomeChiefModelMenu.WireEntry {
-    init(_ entry: HomeChiefModelMenu.Entry) {
-        switch entry {
-        case .header(let title): self.init(kind: "header", title: title, value: nil, detail: nil)
-        case .model(let item): self.init(kind: "model", title: item.title, value: item.value, detail: item.detail)
-        }
     }
 }

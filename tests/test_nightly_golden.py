@@ -88,6 +88,26 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(gh.call_args.args[0], f"repos/o/r/statuses/{sha}")
         self.assertEqual(move.call_args_list, [mock.call("o/r", sha)] * 2)
 
+    def test_verdict_can_record_status_and_advance_the_ref_separately(self):
+        sha = "c" * 40
+        source = ["--repo", "o/r", "--sha", sha]
+        with mock.patch.object(golden, "gh_call", return_value=True) as gh, \
+                mock.patch.object(golden, "move_golden", return_value=True) as move:
+            self.assertEqual(golden.main(["record", *source, "--result", "success", "--defer-ref"]), 0)
+            self.assertEqual(gh.call_args.args[0], f"repos/o/r/statuses/{sha}")
+            self.assertIn("state=success", gh.call_args.args)
+            move.assert_not_called()
+            self.assertEqual(golden.main(["advance-ref", *source]), 0)
+        move.assert_called_once_with("o/r", sha)
+        gh.assert_called_once()
+
+    def test_advancing_the_ref_requires_a_full_commit_sha(self):
+        with mock.patch.object(golden, "move_golden") as move, mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit) as exit:
+                golden.main(["advance-ref", "--sha", "feat-cmux-next"])
+            self.assertEqual(exit.exception.code, 2)
+        move.assert_not_called()
+
     def test_the_compact_diagnostic_is_used_without_a_log(self):
         line = "-" + golden.error_line(SWIFT_ERROR)
         sha = "a" * 40
@@ -189,8 +209,18 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(self.pushes, [])
 
+    def test_push_ref_fetches_without_a_depth_into_a_full_clone(self):
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=False), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        fetch = run.call_args_list[0].args[0]
+        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "https://github.com/o/r.git", self.A])
+
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=True), \
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
@@ -246,17 +276,21 @@ class GhCallTest(unittest.TestCase):
         nap.assert_called_once_with(7)
 
     def test_another_failure_is_not_retried(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "HTTP 422 Validation Failed")) as run, \
-                mock.patch.object(golden.time, "sleep") as nap:
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
-        self.assertEqual(run.call_count, 1)
-        nap.assert_not_called()
+        for error in ("HTTP 422 Validation Failed", "HTTP 403 Resource not accessible by integration"):
+            with self.subTest(error=error), \
+                    mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, error)) as run, \
+                    mock.patch.object(golden.time, "sleep") as nap:
+                self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
+                run.assert_called_once()
+                nap.assert_not_called()
 
     def test_the_wait_is_bounded(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")), \
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
                 mock.patch.object(golden, "rate_reset_in", return_value=3600), \
-                mock.patch.object(golden.time, "sleep"):
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=0))
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=10))
+        run.assert_called_once()
+        nap.assert_not_called()
 
 
 class GhRunTransientTest(unittest.TestCase):
@@ -368,12 +402,18 @@ class WorkflowWiringTest(unittest.TestCase):
         names = [step.get("name", "") for step in job["steps"]]
         asks = [i for i, step in enumerate(job["steps"]) if "cmux-tui-tree-request.yml" in step.get("run", "")]
         self.assertEqual(len(asks), 1, names)
-        self.assertGreater(asks[0], names.index("Record the verdict and alert on a failure"))
+        record = names.index("Record the verdict and alert on a failure")
+        advance = names.index("Advance the golden compile ref")
+        self.assertLess(record, asks[0])
+        self.assertLess(asks[0], advance)
+        self.assertIn("--defer-ref", job["steps"][record]["run"])
         step = job["steps"][asks[0]]
         self.assertIn('-f commit="$BUILD_SHA"', step["run"])
         self.assertIn("--ref feat-cmux-next", step["run"])
         self.assertIn("needs.compile.outputs.result == 'success'", step["if"])
         self.assertIn("steps.identity.outcome == 'success'", step["if"])
+        self.assertEqual(job["steps"][advance]["if"], step["if"])
+        self.assertIn('advance-ref --sha "$BUILD_SHA"', job["steps"][advance]["run"])
         self.assertIn("refs/heads/feat-cmux-next", job["if"])  # never from a PR branch's proof dispatch
         self.assertTrue(step.get("continue-on-error"))  # a refused request never reds the compile
         request = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-tree-request.yml").read_text())
@@ -389,7 +429,13 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertNotIn("needs", compile_job)
         self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
-        self.assertEqual(compile_job["permissions"], {"contents": "read", "statuses": "write"})
+        # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
+        self.assertEqual(compile_job["permissions"], {"actions": "write", "contents": "read", "statuses": "write"})
+        actions_uses = [step.get("name") for step in compile_job["steps"] if "gh workflow run" in step.get("run", "")]
+        self.assertEqual(actions_uses, ["Wake main's nightly-next tick for the golden commit"])
+        wake = next(step for step in compile_job["steps"] if step.get("name") == actions_uses[0])
+        self.assertIn("--ref main -f ready_sha=\"$BUILD_SHA\"", wake["run"])
+        self.assertTrue(wake.get("continue-on-error"))
         for step in compile_job["steps"]:
             self.assertNotIn("nightly_golden.py record", step.get("run", ""))
             self.assertNotIn("create-github-app-token", step.get("uses", ""))

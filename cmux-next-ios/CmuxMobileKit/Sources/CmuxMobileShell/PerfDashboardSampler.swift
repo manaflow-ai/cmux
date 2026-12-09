@@ -412,6 +412,23 @@ final class PerfDashboardCore: Sendable {
         }
     }
 
+    /// The frame interval the display link kept in this window: `nominal` (what the link said the
+    /// next frame was due in), unless the ticks came at a steady whole multiple of it. On a screen
+    /// where nothing moves, iOS calls the link at 30 Hz while it still names a 60 Hz target: an
+    /// iPhone 16 Plus reported 239 idle seconds as "30 fps of 60, 30 dropped, 500 ms late a second,
+    /// longest frame 33.3 ms" with its main thread at 1 to 4 percent (2026-12-07). Those are not
+    /// drops: no frame was late, the link was called half as often. A window counts as a steady
+    /// slower cadence when nine in ten of its gaps are within a tenth of its median gap and the
+    /// median is two or more frames; a window with real hitches in it keeps the nominal interval.
+    static func cadence(of intervals: [Double], nominal: Double) -> Double {
+        guard nominal > 0.001, intervals.count >= 8 else { return nominal }
+        let median = intervals.sorted()[intervals.count / 2]
+        let multiple = (median / nominal).rounded()
+        guard multiple >= 2, abs(median - multiple * nominal) < nominal * 0.2 else { return nominal }
+        let steady = intervals.filter { abs($0 - median) < median * 0.1 }.count
+        return steady * 10 >= intervals.count * 9 ? median : nominal
+    }
+
     func count(_ name: String, _ by: Double) {
         let key = String(name.prefix(64))
         state.withLock { state in
@@ -460,7 +477,8 @@ final class PerfDashboardCore: Sendable {
 
         // Frames: the gaps between display-link ticks on the main run loop (common modes), summed with
         // the same math as the frame log (a hitch is a gap over 1.5 frames; hitch time is the time late).
-        let stats = FrameIntervalStats(label: "perf", intervals: window.intervals, expected: window.expected)
+        let expected = Self.cadence(of: window.intervals, nominal: window.expected)
+        let stats = FrameIntervalStats(label: "perf", intervals: window.intervals, expected: expected)
         var stall50 = 0
         var stall250 = 0
         for interval in window.intervals {
@@ -489,7 +507,7 @@ final class PerfDashboardCore: Sendable {
             ] as [String: Any],
             "frames": [
                 "fps": round2(Double(stats.frames) / window.elapsed),
-                "targetFps": round2(window.expected > 0 ? 1 / window.expected : 0),
+                "targetFps": round2(expected > 0 ? 1 / expected : 0),
                 "dropped": stats.droppedFrames,
                 "hitchMsPerS": round2(stats.hitchMsPerSecond),
                 "longestMs": round2(stats.maxMs),
