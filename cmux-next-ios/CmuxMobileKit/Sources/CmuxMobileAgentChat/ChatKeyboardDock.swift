@@ -1430,7 +1430,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
             list.prepareTop()
             view.layoutIfNeeded()
-            scroll(to: CGPoint(x: 0, y: -pinnedTop), animated: animated)
+            // The top of the rows held: with room kept above them for turns not held
+            // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
+            scroll(to: CGPoint(x: 0, y: list.layout.room.before - pinnedTop), animated: animated)
             // Turns before the first one shown are still to come: the jump goes on to them.
             topIntent = list.readOlderForTop()
             topIntentOldest = list.oldestTurnShown
@@ -1460,7 +1462,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             topIntent = false
             return
         }
-        let top = -pinnedTop
+        let top = list.layout.room.before - pinnedTop
         let oldest = list.oldestTurnShown
         if oldest != topIntentOldest, scrollView.contentOffset.y > top + 0.5 {
             // No animation: the rows that were at the top a moment ago are a page below now.
@@ -1481,7 +1483,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func landAtTop() {
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: -pinnedTop) }
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: list.layout.room.before - pinnedTop) }
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
     }
@@ -1713,7 +1715,8 @@ extension ChatTranscriptController {
                 if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
             },
             animateJumps: { [weak self] in self?.reducesMotion = { false } },
-            statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" })
+            statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" },
+            goesToTop: { [weak self] in self?.topIntent ?? false })
     }
 
     /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,

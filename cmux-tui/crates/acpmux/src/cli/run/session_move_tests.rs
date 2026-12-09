@@ -1187,7 +1187,9 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
 
     let (commit, bundle) = read_bundle(None, &c.top).unwrap();
     assert_eq!(commit, head);
-    let read = carry::snapshot(&|script, input| run_here(script, input), &c.top, true).unwrap();
+    let read =
+        carry::snapshot_excluding(&|script, input| run_here(script, input), &c.top, true, &[])
+            .unwrap();
     carry::check_base(&read, &commit).unwrap();
     let there = unbundle_folder("", top, branch, subdir, &commit, &bundle).unwrap();
     assert_eq!(Path::new(&there), target_home.join("scratch/demo/sub"));

@@ -13,7 +13,7 @@ export type JourneyFixture = {
   spare?: "report" | "none";
   exec?: "ok" | "unavailable";
   /** --preclaim-login with a fake cmux-tui; `receipt` is what its loginReceipt answer says. */
-  preclaim?: { receipt: boolean };
+  preclaim?: { receipt: boolean; noV1Warm?: boolean };
   /** CLAUDE_CODE_OAUTH_TOKEN; without one the login step is skipped. */
   login?: string;
   /**
@@ -80,7 +80,8 @@ export function runJourney(fixture: JourneyFixture): { steps: Step[]; probe: any
         "esac",
         "",
       ].join("\n"), { mode: 0o755 });
-      args.push("--preclaim-login", cmux);
+      // The fake platform still serves the retired v1 warm, so the warm's own paths stay covered.
+      args.push("--preclaim-login", cmux, ...(fixture.preclaim.noV1Warm ? [] : ["--v1-spare-warm"]));
     }
     writeFileSync(script, `import { main } from ${JSON.stringify(join(import.meta.dir, "cloud-journey.ts"))};
 const fixture = ${JSON.stringify({ spare: "report", exec: "ok", ...fixture })};
