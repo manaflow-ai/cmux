@@ -56,6 +56,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+// Unix-only, as its one caller is: apps' own stream ops (`apps/routing.rs`) run only where the
+// apps runtime does (`apps.rs` gates it to Unix).
+#[cfg(unix)]
 #[path = "app_terminal_attach.rs"]
 pub(crate) mod app_terminal_attach;
 
