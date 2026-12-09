@@ -7,7 +7,10 @@
 #  - --check-only with no release exits 1 and builds nothing (promotion still waits for the fast link);
 #  - no release, on the nightly's default path, compiles the checkout, seeds SwiftPM's cache under the pin URL,
 #    and rewrites the uncommitted pin to the last FFI-input commit, whose sources match HEAD (stale-in-pin cannot fire);
-#  - a published release is linked without compiling.
+#  - a published release is linked without compiling;
+#  - no release at the first poll starts the compile at once; the first of release and compile to finish is linked
+#    (a winning release stops the compile, a failed compile leaves the wait), and CMUX_NIGHTLY_APP_FFI_RACE=0 keeps
+#    the old order.
 set -euo pipefail
 # shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
@@ -139,4 +142,43 @@ out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=5 run)" || fail "the pin did not move: 
 # Already pinned to HEAD's FFI sources: nothing to do.
 out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 run)" || fail "an already current tree failed: $out"
 [[ "$out" == *"already pins cmux-app-ffi-$v2"* ]] || fail "no already line: $out"
+
+# The race (run 48254467498 waited 20 min for a release that never came, then compiled 8.5 min).
+git -C "$repo" checkout -q -- Packages
+rm -rf "$store"/* "$tmp/from-source-ran" "$stubdir"
+# No release: the compile starts at once and is linked as soon as it finishes, long before the wait ends.
+start=$SECONDS
+out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=120 CMUX_NIGHTLY_APP_FFI_BUILD="$stub" run)" || fail "the raced compile failed: $out"
+(( SECONDS - start < 30 )) || fail "the raced compile waited for the release window: $(( SECONDS - start )) s"
+[[ "$out" == *"the from-source compile finished first"* ]] || fail "no race notice: $out"
+[[ "$(pinned)" == "$v2 "* ]] || fail "the raced compile did not pin the FFI-input commit: $(pinned)"
+git -C "$repo" checkout -q -- Packages
+# A release that lands while the compile runs wins, and the compile is stopped.
+slow="$tmp/slow-build.sh"
+printf '%s\n' '#!/bin/bash' "echo started > '$tmp/slow-started'" 'sleep 60' "echo finished > '$tmp/slow-finished'" 'exit 0' > "$slow"
+chmod +x "$slow"
+( sleep 3; publish "$v2" "$sum1" ) &
+start=$SECONDS
+out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=120 CMUX_NIGHTLY_APP_FFI_BUILD="$slow" run)" || fail "the release did not win the race: $out"
+wait
+(( SECONDS - start < 30 )) || fail "the release waited for the compile: $(( SECONDS - start )) s"
+[[ -e "$tmp/slow-started" ]] || fail "the compile did not start while the release was awaited"
+[[ "$out" == *"stopped the from-source compile"* ]] || fail "the compile was not stopped: $out"
+[[ "$(pinned)" == "$v2 $sum1" ]] || fail "pin is not the release that won: $(pinned)"
+sleep 1; [[ ! -e "$tmp/slow-finished" ]] || fail "the stopped compile kept running"
+git -C "$repo" checkout -q -- Packages
+rm -rf "$store"/*
+# A compile that fails leaves the wait: a release that lands later is still taken.
+( sleep 3; publish "$v2" "$sum1" ) &
+out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=30 run)" || fail "a failed compile ended the wait: $out"
+wait
+[[ "$out" == *"from-source CCmuxAppFFI compile failed"* ]] || fail "no failed-compile warning: $out"
+[[ "$(pinned)" == "$v2 $sum1" ]] || fail "pin is not the later release: $(pinned)"
+# CMUX_NIGHTLY_APP_FFI_RACE=0 keeps the old order: nothing compiles while the release is awaited.
+git -C "$repo" checkout -q -- Packages
+rm -rf "$store"/* "$tmp/from-source-ran"
+( sleep 2; publish "$v2" "$sum1" ) &
+out="$(CMUX_NIGHTLY_APP_FFI_RACE=0 CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=30 run)" || fail "race off: the release was not taken: $out"
+wait
+[[ ! -e "$tmp/from-source-ran" ]] || fail "race off still compiled"
 echo "nightly-app-ffi-tip-pin: ok"
