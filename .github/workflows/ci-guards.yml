@@ -260,6 +260,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_overflow_switch_routes.py
 
+      - name: Validate small overflow reads ask the gate label first
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_overflow_gate_first.py
+
       - name: Validate the runner pools and their reconciler
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_pools.py
