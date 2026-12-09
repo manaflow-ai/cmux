@@ -440,14 +440,14 @@ class EvaluateTests(unittest.TestCase):
         host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [failed(f"ultra1-{POOL}")]}), now=NOW)
         self.assertEqual(host, "cmux15", why)
         # the newest outcome per host wins: cmux15 failed earlier, then built green
-        api = Api(runs, {7: [passed(f"cmux15-{POOL}")], 6: [failed(f"cmux15-{POOL}")]})
+        api = Api(runs, {7: [passed(f"{PRIMARY_HOST}-{POOL}")], 6: [failed(f"{PRIMARY_HOST}-{POOL}")]})
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, "cmux15", why)
         self.assertFalse(any("/runs/5/" in p for p in api.paths), "reads at most RECENT_DONE finished runs")
 
     def test_the_only_free_signer_is_picked_even_when_its_last_build_failed(self):
-        runners = fleet(cmux15_pool=runner(f"cmux15-{POOL}", status="offline"),
-                        cmux15_pool_1=runner(f"cmux15-{POOL}-1", status="offline"))
+        runners = fleet(**{f"{PRIMARY_HOST}_pool": runner(f"{PRIMARY_HOST}-{POOL}", status="offline"),
+                           f"{PRIMARY_HOST}_pool_1": runner(f"{PRIMARY_HOST}-{POOL}-1", status="offline")})
         host, pin, why = pick_mod.pick(runners, [], {"ultra1"})
         self.assertEqual(host, "ultra1", why)
         self.assertIn("no healthy signer is free", why)
@@ -466,7 +466,7 @@ class EvaluateTests(unittest.TestCase):
         """vars are read when the run starts and the pick runs after resolve (~13 min); runs 44990363506,
         44992267457 and 44993740115 (2026-11-22) read censuses 30, 36 and 23 min old, fell back every time and
         queued in one group: the second Mac never built. Busy comes from the live jobs listing, not the census."""
-        building = {1: [one("in_progress", f"cmux15-{POOL}")]}
+        building = {1: [one("in_progress", f"{PRIMARY_HOST}-{POOL}")]}
         for minutes in (23, 36, 45):
             with self.subTest(minutes=minutes):
                 environment = env() | {"CI_RUNNER_STATE": census(fleet(), NOW - dt.timedelta(minutes=minutes))}
