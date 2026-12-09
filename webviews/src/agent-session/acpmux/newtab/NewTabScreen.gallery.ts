@@ -249,7 +249,7 @@ type SuggestionRow = { type: string; title: string };
 /// folder that the session list names, then not, every quarter second, and a peer's scratch chat
 /// (`/tmp/acpmux-peer-scratch-…`) that is no folder to start in.
 const FLEET_FOLDER = "/Users/you/src/fleet-bench";
-const SCRATCH_FOLDER = "/tmp/acpmux-peer-scratch-1000-01a22de17fd372b69124b45b5346f3c9/fleet-bench-hetzner-1";
+const SCRATCH_FOLDER = "/tmp/acpmux-peer-scratch-1000-01a22de17fd372b69124b45b5346f3c9/fleet-bench-linux";
 const FLAP_MS = 250;
 /// Open pages that match "fleet", as in the recording: a pull request and two local dashboards.
 const FLEET_OMNIBAR = {
@@ -258,12 +258,12 @@ const FLEET_OMNIBAR = {
     {
       id: "tab-fleet-pr",
       kind: "browser",
-      title: "fleet rule lints: clear the keychain base reds",
+      title: "fleet dashboard: fix the flaky runner check",
       detail: "github.com/manaflow-ai/cmux",
       icon: SITE_ICON,
     },
-    { id: "tab-fleet-8799", kind: "browser", title: "http://127.0.0.1:8799/?rt=c#fleet", detail: "127.0.0.1:8799" },
-    { id: "tab-fleet-18478", kind: "browser", title: "http://127.0.0.1:18478/#fleet", detail: "127.0.0.1:18478" },
+    { id: "tab-fleet-local", kind: "browser", title: "http://127.0.0.1:8080/#fleet", detail: "127.0.0.1:8080" },
+    { id: "tab-fleet-status", kind: "browser", title: "http://127.0.0.1:3000/#fleet", detail: "127.0.0.1:3000" },
   ],
 };
 const flappingChats = (withFleet: boolean): AcpmuxSnapshot =>
@@ -272,7 +272,7 @@ const flappingChats = (withFleet: boolean): AcpmuxSnapshot =>
       ...manySessions(3),
       session({
         sessionId: "gallery-scratch",
-        title: "fleet bench on hetzner-1",
+        title: "fleet bench on a Linux peer",
         harness: "codex",
         cwd: SCRATCH_FOLDER,
       }),

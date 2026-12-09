@@ -1,5 +1,5 @@
 // Leo 2026-12-08, with a recording: "the composer search area seems to sometimes have these errant
-// suggestions flicker in and out of suggestion". With "fleet" typed, a "Codex (sr2) in
+// suggestions flicker in and out of suggestion". With "fleet" typed, a "Codex in
 // /tmp/acpmux-peer-scratch-…" start came and went every quarter to half second while nothing was
 // typed; every row under it moved, so the highlighted "Search the web" row jumped under the pointer.
 import { expect, test } from "bun:test";
@@ -84,9 +84,9 @@ test("new text shows its own rows at once", () => {
   expect(keys(state)).toEqual(["ask", "search"]);
 });
 
-const scratch = "/tmp/acpmux-peer-scratch-1000-01a22de17fd372b69124b45b5346f3c9/fleet-bench-hetzner-1";
+const scratch = "/tmp/acpmux-peer-scratch-1000-01a22de17fd372b69124b45b5346f3c9/fleet-bench-linux";
 const macScratch =
-  "/private/var/folders/px/zdjbrf050bs5yx788x4lf00w0000gn/T/acpmux-peer-scratch-501-01a22de4e28d7007b1090da234d89614/fleet-bench-air-blue";
+  "/private/var/folders/ab/cdef0123456789/T/acpmux-peer-scratch-501-01a22de4e28d7007b1090da234d89614/fleet-bench-mac";
 const session = (sessionId: string, cwd: string, extra: Partial<AcpmuxSessionEntry> = {}) =>
   ({ sessionId, cwd, ...extra }) as AcpmuxSessionEntry;
 
@@ -100,9 +100,9 @@ test("a peer's scratch folder is internal, on Linux and on a Mac", () => {
 
 test("scratch folders and peers' chats are no folder of this Mac's to start in", () => {
   const sessions = [
-    session("01a3", scratch, { peer: "hetzner-1" }),
+    session("01a3", scratch, { peer: "linux-box" }),
     session("01a2", macScratch),
-    session("01a1", "/home/cmux/chats/p4-fastpath-fleet-read", { peer: "hetzner-1" }),
+    session("01a1", "/home/me/chats/fleet-read", { peer: "linux-box" }),
     session("01a0", "/Users/me/fun/fleet-tools"),
   ];
   expect(chatFolders(sessions)).toEqual(["/Users/me/fun/fleet-tools"]);
