@@ -86,7 +86,7 @@ public final class NativeNewTabOverlayController {
             return
         }
         let app = NSApplication.shared
-        let parent = Self.topWindow(window ?? app.keyWindow.flatMap { $0 === panel ? nil : $0 })
+        let parent = Self.topWindow(window ?? app.keyWindow.flatMap { [weak self] in $0 === self?.panel ? nil : $0 })
             ?? Self.topWindow(app.mainWindow)
 
         let (panel, content) = ensurePanel()
