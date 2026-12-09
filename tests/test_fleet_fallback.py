@@ -7,7 +7,6 @@ import importlib.util
 import io
 import json
 import os
-import sys
 import re
 import tempfile
 import unittest
@@ -17,8 +16,6 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import gh_expressions  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 STEP = "Say why this runs on a Mac (fleet fallback)"
 
@@ -117,7 +114,7 @@ class Workflow(unittest.TestCase):
             for key, value in gates.items():
                 with self.subTest(mac=mac, gate=key):
                     self.assertIn(f'--gate "${key}"', step["run"])
-                    expr = gh_expressions.STRIPPED.fullmatch(value.partition("=")[2]).group(1)
+                    expr = re.fullmatch(r"[^=]+=\$\{\{ (.*) \}\}", value).group(1)
                     # A per-event gate is "<other event> || <the fleet job's condition>".
                     leaf = expr.split(" || ", 1)[-1]
                     self.assertIn(leaf, fleet_ifs)
