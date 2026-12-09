@@ -197,9 +197,10 @@ pub(super) struct MessageWriter {
     /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
     /// 0 whole, 1 without empty fields, 2 slim.
     pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
-    /// The bytes of rows this connection's `limit` pages carry at most, 0 for the default
-    /// (`list-workspaces-large-pages-v1`, server/list_workspaces_page.rs).
-    pub(super) list_page_bytes: Arc<std::sync::atomic::AtomicUsize>,
+    /// The bytes of rows this connection's `limit` pages carry at most: its first page's, and
+    /// every later one's; 0 for the default (`list-workspaces-large-pages-v1`,
+    /// server/list_workspaces_page.rs).
+    pub(super) list_page_bytes: Arc<[std::sync::atomic::AtomicUsize; 2]>,
     /// The connection's `list-workspaces` snapshot (`list-workspaces-snapshot-v1`,
     /// server/list_workspaces_snapshot.rs), dropped when the connection closes.
     pub(super) list_snapshots:
@@ -216,23 +217,26 @@ impl MessageWriter {
         }
     }
 
-    /// The bytes of rows one of this connection's `limit` pages carries at most.
-    pub(super) fn list_page_bytes(&self) -> usize {
-        match self.list_page_bytes.load(Ordering::Acquire) {
+    /// The bytes of rows the page at `after` carries at most: the first page stays small, so the
+    /// phone draws its first rows a round trip after it asked, and every later one is large.
+    pub(super) fn list_page_bytes(&self, after: usize) -> usize {
+        match self.list_page_bytes[usize::from(after > 0)].load(Ordering::Acquire) {
             0 => super::list_workspaces_page::LIST_WORKSPACES_PAGE_BYTES,
             bytes => bytes,
         }
     }
 
     pub(super) fn set_large_list_pages(&self, large: bool) {
-        let bytes =
+        let rest =
             if large { super::list_workspaces_page::LIST_WORKSPACES_LARGE_PAGE_BYTES } else { 0 };
-        self.set_list_page_bytes(bytes);
+        self.set_list_page_bytes(0, rest);
     }
 
-    /// The page budget itself (0: the default); the bench sweeps it.
-    pub(super) fn set_list_page_bytes(&self, bytes: usize) {
-        self.list_page_bytes.store(bytes, Ordering::Release);
+    /// The page budgets themselves, the first page's and the later pages' (0: the default); the
+    /// bench sweeps them.
+    pub(super) fn set_list_page_bytes(&self, first: usize, rest: usize) {
+        self.list_page_bytes[0].store(first, Ordering::Release);
+        self.list_page_bytes[1].store(rest, Ordering::Release);
     }
 
     pub(super) fn set_row_shape(&self, shape: super::tree_json::RowShape) {

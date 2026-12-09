@@ -429,9 +429,13 @@ public final class WorkspaceSync {
                     // {} fields (about half a tab's bytes), each read here as the value it left out
                     // (`DaemonTree`); `list-workspaces-slim-v1` also leaves out the fields the phone never
                     // reads (every tab stays). A daemon that knows only the first sends that shape; an older
-                    // one drops both names and sends the whole shape.
+                    // one drops both names and sends the whole shape. `list-workspaces-large-pages-v1`:
+                    // the first page stays 64 KiB of rows (the first rows as soon as before) and later
+                    // pages carry up to 256 KiB, a quarter of the round trips (the mobile host that
+                    // ships with that daemon deflates them to about 70 KB, well inside the reply deadline
+                    // on a 20 KB/s relay).
                     "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
-                                     Self.omitEmptyCapability, Self.slimRowsCapability],
+                                     Self.omitEmptyCapability, Self.slimRowsCapability, Self.largePagesCapability],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -1489,6 +1493,9 @@ public final class WorkspaceSync {
     /// The client capability that asks for slim `list-workspaces` rows: every workspace, screen, pane and
     /// tab with only the fields `DaemonTree` and `WorkspaceProjection` read (cmux-tui `tree_json::slim_fields`).
     nonisolated static let slimRowsCapability = "list-workspaces-slim-v1"
+    /// The client capability that asks for `list-workspaces` pages after the first of up to 256 KiB of rows
+    /// instead of 64 KiB (cmux-tui `LIST_WORKSPACES_LARGE_PAGE_BYTES`).
+    nonisolated static let largePagesCapability = "list-workspaces-large-pages-v1"
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"

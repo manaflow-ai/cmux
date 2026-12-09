@@ -63,10 +63,26 @@ fn listed(name: &str, value: &str) -> bool {
     knob(name).is_none_or(|list| list.split(',').any(|item| item.trim() == value))
 }
 
-fn page_kibs() -> Vec<usize> {
-    knob("CMUX_LIST_SYNC_BENCH_PAGE_KIB")
+/// `CMUX_LIST_SYNC_BENCH_WINDOWS`: the parallel windows to bench on snapshot variants (none
+/// by default).
+fn windows() -> Vec<usize> {
+    knob("CMUX_LIST_SYNC_BENCH_WINDOWS")
         .map(|list| list.split(',').filter_map(|v| v.trim().parse().ok()).collect())
-        .unwrap_or_else(|| vec![64])
+        .unwrap_or_default()
+}
+
+/// Page budgets in KiB: `N` for every page, `F-N` for a first page of F and later pages of N.
+fn page_kibs() -> Vec<(usize, usize)> {
+    knob("CMUX_LIST_SYNC_BENCH_PAGE_KIB")
+        .map(|list| {
+            list.split(',')
+                .filter_map(|v| match v.trim().split_once('-') {
+                    Some((first, rest)) => Some((first.parse().ok()?, rest.parse().ok()?)),
+                    None => v.trim().parse().ok().map(|n| (n, n)),
+                })
+                .collect()
+        })
+        .unwrap_or_else(|| vec![(64, 64)])
 }
 const CHANGES_PER_SECOND: [f64; 2] = [20.0, 8.0];
 const AWAY_SECONDS: f64 = 30.0;
@@ -80,13 +96,18 @@ struct Profile {
     bits_per_second: f64,
 }
 
-const PROFILES: [Profile; 5] = [
+const PROFILES: [Profile; 6] = [
     Profile { name: "lan", rtt: 0.001, bits_per_second: 1e9 },
     Profile { name: "direct", rtt: 0.005, bits_per_second: 200e6 },
     Profile { name: "cellular", rtt: 0.060, bits_per_second: 8e6 },
     Profile { name: "relay", rtt: 0.300, bits_per_second: 1.5e6 },
     Profile { name: "256kbit", rtt: 0.300, bits_per_second: 256e3 },
+    // The slow end of a TURN relay seen on the real-link rig (20–75 KB/s, WholeListPages.swift).
+    Profile { name: "turn20", rtt: 0.300, bits_per_second: 160e3 },
 ];
+/// The phone's deadline on one reply (`DaemonClient.defaultDeadline`): a page that takes longer
+/// from its ask to its last byte is cut and asked again.
+const REPLY_DEADLINE: f64 = 15.0;
 
 struct Churn {
     per_second: f64,
@@ -204,6 +225,10 @@ struct Link {
     /// The streamed arm: after the first page, the Mac writes each next page as soon as it wrote
     /// the last one, with no request from the phone (no upload, no round trip between pages).
     stream: bool,
+    /// Pages in flight after the first (0: one at a time, as today). Page n is asked once page
+    /// n - window has landed: a phone that knows each page's place in the snapshot (a page by
+    /// index) asks for the next ones before the last one is back.
+    window: usize,
     mux: Arc<Mux>,
     client: u64,
     server_free: f64,
@@ -216,6 +241,9 @@ struct Link {
     server: f64,
     deflating: f64,
     inflating: f64,
+    /// The longest any one reply took from its ask to the phone, and the most wire bytes of one.
+    longest: f64,
+    largest: usize,
 }
 
 impl Link {
@@ -225,6 +253,7 @@ impl Link {
             deflate: variant.deflate,
             snapshot: variant.snapshot,
             stream: false,
+            window: 0,
             writer: writer(variant.shape),
             mux: mux.clone(),
             client: mux.local_test_client(0),
@@ -238,6 +267,8 @@ impl Link {
             server: 0.0,
             deflating: 0.0,
             inflating: 0.0,
+            longest: 0.0,
+            largest: 0,
         }
     }
 
@@ -250,7 +281,9 @@ impl Link {
         let up_start = now.max(self.up_free);
         self.up_free = up_start + self.transmit(line.len() + 1);
         let arrives = self.up_free + self.profile.rtt / 2.0;
-        self.serve(churn, arrives, request)
+        let (at, reply) = self.serve(churn, arrives, request);
+        self.longest = self.longest.max(at - now);
+        (at, reply)
     }
 
     /// The Mac writes `request`'s reply once it is free after `arrives`.
@@ -270,6 +303,7 @@ impl Link {
         let down_start = self.server_free.max(self.down_free);
         self.down_free = down_start + self.transmit(wire);
         self.bytes_down += wire;
+        self.largest = self.largest.max(wire);
         self.text_down += text.len() + 1;
         self.replies += 1;
         let landed = self.down_free + self.profile.rtt / 2.0;
@@ -289,6 +323,8 @@ struct Run {
     server: f64,
     deflating: f64,
     inflating: f64,
+    longest: f64,
+    largest: usize,
 }
 
 /// The phone's paged read: the first page, then each page from its `next`, one at a time.
@@ -324,6 +360,8 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         server: link.server,
         deflating: link.deflating,
         inflating: link.inflating,
+        longest: link.longest,
+        largest: link.largest,
     }
 }
 
@@ -337,6 +375,8 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
     let mut cursor = None;
     let mut snapshot = None::<Value>;
     let mut after = None::<u64>;
+    // When each page landed on the phone, for the window's sends.
+    let mut landed: Vec<f64> = Vec::new();
     loop {
         let request = match (&snapshot, after) {
             (Some(id), Some(after)) => json!({"cmd": "list-workspaces", "limit": 100_000,
@@ -349,9 +389,16 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         let (at, reply) = if link.stream && snapshot.is_some() {
             let free = link.server_free;
             link.serve(churn, free, request)
+        } else if link.window > 0 && snapshot.is_some() {
+            // Asked once the page `window` before it landed (the first page went alone: its
+            // reply names the snapshot).
+            let n = landed.len();
+            let asked = if n >= link.window { landed[n - link.window] } else { landed[0] };
+            link.send(churn, asked, request)
         } else {
             link.send(churn, now, request)
         };
+        landed.push(at);
         now = now.max(at);
         if reply.get("snapshot_expired").is_some() {
             (snapshot, after, rows) = (None, None, 0);
@@ -388,6 +435,8 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         server: link.server,
         deflating: link.deflating,
         inflating: link.inflating,
+        longest: link.longest,
+        largest: link.largest,
     }
 }
 
@@ -406,7 +455,7 @@ fn open(root: &Path) -> Arc<Mux> {
 
 fn line(name: &str, case: &str, arm: &str, run: &Run) -> String {
     format!(
-        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s, {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s",
+        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s, {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s, longest reply {:.3} s{}, largest reply {} bytes",
         run.first_rows,
         run.whole,
         run.bytes_down,
@@ -414,7 +463,10 @@ fn line(name: &str, case: &str, arm: &str, run: &Run) -> String {
         run.replies,
         run.server,
         run.deflating,
-        run.inflating
+        run.inflating,
+        run.longest,
+        if run.longest > REPLY_DEADLINE { " (past the phone's deadline)" } else { "" },
+        run.largest
     )
 }
 
@@ -600,22 +652,36 @@ fn list_deflate_bench() {
             for variant in
                 VARIANTS.into_iter().filter(|v| listed("CMUX_LIST_SYNC_BENCH_VARIANTS", v.name))
             {
-                for kib in page_kibs() {
-                    for streamed in [false, true] {
-                        if streamed && !(stream && variant.snapshot) {
-                            continue;
+                for (first_kib, kib) in page_kibs() {
+                    // Paging modes: serial (0), a window of K pages in flight, streamed.
+                    let mut modes = vec![(0usize, false)];
+                    if variant.snapshot {
+                        modes.extend(windows().into_iter().map(|k| (k, false)));
+                        if stream {
+                            modes.push((0, true));
                         }
+                    }
+                    for (window, streamed) in modes {
                         for run_index in 0..runs {
                             let mut link = Link::new(&mux, profile, variant, clock);
-                            link.writer.set_list_page_bytes(kib * 1024);
+                            link.writer.set_list_page_bytes(first_kib * 1024, kib * 1024);
                             link.stream = streamed;
+                            link.window = window;
                             let run = pages(&mut link, &mut churn, clock);
                             clock += run.whole + 1.0;
-                            let arm = format!(
-                                "{}{}@{kib}KiB#{run_index}",
-                                variant.name,
-                                if streamed { "+stream" } else { "" }
-                            );
+                            let mode = if streamed {
+                                "stream".to_string()
+                            } else if window > 0 {
+                                format!("k{window}")
+                            } else {
+                                "serial".to_string()
+                            };
+                            let size = if first_kib == kib {
+                                format!("{kib}KiB")
+                            } else {
+                                format!("{first_kib}-{kib}KiB")
+                            };
+                            let arm = format!("{}+{mode}@{size}#{run_index}", variant.name);
                             lines.push(line(&name, case, &arm, &run));
                         }
                     }
@@ -660,6 +726,51 @@ fn a_page_of_real_rows_deflates_at_least_four_times() {
     let (wire, _, body) = frame(true, &text);
     inflate(&body.unwrap(), text.len());
     assert!(wire * 4 < text.len(), "{wire} of {}", text.len());
+    mux.shutdown();
+    drop(mux);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `list-workspaces-large-pages-v1`: the first page stays within the default 64 KiB (the phone's
+/// first rows come as soon as before), later pages go up to 1 MiB, and a connection that did not
+/// declare it keeps 64 KiB pages.
+#[test]
+fn large_pages_keep_the_first_page_small_and_grow_the_rest() {
+    let root = std::env::temp_dir().join(format!("cmux-list-large-pages-{}", std::process::id()));
+    let mux = open(&root);
+    for index in 0..600 {
+        mux.new_workspace(Some(format!("Workspace {index}: a task")), Some((80, 24))).unwrap();
+    }
+    let client = mux.local_test_client(0);
+    let read = |writer: &MessageWriter| {
+        let mut sizes = Vec::new();
+        let mut after: Option<u64> = None;
+        loop {
+            let mut ask = json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000});
+            if let Some(after) = after {
+                ask["after"] = json!(after);
+            }
+            let reply =
+                handle_command(&mux, client, serde_json::from_value(ask).unwrap(), writer).unwrap();
+            let rows = reply["workspaces"].as_array().unwrap();
+            sizes.push((rows.len(), serde_json::to_string(rows).unwrap().len()));
+            match reply.get("next").and_then(Value::as_u64) {
+                Some(next) => after = Some(next),
+                None => return sizes,
+            }
+        }
+    };
+    let small = writer(RowShape::Full);
+    let default = read(&small);
+    assert!(default.len() > 2, "600 full rows span pages of 64 KiB: {default:?}");
+    assert!(default.iter().all(|(_, bytes)| *bytes <= LIST_WORKSPACES_PAGE_BYTES + 4096));
+    let large = writer(RowShape::Full);
+    large.set_large_list_pages(true);
+    let pages = read(&large);
+    assert_eq!(pages[0].0, default[0].0, "the first page is the default's: {pages:?}");
+    assert_eq!(pages.len(), 2, "the rest fits one 1 MiB page: {pages:?}");
+    assert_eq!(pages.iter().map(|(rows, _)| rows).sum::<usize>(), 600);
+    assert!(pages[1].1 <= LIST_WORKSPACES_LARGE_PAGE_BYTES + 4096);
     mux.shutdown();
     drop(mux);
     let _ = std::fs::remove_dir_all(&root);

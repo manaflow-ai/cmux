@@ -32,7 +32,8 @@ pub const LIST_WORKSPACES_PAGE_CAPABILITY: &str = "list-workspaces-page-v1";
 /// The rows one `limit` page carries at most, in bytes (at least one row): well under the
 /// 4 MiB frame cap (handbook: whole-list-reply-near-frame-cap).
 pub const LIST_WORKSPACES_PAGE_BYTES: usize = 64 * 1024;
-/// A client capability (`set-client-info`): this connection's `limit` pages stop at
+/// A client capability (`set-client-info`): this connection's `limit` pages after the first
+/// (the first stays small: the first rows a round trip after the ask) stop at
 /// [`LIST_WORKSPACES_LARGE_PAGE_BYTES`] of rows instead of [`LIST_WORKSPACES_PAGE_BYTES`]. A
 /// phone reads its list one page per round trip; over a relay (about 150-300 ms) a 3,500-row
 /// Mac's 78 slim pages were about 12 s of waiting. A phone whose channel deflates its lines
@@ -40,7 +41,7 @@ pub const LIST_WORKSPACES_PAGE_BYTES: usize = 64 * 1024;
 pub const LIST_WORKSPACES_LARGE_PAGES_CAPABILITY: &str = "list-workspaces-large-pages-v1";
 /// The rows one `limit` page carries at most for a connection that declared
 /// [`LIST_WORKSPACES_LARGE_PAGES_CAPABILITY`]: still well under the 4 MiB frame cap.
-pub const LIST_WORKSPACES_LARGE_PAGE_BYTES: usize = 512 * 1024;
+pub const LIST_WORKSPACES_LARGE_PAGE_BYTES: usize = 1024 * 1024;
 /// A client capability (`set-client-info`): this connection's `list-workspaces` rows leave out
 /// their empty fields (`tree_json::omit_empty_fields`): on a real Mac a tab's 40 fields are
 /// mostly null or false, about half its bytes. A connection that does not declare it, and every

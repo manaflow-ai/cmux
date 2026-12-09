@@ -289,7 +289,7 @@ fn dispatch_command(
                     .as_ref()
                     .filter(|snapshot| snapshot.asks())
                     .map(|snapshot| (snapshot, &writer.list_snapshots)),
-                writer.list_page_bytes(),
+                writer.list_page_bytes(after.unwrap_or(0)),
             ),
         },
         Command::GetFrontendProjection { frontend, scope, subject_key } => {
