@@ -503,6 +503,9 @@ impl Hub {
         if expected_prompt.is_none() {
             self.stop_auto_resume(session);
             self.stop_subagent_retries(session, false);
+            if turn.is_none() && !self.continuation_pending(session) {
+                self.restore_after_capacity(session, false);
+            }
         }
         // The exact prompt path already fenced only its own continuation before matching.
         // The turn was captured with its fence before waiting for the child writer.

@@ -240,7 +240,7 @@ fn same_user(stream: &tokio::net::UnixStream) -> bool {
 /// Dial one session circuit to `key`: the stream, or the refusal as `{reason, error}`. Refused
 /// by name when the carrier is off or the hub no longer lists the machine for this person.
 pub async fn dial(hub: &Hub, key: &str) -> Result<crate::hub_carrier::HubStream, Value> {
-    if hub.mesh_book_machine(key).is_none() {
+    if hub.mesh_book_machine_settled(key).await.is_none() {
         return Err(json!({
             "reason": "machine.unlisted",
             "error": "the hub no longer lists that machine for this account",
