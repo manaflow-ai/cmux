@@ -1459,3 +1459,192 @@ async fn a_desktop_chat_the_rate_limit_stopped_holds_its_messages_and_sends_them
     assert!(sent.starts_with(hold::CONTINUE_LINE) && sent.contains("fifth report"), "{sent}");
     hold::TEST_MIN_HOLD_MS.store(0, std::sync::atomic::Ordering::SeqCst);
 }
+
+/// Waits, never blocking the runtime the watch runs on, until `f` counts `n`.
+#[cfg(unix)]
+async fn until_seen(n: usize, what: &str, f: impl Fn() -> usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while f() < n {
+        assert!(std::time::Instant::now() < deadline, "{what} within 20 s");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// What Claude Code writes when a turn hits the account's weekly limit, its reset three days
+/// out (Leo's chat, 2026-12-09: "You've hit your weekly limit · resets Dec 14 at 3pm
+/// (America/Los_Angeles)", `usage_limit_reached`, no retry-after).
+#[cfg(unix)]
+fn weekly_limit_line() -> Value {
+    let reset = chrono::Utc::now().with_timezone(&chrono_tz::America::Los_Angeles)
+        + chrono::Duration::days(3);
+    let text = format!(
+        "You've hit your weekly limit · resets {} at 3pm (America/Los_Angeles)",
+        reset.format("%b %-d")
+    );
+    json!({"type": "assistant", "isSidechain": false, "isApiErrorMessage": true,
+        "error": "rate_limit", "apiErrorStatus": 429, "apiErrorIsTransient": false,
+        "message": {"model": "<synthetic>", "role": "assistant", "stop_reason": "stop_sequence",
+            "stop_sequence": "", "type": "message", "content": [{"type": "text", "text": text}]}})
+}
+
+/// Leo, 2026-12-09: "i want acpmux/etc to stop spamming my account". A desktop chat on the
+/// weekly limit was held a guessed hour (its "resets Dec 14 at 3pm" went unread), then sent the
+/// 429 line with what it held; that turn failed on the limit at once, and the next release sent
+/// the line again: a turn and a card each round until the reset days later. Now the chat is held
+/// to the reset the error names, starts no turn before it, and reads the line exactly once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_desktop_chat_on_its_weekly_limit_gets_no_turn_before_the_reset_and_one_notice() {
+    crate::claude_peers::TEST_ENABLED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let config = scratch("weekly-hold");
+    let transcript = config.join("sid-weekly.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    // The cut turn, the reset's turn and the next held message's turn all meet the limit again;
+    // the message after that is answered.
+    let answers = |n: usize| match n {
+        0..=2 => weekly_limit_line(),
+        _ => json!({"type": "assistant", "message": {"role": "assistant",
+            "stop_reason": "end_turn", "content": [{"type": "text", "text": "DONE"}]}}),
+    };
+    let (inbox, got) = fake_claude_answering(&config, "sid-weekly", transcript.clone(), answers);
+    let sent = || inbox.load(std::sync::atomic::Ordering::SeqCst);
+
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let hub = Hub::new(cfg, Box::new(MemoryStore::default()));
+    hub.set_surge_inbox(Some(true));
+    hub.harness_homes.lock().unwrap().claude = config.clone();
+    let session = hub
+        .new_session(crate::hub::NewRequest { cwd: Some(config.clone()), ..Default::default() })
+        .await
+        .unwrap();
+    {
+        let mut meta = session.meta.lock().unwrap();
+        meta.agent_session_id = Some("sid-weekly".into());
+        meta.tags.insert(
+            "bridge".into(),
+            crate::store::Tag { value: "claude".into(), expires_at: None },
+        );
+        meta.watching = Some(Watching {
+            family: "claude".into(),
+            file: transcript,
+            offset: 0,
+            codex_items: false,
+            open: None,
+            ..Default::default()
+        });
+    }
+    hub.save_meta(&session);
+    hub.start_watch(&session);
+
+    let send = |id: &'static str, text: &'static str| {
+        let (hub, session) = (hub.clone(), session.clone());
+        let accepted = Arc::new(Mutex::new(None));
+        let seen = accepted.clone();
+        let task = tokio::spawn(async move {
+            let opts = PromptOptions {
+                prompt_id: Some(id.into()),
+                agent: Some("helper-stall".into()),
+                on_accepted: Some(Box::new(move |v| *seen.lock().unwrap() = Some(v))),
+                ..Default::default()
+            };
+            let blocks = vec![json!({"type": "text", "text": text})];
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                hub.prompt_with(&session, blocks, "acpmux-outbox#1", false, opts),
+            )
+            .await
+            .expect("answered within 20 s")
+        });
+        (task, accepted)
+    };
+    let accepted = |seen: Arc<Mutex<Option<Value>>>| async move {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(v) = seen.lock().unwrap().clone() {
+                return v;
+            }
+            assert!(std::time::Instant::now() < deadline, "accepted within 20 s");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let events_of = |kind: &'static str| {
+        let (hub, id) = (hub.clone(), session.id.clone());
+        move || {
+            hub.store
+                .events(&id, 0, usize::MAX)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.kind == kind)
+                .map(|e| e.msg)
+                .collect::<Vec<_>>()
+        }
+    };
+    let held = events_of("rate_limit_held");
+    let lifted = events_of("rate_limit_lifted");
+
+    // The app's turn fails on the weekly limit: held to the reset the error names, days out,
+    // not a guessed minute or hour.
+    let (cut, _) = send("p-cut", "first report");
+    cut.await.unwrap().unwrap();
+    until_seen(1, "the hold", || held().len()).await;
+    let first = held()[0].clone();
+    assert_eq!(first["resetKnown"], true, "{first}");
+    assert_eq!(first["usageLimit"], true, "{first}");
+    let now = crate::store::now_ms();
+    let until = first["until"].as_u64().unwrap();
+    assert!(until > now + 2 * 86_400_000, "held to the named reset: {first}");
+    assert_eq!(hold::held_until(&session.id), Some(until));
+
+    // Messages from other sessions meanwhile are kept: zero turns before the reset.
+    let (two, two_seen) = send("p-two", "second report");
+    assert_eq!(accepted(two_seen).await["state"], "held");
+    let (three, three_seen) = send("p-three", "third report");
+    assert_eq!(accepted(three_seen).await["state"], "held");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(sent(), 1, "no turn starts before the reset");
+    assert_eq!(held().len(), 1, "and no replay failed into the limit");
+
+    // The reset: one message, the line first, then both.
+    hold::lift(&session.id);
+    let (two, three) = (two.await.unwrap().unwrap(), three.await.unwrap().unwrap());
+    assert_eq!(two["_meta"]["acpmux"]["turnId"], three["_meta"]["acpmux"]["turnId"]);
+    assert_eq!(sent(), 2, "one message at the reset");
+    let first_release = got.lock().unwrap()[1].clone();
+    assert!(first_release.starts_with(hold::CONTINUE_LINE), "{first_release}");
+    assert!(first_release.contains("second report") && first_release.contains("third report"));
+
+    // That turn meets the limit again: held again, and the next reset with nothing held starts
+    // no turn and sends no second line.
+    until_seen(2, "the second hold", || held().len()).await;
+    assert_eq!(held()[1]["noticed"], true, "{}", held()[1]);
+    let (four, four_seen) = send("p-four", "fourth report");
+    assert_eq!(accepted(four_seen).await["state"], "held");
+    hold::lift(&session.id);
+    four.await.unwrap().unwrap();
+    assert_eq!(sent(), 3);
+    let second_release = got.lock().unwrap()[2].clone();
+    assert!(!second_release.contains(hold::CONTINUE_LINE), "one line per limit: {second_release}");
+    assert!(second_release.contains("fourth report"), "{second_release}");
+    until_seen(3, "the third hold", || held().len()).await;
+    hold::lift(&session.id);
+    until_seen(3, "the quiet release", || lifted().len()).await;
+    let quiet = lifted()[2].clone();
+    assert_eq!(quiet["delivered"], false, "{quiet}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sent(), 3, "nothing held, line already sent: no turn");
+
+    // Past the reset a turn is answered; across the whole limit the app read the line once.
+    let (five, _) = send("p-five", "fifth report");
+    let five = five.await.unwrap().unwrap();
+    assert_eq!(five["_meta"]["acpmux"]["answered"], true, "{five}");
+    assert_eq!(sent(), 4);
+    let lines: usize =
+        got.lock().unwrap().iter().map(|m| m.matches(hold::CONTINUE_LINE).count()).sum();
+    assert_eq!(lines, 1, "exactly one 429 notice");
+}

@@ -44,6 +44,7 @@ import Testing
         let browser = BrowserChromeView(tab: MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com"))))
         let tabs = [TabItem(id: TabID("page"), title: "Example"), TabItem(id: TabID("new"), title: "New Tab")]
         let pane = PaneContentView(stripModel: TabStripModel(tabs: tabs), reveal: LaunchReveal(deadline: .zero))
+        pane.browserPageStays = { _ in true } // its controller's answer while the tab's page is still on screen (its hide is owed)
         pane.frame = NSRect(x: 0, y: 0, width: 1200, height: 500)
 
         pane.show(browser)
@@ -94,6 +95,7 @@ import Testing
         let browser = BrowserChromeView(tab: MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com"))))
         let tabs = [TabItem(id: TabID("page"), title: "Example"), TabItem(id: TabID("new"), title: "New Tab")]
         let pane = PaneContentView(stripModel: TabStripModel(tabs: tabs), reveal: LaunchReveal(deadline: .zero))
+        pane.browserPageStays = { _ in true } // its controller's answer while the tab's page is still on screen (its hide is owed)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.orderOut(nil); window.close() }
