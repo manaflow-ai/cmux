@@ -15,7 +15,10 @@ description: >-
   e.g. CI_POOL_TOKEN_1/2) gets that token when its installation has at least
   pool-floor calls left, and then neither App is minted: the reads move off
   the routing App's 5,000 (spent to 0 every hour on 2026-11-25..27).
-  Past the pool, cmux-bot is picked whenever it has route-floor calls left:
+  Past the pool, cmux-bot is minted first and glaeda-route only when cmux-bot
+  did not mint, lacks a grant, or has under route-floor left (an unused
+  glaeda-route token still spent its post-job revoke on every job).
+  cmux-bot is picked whenever it has route-floor calls left:
   glaeda-route's installation is the build controller's, which mints JIT
   runners from it, so a read lands there only when cmux-bot is nearly spent
   and glaeda-route has more. Picking the fuller of the two drained the
@@ -175,25 +178,6 @@ runs:
         fi
         echo "pool-budget fits=$fits floor=${POOL_FLOOR:-500}${seen}"
 
-    - name: Mint on the glaeda-route App
-      id: route
-      if: steps.pool.outputs.token == '' && inputs.route-app-id != '' && inputs.route-private-key != ''
-      continue-on-error: true
-      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-      with:
-        app-id: ${{ inputs.route-app-id }}
-        private-key: ${{ inputs.route-private-key }}
-        owner: ${{ inputs.owner }}
-        repositories: ${{ inputs.repositories }}
-        skip-token-revoke: ${{ inputs.skip-token-revoke }}
-        permission-actions: ${{ inputs.permission-actions }}
-        permission-administration: ${{ inputs.permission-administration }}
-        permission-checks: ${{ inputs.permission-checks }}
-        permission-contents: ${{ inputs.permission-contents }}
-        permission-issues: ${{ inputs.permission-issues }}
-        permission-pull-requests: ${{ inputs.permission-pull-requests }}
-        permission-organization-self-hosted-runners: ${{ inputs.permission-organization-self-hosted-runners }}
-
     - name: Check the request against cmux-bot's grants
       id: bot-scope
       if: steps.pool.outputs.token == '' && inputs.bot-app-id != '' && inputs.bot-private-key != ''
@@ -242,6 +226,49 @@ runs:
       with:
         app-id: ${{ inputs.bot-app-id }}
         private-key: ${{ inputs.bot-private-key }}
+        owner: ${{ inputs.owner }}
+        repositories: ${{ inputs.repositories }}
+        skip-token-revoke: ${{ inputs.skip-token-revoke }}
+        permission-actions: ${{ inputs.permission-actions }}
+        permission-administration: ${{ inputs.permission-administration }}
+        permission-checks: ${{ inputs.permission-checks }}
+        permission-contents: ${{ inputs.permission-contents }}
+        permission-issues: ${{ inputs.permission-issues }}
+        permission-pull-requests: ${{ inputs.permission-pull-requests }}
+        permission-organization-self-hosted-runners: ${{ inputs.permission-organization-self-hosted-runners }}
+
+    - name: Read cmux-bot's budget
+      id: bot-left
+      if: steps.bot.outputs.token != ''
+      shell: bash
+      env:
+        BOT_TOKEN: ${{ steps.bot.outputs.token }}
+        ROUTE_FLOOR: ${{ inputs.route-floor }}
+      run: |
+        # GET /rate_limit is free. low=1 (under route-floor) is the one case glaeda-route is minted beside it.
+        body="$(curl -sS --max-time 10 -H "Authorization: Bearer $BOT_TOKEN" \
+          -H "Accept: application/vnd.github+json" "${GITHUB_API_URL:-https://api.github.com}/rate_limit" 2>/dev/null | tr -d ' \t\r\n')" || body=""
+        core="${body#*\"core\":}"; core="${core%%\}*}"
+        left="$(printf '%s' "$core" | grep -o '"remaining":[0-9]*' | head -n 1 | cut -d: -f2)"
+        low=0
+        if [ -n "$left" ] && [ "$left" -lt "${ROUTE_FLOOR:-500}" ]; then low=1; fi
+        echo "low=$low" >> "$GITHUB_OUTPUT"
+        echo "cmux-bot left=${left:-unread} floor=${ROUTE_FLOOR:-500} low=$low"
+
+    - name: Mint on the glaeda-route App
+      id: route
+      # Only when cmux-bot cannot serve: no mint, a missing grant, or under route-floor left. A glaeda-route
+      # token minted beside a cmux-bot one that wins still cost its installation the post-job revoke
+      # (DELETE /installation/token) on every job, and that installation is the one the controller mints
+      # runners from.
+      if: >-
+        steps.pool.outputs.token == '' && inputs.route-app-id != '' && inputs.route-private-key != '' &&
+        (steps.bot.outputs.token == '' || steps.bot-left.outputs.low == '1')
+      continue-on-error: true
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      with:
+        app-id: ${{ inputs.route-app-id }}
+        private-key: ${{ inputs.route-private-key }}
         owner: ${{ inputs.owner }}
         repositories: ${{ inputs.repositories }}
         skip-token-revoke: ${{ inputs.skip-token-revoke }}

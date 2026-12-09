@@ -4262,6 +4262,27 @@ NIGHTLY_NEVER_CANCELLED = ("not rescued: a nightly run is never cancelled; it wa
                            "GitHub's concurrency group replaces a nightly that has not started")
 
 
+# rescue()'s answer for started delivery work it keeps (a nightly or DEV run whose delivery jobs began): such work is
+# never cancelled, so while it runs no later look of the same run can act.
+DELIVERY_KEPT = "started delivery work is never cancelled"
+# Why a dispatched watch ends at that answer instead of polling to its limit (delivery_hold_ends_watch()).
+DELIVERY_KEPT_STOP = ("a dispatched watch ends here: no later look can act while it runs, and a refused job's re-run "
+                      "is the sweeper's once the run finishes")
+
+
+def delivery_hold_ends_watch(target: Target, result: str) -> bool:
+    """Whether a dispatched per-run watch (Target.dispatched: starved_labels.py's rescue dispatch) ends at `result`.
+
+    A NIGHTLY_BUSY answer that keeps started delivery work (DELIVERY_KEPT) holds the run as it is until that work
+    ends, so every later look answers the same. Run 47712602602 (2026-12-06 23:06Z, watching 47602609986's
+    nightly-next launch smoke) held a runner 61 minutes for that, looking every 45 s and ending at "watch limit
+    reached" with nothing done, and the queue janitor dispatched the same three runs' watches three times that day.
+    Leo, 2026-12-07, asked why everything runs on every build. The sweeper still re-runs a refused job once the run
+    finishes (sweep(): nightly_runs() and the side-lane failure pass), and the janitor dispatches a fresh watch after
+    RESCUE_REPEAT if the label is still starved."""
+    return target.dispatched and result.startswith(NIGHTLY_BUSY) and DELIVERY_KEPT in result
+
+
 def nightly_left(result: str) -> bool:
     """Whether rescue() left a nightly as it is (NIGHTLY_BUSY, NIGHTLY_NEVER_CANCELLED): follow() watches it on, so a
     job the fleet refuses still gets its re-run once the run finishes."""
@@ -5314,11 +5335,11 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
             return f"not rescued: {moved}"
         busy = started_delivery_work(api, target, sleep, log)
         if busy:
-            return f"{NIGHTLY_BUSY} ({busy}); {moved}, but started delivery work is never cancelled"
+            return f"{NIGHTLY_BUSY} ({busy}); {moved}, but {DELIVERY_KEPT}"
         try:
             nightly_cancel(api, target, sleep, log)
         except NightlyBusy as busy_now:
-            return f"{NIGHTLY_BUSY} ({busy_now}); {moved}, but started delivery work is never cancelled"
+            return f"{NIGHTLY_BUSY} ({busy_now}); {moved}, but {DELIVERY_KEPT}"
         return f"cancelled run {target.run_id}, not re-run: {moved}"
     if moved:
         return f"not rescued: {moved}"
@@ -5415,11 +5436,11 @@ def rescue(api: GitHub, target: Target, *, now: Callable[[], dt.datetime], sleep
             return f"not rescued: a DEV feed compile started on {slot}; a started dev build is never cancelled"
     busy = started_delivery_work(api, target, sleep, log)
     if busy:
-        return f"{NIGHTLY_BUSY} ({busy}); started delivery work is never cancelled"
+        return f"{NIGHTLY_BUSY} ({busy}); {DELIVERY_KEPT}"
     try:
         nightly_cancel(api, target, sleep, log, before_cancel)
     except NightlyBusy as busy_now:
-        return f"{NIGHTLY_BUSY} ({busy_now}); it started just before the cancel, and started delivery work is never cancelled"
+        return f"{NIGHTLY_BUSY} ({busy_now}); it started just before the cancel, and {DELIVERY_KEPT}"
     except StallCleared as cleared:
         return f"not rescued: {cleared}; the stall cleared before the cancel"
     except OpenHeadStarted as started_now:
@@ -6186,6 +6207,8 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
                                             deadline=rescue_deadline, sign_seen=sign_seen,
                                             workflow_text=sign_text[0] if sign_text else None)
             log(result)
+            if delivery_hold_ends_watch(target, result):
+                return outcome, reason, held, f"stopped: {result}; {DELIVERY_KEPT_STOP}"
             # The run changed since the look (a job started, a sibling came back, a nightly job began running
             # just before the cancel): watch on, the next look decides.
             if not (result.startswith(SIGN_NOT_YET) or nightly_left(result)):
@@ -6315,6 +6338,8 @@ def follow(client: GitHub, target: Target, *, seconds: int, queue_rounds: str | 
         # wait (long_owned_wait()) only OWNED_REPLACE_SECONDS into the watch. Run 44018861106's dispatched watch
         # (2026-11-17 15:46Z) answered "not rescued: PR #44757 is open at the run's head" at its first look and ended.
         open_head_left = target.dispatched and OPEN_HEAD_RULE in result and REFUSAL_LEFT not in result
+        if delivery_hold_ends_watch(target, result):
+            return f"stopped: {result}; {DELIVERY_KEPT_STOP}"
         if nightly_left(result) or result.startswith(PUSH_TIP_LEFT) or open_head_left or (
                 outcome == "refused" and REFUSAL_LEFT in result and clock() < deadline):
             # A sibling started after the look: watch on, as before, until nothing else runs or the watch ends.

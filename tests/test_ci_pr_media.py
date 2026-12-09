@@ -864,6 +864,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertIs(fetch["with"]["merge-multiple"], True)
         self.assertEqual(fetch["with"]["path"], "${{ runner.temp }}/media")
 
+    def test_label_event_ci_runs_plan_nothing_and_ready_dispatches(self) -> None:
+        # A label-event CI run re-tests a tested head: ci.yml marks its run-name, and the plan job skips it.
+        ci_run_name = yaml.safe_load(CI.read_text())["run-name"]
+        self.assertIn("';trigger=label'", ci_run_name)
+        self.assertIn("github.event.label.name != 'dev-build'", ci_run_name)
+        plan_if = yaml.safe_load(WORKFLOW.read_text())["jobs"]["plan"]["if"]
+        self.assertIn("!endsWith(github.event.workflow_run.display_title, ';trigger=label')", plan_if)
+        # A draft marked ready (CI starts no run) is planned by a dispatch instead.
+        ready = yaml.safe_load((WORKFLOW.parent / "pr-media-ready.yml").read_text())
+        self.assertEqual(ready[True]["pull_request_target"]["types"], ["ready_for_review"])
+        job = ready["jobs"]["dispatch"]
+        self.assertEqual(job["permissions"], {"actions": "write"})
+        self.assertIn("head.repo.full_name == github.repository", job["if"])
+        self.assertTrue(all("uses" not in step for step in job["steps"]))
+        self.assertIn("gh workflow run pr-media.yml", job["steps"][0]["run"])
+
     def test_media_is_never_part_of_the_ci_verdict(self) -> None:
         self.assertNotIn("pr-media", CI.read_text())
 

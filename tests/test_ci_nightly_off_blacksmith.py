@@ -244,9 +244,11 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         """The request and unstick jobs mint the cmux-bot token, so no variable picks a machine
         outside the nightly and secret JIT VMs they name."""
         jobs = yaml.safe_load((WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8"))["jobs"]
+        # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW": the owned
+        # JIT VM first, Blacksmith on a re-run (not the secret JIT VM, which starves with it), both literal.
         expected = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                     "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || "
-                    "'cmux-gcp-secret-jit-x64' }}")
+                    "'blacksmith-2vcpu-ubuntu-2404' }}")
         for job in ("request", "unstick"):
             with self.subTest(job=job):
                 self.assertEqual(jobs[job]["runs-on"], expected)

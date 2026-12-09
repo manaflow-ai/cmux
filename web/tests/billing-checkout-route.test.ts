@@ -1356,5 +1356,34 @@ describe("billing checkout route", () => {
       expect(response.headers.get("location")).toBe("https://checkout.stripe.com/c/session");
       expect(createStripeSession).toHaveBeenCalledTimes(1);
     });
+
+    // cmux NEXT: an App Store NEXT subscription that may still charge stops a
+    // Stripe NEXT checkout the same way a classic one stops classic checkout.
+    test.each(["next_plus", "next_pro", "next_max"])("blocks Stripe %s checkout for an App Store NEXT subscriber", async (plan) => {
+      stripeConfigured = true;
+      process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY = "price_configured_plus";
+      process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+      process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY = "price_configured_max";
+      appleSubscriptionRows = [appleRow({ planId: "next_plus" })];
+      userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+      const response = await GET(new NextRequest(`https://cmux.test/api/billing/checkout?plan=${plan}`));
+      expect(response.headers.get("location")).toBe("https://cmux.test/dashboard/billing");
+      expect(createStripeSession).not.toHaveBeenCalled();
+    });
+
+    test("an App Store NEXT subscription does not block a classic plan, nor a classic one a NEXT plan", async () => {
+      // Classic and NEXT are separate plans a person may hold side by side.
+      stripeConfigured = true;
+      process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+      appleSubscriptionRows = [appleRow({ planId: "next_pro" })];
+      userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+      const classic = await GET(new NextRequest("https://cmux.test/api/billing/checkout?plan=pro"));
+      expect(classic.headers.get("location")).toBe("https://checkout.stripe.com/c/session");
+      appleSubscriptionRows = [appleRow({ planId: "pro" })];
+      userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+      const next = await GET(new NextRequest("https://cmux.test/api/billing/checkout?plan=next_pro"));
+      expect(next.headers.get("location")).toBe("https://checkout.stripe.com/c/session");
+      expect(createStripeSession).toHaveBeenCalledTimes(2);
+    });
   });
 });

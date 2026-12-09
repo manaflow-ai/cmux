@@ -13,9 +13,9 @@ matrix value. A label picked by a condition (`vars.CI_CLOUD_OVERFLOW_SAVED && 'a
 passed in as a dispatch input is still a label written down: on 2026-10-30 Fast checks named
 `blacksmith-32vcpu-ubuntu-2404` that way and only a re-dispatch could move it.
 
-PINNED lists the jobs that still fail the rule on main, each with why it moves in its own PR (most
-are signing jobs, which must name an ephemeral label literally). It only shrinks: a job not in it
-fails, and an entry whose job no longer fails (or no longer exists) fails too, so it is removed.
+PINNED lists jobs with a documented reason to use a literal label. Signing jobs that require an
+ephemeral label keep an explicit pin. Stale entries fail the test and must be removed as jobs move
+to a pool.
 """
 
 from __future__ import annotations
@@ -39,11 +39,16 @@ INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
 # cmux-lane-host-linux is the owned lane-host pool, also a runner group (#70563 moved ci-guards' light jobs to it).
-POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'"})
+# cmux-lane-host-rollup is its one-idle-slot reserve for needs-only rollup jobs (ci-status, macos-status; cmux-infra
+# lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
+# behind the heavy jobs on the pool they share.
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
+     {'gates'}),
     'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
      {'app-compile-fleet'}),
     'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
@@ -58,8 +63,14 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'read'}),
     'cloud-probe-team-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'grant'}),
+    'cmux-next-chromium-currency.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
+    'cmux-next-chromium-staleness.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
     'cmux-next-pair-e2e-reconnect-nightly.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'reconnect'}),
+    'cmux-next-ios-verify-auto.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'resume'}),
     'machine-join-e2e.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'share'}),
     'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -72,6 +83,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'admission-placement', 'late-placement'}),
     'cmux-next-post-merge-dispatch.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
+    'cmux-next-tip-swift-suite-dispatch.yml': ('tip suite dispatcher holds the cmux-bot App key: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'dispatch'}),
     'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'heal'}),
     'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -167,8 +180,10 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'publish'}),
     'sdk-bootstrap-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
-    'sdk-release-cut.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
-     {'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar', 'publish-python-wheel', 'publish-python-sdist'}),
+    'sdk-release-cut.yml': ('tag revalidation and creation use the one-job secret JIT label for the protected SDK release environment; '
+                            'GitHub OIDC provenance jobs move to fromJSON(vars.RUNNER_POOLS).provenance',
+     {'revalidate-tags', 'cut-tags', 'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar',
+      'publish-python-wheel', 'publish-python-sdist'}),
     'tui-publish-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'tui-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
@@ -262,6 +277,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
                     'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
+    'pr-media-ready.yml': {'dispatch'},
     'pr-status.yml': {'line'},
     'presence.yml': {'deploy'},
     'published-in.yml': {'published-in'},
@@ -271,7 +287,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'risk-tier.yml': {'evidence'},
     'screen-stream-eval-dispatch.yml': {'dispatch'},
     'sdk-bootstrap-crates.yml': {'publish-sdk', 'publish-sidebar'},
-    'sdk-release-cut.yml': {'cut-tags'},
     'stale-agent-prs.yml': {'stale-agent-prs'},
     'test-e2e.yml': {'runner'},
     'test-ios.yml': {'ios-simulator-cache-seed', 'runner'},
@@ -395,6 +410,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertIn("cmux-linux", runs_on)
 
+    def test_sdk_tag_revalidation_uses_the_tag_cut_runner(self) -> None:
+        path = WORKFLOWS / "sdk-release-cut.yml"
+        sdk_jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(sdk_jobs["revalidate-tags"]["runs-on"], sdk_jobs["cut-tags"]["runs-on"])
+
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}
         failing = {(path, name) for path, name, value in jobs() if not runs_on_is_live(value)}
@@ -414,6 +434,18 @@ class WorkflowTests(unittest.TestCase):
     def test_every_pinned_entry_says_why(self) -> None:
         for path, (why, names) in PINNED.items():
             self.assertTrue(why.strip() and names, path)
+
+
+class RollupJobsRideTheRollupLabel(unittest.TestCase):
+    """A needs-only rollup never queues behind heavy jobs: ci-status and macos-status end on cmux-lane-host-rollup."""
+
+    def test_ci_status_and_macos_status(self):
+        root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        for fname, job in (("ci.yml", "ci-status"), ("ci-macos.yml", "macos-status")):
+            text = (root / fname).read_text()
+            body = text[text.index(f"\n  {job}:\n"):]
+            line = next(l for l in body.splitlines() if l.strip().startswith("runs-on:"))
+            self.assertTrue(line.rstrip().endswith("|| \x27cmux-lane-host-rollup\x27 }}"), (fname, job, line))
 
 
 if __name__ == "__main__":

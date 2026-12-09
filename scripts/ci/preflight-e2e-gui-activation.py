@@ -49,7 +49,7 @@ def run(command, timeout=10):
     except subprocess.TimeoutExpired:
         try:
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         process.communicate()
         return 1, '', f'{command[0]} timed out after {timeout}s'

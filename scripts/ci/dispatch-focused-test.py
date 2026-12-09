@@ -61,14 +61,67 @@ MAX_MACHINE_RETRIES = 2
 # Statuses GitHub reports before a run has a conclusion. Anything else,
 # including a missing status, is not treated as occupying a runner.
 UNFINISHED = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
-RUNNERS = (
-    "auto",
-    "blacksmith-6vcpu-macos-15",
-    "blacksmith-6vcpu-macos-26",
-    "blacksmith-12vcpu-macos-26",
-    "blacksmith-6vcpu-macos-latest",
-    "glaeda-std-xcode-26.6",
-)
+
+
+def workflow_runner_choices(path: Path) -> tuple[str, ...]:
+    """The `runner` choices test-e2e.yml's workflow_dispatch offers, read from the workflow itself.
+
+    One source of truth: `gh workflow run` refuses a runner the workflow does not offer, and the workflow's list is
+    what the fleet's owned Macs are relabeled through. A copy here went stale when the owned Macs moved from
+    glaeda-std-xcode-26.6 to glaeda-std-xcode-27.2 (cmux main 9a19fc6, 2026-12-07): `--runner
+    glaeda-std-xcode-27.2` was refused by argparse and the copy offered a label no Mac carries. A plain reader,
+    not PyYAML: agents run this script on hosts without it. tests/test_run_e2e.py checks it against yaml.safe_load.
+    """
+    try:
+        lines = path.read_text().splitlines()
+    except OSError as error:
+        raise SystemExit(f"dispatch-focused-test: cannot read the runner choices from {path}: {error}")
+
+    def key(text: str) -> str:
+        return text.split(" #", 1)[0].strip()
+
+    def item(text: str) -> str:
+        return text.split(" #", 1)[0].strip().strip("'\"")
+
+    choices: list[str] = []
+    in_dispatch = in_runner = in_options = False
+    dispatch_indent = runner_indent = options_indent = -1
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        text = line.strip()
+        if in_options:
+            # A block list may sit at the key's own indent or deeper.
+            if indent >= options_indent and text.startswith("- "):
+                choices.append(item(text[2:]))
+                continue
+            break
+        if in_runner:
+            if indent <= runner_indent:
+                break
+            name, _, rest = key(text).partition(":")
+            if name.strip() == "options":
+                rest = rest.strip()
+                if rest.startswith("[") and rest.endswith("]"):
+                    choices = [item(part) for part in rest[1:-1].split(",") if part.strip()]
+                    break
+                in_options, options_indent = True, indent
+            continue
+        if in_dispatch:
+            if indent <= dispatch_indent:
+                break
+            if key(text) == "runner:":
+                in_runner, runner_indent = True, indent
+            continue
+        if key(text) == "workflow_dispatch:":
+            in_dispatch, dispatch_indent = True, indent
+    if not choices:
+        raise SystemExit(f"dispatch-focused-test: {path} offers no workflow_dispatch runner options")
+    return tuple(choices)
+
+
+RUNNERS = workflow_runner_choices(ROOT / ".github/workflows" / WORKFLOW)
 # An unpinned run takes 6vcpu or an owned Mac, as pull request CI's rule picks
 # among them (never 12vcpu). The rule lives in e2e_runner_pool.py, which
 # test-e2e.yml runs too. Because the choice depends on the queue at dispatch
