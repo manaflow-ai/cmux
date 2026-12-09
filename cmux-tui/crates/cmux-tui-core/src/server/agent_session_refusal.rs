@@ -226,20 +226,29 @@ impl Refused {
         Self { reason: reason.map(str::to_owned), refusal: Refusal::of(error) }
     }
 
-    /// The refusal as the reply to request `id`: its code, its text with acpmux's reason, and
-    /// that reason as `data.reason`.
+    /// The refusal as the reply to request `id`: its code, its text, and acpmux's reason as `data`
+    /// ([`agent_session_link::reason_data`]: `retryable` for one that clears by itself). The text
+    /// names the reason only when it is not a phone's: a phone says `device.*` and the refusal's
+    /// own reason (such as `acpmux.outdated`) in its own words, and the text says it plainly.
     pub(super) fn send(self, writer: &MessageWriter, id: Option<Value>) -> bool {
         let Some(reason) = self.reason else { return refuse(writer, id, self.refusal) };
+        let message = self.refusal.message();
+        let phone = reason.starts_with("device.") || self.refusal.reason() == Some(reason.as_str());
+        let error = if phone { message.to_owned() } else { format!("{message} ({reason})") };
         send_response(
             writer,
             Response {
                 id,
                 ok: false,
-                data: Some(json!({"reason": reason})),
-                error: Some(format!("{} ({reason})", self.refusal.message())),
+                data: Some(agent_session_link::reason_data(&reason)),
+                error: Some(error),
                 error_code: Some(self.refusal.code().to_string()),
                 error_delivery: None,
             },
         )
     }
 }
+
+#[cfg(test)]
+#[path = "agent_session_refusal_tests.rs"]
+mod tests;
