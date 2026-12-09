@@ -13,7 +13,7 @@ import Observation
 @Observable
 package final class TerminalPortMarks {
     /// One terminal's mark: its newest listening port, and the address its program printed.
-    package struct Mark: Equatable, Sendable {
+    package nonisolated struct Mark: Equatable, Sendable {
         package var port: UInt16
         package var url: URL
         package var help: String
@@ -26,7 +26,7 @@ package final class TerminalPortMarks {
     static let askLimit = 32
 
     /// One workspace's `ports` entry as the watch sees it.
-    struct Ports: Equatable, Sendable {
+    nonisolated struct Ports: Equatable, Sendable {
         var workspace: String
         var text: String
     }

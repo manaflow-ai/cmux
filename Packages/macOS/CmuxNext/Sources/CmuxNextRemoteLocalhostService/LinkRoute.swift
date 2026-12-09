@@ -1,8 +1,8 @@
 public import Foundation
 
 /// Where a web link opens (``MachineLinks/route(_:source:holder:)``): on the computer of the program that printed it.
-public struct LinkRoute: Equatable, Sendable {
-    public enum Plan: Equatable, Sendable {
+public nonisolated struct LinkRoute: Equatable, Sendable {
+    public nonisolated enum Plan: Equatable, Sendable {
         /// A plain tab of the clicked pane's tree: that tree's computer is the link's.
         case holder
         /// A tab bound to daemon machine `machine` (``MachineLinks/open(_:machine:from:background:)``).
