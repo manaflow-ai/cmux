@@ -52,9 +52,9 @@ final class SSHService {
         self.machines = machines
         self.mainWork = mainWork
         paths = SSHPaths.standard(bundleID: bundleID)
-        binary = try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)
+        binary = try? DaemonLauncher.bundledBinary()
         installer = RemoteInstaller(paths: paths)
-        peerForgets = SSHPeerForgets(cli: binary, environment: Self.environment)
+        peerForgets = SSHPeerForgets(cli: binary, environment: TerminalEnvironment.ssh)
     }
 
     /// Why SSH machines cannot connect in this build, or nil.
@@ -128,7 +128,7 @@ final class SSHService {
     /// seen; those the user left connected connect again.
     private func restore(_ records: [SessionRecord]) {
         for record in records {
-            guard let fields = record.transport.flatMap(Self.fields) else { continue }
+            guard let fields = record.transport?.stringFields else { continue }
             restore(fields)
         }
     }
@@ -258,7 +258,7 @@ final class SSHService {
     func hide(_ session: SSHMachineSession) -> SSHPeerForgets.Pending {
         forgotten.insert(session.machineID)
         let pending = peerForgets.hide(machineID: session.machineID, label: session.host.label, destination: session.host.destination,
-                                       fields: Self.fields(Self.transport(session)) ?? [:],
+                                       fields: Self.transport(session).stringFields ?? [:],
                                        sessionID: session.daemon.identity?.sessionID ?? recordID(for: session.host))
         session.close()
         _ = machines.removeSSH(session.machineID)
@@ -313,13 +313,13 @@ final class SSHService {
     /// The registry record's session id for `host`, when it was saved.
     private func recordID(for host: SSHHost) -> String? {
         machines.local.store.personal.sessions.first { record in
-            record.transport.flatMap(Self.fields).flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
+            record.transport?.stringFields.flatMap(SSHHost.init(transportFields:))?.machineID == host.machineID
         }?.id
     }
 
     private func makeSession(_ host: SSHHost) -> SSHMachineSession? {
         guard let binary else { return nil }
-        let session = SSHMachineSession(host: host, binary: binary, paths: paths, environment: Self.environment,
+        let session = SSHMachineSession(host: host, binary: binary, paths: paths, environment: TerminalEnvironment.ssh,
                                         mainWork: mainWork)
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
@@ -357,18 +357,18 @@ final class SSHService {
         if status == .connected {
             session.lastError = nil
             // task-owner: one update check per connect; it installs only an older remote build
-            Task { await updateIfOlder(session); session.staticInstallStaged = await RemoteStaticInstallStager(installer: installer).stageIfOlder(session.host, link: session.link, binary: binary, environment: Self.environment, off: policyDisabled) }
+            Task { await updateIfOlder(session); session.staticInstallStaged = await RemoteStaticInstallStager(installer: installer).stageIfOlder(session.host, link: session.link, binary: binary, environment: TerminalEnvironment.ssh, off: policyDisabled) }
         }
     }
 
     /// cx-3r9mt: on connect, an older remote build (`cmux-tui remote update-need`) gets this app's
     /// build, daemons handed over; any other answer or a failure leaves the machine as it was.
     func updateIfOlder(_ session: SSHMachineSession) async {
-        guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await Self.environment())?.binary,
+        guard !policyDisabled, let binary, case .installed? = await session.link.probedReport(await TerminalEnvironment.ssh())?.binary,
               let commit = await BundledCmuxTUI.commit(binary: binary) else { return }
         let tried = session.machineID + "|" + commit
         guard autoUpdated.mayTry(tried), !installing.contains(session.machineID),
-              let checked = await session.host.updateCheck(binary: binary, environment: await Self.environment())
+              let checked = await session.host.updateCheck(binary: binary, environment: await TerminalEnvironment.ssh())
         else { return }
         let (probe, answer) = checked
         logger.info("update check for \(session.host.destination.description, privacy: .public): \(answer.need, privacy: .public) (\(answer.reason, privacy: .public))")
@@ -408,7 +408,7 @@ final class SSHService {
         guard let binary else { throw ActionFailure(message: RemoteStrings.noClient) }
         guard let commit = await BundledCmuxTUI.commit(binary: binary) else { throw ActionFailure(message: RemoteStrings.noPinnedBuild) }
         let link = session.link, host = session.host
-        let environment = await Self.environment()
+        let environment = await TerminalEnvironment.ssh()
         var report = await link.lastReport
         if report?.platform == nil { report = try? await link.probe(environment) }
         guard let platform = report?.platform else { throw ActionFailure(message: RemoteStrings.unsupportedPlatform(host.label)) }
@@ -474,32 +474,8 @@ final class SSHService {
         }
     }
 
-    // MARK: Helpers
-    /// The app's own cmux-tui (`DaemonLauncher`) run with ``environment()``; nil when the bundle has none.
-    static var bundledCLI: HostCLI? { (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)).map { HostCLI(binary: $0, environment: environment) } }
-
-    /// The environment ssh runs with: the app's own process identity (HOME,
-    /// USER, SSH_AUTH_SOCK for the user's agent) plus the login shell's
-    /// PATH for ProxyCommand helpers. Never a token or key.
-    @Sendable static func environment() async -> [String: String] {
-        let base = ProcessInfo.processInfo.environment
-        var env = await TerminalEnvironment.instance.shared(base: base)()
-        for key in TerminalEnvironment.instance.daemonIdentityKeys { if let value = base[key] { env[key] = value } }
-        return env
-    }
-
+    /// The app's own cmux-tui (`DaemonLauncher`) run with the SSH environment (``TerminalEnvironment/ssh()``); nil when the bundle has none.
+    static var bundledCLI: HostCLI? { (try? DaemonLauncher.bundledBinary()).map { HostCLI(binary: $0, environment: TerminalEnvironment.ssh) } }
     /// The registry transport for `session`.
-    static func transport(_ session: SSHMachineSession) -> JSONValue {
-        var fields = session.host.transportFields.mapValues(JSONValue.string)
-        fields["connect"] = .string(session.autoConnect ? "true" : "false")
-        return .object(fields)
-    }
-
-    static func fields(_ transport: JSONValue) -> [String: String]? {
-        guard case .object(let object) = transport else { return nil }
-        return object.compactMapValues { value in
-            if case .string(let text) = value { return text }
-            return nil
-        }
-    }
+    static func transport(_ session: SSHMachineSession) -> JSONValue { .sshTransport(session.host.transportFields, connect: session.autoConnect) }
 }

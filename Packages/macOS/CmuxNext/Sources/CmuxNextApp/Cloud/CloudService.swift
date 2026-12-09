@@ -129,7 +129,7 @@ final class CloudService {
                                               allowedOps: { await CloudCredentialRelay.bundledServedOps() },
                                               carrierSocket: { await hub.socket($0) })
         credentialProvider = CloudCredentialProvider(relay: relay)
-        (binary, tuiState) = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment), state)
+        (binary, tuiState) = (try? DaemonLauncher.bundledBinary(), state)
     }
 
     static var deviceName: String { MacName().linkDeviceName() }

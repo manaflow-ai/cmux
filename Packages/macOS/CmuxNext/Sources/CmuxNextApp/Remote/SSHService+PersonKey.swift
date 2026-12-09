@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+import CmuxNextDaemon
 import CmuxNextRemote
 import Foundation
 
@@ -12,7 +13,7 @@ extension SSHService {
     /// Restarts `session`'s acpmux with a new key; nil on success, else what failed.
     func restartWithApprovals(_ session: SSHMachineSession) async -> AgentPaneRemoteApprovals.Failure? {
         let host = session.host, machine = session.machineID
-        let environment = await Self.environment()
+        let environment = await TerminalEnvironment.ssh()
         AcpmuxRemotePersonKeys.shared.drop(machine: machine)
         guard let key = AcpmuxSecretKey() else { return .noRandomness }
         let commandLine = SSHCommandLine()
@@ -84,7 +85,7 @@ extension SSHService {
     @discardableResult
     func handOffAgentDaemonAfterInstall(_ session: SSHMachineSession) async -> Bool {
         let name = session.host.destination.description
-        guard let status = await RemoteAgentDaemonStatus.read(session.host, environment: await Self.environment()) else {
+        guard let status = await RemoteAgentDaemonStatus.read(session.host, environment: await TerminalEnvironment.ssh()) else {
             logger.info("agent daemon on \(name, privacy: .public) left as it is after the install: status unreadable")
             return false
         }
@@ -103,12 +104,12 @@ extension SSHService {
     /// cx-3r9mt: whether an automatic update may run (``RemoteAgentDaemonStatus/mayUpdateAutomatically(ownInstance:)``).
     func agentDaemonAllowsAutomaticUpdate(_ session: SSHMachineSession) async -> Bool {
         let ours = AcpmuxRemotePersonKeys.shared.instance(machine: session.machineID)
-        return await RemoteAgentDaemonStatus.read(session.host, environment: await Self.environment())?.mayUpdateAutomatically(ownInstance: ours) == true
+        return await RemoteAgentDaemonStatus.read(session.host, environment: await TerminalEnvironment.ssh())?.mayUpdateAutomatically(ownInstance: ours) == true
     }
 
     /// The fallback for a cmux-tui without `agent-session-start-keyed-reason-v1` (remove with
     /// `.checkStatus`; see ``restartWithApprovalsIfIdle``).
     private func idleAgentDaemon(_ session: SSHMachineSession) async -> Bool {
-        await RemoteAgentDaemonStatus.read(session.host, environment: await Self.environment())?.idleForKeyedRestart == true
+        await RemoteAgentDaemonStatus.read(session.host, environment: await TerminalEnvironment.ssh())?.idleForKeyedRestart == true
     }
 }

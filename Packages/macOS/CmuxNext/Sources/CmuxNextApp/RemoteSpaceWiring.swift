@@ -34,8 +34,8 @@ final class RemoteSpaceWiring {
 
     /// The host list both the Remote Group ask and the Create a Space page's Computer row offer.
     private(set) lazy var hosts: RemoteHostCatalog = {
-        let cli = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment))
-            .map { HostCLI(binary: $0, environment: SSHService.environment) }
+        let cli = (try? DaemonLauncher.bundledBinary())
+            .map { HostCLI(binary: $0, environment: TerminalEnvironment.ssh) }
         let work = work, home = FileManager.default.homeDirectoryForCurrentUser
         let catalog = RemoteHostCatalog(
             connected: { [machines] in machines.ssh.map(\.host.destination.description) },
