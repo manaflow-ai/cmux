@@ -293,7 +293,7 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     });
   const c1 = tool("c1", "sed -n", "sed -n '1,20p' turns.ts", START + 1_000);
   /// A thought and a call as the daemon's rows reach the pane (rows/adapter.ts): each its own row in
-  /// the turn's fold group (\`foldId\`), the thought undated.
+  /// the turn's fold group (`foldId`), the thought undated.
   const daemonThought = row("th2", "activity", START + 500, {
     foldId: 7,
     items: [{ kind: "thought", text: THOUGHT }],
@@ -315,8 +315,11 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
     // As the live app runs it: the thought finished, a call ran, then the reply streams. The
     // running turn folds its work under "Working for" and draws no thought row; the end's
     // "Worked for" (opened at Thinking) would draw it over the reply.
+    // The live app draws no thought row while it runs (the live line says "Thinking", the call and
+    // the reply draw); the end's rows carry the thought, which "Worked for" (open at Thinking) would
+    // draw over the reply. The end draws only what the live turn drew until it is off screen.
     "thinking-folded": {
-      live: [prompt, daemonThought, daemonCall, reply(REPLY, true)],
+      live: [prompt, daemonCall, reply(REPLY, true)],
       end: [prompt, daemonThought, daemonCall, reply(REPLY, false), summary("completed")],
     },
     tools: {
