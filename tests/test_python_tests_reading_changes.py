@@ -91,41 +91,7 @@ class ReadsSelectTests(unittest.TestCase):
         import ci_steps
         table = ci_steps.load()
         got = ci_steps.route(table, ["docs/privacy.md", ".github/workflows/ci-web.yml"], pr_scope=True)
-        self.assertEqual({name for name in got["linux"] if name.startswith("python-tests-reading-changes-")},
-                         {f"python-tests-reading-changes-{index}" for index in range(1, 5)})
-
-
-class ShardTests(unittest.TestCase):
-    def setUp(self) -> None:
-        import ci_steps
-        import python_tests_reading_changes as step
-        self.step = step
-        self.table = ci_steps.load()
-
-    def test_the_step_table_runs_each_part_once(self) -> None:
-        got = {name: value for name, value in self.table.steps.items()
-               if name.startswith("python-tests-reading-changes-")}
-        want = {f"python-tests-reading-changes-{index}" for index in range(1, self.step.SHARDS + 1)}
-        self.assertEqual(set(got), want)
-        for index in range(1, self.step.SHARDS + 1):
-            run = got[f"python-tests-reading-changes-{index}"].run
-            self.assertIn(f"--shard {index}/{self.step.SHARDS}", run)
-
-    def test_duration_balanced_parts_cover_a_workflow_selection(self) -> None:
-        import run_python_test_lane as lane
-        paths = [test["path"] for test in self.step.select([".github/workflows/pr-checks.yml"])]
-        self.assertGreater(len(paths), 100)
-        parts = [lane.shard(paths, lane.recorded_seconds(), index, self.step.SHARDS)
-                 for index in range(1, self.step.SHARDS + 1)]
-        self.assertEqual(sorted(sum(parts, [])), sorted(paths))
-        predicted = self.step.shard_seconds(paths)
-        self.assertLess(max(predicted), 1200)
-
-    def test_shard_argument_rejects_invalid_parts(self) -> None:
-        import run_python_test_lane as lane
-        with self.assertRaises(Exception):
-            lane.shard_argument("0/4")
-        self.assertEqual(lane.shard_argument("2/4"), (2, 4))
+        self.assertIn("python-tests-reading-changes", got["linux"])
 
 
 class BasePushSelectionTests(unittest.TestCase):

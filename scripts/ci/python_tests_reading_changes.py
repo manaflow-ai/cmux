@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Python tests that read a file this change edits: python_tests_reading_changes.py [--paths-file F] [--list] [--shard K/N]
+"""Run the Python tests that read a file this change edits: python_tests_reading_changes.py [--paths-file F] [--list]
 
 A pull request that edits a file a Python test reads (a workflow's matrix, docs/privacy.md's generated table) but
 not the test, and routes no step that runs the test, merges green and reds the base: #66350 (ci-web.yml's shard
@@ -10,8 +10,7 @@ spell, through the tests/ helpers they import: test_reads()), and this runs the 
 Detector: tests/test_python_tests_reading_changes.py fails when a test reading a file is not selected for it.
 
 The change comes from $CI_PATHS_FILE (ci/run sets it), --paths-file, or the merge commit's diff against its first
-parent. Nothing selected is a pass. --shard K/N runs only the K-th of N parts of the selection, balanced by measured
-seconds (run_python_test_lane.py's shard, scripts/ci/python-test-lane-seconds.json).
+parent. Nothing selected is a pass.
 """
 from __future__ import annotations
 
@@ -25,7 +24,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import focused_tests  # noqa: E402
-import run_python_test_lane  # noqa: E402
 
 LANE = "linux-guard"
 INPUTS = "ci/test-reads.txt"  # the step's `inputs_from`: every path a linux-guard test reads, derived
@@ -78,19 +76,6 @@ def select(files: list[str], root: Path = ROOT) -> list[dict]:
 # workflow selects about 185), so each merge's readers get a base verdict and the merge that breaks one goes red on
 # the base, under its own commit.
 CAP = 250
-
-# A workflow edit can select hundreds of readers. Four duration-balanced steps keep each lane below its 900-second
-# timeout while preserving the existing new-red-only comparison for each selected part.
-SHARDS = 4
-
-
-def shard_seconds(paths: list[str], count: int = SHARDS,
-                  seconds: dict[str, float] | None = None) -> list[float]:
-    """Return predicted test seconds for each duration-balanced shard of PATHS."""
-    seconds = run_python_test_lane.recorded_seconds() if seconds is None else seconds
-    return [sum(seconds.get(path, run_python_test_lane.UNKNOWN_SECONDS)
-                for path in run_python_test_lane.shard(paths, seconds, index, count))
-            for index in range(1, count + 1)]
 
 
 def base_push_files(event: str, files: list[str], tests: list[dict], own: list[str],
@@ -182,8 +167,6 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
     parser.add_argument("--write", action="store_true", help=f"regenerate {INPUTS} from the tests")
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
-    parser.add_argument("--shard", type=run_python_test_lane.shard_argument,
-                        help="K/N: run only the K-th of N parts of the selection, balanced by measured seconds")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
@@ -207,16 +190,10 @@ def main(argv: list[str]) -> int:
     for t in tests:
         print(f"{t['path']}  <- {t['why']}")
     print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)")
-    if args.shard and tests:
-        paths = run_python_test_lane.shard([t["path"] for t in tests], run_python_test_lane.recorded_seconds(),
-                                           *args.shard)
-        selected_paths = set(paths)
-        print(f"part {args.shard[0]} of {args.shard[1]}: {len(paths)} test(s)")
-        tests = [t for t in tests if t["path"] in selected_paths]
     if args.list or not tests:
         return 0
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
-           "--jobs", str(max(1, min(8, os.cpu_count() or 1)))]
+           "--jobs", str(worker_jobs(os.cpu_count()))]
     for t in tests:
         cmd += ["--path", t["path"]]
     child_env = {k: v for k, v in os.environ.items() if k != HEAD_OUT_ENV}
