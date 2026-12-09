@@ -46,15 +46,15 @@ launch_smokes() {
 VERIFY_LICENSES_TOOL="${CMUX_VERIFY_LICENSES_TOOL:-$ROOT_DIR/scripts/verify-app-bundle-licenses.sh}"
 SIGNING_KEYCHAIN_TOOL="${CMUX_SIGNING_KEYCHAIN_TOOL:-$ROOT_DIR/scripts/ci/signing-keychain.sh}"
 SKIP_NOTARIZATION="${CMUX_SKIP_NOTARIZATION:-false}"
-# CMUX_STAPLE_APP_IN_DMG=true (default): the app inside the shipped DMG carries
-# its own stapled ticket, so a copy taken out of the DMG (Sparkle installs one)
-# passes Gatekeeper without an online ticket lookup. Apple keys every ticket by
-# code-directory hash (stapler looks up the record "2/2/<cdhash>"). The first
-# DMG submission's ticket covers the app's hash, so the app is stapled from it.
-# A DMG rebuilt around the stapled app is new data with a new hash that no
-# ticket covers yet, so that DMG is signed and submitted once more, and it
-# replaces the first DMG only after Apple accepts it and it is stapled.
-# false keeps one DMG submission (notary tests that publish nothing).
+# CMUX_STAPLE_APP_IN_DMG=true (default): rebuild the DMG around the app
+# stapled from the first ticket and submit that second DMG. This keeps a copy
+# extracted from the shipped DMG (Sparkle, nightly-update) independently
+# Gatekeeper-valid when it is offline. The first DMG ticket covers the app;
+# the rebuilt DMG has a new hash and needs its own ticket.
+# CMUX_STAPLE_APP_IN_DMG=false: one-round production mode. Apple issues one
+# ticket for the final DMG and its nested signed app; staple both from that
+# ticket, then validate the source and mounted app. This avoids the second
+# submission while preserving the Gatekeeper checks.
 STAPLE_APP_IN_DMG="${CMUX_STAPLE_APP_IN_DMG:-true}"
 # Fallback (chief 2026-10-16): when Apple has not accepted the stapled-app DMG
 # within CMUX_STAPLED_APP_FALLBACK_SECONDS (6 h) of its first submission, a
@@ -602,7 +602,8 @@ if [ -f "$APP_PATH/Contents/CodeResources" ]; then chmod 0644 "$APP_PATH/Content
 "$XCRUN_TOOL" stapler validate "$APP_PATH"
 "$SPCTL_TOOL" -a -vv --type execute "$APP_PATH"
 
-# The DMG that ships carries the stapled app (CMUX_STAPLE_APP_IN_DMG, above).
+# The DMG that ships carries the stapled app. In one-round mode FINAL_DMG stays
+# at DMG_RELEASE, so the app and DMG staples below use the same final-DMG ticket.
 FINAL_DMG="$DMG_RELEASE"
 WROTE_ACCEPTED_STATE=false
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" = true ]; then
@@ -760,8 +761,8 @@ if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
   exit 1
 fi
-if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" != true ]; then
-  # The shipped app has its own ticket, not only the DMG's.
+if [ "$STAPLED_APP_FALLBACK" != true ]; then
+  # The shipped app has the ticket issued while scanning the final DMG.
   "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
 fi
 "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"

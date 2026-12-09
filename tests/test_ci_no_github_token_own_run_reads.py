@@ -43,7 +43,9 @@ RUN_ID = (r"(?:\$\{?GITHUB_RUN_ID\}?|\$\{\{\s*github\.run_id\s*\}\}|\{os\.enviro
 # A REST path under repos/OWNER/REPO (a run's web URL, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/..., is
 # not one), or gh's run commands, which call the same endpoints.
 # A cancel or force-cancel of this run is a write only REST can make, not a state read: it is not one either.
-STEP_READ = re.compile(r"repos/(?:\$\{\{[^}]*\}\}|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
+# An expression in the path is skipped whole: a quoted literal (`''` escapes a quote) may hold `}}`.
+EXPR_IN_PATH = r"\$\{\{(?:[^'}]|'(?:[^']|'')*')*\}\}"
+STEP_READ = re.compile(r"repos/(?:" + EXPR_IN_PATH + r"|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
                        + r"|gh\s+run\s+(?:view|download|watch)\s+[\"']?" + RUN_ID)
 # A script that takes the run id from its env and builds the jobs path from it.
 SCRIPT_RUN_ID = re.compile(r"[\"']GITHUB_RUN_ID[\"']")

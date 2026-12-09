@@ -34,10 +34,10 @@ def runner(name: str, status: str, *labels: str) -> dict:
 
 
 ROWS = [
-    runner("cmux15-glaeda-nightly-only-3", "online", "glaeda-nightly-only-m4pro", "glaeda-nightly-mini"),
-    runner("cmux7s-mac-mini-glaeda-nightly-only-3", "online", "glaeda-nightly-only-m4pro", "glaeda-nightly-mini"),
-    runner("cmux15-glaeda-nightly-only-1", "online", "glaeda-nightly-only-m4pro-builder"),
-    runner("cmux15-glaeda", "online", "glaeda-trusted-next-signing"),
+    runner("cmux75-glaeda-nightly-only-3", "online", "glaeda-nightly-only-m4pro", "glaeda-nightly-mini"),
+    runner("cmux67s-glaeda-nightly-only-3", "online", "glaeda-nightly-only-m4pro", "glaeda-nightly-mini"),
+    runner("cmux75-glaeda-nightly-only-1", "online", "glaeda-nightly-only-m4pro-builder"),
+    runner("cmux75-glaeda", "online", "glaeda-trusted-next-signing"),
     runner("cmux-lawrence-2", "offline", "glaeda-trusted-next-signing", "glaeda-nightly-mini-builder", "cmux-lawrence-2"),
     runner("cmux-lawrence-2-light-1", "offline", "cmux-lawrence-2-light"),
     runner("cmux-lawrence-2-light-2", "offline", "cmux-lawrence-2-light"),
@@ -126,7 +126,7 @@ class Preflight(unittest.TestCase):
         ok, lines = preflight.judge(env(CI_NIGHTLY_ONLY_RUNNER="GLAEDA-Nightly-Only-M4Pro"), NOW)
         self.assertTrue(ok, lines)
         self.assertIn("CI_NIGHTLY_ONLY_RUNNER=GLAEDA-Nightly-Only-M4Pro: 2 of 2 runners online", lines)
-        rows = [runner("cmux15-glaeda-nightly-only-3", "online", "Glaeda-Nightly-Only-M4PRO")]
+        rows = [runner("cmux75-glaeda-nightly-only-3", "online", "Glaeda-Nightly-Only-M4PRO")]
         self.assertTrue(preflight.judge(env(CI_RUNNER_STATE=census(rows)), NOW)[0])
         self.assertTrue(preflight.judge(env(CI_NIGHTLY_MINI="Ubuntu-24.04", CI_RUNNER_STATE=""), NOW)[0])
 
@@ -351,13 +351,15 @@ class Wiring(unittest.TestCase):
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
         decide = self.JOBS["decide"]
+        self.assertFalse(job.get("needs"))
         self.assertEqual(job["if"], decide["if"])
         runs_on = workflow_jobs.single_runs_on(job)
         if decide.get("needs") == "runner-preflight":
             self.assertEqual(runs_on, workflow_jobs.single_runs_on(decide))
         else:
             self.assertNotIn("needs", decide)
-            self.assertIn("'cmux-need-xl'", runs_on)
+            self.assertEqual(runs_on,
+                             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}")
         self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
         # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
@@ -377,7 +379,13 @@ class Wiring(unittest.TestCase):
                      "early-nightly-webviews", "find-nightly-next-recovery", "republish-nightly-next",
                      "pick-nightly-build-runner", "retry-nightly-next"):
             with self.subTest(job=name):
-                self.assertIn("decide" if serial else "runner-preflight", self.JOBS[name]["needs"])
+                job = self.JOBS[name]
+                needs = job["needs"]
+                self.assertIn("decide", [needs] if isinstance(needs, str) else needs)
+                if not serial:
+                    self.assertIn("runner-preflight", needs)
+                    if name not in ("pick-nightly-build-runner", "retry-nightly-next"):
+                        self.assertNotRegex(job["if"], r"\b(?:always|cancelled|failure)\(")
         if serial:
             return
         for name in ("pick-nightly-build-runner", "retry-nightly-next"):
@@ -385,9 +393,14 @@ class Wiring(unittest.TestCase):
 
     def test_the_judged_labels_match_decides_route(self) -> None:
         # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
-        self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'",
-                      workflow_jobs.single_runs_on(self.JOBS["decide"]))
-        self.assertNotIn("CI_NIGHTLY_MINI", workflow_jobs.single_runs_on(self.JOBS["decide"]))
+        decide = self.JOBS["decide"]
+        route = workflow_jobs.single_runs_on(decide)
+        if decide.get("needs") == "runner-preflight":
+            self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'", route)
+        else:
+            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || '{preflight.DEDICATED}'", route)
+            self.assertNotIn("vars.", route)
+        self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 
 if __name__ == "__main__":

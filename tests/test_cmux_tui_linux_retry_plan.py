@@ -23,9 +23,8 @@ SCRIPT = ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 PACKAGE = ROOT / ".github/workflows/cmux-tui-build-package.yml"
 
-spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", SCRIPT)
-plan_module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(plan_module)
+sys.path.insert(0, str(SCRIPT.parent))
+import cmux_tui_linux_retry_plan as plan_module  # noqa: E402
 
 X86 = "build-linux / build x86_64-unknown-linux-musl"
 ARM = "build-linux / build aarch64-unknown-linux-musl"

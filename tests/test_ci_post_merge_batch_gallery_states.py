@@ -239,7 +239,7 @@ class BunTmpdirTest(unittest.TestCase):
         env_file = Path(tmp) / "env"
         env_file.write_text("")
         env = {k: v for k, v in os.environ.items() if k != "BUN_TMPDIR"}
-        env |= {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(env_file), "RUNNER_NAME": "hetzner-1-14", "HOME": tmp,
+        env |= {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(env_file), "RUNNER_NAME": "linux-a-1-14", "HOME": tmp,
                 "GITHUB_ACTIONS": "true", **extra}
         done = subprocess.run(["bash", str(ROOT / "scripts/ci/toolchain-r2.sh"), "restore", "bun", "1.4.4"],
                               env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)

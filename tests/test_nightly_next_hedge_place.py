@@ -20,12 +20,12 @@ assert spec.loader is not None
 spec.loader.exec_module(place_mod)
 
 ULTRA = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
-CMUX15 = '["glaeda-trusted-next-signing","glaeda-runner-cmux15-glaeda"]'
+CMUX75 = '["glaeda-trusted-next-signing","glaeda-runner-cmux75-glaeda"]'
 OBSERVED = datetime(2026, 12, 7, 21, 57, tzinfo=timezone.utc)
 
 
 def jobs(runner: str = "", status: str = "queued", *, steps=(), conclusion=None) -> dict:
-    return {"jobs": [{"name": "decide", "runner_name": "cmux30-glaeda", "status": "completed"},
+    return {"jobs": [{"name": "decide", "runner_name": "cmux90-glaeda", "status": "completed"},
                      {"name": "nightly-next-one", "runner_name": runner, "status": status,
                       "steps": list(steps), "conclusion": conclusion}]}
 
@@ -37,16 +37,16 @@ def phase(name: str, *, age: int = 0, conclusion=None) -> dict:
 
 class Place(unittest.TestCase):
     def test_keeps_the_hedge_pick_when_the_build_is_elsewhere(self):
-        self.assertEqual(place_mod.place("cmux30", "cmux15", CMUX15, "ultra1", ULTRA)[:2], ("ultra1", ULTRA))
+        self.assertEqual(place_mod.place("cmux90", "cmux75", CMUX75, "ultra1", ULTRA)[:2], ("ultra1", ULTRA))
 
     def test_build_on_the_hedge_mac_moves_the_hedge_to_the_build_pick(self):
         # run 47196140840: the build landed on ultra1, the hedge's Mac, and waited 496 s for its own hedge.
-        self.assertEqual(place_mod.place("ultra1", "cmux15", CMUX15, "ultra1", ULTRA)[:2], ("cmux15", CMUX15))
+        self.assertEqual(place_mod.place("ultra1", "cmux75", CMUX75, "ultra1", ULTRA)[:2], ("cmux75", CMUX75))
 
     def test_no_hedge_when_no_other_picked_mac(self):
         self.assertEqual(place_mod.place("ultra1", "ultra1", ULTRA, "ultra1", ULTRA)[:2], ("", ""))
         fallback = '["glaeda-trusted-next-signing"]'
-        self.assertEqual(place_mod.place("ultra1", "cmux15", fallback, "ultra1", ULTRA)[:2], ("", ""))
+        self.assertEqual(place_mod.place("ultra1", "cmux75", fallback, "ultra1", ULTRA)[:2], ("", ""))
 
     def test_a_label_alone_is_never_a_hedge_pin(self):
         self.assertFalse(place_mod.runner_pin('["glaeda-trusted-next-signing"]'))
@@ -66,7 +66,7 @@ class Wait(unittest.TestCase):
             return answer
         with tempfile.NamedTemporaryFile("r+", suffix=".out") as out:
             env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_OUTPUT": out.name,
-                   "PICK": json.dumps({"host": "cmux15", "pin": CMUX15, "hedge_host": "ultra1", "hedge_pin": ULTRA,
+                   "PICK": json.dumps({"host": "cmux75", "pin": CMUX75, "hedge_host": "ultra1", "hedge_pin": ULTRA,
                                        "attempt": "2"}),
                    **(env_extra or {})}
             self.assertEqual(place_mod.main(env, get=get, sleep=lambda _s: None), 0)
@@ -80,7 +80,7 @@ class Wait(unittest.TestCase):
             jobs(), jobs("ultra1-glaeda-1", "in_progress", steps=[running]),
             jobs("ultra1-glaeda-1", "in_progress", steps=[phase(release, conclusion="failure")]),
         ])
-        self.assertEqual((values["host"], values["pin"]), ("cmux15", CMUX15))
+        self.assertEqual((values["host"], values["pin"]), ("cmux75", CMUX75))
         self.assertIn("failed Build nightly app", values["reason"])
         self.assertEqual(len(calls), 3)
         self.assertTrue(all(c.startswith("repos/o/r/actions/runs/7/attempts/2/jobs") for c in calls))

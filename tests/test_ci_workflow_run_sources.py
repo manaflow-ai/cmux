@@ -55,18 +55,6 @@ PINNED_JOB_NAMES = (
         ".github/workflows/nightly.yml",
         "prepare-nightly-variant",
     ),
-    # The persistent-pool rescue waits for the job that runs the pool picker.
-    (
-        "scripts/ci/owned_pool_rescue.py",
-        ".github/workflows/ci.yml",
-        "changes",
-    ),
-    # ... and, for an iOS dispatch, the job that runs ios_runner_pool.py.
-    (
-        "scripts/ci/owned_pool_rescue.py",
-        ".github/workflows/test-ios.yml",
-        "runner",
-    ),
 )
 
 # `repos/:owner/:repo/actions/workflows/<file>/runs` is the identity-based way
@@ -167,66 +155,10 @@ def check_pinned_job_names(documents: dict[Path, dict], failures: list[str]) -> 
 def _module(name: str):
     if str(CI_SCRIPTS) not in sys.path:
         sys.path.insert(0, str(CI_SCRIPTS))
-    spec = importlib.util.spec_from_file_location(f"run_sources_{name}", CI_SCRIPTS / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses resolve their module by name
-    spec.loader.exec_module(module)
-    return module
-
-
-def rescue_route(document: dict, picker_job: str, marker_prefix: str, grant_labels: tuple[str, ...]) -> str:
-    """How a workflow's Mac jobs are rescued, read from its jobs: "picker", "grant" or "none".
-
-    "picker": a `picker_job` job uploads an artifact named `marker_prefix-...` (the marker the rescue waits for).
-    "grant": no such job, and some job's runs-on names a CI controller grant label (mac_grants.py).
-    """
-    jobs = document.get("jobs") or {}
-    picker = jobs.get(picker_job)
-    if isinstance(picker, dict):
-        for step in picker.get("steps") or []:
-            name = str((step.get("with") or {}).get("name") or "") if isinstance(step, dict) else ""
-            if str(step.get("uses") or "").startswith("actions/upload-artifact@") and name.startswith(
-                    f"{marker_prefix}-"):
-                return "picker"
-        return "none"
-    for job in jobs.values():
-        runs_on = json.dumps((job or {}).get("runs-on")) if isinstance(job, dict) else ""
-        if any(re.search(rf"(?<![A-Za-z0-9{{}}_-]){re.escape(label)}(?![A-Za-z0-9{{}}_-])", runs_on)
-               for label in grant_labels):
-            return "grant"
-    return "none"
-
-
-def check_rescue_routes(documents: dict[Path, dict], failures: list[str], rescue=None) -> None:
-    """owned_pool_rescue.py routes each workflow it registers the way the workflow is built.
-
-    A dispatch it watches must still have the `runner` job that uploads its marker; one that moved to a controller
-    grant (cmux#75690: ios-screenshots.yml) must be listed as such, so the rescue leaves it to the controller instead of
-    waiting for a picker that never runs. Read from the jobs, never from a job's display-name literal.
-    """
-    rescue = rescue or _module("owned_pool_rescue")
-    grants = _module("mac_grants")
-    labels = (grants.MAC_LABEL, grants.grant_label("{0}", "{1}"))
-    consumer = "scripts/ci/owned_pool_rescue.py"
-    picker_paths = set(rescue.DISPATCH_WORKFLOW_PATHS)
-    grant_paths = set(rescue.CONTROLLER_GRANT_WORKFLOW_PATHS)
-    for both in sorted(picker_paths & grant_paths):
-        failures.append(f"{consumer}: lists {both} both as a picker dispatch and as a controller grant")
-    for registered, want in ((picker_paths, "picker"), (grant_paths, "grant")):
-        for relative in sorted(registered):
-            document = documents.get(ROOT / relative)
-            if document is None:
-                failures.append(f"{consumer}: registers {relative}, which is not a workflow in .github/workflows")
-                continue
-            got = rescue_route(document, rescue.E2E_PICKER_JOB, rescue.MARKER_PREFIX, labels)
-            if got != want:
-                where = {"picker": "DISPATCH_WORKFLOW_PATHS", "grant": "CONTROLLER_GRANT_WORKFLOW_PATHS",
-                         "none": "neither list (or UNRESCUED_WORKFLOW_PATHS)"}
-                failures.append(
-                    f"{consumer}: lists {relative} in {where[want]}, but its jobs now make it a {got} route "
-                    f"(a `{rescue.E2E_PICKER_JOB}` job uploading {rescue.MARKER_PREFIX}-*: picker; a controller grant "
-                    f"label {list(labels)} in runs-on with no such job: grant); move it to {where[got]}"
-                )
+    import mac_grants
+    # By name, never by path: a path load makes a second module object for a file other tests import
+    # (test_script_module_loads).
+    return {"mac_grants": mac_grants}[name]
 
 
 def check_runs_lookups_by_path(documents: dict[Path, dict], failures: list[str]) -> None:
@@ -246,51 +178,6 @@ def check_runs_lookups_by_path(documents: dict[Path, dict], failures: list[str])
             failures.append(f"ON_MAIN_ONLY names {filename}, which is a workflow here again: drop the entry")
         elif filename not in looked_up:
             failures.append(f"ON_MAIN_ONLY names {filename}, which no workflow looks up: drop the entry")
-
-
-def _grant_labels() -> tuple[str, ...]:
-    grants = _module("mac_grants")
-    return (grants.MAC_LABEL, grants.grant_label("{0}", "{1}"))
-
-
-def test_rescue_route_reads_the_jobs_not_a_name() -> None:
-    labels = _grant_labels()
-    upload = {"uses": "actions/upload-artifact@v4", "with": {"name": "macos-pool-persistent-${{ github.run_id }}"}}
-    picker = {"jobs": {"runner": {"steps": [{"run": "python3 scripts/ci/ios_runner_pool.py"}, upload]},
-                       "build": {"runs-on": "${{ fromJSON(needs.runner.outputs.runs_on) }}"}}}
-    assert rescue_route(picker, "runner", "macos-pool-persistent", labels) == "picker"
-    # A runner job that no longer uploads the marker gives the rescue nothing to wait for.
-    unmarked = {"jobs": {"runner": {"steps": [{"run": "true"}]}, "build": {"runs-on": "cmux-mac"}}}
-    assert rescue_route(unmarked, "runner", "macos-pool-persistent", labels) == "none"
-    # Any job id, any display name: the per-run grant label or plain cmux-mac in runs-on makes it a grant route.
-    per_run = {"jobs": {"capture": {"name": "anything", "runs-on": (
-        "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format("
-        "'[\"cmux-{0}-{1}-mac\",\"cmux-sim-1\"]', github.run_id, github.run_attempt)) }}")}}}
-    assert rescue_route(per_run, "runner", "macos-pool-persistent", labels) == "grant"
-    plain = {"jobs": {"verify": {"runs-on": "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}"}}}
-    assert rescue_route(plain, "runner", "macos-pool-persistent", labels) == "grant"
-    # A label that merely starts with the grant's text is not one.
-    other = {"jobs": {"x": {"runs-on": "cmux-mac-legacy"}}, "y": {}}
-    assert rescue_route(other, "runner", "macos-pool-persistent", labels) == "none"
-
-
-def test_a_grant_workflow_listed_as_a_picker_dispatch_fails() -> None:
-    # The cmux#75690 regression: ios-screenshots.yml moved to a grant while the rescue still waited for its runner.
-    import types
-    rescue = _module("owned_pool_rescue")
-    documents = {path: load(path) for path in sorted(WORKFLOWS.glob("*.yml"))}
-    stale = types.SimpleNamespace(
-        DISPATCH_WORKFLOW_PATHS=(*rescue.DISPATCH_WORKFLOW_PATHS, rescue.IOS_SCREENSHOTS_WORKFLOW_PATH),
-        CONTROLLER_GRANT_WORKFLOW_PATHS=tuple(p for p in rescue.CONTROLLER_GRANT_WORKFLOW_PATHS
-                                              if p != rescue.IOS_SCREENSHOTS_WORKFLOW_PATH),
-        E2E_PICKER_JOB=rescue.E2E_PICKER_JOB, MARKER_PREFIX=rescue.MARKER_PREFIX)
-    failures: list[str] = []
-    check_rescue_routes(documents, failures, rescue=stale)
-    assert any("ios-screenshots.yml in DISPATCH_WORKFLOW_PATHS" in f and "grant route" in f for f in failures), failures
-    # And the checked-in lists match the workflows.
-    failures = []
-    check_rescue_routes(documents, failures)
-    assert failures == [], failures
 
 
 def test_pr_ci_does_not_cancel_independent_jobs() -> None:
@@ -327,7 +214,6 @@ def main() -> int:
     failures: list[str] = []
     check_workflow_run_sources(documents, failures)
     check_pinned_job_names(documents, failures)
-    check_rescue_routes(documents, failures)
     check_runs_lookups_by_path(documents, failures)
 
     if failures:

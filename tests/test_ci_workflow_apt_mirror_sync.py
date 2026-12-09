@@ -9,8 +9,11 @@ File has unexpected size ... Mirror sync in progress?": a rerun a minute later w
     (unexpected size, Hash Sum mismatch, ...), updates and installs again; any other failure stays red at once.
   * a line in .github/ that runs `apt-get update` must carry Acquire::Retries, or be in LEGACY below.
 
-LEGACY counts the bare `apt-get update` lines that predate this ratchet, per file. A file may not gain one; a
-file that loses one must lower its number here (the test says so), so the list only shrinks.
+LEGACY counts the bare `apt-get update` lines that predate this ratchet, per file: a ceiling. A file may not gain
+one. A file that loses one prints a warning naming the entry to lower, and does not fail: this file is cmux-infra's
+copy, so a cmux pull request that removes a bare line cannot lower its entry in the same change, and an infra change
+that lowers it first turns cmux's base red until that pull request merges (cmux#75162 was refused for removing one).
+Lower the entry here once the cmux change has merged.
 """
 
 from __future__ import annotations
@@ -77,24 +80,53 @@ def bare_update_lines(path: Path) -> int:
     return count
 
 
+def ratchet(root: Path, legacy: dict[str, int]) -> tuple[list[str], list[str]]:
+    """(problems, stale): a file over its LEGACY ceiling is a problem; one under it is only stale."""
+    files = sorted((root / ".github" / "workflows").glob("*.yml")) + sorted((root / ".github" / "actions").glob("*/action.yml"))
+    problems, stale = [], []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        found, allowed = bare_update_lines(path), legacy.get(rel, 0)
+        if found > allowed:
+            problems.append(f"{rel}: {found} bare `apt-get update` (allowed {allowed}); use `bash scripts/ci/apt-retry.sh -y PKG...` "
+                            "after a checkout, else add `-o Acquire::Retries=3` and retry the step's update+install")
+        elif found < allowed:
+            stale.append(f"{rel}: {found} bare `apt-get update` left, LEGACY says {allowed}; lower it in cmux-infra "
+                         "(cmux/tests/test_ci_workflow_apt_mirror_sync.py) once this change has merged")
+    return problems, stale
+
+
 class WorkflowRatchet(unittest.TestCase):
     def test_no_new_bare_apt_get_update(self) -> None:
-        files = sorted((ROOT / ".github" / "workflows").glob("*.yml")) + sorted((ROOT / ".github" / "actions").glob("*/action.yml"))
-        problems = []
-        for path in files:
-            rel = path.relative_to(ROOT).as_posix()
-            found, allowed = bare_update_lines(path), LEGACY.get(rel, 0)
-            if found > allowed:
-                problems.append(f"{rel}: {found} bare `apt-get update` (allowed {allowed}); use `bash scripts/ci/apt-retry.sh -y PKG...` "
-                                "after a checkout, else add `-o Acquire::Retries=3` and retry the step's update+install")
-            elif found < allowed:
-                problems.append(f"{rel}: {found} bare `apt-get update` left, LEGACY says {allowed}; lower it (or delete the entry)")
+        problems, stale = ratchet(ROOT, LEGACY)
+        for line in stale:
+            print(f"::warning title=apt ratchet entry to lower::{line}")
         self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_a_file_under_its_ceiling_warns_and_one_over_it_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / ".github" / "workflows" / "fixed.yml").write_text("run: apt-get update -o Acquire::Retries=3\n", encoding="utf-8")
+            (root / ".github" / "workflows" / "added.yml").write_text("run: apt-get update\n", encoding="utf-8")
+            problems, stale = ratchet(root, {".github/workflows/fixed.yml": 1})
+            self.assertEqual([p.split(":")[0] for p in problems], [".github/workflows/added.yml"])
+            self.assertEqual([p.split(":")[0] for p in stale], [".github/workflows/fixed.yml"])
+            problems, stale = ratchet(root, {".github/workflows/fixed.yml": 1, ".github/workflows/added.yml": 1})
+            self.assertEqual(problems, [])
 
     def test_the_swift_linux_installs_use_the_retrying_script(self) -> None:
         text = (ROOT / ".github" / "workflows" / "swift-linux-packages.yml").read_text(encoding="utf-8")
         self.assertNotIn("apt-get update", text)
         self.assertIn("scripts/ci/apt-retry.sh", text)
+
+    def test_ensure_swift_updates_only_through_the_retrying_script(self) -> None:
+        # Its own bounded `apt-get update` loop never moved off a stalled archive: 5 of 9 mobile-core-linux runs on
+        # feat-cmux-next failed "could not install libcurl4-openssl-dev" in 255 s with no apt line (2026-12-09).
+        text = (ROOT / "scripts" / "ci" / "ensure-swift.sh").read_text(encoding="utf-8")
+        code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+        self.assertFalse([line for line in code if "apt-get update" in line], "ensure-swift.sh runs its own apt-get update")
+        self.assertTrue(any('apt-retry.sh"' in line for line in code), "ensure-swift.sh does not call apt-retry.sh")
 
 
 def write_stub(directory: Path, name: str, body: str) -> None:

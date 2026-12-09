@@ -300,7 +300,7 @@ class Recording(unittest.TestCase):
         self.assertEqual(self.lookup(SKIP_REASON="vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0")["record"], "false")
 
     def test_an_owned_runner_or_a_kept_tree_never_records(self):
-        self.assertEqual(self.lookup("cmux14-glaeda-2", "self-hosted")["record"], "false")
+        self.assertEqual(self.lookup("cmux74-glaeda-2", "self-hosted")["record"], "false")
         # An owned runner links its kept compilation cache into DerivedData before the lookup.
         self.derived.mkdir(exist_ok=True)
         (self.derived / "CompilationCache.noindex").symlink_to(self.repo)
@@ -310,7 +310,7 @@ class Recording(unittest.TestCase):
         self.assertEqual(self.lookup()["record"], "false")
 
     def test_record_never_packs_for_a_builder_that_is_not_clean(self):
-        self.lookup("cmux14-glaeda-2", "self-hosted")
+        self.lookup("cmux74-glaeda-2", "self-hosted")
         make_app(self.derived / "Build/Products/Release")
         result = self.run_script("record", KEY="d" * 64, BUILD_SHA="a" * 40)
         self.assertEqual((result["archive"], result["manifest"]), ("", ""))
@@ -327,7 +327,7 @@ class Recording(unittest.TestCase):
         link = Path(self.tmp.name) / "dd-link"
         link.symlink_to(self.repo)
         self.assertIn("did not start clean", reuse.clean_builder(nightly.builder(fresh, link)))
-        owned = nightly.builder({"RUNNER_NAME": "cmux14-glaeda-2", "RUNNER_ENVIRONMENT": "self-hosted"}, derived)
+        owned = nightly.builder({"RUNNER_NAME": "cmux74-glaeda-2", "RUNNER_ENVIRONMENT": "self-hosted"}, derived)
         self.assertEqual((owned["kind"], owned["fresh_vm"]), ("owned", False))
 
 

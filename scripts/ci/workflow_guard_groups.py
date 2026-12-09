@@ -77,7 +77,6 @@ PATH_OWNERS = {
     ".github/artifact-retention.json": frozenset(("ci",)),
     "scripts/ci/artifact_retention.py": frozenset(("ci",)),
     ".github/workflows/ci-health-report.yml": frozenset(("ci",)),
-    ".github/workflows/ci-queue-janitor.yml": frozenset(("ci",)),
     ".github/workflows/required-checks-drift.yml": frozenset(("ci",)),
     # Many groups load the two reusable workflows with yaml.safe_load rather
     # than naming them in a `run:`, so every group observes an edit to them.
@@ -156,9 +155,6 @@ PATH_OWNERS = {
     "scripts/ci/nightly-sparkle-key.sh": frozenset(("release-notary",)),
     "scripts/ci/product_input_identity.py": frozenset(("preflight",)),
     "scripts/ci/ci_health_report.py": frozenset(("ci",)),
-    "scripts/ci/queue_janitor.py": frozenset(("ci",)),
-    # test_ci_starved_labels.py (ci) loads it by path; queue_janitor.py imports it.
-    "scripts/ci/starved_labels.py": frozenset(("ci",)),
     "scripts/ci/required_status_checks.py": frozenset(("ci",)),
     "scripts/ci/relocate_package_framework_rpaths.py": frozenset(("preflight",)),
     "scripts/ci/restore-app-host-test-product.sh": frozenset(("preflight",)),

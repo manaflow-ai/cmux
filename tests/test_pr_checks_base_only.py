@@ -217,7 +217,7 @@ class BaseOnlyStepTests(unittest.TestCase):
         after = self.merge_base()
         # A git whose `rev-list ... --not` fails (a SIGPIPE, say): the shallow check is not skipped.
         # The git binary, never the first git on PATH: a wrapper there (a host's git guard) would exec this fake
-        # again, and the two spun forever in one process (cosmic-gray, 2026-11-10; tests/real_git.py).
+        # again, and the two spun forever in one process (a lead Mac, 2026-11-10; tests/real_git.py).
         real = real_git()
         (self.bin / "git").write_text('#!/usr/bin/env bash\nfor a; do [ "$a" = --not ] && exit 141; done\n'
                                       f'exec {real} "$@"\n')

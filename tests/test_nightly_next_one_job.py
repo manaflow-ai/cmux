@@ -155,7 +155,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
-            # never a shared 'cmux15' one, so no run queues behind one Mac.
+            # never a shared 'a fleet host' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
                      "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
@@ -191,11 +191,13 @@ class NightlyNextOneJobTests(unittest.TestCase):
                      "Finish the webview checks before any signing secret", "Wait for the build commit's tree-commit marker"):
             self.assertIn(name, names)
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
-        # The shipped app carries its own stapled ticket: a copy taken out of the DMG (Sparkle, nightly-update) must
-        # pass Gatekeeper with no online lookup. One round left the app unstapled, and a Mac whose ticket lookup
-        # failed (error 3) blocked the bundled CLI thousands of times. The verify step requires the staple
-        # (verify-dmg-artifact.sh --require-stapled-app), so a build without it never publishes.
-        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "true")
+        # The one-round path staples the nested app and final DMG from the same Apple ticket.
+        # A copy taken from the DMG (Sparkle, nightly-update) passes Gatekeeper with no online lookup.
+        # The verify step still requires the staple (verify-dmg-artifact.sh --require-stapled-app),
+        # so a build without it never publishes.
+        # Either mode keeps the staple. cmux nightly fetches this script from ci-stable, so its nightly.yml flips
+        # to one-round "false" only after this lands; the guard accepts both until then.
+        self.assertIn(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], ("true", "false"))
         verify = next(s for s in self.job["steps"] if s.get("name") == "Verify final DMG artifact")
         self.assertEqual(verify["env"]["CMUX_STAPLE_APP_IN_DMG"], notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
         # A slow notarization fails the job (the loop retries it) instead of handing an artifact to a later run.
