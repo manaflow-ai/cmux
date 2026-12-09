@@ -555,8 +555,9 @@ impl Hub {
             s.lifts_itself = true;
             s.until = Some(u64::MAX);
             s.turn = Some(turn.to_owned());
-            // A new turn's: its continuation, not yet known, and its words are its own.
-            (s.continuation, s.refused) = (false, false);
+            // A new turn's park: an earlier turn's refusal is not its own. A continuation that
+            // waits on the hold stays, and goes on at the retry or the backoff's lift.
+            s.refused = false;
             let due = s.noticed_at.is_none_or(|at| now.saturating_sub(at) >= NOTICE_EVERY_MS);
             if due {
                 s.noticed_at = Some(now);

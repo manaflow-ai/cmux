@@ -387,14 +387,21 @@ async fn logged(hub: &Hub, s: &Session, kind: &str, pick: impl Fn(&Value) -> boo
     panic!("no {kind} in {} within 10 s", s.id);
 }
 
-/// Review of #77642 at bd3939bf, 1: the phone's continuation refused in a chat the person's Stop
-/// parked on the rate limit stays refused across a restart. Its refusal names the cut turn
-/// (`rate_hold.rs` `CUT_TURN`) and the restart reads it back with the park
-/// (`rate_hold_restore.rs`): the person's prompt that takes the chat back runs alone, without
-/// the continuation's "HTTP 429" words. A hub over a store on disk, opened twice: the stand-in's
-/// (`owner_phone_deferred.rs`) keeps its log in memory and cannot restart.
-#[tokio::test]
-async fn the_phones_refused_continuation_stays_refused_across_a_restart() {
+/// The person's Stop of a chat the limit has: it parks, why "stopped".
+async fn stop_parks(hub: &Arc<Hub>, s: &Arc<Session>) {
+    hub.person_stop(s).await.unwrap();
+    let parked = logged(hub, s, "rate_limit_parked", |_| true).await;
+    assert_eq!(parked["why"], "stopped", "{parked}");
+}
+
+/// The phone's turn cut by the limit, its continuation waiting; the person's Stop parks the chat
+/// and the phone's Full access ends, in either order (`stop_first`), refusing the continuation;
+/// the daemon restarts; the person's prompt takes the chat back. It runs alone, without the
+/// continuation's "HTTP 429" words: the refusal names the cut turn (`rate_hold.rs` `CUT_TURN`)
+/// and the restart reads it back with the park (`rate_hold_restore.rs`). A hub over a store on
+/// disk, opened twice: the stand-in's (`owner_phone_deferred.rs`) keeps its log in memory and
+/// cannot restart.
+async fn refused_across_a_restart(stop_first: bool) {
     use crate::config::{Config, ProfileSources, StoreMode};
     const LIMIT: &str =
         "API Error: Request rejected (429) · This request would exceed your account's rate limit";
@@ -424,14 +431,17 @@ async fn the_phones_refused_continuation_stays_refused_across_a_restart() {
     let cut = hub.prompt_with(&s, vec![json!({"type": "text", "text": text})], "test", false, opts);
     assert!(cut.await.is_err(), "the 429 cuts the phone's turn");
     logged(&hub, &s, "auto_resume_scheduled", |_| true).await;
-    hub.person_stop(&s).await.unwrap();
-    let parked = logged(&hub, &s, "rate_limit_parked", |_| true).await;
-    assert_eq!(parked["why"], "stopped", "{parked}");
+    if stop_first {
+        stop_parks(&hub, &s).await;
+    }
     drop(hub.pairing.set_full_access(&phone.id, false).unwrap());
     hub.sweep_phone_work();
     let resumed = |m: &Value| m["promptId"].as_str().is_some_and(|p| p.starts_with("p-cut~"));
     let refused = logged(&hub, &s, "prompt_refused", resumed).await;
     assert_eq!(refused["data"]["reason"], "remote.full_access_ended", "{refused}");
+    if !stop_first {
+        stop_parks(&hub, &s).await;
+    }
     hub.store.flush_session(&s.id).unwrap();
     hub.shutdown_all().await;
     let id = s.id.clone();
@@ -452,4 +462,19 @@ async fn the_phones_refused_continuation_stays_refused_across_a_restart() {
     let said = log.iter().filter(|e| e.kind == "user_message").find(macs).expect("its words");
     assert!(!said.msg.to_string().contains("HTTP 429"), "it took the refused words: {}", said.msg);
     hub.shutdown_all().await;
+}
+
+/// Review of #77642 at bd3939bf, 1: the person's Stop parked the chat, then the phone's Full
+/// access ended and refused its continuation, then the daemon restarted.
+#[tokio::test]
+async fn the_phones_refused_continuation_stays_refused_across_a_restart() {
+    refused_across_a_restart(true).await;
+}
+
+/// Review of #77642 at 911b9216, 1: the refusal came first, while the chat was held, and the
+/// person's Stop parked it after. The restart reads refusals past the park's record, back to the
+/// newest completed turn.
+#[tokio::test]
+async fn a_refusal_before_the_stop_that_parked_the_chat_stays_across_a_restart() {
+    refused_across_a_restart(false).await;
 }

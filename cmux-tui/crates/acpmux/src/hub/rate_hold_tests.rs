@@ -52,12 +52,12 @@ fn the_park_line_says_how_to_go_on() {
     );
 }
 
-/// Review of #77642 at bd3939bf, 2: the strikes that park the chat on a new cut turn start that
-/// turn's hold afresh, as a hold does (`hold_for_rate_limit`). Of the old turn's continuation,
-/// waiting or refused unsent ([`RateHold::alone`]), nothing goes on at the retry, and the queue
-/// that goes on then carries the new turn's words.
+/// Review of #77642 at bd3939bf, 2, as the review at 911b9216 corrected it: the strikes that park
+/// the chat on a new cut turn drop the old turn's refusal ([`RateHold::alone`]), and the queue that
+/// goes on at the retry carries the new turn's words. The old turn's continuation that waits on
+/// the hold stays, and goes on at the retry.
 #[tokio::test]
-async fn a_park_for_a_new_cut_turn_keeps_nothing_of_the_old_turns_continuation() {
+async fn a_park_for_a_new_cut_turn_keeps_the_waiting_continuation_and_drops_the_refusal() {
     for refused in [false, true] {
         let (hub, session) = chat().await;
         hub.hold_for_rate_limit(&session, "old", now_ms() + 600_000, true);
@@ -71,12 +71,42 @@ async fn a_park_for_a_new_cut_turn_keeps_nothing_of_the_old_turns_continuation()
         }
         let unparked = hub.unpark_rate_hold(&session, "retry");
         let goes_on = matches!(unparked, Some(Unparked::Continues(_)));
-        assert!(!goes_on, "{refused}: the old turn's continuation went on");
-        assert!(!Hub::rate_held(&session), "{refused}: the hold outlived the retry");
+        assert_eq!(goes_on, !refused, "{refused}: whether the waiting continuation goes on");
+        if refused {
+            assert!(!Hub::rate_held(&session), "the hold outlived the retry");
+        }
         let words = session.rate_note.lock().unwrap().is_some();
         assert_eq!(words, refused, "{refused}: what queued carries the new turn's words");
         hub.shutdown_all().await;
     }
+}
+
+/// Review of #77642 at 911b9216, 2: a background turn's sixth strike parks the chat while the
+/// continuation of its cut turn waits on the hold. The park's backoff lift takes it back, and
+/// that continuation goes on; cleared at the park, it waited for good (a dead chat).
+#[tokio::test]
+async fn a_background_turns_strike_park_leaves_the_waiting_continuation_to_go_on() {
+    let (hub, session) = chat().await;
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let waits = {
+        let (hub, session, wake) = (hub.clone(), session.clone(), wake.clone());
+        let until = now_ms() + 600_000;
+        tokio::spawn(async move { hub.wait_rate_hold(&session, "old", until, &wake).await })
+    };
+    for _ in 0..1000 {
+        if session.rate_hold.lock().continuation {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(session.rate_hold.lock().continuation, "the continuation never waited");
+    session.rate_hold.lock().strikes = PARK_AFTER - 1;
+    assert!(hub.hold_at_failure(&session, "bg", "HTTP 429", None), "the strike parks it");
+    hub.unpark_rate_hold(&session, "backoff");
+    let came = tokio::time::timeout(Duration::from_secs(5), waits).await;
+    let came = came.expect("the old turn's continuation never went on").unwrap();
+    assert!(came, "its wait ended without its deadline");
+    hub.shutdown_all().await;
 }
 
 /// Review of #77642 at bd3939bf, 3: a retry that takes back a parked chat whose continuation was

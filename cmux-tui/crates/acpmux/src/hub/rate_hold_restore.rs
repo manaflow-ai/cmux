@@ -22,10 +22,11 @@ impl Hub {
     ///   prompt; its notice counts as sent then.
     /// - `rate_limit_lifted`, `rate_limit_unparked`: nothing holds.
     ///
-    /// Each carries the strikes, which carry over. A `prompt_refused` since that names the hold's
-    /// cut turn ([`CUT_TURN`]) is its continuation, refused unsent when the Full access of the
-    /// phone that sent the turn ended (`compact_first.rs` `phone_continuation_ended`): as before
-    /// the restart, no turn carries its words ([`RateHold::alone`]).
+    /// Each carries the strikes, which carry over. A `prompt_refused` back to that completed turn
+    /// that names the hold's cut turn ([`CUT_TURN`]), before or after the last record, is its
+    /// continuation, refused unsent when the Full access of the phone that sent the turn ended
+    /// (`compact_first.rs` `phone_continuation_ended`): as before the restart, no turn carries
+    /// its words ([`RateHold::alone`]).
     pub(in crate::hub) fn restore_rate_hold(self: &Arc<Self>, session: &Arc<Session>) {
         let hold = &session.rate_hold;
         if hold.restored.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -53,15 +54,18 @@ impl Hub {
                     "turn_result" => {
                         return e.msg.get("status").and_then(Value::as_str) != Some("completed");
                     }
+                    // Also one older than the newest record (refused, then the person's Stop
+                    // parked the chat): a turn's id is its own, and a refusal ended its
+                    // continuation for good.
                     "prompt_refused" => {
                         refused
                             .extend(e.msg.get(CUT_TURN).and_then(Value::as_str).map(str::to_owned));
-                        return true;
                     }
-                    _ => {}
+                    _ => {
+                        last.get_or_insert(e);
+                    }
                 }
-                last = Some(e);
-                false
+                true
             },
         );
         let (Ok(()), Some(last)) = (scanned, last) else { return };
