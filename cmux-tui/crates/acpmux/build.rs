@@ -145,11 +145,11 @@ fn methods_dispatch() -> Result<()> {
     }
     names.sort();
     let mut generated = String::new();
-    for (name, path) in &names {
-        let path = path
-            .to_str()
-            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", path.display())))?;
-        let _ = writeln!(generated, "#[path = {path:?}]\npub(crate) mod {name};");
+    // A plain `mod`, no `#[path]`: the module resolves beside `src/server/methods/mod.rs`, which
+    // includes this file. An absolute `#[path]` put the checkout's path in the generated source, so
+    // the compile cache keyed acpmux per checkout and a new worktree rebuilt it whole.
+    for (name, _) in &names {
+        let _ = writeln!(generated, "pub(crate) mod {name};");
     }
     generated.push_str(concat!(
         "\n/// The reply of the method file whose `METHOD` is `m`; `None` when no file has it.\n",
