@@ -238,7 +238,7 @@ impl SupervisedVm {
         }
         use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(dir.join("acpmux"), fs::Permissions::from_mode(0o700)).unwrap();
-        let fake = json!({"argv": ["python3", FAKE_AGENT], "family": "fake",
+        let fake = json!({"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake",
                           "env": {"FAKE_SESSION_PREFIX": "fake-session-"}});
         let config = json!({"harnesses": {"fake": fake}, "defaultHarness": "fake",
                             "webAskingModes": {"fake": ["normal"]}});

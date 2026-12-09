@@ -22,7 +22,7 @@ use super::*;
 /// before each action (so the daemon may start it).
 fn machine(name: &str) -> Daemon {
     let config = json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT], "family": "fake"}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake"}},
         "defaultHarness": "fake",
         "webAskingModes": {"fake": ["normal"]},
     });
@@ -32,7 +32,7 @@ fn machine(name: &str) -> Daemon {
 /// A machine whose killed-agent turn cannot start an automatic retry behind the notice test.
 fn machine_with_no_auto_resume(name: &str) -> Daemon {
     let config = json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT], "family": "fake"}},
+        "harnesses": {"fake": {"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake"}},
         "defaultHarness": "fake",
         "webAskingModes": {"fake": ["normal"]},
         "autoResumeDelaysMs": [],

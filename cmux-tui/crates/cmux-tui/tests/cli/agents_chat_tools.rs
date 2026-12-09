@@ -16,7 +16,7 @@ use super::*;
 /// An acpmux config with the test agent as `fake` (the default) and, when
 /// `doomed`, as `doomed` too.
 fn acpmux_config(doomed: bool) -> Value {
-    let harness = json!({"argv": ["python3", FAKE_AGENT], "family": "fake"});
+    let harness = json!({"argv": ["python3", FAKE_AGENT.as_str()], "family": "fake"});
     let mut harnesses = json!({"fake": harness});
     if doomed {
         harnesses["doomed"] = harness;

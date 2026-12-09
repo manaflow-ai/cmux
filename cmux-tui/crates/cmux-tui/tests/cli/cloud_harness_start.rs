@@ -30,7 +30,7 @@ const PICKER_HARNESSES: &[&str] =
 fn picker_config(env: &Value) -> Value {
     let harnesses: serde_json::Map<String, Value> = PICKER_HARNESSES
         .iter()
-        .map(|id| ((*id).to_owned(), json!({"argv": ["python3", FAKE_AGENT], "env": env})))
+        .map(|id| ((*id).to_owned(), json!({"argv": ["python3", FAKE_AGENT.as_str()], "env": env})))
         .collect();
     json!({"harnesses": harnesses, "defaultHarness": "claude"})
 }
@@ -94,7 +94,7 @@ fn every_signed_in_picker_harness_starts_on_a_fresh_cloud_vm() {
 #[test]
 fn a_picker_harness_that_dies_at_start_signed_out_says_sign_in_required_naming_it() {
     let config = json!({
-        "harnesses": {"grok": {"argv": ["python3", FAKE_AGENT],
+        "harnesses": {"grok": {"argv": ["python3", FAKE_AGENT.as_str()],
                                "env": {"FAKE_DIE_AT_START": "Authentication required"}}},
         "defaultHarness": "grok",
     });
