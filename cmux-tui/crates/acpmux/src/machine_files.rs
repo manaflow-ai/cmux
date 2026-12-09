@@ -232,7 +232,8 @@ pub(crate) fn read_grants_path() -> Option<std::path::PathBuf> {
 
 /// A short random id for a grant or an ask.
 pub(crate) fn new_id() -> String {
-    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    id.get(..12).unwrap_or(&id).to_owned()
 }
 
 /// Change this machine's read-grant store, under its consent authority's write lock (waiting a
@@ -245,11 +246,7 @@ pub(crate) fn with_store<T>(
     let root = authority.root().to_owned();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&root)
+        crate::home_fs::create_dir_all(&root, 0o700)
             .map_err(|e| format!("cannot make {}: {e}", root.display()))?;
     }
     let _lock = crate::cli::consent_grant::lock_waiting(&authority)

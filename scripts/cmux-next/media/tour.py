@@ -29,6 +29,9 @@ words is this checkout; in text typed into a shell (`write --text`) it is filled
 in shell-quoted, so write `{repo}/a`, never `"{repo}"/a`. A step has a `title`
 and optionally:
 
+    goto      a `cmux ui goto` route, ROUTE[/VARIANT] (`cmux ui routes` lists them): the app opens that
+              screen and the step fails unless it shows it; never `optional` (a failed one shoots Chief Home).
+              Each shot records the screen it showed (`where`), which scripts/ci/ui_shot_check.py reads
     cmux      argv after `cmux`; app scopes get --app-socket, see `daemon`
     rpc       {"method": ..., "params": {...}}: one app control-socket request
               with no CLI verb (a DEBUG fixture such as debug.home.sidebar_fixture),
@@ -114,7 +117,7 @@ except ImportError:  # a copy of this script outside scripts/: the same helper (
 
 MAX_SECONDS = 300
 
-STEP_KEYS = {"title", "relaunch", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
+STEP_KEYS = {"title", "relaunch", "goto", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
              "collect",
              # Read by `cmux-ci capture` only (whats-new-clips.py CAPTURE_ONLY_STEP_KEYS): where a clip's
              # steps are and where its video starts. A tour run takes them and does nothing with them.
@@ -276,6 +279,13 @@ def load_tour(path: Path) -> dict[str, Any]:
             raise TourError(f"{where} has unknown keys {sorted(unknown)}")
         if not isinstance(step.get("title"), str) or not step["title"].strip():
             raise TourError(f"{where} needs a `title`")
+        goto = step.get("goto")
+        if goto is not None:
+            if not isinstance(goto, str) or not goto.strip() or "cmux" in step or "rpc" in step:
+                raise TourError(f"{where}: `goto` is one route name (`cmux ui routes`), with no `cmux` or `rpc`")
+            if "optional" in step:
+                raise TourError(f"{where}: a `goto` step is never optional: a failed one shoots Chief Home")
+            step["cmux"] = ["ui", "goto", goto.strip()]
         command = step.get("cmux")
         if command is not None and (not isinstance(command, list) or not command
                                     or not all(isinstance(word, str) for word in command)):
@@ -1206,6 +1216,18 @@ def capture_fixture(app: App, path: Path, config: dict[str, Any]) -> str | None:
         raw.unlink(missing_ok=True)
 
 
+def where_now(app: App) -> dict[str, str] | None:
+    """The screen the app says it shows ({top_page, selected_page}: "home" is Chief Home), or None on a build that
+    cannot say (debug.update_surfaces is a debug build's)."""
+    try:
+        state = app.request("debug.update_surfaces", {"action": "state"}, timeout=5)
+    except (TourError, OSError, ValueError):
+        return None
+    if not isinstance(state, dict) or "topPage" not in state:
+        return None
+    return {"top_page": str(state.get("topPage") or ""), "selected_page": str(state.get("selectedPage") or "")}
+
+
 def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: Path) -> dict[str, Any]:
     started = time.monotonic()
     result: dict[str, Any] = {"index": index, "title": step["title"], "status": "ok"}
@@ -1299,6 +1321,9 @@ def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: 
                 result["detail"] = problem
         else:
             result["shot"] = f"shots/{path.name}"
+            seen = where_now(app)
+            if seen:
+                result["where"] = seen
             if screen.app and step.get("windows", not step.get("display") and not step.get("capture")):
                 others, problem = shoot_other_windows(app, path)
                 windows += others

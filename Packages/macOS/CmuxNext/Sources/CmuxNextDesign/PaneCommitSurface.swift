@@ -16,8 +16,10 @@ public import AppKit
 /// (``PaneCommitSurfaceHosting``), else those of the top view of the root's content area (a browser's chrome, which
 /// names its shown page). It walks no view tree, so a view none of them names takes no part.
 ///
-/// A surface that hides or leaves its pane while it still owes a report calls `ready` then: it will not draw, and its
-/// pane shows its ground until every report it is owed came, or until its next commit finds the surface gone.
+/// A surface that hides or leaves its pane while it still owes a report will not draw for that pane, and need not
+/// report: at each frame tick of the change, and when it shows, the layout takes the report of a surface the pane's
+/// content no longer names as void (`ScreenContentView.owesReport`). So a pane shows its ground only for a surface its
+/// content still names, until that surface reports or the pane's next commit finds it gone.
 @MainActor
 public protocol PaneCommitSurface: NSView {
     /// The next commit of this view's pane changes this view's size by `change` (points; negative: smaller). The pane
@@ -32,6 +34,18 @@ public protocol PaneCommitSurface: NSView {
     ///   - ready: Call it once, on the main actor: when a picture drawn for the new size shows in a commit made from
     ///     then on, or in this call (one already shows, or the surface trails its pane, as a Chromium page does).
     func commitWillResize(by change: CGSize, ready: @escaping @MainActor () -> Void)
+
+    /// A frame tick came while the pane's change still waits for this surface's report (at most
+    /// `ScreenContentView.commitBound` of them per change). A surface that learns of its picture only by looking (a
+    /// terminal: its renderer draws on its own thread) looks here and reports. `showsNow`: the change shows in this
+    /// turn whatever the surface answers (its bound came, or its screen settles), and nothing asks again: such a
+    /// surface reports now and trails its pane, or its pane shows its ground until a report that never comes. Nothing
+    /// by default.
+    func commitStillAwaited(showsNow: Bool)
+}
+
+public extension PaneCommitSurface {
+    func commitStillAwaited(showsNow: Bool) {}
 }
 
 public extension NSView {

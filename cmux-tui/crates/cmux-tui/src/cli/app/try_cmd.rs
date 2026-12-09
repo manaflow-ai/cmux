@@ -71,6 +71,8 @@ mod live;
 mod replaced;
 mod resolve;
 mod share;
+mod team_signed;
+mod side;
 mod tip;
 use resolve::read_live;
 
@@ -114,6 +116,7 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
+    Side(side::Action),
     Tip(tip::Action), // `cmux app try tip ...` (try_cmd/tip.rs), behind CMUX_APP_TRY_TIP=1
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
@@ -144,6 +147,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         return tip::parse(rest.get(1..).unwrap_or_default())
             .map(Command::Tip)
             .map_err(UsageError::new);
+    }
+    if let Some(res) = side::parse(rest) {
+        return res.map(Command::Side).map_err(UsageError::new);
     }
     let mut dry_run = false;
     let mut app = None;
@@ -296,6 +302,9 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     if let Command::Tip(action) = command {
         return tip::run(global, action);
     }
+    if let Command::Side(action) = command {
+        return side::run(global, action);
+    }
     // `status` and `undo` read the store of the app this CLI belongs to.
     let (app, _) = find_app(global, None);
     let Some(store) = store_for(app.as_deref()) else {
@@ -310,12 +319,13 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
         | Command::Link { .. }
         | Command::Swap { .. }
         | Command::Tip(_)
+        | Command::Side(_)
         | Command::Status => status(global, &store),
     }
 }
 
 fn store_for(app: Option<&Path>) -> Option<Store> {
-    Store::default_root(app).map(|root| Store { root })
+    Store::default_root(app).map(daemon_updates::open_store)
 }
 
 // ------------------------------------------------------------------ the plan
@@ -756,6 +766,13 @@ fn read_builds(stream: Option<&mut std::os::unix::net::UnixStream>) -> Result<Va
 /// command, rather than a background setting: no existing NIGHTLY changes
 /// until a person explicitly runs `cmux app try channel`.
 fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 {
+    let (app, _) = find_app(global, named);
+    let Some(app) = app else {
+        return failure("try.no_app", messages().no_app, global.output);
+    };
+    let Some(store) = store_for(Some(&app)) else {
+        return failure("try.no_state", messages().no_state, global.output);
+    };
     let url = live::channel_url();
     let body = match live::get_small(&url, live::LIVE_MAX_BYTES) {
         Ok(Some(body)) => body,
@@ -773,13 +790,6 @@ fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 
             Ok(payload) => payload,
             Err(error) => return failure("try.channel_refused", &error, global.output),
         };
-    let (app, _) = find_app(global, named);
-    let Some(app) = app else {
-        return failure("try.no_app", messages().no_app, global.output);
-    };
-    let Some(store) = store_for(Some(&app)) else {
-        return failure("try.no_state", messages().no_state, global.output);
-    };
     let result = apply_channel(&app, &store, &payload, dry_run, |_| {
         let mut changed = false;
         let code = run_try(
@@ -1190,7 +1200,7 @@ fn run_try(
                 if matches!(team, LiveTeam::None) {
                     Ok(files)
                 } else {
-                    team_files(files, &live, &base)
+                    team_files(files, &live, &base, store)
                 }
                 .and_then(|files| {
                     try_live_checked(
@@ -1246,24 +1256,14 @@ fn live_team(app_team: Option<String>, own_signed_updater: bool) -> LiveTeam {
 }
 
 /// `files` from the tree's Team-signed set the live file names (`tree_key`), else why not.
-fn team_files(files: Vec<Wanted>, live: &Live, base: &str) -> Result<Vec<Wanted>, String> {
-    let Live::Found(payload) = live else {
-        return Err("the live file is missing".to_owned());
-    };
-    let key = live::tree_key(payload.tree_key.as_deref()).ok_or(
-        "this Team-signed app takes only a Team-signed build, and the live file names no tree",
-    )?;
-    let body = live::get_small(&live::team_signed_url(base, key), live::LIVE_MAX_BYTES)?
-        .ok_or_else(|| {
-            format!(
-                "tree {key} has no Team-signed set yet, and this Team-signed app runs no ad-hoc \
-                 binary (only merged feat-cmux-next commits are Team-signed, by \
-                 cmux-tui-team-signed.yml)"
-            )
-        })?;
-    let completion: Value = serde_json::from_slice(&body)
-        .map_err(|error| format!("the Team-signed set of tree {key}: {error}"))?;
-    live::team_signed(files, key, &completion, base)
+fn team_files(
+    files: Vec<Wanted>,
+    live: &Live,
+    base: &str,
+    store: &Store,
+) -> Result<Vec<Wanted>, String> {
+    let Live::Found(payload) = live else { return Err("the live file is missing".to_owned()) };
+    team_signed::team_files_from_live(files, payload, base, store)
 }
 
 /// Refuses a file not signed with this build's Team ID.

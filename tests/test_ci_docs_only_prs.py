@@ -87,8 +87,6 @@ SCOPED: dict[str, str] = {
                            "whole tree starts it, as for the other Rust crate gates)",
     "shotdiff.yml": "cmux-tui/crates/cmux-shotdiff/** (its own README and fixtures, the gate's self-check)",
     "cloud-journey-pr.yml": "cmux-tui/crates/cmux-cloud-client/**",
-    "classic-frozen-guard.yml": ".github/classic-frozen.txt's globs, Markdown in frozen classic paths included "
-                                "(scripts/ci/pr_trigger_paths.py classic_frozen)",
     "billing.yml": "docs/billing/** by name, the billing spec beside its package",
     "cloudflare-relay.yml": "cmux-tui/relays/cloudflare-do/**",
     "cmux-next-crash-class.yml": "Packages/macOS/CmuxNext/Sources/**",

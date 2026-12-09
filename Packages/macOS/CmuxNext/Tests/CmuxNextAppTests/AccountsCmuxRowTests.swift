@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextAccounts
 import CmuxNextCloud
 import Testing
@@ -132,9 +133,60 @@ import Testing
         source.isSigningIn = false
         source.accountEmail = "   "
         source.accountName = "  Leo  "
-        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "Leo"))
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, name: "Leo", label: "Leo"))
         source.accountName = " "
         #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: nil))
+    }
+
+    @Test func aSignedInAccountExposesDisplayNameInitialsAndProfileAvatar() async throws {
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        let inlineURL = "data:image/png;base64,\(png.base64EncodedString())"
+        let avatars = AccountAvatarImages()
+        let source = FakeCmuxAccountSource()
+        source.isSignedIn = true
+        source.accountName = "  Austin Wang  "
+        source.accountEmail = "austin@manaflow.ai"
+        source.accountProfileImageURL = inlineURL
+
+        // First read kicks off decoding through the shared avatar loader.
+        let initial = CmuxAccountState(source, avatars: avatars)
+        #expect(initial.name == "Austin Wang")
+        #expect(initial.label == "austin@manaflow.ai")
+        for _ in 0..<50 where avatars.dataURLs[inlineURL] == nil { await Task.yield() }
+
+        let loaded = CmuxAccountState(source, avatars: avatars)
+        let avatar = try #require(loaded.avatar)
+        #expect(avatar.hasPrefix("data:image/png;base64,"))
+
+        let services = MockAccountsServices()
+        services.cmuxSignInState = loaded
+        let row = AccountsModel(services: services).pageState.cmux
+        #expect(row.name == "Austin Wang")
+        #expect(row.detail == "dev@example.com")
+        #expect(row.avatar == avatar)
+        #expect(row.initials == "AW")
+
+        // When signed in with only a display name (no email), detail stays nil instead of duplicating name.
+        source.accountEmail = nil
+        let nameOnly = CmuxAccountState(source, avatars: avatars)
+        services.isSignedInToCmux = false
+        services.cmuxSignInState = nameOnly
+        let nameOnlyRow = AccountsModel(services: services).pageState.cmux
+        #expect(nameOnlyRow.name == "Austin Wang")
+        #expect(nameOnlyRow.detail == nil)
+        #expect(nameOnlyRow.avatar == avatar)
+        #expect(nameOnlyRow.initials == "AW")
+
+        // Signed out clears name, detail, avatar, and initials.
+        services.cmuxSignInState = .signedOut
+        let signedOutRow = AccountsModel(services: services).pageState.cmux
+        #expect(signedOutRow.name == nil)
+        #expect(signedOutRow.detail == nil)
+        #expect(signedOutRow.avatar == nil)
+        #expect(signedOutRow.initials == nil)
     }
 
     @Test func gesturesRunTheSourcesSignInAndTheAppsSignOut() async {
@@ -156,6 +208,7 @@ private final class FakeCmuxAccountSource: CmuxAccountSource {
     var isSignedIn = false
     var accountEmail: String?
     var accountName: String?
+    var accountProfileImageURL: String?
     var isSigningIn = false
     var signInWaitsInBrowser = false
     var signInFailed = false

@@ -11,7 +11,7 @@ import os
 /// (`workspace-background-opacity.json`) keeps each workspace's own glass tint over art, "0"..."1".
 ///
 /// The home daemon's personal workspace rows have no background column yet; when one lands, these
-/// entries move there the way terminal themes did (`ThemeCoordinator.migrateTerminalThemes`).
+/// entries move there (a one-time import, then this file is no longer read).
 @MainActor
 @Observable
 final class WorkspaceBackgroundStore {
@@ -61,7 +61,7 @@ final class WorkspaceBackgroundStore {
     func load() async {
         guard let url else { return }
         let logger = logger
-        let loaded = await Task.detached(priority: .userInitiated) { TerminalThemeStore.read(url, logger: logger) }.value
+        let loaded = await Task.detached(priority: .userInitiated) { StringMapFile.read(url, logger: logger) }.value
         // A background set before the file loaded wins.
         backgrounds = loaded.themes.merging(backgrounds) { _, current in current }
         keepsFile = !loaded.complete

@@ -105,8 +105,8 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
         return old
     }
 
-    /// The keys stored, unobserved (tests: a read stores nothing).
-    var storedKeyCount: Int { values.count }
+    /// The keys stored, unobserved (tests: a read stores nothing; an owner that bounds its map).
+    package var storedKeyCount: Int { values.count }
     /// The keys with a made key path (tests: a sparse read makes none; removal and compaction drop them).
     var slotCount: Int { paths.count }
 
@@ -120,6 +120,14 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
     /// one that had a value is invalidated once.
     public func compact(keeping keep: (Key) -> Bool) {
         for key in values.keys where !keep(key) { write(key, nil) }
+        for key in paths.keys where !keep(key) { paths.removeValue(forKey: key) }
+    }
+
+    /// Drops the keys for `keep` false WITHOUT notifying their readers: for a map of change counts whose dropped key's
+    /// reader must not re-run (an icon that left a cache: waking its readers would fetch it again). A reader of a dropped
+    /// key still hears that key's next write (its key path is the same value), and reads nil until then.
+    package func discard(keeping keep: (Key) -> Bool) {
+        for key in values.keys where !keep(key) { values.removeValue(forKey: key) }
         for key in paths.keys where !keep(key) { paths.removeValue(forKey: key) }
     }
 }

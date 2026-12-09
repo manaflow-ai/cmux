@@ -16,6 +16,7 @@ import threading
 import unittest
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py"
@@ -252,7 +253,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.linux-retry-plan.outputs.target_set != ''", job)
         self.assertIn("target_set: ${{ needs.linux-retry-plan.outputs.target_set }}", job)
         self.assertIn("linux_retry_now: true", job)
-        self.assertRegex(job, r"linux_retry_runner: \$\{\{[^\n]*cmux-gcp-nightly-jit-x64")
+        self.assertRegex(job, r"linux_retry_runner: \$\{\{[^\n]*cmux-need-secret-nightly")
         package = PACKAGE.read_text()
         self.assertIn("linux_retry_now:", package)
         runs_on = next(line for line in package.splitlines() if line.startswith("    runs-on:") and "linux_retry_runner" in line)

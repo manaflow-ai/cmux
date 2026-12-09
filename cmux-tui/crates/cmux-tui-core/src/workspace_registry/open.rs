@@ -693,6 +693,7 @@ impl WorkspaceRegistry {
             // After the repair: it can tombstone terminals too.
             resource_store::prune_agent_records_of_closed_terminals_at_open(&tx)?;
             public_projection_store::prune_stale_notification_reads_at_open(&tx)?;
+            public_projection_store::prune_stale_notification_acks_at_open(&tx)?;
             terminal_keep_store::classify_legacy_terminals(&tx)?;
             // Additive: also on a registry a build before the table wrote.
             terminal_unplaced_store::create_terminal_unplaced_schema(&tx)?;
@@ -719,6 +720,10 @@ impl WorkspaceRegistry {
         personal_store::migrate_personal_v1(&connection, &registry_id, &session_name)?;
         crate::state::store::migrate_saved_tab_groups_to_personal(&connection)?;
         crate::state::window_record_store::migrate_window_projection(&connection)?;
+        // A registry opens with its window records as they are when the move fails.
+        if let Err(error) = crate::state::window_record_parts::split_whole_records(&connection) {
+            eprintln!("cmux-tui: move window records to parts: {error:#}");
+        }
         // sidebar-doc-v1: once, from the old sidebar stores (which stay).
         // One transaction: a failure rolls it back and is retried at the
         // next open; it never stops the registry from opening (the old

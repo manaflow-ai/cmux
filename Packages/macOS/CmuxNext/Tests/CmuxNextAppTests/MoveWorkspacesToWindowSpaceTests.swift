@@ -34,10 +34,10 @@ struct MoveWorkspacesToWindowSpaceTests {
         #expect(registry.window(target.state.id)?.workspaceIDs.sorted() == ["k0", "k1", "k2", "k3"])
         #expect(target.state.profileID == GatherWindowsTests.rooms[0], "the window stayed on a space that does not show them")
         #expect(target.state.workspaceID == "k0", "the first moved workspace was not selected")
-        let shown = WindowProfiles.shown(registry.window(target.state.id)?.workspaceIDs ?? [], profile: target.state.profileID, machines: services.machines)
+        let shown = WindowProfiles.shown(registry.window(target.state.id)?.workspaceIDs ?? [], profile: target.state.profileID, machines: services.machines, registry: services.windows.registry)
         #expect(Set(shown).isSuperset(of: ["k0", "k1"]), "the moved workspaces are listed but not shown: \(shown)")
         // Their space did not change: the window's own workspaces are one space switch away, as before.
-        #expect(WindowProfiles.shown(["k2", "k3"], profile: GatherWindowsTests.rooms[1], machines: services.machines) == ["k2", "k3"])
+        #expect(WindowProfiles.shown(["k2", "k3"], profile: GatherWindowsTests.rooms[1], machines: services.machines, registry: services.windows.registry) == ["k2", "k3"])
     }
 
     /// Into a window already on their space nothing switches.

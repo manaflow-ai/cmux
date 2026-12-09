@@ -16,7 +16,7 @@ pub static ACTIONS: &[Action] = &[
         category: "settings",
         symbol: "photo",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "identity", 0), Placement::at("windowBackground", "identity", 0)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("windowBackground", "identity", 0)], ..SurfacePlan::DEFAULT },
         cli_name: "settings change-background",
         ..Action::DEFAULT
     },
@@ -57,7 +57,7 @@ pub static ACTIONS: &[Action] = &[
         category: "settings",
         symbol: "menubar.dock.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "identity", 1), Placement::at("windowBackground", "identity", 1)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("windowBackground", "identity", 1)], ..SurfacePlan::DEFAULT },
         cli_name: "action appearance-background-follow-desktop",
         ..Action::DEFAULT
     },

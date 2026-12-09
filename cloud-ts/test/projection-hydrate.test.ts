@@ -184,6 +184,21 @@ test("nothing is fetched while the chat is using the folder", async () => {
   await Promise.all([h.done, h2.done]);
 });
 
+test("an agent that only waits does not hold the rest of the folder back", async () => {
+  // An idle Claude Code asks for attributes in its folder a few times a second for as long as it lives. Counted
+  // as use, that left the hydrator paused for the whole chat (seen on a hosted machine: 122 files, then nothing).
+  const { src } = checkout("idle");
+  const { tree, cacheDir } = treeOver(src, "idle");
+  let ops = 0;
+  const idle = setInterval(() => ops++, 100); // 10 calls a second
+  const h = startHydration(tree, quick(cacheDir, { ops: () => ops, quietMs: 200, pollMs: 100, idleRate: 30 }));
+  expect(await until(() => h.stats().state === "done")).toBe(true);
+  expect(h.stats().files).toBeGreaterThan(0);
+  clearInterval(idle);
+  h.stop();
+  await h.done;
+});
+
 test("it stops at the byte cap, and never fills the disk past headroom", async () => {
   const { src } = checkout("cap");
   const capped = treeOver(src, "cap");
@@ -304,6 +319,92 @@ test("turned off, it asks nothing", async () => {
   await sleep(80);
   expect(h.stats().state).toBe("off");
   expect(asked).toEqual([]);
+  h.stop();
+  await h.done;
+});
+
+test("parking stops outbound fetches immediately and unparking resumes to done", async () => {
+  const { src } = checkout("park");
+  let parked = false;
+  let resume: (() => void) | null = null;
+  let waitP = Promise.resolve();
+  const park = () => {
+    parked = true;
+    waitP = new Promise<void>((r) => (resume = r));
+  };
+  const unpark = () => {
+    parked = false;
+    resume?.();
+    resume = null;
+  };
+  const asked: ProjectionFetch[] = [];
+  const fetcher: Fetcher = async (ask) => {
+    asked.push(ask);
+    await sleep(20);
+    if (parked) throw new Error("machine parked");
+    const a = await src.answer(ask);
+    return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+  };
+  const cacheDir = join(dir, "cache", "park");
+  const tree = new ProjectedTree(src.projection(), fetcher, cacheDir);
+  const h = startHydration(tree, quick(cacheDir, { parked: () => parked, waitUnpark: () => waitP }));
+  expect(await until(() => asked.length >= 1)).toBe(true);
+  park();
+  await sleep(60);
+  const atPark = asked.length;
+  await sleep(120);
+  // Zero requests while parked (so no reply can arrive at a paused VM and wake it).
+  expect(asked.length).toBe(atPark);
+  expect(h.stats().state).toBe("paused");
+  unpark();
+  expect(await until(() => h.stats().state === "done")).toBe(true);
+  expect(h.stats().skipped).toBe(0);
+  h.stop();
+  await h.done;
+});
+
+test("hydrator yields during latency-bound foreground walks and reads even when ops/sec stays below idleRate", async () => {
+  const { src } = checkout("busy-gate");
+  let holdRead!: () => void;
+  let readHeld = false;
+  const asked: ProjectionFetch[] = [];
+  const fetcher: Fetcher = async (ask) => {
+    asked.push(ask);
+    if (ask.op === "read" && ask.path === "src/main.ts" && !readHeld) {
+      readHeld = true;
+      await new Promise<void>((r) => (holdRead = r));
+    }
+    const a = await src.answer(ask);
+    return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+  };
+  const cacheDir = join(dir, "cache", "busy-gate");
+  const tree = new ProjectedTree(src.projection(), fetcher, cacheDir);
+  const rootKids = await tree.children(tree.root);
+  const srcKids = await tree.children(rootKids.get("src")!);
+  const mainFile = srcKids.get("main.ts")!;
+  const before = asked.length;
+
+  // ops() stays at 0 (below idleRate=30) to simulate a WAN-latency-bound `find` or `git status`.
+  const h = startHydration(tree, quick(cacheDir, { ops: () => 0, quietMs: 70, pollMs: 10 }));
+
+  // 1. Slow directory opens (`find .`) keep hydration paused with zero background fetches.
+  const walkTimer = setInterval(() => tree.opened(tree.root), 25);
+  await sleep(180);
+  expect(h.stats().state).toBe("paused");
+  expect(asked.slice(before).filter((a) => a.op === "bulk")).toEqual([]);
+  clearInterval(walkTimer);
+
+  // 2. An in-flight foreground read (`git status` waiting on WAN) also holds hydration paused.
+  const reading = tree.read(mainFile, 0, 100);
+  await sleep(180);
+  expect(h.stats().state).toBe("paused");
+  expect(asked.slice(before).filter((a) => a.op === "bulk")).toEqual([]);
+  holdRead();
+  await reading;
+
+  // Once foreground work finishes and `quietMs` elapses, hydration resumes and completes cleanly.
+  expect(await until(() => h.stats().state === "done")).toBe(true);
+  expect(h.stats().files).toBeGreaterThan(0);
   h.stop();
   await h.done;
 });

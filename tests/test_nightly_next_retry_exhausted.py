@@ -108,6 +108,7 @@ class RetryExhausted(unittest.TestCase):
         fake.write_text(
             "#!/bin/sh\n"
             f"echo \"$*\" >> {tmp}/calls\n"
+            "case \"$2\" in */actions/workflows/nightly.yml/runs*) echo '{\"workflow_runs\": []}'; exit 0;; esac\n"
             f"case \"$1\" in api) echo {SHA}; exit 0;; esac\n"
             f"n=$(grep -c '^workflow run' {tmp}/calls)\n"
             f"if [ \"$n\" -le {dispatch_failures} ]; then echo 'could not create workflow dispatch event: HTTP 500' >&2; exit 1; fi\n")
@@ -123,9 +124,9 @@ class RetryExhausted(unittest.TestCase):
             done = self._retry_with_fake_gh(tmp, dispatch_failures=1, backoff="0 0")
             calls = (Path(tmp) / "calls").read_text().splitlines()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        # The nightly-next head, the feat-cmux-next tip (still SHA, so no tick), the failed dispatch; after the
-        # backoff only the head is read again before the second dispatch.
-        self.assertEqual([c.split()[0] for c in calls], ["api", "api", "workflow", "api", "workflow"])
+        # Read the head and check for a publisher before each dispatch. Ask about the tip only once.
+        self.assertEqual([c.split()[0] for c in calls], ["api", "api", "api", "workflow", "api", "api", "workflow"])
+        self.assertTrue(all("/actions/workflows/nightly.yml/runs?" in calls[i] for i in (2, 5)), calls)
         self.assertIn("trying again in 0 s", done.stdout)
 
     def test_dispatch_failures_past_the_backoff_fail_the_job(self):

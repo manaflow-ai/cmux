@@ -100,39 +100,27 @@ struct ContextMenuShapeTests {
         }
     }
 
-    /// The pane menu keeps Split Right and Split Down on top and puts the other splits beside
-    /// them in Split, not in More › New.
-    @Test func thePaneMenuKeepsItsSplitsTogether() throws {
+    /// The pane menu keeps only 7 everyday actions: Split Right, Split Down; Zoom, Equalize, Rename;
+    /// Copy Pane Link; Close Pane (no 40-row New ▸ matrix, no Split ▸, and no More ▸ dumpster).
+    @Test func thePaneMenuShowsOnlyEverydayRows() {
         let pane = rows(.pane)
-        #expect(Array(pane.prefix(3).map(\.title)) == ["Split Right", "Split Down", "Split"])
-        let split = try #require(submenu("Split", in: pane))
-        #expect(ids(split).contains("splitLeft") && ids(split).contains("splitUp"))
-        let new = submenu("New", in: submenu("More", in: pane) ?? []) ?? []
-        #expect(!ids(new).contains("splitLeft") && !ids(new).contains("splitUp"))
+        #expect(pane.map { $0.isSeparator ? nil : $0.id } == [
+            "splitRight", "splitDown", nil,
+            "toggleSplitZoom", "equalizeSplits", "renamePane", nil,
+            "palette.copyPaneLink", nil,
+            "closePane",
+        ])
+        #expect(submenu("Split", in: pane) == nil)
+        #expect(submenu("More", in: pane) == nil)
     }
 
-    /// The row's More is one flat list (#66977): no submenu inside it, Group or any other.
-    @Test func theWorkspaceRowsMoreHasNoSubmenu() throws {
-        let more = try #require(submenu("More", in: rows(.workspaceRow)))
-        #expect(submenu("Group", in: more) == nil)
-        #expect(!more.contains { $0.children != nil }, "\(more.map(\.title))")
-    }
-
-    /// More is one submenu, not a stack of them (Leo 2026-10-20: flatten "More ›"): its short
-    /// folders (New, Appearance, Copy, Tools, Close) read as its sections; only a folder longer
-    /// than `inlineFolderLimit` (Options) stays a submenu in it.
-    @Test func moreShowsItsShortFoldersAsSections() throws {
-        for context in [ActionMenuContext.tab, .pane] {
-            let more = try #require(submenu("More", in: rows(context)), "\(context) has More")
-            for folder in more where folder.id == nil && !folder.isSeparator {
-                let count = ids(folder.children ?? []).count
-                #expect(count > ContextMenuEssentials.inlineFolderLimit, "\(context): More › \(folder.title) has \(count) rows; it should be a section")
-            }
+    /// Workspace, tab, and pane menus have no catch-all `More ▸` dumpster or `Copy ▸` IDs folder.
+    @Test func curatedObjectMenusHaveNoMoreSubmenu() {
+        for context in [ActionMenuContext.workspaceRow, .tab, .pane] {
+            let menu = rows(context)
+            #expect(submenu("More", in: menu) == nil, "\(context) still has More ▸")
+            #expect(submenu("Copy", in: menu) == nil, "\(context) still has Copy ▸")
         }
-        let more = try #require(submenu("More", in: rows(.workspaceRow)))
-        // Close Other Workspaces remains in More for the single-row menu; the New ▸ variants are in
-        // the palette (#66977, ContextMenuEssentials.workspaceMore).
-        #expect(more.contains { $0.id == "palette.closeOtherWorkspaces" })
     }
 
     /// The sidebar background menu is one level since #50116: its sorts are a section of their own, each named for

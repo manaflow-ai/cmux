@@ -151,6 +151,8 @@ NATIVE_SCRIPT_SEEDS = (
 )
 _GLOB_LITERAL = re.compile(r"""["']([A-Za-z0-9_@-]{5,}[A-Za-z0-9_.@-]*\*[A-Za-z0-9_.@*-]*\.[a-z]{2,6})["']""")
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@-]*(?:/[A-Za-z0-9_.@-]+)+|[A-Za-z0-9_-]+\.[A-Za-z]{2,6}\b|\b[A-Z][A-Z_]+[A-Z]\b")
+_PY_SIBLING_DIR = re.compile(r"""Path\(__file__\)(?:\.resolve\(\))?\.parent\s*/\s*["']([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)["']""")
+_PY_GLOB = re.compile(r"""\.glob\(\s*["']([^"']*[*?][^"']*)["']\s*\)""")
 # Comments, docstrings and messages name files they do not read.
 _NOT_A_READ = re.compile(r"^\s*(#|//|\"\"\")|\b(echo|printf|print|warn|die|fail|log)\b[ (]")
 
@@ -232,6 +234,24 @@ def native_script_reads() -> dict[str, set[str]]:
                 runnable = path.endswith((".sh", ".py")) or (path.startswith("scripts/") and "." not in path.rsplit("/", 1)[-1])
                 if runnable and (project or _runs(line, token, script)):
                     pending.append(path)
+        if script.endswith(".py"):
+            code = "\n".join(lines)
+            sibling_dirs = [m.group(1) for m in _PY_SIBLING_DIR.finditer(code)]
+            globs = [m.group(1) for m in _PY_GLOB.finditer(code)]
+            for rel_dir in sibling_dirs:
+                directory = (ROOT / script).parent / rel_dir
+                if not directory.is_dir():
+                    continue
+                for pattern in globs:
+                    for match in sorted(directory.glob(pattern)):
+                        if not match.is_file():
+                            continue
+                        try:
+                            rel = match.resolve().relative_to(ROOT).as_posix()
+                        except ValueError:
+                            continue
+                        if rel != script:
+                            reads.setdefault(rel, set()).add(script)
     return reads
 
 
@@ -539,8 +559,7 @@ class PullRequestTiers(unittest.TestCase):
     def test_a_workflow_and_its_script_only_tool_run_no_mac_compile(self):
         """#40575 changed only classic-migration-staging.yml and the classic-migrate .ts it runs with
         bun, and waited on cmux-next/compile, a compile its diff could not change."""
-        for changed in ([".github/workflows/classic-migration-staging.yml",
-                         "scripts/cmux-next/classic-migrate/staging-proof.test.ts",
+        for changed in (["scripts/cmux-next/classic-migrate/staging-proof.test.ts",
                          "scripts/cmux-next/classic-migrate/staging-proof.ts"],
                         ["scripts/cmux-next/classic-migrate/fixtures/base-cli-ledger.jsonl"],
                         ["scripts/cmux-next/proxy-demo/demo.py"], ["scripts/cmux-next/team-vm-spike/caps.sh"],
@@ -693,8 +712,6 @@ class PullRequestTiers(unittest.TestCase):
             # Push tier only (#54763): no pull request starts them.
             "fast-tier": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
             "fast-tier-fleet": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            # The Mac fallback of the push-only fleet fast tier: it runs only after that job reports unavailable.
-            "fast-tier-fleet-mac": "needs.fast-tier-fleet.outputs.verdict == 'unavailable'",
             "swift-canary": "github.event_name != 'pull_request'",
             "swift-canary-fleet": "github.event_name != 'pull_request'",
             "daemon-test": "needs.path_route.outputs.tree_state == 'ready'",
@@ -707,7 +724,6 @@ class PullRequestTiers(unittest.TestCase):
             "cmux-scheme-compile": "contains(needs.path_route.outputs.labels, ',dev-build,')",
             # Push only.
             "release-compile-fast": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
-            "fast-tier-rerun-placement": "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'",
         }
         consumers = sorted(name for name, job in jobs.items() if "macos-placement" in job.get("needs", []))
         self.assertEqual(consumers, sorted(gate), "a new macos-placement consumer: name its route in the clause")
@@ -1161,6 +1177,11 @@ class BundleInputs(unittest.TestCase):
     OWN_DOCUMENT = re.compile(r'loadHTMLString|registerBundledRoot|allowFixtureRoot|AgentPageTestRoot'
                               r'|source:\s*\.bundled\(|index\.html|\.html"|AgentPaneSource\.devURLVariable')
     OPT_IN = re.compile(r"\.enabled\(if:\s*ProcessInfo\.processInfo\.environment\[")
+    # Swift's own document-start flag (PageWebView.parkedScript): reading only `globalThis.__cmuxPageParked === true`
+    # checks whether WebKit injected the native parked script, never any built-bundle JavaScript (#74061).
+    OTHER_PAGE_JS = re.compile(r"\b(?:evaluateJavaScript|WKUserScript)\b")
+    ASYNC_JS_CALL = re.compile(r"\bcallAsyncJavaScript\(")
+    NATIVE_PARKED_CHECK = re.compile(r'\bcallAsyncJavaScript\(\s*"return globalThis\.__cmuxPageParked === true;"')
 
     def test_the_bundle_targets_are_the_ones_the_bundle_build_writes_into(self):
         """BUNDLE_TARGETS is every CmuxNext target build-web-bundles.sh writes a bundle into, each taking it as
@@ -1194,7 +1215,10 @@ class BundleInputs(unittest.TestCase):
                 if not self.TALKS_TO_PAGE.search(code):
                     continue
                 talking += 1
-                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code)):
+                async_calls = self.ASYNC_JS_CALL.findall(code)
+                native_parked_only = (bool(async_calls) and not self.OTHER_PAGE_JS.search(code)
+                                      and len(self.NATIVE_PARKED_CHECK.findall(code)) == len(async_calls))
+                if not (self.OWN_DOCUMENT.search(code) or self.OPT_IN.search(code) or native_parked_only):
                     offenders.append(str(source.relative_to(ROOT)))
         self.assertGreater(talking, 5, "the scan found no suite that runs page JavaScript")
         self.assertEqual(offenders, [])

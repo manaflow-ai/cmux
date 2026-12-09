@@ -22,6 +22,7 @@ struct BrowserChromeTabHooks {
         if let engine = state.suggestionEngine, engine !== bar.suggestionEngine { bar.suggestionEngine = engine }
         bar.tabKey = state.tabKey
         bar.machineBadgeMenu = state.machineBadgeMenu
+        bar.onEgressChoice = state.onEgressChoice
         bar.onBookmarkStar = state.onBookmarkStar
         bar.onPageURLChange = state.onPageURLChange
         bar.rowFavicon = state.rowFavicon

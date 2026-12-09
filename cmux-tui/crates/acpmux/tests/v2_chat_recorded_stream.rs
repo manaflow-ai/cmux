@@ -316,7 +316,7 @@ fn upgrade_reply(id: &Value, surfaces: &Value) -> Vec<u8> {
 }
 
 fn hello() -> Vec<u8> {
-    let reply = HelloReply { daemon_id: "fixture-daemon".into(), limits: Limits::default() };
+    let reply = HelloReply::new("fixture-daemon", Limits::default());
     Frame::json(FrameKind::Hello, &reply).unwrap().encode()
 }
 

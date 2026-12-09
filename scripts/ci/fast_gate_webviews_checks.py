@@ -508,7 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.advisory_out is not None:
         # The nightly runs only the checks that block it. A lint-class check is PR-time: the fast gates run it on
         # every pull request and ci-web on every push, so on the nightly it only repeated them and flooded the run's
-        # annotations (run 47727630581: UI review hand-set-role, narration, mixed-row-weight). Leo, 2026-12-07,
+        # annotations (run 47727630581: UI review hand-set-role, narration, mixed-row-weight). Leo, 2026-12-06,
         # flagged that run and asked why every check runs on every build.
         checks = [c for c in checks if CHECK_CLASSES[c][0] != "lint" or c in args.only]
     repo = args.repo.resolve()

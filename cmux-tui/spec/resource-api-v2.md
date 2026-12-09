@@ -373,7 +373,11 @@ window, its only writer. `window_record.put` and `window_record.delete`
 compare `expected_revision` with the record's own revision (`0` = absent), so
 windows and Macs never contend on one shared document. A put whose `record`
 equals the stored one writes nothing: it answers the stored record at its
-revision, and no event follows. The daemon trusts the
+revision, and no event follows. A `record` of more than 1 MiB (about 23,000
+workspaces in one window) is refused and writes nothing: `operation.failed`
+with `details.extra` `{reason_code: "record_too_large", bytes, limit}`. The
+same record is refused again, so a writer does not put it again until it
+changes. The daemon trusts the
 `install_id` a request names until connections carry an authenticated install
 identity. At the first open of a registry with these tables, the rows of the
 `windows` frontend projection (frontend `cmux-next`, scope `personal`) become
@@ -382,6 +386,28 @@ by an app adopts that record (its revision continues; the batch deletes the
 unadopted record), and `window_record.delete` drops one the app does not
 adopt. The projection stays readable and writable for older apps and is not
 kept in sync after the migration.
+
+A put with `patch` in place of `record` states what changed
+(`window-record-patch-v1`): `set` and `unset` for the record's fields, and for
+each of its two lists the entries to set, insert or remove (`selected_tabs`:
+`{set: {pane: tab}, remove: [pane]}`; `workspace_keys`: `{remove: [key],
+insert: [{key, before}]}`, where an entry the list holds moves and `before:
+null` is last). Removes apply first. A
+patch is one revision of the record under the same `expected_revision`
+rule, creates the record when there is none, and one that changes nothing
+writes nothing. A patch is at most 64 KiB and 1,024 list operations; the
+record's lists have no size limit, and the first write of a long list is
+sent as several patches. The answer's `record` is the record without its
+lists. The journal record of a patch holds the patch, and its subjects are
+the IDs the patch states and the IDs it replaced or removed.
+
+`window_record.list` answers each record whole while it is at most 1 MiB.
+A larger one is answered without its lists, with `parts: 1` and
+`parts_omitted: {list: entries}`. `window_record.list {install_id,
+window_id, part, after, limit}` answers that record alone with one page of
+the list `part` as its `record` (an array of keys for `workspace_keys`, an
+object for `selected_tabs`) and `parts_next`, the key to pass as `after`, or null
+at the end. A record put whole is still at most 1 MiB, and is written whole.
 
 The sidebar section layout is one document per user (`sidebar-layout-v1`):
 ordered sections in the regions `top`, `middle` and `bottom`, each holding

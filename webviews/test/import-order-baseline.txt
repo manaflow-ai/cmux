@@ -97,7 +97,6 @@ src/agent-session/acpmux/conversation/PreviewChip.test.tsx
 src/agent-session/acpmux/conversation/PromptDelivery.test.tsx
 src/agent-session/acpmux/conversation/RepoRecoveryCardFlow.test.tsx
 src/agent-session/acpmux/conversation/RevealedMarkdown.test.tsx
-src/agent-session/acpmux/conversation/RewindButton.test.tsx
 src/agent-session/acpmux/conversation/RowGrammar.test.tsx
 src/agent-session/acpmux/conversation/RunElsewhere.test.tsx
 src/agent-session/acpmux/conversation/RunScroll.test.tsx
@@ -221,7 +220,6 @@ src/devkit/firstUserJourney/rules.test.ts
 src/diff-viewer/PlainEnglishView.test.tsx
 src/find/FindBar.test.tsx
 src/glass-host/glassHost.test.ts
-src/pages/cloud-progress/cloudProgress.test.tsx
 src/pages/cloud/CloudPage.archives.test.tsx
 src/pages/cloud/CloudPage.atLimit.test.tsx
 src/pages/cloud/CloudPage.loading.test.tsx

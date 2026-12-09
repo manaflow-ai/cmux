@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Leo's checkout-429 order: a nightly makes 0 github.com git fetches.
 
-A job on an owned runner label (the cmux-gcp-nightly Linux runners and the glaeda Macs) has the host's cmux mirror.
+A job on an owned runner label (the cmux-need-xl and cmux-need-secret-nightly Linux runners and the glaeda Macs) has the host's cmux mirror.
 Each actions/checkout of this repo in such a job must come after a ./.github/actions/mirror-checkout step and be
 gated on that step's `served` output, so the checkout from github.com runs only as the fallback. The job must also
 bring the action from the mirror first and drop any borrowed .git at its end.
@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-LABEL = re.compile(r"cmux-gcp-nightly-(jit-)?x64|glaeda-")
+LABEL = re.compile(r"cmux-need-(?:secret-nightly|xl)|glaeda-")
 # Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
 PENDING = {
     "cmux-next-ios-kit.yml": "iOS workflow, held by the iOS merge pause",

@@ -633,6 +633,12 @@ impl Mux {
         if matches!(operation, ResourceOperation::PaneCreate | ResourceOperation::PaneSplit) {
             return;
         }
+        // A tab move's commit sends its own deltas (`emit_resource_tab_deltas`: `tab-changed`
+        // naming the tab's new pane and index), and falls back to `tree-changed` itself when no
+        // delta says what changed (a pane came or went with the move).
+        if matches!(operation, ResourceOperation::TabMove) {
+            return;
+        }
         // A terminal or browser tab create sends its exact deltas itself (workspace-added, screen-added
         // or tab-added, with its selection, and a later name as tab-changed): the workspace create path,
         // `create_terminal_in_workspace_impl` and its hosted binding, `effect_add_terminal_tab`, and the

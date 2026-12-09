@@ -113,18 +113,27 @@ impl OverCap {
 pub const SATURATED_HOLD_ENV: &str = "ACPMUX_SATURATED_HOLD";
 
 /// Whether this host refuses a saturated over-cap create ([`holds_saturated`]): off unless
-/// `SATURATED_HOLD_ENV` is `1` or the registry sets `lane_place.hold_saturated` to `true`.
-/// `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
+/// `SATURATED_HOLD_ENV` is `1`, this machine's own record sets `lanes.hold_saturated` to
+/// `true`, or (with no per-host setting) the registry sets `lane_place.hold_saturated` to
+/// `true`. The per-host setting is read from the same fleet registry the router places by
+/// (RFD 0220), so a person's own Mac can hold daemon-side creates (fork, offer_session,
+/// sessions_new) past its cap while the rest of the fleet stays warn-only
+/// (2026-12-09). `SATURATED_HOLD_ENV` `0` turns it off whatever the registry says.
 pub(crate) fn saturated_hold_on(
     registry: Option<&Value>,
+    machine: Option<&str>,
     env: impl Fn(&str) -> Option<String>,
 ) -> bool {
     match env(SATURATED_HOLD_ENV).as_deref().map(str::trim) {
         Some("1") => true,
         Some("0") => false,
         _ => {
-            registry.and_then(|r| r.pointer("/lane_place/hold_saturated")).and_then(Value::as_bool)
-                == Some(true)
+            let host = machine.and_then(|m| {
+                registry?.get("machines")?.get(m)?.pointer("/lanes/hold_saturated")?.as_bool()
+            });
+            host.or_else(|| {
+                registry?.pointer("/lane_place/hold_saturated").and_then(Value::as_bool)
+            }) == Some(true)
         }
     }
 }
@@ -597,11 +606,17 @@ impl Hub {
             Some(why) => tracing::info!("session admitted with no lane cap: {why}"),
             None => {}
         }
+        // Low disk: this host's own reading under the registry floor the peer pick weighs.
+        let low_disk = super::admission_redirect::under_disk_floor(
+            &here.health,
+            crate::placement::disk_floor(registry.as_deref(), &here.name),
+        );
         let reason = super::admission_redirect::considered(
             &ask,
             verdict.uncapped.is_none(),
             verdict.over.is_some(),
             busy,
+            low_disk,
         );
         // The connected peers as the placement engine weighs them, once for the move
         // and the warning.
@@ -740,7 +755,9 @@ impl Hub {
         // or it is refused with where to start it (`holds_saturated`).
         if let Some(over) = verdict.over.as_ref()
             && holds_saturated(
-                saturated_hold_on(registry.as_deref(), |k| std::env::var(k).ok()),
+                saturated_hold_on(registry.as_deref(), machine.as_deref(), |k| {
+                    std::env::var(k).ok()
+                }),
                 busy,
                 &ask,
                 admitted.placed.is_some() || admitted.freed.is_some(),
@@ -841,6 +858,9 @@ impl Hub {
             // only the hub reaches, where the suggested start would fail with `no peer`.
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
+            // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
+            // a redirected start there fails for lack of gh and wt.
+            .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
         super::admission_scale_up::solo_pick(&mut verdict, registry);

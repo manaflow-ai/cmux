@@ -716,6 +716,11 @@ pub struct Settings {
     /// The codex turn preset (`optchat-chief-codex-<home id>`), when a codex
     /// harness exists: a turn on codex starts with it.
     pub codex_preset: Option<String>,
+    /// The non-Claude, non-Codex turn preset (`optchat-chief-other-<home id>`),
+    /// when another non-brain harness exists: a turn on gemini, opencode,
+    /// antigravity, pi, etc. starts with it instead of falling back to the
+    /// Claude turn preset.
+    pub other_preset: Option<String>,
     /// The open-source brains (Hermes, OpenClaw; brain_home.rs): each brain harness's turn
     /// preset and whether it can run a turn. A turn engine.json puts on one that cannot runs on
     /// `harness` with a visible note.
@@ -1954,12 +1959,14 @@ impl Brain {
                     .spawn_peer(peer.as_deref(), place.as_deref())
                     .and_then(|peers| {
                         let engine = self.spawn_engine();
-                        let family = self.family_of(
-                            harness
-                                .as_deref()
-                                .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
-                                .unwrap_or(&self.settings.harness),
-                        );
+                        // The harness the subagents start on: a peer that
+                        // cannot start it is no auto-placement candidate.
+                        let spawn_harness = harness
+                            .as_deref()
+                            .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
+                            .unwrap_or(&self.settings.harness)
+                            .to_owned();
+                        let family = self.family_of(&spawn_harness);
                         self.register_spawn_sized(
                             &tasks,
                             &peers,
@@ -1967,6 +1974,7 @@ impl Brain {
                             size.as_deref(),
                             &machines,
                             family,
+                            Some(&spawn_harness),
                             &taken,
                         )
                     })

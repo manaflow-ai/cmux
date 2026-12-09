@@ -217,6 +217,7 @@ scripts/ci/lib/notarization-ticket.sh
 scripts/ci/lib/notary-auth.sh
 scripts/ci/lib/notary-wait-recover.sh
 scripts/ci/lib/signing-runtime-guard.sh
+scripts/ci/lib/staple-retry.sh
 scripts/ci/linux-archive.py
 scripts/ci/linux-packages.sh
 scripts/ci/linux-release-sign.sh
