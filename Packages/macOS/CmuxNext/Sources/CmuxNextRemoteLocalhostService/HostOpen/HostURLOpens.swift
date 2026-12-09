@@ -21,9 +21,8 @@ public final class HostURLOpens {
         public var daemons: @MainActor () -> [DaemonService]
         /// Seconds since the person's last key in tab `tab` of machine `machine`; nil: none.
         public var attendedSecondsAgo: @MainActor (_ tab: String, _ machine: String) -> Double?
-        /// Opens `url` in a cmux browser tab of machine `machine` beside tab `tab` (``MachineLinks``'s
-        /// `open(_:machine:from:background:)`, the one entry for every opener); false when nothing opened.
-        public var open: @MainActor (_ url: URL, _ machine: String, _ tab: String) -> Bool
+        /// Opens `url` in a cmux browser tab beside terminal `terminal`'s tab `tab`; false when nothing opened.
+        public var open: @MainActor (_ url: URL, _ terminal: String, _ tab: String) -> Bool
         /// Shows `message` with an Open button that runs `open`.
         public var hold: @MainActor (_ message: String, _ open: @escaping @MainActor () -> Void) -> Void
         /// Shows `message` with no action (the person may not act on it).
@@ -31,7 +30,7 @@ public final class HostURLOpens {
 
         public init(daemons: @escaping @MainActor () -> [DaemonService],
                     attendedSecondsAgo: @escaping @MainActor (_ tab: String, _ machine: String) -> Double?,
-                    open: @escaping @MainActor (_ url: URL, _ machine: String, _ tab: String) -> Bool,
+                    open: @escaping @MainActor (_ url: URL, _ terminal: String, _ tab: String) -> Bool,
                     hold: @escaping @MainActor (_ message: String, _ open: @escaping @MainActor () -> Void) -> Void,
                     notice: @escaping @MainActor (_ message: String) -> Void) {
             self.daemons = daemons
@@ -116,13 +115,13 @@ public final class HostURLOpens {
         let machine = localhost.machineName(of: daemon)
         switch decision.action {
         case .open:
-            guard environment.open(url, daemon.machineID, tab.id) else { return false }
+            guard environment.open(url, terminal, tab.id) else { return false }
             note(key, at: now)
             return true
         case .hold:
             let message = HostURLOpenStrings.held(site: url.host ?? text, tab: tab.displayTitle, machine: machine)
-            environment.hold(message) { [weak self, machineID = daemon.machineID] in
-                _ = self?.environment?.open(url, machineID, tab.id)
+            environment.hold(message) { [weak self] in
+                _ = self?.environment?.open(url, terminal, tab.id)
             }
             return false
         case .refuse:

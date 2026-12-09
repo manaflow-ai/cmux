@@ -463,10 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.hostURLOpens.start(.init(
             daemons: { [weak services] in services?.machines.ssh.map(\.daemon) ?? [] },
             attendedSecondsAgo: { [weak services] tab, machine in services?.notifications.typedAgo(tabID: tab, onMachine: machine) },
-            open: { [weak services] url, machine, tab in  // as a Cmd-click in that tab: a page of the sender's computer
-                guard let services, let pane = services.linkOpener.source(tab: tab) else { return false }
-                return services.machineLinks.open(url, machine: machine, from: pane, background: true)
-            },
+            open: { url, terminal, tab in LinkRouter.shared.openTerminalLink(url, terminal: terminal, source: tab, explicit: true, background: true) != nil },
             hold: { [weak services] message, open in
                 guard let window = services?.windows.active?.window else { return }
                 let toast = CmuxToast(id: "hostURLOpen", message: message, action: .init(title: HostURLOpenStrings.open), duration: .seconds(20), cause: .background)

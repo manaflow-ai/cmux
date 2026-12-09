@@ -12,18 +12,29 @@ import Foundation
 /// (``RemoteSpaceCoordinator``: `default_session_id` + `set-profile-follows`).
 @MainActor
 final class RemoteSpaceWiring {
-    /// The app's services, which own this wiring for the app's life (`AppServices.remoteSpaces`).
-    private let services: AppServices
+    /// The app's services, which own this wiring (`AppServices.remoteSpaces`): weak, so the two make no cycle.
+    private weak var services: AppServices?
+    // AppServices' own `let`s this wiring needs past init, held here so no path needs `services` unwrapped.
+    private let registry: ActionRegistry
+    private let roomDefaults: RoomDefaultsUpdates
+    private let machines: MachineRegistry
+    private let work: BackgroundWork
 
-    init(services: AppServices) { self.services = services }
+    init(services: AppServices) {
+        self.services = services
+        registry = services.registry
+        roomDefaults = services.roomDefaults
+        machines = services.machines
+        work = services.work
+    }
 
     /// The host list both the Remote Group ask and the Create a Space page's Computer row offer.
     private(set) lazy var hosts: RemoteHostCatalog = {
         let cli = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment))
             .map { HostCLI(binary: $0, environment: SSHService.environment) }
-        let work = services.work, home = FileManager.default.homeDirectoryForCurrentUser
+        let work = work, home = FileManager.default.homeDirectoryForCurrentUser
         let catalog = RemoteHostCatalog(
-            connected: { [weak services] in services?.machines.ssh.map(\.host.destination.description) ?? [] },
+            connected: { [machines] in machines.ssh.map(\.host.destination.description) },
             peers: { await cli?.candidates(probe: false).flatMap { try? HostCandidate.parseList($0) } },
             aliases: {
                 (try? await work.run(.bestEffort, mayBlock: .files) {
@@ -40,31 +51,33 @@ final class RemoteSpaceWiring {
     /// the host is up). `isRemote` is true when a Remote Space asked, so a nil daemon is a refusal, never This Mac;
     /// `refusal` is its reason when the space says one (a cmux Cloud Space, ``CloudSpaceComputer``).
     func newWorkspaceTarget(machine: ActionValue?, space: ProfileID, windowID: String?) -> (daemon: DaemonService?, isRemote: Bool, refusal: String?) {
-        if let machine { return ((machine.targetValue?.id ?? machine.stringValue).flatMap(services.machines.daemon(machine:)), false, nil) }
+        if let machine { return ((machine.targetValue?.id ?? machine.stringValue).flatMap(machines.daemon(machine:)), false, nil) }
         let resolution = coordinator.resolution(for: space)
         guard resolution.isRemote else { return (nil, false, nil) }
         guard case .cloud = resolution else { return (coordinator.daemonOrWait(for: space, windowID: windowID), true, nil) }
-        return (nil, true, cloudSpace.newWorkspaceRefusal(signedIn: services.cloud.isSignedIn, unavailableReason: services.cloud.unavailableReason))
+        guard let cloud = services?.cloud else { return (nil, true, nil) }
+        return (nil, true, cloudSpace.newWorkspaceRefusal(signedIn: cloud.isSignedIn, unavailableReason: cloud.unavailableReason))
     }
 
     /// A Cloud Space's environment list and refusals, over the cmux Cloud app's ops.
-    var cloudSpace: CloudSpaceComputer { CloudSpaceComputer(op: services.cloud.appOps) }
+    var cloudSpace: CloudSpaceComputer { CloudSpaceComputer(op: services?.cloud.appOps ?? { _, _, _, _ in throw CancellationError() }) }
 
     /// Set Space Computer… and Set Space Folder… (``SpaceComputerActions``).
-    private(set) lazy var computers = SpaceComputerActions(registry: services.registry, coordinator: coordinator, defaults: services.roomDefaults, host: .init(
+    private(set) lazy var computers = SpaceComputerActions(registry: registry, coordinator: coordinator, defaults: roomDefaults, host: .init(
         room: { [weak services] in
             guard let services else { throw CancellationError() }
             return try AppActionContext(services: services).room($0)
         },
-        home: { [machines = services.machines] in machines.local },
+        home: { [machines] in machines.local },
         hosts: { [weak self] in self?.hosts.choices().map { ActionEnumCase(value: $0.destination, title: $0.title) } ?? [] },
-        destination: { [weak services] in services?.machines.sshSession($0)?.host.destination.description },
+        destination: { [machines] in machines.sshSession($0)?.host.destination.description },
         pickFolder: { [weak self] in self?.pickFolder(on: $0, start: $1, title: $2, chosen: $3) ?? false }))
 
     /// The cmux picker over `daemon`'s folders: this Mac's, or a remote computer's through its daemon (`fs.list`),
     /// never over SSH from this app. False when the remote computer is offline or does not share its folders.
     private func pickFolder(on daemon: DaemonService, start: String?, title: String?, chosen: @escaping @MainActor (String) -> Void) -> Bool {
         let finish: ([URL]?) -> Void = { urls in urls?.first.map { chosen($0.path) } }
+        guard let services else { return false }
         let startURL = start.map { URL(fileURLWithPath: $0, isDirectory: true) }, window = services.windows.active?.window
         guard !daemon.isLocal else {
             services.palette.show(page: services.viewers.picker.openPage(.init(choose: .folders, startDirectory: startURL, title: title), onFinish: finish), relativeTo: window)
@@ -93,7 +106,7 @@ final class RemoteSpaceWiring {
 
     /// Which computer each Space runs on.
     private(set) lazy var coordinator = RemoteSpaceCoordinator(host: RemoteSpaceCoordinator.Host(
-        localDaemon: { [machines = services.machines] in machines.local },
+        localDaemon: { [machines] in machines.local },
         daemonForSession: { [weak services] in services?.machines.daemon(session: $0) },
         daemonForMachine: { [weak services] in services?.machines.daemon(machine: $0) },
         machineName: { [weak services] in services?.machines.machineName($0) },

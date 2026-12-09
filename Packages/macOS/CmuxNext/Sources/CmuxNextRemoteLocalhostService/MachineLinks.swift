@@ -11,7 +11,9 @@ package import Foundation
 /// (``RemoteLocalhostService/bind(_:binding:)``, across relaunches), and no page can change it: only the clicked
 /// tab's own record (the tree that holds it, its remote terminal's session) and the person's own menu choice decide.
 ///
-/// The one entry point for every opener (a click, a port mark, a host-side open): ``open(_:machine:from:background:)``.
+/// Every opener (a click, a port mark, a host-side open through `LinkRouter.openTerminalLink`) reaches the App's
+/// `LinkOpener.openWeb`, which asks ``route(_:sourceTab:holder:adopting:)`` and opens with ``open(_:from:background:)``;
+/// a page bound to another computer is made by ``open(_:machine:from:background:)``.
 @MainActor
 package final class MachineLinks {
     /// Opens `url` beside `host` as a link of tab `sourceTab` (nil: the pane's shown tab) opens (the App's link opener),
