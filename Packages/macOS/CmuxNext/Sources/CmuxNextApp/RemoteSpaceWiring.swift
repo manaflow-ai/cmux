@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPalette
@@ -60,7 +61,9 @@ final class RemoteSpaceWiring {
     }
 
     /// A Cloud Space's environment list and refusals, over the cmux Cloud app's ops.
-    var cloudSpace: CloudSpaceComputer { CloudSpaceComputer(op: services?.cloud.appOps ?? { _, _, _, _ in throw CancellationError() }) }
+    var cloudSpace: CloudSpaceComputer { CloudSpaceComputer(op: services?.cloud.appOps ?? Self.noCloud) }
+    /// The op once the app's services are gone (the app is quitting): every call is cancelled.
+    private nonisolated static let noCloud: CloudAppOp = { _, _, _, _ in throw CancellationError() }
 
     /// Set Space Computer… and Set Space Folder… (``SpaceComputerActions``).
     private(set) lazy var computers = SpaceComputerActions(registry: registry, coordinator: coordinator, defaults: roomDefaults, host: .init(
