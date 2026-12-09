@@ -411,12 +411,13 @@ def setup_and_terminal():
         act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
     session = (wait(linked, "the host's daemon linked (installed or updated first when needed)", 600) or {}).get("session_id")
     wait(lambda: str((machine() or {}).get("status")) not in ("connecting", "installing"), "the host's status settles", 60)
-    if str((machine() or {}).get("status")) == "updateAvailable":
-        # The host runs an older cmux-tui: this build's daemon is what the lanes test (its first connect installed the old one).
-        note("the host's daemon is older than this build: remote.install updates it", before=(machine() or {}).get("daemon_version"),
-             reply=act("remote.install", {"confirm": True}, target={"kind": "machine", "id": (machine() or {})["id"]}))
-        wait(lambda: str((machine() or {}).get("status")) != "updateAvailable" and linked(), "the updated daemon linked", 600)
-        session = (machine() or {}).get("session_id")
+    # The app installs its pinned published cmux-tui (bin/cmux-tui.version), not this build's own daemon: a host
+    # feature this build adds can be missing there (`missing_features`); the lanes that need one say so.
+    session = (machine() or {}).get("session_id")
+    pin = open(os.path.join(opts.app, "Contents/Resources/bin/cmux-tui.version")).read()
+    note("the host's daemon and the app's pin", status=(machine() or {}).get("status"), version=(machine() or {}).get("daemon_version"),
+         pin=dict(l.split("=", 1) for l in pin.splitlines() if l.split("=", 1)[0] in ("mode", "key", "commit")),
+         host_binary=ssh("~/.local/bin/cmux-tui --version"))
     row = machine() or {}
     note("the host's daemon", session=session, status=row.get("status"), link=row.get("link"),
          version=row.get("daemon_version"), compatibility=row.get("compatibility"), missing=row.get("missing_features"),
@@ -544,7 +545,7 @@ def browser_lane():
 @owns("C1", "C2", "C3")
 def chat_lane():
     wrote = ssh(f"mkdir -p ~/.config/cmux/harnesses && test ! -e {HARNESS_FILE} && printf '%s\\n' 'id = \"{HARNESS}\"' "
-                f"'name = \"rs-proof stand-in\"' 'command = \"/usr/bin/python3\"' 'args = [\"{REMOTE_DIR}/agent.py\"]' > {HARNESS_FILE}")
+                f"'name = \"rs-proof stand-in\"' 'family = \"rs-proof\"' 'command = \"/usr/bin/python3\"' 'args = [\"{REMOTE_DIR}/agent.py\"]' > {HARNESS_FILE}")
     S["harness_written"] = not wrote.startswith("ERROR")
     note("the stand-in harness profile on the host", written=S["harness_written"], reply=wrote,
          profile=ssh(f"cat {HARNESS_FILE}"))
