@@ -377,7 +377,8 @@ fn handle_request_uncounted(
     let result = if matches!(
         cmd,
         Command::ListWorkspaces { known: None, limit: None, after: None, since: None }
-    ) && reads_the_built_tree(mux, client)
+    ) && !writer.omits_empty_rows()
+        && reads_the_built_tree(mux, client)
     {
         // The readers of one build share its tree's text (tree_reply_text.rs). A `known` or
         // `limit` request answers from its own reply (cmd_workspaces::list_workspaces).

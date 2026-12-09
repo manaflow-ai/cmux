@@ -194,9 +194,17 @@ pub(super) struct MessageWriter {
     /// The connection's way out of the terminals' short lane when it starts a stream, a wait or
     /// a follow (server/message_writer/long_connection.rs).
     pub(super) long: Arc<long_connection::LongGate>,
+    /// `list-workspaces-omit-empty-v1` declared (server/list_workspaces_page.rs).
+    pub(super) omit_empty_rows: Arc<AtomicBool>,
 }
 
 impl MessageWriter {
+    /// Whether this connection's `list-workspaces` rows leave out their empty fields
+    /// (`list-workspaces-omit-empty-v1`, server/list_workspaces_page.rs).
+    pub(super) fn omits_empty_rows(&self) -> bool {
+        self.omit_empty_rows.load(Ordering::Acquire)
+    }
+
     #[cfg(test)]
     pub(super) fn new(sink: impl MessageSink + 'static) -> Self {
         Self::new_with_render_service(sink, Arc::new(RenderService::new()))
@@ -218,6 +226,7 @@ impl MessageWriter {
             input_lane: Arc::default(),
             kind: Arc::default(),
             long: Arc::default(),
+            omit_empty_rows: Arc::default(),
         }
     }
 

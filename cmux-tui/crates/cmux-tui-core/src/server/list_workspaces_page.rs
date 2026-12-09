@@ -23,6 +23,21 @@ pub const LIST_WORKSPACES_PAGE_CAPABILITY: &str = "list-workspaces-page-v1";
 /// The rows one `limit` page carries at most, in bytes (at least one row): well under the
 /// 4 MiB frame cap (handbook: whole-list-reply-near-frame-cap).
 pub const LIST_WORKSPACES_PAGE_BYTES: usize = 64 * 1024;
+/// A client capability (`set-client-info`): this connection's `list-workspaces` rows leave out
+/// their empty fields (`tree_json::omit_empty_fields`): on a real Mac a tab's 40 fields are
+/// mostly null or false, about half its bytes. A connection that does not declare it, and every
+/// tree delta, gets the whole shape.
+pub const LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY: &str = "list-workspaces-omit-empty-v1";
+
+/// Leaves out the empty fields of each row of `reply` (`omit_empty`: the connection asked).
+pub(super) fn omit_empty_rows(reply: &mut Value, omit_empty: bool) {
+    if !omit_empty {
+        return;
+    }
+    for row in reply.get_mut("workspaces").and_then(Value::as_array_mut).into_iter().flatten() {
+        tree_json::omit_empty_fields(row);
+    }
+}
 
 /// The `list-workspaces` reply: the tree plus the registry identity it
 /// belongs to. The launch snapshot stores the same value.
@@ -55,9 +70,10 @@ pub(super) fn list_workspaces_reply_since(
     limit: Option<usize>,
     after: usize,
     remote_view: Option<&incognito_remote::Hidden>,
+    omit_empty: bool,
 ) -> anyhow::Result<Value> {
     if let Some(hidden) = remote_view {
-        return list_workspaces_reply_seen(mux, known, limit, after, hidden);
+        return list_workspaces_reply_seen(mux, known, limit, after, hidden, omit_empty);
     }
     // A branch switch reaches the cache from the watch of its HEAD file; a HEAD the watch can
     // miss goes to the background refresh past its lifetime (git_heads.rs), and one that moved
@@ -93,7 +109,7 @@ pub(super) fn list_workspaces_reply_since(
         }));
     }
     if let Some(limit) = limit {
-        let (mut reply, whole) = list_workspaces_reply_first(mux, limit, after, None)?;
+        let (mut reply, whole) = list_workspaces_reply_first(mux, limit, after, None, omit_empty)?;
         // A part of the tree is not a tree to hold: only a whole one gets the revision
         // a later `known` sends back.
         if whole {
@@ -103,6 +119,7 @@ pub(super) fn list_workspaces_reply_since(
     }
     let mut reply = list_workspaces_reply(mux)?;
     reply.set("tree_revision", json!(tree_revision));
+    omit_empty_rows(&mut reply, omit_empty);
     Ok(reply)
 }
 
@@ -120,6 +137,7 @@ pub(super) fn list_workspaces_reply_first(
     limit: usize,
     after: usize,
     hidden: Option<&incognito_remote::Hidden>,
+    omit_empty: bool,
 ) -> anyhow::Result<(Value, bool)> {
     let order = SidebarOrder::read(mux)?;
     let notifications = mux.tree_decorations();
@@ -131,6 +149,7 @@ pub(super) fn list_workspaces_reply_first(
             &page,
             total,
             LIST_WORKSPACES_PAGE_BYTES,
+            omit_empty,
         );
         let next = after.saturating_add(taken);
         if next < total {
@@ -244,6 +263,7 @@ fn list_workspaces_reply_seen(
     limit: Option<usize>,
     after: usize,
     hidden: &incognito_remote::Hidden,
+    omit_empty: bool,
 ) -> anyhow::Result<Value> {
     use std::hash::{Hash, Hasher};
     let daemon_revision = mux.tree_revision();
@@ -290,7 +310,8 @@ fn list_workspaces_reply_seen(
         return Ok(reply);
     }
     if let Some(limit) = limit {
-        let (mut page, whole) = list_workspaces_reply_first(mux, limit, after, Some(hidden))?;
+        let (mut page, whole) =
+            list_workspaces_reply_first(mux, limit, after, Some(hidden), omit_empty)?;
         if whole && mux.tree_revision() == daemon_revision {
             page.set("tree_revision", json!(tree_revision));
         }
@@ -299,6 +320,7 @@ fn list_workspaces_reply_seen(
     if settled {
         reply.set("tree_revision", json!(tree_revision));
     }
+    omit_empty_rows(&mut reply, omit_empty);
     Ok(reply)
 }
 
@@ -323,3 +345,11 @@ mod list_workspaces_limit_tests;
 #[cfg(test)]
 #[path = "list_workspaces_bench_tests.rs"]
 mod list_workspaces_bench_tests;
+
+#[cfg(test)]
+#[path = "list_workspaces_deflate_bench_tests.rs"]
+mod list_workspaces_deflate_bench_tests;
+
+#[cfg(test)]
+#[path = "list_workspaces_omit_empty_tests.rs"]
+mod list_workspaces_omit_empty_tests;

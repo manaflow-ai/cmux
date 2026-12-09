@@ -425,7 +425,10 @@ public final class WorkspaceSync {
                 ("set-client-info", [
                     "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
                     // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
-                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"],
+                    // `list-workspaces-omit-empty-v1`: the list's rows come without their null, false, [] and
+                    // {} fields (about half a tab's bytes), each read here as the value it left out
+                    // (`DaemonTree`); an older daemon drops the name and sends the whole shape.
+                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1", Self.omitEmptyCapability],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -1471,6 +1474,9 @@ public final class WorkspaceSync {
         }
         return object
     }
+
+    /// The client capability that asks for `list-workspaces` rows without their empty fields.
+    nonisolated static let omitEmptyCapability = "list-workspaces-omit-empty-v1"
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"

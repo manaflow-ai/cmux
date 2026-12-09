@@ -161,8 +161,15 @@ impl ClientRegistry {
                     || capability == "cloud-mobile-chat-v1"
                     // A phone opens a link a program asks for (server/phone_link.rs).
                     || capability == super::super::phone_link::CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
+            record.writer.omit_empty_rows.store(
+                record.capabilities.iter().any(|capability| {
+                    capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
+                }),
+                std::sync::atomic::Ordering::Release,
+            );
         }
         Ok((record.name.clone(), record.kind.clone()))
     }
