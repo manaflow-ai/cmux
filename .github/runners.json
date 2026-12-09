@@ -352,7 +352,10 @@
     },
     "cmux-next-dev-daily.yml#sign": "apple-signing-release",
     "cmux-next-dev-daily.yml#sign-blacksmith": "apple-signing-release",
-    "cmux-next-dev-daily.yml#verify": "apple-signing-release",
+    "cmux-next-dev-daily.yml#verify": {
+      "class": "apple-signing-release",
+      "picker_followup": "CI v2 R2 (RFD 0106): cmux-mac, which the fleet scheduler places; the pool picker is deleted (#75690)."
+    },
     "cmux-next-fast-tier-seed.yml#seed": "apple-app-build",
     "cmux-next-frame-pacing.yml#bench": "apple-gui",
     "cmux-next-ios-kit.yml#kit-tests": "apple-swift-tests",
@@ -471,10 +474,22 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ios-reliability-matrix.yml#ios": "apple-ios",
-    "pr-pipeline.yml#ios": "apple-ios",
-    "cmux-next-pr-pipeline-ios-batch.yml#ios": "apple-ios",
-    "ios-screenshots.yml#screenshots": "apple-ios",
+    "ios-reliability-matrix.yml#ios": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
+    "pr-pipeline.yml#ios": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
+    "cmux-next-pr-pipeline-ios-batch.yml#ios": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
+    "ios-screenshots.yml#screenshots": {
+      "class": "apple-ios",
+      "picker_followup": "CI v2 R2 (RFD 0106): a per-run grant label the controller places; the pool picker is deleted (#75690)."
+    },
     "ios-testflight.yml#upload": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
@@ -561,8 +576,7 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#nightly-next-one": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
+      "class": "apple-signing-release"
     },
     "nightly.yml#build-nightly-deltas": "apple-signing-release",
     "nightly.yml#generate-nightly-deltas": {
@@ -595,6 +609,7 @@
     },
     "nightly.yml#visual-gate-nightly": "apple-gui",
     "nightly.yml#nightly-next-prebuild": "apple-app-build",
+    "nightly.yml#nightly-next-build": "apple-app-build",
     "relay-publish-npm.yml#smoke": {
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -938,6 +953,7 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#macos-matrix-due": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-dmg": "macos-runtime-tests",
     "nightly.yml#macos-matrix-vm": "macos-runtime-tests",
     "nightly.yml#macos-matrix-retry-route": "macos-runtime-tests",
     "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests",

@@ -22,8 +22,12 @@ extension AgentPaneView {
 
     /// Sends palette input back to the originating composer through its existing host transport.
     public func sendProjectPaletteEvent(_ event: AgentProjectPaletteEvent, session: String, input: NSEvent? = nil) {
-        if let input, ProcessInfo.processInfo.systemUptime - input.timestamp <= AgentPaneUserGestures.lifetime {
-            AgentPanePersonInput.record(model.transport.gestures, sources: eventSources, event: input)
+        if let input, ProcessInfo.processInfo.systemUptime - input.timestamp <= AgentPaneUserGestures.lifetime,
+           AgentPanePersonInput.isPerson(input, sources: eventSources) {
+            model.transport.gestures.record()
+            // PageHost/Chromium checks `PageWebView.recentUserGestureEvent()` (`context.userGesture`):
+            // recording the real palette choice there lets follow-up ops (e.g. setAuthMode + github.connect) pass.
+            page?.noteNativeChoice(at: input.timestamp > 0 ? input.timestamp : ProcessInfo.processInfo.systemUptime)
         }
         if event == .closed, projectPaletteID == session { projectPaletteID = nil }
         let payload = event.payload(session: session)

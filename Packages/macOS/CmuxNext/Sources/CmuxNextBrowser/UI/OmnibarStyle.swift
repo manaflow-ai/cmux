@@ -72,15 +72,9 @@ enum OmnibarStyle {
     /// The trailing buttons' gap to the pane's edge: More's center sits on the pane's trailing control
     /// column, under the tab bar's ⋮ (`Metrics.paneTrailingControlCenter`, Lawrence msg 19627).
     static var toolbarTrailingInset: CGFloat { max(0, Metrics.paneTrailingControlCenter - buttonSize / 2) }
-    /// Toolbar buttons highlight in a rounded square on hover and press. In Shell / Connected Tab Sheet's
-    /// separate toolbar row, they sit inside the rounded card at `toolbarTopPadding`, so their corner stays concentric.
-    static var buttonCornerRadius: CGFloat { buttonCornerRadius(side: buttonSize) }
-    static func buttonCornerRadius(side: CGFloat) -> CGFloat {
-        if CornerFlush.isShellActive, OmnibarPlacement.current == .separate, !Metrics.cornerRadiusIsSet {
-            return min(TabLayoutStyle.current.innerCornerRadius(inset: toolbarTopPadding(scale: 2)), side / 2)
-        }
-        return Metrics.buttonCornerRadius(proportionalTo: side)
-    }
+    /// Toolbar buttons highlight in a rounded square on hover and press, at the tab's ratio on their own side, so
+    /// they keep one shape at every density (Lucas 2026-11-15; Lawrence 2026-11-12, buttons round as tabs).
+    static var buttonCornerRadius: CGFloat { Metrics.buttonCornerRadius(proportionalTo: buttonSize) }
     /// Toolbar button icons: `kToolbarButtonIconSize` (20 at Standard), inside Helium's 4 pt
     /// `TOOLBAR_BUTTON` insets.
     static var toolbarIconSize: CGFloat { metrics.toolbarIconSize }

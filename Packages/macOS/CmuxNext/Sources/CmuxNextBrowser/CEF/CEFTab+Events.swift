@@ -97,6 +97,7 @@ extension CEFTab {
             documentMayTakeKeys()
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
+            if !error.isBenignInterruption, !error.engineShowsPage { pageChromeSampling.clear(); if pageChromeARGB != nil { pageChromeARGB = nil } }
             if !error.isBenignInterruption, let failing = error.failingURL, PageBackground.isRealPage(failing) {
                 // The failed address is the tab's document now (Chrome's
                 // omnibox shows it), even when Chromium sends no address
@@ -117,7 +118,7 @@ extension CEFTab {
             let next = URL(string: url)
             let changed = next != state.url
             machine.apply(.urlChanged(next))
-            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop() }
+            if changed, documentSettled, PageBackground.isRealPage(next) { samplePageBackdrop(); PageChromeSamplingState.schedule(for: self, delay: .milliseconds(180)) }
         case .title(_, let title):
             offerTitle(title.isEmpty ? nil : title)
             if capturesTitleBeforeCommit, state.phase == .provisional { titleBeforeCommit = title.isEmpty ? nil : title }

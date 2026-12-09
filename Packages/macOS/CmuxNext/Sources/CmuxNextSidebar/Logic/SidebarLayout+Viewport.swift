@@ -128,6 +128,19 @@ private extension SidebarRowKey {
     var isBlock: Bool { if case .block = self { true } else { false } }
 }
 
+extension SidebarLayout {
+    /// Whether a scroll from `offset` to `target` slides there (`Motion.move`) or jumps, with `height` of rows in
+    /// sight. A move shorter than that keeps rows in sight all the way, and they carry the eye. One as long, or
+    /// longer, shows only rows that were not in sight and will not be: at `move`'s speed they pass as a blur, and
+    /// every frame of it realized the rows of the place it passed (a switch to a workspace 765 rows away set up 344
+    /// rows for about 40 in view, the more the farther it went and the faster the display). It jumps, in the turn
+    /// that asked: a scroll sets up the rows of one place at most, at any distance and list length, and the frame
+    /// that shows a new selection shows its row (`SidebarListView.scrollClip`).
+    static func slides(from offset: CGFloat, to target: CGFloat, height: CGFloat) -> Bool {
+        abs(target - offset) < height
+    }
+}
+
 extension NSScrollView {
     /// Moves the content to `y`, animated with `Motion.move` (instant under
     /// Reduce Motion or when not `animated`); `moved` runs after each change.
@@ -144,5 +157,16 @@ extension NSScrollView {
             reflectScrolledClipView(clip)
         }
         moved()
+    }
+
+    /// Puts the content at `y` in this turn, whatever slide of it is under way (`scrollContent`): a zero-length
+    /// animation takes the slide's place first, as it ends a fade AppKit still runs (`RowMotion.fade`), so no later
+    /// frame of the slide carries the content on to the slide's own end.
+    func jumpContent(toY y: CGFloat) {
+        let clip = contentView
+        let origin = NSPoint(x: clip.bounds.minX, y: y)
+        Motion.withoutAnimation { clip.animator().setBoundsOrigin(origin) }
+        clip.setBoundsOrigin(origin)
+        reflectScrolledClipView(clip)
     }
 }
