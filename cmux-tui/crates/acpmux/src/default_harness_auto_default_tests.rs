@@ -45,3 +45,16 @@ fn built_in_chief_and_uniichat_are_never_the_default() {
     harnesses.insert("claude".to_owned(), profile(HarnessKind::Acp));
     assert_eq!(auto_default_harness(&harnesses).as_deref(), Some("claude"));
 }
+
+/// A Mac with no Claude Code or Codex has the bundled Cloud v2 bridge: a Cloud harness never
+/// becomes the This Mac default (chat-move readback run 48209129703 started `--on here` in Cloud).
+#[test]
+fn cloud_v2_is_never_the_this_mac_default() {
+    let mut harnesses = std::collections::BTreeMap::new();
+    let mut cloud = profile(HarnessKind::Acp);
+    cloud.family = Some(CLOUD_V2_PROFILE.into());
+    harnesses.insert(CLOUD_V2_PROFILE.to_owned(), cloud);
+    assert_eq!(auto_default_harness(&harnesses), None);
+    harnesses.insert("cmux".to_owned(), profile(HarnessKind::Acp));
+    assert_eq!(auto_default_harness(&harnesses).as_deref(), Some("cmux"));
+}
