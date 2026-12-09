@@ -14,7 +14,8 @@ sees the count before NOW does:
   overflow provider, the same kind of switch: unset, the job runs where it did; tests/test_ci_namespace_overflow_read.py);
 - `fromJSON(inputs.X)` reads a workflow input, `fromJSON(needs.J.outputs.X)` a job's output and `fromJSON('[...]')`
   a literal list, none of them a variable;
-- a value naming only macOS labels is not Linux;
+- a value naming only macOS labels is not Linux. For the Nightly decision job, NEXT selects a literal
+  Linux label before Classic and RC can read the Mac reservation;
 - `runs-on: ${{ matrix.KEY }}` is read once per value KEY takes in the job's `strategy:`.
 
 REMAINING lists the files that still have such lines on this branch and how many. It only shrinks: a new
@@ -56,6 +57,11 @@ OVERFLOW_SWITCH = re.compile(
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r")\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
+NIGHTLY_MAC_RESERVATION = re.compile(
+    r"(?:&[\w-]+\s+)?\${{\s*github\.ref\s*==\s*'refs/heads/nightly-next'\s*&&\s*'cmux-need-xl'\s*\|\|\s*"
+    r"vars\.CI_NIGHTLY_ONLY_RUNNER\s*\|\|\s*'glaeda-nightly-only-m4pro'\s*}}",
+    re.I,
+)
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
 WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
@@ -185,6 +191,9 @@ def runs_on_values(text: str):
 
 def is_linux(value: str) -> bool:
     rest = FORK_GUARD.sub("", value)
+    if NIGHTLY_MAC_RESERVATION.fullmatch(rest):
+        # The branch catches every NEXT attempt. The runner label policy confines the variable to the Mac reservation.
+        return False
     if LINUX.search(rest):
         return True
     if MAC.search(rest):
@@ -238,6 +247,14 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertGreater(sum(linux_variable_lines().values()), 0)
+
+    def test_nightly_decide_can_read_only_the_mac_reservation(self) -> None:
+        route = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                 "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || "
+                 "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+        self.assertFalse(is_linux(route))
+        self.assertTrue(is_linux(route.replace("'cmux-need-xl'", "vars.LINUX_RUNNER || 'cmux-need-xl'")))
+        self.assertTrue(is_linux(route.replace("vars.CI_NIGHTLY_ONLY_RUNNER", "vars.LINUX_RUNNER")))
 
     def test_a_matrix_runner_is_read_once_per_value(self) -> None:
         text = """jobs:
