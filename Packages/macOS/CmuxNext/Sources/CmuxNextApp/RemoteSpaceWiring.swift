@@ -1,6 +1,9 @@
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextRemote
+import CmuxNextServer
+import CmuxNextWakeups
 import Foundation
 
 /// Remote Spaces and Remote Groups on this app (`AppServices.remoteSpaces`): the shared host list
@@ -45,7 +48,7 @@ final class RemoteSpaceWiring {
         daemonForSession: { [weak services] in services?.machines.daemon(session: $0) },
         daemonForMachine: { [weak services] in services?.machines.daemon(machine: $0) },
         machineName: { [weak services] in services?.machines.machineName($0) },
-        machineIDForRecord: { $0.transport.flatMap(SSHService.fields).flatMap(SSHHost.init(transportFields:))?.machineID },
+        machineIDForRecord: { MachineRegistry.machineID(transport: $0.transport) },
         connectSSH: { [unowned services] destination, offerInstall in
             let session = try services.ssh.connect(destination: destination, session: nil, offerInstall: offerInstall, byPerson: true)
             return RemoteSpaceCoordinator.ConnectedSSH(machineID: session.machineID, label: session.host.label, daemon: session.daemon)
