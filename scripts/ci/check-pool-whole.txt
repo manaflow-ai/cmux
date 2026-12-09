@@ -75,6 +75,7 @@ bash scripts/cmux-next/tests/preview.test.sh
 bash scripts/cmux-next/tests/ratchet-tiers.test.sh
 bash scripts/cmux-next/tests/regenerate-exports-linux.test.sh
 bash scripts/cmux-next/tests/release-compile-derived-data.test.sh
+bash scripts/cmux-next/tests/release-compile-cas-routing.test.sh
 bash scripts/cmux-next/tests/release-compile-fleet-cas.test.sh
 bash scripts/cmux-next/tests/release-compile-offline-resolve.test.sh
 bash scripts/cmux-next/tests/request-nightly-next.test.sh

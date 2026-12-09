@@ -57,6 +57,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/fleet-only.sh"
 cmux_next_require_fleet check-release-compile.sh "xcodebuild" "cmux-next Release compile (Xcode 26)"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+orig_args=("$@")
 archs=arm64
 if [[ "${1:-}" == --archs ]]; then
   case "${2:-}" in
@@ -108,6 +109,22 @@ if [[ "${CMUX_SWIFT_TYPECHECK_DIAGNOSTICS:-0}" == "1" ]]; then
   # compiler's dependency decisions or optimization mode.
   swift_other_flags+=' -Xfrontend -warn-long-function-bodies=200 -Xfrontend -warn-long-expression-type-checking=200 -driver-time-compilation'
   echo "check-release-compile: Swift type-check diagnostics enabled (200ms threshold)"
+fi
+# A host wired to the fleet compile cache (its fleet-cas node's socket is there) builds through
+# release-compile-fleet-cas.sh whoever called this script: a workflow or `cmux-ci run --script` that names
+# this script directly gets the cache too, with its own flags and path. The wrapper sets
+# CMUX_NEXT_RELEASE_CAS_ROUTED for the call it makes back here. Off: CMUX_NEXT_RELEASE_FLEET_CAS=off.
+# A host with no node (an AWS Mac) builds as it always did. tests/test_release_compile_cas_routing.py
+# holds every caller of this script to this.
+cas_wrapper="$(dirname "${BASH_SOURCE[0]}")/release-compile-fleet-cas.sh"
+if [[ -z "${CMUX_NEXT_RELEASE_CAS_ROUTED:-}" && "${CMUX_NEXT_RELEASE_FLEET_CAS:-read}" != off && -x "$cas_wrapper" \
+      && -S "${FLEET_CAS_ROOT:-/Users/Shared/cmux-build-fleet/xcode}/fleet-cas.sock" ]] && (( $# <= 1 )); then
+  route_flags=(${orig_args[@]+"${orig_args[@]}"})
+  (( $# == 0 )) || unset 'route_flags[${#route_flags[@]}-1]'
+  CMUX_NEXT_RELEASE_FLAGS="$(printf '%s\n' ${route_flags[@]+"${route_flags[@]}"})"
+  export CMUX_NEXT_RELEASE_FLAGS
+  export CMUX_NEXT_RELEASE_FLEET_CAS="${CMUX_NEXT_RELEASE_FLEET_CAS:-read}"
+  exec "$cas_wrapper" ${1:+"$1"}
 fi
 # --archs and --bench-hooks come first; anything else after the path would be ignored silently.
 if (( $# > 1 )); then

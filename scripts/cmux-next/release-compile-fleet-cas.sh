@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run check-release-compile.sh against the fleet's shared compile cache.
 #
-# usage: release-compile-fleet-cas.sh FALLBACK_DERIVED_DATA
+# usage: release-compile-fleet-cas.sh [FALLBACK_DERIVED_DATA]
 #
 # The fleet compile cache is glaeda's fleet-cas: Xcode's compilation cache,
 # served on every owned mini by a local node (FLEET_CAS_ROOT/fleet-cas.sock)
@@ -42,7 +42,14 @@
 # the node is down; 75 (write) the root is busy or could not be set up.
 set -euo pipefail
 
-fallback_dd="${1:?usage: release-compile-fleet-cas.sh FALLBACK_DERIVED_DATA}"
+# FALLBACK_DERIVED_DATA is optional: check-release-compile.sh routes itself here (its own flags in
+# CMUX_NEXT_RELEASE_FLAGS, one per line) and a caller that gave it no path has no fallback of its own.
+fallback_dd="${1:-}"
+flags=()
+while IFS= read -r flag; do [[ -z "$flag" ]] || flags+=("$flag"); done <<< "${CMUX_NEXT_RELEASE_FLAGS:-}"
+unset CMUX_NEXT_RELEASE_FLAGS
+# check-release-compile.sh does not route itself here again (it would loop).
+export CMUX_NEXT_RELEASE_CAS_ROUTED=1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 workspace="$(cd "$here/../.." && pwd -P)"
 mode="${CMUX_NEXT_RELEASE_FLEET_CAS:-off}"
@@ -65,11 +72,11 @@ note() {
 
 # Build the old way, from this checkout into FALLBACK_DERIVED_DATA, with no fleet cache.
 fallback() {
-  note "$1; building without it in $fallback_dd"
+  note "$1; building without it${fallback_dd:+ in $fallback_dd}"
   exec 9>&-
-  [[ -z "${GITHUB_ENV:-}" ]] || echo "CMUX_NEXT_RELEASE_DERIVED_DATA=$fallback_dd" >> "$GITHUB_ENV" || true
+  [[ -z "${GITHUB_ENV:-}" || -z "$fallback_dd" ]] || echo "CMUX_NEXT_RELEASE_DERIVED_DATA=$fallback_dd" >> "$GITHUB_ENV" || true
   unset CMUX_NEXT_RELEASE_XCODE_SETTINGS
-  exec "$workspace/scripts/cmux-next/check-release-compile.sh" "$fallback_dd"
+  exec "$workspace/scripts/cmux-next/check-release-compile.sh" ${flags[@]+"${flags[@]}"} ${fallback_dd:+"$fallback_dd"}
 }
 # write fails instead of falling back: a fill that did not use the cache must not publish a marker.
 refuse_or_fallback() {  # code reason
@@ -173,4 +180,4 @@ else
   note "$mode: building $head in $src into $derived_data (kept, no compile cache)"
 fi
 # The clone's own script, so the build's paths are the canonical ones.
-exec "$src/scripts/cmux-next/check-release-compile.sh" "$derived_data"
+exec "$src/scripts/cmux-next/check-release-compile.sh" ${flags[@]+"${flags[@]}"} "$derived_data"
