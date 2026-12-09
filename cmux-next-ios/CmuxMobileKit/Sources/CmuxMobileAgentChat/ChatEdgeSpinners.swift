@@ -39,9 +39,9 @@ final class ChatEdgeSpinners {
     /// The whole block: ``outer``, the spinner, ``inner``.
     static let block: CGFloat = outer + side + inner
     /// ``outer`` at the bottom edge. The Jump to bottom button shows while newer turns are on disk
-    /// and its top is 40 pt above the end of the list at rest, so the spinner rests 80 pt above it,
-    /// as it rests 80 pt under the header's buttons at the top.
-    static let outerBottom: CGFloat = 120
+    /// and its top is 40 pt above the end of the list at rest, so the spinner rests ``inner`` above
+    /// it: the same clear space to the button as to the last row.
+    static let outerBottom: CGFloat = 134
     /// The bottom edge's block: ``inner``, the spinner, ``outerBottom``.
     static let blockBottom: CGFloat = inner + side + outerBottom
 
