@@ -502,7 +502,8 @@ class DecideTests(unittest.TestCase):
         state = cron.empty_state(T0)
         state["part_stored"] = {n: {"at": stored_at} for n in todo}
         state["part_rows"] = {"chat_size.ratio_max@h": {"p95": 8.2, "at": stored_at},
-                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at}}
+                              "chat_snappy.none.send_paint@h": {"p95": 30, "at": stored_at},
+                              "memory.app_agents.ratio_vs_empty@h": {"p95": 1.2, "at": stored_at}}
         batch = cron.batch_parts(state, {"parts_todo": todo}, "launch", at(6))
         goals = [n for n in todo if cron.PART_BY_NAME[n].get("goal")]
         self.assertEqual(batch[:1 + len(goals)], ["launch", *goals])
@@ -1632,11 +1633,45 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual(cron.target_of("launch.relaunch.warm.chat_live_ms@cmux20-bench", rows["launch.relaunch.warm.chat_live_ms"], 8.33), 600)
         self.assertTrue(cron.over_target("launch.relaunch.warm.chat_live_ms@h", rows["launch.relaunch.warm.chat_live_ms"], 8.33))
         self.assertFalse(cron.over_target("launch.relaunch.warm.first_window_frame_ms@h", rows["launch.relaunch.warm.first_window_frame_ms"], 8.33))
+        terminal = {"rounds": [{"terminal_frame_ms": 700.0, "terminal_restored_ms": 900.0, "terminal_live_ms": 1000.0},
+                               {"terminal_frame_ms": 720.0, "terminal_restored_ms": 950.0, "terminal_live_ms": None}]}
+        report["rows"] += rw.terminal_rows(terminal)
+        rows = cron.rows_of_part(part, report, budgets_mod, {})
+        self.assertEqual(rows["launch.relaunch.session.terminal_live_ms"]["p95"], 1000.0)
+        self.assertEqual(rows["launch.relaunch.session.terminal_frame_ms"]["p50"], 710.0)
+        self.assertEqual(rows["launch.relaunch.session.terminal_missing_runs"]["p95"], 1, "a terminal that never went live")
+        self.assertEqual(cron.target_of("launch.relaunch.session.terminal_live_ms@h", rows["launch.relaunch.session.terminal_live_ms"], 8.33), 1000)
         self.assertEqual(rw.missing_rows(report["rows"], rw.RELAUNCH_EXPECTED), [])
         self.assertEqual(rw.missing_rows([], rw.RELAUNCH_EXPECTED),
-                         ["no launch.relaunch.warm.chat_live_ms", "no launch.relaunch.update.chat_live_ms"],
-                         "a chat bench that gave nothing marks the report incomplete")
+                         ["no launch.relaunch.warm.chat_live_ms", "no launch.relaunch.update.chat_live_ms",
+                          "no launch.relaunch.session.terminal_missing_runs"],
+                         "a bench that gave nothing marks the report incomplete")
+        never = rw.terminal_rows({"rounds": [{"terminal_frame_ms": None, "terminal_restored_ms": None, "terminal_live_ms": None}]})
+        self.assertEqual([(r["name"], r["p95"]) for r in never], [("launch.relaunch.session.terminal_missing_runs", 1)],
+                         "terminals that never come back are a failing value, not a missing row")
+        self.assertEqual(rw.terminal_rows({"rounds": []}), [])
         self.assertTrue(cron.report_is_incomplete(part, {"rows": [], "incomplete": ["no launch.relaunch.warm.chat_live_ms"]}))
+
+    def test_the_relaunch_terminal_bench_times_the_view_attached_again(self):
+        """relaunch-terminal-bench.py: restored at the first counter line drawn, live at a line newer than the quit's and
+        the first restored read's (the counter kept running while the app was gone)."""
+        spec2 = importlib.util.spec_from_file_location("relaunch_terminal", os.path.join(HERE, "..", "relaunch-terminal-bench.py"))
+        bench = importlib.util.module_from_spec(spec2)
+        with mock.patch.dict("sys.modules", {"bench_memory": mock.MagicMock(), "bench_power": mock.MagicMock()}):
+            spec2.loader.exec_module(bench)
+        self.assertEqual(bench.last_tick("$ echo rt-tick-$i\nrt-tick-8\nrt-tick-9"), 9, "the typed text holds no number")
+        self.assertIsNone(bench.last_tick(None))
+        reads = [(1000.0, None), (1100.0, ""), (1200.0, "rt-tick-40\nrt-tick-41"), (1250.0, "rt-tick-41"),
+                 (1300.0, "rt-tick-42")]
+        got = bench.round_result(reads, 500.0, 12, 640.0)
+        self.assertEqual((got["terminal_frame_ms"], got["terminal_restored_ms"], got["terminal_live_ms"]), (640.0, 700.0, 800.0))
+        stale = bench.round_result([(1200.0, "rt-tick-12"), (1300.0, "rt-tick-12")], 500.0, 12, None)
+        self.assertEqual((stale["terminal_restored_ms"], stale["terminal_live_ms"]), (700.0, None), "a frozen screen is not live")
+        self.assertIsNone(bench.round_result([], 500.0, 12, None)["terminal_live_ms"])
+        panes = [{"kind": "terminal", "workspace": "ws_other", "text": "rt-tick-99"},
+                 {"kind": "terminal", "workspace": "ws_1", "text": "rt-tick-3"}]
+        self.assertEqual(bench.workspace_text({"windows": [{"panes": panes}]}, "ws_1"), "rt-tick-3")
+        self.assertIsNone(bench.workspace_text({"windows": [{"panes": panes}]}, "ws_none"), "never another workspace's")
 
     def test_the_relaunch_part_times_the_chat_seen_from_the_first_frame(self):
         """Leo 2026-11-24, Restart to Update: "the agent pane blanked". The chat's transcript (its saved picture or its
@@ -5285,6 +5320,20 @@ class PartRowsStoredAtOnceTests(unittest.TestCase):
             self.assertEqual(state["part_stored"]["stress"]["sha"], "a" * 40)
             self.assertNotIn("motion", state["part_stored"])
 
+    def test_each_stored_row_names_the_step_that_measured_it(self):
+        # A paired idle GPU and disk capture counts only rows that name one run; a reader's copy (replay-results)
+        # stores with no run URL, so the step is the receipt.
+        for step_id, want in (("ab" * 12, "ab" * 12), ("../x", None), (None, None)):
+            with tempfile.TemporaryDirectory() as d:
+                state = self.state_with(["stress", "motion"])
+                result = {"state": "done", "worker": cron.BENCH_WORKER, "step_id": step_id}
+                state = self.report(d, state, [self.part_dir(d, "stress", result, self.STRESS)])
+                rows = state.get("part_rows") or {}
+                self.assertTrue(rows)
+                for value in rows.values():
+                    self.assertEqual(value.get("step"), want, step_id)
+                self.assertEqual(state["part_stored"]["stress"].get("step"), want)
+
     def test_an_incomplete_part_keeps_its_finished_benches_rows(self):
         # web-ui-god on 2026-11-24: transcript-replay-god timed out, the other benches measured (rest wakeups 0).
         report = {"rows": [{"name": "chat_switch.god.read_ahead.rest_wakeups", "p50": 0, "p95": 0, "unit": "count",
@@ -5379,9 +5428,12 @@ class LinuxMatrixTests(unittest.TestCase):
         """Every leg runs on, and its rows carry as host, the plan's linux_runner (the one cmux-linux label)."""
         wf = open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cmux-next-perf-budgets.yml")).read()
         self.assertFalse(any(p.get("runner") for p in cron.PARTS))
-        self.assertEqual(wf.count("needs.plan.outputs.linux_runner }}"), 3,
-                         "runs-on, RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
-        self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 2, "runs-on and RUNNER_CLASS")
+        self.assertEqual(wf.count("needs.plan.outputs.linux_runner }}"), 2,
+                         "RUNNER_CLASS and the report's LINUX_RUNNER (a long part's own run takes the same label)")
+        self.assertEqual(wf.count("inputs.linux_runner || needs.plan.outputs.linux_runner }}"), 1, "RUNNER_CLASS")
+        # runs-on inlines the plan's linux_runner expression (cmux#76467: no picker job), so it takes the same label.
+        plan = re.search(r"^\s+linux_runner: \$\{\{ (.+?) \}\}", wf, re.M).group(1)
+        self.assertIn(f"runs-on: ${{{{ inputs.linux_runner || ({plan}) }}}}", wf)
 
     def test_linux_class_changed_is_per_part(self):
         old, new = "blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404"
@@ -5666,7 +5718,8 @@ class StalePartFirstTests(unittest.TestCase):
                               "hot_swap.mac.focused_pane.p95_ms@h": dict(state["part_stored"]["hot-swap"]),
                               "infinite_tabs.mac.memory_vs_empty@h": dict(state["part_stored"]["infinite-tabs"]),
                               "chat_snappy.none.send_paint@h": dict(state["part_stored"]["chat-snappy"]),
-                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"])}
+                              "chat_size.ratio_max@h": dict(state["part_stored"]["chat-size"]),
+                              "memory.app_agents.ratio_vs_empty@h": dict(state["part_stored"]["memory-agents"])}
         return state, now
 
     def test_a_part_past_the_bound_runs_before_a_yielding_one(self):
