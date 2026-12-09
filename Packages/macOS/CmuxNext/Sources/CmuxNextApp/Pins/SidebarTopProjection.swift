@@ -17,7 +17,7 @@ enum SidebarTopProjection: Equatable {
 
     /// The projection for a window showing `room`.
     @MainActor static func make(_ layout: SidebarLayoutService, machines: MachineRegistry, room: String?) -> SidebarTopProjection {
-        guard layout.unavailableReason == nil else { return .legacy }
+        guard !layout.showsLegacyPins else { return .legacy }
         return .layout(hidden: WorkspaceLayoutRefs(machines: machines).topWorkspaceIDs(in: layout.document, room: room))
     }
 

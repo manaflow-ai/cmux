@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextSidebar
 import Foundation
@@ -100,6 +101,10 @@ final class SidebarLayoutService {
         usesOwner || prototypeEnabled() ? nil : RefusalStrings.needsDaemonCapability(Self.capability)
     }
 
+    /// Whether pins draw as the legacy Pinned list section (`workspace-pin-v1`): only with no owner, or one whose daemon
+    /// answered without the layout. One that has not answered yet (a launch) or is unreachable keeps the layout's places.
+    var showsLegacyPins: Bool { unavailableReason != nil && (remote.map { $0.servesLayout == false } ?? true) }
+
     /// Applies `op`: to the owner as an intent (visible at once, settled by
     /// its reply), or to the DEV prototype. Throws the refusal when edits
     /// are unavailable or the reducer rejects the op against the visible
@@ -135,7 +140,7 @@ final class SidebarLayoutService {
                 self?.settle(key, confirmed: confirmed)
             } catch {
                 guard let self else { return }
-                if isDisconnect(error) {
+                if (error as? DaemonError)?.isDisconnect == true {
                     self.markInterrupted(key)
                 } else {
                     self.settle(key, confirmed: nil)

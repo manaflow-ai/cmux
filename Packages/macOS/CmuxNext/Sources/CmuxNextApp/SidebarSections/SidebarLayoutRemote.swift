@@ -8,6 +8,8 @@ import Foundation
 protocol SidebarLayoutRemote: AnyObject {
     /// The store serves the layout and the connection is up.
     var isAvailable: Bool { get }
+    /// Whether the daemon serves the layout, as its last handshake said (``DaemonStore/serves(_:)``); nil: not answered yet.
+    var servesLayout: Bool? { get }
     /// Changes when the owner's personal state changes (a refetch signal).
     var changeToken: UInt64 { get }
     func get() async throws -> SidebarLayoutDocument
@@ -31,17 +33,9 @@ struct LegacyPins: Hashable {
 }
 
 extension SidebarLayoutRemote {
+    var servesLayout: Bool? { isAvailable }
     var legacyPins: [LegacyPins] { [] }
     func clearLegacyPins(_ refs: [LayoutItemRef]) {}
-}
-
-/// Whether an owner call failed because the connection went away (the
-/// intent is resent with its key on reconnect) rather than a reject.
-nonisolated func isDisconnect(_ error: any Error) -> Bool {
-    switch error as? DaemonError {
-    case .notConnected?, .connectionClosed?, .daemonShutdown?: true
-    default: false
-    }
 }
 
 /// The home daemon (`services.machines.local`).
@@ -56,6 +50,7 @@ final class DaemonSidebarLayoutRemote: SidebarLayoutRemote {
     private var daemon: DaemonService { services.machines.local }
 
     var isAvailable: Bool { daemon.connection != nil && daemon.supports(DaemonCapabilities.sidebarLayout) }
+    var servesLayout: Bool? { daemon.store.serves(DaemonCapabilities.sidebarLayout) }
     var changeToken: UInt64 { daemon.store.personal.revision }
 
     var legacyPins: [LegacyPins] {

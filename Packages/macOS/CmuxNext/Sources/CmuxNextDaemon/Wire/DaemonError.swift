@@ -98,6 +98,15 @@ extension DaemonError {
         return false
     }
 
+    /// Whether the call failed because the connection went away (a caller that keeps its intent resends it on
+    /// reconnect) rather than a reject.
+    public var isDisconnect: Bool {
+        switch self {
+        case .notConnected, .connectionClosed, .daemonShutdown: true
+        default: false
+        }
+    }
+
     /// The daemon has no workspace by the id a request named (`selector.not_found` for a workspace): it ended, or its
     /// create was undone, after the caller read it.
     public var isWorkspaceNotFound: Bool {
