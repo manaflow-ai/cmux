@@ -1033,6 +1033,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         reload()
     }
 
+    /// Rows of the newest turns, which the store holds below the list's end while newer turns are
+    /// on disk: not in the list, their heights and layouts kept for Jump to bottom (`reload`).
+    private var tailKept: Set<String> = []
+
     /// Called once the chat's first page is in the list (`showOldest`).
     private var topJump: (() -> Void)?
     /// A seek's page is on its way (`seekIfOverRoom`): the list opens on its first turns when it lands.
@@ -1717,14 +1721,25 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             ChatPerfSignal.gauge("chat.turnsOnDiskNewer", Double(store.newerOnDisk))
         }
         layout.trailingGap = ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last)
-        if ids.count + heldRows.count + waitingRows < rows.count {
+        if !endsEarly || steady == nil { tailKept = [] }
+        if ids.count + heldRows.count + waitingRows + tailKept.count < rows.count {
             var live = Set(ids).union(heldRows)
             for turnID in waitingTurns { live.formUnion(shownTurns[turnID]?.ids ?? []) }
-            steady?.retain(live)
-            rows = rows.filter { live.contains($0.key) }
-            revisions.retain(live)
-            lookup.layouts.retain(live)
-            layout.retainMeasured(live)
+            // The newest turns stay in the store below the list's end while newer ones are on disk
+            // (`AgentChatStore.liveKeep`): their rows keep their heights and layouts, so Jump to
+            // bottom puts them back as they were. Dropped here, every one was laid out again on the
+            // main thread in the frame the jump landed (39 rows, 36 ms: the scroll bench's stream pass).
+            tailKept = []
+            if endsEarly, steady != nil {
+                let tail = Set(store.turns.dropFirst(store.shownTurns.count).map(\.id))
+                for (id, row) in rows where tail.contains(row.turnID) && !live.contains(id) { tailKept.insert(id) }
+            }
+            let kept = tailKept.isEmpty ? live : live.union(tailKept)
+            steady?.retain(kept)
+            rows = rows.filter { kept.contains($0.key) }
+            revisions.retain(kept)
+            lookup.layouts.retain(kept)
+            layout.retainMeasured(kept)
             lookup.shownNative = lookup.shownNative.filter { live.contains($0.key) }
             lookup.shownPool = lookup.shownPool.filter { live.contains($0.key) }
             lookup.stale.formIntersection(live)
@@ -2226,6 +2241,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var keep = Set(shownIDs[from..<to])
         // Rows not in the list yet keep theirs: they are about to go in.
         for (turnID, turn) in shownTurns where !committedTurns.contains(turnID) { keep.formUnion(turn.ids) }
+        keep.formUnion(tailKept)
         lookup.layouts.retain(keep)
     }
 
