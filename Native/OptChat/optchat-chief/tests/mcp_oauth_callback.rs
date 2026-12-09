@@ -147,8 +147,51 @@ fn linear_ends_on_a_local_connected_page_after_a_forged_state_is_refused() {
         tokens.revocation_endpoint.as_deref(),
         Some("https://auth.example.com/revoke")
     );
-    // A replayed callback finds no listener: the sign-in is single use.
-    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    // A replayed callback finds no listener (the sign-in is single use); should another test
+    // have taken the port since, it is not this sign-in's page that answers.
+    if let Ok(mut conn) = TcpStream::connect(("127.0.0.1", port)) {
+        let _ = write!(
+            conn,
+            "GET /callback?code=secret-code&state=the-state HTTP/1.1\r\n\r\n"
+        );
+        let mut text = String::new();
+        let _ = conn.read_to_string(&mut text);
+        assert!(!text.contains("Linear connected"), "{text}");
+    }
+}
+
+#[test]
+fn a_provider_error_that_mentions_state_ends_the_sign_in_at_once() {
+    let (started, port) = started(Some("Linear"), "http://127.0.0.1:9/unused");
+    let waiting = thread::spawn(move || oauth::wait(started));
+    let (status, _, body) = get(port, "/callback?state=the-state&error=invalid_state");
+    assert_eq!(status, "HTTP/1.1 400 Bad Request");
+    assert!(body.contains("<h1>Linear was not connected</h1>"), "{body}");
+    assert!(waiting.join().unwrap().is_err());
+}
+
+#[test]
+fn refreshed_and_older_saved_tokens_keep_a_way_to_be_revoked() {
+    let (token_url, _) = fake_endpoint(vec![(200, r#"{"access_token":"new"}"#)]);
+    let old = OAuthTokens {
+        access_token: "old".into(),
+        refresh_token: Some("rt".into()),
+        token_endpoint: token_url,
+        revocation_endpoint: Some("https://auth.example.com/revoke".into()),
+        ..OAuthTokens::default()
+    };
+    let fresh = oauth::refresh(&old).unwrap();
+    assert_eq!(fresh.access_token, "new");
+    assert_eq!(fresh.revocation_endpoint, old.revocation_endpoint);
+    // A tokens file saved before the field existed still loads, and writes back without it.
+    let saved = r#"{"access_token":"a","client_id":"c","token_endpoint":"t","resource":"r"}"#;
+    let loaded: OAuthTokens = serde_json::from_str(saved).unwrap();
+    assert!(loaded.revocation_endpoint.is_none());
+    assert!(
+        !serde_json::to_string(&loaded)
+            .unwrap()
+            .contains("revocation")
+    );
 }
 
 #[test]

@@ -923,7 +923,13 @@ impl McpHub {
         if let Some(tokens) = self.inner.dir.secrets(&name).oauth {
             let _ = std::thread::Builder::new()
                 .name("mcp-revoke".into())
-                .spawn(move || oauth::revoke(&tokens));
+                .spawn(move || {
+                    if let Err(why) = oauth::revoke(&tokens) {
+                        eprintln!(
+                            "mcp remove: the service kept the tokens until they expire: {why}"
+                        );
+                    }
+                });
         }
         self.inner.dir.forget(&name);
         self.inner.written.lock().unwrap().remove(&name);

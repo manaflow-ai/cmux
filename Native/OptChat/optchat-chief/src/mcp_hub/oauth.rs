@@ -441,22 +441,23 @@ pub fn wait(started: Started) -> Result<OAuthTokens, String> {
         let _ = BufReader::new(&conn).read_line(&mut line);
         let path = line.split_whitespace().nth(1).unwrap_or("");
         let Some(query) = path.strip_prefix("/callback?") else {
-            let _ = conn.write_all(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            );
+            let _ = conn.write_all(page_response("404 Not Found", "").as_bytes());
             continue;
         };
+        // A stray or forged request (not this sign-in's state): say so, keep waiting.
+        let state = url::form_urlencoded::parse(query.as_bytes())
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+        if !pkce::state_matches(&pending.state, &state) {
+            let why = "this page is not from the sign-in cmux is waiting for";
+            let _ = conn.write_all(connected_page(None, Err(why)).as_bytes());
+            continue;
+        }
         let code = pending
             .auth
             .callback_code(query, &pending.state)
             .map_err(|e| e.to_string());
-        if let Err(why) = &code {
-            // A stray or forged request (not this sign-in's state): say so, keep waiting.
-            if why.contains("state") {
-                let _ = conn.write_all(connected_page(None, Err(why)).as_bytes());
-                continue;
-            }
-        }
         // The tab waits for the token swap, so its page tells the real outcome. A failure's
         // detail (the server's error) is shown here and never leaves the machine.
         let result = code.and_then(|code| {
@@ -572,14 +573,28 @@ pub fn refresh(old: &OAuthTokens) -> Result<OAuthTokens, String> {
     Ok(tokens)
 }
 
+/// The issuer's revocation endpoint, from its checked metadata.
+fn revocation_endpoint_of(issuer: &str) -> Result<String, String> {
+    if issuer.is_empty() {
+        return Err("the tokens name no issuer".into());
+    }
+    let url = discovery::auth_server_url(issuer).map_err(|e| e.to_string())?;
+    let auth = AuthServer::parse(&get_json(&url)?.to_string()).map_err(|e| e.to_string())?;
+    auth.check(issuer).map_err(|e| e.to_string())?;
+    auth.revocation_endpoint
+        .ok_or_else(|| "the server has no revocation endpoint".into())
+}
+
 /// Revokes a removed server's tokens at its authorization server (RFC 7009): the refresh token
 /// first (it revokes the access token with it at most servers), then the access token. Best
 /// effort: a server with no revocation endpoint keeps them until they expire. Blocks.
 pub fn revoke(tokens: &OAuthTokens) -> Result<(), String> {
-    let endpoint = tokens
-        .revocation_endpoint
-        .as_deref()
-        .ok_or("the server has no revocation endpoint")?;
+    // Tokens saved before the endpoint was kept, and device-code ones, look it up from the issuer.
+    let endpoint = match &tokens.revocation_endpoint {
+        Some(e) => e.clone(),
+        None => revocation_endpoint_of(&tokens.issuer)?,
+    };
+    let endpoint = endpoint.as_str();
     cmux_mcp_connect::target::check_url(endpoint).map_err(|e| e.to_string())?;
     let mut sent = Vec::new();
     for (token, hint) in [
