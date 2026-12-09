@@ -35,6 +35,8 @@ public final class CrashReporter: Sendable {
     // Lock carve-out: Sentry's beforeSend reads it synchronously on its own
     // thread; a sign-in writes it from the main thread.
     private let identityState: Mutex<CrashReportIdentity>
+    // Lock carve-out: Sentry's beforeSend reads active flags synchronously on its own thread.
+    private let featureFlagsState = Mutex<CrashFeatureFlags>(.empty)
 
     /// - Parameters:
     ///   - policy: Whether this launch reports, and its labels.
@@ -51,6 +53,29 @@ public final class CrashReporter: Sendable {
 
     /// The install, commit and team member tags every event carries now.
     public var identity: CrashReportIdentity { identityState.withLock { $0 } }
+
+    /// The evaluated feature flags attached to every Sentry event (`contexts.flags.values`).
+    public var featureFlags: CrashFeatureFlags { featureFlagsState.withLock { $0 } }
+
+    /// Updates the feature flags attached to every subsequent Sentry event and records a
+    /// `feature_flag` breadcrumb for every flag that loaded or changed value/revision.
+    public func setFeatureFlags(_ flags: CrashFeatureFlags) {
+        let changed = featureFlagsState.withLock { state -> [CrashFeatureFlag] in
+            let diff = flags.changedFlags(from: state)
+            state = flags
+            return diff
+        }
+        for flag in changed {
+            var data = [
+                "flag": flag.key,
+                "result": flag.boolValue ? "true" : "false",
+                "revision": String(flag.revision),
+                "reason": flag.reason,
+            ]
+            if !flags.env.isEmpty { data["env"] = flags.env }
+            addBreadcrumb(category: "feature_flag", message: "\(flag.key)=\(flag.boolValue)", data: data)
+        }
+    }
 
     /// Names (or stops naming) the signed-in cmux team member on every later
     /// event. Call when the account or its teams change.
@@ -98,7 +123,7 @@ public final class CrashReporter: Sendable {
         let labels = CrashEventLabels(policy: policy)
         options.beforeSend = { [self] event in
             let scrubbed = scrubber.scrub(event)
-            labels.apply(to: scrubbed, identity: identity)
+            labels.apply(to: scrubbed, identity: identity, featureFlags: featureFlags)
             return scrubbed
         }
         options.beforeBreadcrumb = { breadcrumb in scrubber.scrub(breadcrumb) }

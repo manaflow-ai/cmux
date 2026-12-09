@@ -31,6 +31,22 @@ public extension ImmersiveStage {
         .welcomeCard,
     ]
 
+    /// Closed-schema analytics identifier for PostHog/Axiom onboarding funnel correlation.
+    var analyticsName: String {
+        switch self {
+        case .splash: "splash"
+        case .tour: "tour"
+        case .agents: "agents"
+        case .permissions: "permissions"
+        case .mobileQR: "mobile_qr"
+        case .importData: "import_data"
+        case .personalize: "personalize"
+        case .pricingWall: "pricing_wall"
+        case .cloud: "cloud"
+        case .welcomeCard: "welcome_card"
+        }
+    }
+
     init?(name: String) {
         switch name.lowercased() {
         case "splash", "welcome", "0": self = .splash
@@ -91,6 +107,11 @@ public extension ImmersiveOnboardingState {
     /// Advances unconditionally to the next active stage (used by explicit Continue / Skip buttons).
     /// Records branch-point exposures for both control (`false`) and treatment (`true`) evaluations.
     func goToNextStage() {
+        onTrackAnalyticsEvent?("onboarding_cta_clicked", [
+            "stage": stage.analyticsName,
+            "action": "continue",
+            "active_stage_count": String(activeStages.count),
+        ])
         recordBranchPointExposure(leaving: stage)
         if let next = nextActiveStage(after: stage) {
             goTo(stage: next)
@@ -117,7 +138,27 @@ public extension ImmersiveOnboardingState {
         }
     }
 
-    /// Wires live runtime feature flags, exposure reporting, billing checkout, and Cloud sign-in hooks.
+    func recordStageTransition(to entered: ImmersiveStage, isStart: Bool) {
+        recordExposureIfGated(entered)
+        let props = [
+            "stage": entered.analyticsName,
+            "active_stage_count": String(activeStages.count),
+        ]
+        if isStart {
+            onTrackAnalyticsEvent?("onboarding_started", props)
+        }
+        onTrackAnalyticsEvent?("onboarding_stage_viewed", props)
+    }
+
+    func recordFinish(completed: Bool) {
+        onTrackAnalyticsEvent?("onboarding_finished", [
+            "stage": stage.analyticsName,
+            "completed": completed ? "true" : "false",
+            "active_stage_count": String(activeStages.count),
+        ])
+    }
+
+    /// Wires live runtime feature flags, exposure reporting, analytics funnel events, billing checkout, and Cloud sign-in hooks.
     @discardableResult
     func bindRuntimeFeatureFlags(
         read: @escaping @MainActor () -> OnboardingFeatureFlags,
@@ -126,7 +167,8 @@ public extension ImmersiveOnboardingState {
         observe: (@escaping @MainActor () -> Void) -> (@MainActor () -> Void),
         recordExposure: @escaping @MainActor (ImmersiveStage) -> Void,
         openBilling: @escaping @MainActor (String?) -> Void,
-        signIn: @escaping @MainActor () async -> Void
+        signIn: @escaping @MainActor () async -> Void,
+        trackEvent: (@MainActor (String, [String: String]) -> Void)? = nil
     ) -> @MainActor () -> Void {
         let sync: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
@@ -138,8 +180,20 @@ public extension ImmersiveOnboardingState {
             refresh()
         }
         onRecordFeatureFlagExposure = recordExposure
-        onOpenBilling = openBilling
+        onTrackAnalyticsEvent = trackEvent
+        onOpenBilling = { [weak self] plan in
+            self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", [
+                "stage": self?.stage.analyticsName ?? "pricing_wall",
+                "action": "open_billing",
+                "plan": plan ?? "default",
+            ])
+            openBilling(plan)
+        }
         onSignInToCmux = { [weak self] in
+            self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", [
+                "stage": self?.stage.analyticsName ?? "cloud",
+                "action": "cmux_sign_in",
+            ])
             // task-owner: one onboarding sign-in; HostBrowserSignInFlow deduplicates active attempts and reshow on re-click
             Task {
                 await signIn()

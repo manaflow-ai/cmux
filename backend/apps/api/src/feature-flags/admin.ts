@@ -2,6 +2,7 @@ import type { Env } from "../env.ts"
 import { readRawBody } from "../ingress/verify.ts"
 import { evaluateAll } from "./evaluate.ts"
 import { invalidateFlagSnapshotCache, readCompiledSnapshot, type ActorMeta, type FeatureFlagsStore } from "./store.ts"
+import { logAdminMutation } from "./telemetry.ts"
 import {
   envFromWorker,
   isAsciiString,
@@ -196,6 +197,7 @@ export const handleAdminFlags = async (
         bucketingUnit: body.bucketingUnit
       }, meta)
       invalidateFlagSnapshotCache()
+      logAdminMutation({ op: "create", env: "all", flagKey: flag.key, actor: meta.actor, actorKind: meta.actorKind, reason: meta.reason })
       return json(201, { flag })
     } catch (e) {
       if ((e as { code?: string })?.code === "ER_DUP_ENTRY") return fail(409, "flag.exists", `flag '${body.key}' already exists`)
@@ -218,13 +220,16 @@ export const handleAdminFlags = async (
       if (typeof body.description !== "string" || !body.description.trim() || body.description.length > 512) return fail(400, "validation.invalid", "description (1..512 chars) required")
       const err = validateSegmentRules(body.rules)
       if (err) return fail(400, "validation.invalid", err)
-      const segment = await store.upsertSegment(segKey, body.description.trim(), body.rules as SegmentDefinition, headerActor(request, body))
+      const actor = headerActor(request, body)
+      const segment = await store.upsertSegment(segKey, body.description.trim(), body.rules as SegmentDefinition, actor)
       invalidateFlagSnapshotCache()
+      logAdminMutation({ op: "segment_upsert", env: "all", segmentKey: segKey, actor })
       return json(200, { segment })
     }
     if (method === "DELETE") {
       const deleted = await store.deleteSegment(segKey)
       invalidateFlagSnapshotCache()
+      if (deleted) logAdminMutation({ op: "segment_delete", env: "all", segmentKey: segKey, actor: headerActor(request) })
       return deleted ? json(200, { deleted: true }) : fail(404, "segment.not_found", "segment not found")
     }
     return fail(405, "method.not_allowed", "PUT or DELETE only")
@@ -258,6 +263,18 @@ export const handleAdminFlags = async (
     const config = await store.promoteConfig(body.key, body.fromEnv, body.toEnv, meta)
     if (!config) return fail(404, "flag.not_found", "source flag config not found")
     invalidateFlagSnapshotCache(body.toEnv)
+    logAdminMutation({
+      op: "promote",
+      env: body.toEnv,
+      fromEnv: body.fromEnv,
+      flagKey: body.key,
+      revision: config.revision,
+      enabled: config.enabled,
+      rolloutPct: config.fallthrough.rollout?.percentage,
+      actor: meta.actor,
+      actorKind: meta.actorKind,
+      reason: meta.reason
+    })
     return json(200, { config })
   }
 
@@ -306,6 +323,7 @@ export const handleAdminFlags = async (
         defaultValue: body.defaultValue !== undefined ? (body.defaultValue as JsonValue) : undefined
       })
       invalidateFlagSnapshotCache()
+      if (updated) logAdminMutation({ op: "patch", env: "all", flagKey, actor: headerActor(request, body) })
       return updated ? json(200, { flag: updated }) : fail(404, "flag.not_found", "flag not found")
     }
     return fail(405, "method.not_allowed", "GET or PATCH only")
@@ -346,6 +364,17 @@ export const handleAdminFlags = async (
     }, meta)
     if (!config) return fail(404, "flag.not_found", "flag not found")
     invalidateFlagSnapshotCache(targetEnv)
+    logAdminMutation({
+      op: "config",
+      env: targetEnv,
+      flagKey,
+      revision: config.revision,
+      enabled: config.enabled,
+      rolloutPct: config.fallthrough.rollout?.percentage,
+      actor: meta.actor,
+      actorKind: meta.actorKind,
+      reason: meta.reason
+    })
     return json(200, { config })
   }
 
@@ -389,6 +418,19 @@ export const handleAdminFlags = async (
       schedule: cur?.schedule ?? null
     }, meta)
     invalidateFlagSnapshotCache(targetEnv)
+    if (config) {
+      logAdminMutation({
+        op: "rollout",
+        env: targetEnv,
+        flagKey,
+        revision: config.revision,
+        enabled: config.enabled,
+        rolloutPct: config.fallthrough.rollout?.percentage,
+        actor: meta.actor,
+        actorKind: meta.actorKind,
+        reason: meta.reason
+      })
+    }
     return json(200, { config })
   }
 
@@ -409,6 +451,7 @@ export const handleAdminFlags = async (
     if (body.expiresAt !== undefined && body.expiresAt !== null && (typeof body.expiresAt !== "string" || Number.isNaN(Date.parse(body.expiresAt)))) {
       return fail(400, "validation.invalid", "expiresAt must be ISO-8601 or null")
     }
+    const actor = headerActor(request, body)
     const override = await store.upsertOverride(flagKey, targetEnv, {
       subjectType: body.subjectType,
       subjectId: body.subjectId.trim(),
@@ -417,9 +460,10 @@ export const handleAdminFlags = async (
       payload: body.payload !== undefined ? (body.payload as JsonValue) : null,
       reason,
       expiresAt: (body.expiresAt as string | null | undefined) ?? null
-    }, headerActor(request, body))
+    }, actor)
     if (!override) return fail(404, "flag.not_found", "flag not found")
     invalidateFlagSnapshotCache(targetEnv)
+    logAdminMutation({ op: "override_set", env: targetEnv, flagKey, subjectType: body.subjectType, actor, reason })
     return json(200, { override })
   }
 
@@ -432,6 +476,7 @@ export const handleAdminFlags = async (
     if (!subjectId || !isValidEnv(targetEnv) || !isValidSubjectType(subjectType)) return fail(400, "validation.invalid", "invalid env, subjectType, or subjectId")
     const deleted = await store.deleteOverride(flagKey, targetEnv, subjectType as SubjectType, subjectId)
     invalidateFlagSnapshotCache(targetEnv)
+    if (deleted) logAdminMutation({ op: "override_delete", env: targetEnv, flagKey, subjectType, actor: headerActor(request) })
     return deleted ? json(200, { deleted: true }) : fail(404, "override.not_found", "override not found")
   }
 
@@ -460,6 +505,17 @@ export const handleAdminFlags = async (
     const config = await store.rollbackConfig(flagKey, targetEnv, revision, meta)
     if (!config) return fail(404, "revision.not_found", `revision ${revision} not found`)
     invalidateFlagSnapshotCache(targetEnv)
+    logAdminMutation({
+      op: "rollback",
+      env: targetEnv,
+      flagKey,
+      revision: config.revision,
+      enabled: config.enabled,
+      rolloutPct: config.fallthrough.rollout?.percentage,
+      actor: meta.actor,
+      actorKind: meta.actorKind,
+      reason: meta.reason
+    })
     return json(200, { config })
   }
 
