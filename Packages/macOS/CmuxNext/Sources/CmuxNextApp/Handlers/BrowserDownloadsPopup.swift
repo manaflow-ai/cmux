@@ -6,6 +6,7 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// The toolbar's Downloads popup (`browser.downloads.show`, Chrome's
 /// download bubble): a popup of the shared native host (`NativePopupHost`)
@@ -212,6 +213,7 @@ struct BrowserDownloadsPopupView: View {
     private static let visibleRows = 6
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let rows = model.rows
         VStack(alignment: .leading, spacing: 0) {
             if rows.isEmpty {
@@ -271,6 +273,7 @@ private struct BrowserDownloadPopupRow: View {
     }
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         HStack(spacing: 6) {
             HStack(spacing: 10) {
                 Image(nsImage: BrowserDownloadsMenu.icon(for: download, size: 24))
@@ -341,6 +344,7 @@ private struct BrowserDownloadsFooterRow: View {
     @State private var hovered = false
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
