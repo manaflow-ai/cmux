@@ -4890,7 +4890,7 @@
   background: #000000;
   color: #e7e9ea;
   display: flex;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
 }
 
 :is(.cmux-demo, .cmux-demo-embed) .x-v2 .x-rail {
@@ -5246,7 +5246,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", system-ui, sans-serif;
 }
 
 :is(.cmux-demo, .cmux-demo-embed) .gh-v2 .gh-site-chrome {
