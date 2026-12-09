@@ -11,6 +11,20 @@ import CmuxNextWakeupsTestSupport
 /// `switch.content` in `cef-tab-bench.py`'s `webkit_new`, fleet step d5608a55). Without the spare, every
 /// `makeWebKitTab` builds a new view and the first expectation below fails.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct WebKitSpareTabTests {
+    private actor SafeBrowsingBackendStub: SafeBrowsingBackend {
+        let result: SafeBrowsingSearchResult
+        private(set) var requestCount = 0
+
+        init(result: SafeBrowsingSearchResult) {
+            self.result = result
+        }
+
+        func search(prefixes: [Data]) async throws -> SafeBrowsingSearchResult {
+            requestCount += 1
+            return result
+        }
+    }
+
     private final class Input {
         var count: UInt64 = 0
     }
@@ -39,6 +53,40 @@ import CmuxNextWakeupsTestSupport
                                    memoryPressure: events)
         return Rig(engine: WebKitEngine(fileInput: NoFileInput(), stores: .inMemory(), spareTab: spare),
                    clock: clock, input: input, pressure: pressure, events: events)
+    }
+
+    @Test func fraudulentWebsiteWarningStaysOffAcrossTogglesAndSpareAdoption() async throws {
+        let rig = rig()
+        defer { rig.spare.drop() }
+        let url = try #require(URL(string: "https://unsafe.example/landing"))
+        let hash = try #require(SafeBrowsingURL(url.absoluteString)?.fullHashes.first)
+        let backend = SafeBrowsingBackendStub(result: SafeBrowsingSearchResult(
+            matches: [SafeBrowsingMatch(fullHash: hash, threats: [.malware])], cacheDuration: .seconds(300)))
+        let service = SafeBrowsingService(backend: backend)
+        rig.engine.configureSafeBrowsing(service)
+
+        let first = rig.engine.makeWebKitTab()
+        defer { first.close() }
+        #expect(!first.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+
+        service.isEnabled = false
+        rig.engine.syncSafeBrowsing()
+        #expect(!first.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        service.isEnabled = true
+        rig.engine.syncSafeBrowsing()
+        #expect(!first.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        #expect(await service.verdict(url) == .unsafe(.malware))
+        #expect(await backend.requestCount == 1)
+
+        try await rig.idle()
+        let spare = try #require(rig.spare.tab)
+        #expect(!spare.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
+        service.isEnabled = false
+        rig.engine.syncSafeBrowsing()
+        let adopted = rig.engine.makeWebKitTab()
+        defer { adopted.close() }
+        #expect(adopted === spare)
+        #expect(!adopted.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled)
     }
 
     @Test func aNewDefaultTabTakesTheTabMadeAheadAndLoadsItsAddressInIt() async throws {

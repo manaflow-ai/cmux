@@ -8,8 +8,8 @@ import os
 /// Mac, never the URL. A server's answer is kept for the time it gives
 /// (`cacheDuration`) for every prefix asked, so a site seen in the last
 /// minutes costs no request. Chromium tabs ask here before a frame's request
-/// starts (`CEFSafeBrowsingGate`); WebKit tabs also keep WebKit's own
-/// fraudulent-website warning.
+/// starts (`CEFSafeBrowsingGate`); WebKit tabs use the same async service
+/// before admission.
 ///
 /// A lookup that fails or takes longer than `timeout` lets the page load
 /// (fail open, as Chrome does): an outage of the list server must not stop

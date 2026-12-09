@@ -145,9 +145,9 @@ public final class WebKitEngine: BrowserEngine {
         // A page-opened window's view must be made from WebKit's configuration, which links it to its opener.
         if webViewConfiguration == nil, configuration.profile == .default, let spare = spareTab.take() {
             spare.adoptSpare(id: configuration.id, zoom: configuration.zoom)
-            // Low Power Mode and Safe Browsing may have changed while it waited (it was in no open-tab list).
+            // Low Power Mode may have changed while it waited (it was in no open-tab list).
             applyRenderRate(fullRate: WebKitRenderRate.prefersFullRate(lowPowerMode: lowPowerMode.isEnabled), to: spare)
-            spare.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = safeBrowsing?.isEnabled ?? true
+            spare.webView.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
             tab = spare
         } else {
             if webViewConfiguration == nil { spareTab.noteLikely() }
@@ -208,7 +208,7 @@ public final class WebKitEngine: BrowserEngine {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = profileStore.dataStore(for: profile)
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.preferences.isFraudulentWebsiteWarningEnabled = safeBrowsing?.isEnabled ?? true
+        configuration.preferences.isFraudulentWebsiteWarningEnabled = false
         configuration.upgradeKnownHostsToHTTPS = httpsFirstMode != .off
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
