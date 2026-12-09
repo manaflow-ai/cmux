@@ -62,6 +62,10 @@ const MAX_HANDED_READ: usize = 16 << 20;
 /// outcome before this owner answers it (its refusal).
 const FIRST_LINE_WITHIN: Duration = Duration::from_secs(5);
 
+/// How often a first request that came while a handoff is reserved but has
+/// no target yet looks again.
+const RESERVED_STEP: Duration = Duration::from_millis(2);
+
 /// How long the handed shutdown waits for the first requests this owner is
 /// answering before it tells their connections.
 const ASKED_WITHIN: Duration = Duration::from_secs(1);
@@ -375,14 +379,23 @@ pub(super) fn first_line(
     let Some(handover) = entry(path) else { return false };
     let deadline = Instant::now() + FIRST_LINE_WITHIN;
     let mut phase = lock(&handover.phase);
-    while matches!(*phase, Phase::Pending { .. }) {
+    // Also the moment between the handoff's reservation and its target
+    // (`cmd_server.rs` `shutdown_daemon`): checked again every few ms.
+    let reserved = |phase: &Phase| {
+        matches!(phase, Phase::Serving)
+            && mux.daemon_handoff_in_progress()
+            && !mux.daemon_handoff_committed()
+    };
+    while matches!(*phase, Phase::Pending { .. }) || reserved(&phase) {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             break;
         }
+        let step =
+            if matches!(*phase, Phase::Pending { .. }) { left } else { left.min(RESERVED_STEP) };
         phase = handover
             .changed
-            .wait_timeout(phase, left)
+            .wait_timeout(phase, step)
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0;
     }
