@@ -811,6 +811,25 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("::error", result.stdout)
 
+    def test_lints_on_changed_lines_passes_a_name_another_crate_deletes(self) -> None:
+        # dead_code and unused_imports are judged per crate: #77258 deleted `Box::pin(` lines in acpmux only, and the
+        # rule blamed it for cmux-tui's old dead `fn pin` (run 48098878355).
+        base = self.orphan_base()
+        self.write("cmux-tui/crates/b/src/lib.rs", "pub fn d() -> bool {\n    in_dev_bundle()\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "another crate names it too")
+        base = self.head()
+        self.change("cmux-tui/crates/b/src/lib.rs", "pub fn d() -> bool {\n    false\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_crate_of_names_the_folder_rustc_compiled(self) -> None:
+        self.assertEqual(MODULE.crate_of("crates/acpmux/src/hub/session.rs"), "crates/acpmux")
+        self.assertEqual(MODULE.crate_of("crates/cmux-tui-lib/../cmux-tui/src/link/start_chat_cli.rs"),
+                         "crates/cmux-tui")
+        self.assertEqual(MODULE.crate_of("build-support/a.rs"), "build-support")
+
     def test_lint_names_reads_the_items_a_dead_code_message_quotes(self) -> None:
         self.assertEqual(MODULE.lint_names("unused import: `app_orphan::in_dev_bundle`"), {"in_dev_bundle"})
         self.assertEqual(MODULE.lint_names("methods `prepare_turn` and `validate_prepared` are never used"),

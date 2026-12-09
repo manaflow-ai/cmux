@@ -145,7 +145,14 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
   RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
-"$cargo_bin/rustup" toolchain install 1.94.0 --profile minimal --component clippy,rustfmt
+rust_version=1.94.0
+# Use a complete pinned toolchain on a warm runner without syncing the release channel.
+# Disable the probe's implicit installation so a cold runner still takes the minimal install below.
+if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
+  || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
+  || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
+  "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+fi
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -738,6 +745,7 @@ inputs = [
   "tests/test_outbound_hosts.py",
   "tests/test_network_allowlist.py",
   "tests/test_egress_gate.py",
+  "tests/allowlist_json.py",
   "tests/test_egress_seeded.py",
   "tests/test_classic_cloud_routes.py",
   "scripts/ci/egress_scan_guards.sh",
@@ -4026,6 +4034,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/app/skew/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/share/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/version/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_commands/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_focus/*",

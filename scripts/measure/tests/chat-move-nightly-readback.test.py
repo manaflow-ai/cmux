@@ -191,7 +191,7 @@ class StartChat(unittest.TestCase):
 class StartPlace(unittest.TestCase):
     """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
 
-    def run_main(self, reads):
+    def run_main(self, reads, start=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -210,7 +210,7 @@ class StartPlace(unittest.TestCase):
 
         argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
         with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
-                mock.patch.object(cmv, "start_chat", lambda *a: "s1"), \
+                mock.patch.object(cmv, "start_chat", start or (lambda *a: "s1")), \
                 mock.patch.object(cmv, "bridge_of", lambda *a: ("/b", {"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})), \
                 mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
                 mock.patch.object(cmv, "move", fake_move), mock.patch.object(cmv, "DIRECTIONS", [("local", "cloud")]), \
@@ -231,6 +231,17 @@ class StartPlace(unittest.TestCase):
         _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
         self.assertEqual(receipt["start_place"], "local")
         self.assertEqual(moves, [("local", "cloud")])
+
+    def test_a_chat_started_on_clouds_own_harness_is_the_rigs(self):
+        # Run 48209129703: a runner user with no Claude Code or Codex; the copy's default harness was cloud-v2.
+        def started(cli, env, folder, out, receipt):
+            receipt["start_harness"] = "cloud-v2"
+            return "s1"
+
+        code, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})], started)
+        self.assertEqual(code, 3)
+        self.assertEqual(receipt["start_harness"], "cloud-v2")
+        self.assertEqual(moves, [])
 
     def test_a_refused_start_read_still_fails(self):
         code, receipt, moves = self.run_main([("exit 1: refused", {})])
@@ -306,6 +317,15 @@ class Bridge(unittest.TestCase):
         self.assertEqual(env["ACPMUX_SOCKET"], "/h/.acpmux/builds/com.x.side/acpmux.sock")
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("SECRET", json.dumps(env))
+
+    def test_a_long_home_gets_acpmuxs_short_socket(self):
+        home = Path("/Volumes/ephemeral0/cmux-ci/fleet-worker/steps/" + "b" * 24
+                    + "/home/acpmux-builds/com.cmuxterm.app.nightly.side-chatmove-6585fd")
+        sock = cmv.acpmux_socket(home, uid=501)
+        self.assertTrue(sock.startswith("/tmp/acpmux-501/") and sock.endswith(".sock"), sock)
+        self.assertLessEqual(len(sock.encode()), 103)
+        self.assertEqual(sock, "/tmp/acpmux-501/b5f5a8da8ed338c7.sock")  # cmux-agent-pane-policy tests/socket_alias.rs pins the same path
+        self.assertEqual(cmv.acpmux_socket(Path("/h"), uid=501), "/h/acpmux.sock")
 
     def test_no_api_origin_is_the_rigs_and_never_prints_the_token(self):
         with self.assertRaises(cmv.Rig) as caught:

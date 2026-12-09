@@ -12,6 +12,9 @@ public actor DaemonClient {
     public static let reattachCloseCode = "reattach"
 
     private let channel: any LinkChannel
+    /// Why the Mac closed this client's channel, once it did (``LinkChannel/closedBy``): the Mac's host refusing
+    /// the channel after it opened (`unpaired`, `unavailable`) says so here.
+    public nonisolated var closedBy: LinkError? { channel.closedBy }
     private var nextID = 1
     private var pending: [String: CheckedContinuation<ReceivedLine, any Error>] = [:]
     /// Ids of a batch sent but not yet awaited, and replies that came first.
@@ -26,9 +29,22 @@ public actor DaemonClient {
     private var searched = 0
     /// Bytes searched for a newline since the channel opened (the read loop's tests).
     private(set) var newlineSearchBytes = 0
-    /// When the channel last delivered bytes: progress for ``requestReceiving`` (a large reply
-    /// arrives as many chunks before its line ends).
+    /// When a reply last made progress (``replyBytes`` grew): the stall timer of ``requestReceiving``
+    /// (a large reply arrives as many chunks before its line ends). Events do not move it.
     private var lastReceivedAt: ContinuousClock.Instant?
+    /// Bytes of replies to this client's requests the channel delivered since it opened: a reply's
+    /// line once it ends, and before that the growing line a reply is still sending (its first bytes
+    /// name a request this client waits for, or it is already longer than any event,
+    /// ``eventSizeBound``). Events are not counted: a busy Mac sends tree deltas (a spinner's title)
+    /// several times a second while a stuck `list-workspaces` reply never comes, and counting them
+    /// kept that list waiting for its whole setup bound, about 31 min (review of cmux#76945). A
+    /// caller watches this across many requests (a paged list of 88 pages).
+    public private(set) var replyBytes: UInt64 = 0
+    /// Bytes of the unterminated line at `buffer`'s start already counted in ``replyBytes``.
+    private var partialCounted = 0
+    /// An unterminated line longer than this is a reply on its way: tree deltas and the other
+    /// events on a list's channel are a few KiB.
+    public static let eventSizeBound = 64 * 1024
     private var readTask: Task<Void, Never>?
     /// Unsolicited daemon events (terminal output, tree notifications, etc.).
     /// Terminal clients pass a finite capacity so a slow renderer applies link
@@ -354,7 +370,6 @@ public actor DaemonClient {
                     TerminalLatencyTrace.hit(.rx, bytes: chunk.count)
                 }
                 #endif
-                if !chunk.isEmpty { lastReceivedAt = .now }
                 buffer.append(chunk)
                 // Only the new bytes are searched, and the lines that ended go in one removal. A
                 // replay line of several MB (a `resized` replay holds the whole history) came in
@@ -364,12 +379,15 @@ public actor DaemonClient {
                 while let newline = nextNewline(from: max(lineStart, searched)) {
                     let base = buffer.startIndex
                     let line = buffer.subdata(in: (base + lineStart)..<(base + newline))
+                    let counted = lineStart == 0 ? partialCounted : 0
+                    if lineStart == 0 { partialCounted = 0 }
                     lineStart = newline + 1
                     searched = lineStart
-                    await route(line)
+                    await route(line, counted: counted)
                 }
                 if lineStart > 0 { buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + lineStart)) }
                 searched = buffer.count
+                notePartialReply()
             }
             await finish(LinkError(code: "closed", message: "daemon channel closed"))
         } catch {
@@ -406,7 +424,40 @@ public actor DaemonClient {
         }
     }
 
-    private func route(_ line: Data) async {
+    /// The unterminated line at `buffer`'s start grew: counted as reply progress when it is a reply
+    /// to this client (its first bytes say so) or past any event's size.
+    private func notePartialReply() {
+        let count = buffer.count
+        guard count > partialCounted else { return }
+        guard count > Self.eventSizeBound || startsReplyWaitedFor() else { return }
+        noteReplyProgress(count - partialCounted)
+        partialCounted = count
+    }
+
+    /// Whether `buffer` starts `{"id":"ID"` for a request this client still waits for (the daemon's
+    /// replies put the id first; a reply that does not is counted once its line ends, or once it is
+    /// past ``eventSizeBound``).
+    private func startsReplyWaitedFor() -> Bool {
+        let head = buffer.prefix(48)
+        let opener = Data(#"{"id":""#.utf8)
+        guard head.starts(with: opener) else { return false }
+        let rest = head.dropFirst(opener.count)
+        guard let quote = rest.firstIndex(of: 0x22),
+              let id = String(data: Data(rest[rest.startIndex..<quote]), encoding: .utf8) else { return false }
+        return waitsFor(id)
+    }
+
+    /// A request this client sent and has no answer to yet.
+    private func waitsFor(_ id: String) -> Bool { expected.contains(id) || pending[id] != nil }
+
+    private func noteReplyProgress(_ bytes: Int) {
+        guard bytes > 0 else { return }
+        replyBytes &+= UInt64(bytes)
+        lastReceivedAt = .now
+    }
+
+    /// `counted`: bytes of this line already counted as reply progress while it arrived.
+    private func route(_ line: Data, counted: Int = 0) async {
         guard !line.isEmpty else { return }
         sequence += 1
         let received = ReceivedLine(data: line, sequence: sequence)
@@ -416,6 +467,7 @@ public actor DaemonClient {
             await yieldEvent(received)
             return
         }
+        if waitsFor(id) { noteReplyProgress(line.count + 1 - counted) }
         deadlines.removeValue(forKey: id)?.cancel()
         // An error answer is a failed request; its round trip is still the Mac's.
         rpcLedger.end(id, outcome: object["error"] != nil || (object["ok"] as? Bool) == false ? .fail : .ok, reporter: latency)
