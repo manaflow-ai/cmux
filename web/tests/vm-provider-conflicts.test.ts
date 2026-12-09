@@ -49,7 +49,7 @@ describe("a provider capacity refusal", () => {
   ];
   test.each(refusals)("a create refused with %s answers a retryable 503 that says capacity", async (_label, refusal) => {
     const provider = providerWith({ create: async () => { throw refusal(); } });
-    const cause = await failure(() => provider.create({ image: "snapshot" }));
+    const cause = await failure(() => provider.create({ image: "snapshot", network: { id: "vpc-test" } }));
     const { response, payload } = await answer("create", cause);
     expect(response.status).toBe(503);
     expect(response.headers.get("retry-after")).toBe("30");
@@ -211,7 +211,7 @@ describe("a machine whose disk is held by a host being recovered", () => {
 describe("other provider failures keep their answers", () => {
   test("a 500 is still the retryable Cloud service outage", async () => {
     const provider = providerWith({ create: async () => { throw new FreestyleApiError(500, { code: "INTERNAL_ERROR", message: "boom" }); } });
-    const cause = await failure(() => provider.create({ image: "snapshot" }));
+    const cause = await failure(() => provider.create({ image: "snapshot", network: { id: "vpc-test" } }));
     const { response, payload } = await answer("create", cause);
     expect(response.status).toBe(502);
     expect(payload.error).toBe("vm_cloud_service_unavailable");

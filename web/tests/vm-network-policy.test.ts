@@ -89,14 +89,13 @@ describe("network policy compilation", () => {
     expect(destinations.some((destination) => destination.public)).toBe(false);
   });
 
-  test("create-time firewall rules follow the plan and keep daemon ingress", () => {
+  test("create-time firewall rules follow the plan without public daemon ingress", () => {
     expect(freestyleFirewallRules({})).toEqual([{ action: "allow", source: {}, destination: { public: true } }]);
     const restricted = freestyleFirewallRules({
-      publicDaemonIngress: true,
       networkRules: compileNetworkPolicy(parseNetworkPolicy({ mode: "none" })),
     });
     expect(restricted.some((rule) => rule.destination.public && rule.source.public === undefined)).toBe(false);
-    expect(restricted.some((rule) => rule.source.public === true)).toBe(true);
+    expect(restricted.some((rule) => rule.source.public === true)).toBe(false);
   });
 });
 
