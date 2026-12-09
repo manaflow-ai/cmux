@@ -670,6 +670,7 @@ final class AppServices {
         _ = cache  // built here, as before
         DebugTimings.markLaunch("services.cache")
         _ = themes  // built here, as before
+        liveCode.afterRedraw = { ThemeScope.app.store.repaintAll() }  // a live code patch reruns every theme hook
         _ = terminalColors
         let runtime = GhosttyRuntime.shared
         let previousConfigChange = runtime.onConfigChange

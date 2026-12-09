@@ -420,16 +420,16 @@ public final class SidebarModel {
         collapsedSections = Set((saved?.sidebarSections ?? []).filter(\.isCollapsed).map(\.id))
         awaitsDocument = saved?.drawsDocument == true && !documentShown
     }
-    /// The document state the last `setSections` arranged by (sorts, archived, sections, band groups).
-    @ObservationIgnored private var arrangedDoc: (sorts: [String: SidebarGroupSort], archived: Set<String>, sections: [LayoutSectionID], bandGroups: [SidebarDocProjection.Group]) = ([:], [], [], [])
+    /// The document state the last `setSections` arranged by (sorts, archived, sections, band groups, pins inside groups).
+    @ObservationIgnored private var arrangedDoc: (sorts: [String: SidebarGroupSort], archived: Set<String>, sections: [LayoutSectionID], bandGroups: [SidebarDocProjection.Group], pinned: Set<String>) = ([:], [], [], [], [])
     /// Settings are part of the projection cache key: a live cmux.json reload must redraw even when live rows match.
     @ObservationIgnored private var arrangedCustomization = SidebarProjectionCustomization.defaults
-    /// Whether the document and settings match the last `setSections` arrangement (sorts, archived, sections, band groups).
+    /// Whether the document and settings match the last `setSections` arrangement (pins inside groups too: a Pin or Unpin may move no row).
     public var arrangementIsCurrent: Bool {
         let shown = docDrag?.document?.shown
         return (shown?.groupSorts ?? [:]) == arrangedDoc.sorts && (shown?.archived ?? []) == arrangedDoc.archived
-            && (shown?.layout.sections.map(\.id) ?? []) == arrangedDoc.sections
-            && (shown?.bandGroups ?? []) == arrangedDoc.bandGroups
+            && (shown?.layout.sections.map(\.id) ?? []) == arrangedDoc.sections && (shown?.bandGroups ?? []) == arrangedDoc.bandGroups
+            && (shown?.pinnedInGroup ?? []) == arrangedDoc.pinned
             && arrangedCustomization == sectionCustomization
     }
     /// The favicon at a page icon address, when the App has it (it fetches a missing one); link rows draw it. Set by
@@ -572,7 +572,7 @@ public final class SidebarModel {
         let shown = projection.sections
         selectionSpared = projection.selectionSpared
         arrangedDoc = (docDrag?.document?.shown?.groupSorts ?? [:], docDrag?.document?.shown?.archived ?? [],
-                       docDrag?.document?.shown?.layout.sections.map(\.id) ?? [], docDrag?.document?.shown?.bandGroups ?? [])
+                       docDrag?.document?.shown?.layout.sections.map(\.id) ?? [], docDrag?.document?.shown?.bandGroups ?? [], docDrag?.document?.shown?.pinnedInGroup ?? [])
         arrangedCustomization = sectionCustomization
         let next = holdingLaunchOrder(Self.folding(Self.hidingItems(hiddenItemRefs, in: shown), collapsedSections).map { $0.resolvingGroupDepths() })
         // How the set differs from the stored sections, found once (each section's changed window): the in-place row
@@ -614,7 +614,7 @@ public final class SidebarModel {
     /// reload that shows that set (its `to` is the current `sectionsRevision`).
     @ObservationIgnored public private(set) var rowInsertion: SidebarRowInsertion?
     /// The last structural set when it only closed or moved one loose workspace row (`setSections`), read as `rowInsertion`.
-    @ObservationIgnored public private(set) var rowRemoval: SidebarRowRemoval?
+    @ObservationIgnored public internal(set) var rowRemoval: SidebarRowRemoval?
     /// Off, a close or a move lays the list out in full as before the removal splice (a bench's before numbers).
     @ObservationIgnored var splicesRemovals = true
     /// The last structural set when it only added and closed loose workspace rows, several or across sections
@@ -635,7 +635,9 @@ public final class SidebarModel {
             guard listedPaths(of: change.new.id).count == 1, !movesRows(from: change.old, to: change.new),
                   change.path.member == nil || !renamesSoleMember(at: change.path, to: change.new.title) else { return false }
         }
+        let before = contentRevision
         storedSections = next // the same rows in the same places: `rowIndex` and `groupPaths` hold
+        carryRowRemoval(from: before, in: storedSections)
         onRowsPatched?(changes.map(\.new))
         if onRowsPatchedWithPrevious != nil { onRowsPatchedWithPrevious?(changes.map { (before: $0.old, after: $0.new) }) }
         return true
@@ -680,7 +682,9 @@ public final class SidebarModel {
             patched.append(row)
             if onRowsPatchedWithPrevious != nil { previousPatches.append((before: old, after: row)) }
         }
+        let before = contentRevision
         for (path, row) in writes { SidebarRowIndex.set(row, at: path, in: &storedSections) }
+        if !writes.isEmpty { carryRowRemoval(from: before, in: storedSections) }
         for row in rows { sourceRowPatches[row.id] = row }
         if !patched.isEmpty {
             onRowsPatched?(patched)
