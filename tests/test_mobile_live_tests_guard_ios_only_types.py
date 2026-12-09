@@ -62,6 +62,38 @@ def ios_only_types() -> set[str]:
     return names
 
 
+def code_of(line: str) -> str:
+    """The line's Swift code: its `//` comment and the text of its string literals dropped, a literal's `\\(...)`
+    interpolations kept (they are code). A name in a string is no symbol: StressCodexMacTests lists the iPhone shell's
+    hook lines as text (`"StressCodexLink.install()"`), and the `ios macos` job compiles that file (base red 2026-12-04,
+    #73936)."""
+    out: list[str] = []
+    i, n, in_string = 0, len(line), False
+    while i < n:
+        c = line[i]
+        if not in_string:
+            if line.startswith("//", i):
+                break
+            in_string = c == '"'
+            out.append(c)
+            i += 1
+        elif c == "\\" and line.startswith("(", i + 1):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                depth += {"(": 1, ")": -1}.get(line[j], 0)
+                j += 1
+            out.append(" " + line[i + 2 : j - 1] + " ")
+            i = j
+        elif c == "\\":
+            i += 2
+        else:
+            in_string = c != '"'
+            if not in_string:
+                out.append(c)
+            i += 1
+    return "".join(out)
+
+
 def unguarded_uses(text: str, names: set[str]) -> list[tuple[int, str]]:
     # A test that declares its own type of that name (a local fake) uses its own.
     names = names - {m.group(1) for m in map(LOCAL_DECL.match, text.splitlines()) if m}
@@ -70,7 +102,7 @@ def unguarded_uses(text: str, names: set[str]) -> list[tuple[int, str]]:
     use = re.compile(r"\b(" + "|".join(sorted(map(re.escape, names))) + r")\s*[.(]")
     hits = []
     for number, (line, inside) in enumerate(zip(text.splitlines(), ios_only_lines(text)), 1):
-        code = line.split("//", 1)[0]
+        code = code_of(line)
         if inside or "`" in code:
             continue
         m = use.search(code)
@@ -98,6 +130,17 @@ class LiveTestsGuardIOSOnlyTypes(unittest.TestCase):
         self.assertEqual(unguarded_uses(fixed, {"LiveCoordinator"}), [])
         nested = "@Suite struct T {\n    #if os(iOS)\n    let i = LiveCoordinator.x\n    #endif\n}\n"
         self.assertEqual(unguarded_uses(nested, {"LiveCoordinator"}), [])
+
+    def test_a_name_in_a_string_is_no_use_but_one_interpolated_is(self):
+        text = (
+            'let hooks = ["ShellView.swift": ["StressCodexLink.install()"]] // StressCodexLink.install()\n'
+            'let url = "https://x.test/StressCodexLink.install()"\n'
+            'let q = "say \\"StressCodexLink.install()\\" " + "x"\n'
+            'let s = "\\(StressCodexLink.port)"\n'
+            'let t = "a \\(f(StressCodexLink.port)) b"\n'
+            'StressCodexLink.install() // "quoted"\n'
+        )
+        self.assertEqual(unguarded_uses(text, {"StressCodexLink"}), [(4, "StressCodexLink"), (5, "StressCodexLink"), (6, "StressCodexLink")])
 
 
 if __name__ == "__main__":

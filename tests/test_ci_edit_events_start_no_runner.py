@@ -71,12 +71,10 @@ EDIT_READS: dict[tuple[str, str], tuple[frozenset[str], str]] = {
         "into feat-cmux-next a skip reads the same as a warning"),
     ("classic-api-guard.yml", "pull_request_target"): (ALL, "fails a pull request into main that lacks the "
         "line; a skip under its name would read as a pass"),
-    ("classic-frozen-guard.yml", "pull_request_target"): (ALL, "fails a frozen change; a skip under its name "
-        "would read as a pass"),
     ("pr-router.yml", "pull_request"): (frozenset({"body", "base"}), "routes a body edit for the size "
         "budget's `size:` line and the classic API guard's `Classic API change:` line, and a base change for the "
         "guard (callees cmux-next-size-budget.yml, classic-api-guard.yml; each callee's own job `if:` skips the "
-        "edits it does not read); a skip after a title edit is unchanged since the budget landed"),
+        "edits it does not read); draft title/body marker edits wait for `ready_for_review`"),
     ("language-boundaries.yml", "pull_request_target"): (ALL, "keeps its old edit behavior: it runs on every "
         "edit until a change carrying Leo's label gates it (only his label lets this check change)"),
     ("private-names.yml", "pull_request"): (ALL, "its fetched checker reads the title and body, and a base change "
@@ -84,12 +82,6 @@ EDIT_READS: dict[tuple[str, str], tuple[frozenset[str], str]] = {
     ("pr-checks.yml", "pull_request"): (frozenset({"body"}), "its advisory job's PR size step reads the `Size:` "
         "line and UI review its section (the pick step runs only what the edit moved); none of its steps fails a "
         "pull request"),
-    ("cloud-resume-matrix.yml", "pull_request"): (frozenset({"body"}), "opt-in: a `resume-matrix: run` or "
-        "`resume-matrix: full` line in the body starts it, and its job `if:` skips an edit that leaves the body "
-        "as it was (#54761); not a merge gate"),
-    ("cloud-wake-echo.yml", "pull_request"): (frozenset({"body"}), "opt-in: a `wake-echo: run` line in the "
-        "body starts it, and its job `if:` skips an edit that leaves the body as it was (#54761); not a merge "
-        "gate"),
     ("gallery-advisory.yml", "pull_request"): (frozenset({"body"}), "advisory: re-runs only when a body edit "
         "adds or drops a `Gallery:` or `Visual-change:` line (#56329); other edits take a -noop concurrency "
         "group and skip"),
@@ -405,13 +397,13 @@ def condition(raw: Any) -> str:
 _IDS = iter(range(100, 10**9))
 
 
-def pr_event(action: str, base: str, changes: dict[str, Any] | None = None) -> dict[str, Any]:
+def pr_event(action: str, base: str, changes: dict[str, Any] | None = None, *, draft: bool = False) -> dict[str, Any]:
     return {
         "action": action,
         "number": 7,
         "changes": changes or {},
         "pull_request": {
-            "number": 7, "title": "cmux: a change", "body": "## Changelog\n- A change.", "draft": False,
+            "number": 7, "title": "cmux: a change", "body": "## Changelog\n- A change.", "draft": draft,
             "state": "open", "labels": [], "user": {"login": "someone", "type": "User"},
             "base": {"ref": base, "sha": "b" * 40, "repo": {"full_name": REPOSITORY}},
             "head": {"ref": "lane/x", "sha": "c" * 40, "repo": {"full_name": REPOSITORY}},
@@ -518,6 +510,18 @@ def check_edits(name: str, event_name: str, document: dict[str, Any], failures: 
     config = triggers(document)
     reads = EDIT_READS[(name, event_name)][0]
     jobs: dict[str, Any] = document.get("jobs") or {}
+    if (name, event_name) == ("pr-router.yml", "pull_request"):
+        for field, marker in (("title", "fix: a change"), ("body", "size: 1")):
+            event = pr_event("edited", "feat-cmux-next", EDIT_CHANGES[field], draft=True)
+            if field == "title":
+                event["pull_request"]["title"] = marker
+            else:
+                event["pull_request"]["body"] = marker
+            started = [job for job, result in run(document, github_context(event_name, event)).items()
+                       if result == "success"]
+            if started:
+                failures.append(f"{name}: a draft {field} marker edit starts {', '.join(started)}; "
+                                "wait for ready_for_review before routing metadata edits")
     for base in bases(config, event_name):
         push = github_context(event_name, pr_event("synchronize", base))
         pushed = run(document, push)

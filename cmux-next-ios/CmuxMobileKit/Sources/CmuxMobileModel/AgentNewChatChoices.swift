@@ -16,7 +16,7 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// Every agent the Mac lists, in its order (empty when built from one agent): the picker offers
     /// the others too, each with its own models, as the Mac's composer picker lists every harness
     /// (`ComposerPickers.tsx`), and a pick of another's model switches the chat's agent
-    /// (``switched(to:)``). One a phone can't start shows with the Mac's reason.
+    /// (``switched(to:)``). One the Mac can't run now shows with the Mac's reason.
     public var harnesses: [AgentHarnessChoice]
 
     public init(harness: AgentHarnessChoice, harnesses: [AgentHarnessChoice] = []) {

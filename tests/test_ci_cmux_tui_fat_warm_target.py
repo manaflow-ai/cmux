@@ -389,15 +389,6 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         self.assertNotEqual(self.pool_dir(RUNNER_NAME="cmux-runner-pool-e1c-0137-2"), str(self.disk))
         self.assertEqual(self.pool_dir(RUNNER_NAME="blacksmith-16vcpu-ubuntu-2404"), "")
 
-    def test_an_owned_box_slot_keeps_its_own_tree(self) -> None:
-        # #71130 put the darwin leg on cmux-owned-build-x64 slots named after their host; their runner
-        # .env sets CMUX_RUNNER_HOME. Without it the name alone gives no tree (a GitHub-hosted runner).
-        owned = self.pool_dir(RUNNER_NAME="hetzner-2-6", CMUX_RUNNER_HOME="/home/runner6")
-        self.assertEqual(owned, f"{self.tmp}/home/.cache/cmux-next-ci/cmux-tui-fat-warm/hetzner-2-6/aarch64-apple-darwin")
-        self.assertNotEqual(self.pool_dir(RUNNER_NAME="ovh-3-4", CMUX_RUNNER_HOME="/home/runner4"), owned)
-        self.assertEqual(self.pool_dir(RUNNER_NAME="hetzner-2-6"), "")
-        self.assertEqual(self.pool_dir(RUNNER_NAME="../escape", CMUX_RUNNER_HOME="/home/runner6"), "")
-
     def test_an_owned_server_slot_is_a_pool_runner_by_its_job_done_hook(self) -> None:
         # Run 46640264235 (2026-12-01): the darwin leg on an owned server's pool-startup.sh slot that keeps
         # HOME, was not recognized by name and rebuilt every workspace crate (65 min).

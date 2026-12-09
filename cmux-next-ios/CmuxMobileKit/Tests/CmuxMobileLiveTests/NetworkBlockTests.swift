@@ -70,7 +70,8 @@ import Testing
         _ = machine.handle(.dialSucceeded(generation: machine.generation, path: .httpsRelay))
         #expect(machine.networkBlock == nil)
         #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == "Connected")
-        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard relay (cmux, HTTPS)")
+        // The transport's label is "Built-in" since #74835 (App Review), as LinkStatusPathTests reads it.
+        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · Built-in relay (cmux, HTTPS)")
     }
 
     /// Review of #53164: after moving to a good network, a later failure of

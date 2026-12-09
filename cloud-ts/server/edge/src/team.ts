@@ -191,7 +191,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
       for (const t of this.control.listThreads()) {
         if (t.status !== "starting" || t.marks.session_sent !== undefined) continue;
         this.adopted.orphans++;
-        this.control.append(t.id, { t: "error", message: "The start was interrupted by a control plane restart. Send the prompt again." });
+        this.control.append(t.id, { t: "error", message: "The start was interrupted by a control plane restart. Send the prompt again.", code: "cloud_start_failed", details: { retryable: true } });
         this.control.updateThread(t.id, { status: "error" });
       }
     }
@@ -249,7 +249,10 @@ export function teamControlClass(cfg: TeamConfig = {}) {
     // ---------- requests ----------
 
     machineUrl() {
-      const base = this.env.CLOUD_TS_PUBLIC_WS ?? `${this.origin.replace(/^http/, "ws")}/v1/machine`;
+      // A deploy's own public URL (which may carry a path before /v1: a control plane mounted under one) over the
+      // origin of the last request, which a front that forwards here may have rewritten.
+      const http = this.fixedPublicUrl ? this.env.CLOUD_TS_PUBLIC_URL!.replace(/\/+$/, "") : this.origin;
+      const base = this.env.CLOUD_TS_PUBLIC_WS ?? `${http.replace(/^http/, "ws")}/v1/machine`;
       return `${base.replace(/\/$/, "")}/${encodeURIComponent(this.team)}`;
     }
 
@@ -270,7 +273,7 @@ export function teamControlClass(cfg: TeamConfig = {}) {
 
     /** After every event: arm timers that became needed, and keep the pool filled. */
     settle() {
-      if (!this.pooled && this.team && (this.origin || this.env.CLOUD_TS_PUBLIC_WS)) {
+      if (!this.pooled && this.team && (this.origin || this.fixedPublicUrl || this.env.CLOUD_TS_PUBLIC_WS)) {
         this.pooled = true;
         this.control.refillPool();
       }

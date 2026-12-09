@@ -2,6 +2,7 @@
 // Drives the real Agent Chat transcript via `replaceRows(rows, fields)` with `isWorking: true`
 // while the agent thinks and runs tools so cmux's REAL thinking shimmer, live in-flight tool
 // lines, inline diffs, and streaming Markdown response animate 1:1 with zero fabricated UI.
+import { MOTION_MS, MOTION_SETTLE } from "../../motion/scale.generated";
 import { SINCE_DIVIDER, type AcpmuxActivity, type AcpmuxRow } from "./model";
 import { noteUnreadCount, noteUnreadMounted, noteUnreadNews, noteUnreadSide } from "./conversation/unreadState";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
@@ -141,7 +142,7 @@ function installOnboardingInteractionGuard() {
       html[data-onboarding-demo="true"] .nt-location,
       html[data-onboarding-demo="true"] .nt-composer,
       html[data-onboarding-demo="true"] .acpmux-dock {
-        transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1), transform 240ms cubic-bezier(0.16, 1, 0.3, 1); /* motion-allow: approved immersive onboarding choreography */
+        transition: opacity 220ms ${MOTION_SETTLE}, transform ${MOTION_MS.large}ms ${MOTION_SETTLE}; /* motion-allow: approved immersive onboarding choreography */
       }
       html[data-onboarding-losing-composer="true"] .acpmux-newtab,
       html[data-onboarding-losing-composer="true"] .nt-location,
@@ -151,7 +152,7 @@ function installOnboardingInteractionGuard() {
         transform: translate3d(0, 8px, 0) scale(0.985) !important;
       }
       html[data-onboarding-demo="true"] #acpmux-row-onb-web-user {
-        transition: opacity 440ms cubic-bezier(0.16, 1, 0.3, 1), transform 480ms cubic-bezier(0.16, 1, 0.3, 1); /* motion-allow: approved immersive onboarding choreography */
+        transition: opacity 440ms ${MOTION_SETTLE}, transform 480ms ${MOTION_SETTLE}; /* motion-allow: approved immersive onboarding choreography */
       }
       html[data-onboarding-prestage="true"] #acpmux-row-onb-web-user {
         opacity: 0 !important;
@@ -172,7 +173,7 @@ function installOnboardingInteractionGuard() {
       html[data-onboarding-demo="true"] #acpmux-row-onb-cu-act,
       html[data-onboarding-demo="true"] #acpmux-row-onb-cu-summary,
       html[data-onboarding-demo="true"] .acpmux-edited-section {
-        animation: onbRowFadeUp 400ms cubic-bezier(0.16, 1, 0.3, 1) both; /* motion-allow: approved immersive onboarding choreography */
+        animation: onbRowFadeUp 400ms ${MOTION_SETTLE} both; /* motion-allow: approved immersive onboarding choreography */
       }
     `;
     document.head.appendChild(style);

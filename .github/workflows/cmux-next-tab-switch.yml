@@ -87,6 +87,7 @@ on:
       - "scripts/cmux-next/bench-tab-switch.sh"
       - "scripts/cmux-next/bench_tab_switch.py"
       - "scripts/cmux-next/tab-switch-stages.py"
+      - "scripts/cmux-next/bench_debug_rpc.py"
       - "scripts/cmux-next/tab_switch_gate.py"
       - "scripts/measure/tab-switch.sh"
       - "tests/test_cmux_next_tab_switch_gate.py"
@@ -146,7 +147,7 @@ jobs:
     name: tab switch scope
     # After merge only (see the header): a pull request's run takes no runner.
     if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -326,7 +327,7 @@ jobs:
     name: tab switch (frames, under load)
     needs: [scope, frames]
     if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read

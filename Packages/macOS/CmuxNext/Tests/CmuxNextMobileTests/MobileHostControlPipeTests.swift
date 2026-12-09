@@ -59,7 +59,7 @@ import Testing
         let script = try Self.script(in: directory, body: """
         echo '{"type":"need_token"}'
         echo '{"type":"unpaired","phone_device_id":"test-phone"}'
-        read token
+        while read line; do case "$line" in *'"type":"token"'*) break ;; esac; done
         echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
         while read line; do :; done
         """)

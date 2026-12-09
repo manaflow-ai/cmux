@@ -3,7 +3,7 @@ import XCTest
 extension XCUIApplication {
     /// Mock data's first run, the way a person passes it: the intro → Skip, "Choose a space"
     /// → `team` (or `pick`), then Connect your Mac and notifications → their quiet button when
-    /// they show. Setup ends on Home. Returns at once when setup is already done (no setup page
+    /// they show. Setup ends on the Chief tab. Returns at once when setup is already done (no setup page
     /// within `appearTimeout`).
     @MainActor
     func passFirstRunSetup(team: String = "Manaflow", appearTimeout: TimeInterval = 10,
@@ -15,7 +15,7 @@ extension XCUIApplication {
         if choose.waitForExistence(timeout: 10) {
             if let pick { pick(self) } else { buttons[team].firstMatch.tap() }
         }
-        // Whatever setup still asks, until Home shows.
+        // Whatever setup still asks, until the shell (the Chief tab) shows.
         let deadline = Date().addingTimeInterval(8)
         while !tabBars.firstMatch.exists, Date() < deadline {
             if !tapLaterSetupPage() { _ = tabBars.firstMatch.waitForExistence(timeout: 0.5) }

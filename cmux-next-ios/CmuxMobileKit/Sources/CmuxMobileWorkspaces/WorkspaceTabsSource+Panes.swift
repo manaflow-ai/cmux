@@ -29,7 +29,8 @@ extension WorkspaceTabsSource {
         }
     }
 
-    /// The page menu's way to the Panes page, once the Mac listed the workspace's panes.
+    /// The Panes page's menu row, once the Mac listed the workspace's panes. In no menu for now:
+    /// hidden until the page is redesigned (Aziz, 2026-12-06); `route = .panes` still opens it.
     func panesItems() -> [TabsKitMenuItem] {
         guard let layout, !layout.panes.isEmpty else { return [] }
         let count = layout.panes.count
@@ -123,7 +124,7 @@ extension WorkspaceTabsSource {
         let title = self.title(of: pane)
         await onMac(verb, title) { backend, workspace in
             let tab = try await open(backend, workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) == true { activate(tab.id) }
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) == true { activate(tab.id) }
         }
     }
 
@@ -153,7 +154,7 @@ extension WorkspaceTabsSource {
 
     public func equalizeSplits() async {
         await onMac("equalize", "the splits") { backend, workspace in
-            if try await backend.equalizeSplits(in: workspace) == 0 { show("The splits are already equal.") }
+            if try await backend.equalizeSplits(in: workspace) == 0 { show("The splits are already equal.", symbol: ToastSymbol.info) }
         }
     }
 
@@ -164,7 +165,7 @@ extension WorkspaceTabsSource {
         await onMac("undo", "the layout change") { backend, workspace in
             switch try await backend.undoLayout(in: workspace, confirming: confirmation) {
             case .undone:
-                show("Undid the last layout change.")
+                show("Undid the last layout change.", symbol: ToastSymbol.done)
             case .needsConfirmation(let question):
                 pendingLayoutUndo = question
             }
@@ -201,7 +202,7 @@ extension WorkspaceTabsSource {
         let title = self.title(of: pane)
         await onMac("move", title) { backend, workspace in
             let created = try await backend.movePaneToNewWorkspace(pane.id, in: workspace)
-            show("Moved \(title) to \(created.title).")
+            show("Moved \(title) to \(created.title).", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
         }
     }
@@ -226,12 +227,12 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         await onMac("fork", tab.title) { backend, workspace in
             let copy = try await backend.forkAgentChat(tab, to: destination, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == copy.id }) == true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) == true {
                 activate(copy.id)
                 openedTab = copy.id
             } else {
-                let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabs.contains { $0.id == copy.id } }
-                show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").")
+                let landed = store.workspaces.first { ws in ws.macID == workspace.macID && ws.tabStubs.contains { $0.id == copy.id } }
+                show("Forked \(tab.title) to \(landed?.title ?? "a new workspace").", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             }
         }

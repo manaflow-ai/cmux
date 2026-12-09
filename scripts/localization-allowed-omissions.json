@@ -8163,13 +8163,6 @@
       "fr": "Cloud is the established French UI noun for the cmux Cloud product area (as sidebar.cloud.button and settings.choice.newChatsInCloud)."
     }
   },
-  "settingsWindow.models.org.agent": {
-    "source": "Agent",
-    "identityLocales": {
-      "de": "Agent is the standard noun for an AI agent in German, spelled as in English (as home.info.agent).",
-      "fr": "Agent is the standard noun for an AI agent in French, spelled as in English (as home.info.agent)."
-    }
-  },
   "sidebar.hoverCard.origin.script": {
     "source": "Script",
     "identityLocales": {
@@ -8713,5 +8706,26 @@
         ]
       }
     }
+  },
+  "codeBoxes.label": {
+    "source": "Code",
+    "identityLocales": {
+      "de": {
+        "reason": "Code is the standard German noun for a sign-in or pairing code.",
+        "values": [
+          "Code"
+        ]
+      },
+      "fr": {
+        "reason": "Code is the standard French noun for a sign-in or pairing code.",
+        "values": [
+          "Code"
+        ]
+      }
+    }
+  },
+  "pageTab.title.disambiguated": {
+    "class": "format",
+    "source": "%1$@ — %2$@"
   }
 }

@@ -309,6 +309,7 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
             .filter(|t| !t.is_empty() && graphemes(t) <= 128)
             .map(|t| case("newTabInputReady", json!({"token": t}))),
         "newTab.touched" => bare("touched"),
+        "newTab.viewShown" => p.flag("shown").map(|v| case("newTabViewShown", json!({"shown": v}))),
         "newTab.context" => bare("newTabContext"),
         "newTab.cloudPick" => bare("newTabCloudPick"),
         "newTab.warm" => p
@@ -363,12 +364,6 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
                 .filter(|s| !s.is_empty() && s.len() <= 256)
                 .map(|s| case(name, json!({"sessionId": s})))
         }
-        "agent.mini" => bare("miniSubject"),
-        // A session id is short; null (or absent) is the Chief.
-        "agent.mini.show" => match p.text("sessionId") {
-            Some(s) if s.is_empty() || s.len() > 256 => None,
-            session => Some(case("showInMini", json!({"sessionId": session}))),
-        },
         "chief.face" => p.text("chief").filter(|c| is_chief_id(c)).map(|c| case("chiefFace", json!({"chief": c}))),
         "project.icon" => p
             .text("cwd")

@@ -65,6 +65,8 @@ public final class GhosttyRuntime {
     let hostKeybindCache = HostKeybindCache()
     private var observers: [any NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
+    private var paddingObservation: Task<Void, Never>?
+    private var loadedDefaultPaddingInset: Int?
 
     private init() {
         var phase = ContinuousClock.now
@@ -85,7 +87,9 @@ public final class GhosttyRuntime {
             return
         }
         mark("ghostty_init")
+        let initialPadding = Int(Metrics.terminalDefaultPadding)
         guard let config = Self.loadConfig(diagnostics: &configDiagnostics, opacity: &configuredBackgroundOpacity) else { return }
+        loadedDefaultPaddingInset = initialPadding
         mark("config_load")
         self.config = config
         refreshConfiguredWorkingDirectory()
@@ -122,7 +126,9 @@ public final class GhosttyRuntime {
         guard let app else { return }
         var diagnostics: [String] = []
         var opacity: Double = 1
+        let nextPadding = Int(Metrics.terminalDefaultPadding)
         guard let fresh = Self.loadConfig(diagnostics: &diagnostics, opacity: &opacity) else { return }
+        loadedDefaultPaddingInset = nextPadding
         configuredBackgroundOpacity = opacity
         adoptedDuringReload = false
         applyColorTransitionToSurfaces()
@@ -360,6 +366,13 @@ public final class GhosttyRuntime {
             // main, a hop from anywhere else.
             appearanceObservation = nsApp.observe(\.effectiveAppearance, options: [.new]) { @Sendable [weak self] application, _ in
                 MainDelivery().run { self?.applyColorScheme(application.effectiveAppearance) }
+            }
+        }
+        // task-owner: process-wide singleton (`GhosttyRuntime.shared`), lives for the process lifetime.
+        paddingObservation = Task { [weak self] in
+            for await inset in ObservationStream({ Int(Metrics.terminalDefaultPadding) }) {
+                guard let self, self.loadedDefaultPaddingInset != inset else { continue }
+                self.reloadConfig()
             }
         }
     }

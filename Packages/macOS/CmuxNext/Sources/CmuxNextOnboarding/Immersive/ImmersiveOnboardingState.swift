@@ -10,11 +10,12 @@ import ServiceManagement
 /// Host seam that lets `CmuxNextOnboarding` orchestrate the REAL cmux app window
 /// without introducing a circular dependency from `CmuxNextOnboarding` to `CmuxNextApp`.
 @MainActor
-public protocol ImmersiveOnboardingHost: AnyObject {
+public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapable {
     /// Returns the real cmux `NSWindow` to feature on center stage.
     func realAppWindow() -> NSWindow?
     /// Current width in points of the real cmux sidebar so the spotlight mask aligns 1:1 with the divider.
     func sidebarWidth() -> CGFloat
+    func splashSidebarMetrics() -> SplashSidebarMetrics?
     /// Exact rect of the Beat 4 target workspace row (`checkout-api`) in the real app window's
     /// bottom-left AppKit coordinates, queried live from `SidebarRowAnchor`.
     func beat4TargetRowRectInWindow() -> NSRect?
@@ -87,6 +88,7 @@ public protocol ImmersiveOnboardingHost: AnyObject {
 }
 
 public extension ImmersiveOnboardingHost {
+    func splashSidebarMetrics() -> SplashSidebarMetrics? { nil }
     func splashSetSidebarVisible(_ visible: Bool, animated: Bool) {}
     func scrubSplashToBeat1(phase: Int) {}
     func runRealNewWorkspaceAndBeat1(
@@ -102,7 +104,8 @@ public extension ImmersiveOnboardingHost {
     }
 }
 
-/// The 7 stages matching the 7 pagination dots at the bottom of the experience.
+/// Onboarding stages. Base cases preserve raw values 0...6; feature-flagged stages sit at 7...9
+/// and are spliced into `ImmersiveOnboardingState.activeStages` in their presentation order.
 public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case splash = 0
     case tour = 1
@@ -111,6 +114,9 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case importData = 4
     case personalize = 5
     case welcomeCard = 6
+    case mobileQR = 7
+    case pricingWall = 8
+    case cloud = 9
 
     public var id: Int { rawValue }
 
@@ -123,19 +129,9 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
         case .importData: "Import"
         case .personalize: "Make Yours"
         case .welcomeCard: "Card"
-        }
-    }
-
-    public init?(name: String) {
-        switch name.lowercased() {
-        case "splash", "welcome", "0": self = .splash
-        case "tour", "1": self = .tour
-        case "agents", "2": self = .agents
-        case "permissions", "computeruse", "computer_use", "3": self = .permissions
-        case "import", "importdata", "import_data", "browser", "browsers", "history", "4": self = .importData
-        case "personalize", "makeityours", "make_it_yours", "look", "5": self = .personalize
-        case "card", "welcomecard", "welcome_card", "finale", "6": self = .welcomeCard
-        default: return nil
+        case .mobileQR: "iPhone"
+        case .pricingWall: "Plans"
+        case .cloud: "Cloud"
         }
     }
 }
@@ -170,17 +166,22 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// Observable state machine driving all 6 stages, real models, gated interactive steps, audio cues,
+/// Observable state machine driving all onboarding stages, real models, gated interactive steps, audio cues,
 /// and the quick-iteration Dev HUD.
 @MainActor
 @Observable
 public final class ImmersiveOnboardingState {
     public var stage: ImmersiveStage = .splash
+    public var featureFlags = OnboardingFeatureFlags()
+    public var isSignedInToCmux = false
     public var tourBeat: TourBeat = .chat
     public var isExpandingFromSplash = false
     /// Flips true only once the REAL 3-pane `webapp` showcase window has laid out and painted
     /// all of its panes (Agent Chat, local browser, Ghostty terminal) with sidebar collapsed.
     public var isSplashRealWindowReady = false
+    /// Flips true as soon as CoreAudio + bundled SFX WAVs are hot (or audio is muted/unavailable)
+    /// so `SplashBezelBounceStage` starts `t = 0` with zero startup audio lag.
+    public var isSplashAudioReady = false
     /// Continuous 0..1 aurora crossfade progress locked 1:1 to the 440ms Get Started optical scale.
     public var splashBackdropAuroraProgress: Double = 0
     public var tourBeatInteractiveComplete = false
@@ -200,6 +201,7 @@ public final class ImmersiveOnboardingState {
     /// Incremented whenever the Splash Bezel Bounce animation should replay from frame 0.
     public var splashReplayNonce: Int = 0
     public var tourStatusHint: String?
+    public var classicImport: ImmersiveClassicImportState { get { classicImportRunner.state } set { classicImportRunner.state = newValue } }
 
     /// Sequential shortcuts completed during Beat 2 (`splitRight`, `splitDown`, `openBrowser`).
     public var completedShortcuts: Set<String> = []
@@ -221,7 +223,10 @@ public final class ImmersiveOnboardingState {
     public var splashWindowCSSRect: CGRect = CGRect(x: 280, y: 210, width: 880, height: 470)
     /// Live width in points of the real cmux sidebar on Splash so the terminal cover and canvas
     /// shift align 1:1 with the native sidebar divider.
-    public var splashSidebarWidth: CGFloat = 222
+    public var splashSidebarWidth: CGFloat = 240
+    /// Live `1.00x` AppKit-measured geometry of the real sidebar chrome (divider, toolbar icons,
+    /// rows, typography, avatar, search icon) captured once the real window lays out.
+    public var splashSidebarMetrics: SplashSidebarMetrics?
     /// Live height in points of the real cmux tab strip on Splash.
     public var splashTabBarHeight: CGFloat = 36
 
@@ -240,6 +245,10 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onRunCalculatorDemo: (() async -> Bool)?
     @ObservationIgnored public var onScrubSplashTransition: ((Bool, Bool, Double, Double, Double, Int) -> Void)?
     @ObservationIgnored public var onRequestClose: ((Bool) -> Void)?
+    @ObservationIgnored public var onRefreshFeatureFlags: (@MainActor () -> Void)?
+    @ObservationIgnored public var onRecordFeatureFlagExposure: (@MainActor (ImmersiveStage) -> Void)?
+    @ObservationIgnored public var onOpenBilling: (@MainActor (String?) -> Void)?
+    @ObservationIgnored public var onSignInToCmux: (@MainActor () -> Void)?
 
     @ObservationIgnored private var tourTask: Task<Void, Never>?
     @ObservationIgnored private var splashPreviewTask: Task<Void, Never>?
@@ -247,6 +256,7 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored private var nudgeClearTask: Task<Void, Never>?
     @ObservationIgnored private var permissionWatchTask: Task<Void, Never>?
     @ObservationIgnored private var deferredWarmTask: Task<Void, Never>?
+    @ObservationIgnored private let classicImportRunner = ImmersiveClassicImportRunner()
     @ObservationIgnored private var didStartDeferredModels = false
     @ObservationIgnored private var splashPreviewStartedForCurrentLaunch = false
     @ObservationIgnored private var lastKnownAccessibility = false
@@ -264,9 +274,14 @@ public final class ImmersiveOnboardingState {
         self.model = model
         self.host = host
         self.showDevBar = showDevBar
-        self.appIcon = NSApp.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
+        self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        self.isSplashAudioReady = sound.isReadyForSplash
+        sound.onSplashReadyChange = { [weak self] ready in
+            guard let self, self.isSplashAudioReady != ready else { return }
+            self.isSplashAudioReady = ready
+        }
     }
 
     public var effectiveAccessibilityGranted: Bool {
@@ -383,8 +398,7 @@ public final class ImmersiveOnboardingState {
         tourBeat = beat
         if initialStage == .splash {
             // Keep 100% of CPU and MainActor free for Splash intro + real window prep at t = 0;
-            // pre-warm Agents, Permissions, Import, and Make cmux Yours right after `realReady`.
-            sound.play(.arrival)
+            // `.arrival` fires from `SplashBezelBounceStage` at `t = 0` once `isSplashAudioReady` is true.
             splashReplayNonce += 1
             if !splashPreviewStartedForCurrentLaunch {
                 startSplashLivePreviewCapture()
@@ -402,6 +416,7 @@ public final class ImmersiveOnboardingState {
             }
         }
 
+        recordExposureIfGated(stage)
         onStageChange?(stage, tourBeat)
     }
 
@@ -411,9 +426,8 @@ public final class ImmersiveOnboardingState {
         model.agents.start()
         model.makeItYours.start()
         model.computerUse.start()
-        if model.importer.phase == .idle {
-            model.importer.detect()
-        }
+        if model.importer.phase == .idle { model.importer.detect() }
+        probeClassicImportIfNeeded()
         lastKnownAccessibility = model.computerUse.permissions.accessibility
         lastKnownScreenRecording = model.computerUse.permissions.screenRecording
         startPermissionWatcher()
@@ -423,18 +437,13 @@ public final class ImmersiveOnboardingState {
     }
 
     public func stop(preserveAudioRingOut: Bool = false) {
-        tourTask?.cancel()
-        tourTask = nil
-        splashPreviewTask?.cancel()
-        splashPreviewTask = nil
-        deferredWarmTask?.cancel()
-        deferredWarmTask = nil
-        expansionTask?.cancel()
-        expansionTask = nil
-        nudgeClearTask?.cancel()
-        nudgeClearTask = nil
-        permissionWatchTask?.cancel()
-        permissionWatchTask = nil
+        tourTask?.cancel(); tourTask = nil
+        splashPreviewTask?.cancel(); splashPreviewTask = nil
+        deferredWarmTask?.cancel(); deferredWarmTask = nil
+        expansionTask?.cancel(); expansionTask = nil
+        nudgeClearTask?.cancel(); nudgeClearTask = nil
+        permissionWatchTask?.cancel(); permissionWatchTask = nil
+        classicImportRunner.cancel()
         didStartDeferredModels = false
         splashPreviewStartedForCurrentLaunch = false
         model.agents.stop()
@@ -582,6 +591,19 @@ public final class ImmersiveOnboardingState {
     /// Pre-stages and paints all real cmux panes (3-pane `webapp` showcase, pre-warmed `New Tab`
     /// composers, and the `splash-intro` Ghostty terminal with sidebar collapsed) while the real
     /// window is ordered in at `alpha = 0` so Splash reveals the live window with zero swap.
+    public func refreshSplashSidebarMetrics() {
+        if let metrics = host?.splashSidebarMetrics() {
+            if metrics.dividerX > 40 {
+                splashSidebarWidth = CGFloat(metrics.dividerX)
+            }
+            if splashSidebarMetrics != metrics {
+                splashSidebarMetrics = metrics
+            }
+        } else if let w = host?.sidebarWidth(), w > 40 {
+            splashSidebarWidth = w
+        }
+    }
+
     private func startSplashLivePreviewCapture() {
         isSplashRealWindowReady = false
         splashBackdropAuroraProgress = 0
@@ -590,6 +612,7 @@ public final class ImmersiveOnboardingState {
             guard let self else { return }
             await self.host?.prepareSplashLivePreview()
             guard !Task.isCancelled else { return }
+            self.refreshSplashSidebarMetrics()
             self.isSplashRealWindowReady = true
             self.onSplashPreviewReady?()
             // Pre-warm all post-Splash models in RAM right after the crossfade settles so
@@ -604,15 +627,14 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
-        if target != .splash {
-            ensureDeferredModelsStarted()
-        }
-        let movingForward = target.rawValue >= stage.rawValue
+        guard classicImport.phase != .importing else { return }
+        if target != .splash { ensureDeferredModelsStarted() }
+        let currentPos = Self.presentationIndex(of: stage)
+        let targetPos = Self.presentationIndex(of: target)
+        let movingForward = targetPos >= currentPos
         let wasTour = (stage == .tour)
-        expansionTask?.cancel()
-        expansionTask = nil
-        tourTask?.cancel()
-        tourTask = nil
+        expansionTask?.cancel(); expansionTask = nil
+        tourTask?.cancel(); tourTask = nil
         isExpandingFromSplash = false
         tourStatusHint = nil
         nudgeMessage = nil
@@ -626,9 +648,7 @@ public final class ImmersiveOnboardingState {
         }
 
         if playSound {
-            if target == .splash {
-                sound.play(.arrival)
-            } else if target != .tour {
+            if target != .splash && target != .tour {
                 sound.play(movingForward ? .stepForward : .stepBack)
             }
         }
@@ -649,9 +669,8 @@ public final class ImmersiveOnboardingState {
             refreshClaudeCLISignIn()
         } else if target == .importData {
             host?.setPersonalizeBackgroundComposerHidden(false)
-            if model.importer.phase == .idle {
-                model.importer.detect()
-            }
+            if model.importer.phase == .idle { model.importer.detect() }
+            probeClassicImportIfNeeded()
         } else if target == .personalize {
             host?.previewWorkStyle(model.makeItYours.choices.workStyle)
             host?.setPersonalizeBackgroundComposerHidden(true)
@@ -670,6 +689,7 @@ public final class ImmersiveOnboardingState {
             splashPreviewTask = nil
         }
 
+        recordExposureIfGated(target)
         onStageChange?(stage, tourBeat)
     }
 
@@ -693,6 +713,7 @@ public final class ImmersiveOnboardingState {
             return
         }
         if stage == .importData {
+            if classicImport.phase == .importing { return }
             let importer = model.importer
             if importer.justStarted || importer.phase == .detecting {
                 return
@@ -715,11 +736,7 @@ public final class ImmersiveOnboardingState {
                 return
             }
         }
-        if let next = ImmersiveStage(rawValue: stage.rawValue + 1) {
-            goTo(stage: next)
-        } else {
-            finish(completed: true)
-        }
+        goToNextStage()
     }
 
     /// True when the current Tour beat's primary `Continue` / `Next` button is visible and ready
@@ -764,6 +781,7 @@ public final class ImmersiveOnboardingState {
 
     public func goBack() {
         if stage == .importData {
+            if classicImport.phase == .importing { return }
             let importer = model.importer
             if importer.explainingAccess != nil {
                 if !importer.requestingAccess {
@@ -786,7 +804,7 @@ public final class ImmersiveOnboardingState {
                 return
             }
         }
-        if let prev = ImmersiveStage(rawValue: stage.rawValue - 1) {
+        if let prev = previousActiveStage(before: stage) {
             goTo(stage: prev)
         }
     }
@@ -900,15 +918,11 @@ public final class ImmersiveOnboardingState {
     }
 
     public func finish(completed: Bool) {
-        splashPreviewTask?.cancel()
-        splashPreviewTask = nil
-        expansionTask?.cancel()
-        expansionTask = nil
-        tourTask?.cancel()
-        tourTask = nil
-        if completed {
-            sound.play(.finale)
-        }
+        guard classicImport.phase != .importing else { return }
+        splashPreviewTask?.cancel(); splashPreviewTask = nil
+        expansionTask?.cancel(); expansionTask = nil
+        tourTask?.cancel(); tourTask = nil
+        if completed { sound.play(.finale) }
         onRequestClose?(completed)
     }
 
@@ -1013,6 +1027,9 @@ public final class ImmersiveOnboardingState {
             }
         }
     }
+
+    public func probeClassicImportIfNeeded() { classicImportRunner.probeIfNeeded(host: host) }
+    public func startClassicImport() { classicImportRunner.start(host: host, sound: sound) }
 
     public func refreshClaudeCLISignIn() {
         Task { [weak self] in

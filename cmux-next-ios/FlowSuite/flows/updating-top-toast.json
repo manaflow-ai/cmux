@@ -1,0 +1,26 @@
+{
+  "id": "updating-top-toast",
+  "title": "A list whose rows show while it reads again (Workspaces' last-known rows, Agent Chats' held rows) says \"Updating…\" only in the app's one top toast, the one \"Reconnecting…\" uses: never a chip over the tab bar, a page subtitle or a section header; only once the read has run the shared 10 s bound (a quick refresh shows nothing); a connection toast wins over it; VoiceOver hears it once",
+  "source": ["regression:updating-top-toast", "aziz:2026-12-05"],
+  "kit": [
+    "CmuxMobileShellTests/UpdatingToastStateTests",
+    "CmuxMobileShellTests/BannerDismissalTests",
+    "CmuxMobileWorkspacesTests/WorkspacesLaunchStateTests"
+  ],
+  "ui": ["UpdatingToastUITests", "AgentChatsStatusLineUITests", "WorkspacesLaunchStatesUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/BannerContentInset.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ToastSurface.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesLaunchState.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+UpdatingToast.swift",
+    "cmux-next-ios/UITests/UpdatingToastUITests.swift"
+  ]
+}

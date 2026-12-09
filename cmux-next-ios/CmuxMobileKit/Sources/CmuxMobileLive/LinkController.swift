@@ -3,6 +3,7 @@ import class CmuxMobileModel.ConnectTimeline
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
+import CmuxTelemetryUplink
 import Foundation
 import Observation
 import OSLog
@@ -24,6 +25,8 @@ public final class LinkController {
     public private(set) var media: VideoMediaState = .off
 
     @ObservationIgnored private var machine: LinkMachine
+    /// The app is in the background (``LinkMachine/isBackgrounded``): work that can wait for the foreground does.
+    var isBackgrounded: Bool { machine.isBackgrounded }
     /// Bumped by every dial, close and wait the machine starts.
     public var dialGeneration: Int { machine.generation }
     @ObservationIgnored private let dialer: any MacLinkDialer
@@ -37,7 +40,11 @@ public final class LinkController {
     @ObservationIgnored private let beat: KeepaliveBeat
     /// Every dial, phase, probe, drop and roam, for connectivity telemetry (team: verbose).
     @ObservationIgnored private let events: LinkConnectivityEvents
-    @ObservationIgnored private var dialTask: Task<Void, Never>?
+    /// The dials in flight by generation: the current one and at most one earlier dial racing it
+    /// (``LinkMachine/racing``).
+    @ObservationIgnored private var dialTasks: [Int: Task<Void, Never>] = [:]
+    /// How many dials have started, for tests.
+    @ObservationIgnored private(set) var dialStarts = 0
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
@@ -102,7 +109,11 @@ public final class LinkController {
         case dropped(reason: String)
         /// A dial failed (not one a newer dial cancelled); the first is retried at once, without a
         /// waiting phase, so this is where its reason is seen.
-        case dialFailed(reason: String)
+        /// `code` is the Rust link's error code as a safe code (`LinkError.code`), else a fixed word.
+        case dialFailed(reason: String, code: String)
+        /// The link kept beside a redial answered first and is the link again, with its channels
+        /// as they were (make before break): nothing was handed over (`onLink` is not called).
+        case kept
     }
     /// Runs right after a dial, in the same detached step (no main actor):
     /// the coordinator opens the channels it needs first (`auth`, `daemon`)
@@ -126,6 +137,7 @@ public final class LinkController {
         dialer: any MacLinkDialer,
         clock: any Clock<Duration> = ContinuousClock(),
         telemetry: ConnectivityTelemetry = .shared,
+        latency: LatencyRecorder = .shared,
         beat: KeepaliveBeat = .live,
         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String
     ) {
@@ -133,7 +145,7 @@ public final class LinkController {
         self.dialer = dialer
         self.clock = clock
         self.beat = beat
-        self.events = LinkConnectivityEvents(telemetry: telemetry)
+        self.events = LinkConnectivityEvents(telemetry: telemetry, latency: latency)
         self.accessToken = accessToken
     }
 
@@ -162,14 +174,25 @@ public final class LinkController {
                                             accessToken: @Sendable (Bool) async throws -> String) async throws -> any MacLink {
         let token = try await accessToken(forceRefresh)
         ConnectTimeline.shared.mark("token_ready")
-        let link = try await dialer.dial(endpoint, transport: transport, accessToken: token)
+        let dialStart = events.latency.now()
+        let link: any MacLink
+        do {
+            link = try await dialer.dial(endpoint, transport: transport, accessToken: token)
+        } catch {
+            // A dial a newer one cancelled is not an outcome.
+            if !(error is CancellationError), !Task.isCancelled {
+                events.dialTimed(since: dialStart, outcome: (error as? LinkError)?.isTimeout == true ? .timeout : .fail, transport: transport)
+            }
+            throw error
+        }
+        events.dialTimed(since: dialStart, outcome: .ok, transport: transport)
         if let timed = link as? any TimedMacLink {
             let steps = timed.timings.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " ")
             ConnectTimeline.shared.mark("link_connected", detail: steps)
-            events.connected(timed.timings)
+            events.connected(timed.timings, transport: transport)
         } else {
             ConnectTimeline.shared.mark("link_connected")
-            events.connected([])
+            events.connected([], transport: transport)
         }
         return link
     }
@@ -218,18 +241,24 @@ public final class LinkController {
         let effects = machine.handle(event)
         switch event {
         case .linkDropped(_, let reason), .probeFailed(_, let reason):
-            if wasConnected, !machine.phase.isConnected { onSignal?(.dropped(reason: reason)) }
+            if wasConnected, !machine.phase.isConnected {
+                if reconnectStart == nil { reconnectStart = events.latency.now() }
+                onSignal?(.dropped(reason: reason))
+            }
         default:
             break
         }
-        quickProbe = (event == .foreground || event == .resume) && effects.contains { if case .probe = $0 { true } else { false } }
+        let resumed = if case .resumed = event { true } else { false }
+        quickProbe = (event == .foreground || event == .resume || resumed) && effects.contains { if case .probe = $0 { true } else { false } }
         if target != machine.target {
             target = machine.target
         }
         if phase != machine.phase {
             log.info("link \(String(describing: self.machine.phase), privacy: .public)")
+            let previous = phase
             phase = machine.phase
             events.phaseChanged(phase, macID: machine.target?.macID)
+            noteLatency(from: previous, to: phase)
             onSignal?(.phase(phase))
         }
         if media != machine.media {
@@ -242,11 +271,48 @@ public final class LinkController {
         // Connected, closed (idle) or the Mac offline: a failure from before is not this Mac's state
         // now (Connect your Mac would say "Can't reach" for a Mac that came back).
         if machine.phase.isConnected || machine.phase == .idle || machine.phase == .macOffline { lastFailure = nil }
-        for effect in effects { run(effect) }
+        // Before the effects: a background probe still out is cancelled first, so a probe an
+        // effect starts now (a short resume's quick probe) is the one that runs.
         if wasBackgrounded != machine.isBackgrounded, phase.isConnected {
             probeTask?.cancel()
             probeTask = nil
             startHeartbeat(generation: machine.generation)
+        }
+        for effect in effects { run(effect) }
+    }
+
+    /// Cancels every dial in flight but `keep`'s. The FFI dial ignores cancellation: a cancelled
+    /// dial's link closes when it lands.
+    private func cancelDials(except keep: Int? = nil) {
+        for (generation, task) in dialTasks where generation != keep { task.cancel() }
+        dialTasks = dialTasks.filter { $0.key == keep }
+    }
+
+    /// When the live link dropped under the phone and has not come back (``LatencyRecorder/now()``),
+    /// for the `reconnect` time to usable. A deliberate redial (a resume, a transport switch, a
+    /// retarget) is not a drop. Cleared when the link closes on purpose, the Mac goes offline or
+    /// the session ends.
+    @ObservationIgnored private var reconnectStart: TimeInterval?
+
+    /// Observability for a phase change: the round trip a connect measured, how long a drop took
+    /// to come back, and what the launch record says about the link.
+    private func noteLatency(from old: LinkMachine.Phase, to new: LinkMachine.Phase) {
+        switch new {
+        case .connected(let transport, let path, let rtt):
+            ConnectTimeline.shared.updateLaunchFacts {
+                $0.transport = .init(transport)
+                $0.path = .init(path)
+            }
+            guard !old.isConnected else { return }
+            events.linkUp(transport: transport, path: path, rtt: rtt)
+            if let start = reconnectStart {
+                reconnectStart = nil
+                events.reconnected(since: start, transport: transport, path: path)
+            }
+        case .connecting, .waiting:
+            break
+        case .idle, .macOffline, .signedOut:
+            reconnectStart = nil
         }
     }
 
@@ -254,7 +320,7 @@ public final class LinkController {
         switch effect {
         case .close:
             closeStandby()
-            dialTask?.cancel()
+            cancelDials()
             watchTask?.cancel()
             heartbeatTask?.cancel()
             probeTask?.cancel()
@@ -267,7 +333,8 @@ public final class LinkController {
                 Task { await link.close() }
             }
         case .dial(let generation, let macID, let transport):
-            dialTask?.cancel()
+            // A dial the machine still lets land (``LinkMachine/racing``) keeps running.
+            cancelDials(except: machine.racing)
             retryTask?.cancel()
             guard var endpoint = endpoint(macID) else {
                 events.dialSkipped(macID: macID)
@@ -299,25 +366,41 @@ public final class LinkController {
                 guard let prepare, !Task.isCancelled else { return (link, nil) }
                 return (link, await prepare(link, macDeviceID))
             }
-            dialTask = Task { [weak self] in
+            dialStarts += 1
+            dialTasks[generation] = Task { [weak self] in
                 do {
                     let (link, prepared) = try await withTaskCancellationHandler {
                         try await work.value
                     } onCancel: {
                         work.cancel()
                     }
-                    guard let self, !Task.isCancelled, generation == self.machine.generation else {
+                    guard let self else {
                         await link.close()
                         return
+                    }
+                    self.dialTasks[generation] = nil
+                    guard !Task.isCancelled, self.machine.accepts(dial: generation) else {
+                        await link.close()
+                        return
+                    }
+                    // The first dial to land is the link; one racing it closes when it lands.
+                    self.cancelDials()
+                    if generation != self.machine.generation { ConnectTimeline.shared.mark("link_race_won", detail: "earlier dial") }
+                    // A link adopted before this one that has not said it is up yet (its first state
+                    // still to come) is replaced, and closed rather than left open on the Mac.
+                    if let pending = self.link, ObjectIdentifier(pending) != ObjectIdentifier(link) {
+                        self.link = nil
+                        Task { await pending.close() }
                     }
                     self.prepared = prepared.map { (ObjectIdentifier(link), $0) }
                     self.adopt(link, generation: generation)
                 } catch {
                     log.error("dial failed: \(String(describing: error), privacy: .public)")
+                    self?.dialTasks[generation] = nil
                     // A dial cancelled by a newer one (re-target, foreground) is not a failure.
-                    if !Task.isCancelled, !(error is CancellationError), generation == self?.machine.generation {
+                    if !Task.isCancelled, !(error is CancellationError), self?.machine.accepts(dial: generation) == true {
                         events.dialFailed(error, transport: transport)
-                        self?.onSignal?(.dialFailed(reason: Self.reason(error)))
+                        self?.onSignal?(.dialFailed(reason: Self.reason(error), code: LinkConnectivityEvents.errorCode(error)))
                     }
                     if Self.sessionRevoked(error, afterRefresh: forceRefresh) {
                         // A fresh token was refused too: the account's session is
@@ -396,8 +479,7 @@ public final class LinkController {
     /// with its channels as they were. The redial is dropped.
     private func promoteStandby(generation: Int) {
         guard let standby = standbyLink else { return }
-        dialTask?.cancel()
-        dialTask = nil
+        cancelDials()
         retryTask?.cancel()
         standbyTask?.cancel()
         standbyTask = nil
@@ -414,6 +496,7 @@ public final class LinkController {
         link = standby
         ConnectTimeline.shared.mark("link_standby_promoted")
         startHeartbeat(generation: generation)
+        onSignal?(.kept)
     }
 
     private func closeStandby() {
@@ -453,7 +536,13 @@ public final class LinkController {
             }
             guard let self, !Task.isCancelled, generation == self.machine.generation else { return }
             self.probeTask = nil
-            self.events.probed(result)
+            var transport: TransportKind? = self.machine.transport
+            var path: LinkPathKind?
+            if case .connected(let connectedTransport, let connectedPath, _) = self.phase {
+                transport = connectedTransport
+                path = connectedPath
+            }
+            self.events.probed(result, transport: transport, path: path)
             switch result {
             case .success(let rtt):
                 ConnectTimeline.shared.mark("link_alive", detail: rtt.map { "\($0) ms" } ?? "traffic")
@@ -510,9 +599,12 @@ public final class LinkController {
         }
     }
 
-    /// Both adoption paths start liveness only after the machine is connected.
-    private func connected(_ link: any MacLink, generation: Int, path: LinkPathKind) {
-        send(.dialSucceeded(generation: generation, path: path))
+    /// Both adoption paths start liveness only after the machine is connected. `dialed` is the
+    /// generation of the dial that brought the link up; an earlier dial that won a race is the
+    /// link under the machine's current one.
+    private func connected(_ link: any MacLink, generation dialed: Int, path: LinkPathKind) {
+        send(.dialSucceeded(generation: dialed, path: path))
+        let generation = machine.generation
         onLink?(link)
         guard generation == machine.generation, phase.isConnected else { return }
         probe(generation: generation, timeout: machine.isBackgrounded ? Self.backgroundProbeTimeout : Self.foregroundProbeTimeout)
@@ -630,12 +722,22 @@ public final class LinkController {
     /// What blocks the link on this network, while the quiet retries go on.
     public var networkBlock: NetworkBlock? { machine.networkBlock }
 
-    /// A short, display-safe reason for a dial or link error.
+    /// A short, display-safe reason for a dial or link error, lower case: it follows a line's own
+    /// words ("WebRTC failed: …", "Workspaces: …"). Said on its own, use ``line(_:macName:)``.
     /// The mapping lives with ``LinkError`` (`displayReason`); never a code or a type name.
     nonisolated static func reason(_ error: any Error) -> String {
         if let error = error as? LinkError { return error.displayReason }
         if error is LiveAPI.Failure { return "the cmux service refused the request" }
         return String(UserFacingError.message(error, fallback: "the connection to the Mac failed").prefix(80))
+    }
+
+    /// ``reason(_:)`` said on its own (the chat's top notice, a send that came back, a toast, an
+    /// alert): sentence case, naming the Mac when the caller knows it ("Reconnecting to Studio Mac…").
+    /// The mapping lives with ``LinkError`` (`displayLine(macName:)`).
+    nonisolated static func line(_ error: any Error, macName: String? = nil) -> String {
+        if let error = error as? LinkError { return error.displayLine(macName: macName) }
+        // The service's own sentence (LiveAPI.Failure's), an Apple error's, or the fallback line.
+        return UserFacingError.message(error, fallback: LinkError.failedLine(macName: macName))
     }
 }
 

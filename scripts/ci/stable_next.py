@@ -20,8 +20,10 @@ segment, and only the cmux NEXT classification accepts ring-tagged items. Every 
       The build to promote, as GITHUB_OUTPUT lines: build, run_id, short_version, url, length,
       minimum_system_version, and skip=true with skip_reason when the stable feed already serves
       that build or a newer one. The newest item Nightly apps are offered (untagged, cmux-next or
-      cmux-next-stable) that was never pulled from the stable feed, or B. Refuses (exit 1) a build
-      pulled from the cmux NEXT feed, a build pulled from the stable feed, and a fail verdict.
+      cmux-next-stable) that was never pulled from either feed, has no fail verdict and has release
+      notes, or B. A newer build passed over for a pull or a fail verdict is named in refused_newer.
+      Refuses (exit 1) when no offered build qualifies, and B when it was pulled from either feed or
+      has a fail verdict.
   published-tonight --stable STABLE.xml --night-start ISO
       published=true|false: whether the stable feed's newest item was published since night_start.
   merge-feed --new NEW.xml [--live LIVE.xml] --out OUT.xml --source-sha SHA [--keep N]
@@ -206,22 +208,35 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
     if not offered:
         raise Refused("the cmux NEXT feed offers Nightly apps no build that was not pulled from stable")
     offered.sort(key=lambda entry: entry[1], reverse=True)
-    passed = []
-    if has_notes is not None:
-        # The gates test the commit a build's release notes record (notes/<build>.json "head"). nightly.yml
-        # publishes them after the feed, sometimes much later, and some runs not at all (4424316677601, 2026-11-17:
-        # plan failed on every tick that night). Take the newest build with notes; a newer one is tested next tick.
-        first = next(((m, b) for m, b in offered if has_notes(b)), None)  # stop at the newest with notes
-        if first is None:
+    # Newest first, the first build that qualifies. The gates test the commit a build's release notes record
+    # (notes/<build>.json "head"). nightly.yml publishes them after the feed, sometimes much later, and some runs
+    # not at all (4424316677601, 2026-11-17: plan failed on every tick that night): a build without notes is passed
+    # over and tested next tick. A build pulled from the cmux NEXT feed or with a canary fail verdict is passed over
+    # too: plan refused every tick while the newest nightly had a fail verdict (build 4745175953701, run
+    # 47503262052, 2026-12-05), though the build before it was a candidate. An explicit --build is still refused.
+    passed, refused, found, verdict = [], [], None, None
+    for match, candidate in offered:
+        if has_notes is not None and not has_notes(candidate):
+            passed.append(candidate)
+            continue
+        if candidate in pulled:
+            why = f"build {candidate} was pulled from the cmux NEXT feed"
+        else:
+            verdict = verdict_of(candidate)
+            why = f"build {candidate} has a fail verdict from the cmux NEXT canary" if verdict == "fail" else ""
+        if why and build is not None:
+            raise Refused(why)
+        if why:
+            refused.append(why)
+            continue
+        found = (match, candidate)
+        break
+    if found is None:
+        if not refused:
             raise Refused(f"no build on the feed has published release notes (newest {offered[0][1]})")
-        passed = [b for _, b in offered if b > first[1]]
-        offered = [first]
-    match, chosen = offered[0]
-    if chosen in pulled:
-        raise Refused(f"build {chosen} was pulled from the cmux NEXT feed")
-    verdict = verdict_of(chosen)
-    if verdict == "fail":
-        raise Refused(f"build {chosen} has a fail verdict from the cmux NEXT canary")
+        raise Refused("no build on the cmux NEXT feed qualifies: " + "; ".join(refused)
+                      + (f"; without release notes: {', '.join(str(b) for b in passed)}" if passed else ""))
+    match, chosen = found
     item = match.group(0)
     enclosure = enclosure_of(item)
     url, length = enclosure.get("url", ""), enclosure.get("length", "")
@@ -244,6 +259,7 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
         "published_at": published.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if published else "",
         "verdict": verdict or "none",
         "passed_without_notes": ",".join(str(b) for b in passed),
+        "refused_newer": "; ".join(refused),
         "skip": "false",
         "skip_reason": "",
     }

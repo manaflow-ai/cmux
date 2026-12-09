@@ -24,8 +24,6 @@ import Testing
 
     @Test(arguments: DensityPreset.allCases)
     func everyGlyphSitsInTheMiddleOfItsBox(preset: DensityPreset) throws {
-        HeliumChromeParityTests.showNavigation(true) // Back, Forward and Reload: a debug switch, off by default
-        defer { HeliumChromeParityTests.showNavigation(nil) }
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }

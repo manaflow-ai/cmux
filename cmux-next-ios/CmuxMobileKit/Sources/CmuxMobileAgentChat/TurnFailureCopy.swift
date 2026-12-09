@@ -50,7 +50,7 @@ public struct TurnFailureCopy: Hashable, Sendable {
         // The JSON body's message as a sentence, else plain text as it is; never a URL or JSON.
         let otherText = parts.message.flatMap { Self.readable($0).map(Self.capitalized) } ?? Self.readable(raw)
         let sentence: String = switch kind {
-        case .trustPending: "Answer the folder trust question on the Mac first."
+        case .trustPending: "This folder isn't trusted for agents yet."
         case .trustUntrusted: "This folder isn't trusted, so the agent can't take prompts here."
         case .noTeamAccount:
             "\(name) needs a team account on this machine. To add one for the team, run \(Self.firstMatch(Self.addCommand, in: raw) ?? "cr add") in this machine’s terminal."

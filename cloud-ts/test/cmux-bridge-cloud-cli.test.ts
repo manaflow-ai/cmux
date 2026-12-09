@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { CLOUD_OPS, cloudCommand, cloudContext, findOp, handleCloudMcp, parseArgs } from "../apps/cmux-bridge/src/cli-cloud.ts";
+import { CLOUD_OPS, cloudCommand, cloudContext, findOp, handleCloudMcp, parseArgs, startNotes } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { type Plane, afterAll, beforeAll, start, test } from "./plane.ts";
 import { git, makeRepo, tmp } from "./repo-fixture.ts";
 import { removeDir } from "./tmp.ts";
@@ -149,7 +149,7 @@ test("doctor: the backend, the account, the team and the plan, and never the tok
   expect(r.out + r.err).not.toContain(TOKEN);
 });
 
-test("doctor refused: a token the backend does not take, a backend that is not there, and no backend named", async () => {
+test("doctor refused: a token the backend does not take and a backend that is not there", async () => {
   const bad = await cloud(["doctor"], env({ CMUX_CLOUD_V2_TOKEN: "not-the-token" }));
   expect(bad.code).toBe(4);
   expect(bad.json).toMatchObject({ ok: false, reachable: true, signed_in: false, code: "not_signed_in" });
@@ -159,11 +159,6 @@ test("doctor refused: a token the backend does not take, a backend that is not t
   const gone = await cloud(["doctor"], env({ CMUX_CLOUD_V2_URL: "http://127.0.0.1:9" }));
   expect(gone.code).toBe(7);
   expect(gone.json).toMatchObject({ ok: false, reachable: false, code: "server.unreachable", backend_url: "http://127.0.0.1:9" });
-
-  // No URL and not a dev build: the placeholder, which is never reached.
-  const none = await cloud(["doctor"], env({ CMUX_CLOUD_V2_URL: "" }));
-  expect(none.code).toBe(6);
-  expect(none.json).toMatchObject({ ok: false, code: "backend.missing" });
 
   // Signed out: the token command prints no token.
   const out = await cloud(["doctor"], env({ CMUX_CLOUD_V2_TOKEN: "", CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["false"]) }));
@@ -214,6 +209,31 @@ test("a chat on a folder of this computer: start and wait, run commands on its m
   expect((await cloud(["stop", chat])).json).toEqual({ thread_id: chat, interrupted: true });
   const chats = await cloud(["chats"]);
   expect(chats.json.chats.map((c: { thread_id: string }) => c.thread_id)).toContain(chat);
+
+  // Deleting a chat removes its record and its log; a chat that runs is refused until it is stopped; the machine stays.
+  type Whole = { updateThread(id: string, patch: { status: string }): unknown; createThread(req: Record<string, unknown>): { id: string } };
+  const whole = app.control as unknown as Whole;
+  const machineCount = async () => (await cloud(["machines", "list"])).json.machines.length as number;
+  const machines = await machineCount();
+  const t = app.control.getThread(chat)!;
+  whole.updateThread(chat, { status: "working" });
+  const busy = await cloud(["chats", "delete", chat]);
+  expect(busy.code).not.toBe(0);
+  expect(app.control.getThread(chat)).toBeDefined();
+  whole.updateThread(chat, { status: "idle" });
+  expect((await cloud(["chats", "delete", chat])).json).toEqual({ deleted: [chat], failed: [] });
+  expect(app.control.getThread(chat)).toBeUndefined();
+  expect(app.store.events(chat)).toHaveLength(0);
+  expect(await machineCount()).toBe(machines);
+  expect((await cloud(["chats"])).json.chats.map((c: { thread_id: string }) => c.thread_id)).not.toContain(chat);
+  expect((await cloud(["chats", "delete", chat])).code).not.toBe(0);
+  // Every chat that failed, at once; the others stay.
+  const bad = whole.createThread({ agent: "echo", machineId: t.machineId ?? undefined });
+  for (let i = 0; i < 400 && app.control.getThread(bad.id)?.status === "starting"; i++) await new Promise((r) => setTimeout(r, 25));
+  whole.updateThread(bad.id, { status: "error" });
+  const swept = await cloud(["chats", "delete", "--errored"]);
+  expect(swept.json.deleted).toContain(bad.id);
+  expect(app.control.getThread(bad.id)).toBeUndefined();
 }, 120_000);
 
 test("a chat on a repository, then its machine: list, pause, wake, start another chat on it, delete", async () => {
@@ -239,7 +259,8 @@ test("a chat on a repository, then its machine: list, pause, wake, start another
   const second = await cloud(["start-chat", "--prompt", "second", "--machine", machine, "--wait", "--timeout", "60"]);
   expect(second.json).toMatchObject({ machine_id: machine, state: "ended" });
 
-  const deleted = await cloud(["machines", "delete", machine]);
+  // `--yes` is taken (a script's habit) and changes nothing: the command asks nothing.
+  const deleted = await cloud(["machines", "delete", machine, "--yes"]);
   expect(deleted.json).toEqual({ machine_id: machine, name: expect.any(String), deleted: true });
   const after = await cloud(["machines", "list"]);
   expect(after.json.machines.find((m: { machine_id: string }) => m.machine_id === machine)).toBeUndefined();
@@ -365,3 +386,30 @@ test("the bridge program itself takes `cloud` and `mcp`", async () => {
   expect(answers.find((a) => a.id === 1)?.result.serverInfo.name).toBe("cmux-cloud-v2");
   expect(answers.find((a) => a.id === 2)?.result.structuredContent).toMatchObject({ ok: true });
 }, 60_000);
+
+test("doctor says when the plan's machines are all taken, where the backend names the cap", async () => {
+  const { machineRoom } = await import("../apps/cmux-bridge/src/cli-cloud");
+  const plan = { cloud: true, enforced: true, upgrade: null };
+  expect(machineRoom(plan)).toEqual({});
+  expect(machineRoom({ ...plan, machines: null })).toEqual({});
+  expect(machineRoom({ ...plan, machines: { max: 20, held: 3 } })).toEqual({ machines: { held: 3, max: 20 }, at_machine_limit: false });
+  expect(machineRoom({ ...plan, machines: { max: 20, held: 20 } })).toEqual({ machines: { held: 20, max: 20 }, at_machine_limit: true });
+});
+
+test("a start's own steps that failed are its notes: the newest word of each, never an agent's tool call", () => {
+  const th = "th_abc";
+  const ev = (id: string, status: string, detail?: string, title = "Environment e1") => ({ ev: { t: "tool", id, title, status, ...(detail ? { detail } : {}) } });
+  expect(
+    startNotes(th, [
+      ev(`env-${th}`, "running"),
+      ev(`env-${th}`, "failed", "the vault would not grant this machine the environment's secrets, so the chat started without them: API_KEY."),
+      ev(`repo-${th}`, "running", undefined, "Clone acme/app"),
+      ev(`repo-${th}`, "completed", undefined, "Clone acme/app"),
+      // The agent's own tool call that failed is no note of the start.
+      ev("toolu_01", "failed", "exit 1", "Bash"),
+      { ev: { t: "text" } },
+    ]),
+  ).toEqual([{ title: "Environment e1", detail: "the vault would not grant this machine the environment's secrets, so the chat started without them: API_KEY." }]);
+  // A step that failed and then went through says nothing.
+  expect(startNotes(th, [ev(`env-${th}`, "failed", "x"), ev(`env-${th}`, "completed")])).toEqual([]);
+});

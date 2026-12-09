@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextTerminalFind
 import Observation
@@ -70,7 +71,7 @@ public final class TerminalHostView: NSView {
         guard padding.balanced, let model = current?.session?.model, let grid = model.grid, grid.columns > 0, grid.rows > 0 else {
             return CGPoint(x: padding.leading, y: padding.top)
         }
-        let scale = window?.backingScaleFactor ?? 2
+        let scale = resolvedBackingScale
         let gridWidth = CGFloat(grid.columns) * model.cellPixelSize.width / scale
         let gridHeight = CGFloat(grid.rows) * model.cellPixelSize.height / scale
         let width = bounds.width - scrollerWidth
@@ -137,33 +138,26 @@ public final class TerminalHostView: NSView {
         return CGRect(x: bounds.minX, y: bounds.minY + accessory, width: bounds.width, height: max(0, bounds.height - accessory))
     }
 
-    private var configObserver: (any NSObjectProtocol)?
-    private var transparencyObserver: (any NSObjectProtocol)?
+    var explicitBackingScale: CGFloat?
+    var pendingRevealTarget: CGSize?
+    private var configObserver: MainActorObservation?
+    private var transparencyObserver: MainActorObservation?
     /// Held here: scopes keep their responders weakly.
     private let aroundListener = TerminalHostThemeListener()
 
     /// - Parameter clock: The clock of the status label's reveal delays; tests pass a manual clock.
-    init(clock: any Clock<Duration> = ContinuousClock()) {
+    init(clock: any Clock<Duration> = ContinuousClock(), initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) {
         statusClock = clock
-        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        explicitBackingScale = initialScale
+        super.init(frame: initialFrame ?? .zero)
         wantsLayer = true
         // A surface frame of another size (the host-sized drawable before its
         // next draw) never draws past the host.
         layer?.masksToBounds = true
         paintBackground()
-        // Frame layout (`layout()`), not Auto Layout: a pane resized every
-        // frame of a drag solves no constraints here.
-        // A config reload can change window-padding-x.
-        configObserver = NotificationCenter.default.addObserver(forName: GhosttyRuntime.configDidChange, object: nil, queue: .main) { [weak self] _ in
-            // main-proof: observer registered with queue: .main (OperationQueue.main runs on the main thread)
-            MainActor.assumeIsolated { self?.needsLayout = true }
-        }
-        // Reduce Transparency turns the window opaque or see-through without a theme change.
-        transparencyObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            // main-proof: observer registered with queue: .main (OperationQueue.main runs on the main thread)
-            MainActor.assumeIsolated { self?.paintBackground() }
-        }
+        configObserver = MainActorObservation(GhosttyRuntime.configDidChange) { [weak self] in self?.needsLayout = true }
+        transparencyObserver = MainActorObservation(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                    center: NSWorkspace.shared.notificationCenter) { [weak self] in self?.paintBackground() }
     }
 
     /// Shows the session's find bar in the top-trailing corner, above the
@@ -271,15 +265,6 @@ public final class TerminalHostView: NSView {
         shellStall = stall
         let changed = statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: stall)
         if syncRestartButton() || changed { needsLayout = true }
-    }
-
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-            if let transparencyObserver { NSWorkspace.shared.notificationCenter.removeObserver(transparencyObserver) }
-        }
     }
 
     @available(*, unavailable)

@@ -22,6 +22,13 @@ Then: "For the swift bit why can't we simply apply after switching the build?" S
           the build that ran before live mode).
   status  one line: which build runs, since when, the patches, what waits for the stop build.
   patch   compile edited Swift files against the running live code build (scripts/live-code/patch.py).
+  adopt   (scripts/reload.sh, after a tagged DEV launch) the DEV build is already the live code build:
+          record it as the tag's live build and start the watcher. No build, no restart.
+
+Leo (2026-12-08): "what even causes us to need to rebuild the whole app JUST for swift/its ui
+anyways. shouldn't there be ways to just... not?" So a tagged Debug build is the live code build
+(scripts/reload.sh, `--no-live-code` opts out) and every save patches in from its first launch:
+`adopt` is the whole of start for it, and stop only ends the watcher.
 
   scripts/live-code/live-mode.py start [--tag TAG] [--fresh] [--detach] [--json]
   scripts/live-code/live-mode.py stop [--discard] [--tag TAG] [--detach] [--json]
@@ -105,6 +112,13 @@ def live_folder(home=None):
     account home, as the app resolves it, not $HOME."""
     home = Path(home or account_home())
     return home / "Library/Caches/cmux-next/live-code"
+
+
+def state_folder(state):
+    """The live folder the tag's app watches: a DEV live build's own (its Info.plist's
+    CMUX_LIVE_CODE_DIR, one per tag, so two tags never load each other's patches), else the
+    person's (Labs > Live Code)."""
+    return Path(state["folder"]) if state.get("folder") else live_folder()
 
 
 def socket_path(args):
@@ -448,7 +462,17 @@ def now():
 # CmuxNextApp against that build. So each live build records the Swift it was compiled from, and
 # every file that differs from it later is patched in (start), or waits for a build (stop).
 SOURCES = "Packages/macOS/CmuxNext/Sources"
-PATCHED_MODULE = "CmuxNextApp"
+# Existing files of every CmuxNext module patch live: the live code build compiles each one a file at
+# a time and links them all into the one executable, and patch.py compiles a file with its own module's
+# command. The views live in many modules (CmuxNextHome, CmuxNextSettingsWindow, CmuxNextCloudUI...).
+# The watcher reads these modules' commands before the first save; any other's on its first save.
+PATCHED_MODULES = ("CmuxNextApp", "CmuxNextDesign")
+PATCHED_PREFIX = "CmuxNext"
+
+
+def in_patched_module(rel):
+    parts = rel[len(SOURCES) + 1:].split("/") if rel.startswith(f"{SOURCES}/") else []
+    return len(parts) > 1 and parts[0].startswith(PATCHED_PREFIX)
 QUIET_S = 20  # no save for this long: the optimized build of the edits starts in the background
 WATCH_MAX_S = 24 * 3600
 POLL_S = 1.0  # how often the watcher checks live mode is still on, and the scan interval without file events
@@ -600,7 +624,7 @@ def changed_sources(built, now_sources):
         was, is_ = built.get(rel), now_sources.get(rel)
         if (was and was[1]) == (is_ and is_[1]):
             continue
-        in_app = rel.startswith(f"{SOURCES}/{PATCHED_MODULE}/")
+        in_app = in_patched_module(rel)
         (patchable if in_app and was and is_ else waiting).append(rel)
     return patchable, waiting
 
@@ -726,12 +750,12 @@ def read_json(path):
         return {}
 
 
-def apply_edits(tree, entry, files):
-    """Compile `files` (of CmuxNextApp) against the running live build into one patch."""
+def apply_edits(tree, entry, files, folder=None):
+    """Compile `files` (of the CmuxNext modules) against the running live build into one patch."""
     if not files:
         return {"files": [], "exit": 0}
     command = [sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
-               "--module", PATCHED_MODULE, "--live", str(live_folder()), *[str(Path(tree) / f) for f in files]]
+               "--live", str(folder or live_folder()), *[str(Path(tree) / f) for f in files]]
     began = time.monotonic()
     done = subprocess.run(command, cwd=tree, capture_output=True, text=True)
     return {"files": files, "exit": done.returncode, "output": (done.stdout + done.stderr).strip()[-2000:],
@@ -801,6 +825,7 @@ class Phases:
                            heard_to_applied_s=round(float(at) - row["heard_at"], 3))
                 if row.get("saved_at"):
                     row["saved_to_applied_s"] = round(float(at) - row["saved_at"], 3)
+                    edit_to_see(row["saved_to_applied_s"])
                 self.write(row)
                 if live_frames:
                     live_frames.built("swift", tree=self.tree)  # the app runs the patch: the chat's frame shows it
@@ -815,6 +840,79 @@ class Phases:
                 f.write(json.dumps(row) + "\n")
         except OSError:
             pass
+
+
+# NOW's speed chain reads one line per Swift UI save that reached the running app
+# (the ui-edit-to-see p95 the dev loop is held to).
+EDIT_TO_SEE = Path(os.environ.get("CMUX_SPEED_CHAIN_DIR") or Path.home() / ".local/state/speed-chain") / "ui-edit-to-see.jsonl"
+
+
+def edit_to_see(seconds):
+    try:
+        EDIT_TO_SEE.parent.mkdir(parents=True, exist_ok=True)
+        with open(EDIT_TO_SEE, "a") as f:
+            f.write(json.dumps({"at": now(), "seconds": seconds}) + "\n")
+    except OSError:
+        pass
+
+
+def snapshot(args):
+    """What a DEV live build compiles (scripts/reload.sh writes it before xcodebuild runs): a file that
+    differs from it later patches in."""
+    save_sources(Path(args.out), swift_sources(args.tree))
+    return 0
+
+
+LOG_MODULE = re.compile(r"-module-name (\S+) ")
+
+
+def merge_log(args):
+    """Keep in INTO each CmuxNext module's last compile command (frontend and driver lines) from LOG,
+    a tagged DEV build's log, over what an earlier build of the tag left: an incremental build logs
+    only the modules it compiled, and patch.py reads each module's last command (latest wins)."""
+    into = Path(args.into)
+    keep = {}
+    for source in (into, Path(args.log)):
+        try:
+            text = source.read_text(errors="replace")
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            found = LOG_MODULE.search(raw)
+            if not found or not found.group(1).startswith(PATCHED_PREFIX):
+                continue
+            line = raw.strip()
+            if line.startswith("builtin-SwiftDriver ") and ".SwiftFileList" in line:
+                keep[(found.group(1), "driver")] = line
+            elif "/swift-frontend" in line and " -frontend" in line and " -c" in line:
+                keep[(found.group(1), "frontend")] = line
+    into.parent.mkdir(parents=True, exist_ok=True)
+    temp = into.with_name(f"{into.name}.{os.getpid()}.tmp")
+    temp.write_text("".join(line + "\n" for line in keep.values()))
+    os.replace(temp, into)
+    Path(f"{into}.commands.json").unlink(missing_ok=True)  # patch.py's cache of the old commands
+    return 0
+
+
+def adopt(args):
+    """A tagged DEV build that is already the live code build (scripts/reload.sh): it becomes the
+    tag's live build as it runs, with its own live folder, and the watcher starts. No build, no
+    restart: the app came up live."""
+    tag = args.tag or ""
+    root = cache_root(slug(tag))
+    dev = Path(args.dev_dir)
+    app = str(Path(args.app))
+    with SwapLock(root):
+        state = {"mode": "live", "kind": "dev", "commit": git(args.tree, "rev-parse", "HEAD"), "built_commit": None,
+                 "tag": tag, "app": app, "since": now(), "entry": str(dev), "tree": str(args.tree),
+                 "folder": str(dev / "live-code"), "binary": binary_id(app), "waiting": []}
+        write_state(root, state)
+        baseline = load_sources(dev / "sources.json")
+        if baseline:
+            save_sources(root / "watch-baseline.json", baseline)
+    watcher = detach(["watch", "--tag", tag, "--tree", str(args.tree)], root, quiet=True)
+    print(f"live mode: on for cmux DEV {tag}: each saved CmuxNext Swift file patches into it (watcher log {watcher})")
+    return 0
 
 
 def start(args):
@@ -864,9 +962,8 @@ def only_app_swift_changed(tree, commit):
                                capture_output=True, text=True)
     if diff.returncode != 0 or untracked.returncode != 0:
         return False
-    app = f"{SOURCES}/{PATCHED_MODULE}/"
     changed = [f for f in diff.stdout.splitlines() if f]
-    return not untracked.stdout.strip() and all(f.startswith(app) and f.endswith(".swift") for f in changed)
+    return not untracked.stdout.strip() and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
 
 
 def start_locked(args, path, ident, tag, root):
@@ -874,6 +971,16 @@ def start_locked(args, path, ident, tag, root):
     app = ident["app_bundle_path"]
     if state.get("mode") == "live" and state.get("binary") == binary_id(app):
         return {"mode": "live", "already": True, **state}
+    dev = root / "dev"
+    if app_info(app).get("CMUXLiveCodeBuild") and (dev / "build/xcodebuild.log").is_file():
+        # The tagged DEV build is the live code build already (scripts/reload.sh): watch it.
+        state = {"mode": "live", "kind": "dev", "commit": git(args.tree, "rev-parse", "HEAD"), "built_commit": None,
+                 "tag": tag, "app": app, "since": now(), "entry": str(dev), "tree": str(args.tree),
+                 "folder": str(dev / "live-code"), "binary": binary_id(app), "waiting": []}
+        write_state(root, state)
+        save_sources(root / "watch-baseline.json", swift_sources(args.tree))
+        detach(["watch", "--tag", tag, "--tree", str(args.tree)], root, quiet=True)
+        return {**state, "already": True}
     info = app_info(app)
     head = git(args.tree, "rev-parse", "HEAD")
     if not head:
@@ -958,6 +1065,11 @@ def stop_locked(args, path, ident, tag, root):
     app = ident["app_bundle_path"]
     if state.get("mode") != "live" or state.get("binary") != binary_id(app):
         return {"mode": "normal", "already": True}
+    if state.get("kind") == "dev":
+        # A DEV live build has no other build to restart into: the watcher ends, the app stays.
+        # Edits that did not patch in wait for the next scripts/reload.sh.
+        write_state(root, {**state, "mode": "normal"})
+        return {"mode": "normal", "already": True, "tag": tag}
     entry = Path(state["entry"])
     tree = Path(state.get("tree") or args.tree)
     log = root / "live-mode.log"
@@ -1005,15 +1117,18 @@ def watch(args):
     tree, entry = Path(state.get("tree") or args.tree), Path(state.get("entry") or "")
     seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
     # Files whose last patch did not compile: they wait for the stop build until a save compiles.
-    refused = {f for f in state.get("waiting") or [] if f.startswith(f"{SOURCES}/{PATCHED_MODULE}/")}
+    refused = {f for f in state.get("waiting") or [] if in_patched_module(f)}
     built_tree, last_save = None, time.monotonic()
     started = time.monotonic()
+    folder = state_folder(state)
+    folder.mkdir(parents=True, exist_ok=True)
     # The build's command, read from its log once now, so the first save goes straight to the compile.
     if (entry / "build/xcodebuild.log").exists():
-        subprocess.run([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
-                        "--module", PATCHED_MODULE, "--live", str(live_folder()), "--warm"], capture_output=True)
+        for module in PATCHED_MODULES:
+            subprocess.run([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
+                            "--module", module, "--live", str(folder), "--warm"], capture_output=True)
     events = file_events(tree / SOURCES)
-    pending = Phases(root / "phases.jsonl", tree=tree)
+    pending = Phases(root / "phases.jsonl", log=folder / "live-code.log", tree=tree)
     heard, paths = time.time(), None  # the first pass scans everything: saves since the baseline
     while time.monotonic() - started < WATCH_MAX_S:
         if heard is None:
@@ -1032,7 +1147,7 @@ def watch(args):
         if patchable or waiting:
             last_save = time.monotonic()
             patching = time.time()
-            applied = apply_edits(tree, entry, patchable)
+            applied = apply_edits(tree, entry, patchable, folder)
             pending.add(patchable, tree, seen, heard, patching, applied)
             refused = (refused | set(patchable)) if applied["exit"] else (refused - set(patchable))
             safe_print(f"{now()} saved {len(patchable) + len(waiting)} file(s): patch exit {applied['exit']}"
@@ -1051,7 +1166,7 @@ def watch(args):
                 except Refused:
                     pass  # a start or stop runs; the next save writes it
         heard = None
-        if time.monotonic() - last_save >= QUIET_S:
+        if state.get("kind") != "dev" and time.monotonic() - last_save >= QUIET_S:
             tree_id = tree_hash(tree)
             if tree_id and tree_id != built_tree and read_json(root / "edited.json").get("tree") != tree_id:
                 try:
@@ -1173,8 +1288,8 @@ def patch(args):
     if state.get("mode") != "live" or state.get("binary") != binary_id(ident["app_bundle_path"]):
         raise Refused("live mode is off: run `cmux live start --swift` first")
     command = [sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log",
-               str(Path(state["entry"]) / "build/xcodebuild.log"), "--module", PATCHED_MODULE,
-               "--live", str(live_folder()), *args.files]
+               str(Path(state["entry"]) / "build/xcodebuild.log"), 
+               "--live", str(state_folder(state)), *args.files]
     return subprocess.run(command, cwd=args.tree).returncode
 
 
@@ -1193,7 +1308,7 @@ def detach(argv, root, quiet=False):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("verb", choices=["start", "stop", "status", "patch", "watch"])
+    parser.add_argument("verb", choices=["start", "stop", "status", "patch", "watch", "adopt", "snapshot", "merge-log"])
     parser.add_argument("files", nargs="*")
     parser.add_argument("--tag")
     parser.add_argument("--socket")
@@ -1206,8 +1321,19 @@ def main(argv=None):
                         help="start: build the live code build of HEAD even when the last one could be reused and patched")
     parser.add_argument("--setting-done", action="store_true",
                         help="the app already set labs.liveCode (its Live Mode button, the person's click)")
+    parser.add_argument("--app", help="adopt: the tagged DEV app that runs")
+    parser.add_argument("--dev-dir", help="adopt: the tag's DEV live build folder (build/xcodebuild.log, sources.json)")
+    parser.add_argument("--out", help="snapshot: where the Swift sources' record goes")
+    parser.add_argument("--log", help="merge-log: a tagged DEV build's log")
+    parser.add_argument("--into", help="merge-log: the tag's merged compile commands")
     args = parser.parse_args(argv)
     try:
+        if args.verb == "adopt":
+            return adopt(args)
+        if args.verb == "snapshot":
+            return snapshot(args)
+        if args.verb == "merge-log":
+            return merge_log(args)
         if args.verb == "patch":
             return patch(args)
         if args.verb == "watch":
