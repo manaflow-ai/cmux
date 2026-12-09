@@ -40,8 +40,8 @@ enum SettingsHandlers {
         registry.bind("palette.toggleSetting", run: { invocation in try toggleSetting(invocation, context) })
         registry.bind("browser.defaultEngine.chromium", run: { _ in try setDefaultEngine(.chromium, context) })
         registry.bind("browser.defaultEngine.webkit", run: { _ in try setDefaultEngine(.webkit, context) })
-        // Help > Send Feedback: cmux Classic's composer (email, message, images), posted to cmux.com's feedback route.
-        registry.bindEffect("sendFeedback", effect: SendFeedbackPresenter(window: { context.activeWindow?.window }).effect)
+        // Send Feedback: composer (email, message, images/videos), posted to cmux.com's feedback route.
+        registry.bindEffect("sendFeedback", effect: SendFeedbackPresenter(window: { context.activeWindow?.window }, defaultEmail: { context.services.cloud.auth.user?.primaryEmail }).effect)
         registry.bind("help.showCrashLogs", run: { _ in context.services.crashRecovery.showCrashLogs() })
         // The menu bar menu's and the Help menu's community and support links (user 2026-10-27).
         let links: [(ActionID, StaticURL)] = [("help.troubleshooting", .support), ("help.discord", .discord), ("help.followOnX", .x), ("help.github", .github)]
@@ -156,10 +156,9 @@ enum SettingsHandlers {
         let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) }
             ?? base.appending(path: "ghostty/config")
         try createIfMissing(url, contents: "")
-        // With no window to open it in, the system open is the only way; a refusal by the editor
-        // already showed its reason, so it is not tried again.
-        guard let pane = context.services.windows.active?.focusedPane else { return try context.open(url) }
-        context.services.linkOpener.openFile(url, from: pane, asText: true)
+        // With no window to open it in (or a top page covering the panes), the system open is the only way.
+        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try context.open(url) }
+        context.services.linkOpener.openFile(url, from: pane, asText: true, besideChat: true)
     }
 
     private static func openCreatingIfMissing(_ url: URL, contents: String, _ context: AppActionContext) throws {

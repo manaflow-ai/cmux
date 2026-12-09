@@ -9,6 +9,12 @@ name: signer key handoff (one-shot)
 # NIGHTLY Developer ID certificate and the notary key live persistently on the signing [Mac], under a dedicated
 # `signer` user, copied once from the release-next secrets?"
 #
+# It also carries what the native NIGHTLY train (RFD 0265 cut (a), Leo 2026-12-06, paraphrased: we can just do it ourselves)
+# still reads only from release-next: the NEXT Sparkle EdDSA key goes into the same drop (sparkle_next.key, moved into
+# the signer user with the rest: signing the feed is signing), and the nightly-next R2 publish keys go to the runner
+# user's own 0700 ~/.config/cmux-nightly-publish (r2_access_key_id, r2_secret_access_key, r2_account_id), where the
+# train's publish step on this Mac reads them. The owned-ci-secrets vault replaces both homes once it exists.
+#
 # Dispatch only, and it refuses to run anywhere but nightly-next (environment release-next admits only that branch):
 #   gh workflow run signer-key-handoff.yml --repo manaflow-ai/cmux --ref nightly-next
 # It runs on the runner label in vars.SIGNER_HANDOFF_RUNNER (one signing Mac's own trusted runner). The drop must
@@ -16,6 +22,9 @@ name: signer key handoff (one-shot)
 # only their count. Other signing Macs get the keys from this one over the LAN, never a second GitHub copy.
 on:
   workflow_dispatch:
+  push:
+    branches: [nightly-next]
+    paths: [.github/signer-handoff/go]
 
 permissions: {}
 
@@ -26,7 +35,7 @@ concurrency:
 jobs:
   handoff:
     name: hand the signing keys to the signer
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && vars.SIGNER_HANDOFF_RUNNER != '' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && vars.SIGNER_HANDOFF_RUNNER != '' }}
     environment: release-next
     runs-on: ${{ vars.SIGNER_HANDOFF_RUNNER }}
     timeout-minutes: 5
@@ -46,13 +55,18 @@ jobs:
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          SPARKLE_NEXT_PRIVATE_KEY: ${{ secrets.SPARKLE_NEXT_PRIVATE_KEY }}
+          NIGHTLY_NEXT_R2_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          NIGHTLY_NEXT_R2_ACCOUNT_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           set +x
           umask 077
           drop="/Library/Application Support/cmux-signer/drop"
           [ -d "$drop" ] && [ -O "$drop" ] || { echo "::error::no signer drop owned by $(id -un); run signer-user.sh apply first"; exit 1; }
-          for v in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD ASC_API_KEY_P8_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID; do
+          for v in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD ASC_API_KEY_P8_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID \
+            SPARKLE_NEXT_PRIVATE_KEY NIGHTLY_NEXT_R2_ACCESS_KEY_ID NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY NIGHTLY_NEXT_R2_ACCOUNT_ID; do
             [ -n "${!v:-}" ] || { echo "::error::$v is empty in this environment"; exit 1; }
           done
           printf '%s' "$APPLE_CERTIFICATE_BASE64" | /usr/bin/base64 -D > "$drop/identity.p12.part"
@@ -60,9 +74,21 @@ jobs:
           printf '%s' "$ASC_API_KEY_P8_BASE64" | /usr/bin/base64 -D > "$drop/AuthKey.p8.part"
           printf '%s' "$ASC_API_KEY_ID" > "$drop/key_id.part"
           printf '%s' "$ASC_API_ISSUER_ID" > "$drop/issuer.part"
+          printf '%s' "$SPARKLE_NEXT_PRIVATE_KEY" > "$drop/sparkle_next.key.part"
           n=0
-          for f in identity.p12 identity.pw AuthKey.p8 key_id issuer; do
+          for f in identity.p12 identity.pw AuthKey.p8 key_id issuer sparkle_next.key; do
             [ -s "$drop/$f.part" ] || { echo "::error::$f came out empty"; exit 1; }
             mv -f "$drop/$f.part" "$drop/$f"; n=$((n + 1))
           done
-          echo "wrote $n key files to the signer drop; run signer-user.sh apply on this host to move them in"
+          publish="$HOME/.config/cmux-nightly-publish"
+          mkdir -p "$publish"
+          chmod 700 "$publish"
+          printf '%s' "$NIGHTLY_NEXT_R2_ACCESS_KEY_ID" > "$publish/r2_access_key_id.part"
+          printf '%s' "$NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY" > "$publish/r2_secret_access_key.part"
+          printf '%s' "$NIGHTLY_NEXT_R2_ACCOUNT_ID" > "$publish/r2_account_id.part"
+          p=0
+          for f in r2_access_key_id r2_secret_access_key r2_account_id; do
+            [ -s "$publish/$f.part" ] || { echo "::error::$f came out empty"; exit 1; }
+            mv -f "$publish/$f.part" "$publish/$f"; p=$((p + 1))
+          done
+          echo "wrote $n key files to the signer drop and $p publish key files; run signer-user.sh apply on this host to move the drop in"

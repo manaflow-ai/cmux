@@ -56,21 +56,8 @@ fn signed_out_order() {
             "newTab",
             "home.show",
             "-",
-            "sendFeedback",
-            "help.documentation",
-            "help.troubleshooting",
-            "-",
-            "help.discord",
-            "help.followOnX",
-            "help.github",
-            "updates.whatsNew",
-            "-",
-            "about",
             "palette.checkForUpdates",
             "openSettings",
-            "-",
-            "help.revealLogs",
-            "help.copyLogs",
             "-",
             "quit",
         ]
@@ -79,20 +66,28 @@ fn signed_out_order() {
 }
 
 #[test]
-fn signed_in_shows_who_and_sign_out() {
+fn signed_in_hides_sign_in_and_account_clutter() {
     let items = items(
         json!({ "account": { "lines": ["Ada Lovelace", "ada@example.com"], "team": "Manaflow", "teamSymbol": "person.2" } }),
     );
     let ids = ids(&items);
-    assert_eq!(ids[..4], ["info:Ada Lovelace", "info:ada@example.com", "openTeamPicker", "-"]);
-    assert_eq!(items[0], json!({ "info": { "text": "Ada Lovelace", "avatar": true } }));
-    assert_eq!(items[1], json!({ "info": { "text": "ada@example.com", "avatar": false } }));
     assert_eq!(
-        items[2],
-        json!({ "action": { "id": "openTeamPicker", "title": "Manaflow", "symbol": "person.2" } })
+        ids,
+        [
+            "showMainWindow",
+            "newTab",
+            "home.show",
+            "-",
+            "palette.checkForUpdates",
+            "openSettings",
+            "-",
+            "quit",
+        ]
     );
-    assert_eq!(ids[ids.len() - 2..], ["palette.auth.signOut", "quit"]);
     assert!(!ids.contains(&"palette.auth.signIn".to_owned()));
+    assert!(!ids.contains(&"palette.auth.signOut".to_owned()));
+    assert!(!ids.contains(&"openTeamPicker".to_owned()));
+    assert!(!ids.iter().any(|id| id.starts_with("info:")));
 }
 
 #[test]
@@ -161,7 +156,8 @@ fn update_ready_offers_restart() {
     let ids = ids(&items);
     assert!(!ids.contains(&"palette.checkForUpdates".to_owned()));
     let index = ids.iter().position(|id| id == "palette.applyUpdateIfAvailable").unwrap();
-    assert_eq!(ids[index - 1], "about");
+    assert_eq!(ids[index - 1], "-");
+    assert_eq!(ids[index + 1], "openSettings");
     assert_eq!(
         items[index],
         json!({ "action": { "id": "palette.applyUpdateIfAvailable", "title": "Restart to Update", "symbol": "arrow.down.circle.fill" } })
@@ -170,9 +166,9 @@ fn update_ready_offers_restart() {
 
 #[test]
 fn unbound_rows_and_empty_sections_are_left_out() {
-    let bound = ["showMainWindow", "help.discord", "quit"];
+    let bound = ["showMainWindow", "openSettings", "quit"];
     let rows = menu_bar_items(&json!({}), &Strings::new(""), &|id| bound.contains(&id));
-    assert_eq!(ids(&rows), ["showMainWindow", "-", "help.discord", "-", "quit"]);
+    assert_eq!(ids(&rows), ["showMainWindow", "-", "openSettings", "-", "quit"]);
     // A setting row needs Settings… bound.
     let state = json!({ "keepingAwake": { "commands": 0, "setting": "sessions.keepAwake" } });
     let without = menu_bar_items(&state, &Strings::new(""), &|id| id == "quit");
@@ -204,7 +200,7 @@ fn computer_use_then_unread_then_running_on_top() {
     let menu = items(state);
     let ids = ids(&menu);
     assert_eq!(
-        ids[..17],
+        ids[..14],
         [
             "computerUse:Calculator",
             "-",
@@ -218,16 +214,13 @@ fn computer_use_then_unread_then_running_on_top() {
             "chat:c3",
             "chat:c4",
             "chat:c5",
-            "chat:c6",
-            "chat:c7",
-            "chat:c8",
             "search.chats",
             "palette.newAgentChat",
         ]
     );
-    assert_eq!((ids[17].as_str(), ids[18].as_str()), ("-", "palette.auth.signIn"));
+    assert_eq!((ids[14].as_str(), ids[15].as_str()), ("-", "palette.auth.signIn"));
     assert_eq!(
-        menu[15],
+        menu[12],
         json!({ "action": { "id": "search.chats", "title": "More…", "symbol": "ellipsis" } })
     );
     assert_eq!(
@@ -434,7 +427,7 @@ fn profile_menu_rows() {
         json!([{ "action": "newTab.default", "symbol": "plus" },
                { "action": "newIncognitoWindow", "title": "Incognito Window", "symbol": "eyeglasses" }])
     );
-    assert_eq!(menu["chiefPetSetting"], "home.chiefPetEnabled");
+    assert!(menu.get("chiefPetSetting").is_none(), "the Chief pet is removed");
 }
 
 /// The C ABI's one JSON call answers each op.
@@ -623,7 +616,7 @@ fn long_names_truncate_in_the_middle() {
     assert_eq!(row["name"], long, "the tooltip keeps the whole name");
 }
 
-/// 0 chats: no section. 1: its header, the row and New Agent Chat. 50: the newest 8, More… and New
+/// 0 chats: no section. 1: its header, the row and New Agent Chat. 50: the newest 5, More… and New
 /// Agent Chat; the list is sorted newest first whatever order it came in.
 #[test]
 fn zero_one_and_fifty_chats() {
@@ -641,7 +634,7 @@ fn zero_one_and_fifty_chats() {
         .collect();
     let many = ids(&items(json!({ "running": { "shown": fifty, "more": 0 } })));
     let expected: Vec<String> = std::iter::once("header:Active".to_owned())
-        .chain((42..50).rev().map(|n| format!("chat:c{n}")))
+        .chain((45..50).rev().map(|n| format!("chat:c{n}")))
         .chain(["search.chats".to_owned(), "palette.newAgentChat".to_owned()])
         .collect();
     assert_eq!(many[..expected.len()], expected[..]);

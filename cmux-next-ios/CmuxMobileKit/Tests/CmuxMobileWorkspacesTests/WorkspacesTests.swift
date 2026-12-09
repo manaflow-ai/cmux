@@ -661,9 +661,10 @@ import SwiftUI
         #expect(source.route == nil && source.toastText == "Moved Jobs to a new workspace.")
     }
 
-    /// Screens: the page menu has Screens (N) when the Mac lists more than one, each tab's card
-    /// names its screen, and the Screens page's actions reach the Mac.
-    @Test func screensFromThePageMenu() async throws {
+    /// Screens: each tab's card names its screen when the Mac lists more than one, and the
+    /// Screens page's actions reach the Mac. The page menu has no Screens row for now (hidden
+    /// until the page is redesigned, Aziz 2026-12-06); the page stays for that redesign.
+    @Test func screensPageActionsReachTheMac() async throws {
         let backend = MockWorkspaceCreationBackend(latency: .zero)
         let (store, source) = make(backend: backend)
         let ids = try #require(store.workspace(id: "ws-cmux")?.tabs.map(\.id))
@@ -673,10 +674,8 @@ import SwiftUI
         let workspace = try #require(source.workspace)
         #expect(workspace.screenLabel(ofTab: ids[0]) == "Screen 1" && workspace.screenLabel(ofTab: ids.last!) == "logs")
         let kit = try #require(source.tabs.first)
-        let item = try #require(source.pageMenu(for: kit).flatMap { $0 }.first { $0.id == "screens" })
-        #expect(item.title == "Screens (2)")
-        item.action()
-        #expect(source.route == .screens)
+        #expect(!source.pageMenu(for: kit).flatMap { $0 }.contains { $0.id == "screens" })
+        source.route = .screens
         #expect(source.tabs(on: second).map(\.id) == [ids.last!])
         await source.selectScreen(second)
         await source.selectScreen(first)  // already current: nothing sent
@@ -906,7 +905,7 @@ import SwiftUI
         let groups = source.pageMenu(for: kit)
         #expect(groups.first?.map(\.title) == ["Files and Links", "Paste"])
         // Design/terminal P1: Back leaves the workspace, so no "All Workspaces". Command Palette…
-        // (#32570) leads the layout group, which has no Panes, Screens or Send Message here, and
+        // (#32570) leads the layout group, which has no Mention in Chief… here (no Chief), and
         // ends with the Copy rows (the mock tab has the Mac's ids; copying needs no edit rights);
         // Reveal in Workspaces List (the Mac's Reveal Workspace in Sidebar) has its own group.
         #expect(groups.map { $0.map(\.title) } == [["Files and Links", "Paste"], ["Copy Directory"],

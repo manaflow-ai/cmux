@@ -139,7 +139,6 @@ paths = [
   "cmux-tui/bindings/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeRules.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift",
   "**/*FFI*.swift",
 ]
 
@@ -214,7 +213,6 @@ budget = "bytes sent per sidebar row <= 2 KB at 1,104 rows x 5 Chiefs, 160 KB cm
 [[area]]
 name = "Swift↔Rust bridge"
 paths = [
-  "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift",
   "cmux-tui/crates/cmux-home-rules",
   "cmux-tui/crates/cmux-app-ffi",
 ]
@@ -240,12 +238,6 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarMapping+Face.swi
 situations = ["bridge", "main-thread"]
 benches = ["ChiefFaceFlushBenchTests"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBridgeTests"]
-
-[[area]]
-name = "Chief pictures"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift"]
-situations = ["main-thread"]
-benches = ["ChiefFaceFlushBenchTests"]
 
 [[area]]
 name = "Agent pane transport (daemon → pane)"
@@ -507,6 +499,17 @@ budget = "per keystroke ≤ 2 ms at 5,000 models"
 # RFD 0199 section 8: keystroke p50 at 5,000 models at most 4x the p50 at 500 (fails open on a loaded host).
 run = ["cd webviews && bun bench/model-picker-search.bench.ts"]
 budget_s = 20.0
+
+[[area]]
+name = "Shared list search"
+paths = ["webviews/src/search", "webviews/bench/search-engine.bench.ts"]
+situations = ["main-thread"]
+benches = ["search-engine"]
+tests = ["cd webviews && bun test src/agent-session/acpmux/modelSearch.test.ts"]
+budget = "per keystroke p50 ≤ the plain includes filter on the same host at 10,000 and 100,000 items"
+# CMUX-2092: the one list search every webview list uses (src/search/engine.ts); fails open on a loaded host.
+run = ["cd webviews && bun bench/search-engine.bench.ts"]
+budget_s = 30.0
 
 [[area]]
 name = "cmux-next scripts and their tests"
@@ -853,7 +856,7 @@ paths = [
 ]
 benches = ["first-run-one-screen-nightly", "next-first-run-setup-nightly", "onboarding-new-person-production", "agent-shortcut-found-nightly"]
 tests = [
-  "swift test --package-path Packages/macOS/CmuxNext --filter 'FirstRunSetupTests|OnboardingAgentsStepTests|OnboardingAccountSignInTests|MessageChiefGlobalHotKeyTests'",
+  "swift test --package-path Packages/macOS/CmuxNext --filter 'FirstRunSetupTests|OnboardingAgentsStepTests|OnboardingAccountSignInTests'",
   "bash scripts/ci/run-webviews-tests.sh pages/onboarding/",
 ]
 budget = "each probe ok on the newest nightly run: a clean Mac reaches a first agent reply with at most one decision before the composer, and the agent shortcut is offered in one click"
@@ -1983,10 +1986,6 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChecklist/**"]
 name = "swift:CmuxNextChiefMemory"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefMemory/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextChiefMemoryTests"]
-
-[[unit]]
-name = "swift:CmuxNextChiefPetWiring"
-paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/**"]
 
 [[unit]]
 name = "swift:CmuxNextChiefViews"
@@ -6452,9 +6451,9 @@ paths = ["webviews/src/protocol/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/protocol"]
 
 [[unit]]
-name = "web:review-brief"
-paths = ["webviews/src/review-brief/**"]
-tests = ["bash scripts/ci/run-webviews-tests.sh src/review-brief"]
+name = "web:search"
+paths = ["webviews/src/search/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/search"]
 
 [[unit]]
 name = "web:shiki-packed"

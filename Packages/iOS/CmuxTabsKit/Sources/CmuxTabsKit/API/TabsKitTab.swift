@@ -175,6 +175,10 @@ public struct TabsKitMenuItem: Identifiable {
     public var isDestructive: Bool
     /// Runs after the menu starts closing.
     public var action: @MainActor () -> Void
+    /// A submenu: the page menu shows these groups in its place, under a back row titled with this
+    /// row's title, as a system menu's submenu opens (`action` does not run). The tab drawer lists
+    /// them inline. Empty: a plain row.
+    public var children: [[TabsKitMenuItem]]
 
     public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
                 action: @escaping @MainActor () -> Void) {
@@ -184,7 +188,37 @@ public struct TabsKitMenuItem: Identifiable {
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
         self.action = action
+        self.children = []
     }
+
+    /// A row that opens `children` in the page menu's place.
+    public init(id: String? = nil, title: String, systemImage: String, children: [[TabsKitMenuItem]]) {
+        self.init(id: id, title: title, systemImage: systemImage) {}
+        self.children = children.filter { !$0.isEmpty }
+    }
+
+    /// `groups` with each submenu row replaced by its rows, in place: a menu that shows no submenus
+    /// (the tab drawer, the command palette).
+    public static func flattened(_ groups: [[TabsKitMenuItem]]) -> [[TabsKitMenuItem]] {
+        groups.flatMap { group -> [[TabsKitMenuItem]] in
+            guard group.contains(where: { !$0.children.isEmpty }) else { return [group] }
+            var out: [[TabsKitMenuItem]] = [[]]
+            for item in group {
+                if item.children.isEmpty { out[out.count - 1].append(item) } else { out += flattened(item.children) + [[]] }
+            }
+            return out
+        }.filter { !$0.isEmpty }
+    }
+}
+
+/// Where a tab's menu opens (`TabsDataSource.pageMenu(for:from:)`): the same tab can offer a
+/// different list in each place.
+public enum TabsKitMenuSurface: Hashable, Sendable {
+    /// The drawer that opens out of the active chip of the paged strip (`TabDrawer`).
+    case tabDrawer
+    /// The page menu: the bar's capsule, or a page's own row (`TabsKitContentContext.openPageMenu`).
+    /// `besideDrawer`: the paged strip is on screen, so the tab's drawer is one tap away too.
+    case pageMenu(besideDrawer: Bool)
 }
 
 /// Direction of a back/forward history list.

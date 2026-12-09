@@ -8,6 +8,7 @@ import type { SetupPick } from "./harnessSetup";
 import type { PickerProfile } from "./pickerProfiles";
 import type { SessionAuth } from "./sessionAuth";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
+import type { SearchWords } from "./modelQuery";
 
 /// From ComposerPickers. Picks go through `onLand` (model, then effort once the agent reports it) and `onEffort`.
 export type ModelPickerProps = {
@@ -15,7 +16,13 @@ export type ModelPickerProps = {
   /// `notInstalled`: a catalog harness missing here; it lists, but its models cannot start.
   /// `mark`: the brand an entry's tab and account corner draw when it is not its id's (a Cloud v2 chat's entry is
   /// the bridge harness under its agent's mark, cloudV2.ts `cloudV2PickerEntries`).
-  catalog: (AcpmuxSnapshot["catalog"][number] & { top?: readonly string[]; notInstalled?: true; mark?: string })[];
+  catalog: (AcpmuxSnapshot["catalog"][number] & {
+    top?: readonly string[];
+    notInstalled?: true;
+    mark?: string;
+    /// What the entry's models run on when that is no login of the harness's ("Included with your plan").
+    accountName?: string;
+  })[];
   harness?: string;
   model?: string;
   /** The model the chip names before the session reports one (harness default or last pick); the menu checks it and its level as running. */
@@ -40,6 +47,9 @@ export type ModelPickerProps = {
   effort?: string;
   /// The viewer's recent combos, newest first (any harness; the picker keeps this harness's).
   recents: Combo[];
+  /// The delivered catalog's search words (modelQuery.ts `SearchWords`): other spellings of efforts and
+  /// modes, and models' other names, added to the built-in ones.
+  searchWords?: SearchWords;
   onLand(model: string, effort?: string): void;
   onEffort(value: string): void;
   fastMode?: {

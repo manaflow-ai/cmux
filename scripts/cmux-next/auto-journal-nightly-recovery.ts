@@ -12,7 +12,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, claudeStubSettingsProgram, credentialSeen, directExec, judgeStubCredentials, MODEL_STUB_PY, freshAccountSignUp, GUEST_AGENT_AUTH_DIR, http, INSTALLER_SWIFT, listAllMachines, loginPrograms, passwordSignIn, resolveBackend, STACK, waitPreflight, waitRunning } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, claudeStubSettingsProgram, credentialSeen, directExec, judgeStubCredentials, MODEL_STUB_PY, freshAccountSignUp, GUEST_AGENT_AUTH_DIR, http, INSTALLER_SWIFT, installerRefusal, listAllMachines, loginPrograms, passwordSignIn, resolveBackend, STACK, waitPreflight, waitRunning } from "./cloud-journey.ts";
 import { mintInstallToken, Socket, type InstallState } from "./auto-journey.ts";
 
 const PRODUCT = "96ee46878c55c81ed64316b870a01cf6e3f2c71f";
@@ -408,7 +408,8 @@ async function main() {
     const credential = `/home/cmux/.cmux/credential-transfer/${owned.tag}.txt`;
     const transfer = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: credential, dataBase64: Buffer.from(token).toString("base64"), mode: 0o600 });
     check(transfer.status >= 200 && transfer.status < 300 && transfer.body?.ok !== false, "guest login transfer failed");
-    check((await exec(programs.install(credential))).code === 0, "guest login installer refused");
+    const installed = await exec(programs.install(credential));
+    if (installed.code !== 0) throw new Error(`guest login ${await installerRefusal(exec, installed.code)}`);
     // The guest's stub, after the login copy (whose installer refuses a custom endpoint), so the takeover's Claude
     // sends the made-up login nowhere but this machine's loopback (cloud-journey setUpModelStub).
     stage = "guest-model-stub";
@@ -571,6 +572,8 @@ async function main() {
     for (const secret of secrets.filter(Boolean)) message = message.split(secret).join("[redacted]");
     writeFileSync(path.join(out, "failure.txt"), message.replace(/sk-ant-oat01-[\x21-\x7e]+/g, "[redacted]"), { mode: 0o600 });
     evidence.error = `verification failed during ${stage}; details retained privately`;
+    // A failing stage must say why in the job log: the redacted first 400 characters (secrets already removed above).
+    console.error(`::error::auto-journal recovery failed during ${stage}: ${message.replace(/[\r\n]+/g, " | ").replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]").slice(0, 400)}`);
   } finally {
     sock?.close();
     stubChild?.kill("SIGTERM");
