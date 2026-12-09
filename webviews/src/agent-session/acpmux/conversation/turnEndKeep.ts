@@ -22,6 +22,7 @@
 // closes (Lucas, 2026-11-11), never under the reader's eyes.
 import type { AcpmuxRow } from "../model";
 import { isThought } from "./thoughts";
+import { isRunning } from "./toolGroups";
 import { CLOSED_TURN_FOLD, isStopped, WORKED } from "./turns";
 
 /// Rows of the running turn whose last thought the live view draws (thoughts.ts `keepLast`): the
@@ -45,7 +46,13 @@ export function liveCallRows(rows: readonly AcpmuxRow[]): Set<string> {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
     if (row.kind === "user") break;
-    if (row.kind === "activity" && row.items?.some((item) => item.tool !== undefined)) ids.add(row.id);
+    // A running call draws in the live line, not as a row of its own (`codexRuns`): it is not kept.
+    if (
+      row.kind === "activity" &&
+      row.items?.some((item) => item.tool !== undefined) &&
+      !row.items.some((item) => item.tool !== undefined && isRunning(item.tool))
+    )
+      ids.add(row.id);
   }
   return ids;
 }
