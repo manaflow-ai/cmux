@@ -551,16 +551,17 @@ fi
 
 # The signed-app and final-DMG jobs retain deterministic artifact and sidecar
 # protocol checks and gate publication. The only app they launch is the cmux NEXT
-# fresh-home launch smoke of the final DMG (launch-smoke-gate.sh, in the secret-free
-# final-DMG job; tests/test_nightly_next_launch_smoke.py); other app behavior stays
-# in the path-routed integration lane.
+# fresh-home launch smoke of the final DMG (launch-smoke-gate.sh in the final-DMG
+# job, covered by tests/test_nightly_next_launch_smoke.py). Other app behavior
+# stays in the path-routed integration lane. Both verification jobs use one
+# read-only token for the trusted CI overlay and have no release credentials.
 if ! awk '
   /^  verify-signed-nightly:/ { job="verify"; next }
   /^  verify-final-dmg-nightly:/ { job="verify-dmg"; dmg_job=1; next }
   /^  publish-nightly:/ { job="publish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
-  job == "verify" && /^    environment:/ { verify_env=1 }
-  job == "verify" && /secrets\./ { verify_secret=1 }
+  job ~ /^verify(-dmg)?$/ && /^    environment:/ { verify_env=1 }
+  job ~ /^verify(-dmg)?$/ && /secrets\./ && !/^[[:space:]]+CI_INFRA_TOKEN: \$\{\{ secrets\.CI_INFRA_READ_TOKEN \}\}[[:space:]]*$/ { verify_secret=1 }
   job == "verify" && /verify-diff-sidecar-artifact\.sh/ { sidecar=1 }
   job == "verify-dmg" && /^      - name: Verify final DMG artifact$/ { dmg=1 }
   job == "verify-dmg" && /verify-dmg-artifact\.sh/ { static_dmg=1 }
@@ -568,7 +569,7 @@ if ! awk '
   job == "publish" && /needs: .*verify-signed-nightly/ { gated=1 }
   END { exit !(sidecar && static_dmg && gated && dmg_job && dmg && dmg_gated && !verify_env && !verify_secret) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly must use secret-free verification jobs that gate publication"
+  echo "FAIL: nightly verification jobs must gate publication without access to release or signing credentials"
   exit 1
 fi
 
@@ -667,7 +668,7 @@ if ! awk '
   /^  prepare-nightly-variant-primary:/ { job="prepare-nightly-variant-primary:" }
   /^  [a-zA-Z0-9_-]+:$/ { job=$1 }
   job == "build-nightly-app:" && /resolve-cmux-tui-client-commit\.sh/ { in_app=1 }
-  job == "resolve-nightly-cmux-tui-client:" && /^    needs: decide$/ { resolver_needs=1 }
+  job == "resolve-nightly-cmux-tui-client:" && /^    needs: \[runner-preflight, decide\]$/ { resolver_needs=1 }
   job == "resolve-nightly-cmux-tui-client:" && /scripts\/cmux-next\/pin-cmux-tui\.sh resolve-newest-published/ { resolver=1 }
   job == "prepare-nightly-variant-primary:" && /^    needs: .*resolve-nightly-cmux-tui-client/ { sign_needs=1 }
   job == "build-nightly-app:" && /^      - name: Bundle the cmux-tui client$/ { install_line=NR }
