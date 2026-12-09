@@ -132,15 +132,12 @@ pub async fn mint_session(
     if let Some(team) = scope.team() {
         request = request.header(TEAM_HEADER, team);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|e| refused(0, "", format!("the cmux API did not answer: {}", e.without_url()), true, None))?;
+    let response = request.send().await.map_err(|e| {
+        refused(0, "", format!("the cmux API did not answer: {}", e.without_url()), true, None)
+    })?;
     let status = response.status();
-    let retry_after_header = response
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)
-        .and_then(|value| value.to_str().ok());
+    let retry_after_header =
+        response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok());
     /// A session grant is a few hundred bytes; more is not one.
     const MINT_ANSWER_BYTES: usize = 1024 * 1024;
     let body = crate::http::bounded_json(response, MINT_ANSWER_BYTES).await.ok_or_else(|| {

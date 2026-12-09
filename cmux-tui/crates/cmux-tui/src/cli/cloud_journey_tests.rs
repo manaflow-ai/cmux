@@ -320,9 +320,7 @@ fn seeded_secrets_ride_only_in_authorization_the_team_header_and_the_write_body(
     assert!(places[0].contains("/fs/write") && places[0].ends_with(": body"), "{places:?}");
 }
 
-fn fake_client_session_server(
-    mints: Vec<(u16, Value)>,
-) -> (String, mpsc::Receiver<String>) {
+fn fake_client_session_server(mints: Vec<(u16, Value)>) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let base = origin.clone();
@@ -412,12 +410,10 @@ fn a_rate_limited_client_session_mint_is_retried_before_first_exec() {
 #[test]
 fn a_permanent_client_session_refusal_is_not_retried() {
     let vm = "vm_abcdefghij0123456789";
-    let (origin, requests) = fake_client_session_server(vec![
-        (
-            403,
-            json!({ "ok": false, "error": { "code": "auth.forbidden", "retryable": false } }),
-        ),
-    ]);
+    let (origin, requests) = fake_client_session_server(vec![(
+        403,
+        json!({ "ok": false, "error": { "code": "auth.forbidden", "retryable": false } }),
+    )]);
     let scope = Scope::new(&origin, None).unwrap();
     let client = reqwest::Client::new();
     let mut exec = Exec {
