@@ -224,11 +224,14 @@ extension CEFSparePageSuites {
             runtime.handle(.afterCreated(browser: 21, request: req2, window: 3))
             #expect(runtime.spareWindow.host === h2)
 
-            // 3. T1 joins H1 (queues closeSparePlaceholder's Task), then closes before that Task runs:
+            // 3. T1 joins H1 without adopting the placeholder (so placeholder stays live and
+            //    closeSparePlaceholder queues its Task), then closes before that Task runs:
             //    CEFPaneHost.removed calls giveBack(h1), which sees host == h2 != nil and queues MainRunLoopBlock.
+            h1.adoptablePlaceholder = false
             let t1 = CEFTab(id: .random(), profile: .default, host: h1, runtime: runtime)
             h1.add(t1)
             t1.agentRelay.createBrowser()
+            #expect(h1.placeholder != nil, "T1 joined without adopting the placeholder, queuing closeSparePlaceholder")
             t1.close()
 
             // 4. Take H2 before the queued Task and MainRunLoopBlock drain, so spareWindow.host becomes nil.
