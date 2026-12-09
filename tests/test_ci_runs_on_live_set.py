@@ -47,6 +47,11 @@ class RunsOnLiveSet(unittest.TestCase):
                                             if dead.startswith("blacksmith-4") else live_set()))
         self.assertEqual(dead_labels({"cmux-linux": {"x"}}, live_set()), {})
 
+    def test_a_size_word_no_runner_carries_fails(self):
+        # 2026-12-09: acpmux-sim's [cmux-linux, cmux-l] fallback waited past 2 h (job 148708349163) with 0 online runners
+        # carrying cmux-l. A vocabulary word (.github/runner-vocabulary.json) is not live until a runner serves it.
+        self.assertIn("cmux-l", dead_labels({"cmux-l": {"cmux-tui-spec.yml acpmux-sim runs-on"}}, live_set()))
+
 
 if __name__ == "__main__":
     unittest.main()
