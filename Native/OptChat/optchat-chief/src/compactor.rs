@@ -152,6 +152,10 @@ pub struct CompactorSpec {
     pub user_env: BTreeMap<String, String>,
     /// Sessions at the fast service tier (`compactor_speed` fast).
     pub fast: bool,
+    /// Added to a slot for its preset, working directory and codex home:
+    /// each family compaction follows has its own range
+    /// (`compactor_presets_at`), on the same `Slots` gate.
+    pub slot_offset: usize,
 }
 
 /// Compactor sessions that live at once across the main and fallback
@@ -995,7 +999,7 @@ impl AcpmuxCompactor {
         if self.spec.family != Family::Codex {
             return;
         }
-        let dir = codex_slot_home(&self.spec.codex_home, slot);
+        let dir = codex_slot_home(&self.spec.codex_home, slot + self.spec.slot_offset);
         if let Err(e) = wipe_codex_home(&dir) {
             self.say(&format!(
                 "emptying the compactor's CODEX_HOME {}: {e}",
@@ -1012,7 +1016,9 @@ impl AcpmuxCompactor {
     fn slot_dir(&self, slot: usize, ttl: CacheTtl, ours: bool) -> io::Result<PathBuf> {
         private_dir(&self.spec.work)?;
         let dir = if self.claude() {
-            self.spec.work.join(format!("slot-{slot}"))
+            self.spec
+                .work
+                .join(format!("slot-{}", slot + self.spec.slot_offset))
         } else {
             self.spec.work.join("shared")
         };
@@ -1190,7 +1196,7 @@ impl AcpmuxCompactor {
         let cwd = self.slot_dir(slot, ttl, ours).map_err(|e| {
             ModelError::new(format!("creating the compactor's working directory: {e}"))
         })?;
-        let preset = slot_preset(&self.spec.preset, slot);
+        let preset = slot_preset(&self.spec.preset, slot + self.spec.slot_offset);
         // A slot preset acpmux did not install: no session ever starts, so
         // this is a setup error at once (no turn waits on its retries).
         // One refresh first: the install at connect may have failed for now.
@@ -1636,7 +1642,11 @@ impl AcpmuxCompactor {
         note: Option<&str>,
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
-        if self.claude() && self.port.system_prompt(&slot_preset(&self.spec.preset, 0)) {
+        if self.claude()
+            && self
+                .port
+                .system_prompt(&slot_preset(&self.spec.preset, self.spec.slot_offset))
+        {
             return self.first_cached(request, note, started);
         }
         let mut blocks = request_blocks(request);
@@ -2279,14 +2289,33 @@ pub fn slot_preset(base: &str, k: usize) -> String {
     format!("{base}-slot-{k}")
 }
 
+/// acpmux's highest built-in compactor slot (`optchat-compact-<id>-slot-63`,
+/// acpmux `config/chief_builtins.rs`): a slot past it gets no isolated env.
+pub const MAX_PRESET_SLOT: usize = 63;
+
 /// The compactor's acpmux presets (`optchat-compact-<home id>-slot-<k>`, one
 /// per slot), which every compactor session requires.
 /// OPTCHAT_CHIEF_ISOLATE=0 does not touch them.
 pub fn compactor_presets(paths: &Paths, home: &Path, harness: &str, family: Family) -> Vec<Preset> {
+    compactor_presets_at(paths, home, harness, family, 0)
+}
+
+/// `compactor_presets` for slots `offset..offset + compactor_slot_count()`:
+/// each family compaction may follow (compactor_follow.rs) has its own
+/// range, as acpmux fills a slot preset's env from its harness's family and
+/// knows only the `-slot-<k>` names.
+pub fn compactor_presets_at(
+    paths: &Paths,
+    home: &Path,
+    harness: &str,
+    family: Family,
+    offset: usize,
+) -> Vec<Preset> {
     let base = format!("optchat-compact-{}", home_id(home));
+    let slots = offset..offset + compactor_slot_count();
     if family == Family::Codex {
         // Codex: the slot's own CODEX_HOME and the Chief's compactor cache key.
-        return (0..compactor_slot_count())
+        return slots
             .map(|k| Preset {
                 name: slot_preset(&base, k),
                 harness: harness.to_owned(),
@@ -2356,7 +2385,7 @@ pub fn compactor_presets(paths: &Paths, home: &Path, harness: &str, family: Fami
     // Claude Code flags and system prompts: a Claude harness only (claude,
     // claude-sr, ...); another harness keeps the old layout.
     let claude = family == Family::Claude;
-    (0..compactor_slot_count())
+    slots
         .map(|k| Preset {
             name: slot_preset(&base, k),
             harness: harness.to_owned(),
@@ -2437,12 +2466,11 @@ pub fn compactor_spec(
     family: Family,
     model: Option<&str>,
 ) -> CompactorSpec {
-    let name = format!("optchat-compact-{}", home_id(home));
     CompactorSpec {
         work: compactor_work(home),
         transcript_dirs: vec![paths.compactor_config.clone(), user_claude_home()],
-        preset: name.clone(),
-        name,
+        preset: format!("optchat-compact-{}", home_id(home)),
+        name: format!("optchat-compact-{}", home_id(home)),
         harness: harness.to_owned(),
         family,
         codex_home: paths.compactor_codex.clone(),
@@ -2452,6 +2480,7 @@ pub fn compactor_spec(
         chief: home_id(home),
         user_env: crate::session_dir::host_user_env(),
         fast: false,
+        slot_offset: 0,
     }
 }
 
