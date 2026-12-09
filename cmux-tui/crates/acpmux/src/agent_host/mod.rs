@@ -264,6 +264,9 @@ pub struct SpawnSpec {
     /// its own environment and may not see the settings file selected by the daemon.
     #[serde(default)]
     pub codex_prompt_suggestions: bool,
+    /// A cache grant resolved by the daemon from its own settings before launching the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_broker_cache: Option<String>,
     /// Directory for the record, socket fallback aside.
     pub hosts_dir: PathBuf,
     pub socket: PathBuf,

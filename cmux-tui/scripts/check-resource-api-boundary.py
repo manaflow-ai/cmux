@@ -1166,6 +1166,9 @@ def _validate_catalog_type(
                 # frontend projection (OWNERSHIP-PRINCIPLES window records).
                 "types.WindowRecordSnapshot.fields.record",
                 "operations.window_record.put.params.fields.record",
+                # What changed in that record: the same opaque fields, and the
+                # entries of its lists (state/window_record_patch.rs).
+                "operations.window_record.put.params.fields.patch",
                 # Settings values are data the settings schema describes, not
                 # the catalog (plans/cmux-next/settings-react.md section 2).
                 "operations.settings.set.params.fields.value",

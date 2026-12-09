@@ -18,8 +18,12 @@
 //!
 //! A create moves only when every one of these holds ([`considered`]): the
 //! caller asked; this machine has a `lanes` entry (a lane host); this host is at
-//! its cap, or the shadow host-budget verdict for it would defer (full or busy,
-//! `shadow_admission.rs`); the caller may learn this host's peers
+//! its cap, the shadow host-budget verdict for it would defer (full or busy,
+//! `shadow_admission.rs`), or its own free disk is under the registry's
+//! `lanes.free_gb_floor` for it (`under_disk_floor`; 2026-12-01: a lead on a
+//! lane host started 16 lanes there with almost no disk free; Leo, 2026-11-16:
+//! "if my computer is too under load, go distribute the sessions into other vms");
+//! the caller may learn this host's peers
 //! (`Ask::local`, `Ask::peers`: never a Web client or a peer daemon's
 //! connection); it is no person's own start; and `ACPMUX_PLACE_REDIRECT` is not
 //! `0`. The request must carry only what a peer start carries the same way
@@ -79,6 +83,8 @@ pub(crate) enum Reason {
     OverCap,
     /// The shadow host-budget verdict for this host would defer.
     Busy,
+    /// This host's free disk is under its registry floor (`placement::disk_floor`).
+    UnderDiskFloor,
 }
 
 impl Reason {
@@ -86,6 +92,7 @@ impl Reason {
         match self {
             Self::OverCap => "over-cap",
             Self::Busy => "busy",
+            Self::UnderDiskFloor => "under-disk-floor",
         }
     }
 }
@@ -182,9 +189,17 @@ fn off() -> bool {
 
 /// The reason to place a create elsewhere, when every gate holds (module docs):
 /// `lane_host`, this machine has a `lanes` entry; `over`, at its cap; `busy`, its
-/// shadow verdict would defer.
-pub(crate) fn considered(ask: &Ask<'_>, lane_host: bool, over: bool, busy: bool) -> Option<Reason> {
-    let reason = if over {
+/// shadow verdict would defer; `low_disk`, its free disk is under its floor ([`under_disk_floor`]).
+pub(crate) fn considered(
+    ask: &Ask<'_>,
+    lane_host: bool,
+    over: bool,
+    busy: bool,
+    low_disk: bool,
+) -> Option<Reason> {
+    let reason = if low_disk {
+        Reason::UnderDiskFloor
+    } else if over {
         Reason::OverCap
     } else if busy {
         Reason::Busy
@@ -192,6 +207,19 @@ pub(crate) fn considered(ask: &Ask<'_>, lane_host: bool, over: bool, busy: bool)
         return None;
     };
     (ask.redirect && lane_host && ask.local && ask.peers && !ask.person && !off()).then_some(reason)
+}
+
+/// Whether this host's own disk reading (`health`'s `/disk/freeBytes`, the disk that holds
+/// acpmux's home) is under `floor` bytes, the registry's `lanes.free_gb_floor` for it
+/// (`placement::disk_floor`, the floor the peer pick weighs every other host by). No reading
+/// or no floor is never under it. 2026-12-01: a lead on a lane host started 16 lanes on
+/// itself with almost no disk free, as the floor only warned and nothing moved them.
+pub(crate) fn under_disk_floor(health: &Value, floor: u64) -> bool {
+    floor > 0
+        && health
+            .pointer("/disk/freeBytes")
+            .and_then(Value::as_f64)
+            .is_some_and(|free| free < floor as f64)
 }
 
 /// Where the placement engine's `verdict` over the peers puts the create: its pick,

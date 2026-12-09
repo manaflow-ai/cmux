@@ -32,7 +32,7 @@ import WebKit
         let signIns = MacSignIns(defaults: defaults)
         let macID = "mac-\(UUID().uuidString.prefix(8))"
         if let choice { signIns.setChoice(choice, for: macID) }
-        let native = NativeBrowserTabs(defaults: defaults, signIns: signIns)
+        let native = NativeBrowserTabs.unsaved(signIns: signIns)
         native.preference = { .phone }
         native.seedWindow = .zero
         let mac = FakeMac()
@@ -327,10 +327,12 @@ import WebKit
         let saved = UserDefaults(suiteName: name)!
         saved.removePersistentDomain(forName: name)
         let signIns = MacSignIns(defaults: saved)
+        // The tabs' own database, as the app's is, each change written at once.
+        let tabs = FileManager.default.temporaryDirectory.appending(path: name, directoryHint: .isDirectory).appending(path: "tabs.sqlite")
         let macID = "mac-relaunch-\(UUID().uuidString.prefix(8))"
         var asked = 0
         func make() -> NativeBrowserTabs {
-            let native = NativeBrowserTabs(defaults: saved, signIns: signIns)
+            let native = NativeBrowserTabs(disk: .database(tabs), signIns: signIns)
             native.preference = { .phone }
             native.seedWindow = .zero
             native.siteData = { _, _, url, _ in asked += 1; return SiteDataFrames.signedIn(url) }
@@ -359,9 +361,11 @@ import WebKit
         let saved = UserDefaults(suiteName: name)!
         saved.removePersistentDomain(forName: name)
         let signIns = MacSignIns(defaults: saved)
+        // The tabs' own database, as the app's is, each change written at once.
+        let tabs = FileManager.default.temporaryDirectory.appending(path: name, directoryHint: .isDirectory).appending(path: "tabs.sqlite")
         let macID = "mac-unloaded-\(UUID().uuidString.prefix(8))"
         func make() -> NativeBrowserTabs {
-            let native = NativeBrowserTabs(defaults: saved, signIns: signIns)
+            let native = NativeBrowserTabs(disk: .database(tabs), signIns: signIns)
             native.preference = { .phone }
             native.seedWindow = .zero
             native.siteData = { _, _, url, _ in SiteDataFrames.signedIn(url) }

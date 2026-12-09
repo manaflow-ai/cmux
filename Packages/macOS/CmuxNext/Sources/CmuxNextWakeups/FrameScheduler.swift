@@ -415,9 +415,14 @@ public final class FrameScheduler: NSObject {
         }
     }
 
+    /// Each client's frame work runs in its own autorelease pool: the main run loop pops its pool only before it waits,
+    /// and under steady load (a frame every refresh, main-queue work always pending) it never waits, so what a frame's
+    /// work autoreleased (a row map's Foundation JSON and path objects, about 4.8 KB per sidebar row) piled up frame
+    /// after frame. The pool ends it with the client's work.
     private func fire(_ client: FrameClient, _ tick: FrameTick) {
         ledger.record(client.owner, reason: "frame")
-        if !client.fire(tick) { drop(ObjectIdentifier(client)) }
+        let keeps = autoreleasepool { client.fire(tick) }
+        if !keeps { drop(ObjectIdentifier(client)) }
     }
 
     private struct WeakScheduler {

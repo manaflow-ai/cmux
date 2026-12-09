@@ -87,6 +87,8 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public private(set) var tabLookupsWoken = 0
     /// Tabs a pending close only hides while the daemon's read decides (``holdTabs(_:)``); the live tree still lists them.
     @ObservationIgnored var heldTabIDs: Set<String> = []
+    /// The last records of the tabs closed lately, and the reopens that show one (``ClosedTabLook``).
+    @ObservationIgnored var closedLooks = ClosedTabLooks()
     public let session = SessionStateStore()
     /// Recent notifications, newest last (bounded).
     public internal(set) var notifications: [DaemonNotification] = []
@@ -146,8 +148,11 @@ public final class DaemonStore: StateResourceQueries {
     /// build (status ticks apply batches several hundred times a second).
     @ObservationIgnored var listGeneration: UInt64 = 0
     @ObservationIgnored var checkedListGeneration: UInt64?
-    /// Workspaces `recomputeSidebar` walked (tests: its work per flattening is one walk of the list, not one per group).
+    /// Workspaces the sidebar flattening read (tests): each one for a whole flattening, the changed one and the neighbors that place it for a splice.
     @ObservationIgnored public internal(set) var sidebarWorkspaceVisits = 0
+    /// Workspaces the workspace-set check read (tests: none for one that joins or leaves), and the flattening's unpublished splices.
+    @ObservationIgnored public internal(set) var workspaceSetVisits = 0
+    @ObservationIgnored var sidebarSplices = SidebarSplices()
     /// Nesting of batch applies; the hook runs when the outermost ends.
     @ObservationIgnored var applyDepth = 0
     @ObservationIgnored let updateCycles = UpdateCycleDetector(owner: "DaemonStore.apply")
@@ -588,44 +593,6 @@ public final class DaemonStore: StateResourceQueries {
             index.pruneTabWaits(liveTabs: index.tabsByID.count)
         }
         if index.takePaneListChange() { paneListRevision &+= 1 }
-    }
-
-    /// Runs `onWorkspaceListChanged` when the workspace set differs from
-    /// the last one reported (outside a batch, once loaded). Order is not
-    /// membership: a move or a group change leaves the set as it was.
-    func workspaceListMayHaveChanged() {
-        // Tracked without a hook too: a hook installed later runs for the next change, not for
-        // a set its installer (`reconcileMembership`) has just read.
-        guard applyDepth == 0, isLoaded else { return }
-        guard checkedListGeneration != listGeneration else { return }
-        checkedListGeneration = listGeneration
-        if let notified = notifiedWorkspaceList, notified.count == workspaces.count,
-           workspaces.allSatisfy({ notified.contains($0.listID) }) { return }
-        let list = Set(workspaces.map(\.listID))
-        guard list != notifiedWorkspaceList else { return }
-        notifiedWorkspaceList = list
-        workspaceSetRevision &+= 1
-        onWorkspaceListChanged?()
-    }
-
-    /// One walk of the list (O(workspaces + groups)), not one per group with a scan of the groups per workspace.
-    func recomputeSidebar() {
-        listGeneration &+= 1
-        let known = Set(groups.lazy.map(\.id))
-        var ungrouped: [WorkspaceModel] = [], grouped: [WorkspaceGroupID: [WorkspaceModel]] = [:]
-        for workspace in workspaces {
-            sidebarWorkspaceVisits &+= 1
-            if let id = workspace.group, known.contains(id) { grouped[id, default: []].append(workspace) } else { ungrouped.append(workspace) }
-        }
-        var sections = [SidebarSection(group: nil, workspaces: ungrouped)]
-        for group in groups.sorted(by: { $0.index < $1.index }) {
-            sections.append(SidebarSection(group: group, workspaces: grouped[group.id] ?? []))
-        }
-        let unchanged = sections.count == sidebarSections.count && zip(sections, sidebarSections).allSatisfy { new, old in
-            new.group === old.group && new.workspaces.count == old.workspaces.count
-                && zip(new.workspaces, old.workspaces).allSatisfy { $0 === $1 }
-        }
-        if !unchanged { sidebarSections = sections }
     }
 
     /// The workspace ids in sidebar order, then any the sections miss. The flattening lists each workspace once

@@ -189,3 +189,148 @@ fn a_settings_file_with_auto_cloud_true_turns_the_hybrid_start_on() {
     assert_eq!(flag(Some("{}")), None);
     assert_eq!(flag(None), None);
 }
+
+#[test]
+fn verify_refuses_non_canonical_base64_and_wrong_length_signature() {
+    let pair = key_pair();
+    let key = encode(pair.public_key().as_ref());
+    let data = br#"{"version":1}"#;
+    let sig = encode(pair.sign(data).as_ref());
+    assert!(verify(data, sig.as_bytes(), &key));
+    // Non-canonical trailing base64 bits (64-byte sig ends with "=="; low 4 bits of char 85 are unused).
+    let mut bytes = sig.as_bytes().to_vec();
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let pos = alphabet.iter().position(|b| *b == bytes[85]).unwrap();
+    bytes[85] = alphabet[pos ^ 1];
+    assert!(!verify(data, &bytes, &key), "non-canonical base64 padding bits must be refused");
+    // Embedded whitespace and wrong-length key/signature must be refused.
+    assert!(!verify(data, format!("{} {}", &sig[..10], &sig[10..]).as_bytes(), &key));
+    assert!(!verify(data, encode(&[0u8; 63]).as_bytes(), &key));
+}
+
+#[test]
+fn store_refuses_rollback_expired_and_oversized_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let pair = key_pair();
+    let key = encode(pair.public_key().as_ref());
+    let sign = |doc: &[u8]| encode(pair.sign(doc).as_ref());
+
+    // Store seq 5 first.
+    let v5 = br#"{"version":1,"seq":5,"default":{"DisabledFeatures":["x"]}}"#;
+    store(root.path(), v5, sign(v5).as_bytes(), &key).unwrap();
+    // Replaying older seq 4 must be refused and keep seq 5.
+    let v4 = br#"{"version":1,"seq":4,"default":{"DisabledFeatures":[]}}"#;
+    assert!(
+        store(root.path(), v4, sign(v4).as_bytes(), &key).is_err(),
+        "lower seq replay must be refused"
+    );
+    assert_eq!(cached(root.path(), &key).unwrap()["seq"], 5);
+
+    // An already-expired document must be refused.
+    let expired = br#"{"version":1,"seq":6,"expires_at":1,"default":{"DisabledFeatures":[]}}"#;
+    assert!(
+        store(root.path(), expired, sign(expired).as_bytes(), &key).is_err(),
+        "expired flags document must be refused"
+    );
+
+    // An oversized document (> 256 KiB) must be refused.
+    let pad = "a".repeat(300 * 1024);
+    let huge = format!(r#"{{"version":1,"seq":7,"pad":"{pad}","default":{{}}}}"#);
+    assert!(
+        store(root.path(), huge.as_bytes(), sign(huge.as_bytes()).as_bytes(), &key).is_err(),
+        "oversized flags document must be refused"
+    );
+}
+
+#[test]
+fn hybrid_flags_envelope_arms_ratchets_and_blocks_downgrade_rollback_and_tampering() {
+    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
+    use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN};
+
+    let root = tempfile::tempdir().unwrap();
+    let pair = key_pair();
+    let raw_ed: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
+    let ed_id = cmux_signed_envelope::key_id(&raw_ed);
+    let key = encode(&raw_ed);
+    let pq = PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap();
+    let pq_raw = pq.public_key().as_ref().to_vec();
+    let partner = Partner::new(ed_id.clone(), pq_raw, false);
+    let partners = [partner.clone()];
+    let sign_env = |payload: &[u8], with_pq: bool| -> Vec<u8> {
+        let mut sigs = vec![serde_json::json!({
+            "key_id": ed_id,
+            "sig": encode(pair.sign(payload).as_ref()),
+        })];
+        if with_pq {
+            let mut buf = vec![0u8; SIGNATURE_LEN];
+            let n = pq.sign(payload, &mut buf).unwrap();
+            buf.truncate(n);
+            sigs.push(serde_json::json!({
+                "key_id": partner.id,
+                "alg": ALG,
+                "sig": encode(&buf),
+            }));
+        }
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1,
+            "payload": encode(payload),
+            "signatures": sigs,
+        }))
+        .unwrap()
+    };
+
+    let now = 1_800_000_000u64;
+    // Wrong purpose must be refused.
+    let bad_purpose = br#"{"schema":1,"purpose":"cmux-config-ring","version":1,"seq":1,"expires_at":1800003600,"default":{"DisabledFeatures":["x"]}}"#;
+    assert!(
+        store_envelope_with_partners_at(
+            root.path(),
+            &sign_env(bad_purpose, true),
+            &key,
+            &partners,
+            now
+        )
+        .is_err()
+    );
+
+    // Valid hybrid envelope succeeds and arms both PQ and upgrade ratchets.
+    let v5 = br#"{"schema":1,"purpose":"cmux-feature-flags","version":1,"seq":5,"expires_at":1800003600,"default":{"DisabledFeatures":["cloud-vm"]},"cohorts":{}}"#;
+    store_envelope_with_partners_at(root.path(), &sign_env(v5, true), &key, &partners, now)
+        .unwrap();
+    let got = cached_with_partners_at(root.path(), &key, &partners, now).unwrap();
+    assert_eq!(got["seq"], 5);
+    assert!(root.path().join(PQ_RATCHET_NAME).is_file());
+    assert!(root.path().join(UPGRADE_RATCHET_NAME).is_file());
+
+    // Classical-only envelope is refused now that the PQ ratchet is armed.
+    let v6 = br#"{"schema":1,"purpose":"cmux-feature-flags","version":1,"seq":6,"expires_at":1800003600,"default":{"DisabledFeatures":[]},"cohorts":{}}"#;
+    assert!(
+        store_envelope_with_partners_at(root.path(), &sign_env(v6, false), &key, &partners, now)
+            .is_err(),
+        "PQ ratchet must reject classical-only envelope"
+    );
+
+    // Lower sequence rollback in a valid hybrid envelope is refused.
+    let v4 = br#"{"schema":1,"purpose":"cmux-feature-flags","version":1,"seq":4,"expires_at":1800003600,"default":{"DisabledFeatures":[]},"cohorts":{}}"#;
+    assert!(
+        store_envelope_with_partners_at(root.path(), &sign_env(v4, true), &key, &partners, now)
+            .is_err()
+    );
+
+    // Legacy detached flags.json + .sig downgrade is refused once upgrade ratchet is armed.
+    let legacy =
+        br#"{"version":1,"seq":9,"expires_at":1800003600,"default":{"DisabledFeatures":[]}}"#;
+    let legacy_sig = encode(pair.sign(legacy).as_ref());
+    assert!(
+        store_at(root.path(), legacy, legacy_sig.as_bytes(), &key, now).is_err(),
+        "upgrade ratchet must refuse legacy detached downgrade"
+    );
+
+    // Corrupt upgrade ratchet fails closed on both store and cached reads.
+    std::fs::write(root.path().join(UPGRADE_RATCHET_NAME), b"corrupt").unwrap();
+    assert!(cached_with_partners_at(root.path(), &key, &partners, now).is_none());
+    assert!(
+        store_envelope_with_partners_at(root.path(), &sign_env(v6, true), &key, &partners, now)
+            .is_err()
+    );
+}

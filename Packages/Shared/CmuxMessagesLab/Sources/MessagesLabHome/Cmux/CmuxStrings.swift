@@ -105,7 +105,7 @@ enum CmuxStrings {
         String(localized: "home.replyQuote.remove", defaultValue: "Remove Quote", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var copyLink: String {
-        String(localized: "home.message.copyLink", defaultValue: "Copy Link", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+        String(localized: "home.message.copyLink", defaultValue: "Copy Message Link", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var notDelivered: String {
         String(localized: "label.notDelivered", defaultValue: "Not Delivered", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
@@ -328,6 +328,10 @@ enum CmuxStrings {
     /// No video came (refused, failed, or not a video): a click opens the link in the browser.
     static var webVideoOpenInBrowser: String {
         String(localized: "home.webVideo.openInBrowser", defaultValue: "Open in Browser", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+    }
+
+    static var webVideoShowInFinder: String {
+        String(localized: "home.webVideo.showInFinder", defaultValue: "Show in Finder", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
 
     // MARK: The transcript scroller's arrow and page parts (SequenceScroller)

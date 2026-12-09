@@ -36,14 +36,17 @@ public final class ControlWorkspaceInfoCache {
         let info: ControlWorkspaceInfo
         let slots: [[ControlPaneSlot]]
         let generation: UInt64
+        /// The build's tracking, cancelled when the entry goes (a closed workspace's reads never change again).
+        let registration: CancellableTracking
         /// The last `retain` pass that looked this entry up.
         var pass: UInt64 = 0
 
-        init(model: WorkspaceModel, info: ControlWorkspaceInfo, slots: [[ControlPaneSlot]], generation: UInt64) {
+        init(model: WorkspaceModel, info: ControlWorkspaceInfo, slots: [[ControlPaneSlot]], generation: UInt64, registration: CancellableTracking) {
             self.model = model
             self.info = info
             self.slots = slots
             self.generation = generation
+            self.registration = registration
         }
     }
 
@@ -101,10 +104,10 @@ public final class ControlWorkspaceInfoCache {
         }
         if let old = entries[key] { forgetEntry(old) }
         let generation = track()
-        let (info, slots) = withObservationTracking { build(model) } onChange: { [weak self] in
+        let (built, registration) = CancellableTracking.track { build(model) } onChange: { [weak self] in
             self?.fired(generation)
         }
-        let entry = Entry(model: model, info: info, slots: slots, generation: generation)
+        let entry = Entry(model: model, info: built.0, slots: built.1, generation: generation, registration: registration)
         entries[key] = entry
         owners[generation] = key
         return entry
@@ -153,6 +156,7 @@ public final class ControlWorkspaceInfoCache {
     }
 
     private func forgetEntry(_ entry: Entry) {
+        entry.registration.cancel()
         stale.withLock { _ = $0.remove(entry.generation) }
         owners[entry.generation] = nil
     }
@@ -186,8 +190,8 @@ public final class ControlWorkspaceInfoCache {
         let listChanged = list.generation.map { generation in stale.withLock { $0.remove(generation) != nil } } ?? true
         if listChanged {
             let generation = track()
-            let models = withObservationTracking(read, onChange: { [weak self] in self?.fired(generation) })
-            list.generation = generation
+            let (models, registration) = CancellableTracking.track(read) { [weak self] in self?.fired(generation) }
+            (list.generation, list.registration) = (generation, registration)
             if !models.elementsEqual(list.models, by: ===) { remap(list, to: models, build: build) }
         }
         patchStale(list, build: build)
@@ -284,6 +288,7 @@ public final class ControlWorkspaceInfoCache {
                 if let entry = entries.removeValue(forKey: key) { forgetEntry(entry) }
             }
             if let generation = list.generation { stale.withLock { _ = $0.remove(generation) } }
+            list.registration?.cancel()
             lists[slot] = nil
         }
     }
@@ -320,6 +325,8 @@ public final class ControlWorkspaceInfoCache {
         let key: Any
         let value: Any
         let generation: UInt64
+        /// The build's tracking, cancelled when re-keyed (each group fold) or dropped, never left beside the new one.
+        let registration: CancellableTracking
     }
 
     /// Generations of the memos in `memos` (live) and the live ones whose
@@ -350,12 +357,12 @@ public final class ControlWorkspaceInfoCache {
            !memoGenerations.withLock({ $0.stale.contains(memo.generation) }) {
             return value
         }
-        if let old = memos[slot] { forget(old.generation) }
+        if let old = memos[slot] { forget(old) }
         memoBuilds += 1
         nextGeneration += 1
         let generation = nextGeneration
         memoGenerations.withLock { _ = $0.live.insert(generation) }
-        let value = withObservationTracking { build() } onChange: { [weak self] in
+        let (value, registration) = CancellableTracking.track { build() } onChange: { [weak self] in
             guard let self else { return }
             let live = self.memoGenerations.withLock { state in
                 guard state.live.contains(generation) else { return false }
@@ -364,7 +371,7 @@ public final class ControlWorkspaceInfoCache {
             }
             if live { self.scheduleStaleHop() }
         }
-        memos[slot] = Memo(key: key, value: value, generation: generation)
+        memos[slot] = Memo(key: key, value: value, generation: generation, registration: registration)
         return value
     }
 
@@ -386,15 +393,19 @@ public final class ControlWorkspaceInfoCache {
         let slots = slots.union([Self.closedTabsSlot])
         guard memos.keys.contains(where: { !slots.contains($0) }) else { return }
         for (slot, memo) in memos where !slots.contains(slot) {
-            forget(memo.generation)
+            forget(memo)
             memos[slot] = nil
         }
     }
 
-    private func forget(_ generation: UInt64) {
+    private func forget(_ memo: Memo) {
+        memo.registration.cancel()
         memoGenerations.withLock { state in
-            state.live.remove(generation)
-            state.stale.remove(generation)
+            state.live.remove(memo.generation)
+            state.stale.remove(memo.generation)
         }
     }
+
+    /// Entry and memo registrations that have not fired or been cancelled (tests).
+    var armedRegistrations: Int { entries.values.count { !$0.registration.isEnded } + memos.values.count { !$0.registration.isEnded } }
 }

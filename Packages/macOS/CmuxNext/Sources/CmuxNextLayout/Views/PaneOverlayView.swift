@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 import QuartzCore
@@ -109,7 +110,7 @@ final class PaneOverlayView: NSView {
     /// The ring's strength (`AttentionHighlightLook`, Debug Settings; cx-epgo).
     private var attentionLook = AttentionHighlightLook.tunable.defaultValue
     /// One observation of the look is registered at a time.
-    private var observesAttentionLook = false
+    private var attentionLookRegistration: CancellableTracking.Held? // the Debug attention look's tracking; ends with the view
     private var borderStyle = Border(shows: false)
     private var dimFill = DimFill.pane
     private var excluded: [CGRect] = []
@@ -396,17 +397,16 @@ final class PaneOverlayView: NSView {
     /// Reads the highlight look and applies a Debug Settings change once,
     /// without replaying the ring's animation (no polling).
     private func observedAttentionLook() -> AttentionHighlightLook {
-        guard !observesAttentionLook else { return attentionLook }
-        observesAttentionLook = true
-        return withObservationTracking {
-            AttentionHighlightLook.tunable.value
-        } onChange: { [weak self] in
+        guard attentionLookRegistration == nil else { return attentionLook }
+        let (look, registration) = CancellableTracking.track { AttentionHighlightLook.tunable.value } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.attentionLookChanged() }
         }
+        attentionLookRegistration = registration.held
+        return look
     }
 
     private func attentionLookChanged() {
-        observesAttentionLook = false
+        attentionLookRegistration = nil
         attentionLook = observedAttentionLook()
         if attentionMark != nil, attentionSettings.drawsRing {
             Motion.feedback.transaction(.focus) { attention.opacity = Motion.attentionRestingOpacity(attentionSettings, look: attentionLook) }

@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7f6d9b6c0fae8f9423af1937831da6cf74843f587194c4165f9645e980746e77";
+pub const ir_sha256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -8297,6 +8297,7 @@ pub const MoveTabToSplitRequest = struct {
     edge: []const u8,
     keep_focus: ?bool = null,
     pane: Id,
+    pane_id: wire.Field([]const u8) = .absent,
     ratio: wire.Field(f32) = .absent,
     respawn: wire.Field(SplitRespawn) = .absent,
     /// Atomic split sizing policy applied in the same layout commit (even or halve).
@@ -8321,6 +8322,7 @@ pub fn moveTabToSplit(client: anytype, request: MoveTabToSplitRequest) !wire.Dec
             .capability = "tab-drag-v1",
             .fields = &.{
                 .{ .name = "keep_focus", .since = 12, .capability = "tab-split-keep-focus-v1" },
+                .{ .name = "pane_id", .since = 12, .capability = "tab-split-client-pane-v1" },
                 .{ .name = "respawn", .since = 12, .capability = "tab-split-respawn-v1" },
                 .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
             },

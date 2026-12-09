@@ -52,6 +52,8 @@ public final class BrowserHistoryWriter {
     /// History changes seen (one per page change with an address, and the page as it was handed over), and the
     /// count the last finished write covered: a change not written yet makes the next leave flush the page.
     private var changes = 1, written = 0
+    /// The last send was refused (no daemon to take it): the next leave tries again, also for a page hidden since.
+    private var refused = false
     private var cancelled = false
 
     /// Starts writing `page`'s history after each change, waiting `delay`; `recorded` is what the daemon holds.
@@ -85,10 +87,10 @@ public final class BrowserHistoryWriter {
         updateLeave()
     }
 
-    /// Whether the next leave flushes this page: shown now or since the last leave, a change not written yet, or a
-    /// leave's flush still running.
+    /// Whether the next leave flushes this page: shown now or since the last leave, a change not written yet, a
+    /// send that was refused, or a leave's flush still running.
     private func updateLeave() {
-        let wants = !cancelled && (shown || shownSinceLeave || changes != written || leaving != nil)
+        let wants = !cancelled && (shown || shownSinceLeave || changes != written || refused || leaving != nil)
         BrowserHistoryLeaveFlush.set(self, wants: wants, center: center)
     }
 
@@ -149,9 +151,10 @@ public final class BrowserHistoryWriter {
     /// Writes `session`, which holds the page's changes up to `through`: once written (or the same as the daemon's),
     /// those changes no longer make a leave flush the page.
     private func write(_ session: BrowserSavedSession, through: Int) async {
-        // A refused send leaves the changes unwritten: the next leave tries again.
-        guard await write(session) else { return }
-        written = max(written, through)
+        // A refused send leaves the changes unwritten, and a leave's measured scroll position unsent: the next leave
+        // tries again, also when the page has no change since (a leave's flush of a page shown and hidden again).
+        refused = !(await write(session))
+        if !refused { written = max(written, through) }
         updateLeave()
     }
 

@@ -11,7 +11,7 @@
     "target_set": "macos-arm64",
     "linux_target_set": "linux",
     "lto": "fat",
-    "release_profile_main": "release",
+    "release_profile_main": "nightly",
     "release_profile": "nightly",
     "build_cmux_rd": true
   },

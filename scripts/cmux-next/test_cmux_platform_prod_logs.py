@@ -977,6 +977,13 @@ class NeverBoundTests(unittest.TestCase):
         for msg in ("cloud.create.submit", "cloud.start.submit", "cloud.start.trace"):
             self.assertIn(msg, logs.PLATFORM_MSGS)
 
+    def test_a_spare_read_keeps_the_repause_and_spare_lines(self):
+        """A read of a spare that never turned ready (production 2026-12-06 06:02Z) dropped 10
+        cloud.machine.inbound_repause_confirmed lines as unlisted (cmux-platform CloudCore.ts, CloudDO.ts)."""
+        for msg in ("cloud.machine.inbound_repause_confirmed", "cloud.spare.restarting", "machines.spare.settle",
+                    "machines.spare.running", "machines.spare.fill"):
+            self.assertIn(msg, logs.PLATFORM_MSGS)
+
     def test_a_mesh_503_keeps_its_op_kind_and_type(self):
         """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
         `mesh.authority.unavailable` with which authority call failed and how (Mesh.ts hubFailure kinds)."""

@@ -24,6 +24,21 @@ struct WebMediaPolicyTests {
         let maximumBytes: Int
         let timeoutSeconds: Int
         let cases: [Case]
+        let local: Local
+    }
+
+    struct LocalCase: Decodable {
+        let src: String
+        let plays: Bool
+        let denied: Bool
+    }
+
+    struct Local: Decodable {
+        let videoExtensions: [String]
+        let deniedFolders: [String]
+        let home: String
+        let roots: [String]
+        let cases: [LocalCase]
     }
 
     static func policy() throws -> Policy {
@@ -61,6 +76,23 @@ struct WebMediaPolicyTests {
     @Test func everyHopIsAnEgressHost() {
         for host in WebMedia.rawHops.union(WebMedia.attachmentHops) {
             #expect(CmuxEgress.verdict(host) == .listed, "\(host)")
+        }
+    }
+
+    /// Lawrence, 2026-12-05: "like if the agent sends me a video". A video file an agent names on this Mac (a
+    /// recording it just made, a path, a `file://` link) plays with no click in every chat pane, by one rule.
+    @Test func everyLocalVideoIsDecidedAsThePolicyFileSays() throws {
+        let local = try Self.policy().local
+        #expect(WebMedia.localVideoExtensions == Set(local.videoExtensions))
+        #expect(WebMedia.deniedFolders == local.deniedFolders)
+        #expect(local.cases.count >= 10)
+        for c in local.cases {
+            let plays = WebMedia.localVideo(c.src, home: local.home, roots: local.roots)
+            #expect((plays != nil) == c.plays, "plays \(c.src): \(String(describing: plays))")
+            let denied = WebMedia.localPath(c.src, home: local.home).map { WebMedia.isDenied($0, home: local.home) } ?? false
+            #expect(denied == c.denied, "denied \(c.src)")
+            // A video that plays is always inside a root and never denied.
+            if let plays { #expect(local.roots.contains { plays == $0 || plays.hasPrefix($0 + "/") }, "\(plays)") }
         }
     }
 

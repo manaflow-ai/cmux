@@ -15,7 +15,7 @@ extension AppServices {
     /// of another machine's workspace that runs here (cx-whr7: the page
     /// notice sits under a Chromium page's child window; the chip does not).
     func browserMachineBadge(key: String, url: URL?) -> (text: String, help: String)? {
-        CloudFrontedChats.browserOmnibarBadge(key: key, url: url, services: self)
+        CloudChatFocus.browserOmnibarBadge(key: key, url: url, services: self)
     }
 
     /// The daemon of browser tab `key`: its record's, else the pane that

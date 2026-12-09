@@ -87,6 +87,81 @@ fn a_relative_path_is_refused() {
     assert!(admit(&g, "vm-1", 0, "fs.read", &json!({})).is_err());
 }
 
+/// #76637 replaced `out[key] = ...` (which panics on a non-object `Value`) with `.get()` and
+/// `as_object_mut()`: params that are not an object, or lack the path field, are refused with
+/// [`NOT_GRANTED`], never a panic; a good call keeps its other fields and gets the resolved path.
+#[test]
+fn non_object_or_missing_path_params_are_refused_not_a_panic() {
+    let t = tree();
+    let g = grants(&t, None);
+    let path = t.granted.join("a.txt").to_string_lossy().into_owned();
+    let shapes = [
+        Value::Null,
+        json!(true),
+        json!(7),
+        json!(path),
+        json!([path]),
+        json!([{"path": path}]),
+        json!({}),
+        json!({"root": path}),
+        json!({"path": null}),
+        json!({"path": 7}),
+        json!({"path": [path]}),
+        json!({"path": {"path": path}}),
+    ];
+    for &action in READ_ACTIONS {
+        let key = path_key(action).unwrap();
+        for params in &shapes {
+            // `{"root": a.txt}` names the path a glob or grep reads: that one is a good call.
+            if params.get(key).is_some_and(Value::is_string) {
+                continue;
+            }
+            let got = admit(&g, "vm-1", 0, action, params);
+            let (code, _) = got.unwrap_err();
+            assert_eq!(code, NOT_GRANTED, "{action} {params}");
+        }
+    }
+
+    let resolved = t.granted.join("sub/b.txt");
+    let asked = t.granted.join("sub/../sub/b.txt");
+    let params = json!({"path": asked.to_string_lossy(), "limit": 3});
+    let out = admit(&g, "vm-1", 0, "fs.read", &params).unwrap();
+    let fields = out.as_object().expect("admitted params are an object");
+    assert_eq!(fields["path"], resolved.to_string_lossy().as_ref());
+    assert_eq!(fields["limit"], 3);
+    assert_eq!(fields.len(), 2);
+    let glob = json!({"root": t.granted.to_string_lossy(), "pattern": "*.txt"});
+    let out = admit(&g, "vm-1", 0, "fs.glob", &glob).unwrap();
+    assert_eq!(out["root"], t.granted.to_string_lossy().as_ref());
+    assert_eq!(out["pattern"], "*.txt");
+}
+
+/// The `as_object_mut()` refusal itself: params that are not an object are refused with
+/// [`NOT_GRANTED`]. Indexing (`out[key] = ...`, before #76637) panics on every one of these, so
+/// this test fails if the code goes back to it.
+#[test]
+fn with_resolved_path_refuses_params_that_are_not_an_object() {
+    let resolved = Path::new("/granted/a.txt");
+    let shapes = [json!(true), json!(7), json!("/granted/a.txt"), json!([]), json!([{"path": 1}])];
+    for params in shapes {
+        let call = || with_resolved_path("fs.read", &params, "path", resolved);
+        let got = std::panic::catch_unwind(call)
+            .unwrap_or_else(|_| panic!("{params} panicked instead of being refused"));
+        let (code, message) = got.expect_err(&format!("{params} was admitted"));
+        assert_eq!(code, NOT_GRANTED, "{params}");
+        assert!(message.contains("fs.read params must be an object"), "{params}: {message}");
+    }
+    assert_eq!(
+        with_resolved_path("fs.read", &Value::Null, "path", resolved).unwrap(),
+        json!({"path": "/granted/a.txt"})
+    );
+    assert_eq!(
+        with_resolved_path("fs.grep", &json!({"root": "x", "pattern": "p"}), "root", resolved)
+            .unwrap(),
+        json!({"root": "/granted/a.txt", "pattern": "p"})
+    );
+}
+
 #[test]
 fn an_expired_or_revoked_grant_stops_the_next_call() {
     let t = tree();

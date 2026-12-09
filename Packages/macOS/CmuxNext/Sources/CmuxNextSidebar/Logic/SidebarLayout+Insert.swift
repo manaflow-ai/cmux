@@ -41,8 +41,8 @@ nonisolated extension SidebarLayout {
         }
         let row = SidebarLayoutChange.RowRef(ws, height: base.resolved(for: o).height(for: content), treeFold: content.treeFold)
         let op = SidebarLayoutChange.Insert(section: .init(section), node: k, workspace: row, nodes: beside, pending: later,
-                                            active: o.activeWorkspaceID?.rawValue)
-        guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1 + beside.count, to: &self,
+                                            active: o.activeWorkspaceID?.rawValue, keycaps: !o.keycaps.isEmpty)
+        guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1 + beside.count, earlier: true, to: &self,
                                                                    content: { $0 == ws.id ? content : nil }) else { return false }
         SidebarPerfCounters.add(.layoutRows)
         return true
@@ -55,8 +55,8 @@ nonisolated extension SidebarLayout {
     /// is not its node's own row at the top level of the section in node order.
     mutating func removeLoose(_ removal: SidebarRowRemoval, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> Bool {
         let op = SidebarLayoutChange.Remove(section: .init(removal.section), node: removal.node, workspace: .init(removal.workspace),
-                                            active: o.activeWorkspaceID?.rawValue)
-        guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1, to: &self, content: { _ in nil }) else { return false }
+                                            active: o.activeWorkspaceID?.rawValue, keycaps: !o.keycaps.isEmpty)
+        guard SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1, earlier: true, to: &self, content: { _ in nil }) else { return false }
         SidebarPerfCounters.add(.layoutRows)
         return true
     }

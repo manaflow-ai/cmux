@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "7f6d9b6c0fae8f9423af1937831da6cf74843f587194c4165f9645e980746e77" as const;
+export const SDK_IR_SHA256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -2093,6 +2093,10 @@ export const COMMAND_METADATA = {
       "keep_focus": {
         "since": 12,
         "capability": "tab-split-keep-focus-v1"
+      },
+      "pane_id": {
+        "since": 12,
+        "capability": "tab-split-client-pane-v1"
       },
       "respawn": {
         "since": 12,
@@ -26400,6 +26404,17 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "ref",
             "name": "Id"
+          }
+        },
+        "pane_id": {
+          "capability": "tab-split-client-pane-v1",
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "string"
           }
         },
         "ratio": {
