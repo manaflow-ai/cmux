@@ -6087,7 +6087,7 @@ jobs:
       contents: read
       actions: read
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-3.md
-    runs-on: *shared-runs-on-13
+    runs-on: *shared-runs-on-10
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -6500,7 +6500,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: *shared-runs-on-13
+    runs-on: *shared-runs-on-10
     continue-on-error: true
     strategy:
       fail-fast: false
