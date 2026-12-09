@@ -9,8 +9,10 @@
 //! too (not installed) gets no watch: watching further up would be `$HOME`, where every
 //! dotfile saved by rename wakes the daemon. It is found at the next settings change or start.
 //!
-//! macOS and the rest: kqueue vnode watches (`record_watch::DirWatch`), entries only. Linux:
-//! inotify (`quiet_dirs`), which also reports a file changed in place.
+//! macOS and the other Unix systems: kqueue vnode watches (`record_watch::DirWatch`), entries
+//! only. Linux: inotify (`quiet_dirs`), which also reports a file changed in place. Windows:
+//! notify's watcher (ReadDirectoryChangesW), which reports every change of the folder, as
+//! inotify does.
 
 use super::super::harness_watch::{WakeTx, wake};
 use std::path::PathBuf;
@@ -39,8 +41,10 @@ pub(super) struct DesktopWatch {
     armed: Vec<PathBuf>,
     #[cfg(target_os = "linux")]
     live: Option<crate::quiet_dirs::QuietDirs>,
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
     live: Option<crate::agent_host::record_watch::DirWatch>,
+    #[cfg(not(unix))]
+    live: Option<notify::RecommendedWatcher>,
 }
 
 impl DesktopWatch {
@@ -73,13 +77,40 @@ impl DesktopWatch {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn start(dirs: &[PathBuf], signal: WakeTx) -> Option<crate::agent_host::record_watch::DirWatch> {
     if dirs.is_empty() {
         return None;
     }
     // True (no more events wanted) once the loop is gone.
     crate::agent_host::record_watch::DirWatch::start(dirs, move || !wake(&signal))
+}
+
+/// Windows has no kqueue (`record_watch` is Unix-only): notify's watcher on each folder, which
+/// wakes the loop on any change in it.
+#[cfg(not(unix))]
+fn start(dirs: &[PathBuf], signal: WakeTx) -> Option<notify::RecommendedWatcher> {
+    use notify::Watcher as _;
+    if dirs.is_empty() {
+        return None;
+    }
+    let watcher = notify::recommended_watcher(move |_: notify::Result<notify::Event>| {
+        let _ = wake(&signal);
+    });
+    let mut watcher = match watcher {
+        Ok(watcher) => watcher,
+        Err(e) => {
+            tracing::warn!("desktop sessions watch cannot start: {e}");
+            return None;
+        }
+    };
+    for dir in dirs {
+        if let Err(e) = watcher.watch(dir, notify::RecursiveMode::NonRecursive) {
+            tracing::warn!("desktop sessions watch cannot watch {}: {e}", dir.display());
+            return None;
+        }
+    }
+    Some(watcher)
 }
 
 #[cfg(target_os = "linux")]
