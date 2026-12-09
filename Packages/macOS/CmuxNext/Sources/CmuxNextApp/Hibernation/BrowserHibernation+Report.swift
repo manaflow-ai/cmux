@@ -16,6 +16,12 @@ extension BrowserHibernation {
             let discards = setting.isEnabled && HibernationPlanner.discardsOnItsOwn(setting, agentOpened: opened)
             let planned = opened && !setting.discardsAutomatically ? HibernationPlanner.agentPageSetting(setting) : setting
             let threshold = discards ? HibernationPlanner.threshold(planned, pressure: pressure) : nil
+            // When the timeout takes it: the plan's own answer for this page alone (Rust `tab_discard_plan`), so
+            // the focus credit counts (each show in the last hour, the creation's included, pushes the
+            // deadline back a sixth of the timeout per doubling): 0 when due now, null when it never is.
+            let facts = cache.browsers[key].flatMap { entry in hidden.map { candidate(key, entry: entry, hiddenFor: $0, now: now) } }
+            let plan = discards ? facts.map { HibernationPlanner.plan(setting, pressure: pressure, candidates: [$0]) } : nil
+            let dueIn = plan.flatMap { plan in plan.due.contains(key) ? 0 : (plan.exemptions[key] == nil ? plan.nextCheck : nil) }
             var fields: [String: CmuxNextSettings.JSONValue] = [
                 "key": .string(key),
                 "phase": .string(String(describing: cache.lifecycle.phase(key))),
@@ -25,7 +31,8 @@ extension BrowserHibernation {
                 "exemption": exemptions[key].map { .string($0.rawValue) } ?? .null,
                 "hidden_s": hidden.map(number) ?? .null,
                 "threshold_s": threshold.map(number) ?? .null,
-                "due_in_s": threshold.flatMap { limit in hidden.map { number(limit - $0) } } ?? .null,
+                "due_in_s": dueIn.map(number) ?? .null,
+                "plan_exemption": plan?.exemptions[key].map { .string($0.rawValue) } ?? .null,
                 "frozen": .bool(frozen.contains(key)),
                 "neighbor": .bool(awakeNeighbors.contains(key)),
                 "leased": .bool(leased.contains(key)),

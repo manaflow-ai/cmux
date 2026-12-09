@@ -33,6 +33,24 @@ import Testing
         #expect(plan.nextCheck.map { abs($0 - 60) < 1e-6 } == true)
     }
 
+    /// cmux#76601's look: seven script-opened tabs, each shown once as it was made, were still loaded
+    /// after 11 idle minutes with no `browser.hibernation` written. Not a lost mark: the show is focus
+    /// credit (a sixth of the 10 minute agent timeout per doubling, 100 s for one show), so such a page
+    /// goes at 700 s hidden, not 600 s, and `browser.hibernation` now reports that deadline.
+    @Test func anAgentPageShownOnceGoesAfterItsFocusCredit() {
+        var shownOnce = page("agent", minutes: 670.0 / 60, focus: 1)
+        shownOnce.agentOpened = true
+        let unset = BrowserHibernationSetting.fallback
+        let early = HibernationPlanner.plan(unset, pressure: .normal, candidates: [shownOnce])
+        #expect(early.due.isEmpty)
+        #expect(early.nextCheck.map { abs($0 - 30) < 1e-6 } == true, "due at 700 s: \(String(describing: early.nextCheck))")
+        shownOnce.hiddenFor = 701
+        #expect(HibernationPlanner.plan(unset, pressure: .normal, candidates: [shownOnce]).due == ["agent"])
+        var person = shownOnce
+        person.agentOpened = false
+        #expect(HibernationPlanner.plan(unset, pressure: .normal, candidates: [person]).due.isEmpty, "the person's page only freezes")
+    }
+
     /// Fifty tabs past the timeout do not all close in one pass: a few go, then the next pass.
     @Test func neverAllAtOnce() {
         let candidates = (0..<50).map { page("t\($0)", minutes: 40 + Double($0)) }
