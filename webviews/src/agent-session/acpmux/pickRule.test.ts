@@ -245,5 +245,7 @@ test("the reasoning chip keeps acpmux's refused level", () => {
 test("picker, Settings and onboarding read one verdict for the same health row", () => {
   const row = { id: "claude", path: "/bin/claude", auth: "signedIn" as const, verdict: "ready" as const };
   expect(installedHere(false, row)).toBe(true);
-  expect(trailingFor({ id: row.id, name: "Claude", auth: row.auth, offersSignIn: true, icon: null, verdict: row.verdict })).toBe("none");
+  expect(
+    trailingFor({ id: row.id, name: "Claude", auth: row.auth, offersSignIn: true, icon: null, verdict: row.verdict }),
+  ).toBe("none");
 });
