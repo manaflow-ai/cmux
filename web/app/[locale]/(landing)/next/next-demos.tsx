@@ -1,4 +1,5 @@
 import { withNextEditionName } from "@/app/lib/next-edition";
+import { DemoChapters, type Keycap } from "./demo-chapters";
 import { DesktopStage } from "./desktop-stage";
 import { StageWindows, type StageWindow } from "./stage-windows";
 
@@ -28,6 +29,27 @@ const WALLPAPERS = {
   use: ["/next/live/dahl-cloud-study.avif", "center 45%"],
   sessions: ["/next/live/bierstadt-storm-rockies.avif", "center 30%"],
 } as const;
+
+// When each feature of the first demo is on screen in demo.mp4 (31 s): the
+// New Tab composer, the ⌘D / ⇧⌘D splits, Codex in a terminal, the model
+// picker, the Chrome extensions page, then browsing while the agent answers.
+const CMD: Keycap = { symbol: "⌘", name: "command" };
+const SHIFT: Keycap = { symbol: "⇧", name: "shift" };
+const SPLIT_CHAPTERS: { key: string; at: number; shortcuts?: Keycap[][] }[] = [
+  { key: "ask", at: 0, shortcuts: [[CMD, { symbol: "T" }]] },
+  {
+    key: "split",
+    at: 2.5,
+    shortcuts: [
+      [CMD, { symbol: "D" }],
+      [SHIFT, CMD, { symbol: "D" }],
+    ],
+  },
+  { key: "terminal", at: 6 },
+  { key: "models", at: 10 },
+  { key: "extensions", at: 16 },
+  { key: "keepGoing", at: 24 },
+];
 
 // One recording fills the 920x540 window space; two share it, Computer Use
 // in the top-left corner and Browser Use in the bottom-right.
@@ -88,12 +110,20 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
   const name = withNextEditionName;
   return (
     <div className="space-y-16 sm:space-y-20">
-      <DemoRow
-        copy={split}
-        wallpaper={WALLPAPERS.split}
-        label={name(split.label)}
-        windows={single("demo", name(split.label))}
-      />
+      <DemoChapters
+        title={split.title}
+        body={split.body}
+        chapters={SPLIT_CHAPTERS.map((chapter) => ({ ...chapter, ...split.points[chapter.key] }))}
+      >
+        <DesktopStage
+          wallpaper={WALLPAPERS.split[0]}
+          wallpaperPos={WALLPAPERS.split[1]}
+          label={name(split.label)}
+          windows
+        >
+          <StageWindows windows={single("demo", name(split.label))} />
+        </DesktopStage>
+      </DemoChapters>
       <DemoRow
         copy={chief}
         wallpaper={WALLPAPERS.chief}

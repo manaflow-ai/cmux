@@ -3559,33 +3559,33 @@
       "docsLink": "Les dokumentasjonen",
       "showcases": {
         "split": {
-          "title": "Agenter, terminaler og nettlesere i ett vindu",
-          "body": "Start hva som helst fra composeren i en ny fane, og del det opp ved siden av det du jobber med.",
+          "title": "Ett vindu. Alle agenter.",
+          "body": "Spør, del, kjør og surf uten å forlate det.",
           "label": "cmux: et spørsmål til en agentchat, deretter en terminal og en nettleser i delinger",
           "points": {
-            "chats": {
-              "title": "Agentchatter",
-              "body": ": Claude Code, Codex, OpenCode og Pi, hver med sin egen modell og innsats"
+            "ask": {
+              "title": "Spør om hva som helst",
+              "body": "Skriv i en ny fane, så tar en agent det derfra."
             },
-            "terminals": {
-              "title": "Ghostty-terminaler",
-              "body": ": kjør hvilken som helst CLI-agent som den er, for eksempel codex --yolo"
+            "split": {
+              "title": "Del opp",
+              "body": "⌘D åpner et panel til høyre, ⇧⌘D under."
             },
-            "browser": {
-              "title": "Chromium-faner",
-              "body": ": med Chrome-utvidelsene, historikken og innloggingene dine"
+            "terminal": {
+              "title": "Hvilken som helst CLI",
+              "body": "Codex, Claude Code eller hva som helst i en Ghostty-terminal."
             },
-            "splits": {
-              "title": "Delinger",
-              "body": ": ⌘D deler til høyre, ⇧⌘D deler nedover"
+            "models": {
+              "title": "Velg modellen",
+              "body": "Opus, Gemini eller GPT, valgt per chat."
             },
-            "columns": {
-              "title": "Rullende kolonner",
-              "body": ": kolonner i Niri-stil, skjermer og rom (Spaces)"
+            "extensions": {
+              "title": "Utvidelsene dine",
+              "body": "Ekte Chromium-faner med Chrome-utvidelsene dine."
             },
-            "rings": {
-              "title": "Varslingsringer",
-              "body": ": en blå prikk i sidepanelet når en agent trenger deg"
+            "keepGoing": {
+              "title": "Fortsett",
+              "body": "Agenten fortsetter å svare mens du surfer."
             }
           }
         },
