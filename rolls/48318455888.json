@@ -1,0 +1,14 @@
+{
+  "production": {
+    "commit": "aa9bb20da712fb5a4dff2f9951e903626f071880",
+    "run": "https://github.com/manaflow-ai/cmux/actions/runs/48320369829",
+    "deploy": "success",
+    "product_smoke": "success",
+    "boot_image": "cloud-native-auto-4b33be5d-48318455888-1",
+    "smoke_done_at": "2026-12-09T14:31:32Z",
+    "green": true,
+    "superseded": false
+  },
+  "rolled_back": false,
+  "rollback": null
+}
