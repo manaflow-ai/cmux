@@ -11,7 +11,8 @@ fn terminal_theme_has_no_action_or_string() {
     for id in ["terminal.setTheme", "terminal.clearTheme"] {
         assert!(find(id).is_none(), "{id} is still an action");
     }
-    let titled: Vec<_> = actions().filter(|a| a.title.en.contains("Terminal Theme")).map(|a| a.id).collect();
+    let titled: Vec<_> =
+        actions().filter(|a| a.title.en.contains("Terminal Theme")).map(|a| a.id).collect();
     assert!(titled.is_empty(), "actions still titled Terminal Theme: {titled:?}");
     let keys: Vec<_> = strings::entries()
         .filter(|(_, key, _)| key.starts_with("action.terminal.") && key.contains("Theme"))
@@ -23,7 +24,10 @@ fn terminal_theme_has_no_action_or_string() {
 #[test]
 fn palette_theme_actions_are_workspace_and_space_only() {
     let mut ids: Vec<_> = actions()
-        .filter(|a| a.surfaces & PALETTE != 0 && (a.id.ends_with(".setTheme") || a.id.ends_with(".clearTheme")))
+        .filter(|a| {
+            a.surfaces & PALETTE != 0
+                && (a.id.ends_with(".setTheme") || a.id.ends_with(".clearTheme"))
+        })
         .map(|a| a.id)
         .collect();
     ids.sort_unstable();

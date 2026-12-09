@@ -315,7 +315,11 @@ fn run_acp_daemon(exe: &Path, home: &Path, socket: &Path, args: &[&str]) -> Resu
     let said = String::from_utf8_lossy(&output.stderr);
     let reason = said.lines().rev().find(|line| !line.trim().is_empty()).map(str::trim);
     Err(match reason {
-        Some(line) => format!("{what} exited with {}: {}", output.status, line.chars().take(300).collect::<String>()),
+        Some(line) => format!(
+            "{what} exited with {}: {}",
+            output.status,
+            line.chars().take(300).collect::<String>()
+        ),
         None => format!("{what} exited with {}", output.status),
     })
 }

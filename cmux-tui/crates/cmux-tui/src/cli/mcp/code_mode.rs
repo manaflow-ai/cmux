@@ -650,7 +650,9 @@ fn exec_mode(
                     Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
                     }
-                    Request::Call { name, arguments } if name.as_str() == super::render_tool::NAME => {
+                    Request::Call { name, arguments }
+                        if name.as_str() == super::render_tool::NAME =>
+                    {
                         super::render_tool::shown(arguments)
                     }
                     _ => None,
