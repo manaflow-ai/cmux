@@ -255,6 +255,7 @@ extension SidebarListViewComponents {
             drag.docGeometry?.outline = (indent, inset, indentWidth)
         }
         guard let geometry = drag.docGeometry else { return }
+        holdOrigin(drag, geometry: geometry) // before the first move decides: the rows' own place is the drag's
         // The rest shape's centre under the pointer: it does not move when the card morphs (no hit oscillation at a block edge).
         let cardY = drag.morphs || drag.tileSource != nil ? point.y - drag.grabOffsetY * drag.restFrame.height / max(1, drag.lift.frame.height)
             + drag.restFrame.height / 2 : drag.probeCard.midY
