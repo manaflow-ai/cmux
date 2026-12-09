@@ -1,0 +1,421 @@
+{
+  "version": 1,
+  "build": "4822740769501",
+  "notes": "notes/4822740769501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77959,
+      "title": "Panic ratchet base red: read SHA-1's schedule and the mux lane prefix without indexing",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78011,
+      "title": "[new-pane-page/blank-pane-after-tab-drag] A pane keeps no ground for a surface its content no longer names",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77289,
+      "title": "cmux link seed promote --status: show the promote row and next steps (RFD 0206 step 5)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77705,
+      "title": "pr-media: replace a half-made cache clone instead of failing the rename",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76779,
+      "title": "fix nightly-next tick promotion marker",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77916,
+      "title": "base red: resolve-dispatch-ref answers its own branch without the API; lipo verifies one arch per call",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77965,
+      "title": "webviews: motion-scale fallbacks match the scale again (nightly webview check red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77960,
+      "title": "wire lockstep: name the Cloud v1 methods #76577 retired as known gaps",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77994,
+      "title": "webviews: clear the 16 typecheck errors that turn the nightly's webview checks red",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77985,
+      "title": "tests: test_nightly_universal_build follows the nightly-only label, the rc runner arm and arm64-only nightlies",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77981,
+      "title": "chat-move readback: a chat the copy starts on Cloud's own harness is the rig's, named so",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77864,
+      "title": "loop: lease warm slots as fleet dev builds; slots at rest follow latest-ish feat-cmux-next",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77947,
+      "title": "whats-new: give four highlights the docs link the digest requires",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77914,
+      "title": "mobile Worker: ask for a production deploy with the link-quality telemetry keys",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77943,
+      "title": "collate-agents: the seed repos commit with a bench identity (pool workers have none)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77930,
+      "title": "fix(web): relock reads its entry and repo root without Bun-only import.meta fields",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77949,
+      "title": "owner notice: a coordinator session carrying the area tag is a stand-in, not told",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77915,
+      "title": "cmux-app-host: regenerate generated files and merged schema (app platform base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77961,
+      "title": "perf(sidebar): a held open workspace group reads the row geometry once per pass, not once per member",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77974,
+      "title": "fix(next new tab): a New Tab page a person used gives no kept picture",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77876,
+      "title": "CmuxMobileKit Linux projection: keep the CmuxSurfaceLatency package",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77971,
+      "title": "perf(sidebar): the saved sidebar snapshot is converted off the main thread by default (CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN=0 turns that off)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77895,
+      "title": "ci: the hosted-runner guard reads hosted_light_policy.py when the ci-infra pin carries it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77967,
+      "title": "[daemon-writes/window-record-checked-index] cmux-tui: a window record's snapshot and change are written by checked access",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77923,
+      "title": "[terminal/first-frame-no-size-ahead] A new terminal's first picture has its pane's size when a second split comes at once",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76301,
+      "title": "iPhone link: what a transport fix should move, sent through the telemetry uplink (new latency_window keys)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76301/connection-status-ui-test.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77795,
+      "title": "fix(next resize keys): a Resize key between two columns moves their divider under the Shell style (Swift step)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77819,
+      "title": "[base-tests/chief-fixture-import] app tests: the chief fixture imports the module that holds HomeChiefAvatar",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77855,
+      "title": "fix(mobile): reauthenticate links after missed revocations",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77907,
+      "title": "measure: reload-swift-edit-profile.sh expands RUNS with the + form (bash 3.2 arrays guard, red on every fast gates since #77567)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 55171,
+      "title": "WIP: automatic checkpoint (SessionEnd)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/55171/hv-3625ab885bb0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77945,
+      "title": "[sidebar-drag-perf/lift-base-splice] a group's lift takes its rows out of the shown layout: no row of the list is laid out again",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77905,
+      "title": "[settings-first-frame/first-return-owes-a-frame] the kept Settings page's first return to a window owes its frame",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77854,
+      "title": "fix(next settings): the first open of Settings shows its values, not controls greyed at their defaults",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77882,
+      "title": "cmux NEXT: drop CEF 159's WebUI code cache pak, -3.7 MB installed (CMUX-570)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74872,
+      "title": "Run stale_agent_prs.py from cmux-ci instead of this repo",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77213,
+      "title": "tailnet move job: run every tailnet node as a process, no docker",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77624,
+      "title": "acpmux gh-read: one deadline for the whole read, and exit when its caller is gone",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77881,
+      "title": "sidebar: a pinned group can be dropped between two pinned workspaces",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77880,
+      "title": "[sidebar-dnd/pinned-group-gap] fix: a row held in a pinned group opens its gap there",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77893,
+      "title": "perf(sidebar): ask the row chip rule once per state by default, Rust calls per full sidebar reload 1,552 → 52 at 1,516 rows",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77897,
+      "title": "[new-pane-page/boot-box-knows-trust] New Tab boot frame: no box where the page's trust card will push the composer",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77892,
+      "title": "perf(sidebar): lifting the last open workspace group makes no row view per member",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72729,
+      "title": "CMUX-570 Pack cold-page stylesheets",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72729/hv-0bb3be7c4f31-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77902,
+      "title": "sidebar: a row dragged back to its place at a group's end stays there; the last member gives way at its midpoint",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77891,
+      "title": "fix(next): a web page stays under its kept toolbar through a run of tab switches",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77847,
+      "title": "ci(changed-tests): the full-tree checkout widens the sparse set (pin PRs went red with FileNotFoundError)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77888,
+      "title": "fix(next new tab): a kept page picture lies on the live page, row for row",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77887,
+      "title": "fix(next): a closed New Tab page goes back to its pool at rest, not in the Close Tab key's turn",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77809,
+      "title": "fix(next): New Browser Tab keeps the letters typed before the daemon's reply",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77520,
+      "title": "cmux next: Helium Browser More submenus, section headers, and omnibar zoom pill",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77885,
+      "title": "measure: settings-switch-ax opens Settings through settings.open",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75572,
+      "title": "ci: size the cmux-tui compile bound even when the seed left no target",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72657,
+      "title": "Measure the shipped app FFI dylib",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77815,
+      "title": "sidebar: a Pin or Unpin that moves no row shows its pin mark at once",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77830,
+      "title": "Restore Swift compilation of the scroll edge fade",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77830/hv-5d559643e51e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77793,
+      "title": "cloud chat proof: a timed-out owner stop fails, then the owner's own process is stopped",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77789,
+      "title": "cloud-chat-proof: retry the model stub install inside a 300 s window and keep the last try's reason",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75271,
+      "title": "Session Info: machine menu opens at the row again; full-size laptop glyph",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75271/hv-edf7cc9a4410-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77791,
+      "title": "ci: isolate RFD 0135 gate deadline from stale ledgers",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77871,
+      "title": "feat(chrome): add Divided Bare hierarchy and bottom hairline to Shell omnibar",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76237,
+      "title": "ios: swipe right on the Chief tab opens Teams again",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76237/reply-chief.mp4",
+      "source": "manual",
+      "note": "10 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77781,
+      "title": "ci: retry transient GitHub OIDC token fetches",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77651,
+      "title": "perf-cron: a stored part's rows name the fleet step that measured them",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77828,
+      "title": "measure: read Settings > General for the Start Agent from Any App switch (goal agent-shortcut-found)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77342,
+      "title": "perf: avoid apt dependency install when deps are present",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77863,
+      "title": "Chief: a link card's URL reaches the Chief's log and turn",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    }
+  ]
+}
