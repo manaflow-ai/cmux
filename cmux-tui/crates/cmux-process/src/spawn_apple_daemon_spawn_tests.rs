@@ -135,6 +135,7 @@ fn clear_darwin_bg_clears_inherited_external_darwin_bg() {
             "--exact",
             "spawn_apple::daemon_spawn::clear_darwin_bg_clears_inherited_external_darwin_bg",
             "--nocapture",
+            "--test-threads=1",
         ])
         .env(ROLE_ENV, "parent")
         .stdin(Stdio::piped())
@@ -142,17 +143,42 @@ fn clear_darwin_bg_clears_inherited_external_darwin_bg() {
         .stderr(Stdio::piped());
     let mut child = helper.spawn().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
-    let mut ready = String::new();
-    reader.read_line(&mut ready).unwrap();
-    assert_eq!(ready.trim(), "READY", "helper did not report ready");
+    let mut skipped = String::new();
+    let mut line = String::new();
+    let mut ready = false;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        if line.trim() == "READY" {
+            ready = true;
+            break;
+        }
+        skipped.push_str(&line);
+    }
+    if !ready {
+        let mut stderr = String::new();
+        child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+        let status = child.wait().unwrap();
+        panic!("helper exited before READY ({status}): stdout={skipped:?} stderr={stderr:?}");
+    }
     // SAFETY: put our unreaped child process into external PRIO_DARWIN_BG (`TASK_POLICY_EXTERNAL`).
     let rc = unsafe {
         libc::setpriority(libc::PRIO_DARWIN_PROCESS, child.id() as libc::id_t, libc::PRIO_DARWIN_BG)
     };
     assert_eq!(rc, 0, "setpriority(PRIO_DARWIN_BG) failed: {}", std::io::Error::last_os_error());
     child.stdin.as_mut().unwrap().write_all(b"GO\n").unwrap();
+    drop(child.stdin.take());
+    // Drain stdout and stderr concurrently so the helper can never block on a full pipe.
+    let stdout_drain = std::thread::spawn(move || {
+        let mut rest = String::new();
+        let _ = reader.read_to_string(&mut rest);
+        rest
+    });
     let mut stderr = String::new();
     child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    let rest_stdout = stdout_drain.join().unwrap_or_default();
     let status = child.wait().unwrap();
-    assert!(status.success(), "helper failed ({status}): {stderr}");
+    assert!(status.success(), "helper failed ({status}): stdout={rest_stdout:?} stderr={stderr:?}");
 }

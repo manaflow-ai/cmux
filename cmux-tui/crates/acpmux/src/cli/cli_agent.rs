@@ -377,6 +377,9 @@ async fn run_prompt(
     mut cancel: oneshot::Receiver<()>,
     tx: &Out,
 ) -> Result<&'static str, String> {
+    let Some((program, args)) = options.command.split_first() else {
+        return Err("cli-agent needs a program".into());
+    };
     let mut prompt = prompt_text(blocks, options.last_block);
     if options.instructions
         && let Ok(text) = std::fs::read_to_string(std::path::Path::new(cwd).join("AGENTS.md"))
@@ -432,48 +435,68 @@ async fn run_prompt(
     // Non-TTY Unix runs use `cmux_process::Command` (zero-fork `posix_spawn` on macOS).
     // `--tty` needs `setsid()` + `ioctl(1, TIOCSCTTY, 0)` so non-shell binaries can open
     // `/dev/tty` on macOS XNU (`POSIX_SPAWN_SETSID` + `addopen(1, slave)` leaves `tty=??`).
-    let (mut child, master) = if cfg!(unix) && !options.tty {
-        #[cfg(unix)]
-        {
-            let mut cmd = cmux_process::Command::new(&options.command[0]);
-            cmd.args(&options.command[1..])
-                .current_dir(cwd)
-                .env("NO_COLOR", "1")
-                .stdout(cmux_process::Stdio::piped())
-                .stderr(cmux_process::Stdio::piped());
-            if options.prompt_arg {
-                cmd.arg(&prompt).stdin(cmux_process::Stdio::null());
-            } else {
-                cmd.stdin(cmux_process::Stdio::piped());
-            }
-            let child = crate::async_spawn::AsyncChild::spawn(&mut cmd, true, "cli-agent")
-                .map_err(|e| format!("starting {}: {e}", options.command[0]))?;
-            (PromptChild::Cmux(child), None)
+    #[cfg(unix)]
+    fn try_spawn_cmux_prompt(
+        program: &str,
+        args: &[String],
+        options: &Options,
+        cwd: &str,
+        prompt: &str,
+    ) -> Result<Option<PromptChild>, String> {
+        if options.tty {
+            return Ok(None);
         }
-        #[cfg(not(unix))]
-        unreachable!()
-    } else {
-        let mut cmd = tokio::process::Command::new(&options.command[0]);
-        cmd.args(&options.command[1..])
+        let mut cmd = cmux_process::Command::new(program);
+        cmd.args(args)
             .current_dir(cwd)
             .env("NO_COLOR", "1")
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::piped());
         if options.prompt_arg {
-            cmd.arg(&prompt).stdin(Stdio::null());
+            cmd.arg(prompt).stdin(cmux_process::Stdio::null());
         } else {
-            cmd.stdin(Stdio::piped());
+            cmd.stdin(cmux_process::Stdio::piped());
         }
-        let master = if options.tty {
-            Some(attach_tty(&mut cmd).map_err(|e| format!("opening a terminal: {e}"))?)
-        } else {
-            cmd.stdout(Stdio::piped());
-            None
-        };
-        let child = cmd.spawn().map_err(|e| format!("starting {}: {e}", options.command[0]))?;
-        // The terminal's other end now lives only in the child: its exit ends the reads.
-        drop(cmd);
-        (PromptChild::Tokio(child), master)
+        let child = crate::async_spawn::AsyncChild::spawn(&mut cmd, true, "cli-agent")
+            .map_err(|e| format!("starting {program}: {e}"))?;
+        Ok(Some(PromptChild::Cmux(child)))
+    }
+    #[cfg(not(unix))]
+    fn try_spawn_cmux_prompt(
+        _program: &str,
+        _args: &[String],
+        _options: &Options,
+        _cwd: &str,
+        _prompt: &str,
+    ) -> Result<Option<PromptChild>, String> {
+        Ok(None)
+    }
+
+    let (mut child, master) = match try_spawn_cmux_prompt(program, args, options, cwd, &prompt)? {
+        Some(child) => (child, None),
+        None => {
+            let mut cmd = tokio::process::Command::new(program);
+            cmd.args(args)
+                .current_dir(cwd)
+                .env("NO_COLOR", "1")
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            if options.prompt_arg {
+                cmd.arg(&prompt).stdin(Stdio::null());
+            } else {
+                cmd.stdin(Stdio::piped());
+            }
+            let master = if options.tty {
+                Some(attach_tty(&mut cmd).map_err(|e| format!("opening a terminal: {e}"))?)
+            } else {
+                cmd.stdout(Stdio::piped());
+                None
+            };
+            let child = cmd.spawn().map_err(|e| format!("starting {program}: {e}"))?;
+            // The terminal's other end now lives only in the child: its exit ends the reads.
+            drop(cmd);
+            (PromptChild::Tokio(child), master)
+        }
     };
     if let Some(mut stdin) = child.take_stdin() {
         // A line-reading program (unii) ignores input without a final newline.
@@ -585,11 +608,11 @@ async fn run_prompt(
             status = exit_rx => status,
         },
     }
-    .map_err(|_| format!("{} was stopped", options.command[0]))?
-    .map_err(|e| format!("waiting for {}: {e}", options.command[0]))?;
+    .map_err(|_| format!("{program} was stopped"))?
+    .map_err(|e| format!("waiting for {program}: {e}"))?;
     if !status.success() {
         let tail = stderr_tail.await.unwrap_or_default();
-        return Err(format!("{} exited with {status}: {tail}", options.command[0]));
+        return Err(format!("{program} exited with {status}: {tail}"));
     }
     Ok("end_turn")
 }
@@ -628,9 +651,12 @@ fn attach_tty(cmd: &mut tokio::process::Command) -> std::io::Result<std::fs::Fil
     }
     // SAFETY: both descriptors are open and nothing else owns them.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    // SAFETY: mark PTY master close-on-exec immediately so concurrent spawns never inherit it.
-    if unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error());
+    // SAFETY: mark both PTY descriptors close-on-exec immediately so concurrent spawns never
+    // inherit them (`std::process::Command`'s dup2 onto fd 1 clears FD_CLOEXEC in the child).
+    for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
     }
     cmd.stdout(Stdio::from(slave));
     // SAFETY: setsid and ioctl are async-signal-safe. The child makes its

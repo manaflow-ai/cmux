@@ -21,8 +21,8 @@ struct OrphanState {
     /// Generation of the active reaper task (`0` when no task is running).
     running_gen: u64,
     next_gen: u64,
-    /// True while the single detached fallback OS reaper thread is draining `pids`.
-    fallback_running: bool,
+    /// Generation of the active fallback OS reaper thread (`0` when none is running).
+    fallback_gen: u64,
 }
 
 /// Process-wide `SIGCHLD`-driven orphan reaper for dropped unwaited [`AsyncChild`] handles.
@@ -62,25 +62,29 @@ impl OrphanQueue {
     /// Spawns at most one detached fallback OS reaper thread to drain `pids` when no live Tokio
     /// runtime reaper task can service them (e.g. drop outside a runtime, or after the runtime
     /// that owned `running_gen` shut down).
-    fn spawn_fallback_thread(&'static self) {
+    fn spawn_fallback_thread(&'static self, my_fb_gen: u64) {
         let spawned =
             std::thread::Builder::new().name("acpmux-orphan-reap".into()).spawn(move || {
-                struct FallbackReset(&'static Mutex<OrphanState>);
+                struct FallbackReset(&'static Mutex<OrphanState>, u64);
                 impl Drop for FallbackReset {
                     fn drop(&mut self) {
                         let mut guard =
                             self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                        guard.fallback_running = false;
+                        if guard.fallback_gen == self.1 {
+                            guard.fallback_gen = 0;
+                        }
                     }
                 }
-                let _reset = FallbackReset(&self.state);
+                let _reset = FallbackReset(&self.state, my_fb_gen);
                 loop {
                     let empty = {
                         let mut guard =
                             self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         reap_ready(&mut guard.pids);
                         if guard.pids.is_empty() {
-                            guard.fallback_running = false;
+                            if guard.fallback_gen == my_fb_gen {
+                                guard.fallback_gen = 0;
+                            }
                             true
                         } else {
                             false
@@ -94,7 +98,9 @@ impl OrphanQueue {
             });
         if spawned.is_err() {
             let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.fallback_running = false;
+            if guard.fallback_gen == my_fb_gen {
+                guard.fallback_gen = 0;
+            }
         }
     }
 
@@ -103,33 +109,35 @@ impl OrphanQueue {
             return;
         }
         let handle = runtime.cloned().or_else(|| tokio::runtime::Handle::try_current().ok());
-        let (still_pending, spawn_gen, need_fallback) = {
+        let (still_pending, spawn_gen, fallback_gen) = {
             let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.pids.push(pid);
             reap_ready(&mut guard.pids);
             if guard.pids.is_empty() {
-                (false, None, false)
+                (false, None, None)
             } else if guard.running_gen == 0 {
                 if handle.is_some() {
                     guard.next_gen = guard.next_gen.wrapping_add(1).max(1);
                     let my_gen = guard.next_gen;
                     guard.running_gen = my_gen;
-                    (true, Some(my_gen), false)
-                } else if !guard.fallback_running {
-                    guard.fallback_running = true;
-                    (true, None, true)
+                    (true, Some(my_gen), None)
+                } else if guard.fallback_gen == 0 {
+                    guard.next_gen = guard.next_gen.wrapping_add(1).max(1);
+                    let my_fb_gen = guard.next_gen;
+                    guard.fallback_gen = my_fb_gen;
+                    (true, None, Some(my_fb_gen))
                 } else {
-                    (true, None, false)
+                    (true, None, None)
                 }
             } else {
-                (true, None, false)
+                (true, None, None)
             }
         };
         if !still_pending {
             return;
         }
-        if need_fallback {
-            self.spawn_fallback_thread();
+        if let Some(my_fb_gen) = fallback_gen {
+            self.spawn_fallback_thread(my_fb_gen);
             return;
         }
         self.wake.notify_one();
@@ -137,7 +145,7 @@ impl OrphanQueue {
             struct Reset(&'static OrphanQueue, u64);
             impl Drop for Reset {
                 fn drop(&mut self) {
-                    let need_fallback = {
+                    let fallback_gen = {
                         let mut guard =
                             self.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         if guard.running_gen == self.1 {
@@ -146,16 +154,18 @@ impl OrphanQueue {
                         reap_ready(&mut guard.pids);
                         if guard.running_gen == 0
                             && !guard.pids.is_empty()
-                            && !guard.fallback_running
+                            && guard.fallback_gen == 0
                         {
-                            guard.fallback_running = true;
-                            true
+                            guard.next_gen = guard.next_gen.wrapping_add(1).max(1);
+                            let my_fb_gen = guard.next_gen;
+                            guard.fallback_gen = my_fb_gen;
+                            Some(my_fb_gen)
                         } else {
-                            false
+                            None
                         }
                     };
-                    if need_fallback {
-                        self.0.spawn_fallback_thread();
+                    if let Some(my_fb_gen) = fallback_gen {
+                        self.0.spawn_fallback_thread(my_fb_gen);
                     }
                 }
             }
@@ -457,7 +467,7 @@ pub(crate) fn spawn_login_shell(shell: &str, script: &str) -> io::Result<AsyncCh
     AsyncChild::spawn(&mut cmd, true, "login env probe")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
     use std::time::Duration;
@@ -497,7 +507,10 @@ mod tests {
         let mut stdout = child.stdout.take().expect("stdout");
         let mut out = String::new();
         stdout.read_to_string(&mut out).await.expect("read");
-        let status = child.wait().await.expect("wait");
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .expect("wait timeout")
+            .expect("wait");
         assert!(status.success());
         assert_eq!(out.trim(), "got:hello");
         assert_eq!(child.id(), None);
@@ -512,7 +525,10 @@ mod tests {
             .stderr(cmux_process::Stdio::null());
         let mut child = AsyncChild::spawn(&mut cmd, false, "test").expect("spawn");
         tokio::time::sleep(Duration::from_millis(50)).await;
-        let status = child.wait().await.expect("wait");
+        let status = tokio::time::timeout(Duration::from_secs(5), child.wait())
+            .await
+            .expect("wait timeout")
+            .expect("wait");
         assert_eq!(status.code(), Some(7));
     }
 

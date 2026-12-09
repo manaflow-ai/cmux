@@ -253,7 +253,7 @@ impl Hub {
     }
 }
 
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(any(target_os = "macos", all(test, acpmux_tests_hub, unix)))]
 fn dir_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
@@ -263,7 +263,7 @@ fn dir_identity(path: &Path) -> Option<(u64, u64)> {
 /// or a currently watched directory's `(dev, ino)` changed (e.g. `.git` deleted and recreated at
 /// the same path). Comparing against `prev_wanted` rather than only successfully opened dirs avoids
 /// tearing down healthy watches on every event when one repo fails to open.
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(any(target_os = "macos", all(test, acpmux_tests_hub, unix)))]
 fn needs_rearm(
     wanted: &HashSet<PathBuf>,
     prev_wanted: &HashSet<PathBuf>,
@@ -375,7 +375,7 @@ fn run(rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>, signal: &W
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod rearm_tests {
     use super::*;
 

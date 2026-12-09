@@ -116,7 +116,7 @@ pub(crate) async fn run_reaper<T>(
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, acpmux_tests_hub, target_os = "macos"))]
 mod tests {
     use super::tree_rss_bytes;
 
