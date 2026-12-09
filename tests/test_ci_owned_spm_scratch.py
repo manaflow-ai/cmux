@@ -71,6 +71,17 @@ class OwnedRunner(unittest.TestCase):
         for cond in seed_ifs:
             self.assertIn("steps.spm-root.outputs.seed == '1'", cond)
 
+        # The link runs inline or from a scripts/ci/cmux-next-steps/*.sh step script the workflow runs.
+        steps = ROOT / "scripts/ci/cmux-next-steps"
+        linkers = {p.name for p in steps.glob("*.sh") if "owned_spm_scratch.py link " in p.read_text(encoding="utf-8")}
+        link_ifs = []
+        for i, line in enumerate(lines):
+            if "owned_spm_scratch.py link " in line or any(f"cmux-next-steps/{name}" in line for name in linkers):
+                link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
+        self.assertGreaterEqual(len(link_ifs), 2)
+        for cond in link_ifs:
+            self.assertIn("contains(runner.name, '-cv2-')", cond)
+
 
 class Scratch(unittest.TestCase):
     def setUp(self):
