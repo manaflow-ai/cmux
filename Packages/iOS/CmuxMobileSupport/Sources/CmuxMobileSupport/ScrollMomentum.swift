@@ -3,7 +3,8 @@ public import UIKit
 
 /// Stops a user drag or UIKit deceleration before a programmatic scroll begins.
 /// Every transcript surface uses the same stop so a jump cannot fight a flick.
-public enum ScrollMomentum {
+public struct ScrollMomentum {
+    public init() {}
     @MainActor @discardableResult
     public static func halt(_ scrollView: UIScrollView) -> Bool {
         var moving = false
