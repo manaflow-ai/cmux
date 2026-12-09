@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import Foundation
 import IOSurface
+import CmuxNextCompat
 
 /// The real ``SimulatorHIDSending`` and the source of live simulator screens:
 /// SimulatorKit loaded from the active Xcode, in the app process. One input
@@ -29,13 +30,20 @@ public final class SimulatorKitHID: SimulatorHIDSending {
     }
 
     /// The selected Xcode's Developer folder without running a process: `DEVELOPER_DIR`, else the
-    /// link `xcode-select -s` writes, else the App Store Xcode.
-    public nonisolated static func selectedDeveloperDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        if let dir = environment["DEVELOPER_DIR"], !dir.isEmpty { return dir }
-        if let linked = try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link"), !linked.isEmpty {
-            return linked
-        }
-        return "/Applications/Xcode.app/Contents/Developer"
+    /// link `xcode-select -s` writes, else the App Store Xcode. A selected folder with no SimulatorKit
+    /// (`xcode-select` names the Command Line Tools on many Macs) gives way to the App Store Xcode, so
+    /// an installed Xcode still shows live simulator screens.
+    public nonisolated static func selectedDeveloperDirectory(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        selectLink: () -> String? = { try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link") },
+        exists: (String) -> Bool = { FileManager.checked.fileExists(atPath: $0) }
+    ) -> String {
+        let appStore = "/Applications/Xcode.app/Contents/Developer"
+        let chosen = environment["DEVELOPER_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? selectLink().flatMap { $0.isEmpty ? nil : $0 }
+        guard let chosen else { return appStore }
+        let hasKit = exists("\(chosen)/../SharedFrameworks/SimulatorKit.framework")
+            || exists("\(chosen)/Library/PrivateFrameworks/SimulatorKit.framework")
+        return hasKit || !exists(appStore) ? chosen : appStore
     }
 
     /// Whether this Xcode's SimulatorKit loads (live screens and input work).

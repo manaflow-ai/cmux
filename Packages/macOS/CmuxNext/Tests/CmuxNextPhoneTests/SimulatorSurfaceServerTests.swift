@@ -19,6 +19,21 @@ import Testing
         await #expect(throws: SimulatorSurfaceServer.Failure.self) { _ = try await noKit.start() }
     }
 
+    /// `xcode-select` naming the Command Line Tools (no SimulatorKit) left the phone's simulator tab on "this Xcode
+    /// gives no live simulator screen" with Xcode installed (2026-12-09): the installed Xcode is used instead.
+    @Test func commandLineToolsSelectedStillFindsXcode() {
+        let xcode = "/Applications/Xcode.app/Contents/Developer"
+        let tools = "/Library/Developer/CommandLineTools"
+        let installed: Set = [xcode, "\(xcode)/../SharedFrameworks/SimulatorKit.framework"]
+        #expect(SimulatorKitHID.selectedDeveloperDirectory(environment: [:], selectLink: { tools },
+                                                           exists: installed.contains) == xcode)
+        // A selected Xcode with SimulatorKit is kept, and so is the selection when no App Store Xcode exists.
+        let beta = "/Applications/Xcode-beta.app/Contents/Developer"
+        #expect(SimulatorKitHID.selectedDeveloperDirectory(environment: ["DEVELOPER_DIR": beta], selectLink: { tools },
+                                                           exists: [xcode, "\(beta)/../SharedFrameworks/SimulatorKit.framework"].contains) == beta)
+        #expect(SimulatorKitHID.selectedDeveloperDirectory(environment: [:], selectLink: { tools }, exists: { _ in false }) == tools)
+    }
+
     /// The bytes cmux-mobile-host writes and reads (`SourceFrame::encode`, `SourceDeframer`).
     @Test func sf1MatchesHostd() throws {
         var wire = SurfaceSourceWire()
