@@ -39,7 +39,7 @@ final class ConversationBackdropView: UIView {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         accessibilityIdentifier = "conversation.background"
-        backdrop.isMotionPaused = UIAccessibility.isReduceMotionEnabled
+        backdrop.isMotionPaused = Self.holdsMotion
         backdrop.increasesContrast = traitCollection.accessibilityContrast == .high
         NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: Self, _: UITraitCollection) in
@@ -51,7 +51,17 @@ final class ConversationBackdropView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func reduceMotionChanged() {
-        backdrop.isMotionPaused = UIAccessibility.isReduceMotionEnabled
+        backdrop.isMotionPaused = Self.holdsMotion
+    }
+
+    /// Reduce Motion holds a dynamic background on one still frame. DEBUG runs that read pixels
+    /// through a background (`-cmux-conversation-backdrop-still`) hold it too, without turning
+    /// Reduce Motion on for the whole app.
+    static var holdsMotion: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-cmux-conversation-backdrop-still") { return true }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
     }
 
     /// Shows `background`; a photo appears once decoded (its luminance gray until then).

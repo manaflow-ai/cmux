@@ -154,9 +154,16 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
         private var uploads: [String: ConversationAttachment] = [:]
         private var listState = ConversationListState(pinned: true, pinOrder: 0)
 
+        /// The conversation, with the background a UI test asked for (``ChiefMockBackend/demoBackground``).
+        private func conversationInfo() -> ConversationInfo {
+            var info = identity.info(id: conversationID)
+            info.background = ChiefMockBackend.demoBackground
+            return info
+        }
+
         func updateListState(_ change: ConversationListStateChange) -> ConversationInfo {
             listState = listState.applying(change)
-            var info = identity.info(id: conversationID)
+            var info = conversationInfo()
             info.listState = listState
             return info
         }
@@ -189,7 +196,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
 
         func connect(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) {
             self.continuation = continuation
-            continuation.yield(.connected(info: identity.info(id: conversationID), meID: identity.meID, lagged: false))
+            continuation.yield(.connected(info: conversationInfo(), meID: identity.meID, lagged: false))
             continuation.yield(.readState(ConversationReadState(lastReadSeq: headSeq, unreadCount: 0, headSeq: headSeq)))
         }
 
@@ -278,7 +285,7 @@ public final class ChiefMockBackend: ConversationFileBackend, ConversationVideoB
         private func linkBack(after delay: Duration, answering landed: ConversationMessage?) async {
             await sleep(delay)
             linkDown = false
-            continuation?.yield(.connected(info: identity.info(id: conversationID), meID: identity.meID, lagged: true))
+            continuation?.yield(.connected(info: conversationInfo(), meID: identity.meID, lagged: true))
             continuation?.yield(.readState(ConversationReadState(lastReadSeq: headSeq, unreadCount: 0, headSeq: headSeq)))
             if let landed { await respond(to: landed) }
         }
