@@ -4,6 +4,7 @@ import { UrlChip } from "../chips/LinkChips";
 import { linkedText } from "../chips/linkedText";
 import { softBreakNodes } from "./softBreaksModel";
 import { BareReferenceChip } from "../chips/BareReferenceChip";
+import { sentenceAround } from "../chips/referenceRank";
 import { proseIds } from "./proseIds";
 import { StartedSessionChip } from "../started/StartedSessionCard";
 import { splitMentions } from "../started/startedSessions";
@@ -16,8 +17,6 @@ import { splitTimeTokens } from "./timeHoverModel";
 import type { InlineOptions } from "./inlineMarkdown";
 import { ClaimMark } from "./ClaimMark";
 import { splitClaims } from "./claimMarks";
-import { AnnotationRef } from "../annotations/AnnotationRef";
-import { DIRECTIVE_RE } from "../annotations/annotationModel";
 
 function linkedGithubText(
   text: string,
@@ -59,6 +58,7 @@ function linkedGithubText(
           number={reference.bare}
           href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
           text={reference.text}
+          sentence={sentenceAround(text, reference.start, reference.end)}
           {...(reference.named !== undefined ? { repositoryName: reference.named } : {})}
         />,
       );
@@ -81,21 +81,6 @@ function linkedGithubText(
 
 /// Plain prose: a started chat's name is its chip; the rest links GitHub references and URLs.
 export function proseText(text: string, key: string, opts: InlineOptions): ReactNode[] {
-  // A reply's `:cmux-annotation{index="N" id="ID"}` draws as "Annotation N" (annotations/AnnotationRef.tsx).
-  if (text.includes(":cmux-annotation{")) {
-    const out: ReactNode[] = [];
-    let at = 0;
-    let index = 0;
-    for (const match of text.matchAll(DIRECTIVE_RE)) {
-      if (match.index > at) out.push(...proseText(text.slice(at, match.index), `${key}-an${index}`, opts));
-      out.push(<AnnotationRef key={`${key}-ar${index++}`} index={Number(match[1])} id={match[2] || undefined} />);
-      at = match.index + match[0].length;
-    }
-    if (index) {
-      if (at < text.length) out.push(...proseText(text.slice(at), `${key}-ant`, opts));
-      return out;
-    }
-  }
   // A sent prompt's `@computer-use` / `@browser-use` draws as its badge (chips/ToolBadge.tsx).
   if (opts.tools) {
     const tools = toolWords(text);

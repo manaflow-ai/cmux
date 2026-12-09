@@ -100,7 +100,7 @@ describe("short repository names", () => {
     ["an unknown repository name", "subrouter-external#54"],
     // No team's own repositories (Leo 2026-11-26: "identify all the weird opinoinated fleet things
     // we shipped into the app and remove them").
-    ["a team's repository name", "subrouter-internal#54 and dev-notes#843"],
+    ["a team's repository name", "acme-internal#54 and dev-notes#843"],
     ["a team's alias", "hq#4879 and (lw#1234)"],
     ["number zero", "cmux#0"],
   ];
