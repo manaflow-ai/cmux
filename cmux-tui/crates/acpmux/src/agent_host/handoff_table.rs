@@ -56,7 +56,11 @@ fn stamp(_dir: &Path) -> Option<Stamp> {
 /// Writes the table of `dir`'s hosts: every session with a record there, live or not, so the
 /// next start still ends a dead host's leftovers as its listing would. Nothing is written when
 /// `dir` cannot be stamped; a stale table from before is removed either way.
-pub(crate) fn write(dir: &Path, path: &Path, sessions: impl IntoIterator<Item = String>) -> Result<()> {
+pub(crate) fn write(
+    dir: &Path,
+    path: &Path,
+    sessions: impl IntoIterator<Item = String>,
+) -> Result<()> {
     clear(path)?;
     let Some(stamp) = stamp(dir) else { return Ok(()) };
     let mut sessions: Vec<String> = sessions.into_iter().collect();
@@ -81,7 +85,9 @@ pub(crate) fn take(dir: &Path, path: &Path) -> Option<Vec<String>> {
     let _ = crate::home_fs::remove_file(path);
     let table: Table = serde_json::from_slice(&bytes).ok()?;
     if table.v != VERSION || stamp(dir).as_ref() != Some(&table.stamp) {
-        tracing::info!("agent hosts: the handed table no longer matches the hosts folder; listing it");
+        tracing::info!(
+            "agent hosts: the handed table no longer matches the hosts folder; listing it"
+        );
         return None;
     }
     let valid = |id: &String| Path::new(id).file_name() == Some(std::ffi::OsStr::new(id));

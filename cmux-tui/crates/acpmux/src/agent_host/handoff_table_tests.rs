@@ -55,7 +55,11 @@ fn a_start_after_a_handoff_reads_the_handed_hosts_without_listing_the_folder() {
     let walks = record_loads::here();
     let ids = take(&dir, &table).expect("the table describes the folder as it is");
     let handed = load_listed(&dir, &ids).unwrap();
-    assert_eq!(record_loads::here(), walks, "the start listed hosts/ although it was handed its hosts");
+    assert_eq!(
+        record_loads::here(),
+        walks,
+        "the start listed hosts/ although it was handed its hosts"
+    );
     assert_eq!(handed.0, listed.0, "the handed records are the records the listing finds");
     assert!(handed.1.is_empty() && listed.1.is_empty());
     assert!(!table.exists(), "the table describes one handoff: the start that reads it removes it");

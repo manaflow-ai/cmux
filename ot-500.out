@@ -1,0 +1,18 @@
+cmux-ci test: no open PR in manaflow-ai/cmux has head lane/relaunch-owned-table; the fleet's Linux pool tests 277eece72a548d51bf839fffc29299940367c190 itself, its source sent from this checkout (no PR, no push, no Actions dispatch)
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-277eece72a54-4e0d8c10 (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-teba427124f0-a401f733122918b4.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-277eece72a54-4e0d8c10 reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 09bd04a05568 as 730 tree part(s) (730 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): source 277eece72a548d51bf839fffc29299940367c190 (1 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 3.5 s (the commit's objects past base 730 part(s)), upload 1.3 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job f942a073fd714ac7b1e90326 (route fleet-linux-pool); log: cmux-ci log f942a073fd714ac7b1e90326
+cmux-ci test (fleet): job f942a073fd714ac7b1e90326 is running on cmux-linux-pool-1209-071847-efdee08a after 242 s; waiting for its verdict
+Submodule 'ghostty-next' (https://github.com/manaflow-ai/ghostty-next.git) registered for path 'ghostty-next'
+Cloning into '/srv/cmux-ci/work/jobs/f942a073fd714ac7b1e90326/src/ghostty-next'...
+From https://github.com/manaflow-ai/ghostty-next
+ * branch            eec9bac449738e2b0fe0f7bef2e6985bf5be11d2 -> FETCH_HEAD
+Submodule path 'ghostty-next': checked out 'eec9bac449738e2b0fe0f7bef2e6985bf5be11d2'
+cmux-ci test on the fleet Linux pool: source=277eece72a548d51bf839fffc29299940367c190
+CMUX_CI_FLEET_RECEIPT={"source_sha": "277eece72a548d51bf839fffc29299940367c190", "head_after": "277eece72a548d51bf839fffc29299940367c190", "exit_code": 0, "timed_out": false, "command_sha256": "52946fb06e2007c13dd583d3ae3b684ca8f4f58a8fdd32f61de7096fb9d827eb", "tree_sha": "eba427124f0705a2ef8c1e83ebbc39e5421c1448"}
+job f942a073fd714ac7b1e90326 done
+Full log: /Users/cmux/.cache/cmux-ci-fleet/f942a073fd714ac7b1e90326.log (16 lines)
+cmux-ci test: SUCCESS route=fleet-linux-pool source=277eece72a548d51bf839fffc29299940367c190 job=f942a073fd714ac7b1e90326 exit=0: the command exited 0
