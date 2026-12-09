@@ -12,4 +12,9 @@ extension TabSnapshot {
     public var isFrontendOwned: Bool {
         browserRenderer == "frontend" || kind == .remoteTerminal || kind == .conversation
     }
+
+    /// The chat record the tab shows: its own, or a remote-conversation reference's (`remote-object-tabs-v1`).
+    public var shownConversation: ConversationTabRef? {
+        conversation ?? remote?.conversation
+    }
 }

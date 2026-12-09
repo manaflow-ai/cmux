@@ -174,7 +174,9 @@ final class MachineRegistry {
     /// daemon in its place (hq-84, cx-cmok), when this Mac's tree lists it, or when the record
     /// names a store (`registry:<id>`) other than the one listing it.
     func agentDaemon(forTab tab: TabModel) throws(MachineRoutingRefusal) -> DaemonService {
-        let daemon = daemon(forTab: tab)
+        // A reference to another computer's chat (D3) runs on that computer's daemon, not on the one listing the tab.
+        let chat = tab.remote.flatMap { $0.kind == .conversation ? self.daemon(session: $0.sessionID) : nil }
+        let daemon = chat ?? self.daemon(forTab: tab)
         let host = tab.agentSession?.host ?? ""
         guard !daemon.isLocal else { throw MachineRoutingRefusal(host: host, machineID: daemon.machineID) }
         if host.hasPrefix(Self.registryHostPrefix) {

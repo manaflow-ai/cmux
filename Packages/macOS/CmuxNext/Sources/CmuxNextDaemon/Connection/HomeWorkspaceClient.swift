@@ -130,12 +130,18 @@ public struct ConversationTabSplit: Encodable, Sendable, Hashable {
     /// Atomic split sizing policy (`split-sizing-policy-v1`); nil leaves daemon default.
     public var sizing: SplitSizingPolicy?
 
-    public init(direction: SplitDirection, paneID: String, splitID: String?, around: SplitID? = nil, sizing: SplitSizingPolicy? = nil) {
+    /// The new pane goes before `pane` on the split axis: sent as `left` (with `.right`) or `up` (with `.down`), which
+    /// every daemon that takes `split` here places in the one commit (cmux-tui `ConversationTabSplitParams`).
+    public var before: Bool
+
+    public init(direction: SplitDirection, paneID: String, splitID: String?, around: SplitID? = nil, sizing: SplitSizingPolicy? = nil,
+                before: Bool = false) {
         self.direction = direction
         self.paneID = paneID
         self.splitID = splitID
         self.around = around
         self.sizing = sizing
+        self.before = before
     }
 
     enum CodingKeys: String, CodingKey {
@@ -144,6 +150,19 @@ public struct ConversationTabSplit: Encodable, Sendable, Hashable {
         case splitID = "split_id"
         case around
         case sizing
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        let side = switch direction {
+        case .right: before ? "left" : "right"
+        case .down: before ? "up" : "down"
+        }
+        try container.encode(side, forKey: .direction)
+        try container.encode(paneID, forKey: .paneID)
+        try container.encodeIfPresent(splitID, forKey: .splitID)
+        try container.encodeIfPresent(around, forKey: .around)
+        try container.encodeIfPresent(sizing, forKey: .sizing)
     }
 }
 

@@ -29,3 +29,22 @@ public enum WorkOrigin {
         return (machine.daemon, folder)
     }
 }
+
+/// Where a new chat beside a tab runs (remote-spaces-DESIGN.md D3): on the pane's own computer, or on another connected
+/// computer as a detached conversation there with a reference tab here (``RemoteConversations``).
+public enum RemoteChatPlace {
+    case here
+    case machine(ConnectedMachine, folder: String?)
+
+    /// The other computer's daemon; nil for ``here``.
+    @MainActor public var machine: DaemonService? {
+        guard case .machine(let machine, _) = self else { return nil }
+        return machine.daemon
+    }
+
+    /// The tab's folder on the other computer, which its chat starts in; nil for ``here`` or no folder known.
+    public var folder: String? {
+        guard case .machine(_, let folder) = self else { return nil }
+        return folder
+    }
+}

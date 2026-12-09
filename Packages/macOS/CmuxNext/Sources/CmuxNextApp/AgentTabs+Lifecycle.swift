@@ -35,7 +35,7 @@ extension AgentTabStore {
               newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
               linked: Bool = false, adopt: AgentPaneAdopt? = nil, host: String? = nil,
               idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil,
-              after previousCreate: ActionWork? = nil, revealTurn: String? = nil) throws -> AgentTabPending {
+              after previousCreate: ActionWork? = nil, revealTurn: String? = nil, place: RemoteChatPlace = .here) throws -> AgentTabPending {
         guard let localHost, holdsTabs(daemon), reachable(daemon) else {
             if let spare, recycle?(spare) != true { retirer.retire(spare) }
             let reason = !reachable(daemon) ? RefusalStrings.agentTabsDisconnected
@@ -67,10 +67,10 @@ extension AgentTabStore {
         }
         // A new chat in a pane of another machine runs on that machine: the tab records that machine's store as its host and its
         // session daemon starts the chat there (``startRemoteChat``), never this Mac's acpmux (cx-k21v); this Mac's chats were refused above.
-        let remote = !daemon.isLocal && host == nil
+        let remote = (!daemon.isLocal || place.machine != nil) && host == nil // `place`: a chat of another computer here (D3)
         var seed = seed, spare = spare
         if remote {
-            guard let registry = Self.registryHost(of: daemon) else {
+            guard let registry = Self.registryHost(of: place.machine ?? daemon) else {
                 if let spare, recycle?(spare) != true { retirer.retire(spare) }
                 throw AgentTabRefusal(message: RefusalStrings.agentTabsDisconnected)
             }
@@ -78,9 +78,10 @@ extension AgentTabStore {
             // chat starts on that machine at the first send (``RemoteAcpmuxWire``). A prewarmed
             // spare is connected to this Mac's acpmux, so it is never adopted here.
             if let spare, recycle?(spare) != true { retirer.retire(spare) }
-            seed = remoteChild ? nil : (seed ?? AgentPaneSeedSource(AgentPaneSeed(cwd: newTab?.page.cwd)))
+            seed = remoteChild ? nil : (seed ?? AgentPaneSeedSource(AgentPaneSeed(cwd: place.folder ?? newTab?.page.cwd)))
             spare = nil
-            record = AgentSessionRef(host: registry, hostName: remoteMachineName(daemon), session: remoteChild ? session : nil, harness: nil)
+            record = AgentSessionRef(host: registry, hostName: remoteMachineName(place.machine ?? daemon), session: remoteChild ? session : nil, harness: nil)
+            if place.machine != nil { seed?.startsIn(place.folder) }
         } else {
             record = AgentSessionRef(host: host ?? localHost, hostName: localHostName, session: session, harness: adopt?.harness)
         }
@@ -111,7 +112,7 @@ extension AgentTabStore {
         pending.result = Task { [weak self, pending] () throws -> AgentTabCreated in
             var sentCreate = false; do {
                 _ = await previousCreate?.value; guard let self, !store.creations.wasCancelled(transaction) else { throw CancellationError() }
-                sentCreate = true; let (created, sequence) = try await create(pane, daemon, record, idempotencyKey, transaction,
+                sentCreate = true; let (created, sequence) = try await createChat(place, pane, daemon, record, idempotencyKey, transaction,
                                                            splitPane.map { ConversationTabSplit(direction: $0.0, paneID: $0.1.paneID, splitID: sendsSplitID ? $0.1.splitID : nil, around: around, sizing: atomicSizing) })
                 // Closed first (CancelledCreation): nothing moves to the store's tab, which the store
                 // hides and closes; the page's view state goes.
@@ -157,16 +158,12 @@ extension AgentTabStore {
     func openTab(in pane: PaneController, session: String? = nil, host: String? = nil, seed: AgentPaneSeedSource? = nil,
                  newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
                  linked: Bool = false, select: Bool = true, hidden: Bool = false, split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil, focuses: Bool = true,
-                 then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
-        let daemon = pane.daemon, previous = split == nil ? nil : pane.workspace?.pendingCreate
-        if session == nil, host == nil, newTab == nil, pane.services.remoteTerminals.refusesChat(besides: pane.selectedTab, home: daemon) {
-            failed?()
-            return false
-        }
+                 place: RemoteChatPlace? = nil, then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
+        let daemon = pane.daemon, previous = split == nil ? nil : pane.workspace?.pendingCreate, asks = session == nil && host == nil && newTab == nil
         let pending: AgentTabPending
         do {
-            pending = try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab,
-                               spare: spare, linked: linked, host: host, split: split, around: around, sizing: sizing, after: previous)
+            pending = try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab, spare: spare, linked: linked, host: host, split: split, around: around, sizing: sizing, after: previous,
+                               place: place ?? (asks ? pane.services.remoteTerminals.chatPlace(besides: pane.selectedTab, home: daemon) : .here))
         } catch {
             pane.services.registry.refuse((error as? AgentTabRefusal)?.message ?? RefusalStrings.agentTabCreateFailed)
             return false

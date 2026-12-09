@@ -37,6 +37,7 @@ enum RemoteStrings {
                               table: "Remote", bundle: .module.inAppLanguage), name, String(describing: error))
     }
     static func chatNeedsComputerWorkspace(_ name: String) -> String { String(format: String(localized: "remote.failed.chatNeedsComputerWorkspace", defaultValue: "A new chat on %@ opens only in a workspace on that computer for now.", table: "Remote", bundle: .module.inAppLanguage), name) }
+    static func chatNeedsUpdate(_ name: String) -> String { String(format: String(localized: "remote.failed.chatNeedsUpdate", defaultValue: "Update cmux on %@ to start this chat.", table: "Remote", bundle: .module.inAppLanguage), name) }
     static func notConnected(_ name: String) -> String { String(format: String(localized: "remote.failed.notConnected", defaultValue: "%@ is not connected yet.", table: "Remote", bundle: .module.inAppLanguage), name) }
     static func invalidDestination(_ text: String, _ error: SSHDestinationError?) -> String {
         if error == .password {
