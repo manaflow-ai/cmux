@@ -767,6 +767,20 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(fleet({"Swift": ["App.swift"], "unrelated history": ["x"]}))
         self.assertFalse(fleet({"Swift": []}))
 
+    def test_a_fleet_app_covers_a_regenerated_web_bundle_output(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-12-09, cmux#78596's plan: only the regenerated Chief inspector page, which every app build rebuilds
+        # (web-bundle-key.py OUTPUTS); it was refused a look, so cmux/ui-proof stayed pending.
+        page = "Native/OptChat/optchat-chief/inspector/index.html"
+        self.assertIn(page, hv.web_bundle_outputs())
+        self.assertTrue(fleet({"Swift, resources or manifests": [page]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["Resources/markdown-viewer/webviews-app/index.html"]}))
+        # A neighbour of an output is not one, and an app-defining file beside the page still needs a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/x.sh"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": [page, "Resources/Info.plist"]}))
+
     def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
         for code in (3, 1):
             with self.subTest(bundle_exit=code):

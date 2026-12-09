@@ -94,6 +94,7 @@ keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran a
 """
 from __future__ import annotations
 
+import ast
 import argparse
 import contextlib
 import fcntl
@@ -3439,6 +3440,32 @@ def emit(result: dict, phases, began: float, code: int) -> int:
 RESOURCE_NOT_DATA = (".plist", ".entitlements", ".sh", ".py", ".dylib", ".so", ".a")
 
 
+def web_bundle_outputs() -> tuple:
+    """The web bundles every app build makes from the head's own sources (web-bundle-key.py OUTPUTS, read here so
+    the list stays one: build-web-bundles.sh, WebUpdateTree.swift and this engine). A committed copy of one is
+    rebuilt by the fleet's complete app build (cmux-build.sh runs build-web-bundles.sh --force), so it rides in
+    that app like the head's Swift. cmux#78596 regenerated only Native/OptChat/optchat-chief/inspector/index.html
+    (RFD 0048: a generated file), planned `Swift, resources or manifests` with no .swift path, and was refused a
+    look, so cmux/ui-proof held it pending while the NEXT nightly failed on the stale page."""
+    key = HERE / "web-bundle-key.py"
+    try:
+        tree = ast.parse(key.read_text())
+    except (OSError, SyntaxError):
+        return ()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "OUTPUTS" for t in node.targets):
+            try:
+                return tuple(str(item) for item in ast.literal_eval(node.value))
+            except ValueError:
+                return ()
+    return ()
+
+
+def web_bundle_output(path: str) -> bool:
+    """Whether PATH is a web bundle output (web_bundle_outputs) or a file inside one."""
+    return any(path == out or path.startswith(out.rstrip("/") + "/") for out in web_bundle_outputs())
+
+
 def bundled_resource(path: str) -> bool:
     """Whether PATH is a data file the complete app bundles from a Resources/ folder (a theme file, an image, a
     JSON table). cmux#47278 changed only Resources/theme-files/*.json (Rust and web beside it): its plan named
@@ -3500,7 +3527,8 @@ def can_build_swift_app(planned: dict) -> bool:
     # A Swift change that also adds or edits a crate a bundled helper uses (cmux#38466: a new cmux-conductor-import
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
-                             else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path))
+                             else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
+                                   or web_bundle_output(path))
                              for path in paths)
                for reason, paths in build.items())
 
