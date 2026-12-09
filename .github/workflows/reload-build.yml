@@ -123,7 +123,7 @@ jobs:
     # re-run), then Blacksmith. iOS builds stay on Blacksmith: the side runners
     # do not carry the glaeda-ios-sim capability (an iOS Simulator runtime).
     # Any other label is honored.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","blacksmith-6vcpu-macos-26"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (inputs.platform == 'macos' && needs.resolve-ref.outputs.trusted_ref == 'true' && (vars.CI_OVERFLOW_MAC || 'cmux-mac') || 'blacksmith-6vcpu-macos-26') || inputs.runner }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON(format('["","auto","{0}"]', fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c'])), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (inputs.platform == 'macos' && needs.resolve-ref.outputs.trusted_ref == 'true' && (vars.CI_OVERFLOW_MAC || 'cmux-mac') || fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c']) || inputs.runner }}
     timeout-minutes: 60
     env:
       # The ghostty CLI helper zig build is skipped; GhosttyKit comes prebuilt.

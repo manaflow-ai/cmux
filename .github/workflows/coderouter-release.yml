@@ -109,12 +109,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: blacksmith-6vcpu-macos-latest
+          - runner: cmux-need-maclatest-6c
             rust_target: aarch64-apple-darwin
             npm_target: darwin-arm64
             executable: coderouter
             maturin_container: "off"
-          - runner: blacksmith-6vcpu-macos-latest
+          - runner: cmux-need-maclatest-6c
             rust_target: x86_64-apple-darwin
             npm_target: darwin-x64
             executable: coderouter
@@ -124,17 +124,19 @@ jobs:
             npm_target: linux-x64
             executable: coderouter
             maturin_container: quay.io/pypa/manylinux2014_x86_64@sha256:0a42cb7e5f4ba6bbfb8d0a86d1aab0c8876ba9c3be16bd99360ae42bf010ec77
-          - runner: blacksmith-4vcpu-ubuntu-2404-arm
+          - runner: cmux-need-arm64-4c
             rust_target: aarch64-unknown-linux-gnu
             npm_target: linux-arm64
             executable: coderouter
             maturin_container: quay.io/pypa/manylinux2014_aarch64@sha256:63bfa74be47f0277e998cb7c1b571b27664ac848bb356b0f4588438f930285dd
-          - runner: blacksmith-4vcpu-windows-2025
+          - runner: cmux-need-windows-4c
             rust_target: x86_64-pc-windows-msvc
             npm_target: win32-x64
             executable: coderouter.exe
             maturin_container: "off"
-    runs-on: ${{ matrix.runner }}
+    # A matrix row names a need; a cmux-need-* pool in .github/runners.json maps it to its vendor shape, other labels
+    # (cmux-need-secret) are served directly.
+    runs-on: ${{ fromJSON(vars.RUNNER_POOLS || '{}')[matrix.runner] || matrix.runner }}
     permissions:
       contents: read
     defaults:
