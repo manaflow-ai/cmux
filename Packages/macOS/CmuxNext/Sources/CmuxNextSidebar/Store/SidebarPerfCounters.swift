@@ -98,11 +98,6 @@ nonisolated enum SidebarPerfCounters {
         case rowBatchRuns = "row_batch_runs"
         /// The most synchronous calls (``rowBatchRuns``) one row-feed flush made (`SidebarRowFeed.flush`).
         case flushSyncCallsMax = "flush_sync_calls_max"
-        /// Priority view panels shown that differ from the last (`SidebarView.showPriority`): one per change burst,
-        /// none for a background chat starting or ending past the row count (sidebar-ephemeral-churn.py).
-        case priorityShows = "priority_shows"
-        /// Priority rows mounted (a new chat drawn): a one-shot chat that comes and goes mounts none.
-        case priorityRowsMounted = "priority_rows_mounted"
     }
 
     private static let counts = Mutex<[Counter: Int]>([:])
