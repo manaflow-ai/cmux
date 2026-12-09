@@ -45,10 +45,7 @@ LABEL = "cmux-linux"
 OWNER_GUARD = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
 FORK_PR = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository"
            " && 'ubuntu-24.04'")
-# A same-repository job reads the overflow switch before the one label (#75392, #76204: no job waits on one label; the
-# switch is empty unless an overflow pool is on).
-OVERFLOW = "vars.CI_OVERFLOW_LINUX"
-CANONICAL = f"${{{{ {OWNER_GUARD} || {FORK_PR} || {OVERFLOW} || '{LABEL}' }}}}"
+CANONICAL = f"${{{{ {OWNER_GUARD} || {FORK_PR} || '{LABEL}' }}}}"
 
 # A term naming or choosing a Linux x64 size.
 PICKER = re.compile(
