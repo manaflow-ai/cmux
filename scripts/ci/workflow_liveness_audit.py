@@ -38,10 +38,6 @@ import sys
 import time
 import urllib.request
 from dataclasses import dataclass, field
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
-import gh_expressions  # noqa: E402
 from typing import Iterable
 
 import yaml
@@ -63,7 +59,7 @@ DEFAULT_BRANCH_ONLY = {
 PR_EVENTS = {"pull_request"}
 PR_NO_FILTER = {"pull_request_review", "pull_request_review_comment"}
 ALWAYS_REACHABLE = {"workflow_dispatch", "merge_group"}
-EXPR = gh_expressions.EXPRESSION
+EXPR = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 QUOTED = re.compile(r"'((?:[^']|'')*)'")
 MIN_LITERAL = 4
 

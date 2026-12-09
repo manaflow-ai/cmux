@@ -39,9 +39,6 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gh_expressions  # noqa: E402
-
 ROOT = Path(__file__).resolve().parents[2]
 
 LABEL = "cmux-linux"
@@ -124,7 +121,7 @@ VALUE_KEYS = {
 }
 LINE = re.compile(
     r"^(?P<lead>\s*(?:-\s+)?)(?P<key>[\w-]+):(?P<sp>\s+)(?P<anchor>&\S+\s+)?"
-    r"(?P<expr>\$\{\{[^\n]*\}\})(?P<tail>\s*(?:#.*)?)$"
+    r"(?P<expr>\$\{\{.*\}\})(?P<tail>\s*(?:#.*)?)$"
 )
 JOB = re.compile(r"^  (?P<id>[\w-]+):\s*(?:#.*)?$")
 # The Linux arm of a mixed expression: `(fork && '<size>' || pool)`.
@@ -409,33 +406,17 @@ def freeze_line(expr: str) -> str | None:
         return None
     frozen = freeze_expr(expr)
     # `owner guard && 'ubuntu-latest' || 'ubuntu-latest'` (a provenance job) is the plain label.
-    whole = gh_expressions.STRIPPED.fullmatch(frozen)
-    if whole is not None:
-        duplicate = re.fullmatch(
-            r"github\.repository_owner != 'manaflow-ai' && '([^']*)' \|\| '\1'", whole.group(1)
-        )
-        if duplicate is not None:
-            frozen = duplicate.group(1)
+    frozen = re.sub(r"^\$\{\{ github\.repository_owner != 'manaflow-ai' && '([^']*)' \|\| '\1' \}\}$", r"\1", frozen)
     # A fork pull request arm that now names the same label as the route after it says it once.
     fork = re.escape(FORK_PR.removesuffix(" && 'ubuntu-24.04'"))
-    whole = gh_expressions.STRIPPED.fullmatch(frozen)
-    if whole is not None:
-        inner = whole.group(1)
-        inner = re.sub(rf"\({fork} && ('[^']*') \|\| \1\)", r"\1", inner)
-        inner = re.sub(rf"{fork} && ('[^']*') \|\| \1\s*$", r"\1", inner)
-        frozen = f"${{{{ {inner} }}}}"
+    frozen = re.sub(rf"\({fork} && ('[^']*') \|\| \1\)", r"\1", frozen)
+    frozen = re.sub(rf"{fork} && ('[^']*') \|\| \1 \}}\}}$", r"\1 }}", frozen)
     # A route with no owner guard failed in a fork while its variable was unset there; frozen to an owned or
     # vendor label it would queue forever instead, so it takes the guard every other Linux route leads with.
     if not frozen.startswith("${{ github.repository_owner") and re.search(r"'(?!ubuntu-)[^']+' \}\}$", frozen):
-        whole = gh_expressions.STRIPPED.fullmatch(frozen)
-        if whole is not None:
-            frozen = f"${{{{ {OWNER_GUARD} || {whole.group(1).strip()} }}}}"
+        frozen = frozen.replace("${{ ", f"${{{{ {OWNER_GUARD} || ", 1)
     # An expression left with one quoted label and nothing else is that label.
-    whole = gh_expressions.STRIPPED.fullmatch(frozen)
-    if whole is not None:
-        literal = re.fullmatch(r"'([^']*)'", whole.group(1))
-        if literal is not None:
-            frozen = literal.group(1)
+    frozen = re.sub(r"^\$\{\{ '([^']*)' \}\}$", r"\1", frozen)
     return frozen if frozen != expr and not re.search(r"vars\.|fromjson\(vars", frozen, re.I) else None
 
 

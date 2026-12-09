@@ -8,14 +8,10 @@ evaluates the one expression each workflow carries against the events it runs on
 from __future__ import annotations
 
 import re
-import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import gh_expressions  # noqa: E402
-
 WORKFLOWS = {
     ".github/workflows/ci-web.yml": "CMUX_NEXT_STYLE_GUARDS_LEVEL",
     ".github/workflows/release-rails.yml": "CMUX_NEXT_STYLE_GUARDS_LEVEL",
@@ -27,14 +23,10 @@ WORKFLOWS = {
 
 def workflow_expression(path: str, key: str) -> str:
     text = (ROOT / path).read_text(encoding="utf-8")
-    prefix = f"  {key}: "
-    for line in text.splitlines():
-        if not line.startswith(prefix):
-            continue
-        match = gh_expressions.STRIPPED.fullmatch(line[len(prefix):].strip())
-        if match is not None:
-            return match.group(1)
-    raise AssertionError(f"{path}: no workflow-level {key} expression")
+    match = re.search(rf"^  {key}: \$\{{\{{ (.+) \}}\}}$", text, re.M)
+    if match is None:
+        raise AssertionError(f"{path}: no workflow-level {key} expression")
+    return match.group(1)
 
 
 def evaluate(expression: str, github: dict) -> object:
