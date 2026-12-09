@@ -114,7 +114,7 @@ export function ProjectChooser({
     rowsByKey.has(key) && (key === currentKey || (noneChecked && key === NO_PROJECT_KEY));
   const typedPath = useMemo(() => {
     const value = query.trim();
-    return value.startsWith("/") || value.startsWith("~/") ? value : undefined;
+    return value === "~" || value.startsWith("/") || value.startsWith("~/") ? value : undefined;
   }, [query]);
   const show = () => {
     setQuery("");
@@ -152,8 +152,9 @@ export function ProjectChooser({
 
   // Under the folders (Leo, 2026-11-06: "it's just folder"): Add folder…, then No folder.
   const pinned = [...(onBrowse ? [ADD_PROJECT_KEY] : []), ...(onNoProject ? [NO_PROJECT_KEY] : [])];
-  const suggestions = [...pinned, ...rows.filter((row) => row.key !== NO_PROJECT_KEY).map((row) => row.key)];
-  if (typedPath && shown.length === 0) suggestions.push(typedPath);
+  const listedKeys = rows.filter((row) => row.key !== NO_PROJECT_KEY).map((row) => row.key);
+  const leadTypedPath = typedPath && !rowsByKey.has(typedPath) ? [typedPath] : [];
+  const suggestions = [...pinned, ...leadTypedPath, ...listedKeys];
   const rowLabel = (key: string) => {
     if (key === ADD_PROJECT_KEY) return t("composer.addFolder");
     const project = rowsByKey.get(key)?.project;
