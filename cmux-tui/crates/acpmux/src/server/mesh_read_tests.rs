@@ -2346,3 +2346,27 @@ async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices()
     assert_eq!(params["sessions"], json!([session]));
     assert_eq!(params["afterSeq"], json!({session.as_str(): 4}));
 }
+
+/// The app's pane reads a hub chat's open permission asks beside its page: the read runs there,
+/// never `no session` or "does not carry" here. Leo, 2026-12-08: a Codex lane on another machine drew "Still
+/// trying to read this chat's permission requests" under its question and never filled in.
+#[tokio::test]
+async fn a_hub_chats_permission_asks_read_through_the_hub() {
+    let b = machine_b();
+    let meta = json!({"acpmux": {"harness": "fake", "name": "asks-e2e"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Loopback::new(&b, dir.path(), "person-1");
+    let groups =
+        read(&hub, "machine-b", &session, method::MUX_PERMISSION_GROUPS, &json!({})).await.unwrap();
+    assert_eq!(groups["peer"], "machine-b", "{groups}");
+    assert_eq!(groups["via"], "hub", "{groups}");
+    assert!(groups.get("groups").is_some_and(Value::is_array), "{groups}");
+    b.shutdown_all().await;
+}

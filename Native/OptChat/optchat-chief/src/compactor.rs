@@ -566,6 +566,12 @@ impl Slots {
         self.give_slot(k, false);
     }
 
+    /// Whether a warm session with id `id` is currently held in the pool
+    /// (so another same-family compactor's `reap_warm` never kills a live one).
+    fn holds_warm(&self, id: &str) -> bool {
+        self.lock().warm.iter().any(|w| w.id == id)
+    }
+
     /// Takes the warm sessions `mine` says are the caller's, their slots
     /// freed: the compactors of other routes share these slots
     /// (compactor_follow.rs).
@@ -651,8 +657,13 @@ impl Timing {
 
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// The harness and model one node runs on instead of the compactor's.
-type NodeOverride = (Option<String>, Option<String>);
+/// The harness, model, and optional effort one node runs on instead of the compactor's.
+#[derive(Clone, Debug)]
+struct NodeOverride {
+    harness: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+}
 
 pub struct AcpmuxCompactor {
     port: Arc<dyn AgentPort>,
@@ -714,7 +725,7 @@ impl AcpmuxCompactor {
         spec: CompactorSpec,
         slots: Arc<Slots>,
     ) -> AcpmuxCompactor {
-        let model = Mutex::new(spec.model.clone());
+        let model = Mutex::new(sanitize_model_for_family(spec.family, spec.model.clone()));
         AcpmuxCompactor {
             port,
             spec,
@@ -804,7 +815,7 @@ impl AcpmuxCompactor {
     /// The model to build with when the account cannot use `spec.model`
     /// (None: the harness's default model).
     pub fn with_model_fallback(mut self, model: Option<String>) -> AcpmuxCompactor {
-        self.model_fallback = Some(model);
+        self.model_fallback = Some(sanitize_model_for_family(self.spec.family, model));
         self
     }
 
@@ -1028,16 +1039,18 @@ impl AcpmuxCompactor {
             self.spec.work.join("shared")
         };
         private_dir(&dir)?;
-        // Project settings: the only settings claude-sr is sure to read
-        // (sr resets CLAUDE_CONFIG_DIR, so the preset's user settings are
-        // not), and the ones that take denied tools off the model's list.
-        std::fs::create_dir_all(dir.join(".claude"))?;
-        write_settings_for(
-            &dir.join(".claude").join("settings.json"),
-            ttl,
-            ours,
-            &self.spec.user_env,
-        )?;
+        if self.claude() {
+            // Project settings: the only settings claude-sr is sure to read
+            // (sr resets CLAUDE_CONFIG_DIR, so the preset's user settings are
+            // not), and the ones that take denied tools off the model's list.
+            std::fs::create_dir_all(dir.join(".claude"))?;
+            write_settings_for(
+                &dir.join(".claude").join("settings.json"),
+                ttl,
+                ours,
+                &self.spec.user_env,
+            )?;
+        }
         std::fs::canonicalize(&dir)
     }
 
@@ -1072,13 +1085,19 @@ impl AcpmuxCompactor {
         // (harness_gate), checked before a slot is taken.
         let admitted = self.admit(node)?;
         let overridden = self.node_override(node);
-        let model = overridden
-            .clone()
-            .and_then(|(_, m)| m)
-            .or_else(|| self.model());
+        let model = sanitize_model_for_family(
+            self.spec.family,
+            overridden
+                .as_ref()
+                .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model.clone()))
+                .or_else(|| self.model()),
+        );
         self.work.fetch_add(1, Ordering::SeqCst);
         self.reap_warm();
-        let route = self.harness();
+        let route = overridden
+            .as_ref()
+            .and_then(|ov| ov.harness.clone())
+            .unwrap_or_else(|| self.harness());
         let key = self.warm_key(system, ttl, ours);
         let asked = Instant::now();
         let kept = self
@@ -1117,8 +1136,21 @@ impl AcpmuxCompactor {
                     Acquired::Slot(k) => k,
                     Acquired::Warm(_) => unreachable!(),
                 };
+                let effort = overridden
+                    .as_ref()
+                    .and_then(|ov| ov.effort.clone())
+                    .or_else(|| self.spec.effort.clone());
                 let name = self.session_name(node);
-                match self.start(slot, &name, system, &admitted, ttl, ours, model.clone()) {
+                match self.start(
+                    slot,
+                    &name,
+                    system,
+                    &admitted,
+                    ttl,
+                    ours,
+                    model.clone(),
+                    effort,
+                ) {
                     Ok((id, cwd, preset)) => (id, slot, cwd, preset),
                     Err(e) => {
                         self.slots.give(slot);
@@ -1160,7 +1192,7 @@ impl AcpmuxCompactor {
     fn admit(&self, node: NodeId) -> Result<crate::harness_gate::Admitted, ModelError> {
         let harness = self
             .node_override(node)
-            .and_then(|(h, _)| h)
+            .and_then(|ov| ov.harness)
             .unwrap_or_else(|| self.harness());
         let refused = |reason: String, setup: bool| {
             self.say(&format!("compactor node {}: {reason}", node.name()));
@@ -1197,6 +1229,7 @@ impl AcpmuxCompactor {
         ttl: CacheTtl,
         ours: bool,
         model: Option<String>,
+        effort: Option<String>,
     ) -> Result<(String, PathBuf, String), ModelError> {
         let cwd = self.slot_dir(slot, ttl, ours).map_err(|e| {
             ModelError::new(format!("creating the compactor's working directory: {e}"))
@@ -1234,13 +1267,14 @@ impl AcpmuxCompactor {
             Ok(Some(old)) => self.port.end_session(&old),
             _ => self.port.end_session(name),
         };
+        let model = sanitize_model_for_family(self.spec.family, model);
         let mut spec = SessionSpec {
             name: name.to_owned(),
             cwd: cwd.clone(),
             harness: admitted.profile.clone(),
             policy: POLICY.to_owned(),
             model,
-            effort: self.spec.effort.clone(),
+            effort,
             preset: Some(preset.clone()),
             tags: crate::acpmux::chief_tags(&self.spec.chief, crate::acpmux::COMPACTOR_ROLE),
             env: Default::default(),
@@ -1323,6 +1357,7 @@ impl AcpmuxCompactor {
                 ttl,
                 ours,
                 self.model(),
+                self.spec.effort.clone(),
             )
         });
         match started {
@@ -1348,7 +1383,9 @@ impl AcpmuxCompactor {
         }
         let slots = self.slots.lock().free.len();
         for k in 0..slots {
-            if let Ok(Some(old)) = self.port.find(&self.warm_name(k)) {
+            if let Ok(Some(old)) = self.port.find(&self.warm_name(k))
+                && !self.slots.holds_warm(&old)
+            {
                 let _ = self.port.end_session(&old);
             }
         }
@@ -1446,7 +1483,7 @@ impl AcpmuxCompactor {
         // carries Claude Code's text (claude_stdio/inbound.rs), never with
         // `stopReason: "refusal"`; both are refusals.
         let answer = answer.map_err(|e| {
-            if is_refusal_error(&e) {
+            if self.claude() && is_refusal_error(&e) {
                 ModelError::refusal(format!("refused: {e}"))
             } else {
                 ModelError::new(format!("compactor session: {e}"))
@@ -1785,7 +1822,12 @@ impl AcpmuxCompactor {
                 "usage_key": format!("{}:{}", node.name(), live.id),
                 "harness": live.route,
                 // A judge or review call names its own model (node_override).
-                "model": self.node_override(node).and_then(|(_, m)| m).or_else(|| self.model()),
+                "model": sanitize_model_for_family(
+                    self.spec.family,
+                    self.node_override(node)
+                        .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model))
+                        .or_else(|| self.model()),
+                ),
                 "ms": live.opened.elapsed().as_millis() as u64,
                 "prompts": live.prompts,
                 "usage": live.usage.as_ref().map(crate::trace::usage),
@@ -1940,7 +1982,14 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         self.overrides
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(node, (ask.harness.clone(), Some(ask.model.clone())));
+            .insert(
+                node,
+                NodeOverride {
+                    harness: ask.harness.clone(),
+                    model: ask.model.clone(),
+                    effort: ask.effort.clone(),
+                },
+            );
         let answer = self
             .open(node, None, self.cache_ttl.get(), false, true)
             .map_err(|e| e.message)
@@ -2370,32 +2419,34 @@ pub fn compactor_presets_at(
     // No cmux agent tools (acpmux `agent_tools.rs`); `--strict-mcp-config`
     // already keeps them out, this says so for every harness.
     env.insert("ACPMUX_AGENT_TOOLS".to_owned(), "0".to_owned());
-    // No CLAUDE_CONFIG_DIR of its own (cx-1hpt): the user's Claude login
-    // lives with the user's Claude home, and a plain `claude` compactor in
-    // an empty one cannot sign in. The slot's project settings (every tool
-    // denied, no hooks, no auto-memory, no bundled skills), the env below
-    // and the preset's flags keep the session isolated; `end` deletes its
-    // transcript there.
-    // One sticky subrouter account for every node of this Chief, so nodes
-    // read each other's cached context (claude-sr; harmless elsewhere).
-    env.insert(
-        SUBROUTER_SESSION_KEY_ENV.to_owned(),
-        codex_cache_key(home, "compact"),
-    );
-    env.insert(SUBROUTER_SESSION_HEADER_ENV.to_owned(), "1".to_owned());
-    for key in [
-        "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-        "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
-        "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS",
-        // A refusal must reach the host, whose fallback model is probed.
-        "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK",
-    ] {
-        env.insert(key.to_owned(), "1".to_owned());
-    }
-    env.extend(crate::session_dir::claude_session_env());
-    // Claude Code flags and system prompts: a Claude harness only (claude,
-    // claude-sr, ...); another harness keeps the old layout.
+    // Claude Code env, flags and system prompts: a Claude harness only
+    // (claude, claude-sr, ...); another harness keeps a clean env.
     let claude = family == Family::Claude;
+    if claude {
+        // No CLAUDE_CONFIG_DIR of its own (cx-1hpt): the user's Claude login
+        // lives with the user's Claude home, and a plain `claude` compactor in
+        // an empty one cannot sign in. The slot's project settings (every tool
+        // denied, no hooks, no auto-memory, no bundled skills), the env below
+        // and the preset's flags keep the session isolated; `end` deletes its
+        // transcript there.
+        // One sticky subrouter account for every node of this Chief, so nodes
+        // read each other's cached context (claude-sr; harmless elsewhere).
+        env.insert(
+            SUBROUTER_SESSION_KEY_ENV.to_owned(),
+            codex_cache_key(home, "compact"),
+        );
+        env.insert(SUBROUTER_SESSION_HEADER_ENV.to_owned(), "1".to_owned());
+        for key in [
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+            "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+            "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS",
+            // A refusal must reach the host, whose fallback model is probed.
+            "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK",
+        ] {
+            env.insert(key.to_owned(), "1".to_owned());
+        }
+        env.extend(crate::session_dir::claude_session_env());
+    }
     slots
         .map(|k| Preset {
             name: slot_preset(&base, k),
@@ -2444,6 +2495,27 @@ pub fn derived_alternate(harness: &str, admitted: &[String]) -> Option<String> {
     let own = "claude";
     (harness != own && harness.starts_with("claude") && admitted.iter().any(|h| h == own))
         .then(|| own.to_owned())
+}
+
+/// Whether `model` is a Claude-specific model id or alias that must never be
+/// sent to a non-Claude harness (Codex, Antigravity, Gemini, ...).
+pub fn is_claude_only_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    let bare = lower.strip_prefix("anthropic/").unwrap_or(&lower);
+    let base = bare.split('[').next().unwrap_or(bare);
+    base.starts_with("claude-") || matches!(base, "haiku" | "sonnet" | "opus" | "claude")
+}
+
+/// Drops a Claude-only model when `family` is not `Family::Claude`.
+pub fn sanitize_model_for_family(family: Family, model: Option<String>) -> Option<String> {
+    let model = model.and_then(|m| {
+        let trimmed = m.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    });
+    match model {
+        Some(m) if family != Family::Claude && is_claude_only_model(&m) => None,
+        other => other,
+    }
 }
 
 /// The default compactor model of `family`'s harness (None: the harness's
