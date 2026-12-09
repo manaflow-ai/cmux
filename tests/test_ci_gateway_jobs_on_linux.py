@@ -72,7 +72,6 @@ GATEWAY_MAC = frozenset({
     "chat-move-nightly-readback.yml#readback-fleet",
     # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY; linux-pickers-gone (host pins) froze them to the label.
     "cmux-next-ios-gestures.yml#gestures-fleet",
-    "cmux-next-ios-try-ahead.yml#build-ahead",
     "ios-review-gate.yml#gate-products-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY (its fallback cmux-linux has no route to the controller);
     # linux-pickers-gone (gateway) froze them to the label.
@@ -114,7 +113,6 @@ HOOK_NAMED = frozenset({
     "chief-evals.yml#fleet-ab",
     "cmux-next-ios-energy-nightly.yml#bench",
     "cmux-next-ios-keyboard-motion.yml#bench",
-    "cmux-next-ios-try-ahead.yml#build-ahead",
     "cmux-next-iphone-clips.yml#record",
     "cmux-next-perf-bench.yml#bench",
     "cmux-next-stress-bench.yml#measure",

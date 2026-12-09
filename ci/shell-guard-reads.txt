@@ -77,7 +77,6 @@ cmux-next-ios/rust/Cargo.lock
 cmux-next-ios/rust/scripts/build-xcframework.sh
 cmux-next-ios/scripts/handoff_receipt.py
 cmux-next-ios/scripts/review.sh
-cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/agent-cli-hybrid/claude-code-2.1.310.json
 cmux-next-ios/verify/energy.md
 cmux-next-ios/verify/energy_rusage.py
