@@ -37,7 +37,9 @@ What stays, and why:
   connections, and a phone never claiming the Mac app's install identity or another device's.
 - **The approval step.** Settings > Mobile > Allow iPhone Connections
   (`mobile.allowIPhoneConnections`, its default unchanged), the Mac's "Allow <phone> to connect?"
-  prompt, `mobile.autoApprovePhones` off, and removing a phone. A phone never approves a pairing:
+  prompt, `mobile.autoApprovePhones` off, and removing a phone. The phone's copy that sends the
+  person to that prompt ("Pair again, then click Allow on the Mac" for a Mac that hasn't approved
+  it, `MacWorkspacesRefusal`) is part of this step. A phone never approves a pairing:
   hostd refuses `pairing-response` and `pairing_request.resolve`, and the daemon refuses an
   approval from a remote device even on the app's own connection (`pairing_gate_tests.rs`). A
   phone cannot turn its own Full access on or issue a credential (acpmux's `pair_set` and
@@ -90,7 +92,11 @@ where a section below says otherwise, this section wins.
   or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
   "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
   setting the Mac's pane can set. The phone's prompt through the local relay
-  (`via: cloud-mobile`) is held to the same rules as the Mac's own.
+  (`via: cloud-mobile`) is held to the same rules as the Mac's own. `acp.trust.set` from the phone
+  (Full access on) follows the Mac pane's folder rule: never `/` or a folder above home, and home
+  only with `homeConfirmed`, once the person chose it as the chat's folder
+  (`remote_guard/home_rule.rs`); a Web client is refused every trust answer, and home and above stay
+  outside its roots, so its refusal does not say which folder is home.
 - **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
   refuses nothing on its own").
 - **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,

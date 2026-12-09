@@ -164,8 +164,21 @@ impl ClientRegistry {
                     || capability == agent_session_attach::agent_session_link::PHONE_LANE_CAPABILITY
                     // A phone opens a link a program asks for (server/phone_link.rs).
                     || capability == super::super::phone_link::CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY
+                    || capability == super::super::LIST_WORKSPACES_SLIM_CAPABILITY
             }));
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
+            let declared =
+                |name: &str| record.capabilities.iter().any(|capability| capability == name);
+            record.writer.set_row_shape(
+                if declared(super::super::LIST_WORKSPACES_SLIM_CAPABILITY) {
+                    super::super::tree_json::RowShape::Slim
+                } else if declared(super::super::LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY) {
+                    super::super::tree_json::RowShape::OmitEmpty
+                } else {
+                    super::super::tree_json::RowShape::Full
+                },
+            );
         }
         Ok((record.name.clone(), record.kind.clone()))
     }

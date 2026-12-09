@@ -765,7 +765,51 @@ fn page(url: &str, title: &str, loading: bool, back: bool, forward: bool) -> Con
         loading,
         can_go_back: back,
         can_go_forward: forward,
+        background: None,
     }
+}
+
+fn page_bg(url: &str, loading: bool, background: &str) -> Control {
+    Control::Page {
+        url: url.into(),
+        title: String::new(),
+        loading,
+        can_go_back: false,
+        can_go_forward: false,
+        background: Some(background.into()),
+    }
+}
+
+/// The page's background (`page_color`) rides `rb.page`: sent when it changes, kept through
+/// a navigation and the other facts, in the snapshot for a viewer that opens later, and
+/// never repeated.
+#[test]
+fn the_pages_background_rides_rb_page_and_survives_a_navigation() {
+    let mut fake = Fake::default();
+    let mut tab = live_tab(&mut fake);
+    tab.page_changed(PageChange::Url("https://cmux.com/".into()));
+    assert_eq!(
+        tab.page_changed(PageChange::Background("#ffffff".into())),
+        Some(page_bg("https://cmux.com/", false, "#ffffff"))
+    );
+    assert_eq!(
+        tab.page_changed(PageChange::Background("#ffffff".into())),
+        None,
+        "the same color again"
+    );
+    // A navigation keeps the old page's color until the new document reports its own.
+    let loading = PageChange::Loading { loading: true, can_go_back: false, can_go_forward: false };
+    assert_eq!(tab.page_changed(loading), Some(page_bg("https://cmux.com/", true, "#ffffff")));
+    assert_eq!(
+        tab.page_changed(PageChange::Url("https://github.com/".into())),
+        Some(page_bg("https://github.com/", true, "#ffffff"))
+    );
+    assert_eq!(
+        tab.page_changed(PageChange::Background("#0d1117".into())),
+        Some(page_bg("https://github.com/", true, "#0d1117"))
+    );
+    let out = tab.control("v2", &open("v2", screen(1200, 800, 2.0)), &mut fake);
+    assert!(out.contains(&page_bg("https://github.com/", true, "#0d1117")), "{out:?}");
 }
 
 #[test]

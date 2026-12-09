@@ -484,7 +484,7 @@ pub(super) fn sparkle_waits(running: &Running, home: &Path) -> bool {
 
 /// Ends `pids` (SIGTERM, then SIGKILL after [`TERM_GRACE`]); true when none is left.
 fn end(pids: &[i32]) -> bool {
-    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    let alive = |pid: i32| cmux_process::pid::running(pid);
     let wait = |deadline: Instant| {
         while pids.iter().any(|pid| alive(*pid)) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
