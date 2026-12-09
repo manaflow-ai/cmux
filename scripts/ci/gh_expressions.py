@@ -11,6 +11,7 @@ less.
 EXPRESSION and STRIPPED answer the re.Pattern calls guards made on the old regexes (findall, finditer, search,
 fullmatch, sub, split); STRIPPED's group(1) is the contents without surrounding whitespace, as `\\s*(.*?)\\s*` gave.
 All but fullmatch raise Unterminated; fullmatch answers None (no whole expression).
+The scanners keep the existing guard call shape while parsing expression boundaries safely.
 tests/test_ci_expression_scans.py names any regex under scripts/ or tests/ that still scans `${{ }}` itself.
 """
 
