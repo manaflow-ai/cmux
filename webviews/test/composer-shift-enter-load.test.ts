@@ -1,4 +1,4 @@
-// cmux-web-test-timeout: 400
+// cmux-web-test-timeout: 900
 // l10n-allow-file: typed fixture text and diagnostics, not shipped UI.
 // Shift-Return six times in the chat composer while the page is starved of CPU, the frames read one
 // by one. Leo, 2026-12-08: "also shift entering in the composer the composer growing animation loses
@@ -10,7 +10,9 @@
 // Chromium the CPU is throttled on top. Every painted frame is read after the pane's own observers.
 //
 // - The growth's frames: from each key to the card at rest, the frames the display would have shown
-//   but the page did not paint (`dropped`, a gap of n refreshes drops n - 1).
+//   but the page did not paint (`dropped`, a gap of n refreshes drops n - 1). One run's count swings
+//   with the host (Chromium 14-28, WebKit 9-87 on one Linux box), so each case runs RUNS times and the
+//   budget holds the median (DROPPED_BUDGET); the p90 is logged beside it.
 // - The transcript renders per key: a Shift-Return grows the card a line; the transcript takes it in
 //   one render, never one per frame of the motion.
 // - The thumbs: nothing scrolls by hand here, so neither the transcript's thumb nor the field's ever
@@ -41,9 +43,21 @@ const BURN_MS = 10;
 const BURN_PERIOD_MS = 20;
 const PRESSES = 6;
 const PRESS_GAP_MS = 300;
+/// Runs per case: the dropped-frame budget is held on their median (SHIFT_ENTER_RUNS=9 for a before/after).
+const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS ?? 3) || 3);
+/// The growth's dropped frames over the six keys, median of RUNS, per engine: what the growth may add over
+/// the load's own floor. Before the transcript took the growth's room off the growth's frame
+/// (VirtualTranscript.tsx `grew`), its render ran in the growth's observer: BEFORE_NOTE.
+const DROPPED_BUDGET: Record<string, number> = { chromium: 1000, webkit: 1000 };
+
+/// The `q` quantile (0..1) of `values`, nearest rank.
+const quantile = (values: number[], q: number) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1))] ?? 0;
+};
 
 await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
-  setDefaultTimeout(380_000);
+  setDefaultTimeout(Math.max(380_000, RUNS * 130_000));
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
@@ -465,10 +479,13 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       ["one line", 0],
       ["past the cap", 24],
     ] as const)
-      test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): no thumb flashes, one transcript render a key`, async () => {
+      test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): no thumb flashes, one transcript render a key, dropped frames in budget`, async () => {
+        const dropped: number[] = [];
+        for (let attempt = 0; attempt < RUNS; attempt++) {
         const run = await measure(name, engine, throttle, prefill);
         if (!run) return;
         const result = report(`${name} ${draft}`, run);
+        dropped.push(result.dropped);
         if (!prefill) expect(result.grew, "the card grew a line a key").toBeGreaterThan(0);
         expect(result.viewThumbFlashes, "transcript thumb flashes with nothing scrolled by hand").toBe(0);
         expect(result.viewMarkedScrolling, "transcript marked scrolling by a Shift-Return").toBe(0);
@@ -481,5 +498,15 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
           expect(result.fieldThumbFlashes, "composer thumb off and on again between keys").toBeLessThanOrEqual(1);
         }
         expect(result.transcriptRenders, "transcript renders over the keys").toBeLessThanOrEqual(PRESSES * 2);
+        }
+        const median = quantile(dropped, 0.5);
+        console.log(
+          `SHIFT-ENTER-DROPPED ${JSON.stringify({ engine: name, draft, runs: dropped.length, dropped, median, p90: quantile(dropped, 0.9) })}`,
+        );
+        // A draft past the cap does not grow: its keys scroll the field, and nothing waits on the transcript.
+        if (!prefill)
+          expect(median, `growth's dropped frames, median of ${dropped.length} (${dropped.join(", ")})`).toBeLessThanOrEqual(
+            DROPPED_BUDGET[name]!,
+          );
       });
 });
