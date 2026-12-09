@@ -250,6 +250,45 @@ final class DragLiftView: NSView {
         }
     }
 
+    /// The card's picture for a drag that leaves the list (`SidebarDragHandoff.image`, the window drag's ghost): the
+    /// content alone, in the card's shape, a cut group's last rows fading under its bottom edge as they do on the card.
+    ///
+    /// The surface is left out. The picture used to be the whole card's layer tree drawn into a bitmap, and the
+    /// surface's layers went with it: Liquid Glass, which only the render server draws, came out as one white shape
+    /// over the rows (user 2026-12-08: "group i was dragging goes white all of a sudden too", spelling corrected).
+    /// The ghost stands the picture on glass of its own (`isGlass`). AppKit pictures the content (`cacheDisplay`),
+    /// without the cut's mask: the fade is drawn here.
+    func picture() -> CGImage? {
+        let size = content.bounds.size
+        guard size.width >= 1, size.height >= 1, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return nil }
+        let mask = content.layer?.mask
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        content.layer?.mask = nil
+        content.cacheDisplay(in: content.bounds, to: rep)
+        content.layer?.mask = mask
+        CATransaction.commit()
+        guard let rows = rep.cgImage,
+              let context = CGContext(data: nil, width: rows.width, height: rows.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // In points, y up: the card's bottom edge is y 0.
+        context.scaleBy(x: CGFloat(rows.width) / size.width, y: CGFloat(rows.height) / size.height)
+        let frame = CGRect(origin: .zero, size: size)
+        let radius = min(SidebarStyle.rowCornerRadius, size.width / 2, size.height / 2)
+        context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.clip()
+        context.draw(rows, in: frame)
+        // A cut card: clear at its bottom edge, whole `fade` above it (`SidebarLiftCap`).
+        if let cap = liftCap, size.height < cap.full - 0.5,
+           let gradient = CGGradient(colorsSpace: nil, colors: [CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 1)] as CFArray, locations: nil) {
+            context.clip(to: CGRect(x: 0, y: 0, width: size.width, height: cap.fade))
+            context.setBlendMode(.destinationIn)
+            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: cap.fade), options: [])
+        }
+        return context.makeImage()
+    }
+
     /// Dims the card when the current hover position cannot accept the drop.
     func setRefused(_ refused: Bool) {
         let target: CGFloat = refused ? 0.55 : 1
