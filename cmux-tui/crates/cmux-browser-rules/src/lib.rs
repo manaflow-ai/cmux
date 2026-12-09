@@ -48,6 +48,7 @@ pub mod cookies;
 pub mod download_policy;
 pub mod driver;
 pub mod frames;
+pub mod host_open;
 pub mod input;
 pub mod link_routes;
 pub mod links;

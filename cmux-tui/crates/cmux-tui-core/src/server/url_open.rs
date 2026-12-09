@@ -1,9 +1,15 @@
 //! Transient guest OS-opener requests. URLs never enter the session journal or
 //! notification ledger. A live frontend explicitly subscribes to its terminal
 //! projections, claims each request, then acknowledges actual browser delivery.
+//!
+//! A program on this machine may ask for a page as often as it likes; each
+//! terminal gets at most [`RATE_LIMIT`] requests to the frontend per
+//! [`RATE_WINDOW`] (Remote Spaces S10). Past it a request answers
+//! `opened: false` at once and the frontend never sees it. The frontend keeps
+//! its own limit too: a changed daemon on this machine can skip this one.
 
 use crate::panic_free::RecoverPoison;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -18,6 +24,11 @@ const MAX_TERMINALS: usize = 256;
 /// Each open request's waiter is a thread that sleeps in `recv_timeout` for at most
 /// [`DEADLINE`]; a small stack keeps its cost constant, so the count is not capped.
 const WAIT_STACK_BYTES: usize = 128 * 1024;
+/// The most requests one terminal sends to the frontend in [`RATE_WINDOW`].
+const RATE_LIMIT: usize = 6;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+/// Terminals whose recent requests are kept; past it the quiet ones go first.
+const RATE_TERMINALS: usize = 1024;
 
 struct Subscriber {
     terminals: HashSet<String>,
@@ -35,6 +46,32 @@ struct Pending {
 struct State {
     subscribers: BTreeMap<u64, Subscriber>,
     pending: HashMap<String, Pending>,
+    /// When each terminal's recent requests went to the frontend, oldest first.
+    recent: HashMap<String, VecDeque<Instant>>,
+}
+
+impl State {
+    /// Whether `terminal` may send one more request at `now`; a request that
+    /// may is counted.
+    fn admit(&mut self, terminal: &str, now: Instant) -> bool {
+        if self.recent.len() >= RATE_TERMINALS && !self.recent.contains_key(terminal) {
+            self.recent.retain(|_, times| {
+                times.back().is_some_and(|at| now.saturating_duration_since(*at) < RATE_WINDOW)
+            });
+            if self.recent.len() >= RATE_TERMINALS {
+                return false;
+            }
+        }
+        let times = self.recent.entry(terminal.to_owned()).or_default();
+        while times.front().is_some_and(|at| now.saturating_duration_since(*at) >= RATE_WINDOW) {
+            times.pop_front();
+        }
+        if times.len() >= RATE_LIMIT {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
 }
 
 #[derive(Default)]
@@ -71,6 +108,9 @@ impl URLRequests {
                 return None;
             }
             let writer = subscriber.writer.clone();
+            if !state.admit(terminal, Instant::now()) {
+                return None;
+            }
             // An unguessable capability lets a frontend acknowledge on another
             // connection through the same authenticated mux tunnel.
             let id = crate::workspace_registry::new_uuid_v4();
