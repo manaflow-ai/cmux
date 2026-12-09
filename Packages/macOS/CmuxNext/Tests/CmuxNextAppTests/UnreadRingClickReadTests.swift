@@ -239,7 +239,7 @@ struct UnreadRingClickReadTests {
         // Out of view while the move lands, then focused at the drop: still no look.
         #expect(notifications.unheld([]).isEmpty)
         #expect(notifications.unheld([moved]).isEmpty, "the drop's focus read the moved tab")
-        notifications.clearTabMarks(entering: [], held: [moved.id])
+        notifications.clearTabMarks(entering: [], heldKeys: [notifications.highlightKey(for: moved)])
         #expect(notifications.viewedTabIDs.contains(moved.id), "the moved tab's mark would clear as it comes into view")
         // A key ends the hold.
         notifications.endViewHolds()

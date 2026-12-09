@@ -31,19 +31,12 @@ extension NotificationCenterService {
         return true
     }
 
-    /// The tab is the focused content of the key window while cmux is active.
-    func isViewed(_ tabID: String) -> Bool {
+    /// The tab is the key window's focused content while cmux is active; on `machine` only (`TabModel` form: its own).
+    func isViewed(_ tabID: String, machine: String? = nil) -> Bool {
         guard let services, services.appActiveSource() else { return false }
-        return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID }
+        return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID && (machine == nil || $0.content?.daemon.machineID == machine) }
     }
-    /// The exact `tab` (on its own machine, so a forked machine's same-id tab does not match)
-    /// is the focused content of the key window while cmux is active.
-    func isViewed(_ tab: TabModel) -> Bool {
-        guard let services, services.appActiveSource(), let machine = owner(of: tab)?.machineID else { return false }
-        return services.windows.controllers.contains { controller in
-            ownsKey(controller) && viewedTab(controller) == tab.id && controller.content?.daemon.machineID == machine
-        }
-    }
+    func isViewed(_ tab: TabModel) -> Bool { owner(of: tab).map { isViewed(tab.id, machine: $0.machineID) } ?? false }
     /// `c`'s window is key, or a window it owns is: a Chromium page (an agent chat) takes the key from it (cmux#42210).
     func ownsKey(_ c: WindowController) -> Bool { _ = viewedRevision; return c.focus.state.windowKey || c.window?.holdsKeyboard(key: services?.keyWindowSource()) == true }
 
@@ -280,21 +273,6 @@ extension NotificationCenterService {
     }
 
     func hideAttentionRing(of tab: TabModel) { ringHides.hide(tab, owner: highlightKey(for: tab)) }
-
-    /// Whether `tab` currently draws the opt-in local agent turn-end ring (suppressed while running a turn).
-    func hasAgentFinishedRing(_ tab: TabModel, on daemon: DaemonService) -> Bool {
-        guard daemon.isLocal, let chat = tab.agentSession,
-              DesignSettings.shared.attention.rings(agentChat: true),
-              agentFinished[tab.id] != nil else { return false }
-        return !AgentTurnStateStore.shared.runsTurn(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == MachineRegistry.localID })
-    }
-
-    /// Clears a local agent turn-end ring on `tab` (for example when toggled off with Option-Command-U).
-    func clearAgentFinished(_ tab: TabModel) {
-        guard agentFinished[tab.id] != nil else { return }
-        agentFinished[tab.id] = nil
-        quietAgentFinishes.remove(tab.id)
-    }
 
     func highlightKey(for tab: TabModel) -> HighlightKey {
         let daemon = services?.machines.daemon(forTab: tab)

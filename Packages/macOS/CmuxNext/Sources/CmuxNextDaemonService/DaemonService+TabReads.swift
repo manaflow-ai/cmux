@@ -36,11 +36,6 @@ extension DaemonService {
         }
     }
 
-    /// Clears `tab`'s Mark as Unread on its record (`resource`), sent until answered.
-    public func clearMarkedUnread(of tab: TabModel, resource: ResourceID) {
-        setMarkedUnread(false, of: tab, resource: resource)
-    }
-
     /// Clears the agent's mark `request` on `tab`'s record (`resource`), sent until answered.
     public func clearAttention(_ request: TabAttention, of tab: TabModel, resource: ResourceID) {
         let start = shutdowns

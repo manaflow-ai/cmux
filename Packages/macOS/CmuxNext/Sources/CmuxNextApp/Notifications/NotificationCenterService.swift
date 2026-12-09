@@ -43,7 +43,6 @@ final class NotificationCenterService {
     private(set) var viewedRevision: UInt64 = 0
     /// Machine-qualified attended-tab tracker for Mark Tab Unread (``ViewedTabMarks``).
     @ObservationIgnored var viewedTabMarks = ViewedTabMarks()
-    /// Tab ids currently in ``viewedTabMarks`` (for tests and diagnostics).
     var viewedTabIDs: Set<String> { viewedTabMarks.ids }
     /// Tabs read because the person went into their pane (a click, a key, an
     /// open), until the layout takes them for the ring's dismiss flash.
