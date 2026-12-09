@@ -5331,9 +5331,10 @@ export function mergeShortNotes(
   joinNotes = true,
 ): AcpmuxRow[] {
   // A call row the turn that just ended keeps as its live turn drew it (turnEndKeep.ts) joins no run
-  // until it is off screen: the join took a line out from under the reader.
+  // until it is off screen: the join took a line out from under the reader. A row the end holds at
+  // zero height (`turnEndHidden`) joins none either: joined, its calls would draw in the run's row.
   const run = (row: AcpmuxRow | undefined) =>
-    row?.turnEndKept !== true && (isRun(row) || (edits && row?.kind === "activity"));
+    row?.turnEndKept !== true && row?.turnEndHidden !== true && (isRun(row) || (edits && row?.kind === "activity"));
   const out: AcpmuxRow[] = [];
   // The stretch being joined at `out`'s end: its calls and member ids grow in place and go on its row
   // once it ends, so a live turn copies each call once, not once per note.

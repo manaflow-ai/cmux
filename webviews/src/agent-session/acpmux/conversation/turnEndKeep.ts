@@ -127,8 +127,8 @@ const CUT_VERSION = 1_000_000_000;
 
 /// `rows` with the rows in `hidden` held at zero height (`turnEndHidden`), and without the calls in `cut` (`cutCalls`): an ended turn
 /// draws only what its live turn drew until it is off screen (`TurnEndKeep.hidden`, `TurnEndKeep.cut`).
-/// A row that had only cut calls keeps them: dropping it could leave its turn's fold empty, and the
-/// fold's header with it.
+/// A row that had only cut calls is held at zero height with none of them, as a hidden row is: its
+/// turn's fold, and the fold's header, stay, and the fold draws no call the live line named.
 export function withoutTurnEndHidden(
   rows: AcpmuxRow[],
   hidden: ReadonlySet<string>,
@@ -145,11 +145,13 @@ export function withoutTurnEndHidden(
     }
     const items = cut.size > 0 && row.kind === "activity" ? row.items : undefined;
     const kept = items?.filter((item) => item.tool === undefined || !cut.has(item.tool.id));
-    out.push(
-      items && kept && kept.length > 0 && kept.length < items.length
-        ? { ...row, items: kept, version: row.version + CUT_VERSION }
-        : row,
-    );
+    if (items && kept && kept.length < items.length)
+      out.push(
+        kept.length > 0
+          ? { ...row, items: kept, version: row.version + CUT_VERSION }
+          : { ...row, items: [], turnEndHidden: true, version: row.version + CUT_VERSION },
+      );
+    else out.push(row);
   }
   return out;
 }
