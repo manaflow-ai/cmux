@@ -104,11 +104,20 @@ def merge_gating_jobs(workflow_texts: Mapping[str, str], contexts: Iterable[str]
     contexts = set(contexts)
     exempt = set(unresolved_exempt)
     found: set[tuple[str, str]] = set()
+    # A called workflow job reports as "CALLER / CALLEE" (ci.yml web -> ci-web.yml Web status: "web / Web status").
+    prefixes: dict[str, set[str]] = {}
+    for text in workflow_texts.values():
+        for name, job in workflow_jobs.jobs(text).items():
+            uses = str(job.get("uses") or "")
+            if uses.startswith("./.github/workflows/"):
+                caller, _ = _name_patterns(job, name)
+                prefixes.setdefault(uses.rsplit("/", 1)[-1], set()).update(caller or {name})
     for workflow, text in workflow_texts.items():
         jobs = workflow_jobs.jobs(text)
         pending = []
         for name, job in jobs.items():
             values, patterns = _name_patterns(job, name)
+            values = values | {f"{caller} / {value}" for caller in prefixes.get(workflow, ()) for value in values}
             if values & contexts or ((workflow, name) not in exempt
                                      and any(p.fullmatch(c) for p in patterns for c in contexts)):
                 pending.append(name)
