@@ -39,7 +39,7 @@ import {
 } from "../../../services/account/deletionLock";
 import { sanitizeServerPublishedRoutes } from "../../../services/iroh/publicationPolicy";
 import { enforceNativeIngressRateLimit } from "../../../services/nativeIngressRateLimit";
-import { readBoundedJsonObject } from "../../../services/apns/routePolicy";
+import { readBoundedJsonRecord } from "../../../services/subrouter/boundedJson";
 import {
   presenceTouchIntervalMs,
   registrationIsUnchanged,
@@ -74,6 +74,10 @@ type TeamResolution =
   | { ok: true; teamId: string }
   | { ok: false; response: Response };
 
+function readBoundedJson(request: Request) {
+  return readBoundedJsonRecord(request, MAX_REQUEST_BYTES);
+}
+
 /**
  * Resolve the team this request operates on and reject teams the caller is not a
  * member of. A requested team (`X-Cmux-Team-Id` / `?teamId=`) must appear in the
@@ -94,19 +98,6 @@ function resolveTeam(request: Request, user: AuthedUser): TeamResolution {
     return { ok: true, teamId: requested };
   }
   return { ok: true, teamId: user.selectedTeamId ?? user.billingTeamId };
-}
-
-async function readBoundedJson(
-  request: Request,
-): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; status: number }> {
-  try {
-    const result = await readBoundedJsonObject(request, MAX_REQUEST_BYTES);
-    return result.ok
-      ? result
-      : { ok: false, status: result.error === "request_too_large" ? 413 : 400 };
-  } catch {
-    return { ok: false, status: 400 };
-  }
 }
 
 function trimmedString(value: unknown): string {
