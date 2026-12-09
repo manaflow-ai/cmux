@@ -21,4 +21,35 @@ metadata_line=$(grep -n 'cargo metadata --locked --no-deps --format-version 1' "
 pkgs_line=$(grep -n '^          pkgs=() targets=()' "$workflow" | head -1 | cut -d: -f1)
 (( metadata_line < pkgs_line )) || fail "package filtering runs after pkgs are derived"
 
+# Execute the workflow block against a fixture workspace that predates acpmux-sandbox.  This uses the checked-in
+# block itself, rather than a second implementation in the test, so a stale selector cannot quietly return.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/cargo" <<'CARGO'
+#!/usr/bin/env bash
+[[ "$1" == metadata ]] || { echo "unexpected cargo invocation: $*" >&2; exit 1; }
+cat <<'JSON'
+{"packages":[{"name":"acpmux"},{"name":"acpmux-book"}]}
+JSON
+CARGO
+chmod +x "$tmp/bin/cargo"
+start=$metadata_line
+end=$(grep -n '# transfer_cli holds' "$workflow" | head -1 | cut -d: -f1)
+sed -n "${start},$((end - 1))p" "$workflow" | sed 's/^          //' > "$tmp/filter.sh"
+cat > "$tmp/harness.sh" <<'HARNESS'
+#!/usr/bin/env bash
+set -euo pipefail
+suites=(--locked -p acpmux -p acpmux-sandbox --lib --test hub_integration)
+RUNNER_TEMP="$1"
+GITHUB_STEP_SUMMARY="$1/summary"
+source "$1/filter.sh"
+printf '%s\n' "${suites[@]}"
+HARNESS
+chmod +x "$tmp/harness.sh"
+output=$(PATH="$tmp/bin:$PATH" bash "$tmp/harness.sh" "$tmp") || fail "filter block refused fixture workspace"
+grep -qxF acpmux <<<"$output" || fail "existing package was dropped: $output"
+! grep -qxF acpmux-sandbox <<<"$output" || fail "stale package selector survived: $output"
+grep -q 'acpmux-sandbox' "$tmp/summary" || fail "omitted package was not reported"
+
 echo "cmux-tui package selector regression: PASS"
