@@ -128,7 +128,10 @@ jobs:
             echo "::error::workers takes DRIVER,TARGET worker names"; exit 1
           fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
-          [[ -x "$client" ]] || { echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."; exit 1; }
+          if ! [[ -x "$client" ]]; then
+            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."
+            exit 1
+          fi
           script_ref="${SCRIPT_AT:-$REF_SHA}"
           out="$RUNNER_TEMP/mac-move-matrix"; rm -rf "$out"; mkdir -p "$out"
           common=("--arg=laps=$LAPS" "--arg=harness=$HARNESS")

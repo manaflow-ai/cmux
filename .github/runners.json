@@ -778,6 +778,10 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "mac-move-matrix.yml#matrix-fleet": {
+      "class": "apple-gui",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-next-crash-notice.yml#notice": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
