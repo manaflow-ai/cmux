@@ -2060,6 +2060,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_same_head_compile_wait.py
 
+      - name: Validate the head compile report cancels a no-verdict run past a spent REST bucket
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_head_compile_workflow.py
+
       - name: Validate a mirror checkout keeps history
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mirror_checkout_keeps_history.py
