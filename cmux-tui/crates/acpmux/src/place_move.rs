@@ -234,7 +234,15 @@ pub fn plan(
     if !left.is_empty() && !confirm {
         return done(State::NeedsConfirm, false, None);
     }
-    let state = if running { State::AfterTurn } else { State::Moving };
+    // A running chat moves to another machine now, mid-turn: `session move` pauses it after the
+    // tool call in flight and the same turn goes on there (`transfer.rs` `begin_move_live`), as
+    // if one tool call took longer. Leo, 2026-12-09: "can we make it as if a session in progress
+    // just had an extra long tool call response or something?" Cloud still waits for the turn's
+    // end: its fresh machine boots meanwhile.
+    let state = match (&target, running) {
+        (Target::Machine(_), _) | (_, false) => State::Moving,
+        (Target::NewCloud, true) => State::AfterTurn,
+    };
     done(state, false, Some(target))
 }
 

@@ -201,7 +201,10 @@ import { automatedNotice, noticeRowText, shownNoticeBody } from "./conversation/
 import { inboxMessages, inboxText, type InboxMessage, type InboxNotice } from "./conversation/inboxNotice";
 import { newerSurge, surgeCounts, surgeOfEvent, type SurgeHold } from "./conversation/surgeHold";
 import { recapDismissed, rememberRecapDismissed } from "./conversation/recapDismissed";
-import { movedFromRecord } from "./conversation/movedDividerModel";
+import { isFailedMove, movedFromRecord } from "./conversation/movedDividerModel";
+
+/// How long after its line a move still counts as in flight: past it, a replayed one draws without "Moving…".
+const MOVE_LIVE_MS = 10 * 60_000;
 import { startedCardsShown } from "./started/startedSessions";
 import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
@@ -10724,6 +10727,17 @@ export class AcpmuxDirectClient {
           const id = `host-notice-${event.seq}`;
           this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: msg.text });
         }
+      } else if (event.kind === "transferred_in") {
+        // The move landed here: the newest divider still moving shows how long it took.
+        const row = [...this.rows.values()].reverse().find((r) => r.kind === "moved" && r.moved?.landedMs === undefined);
+        if (row?.moved) {
+          const landedMs = Math.max(0, event.at - row.at);
+          this.rows.set(row.id, { ...row, version: row.version + 1, moved: { ...row.moved, landedMs, moving: false } });
+        }
+      } else if (event.kind === "moved" && isFailedMove(msg)) {
+        // The move failed and the chat stayed: its divider goes (same `moveId`).
+        const failed = typeof msg.moveId === "string" ? msg.moveId : undefined;
+        for (const [id, row] of this.rows) if (row.kind === "moved" && failed && row.moved?.moveId === failed) this.rows.delete(id);
       } else if (event.kind === "moved") {
         // acpmux moved the chat to another machine or cmux Cloud (`server/place_set.rs`): one
         // centered hairline divider where the handoff happened (`conversation/MovedDivider.tsx`).
@@ -10732,7 +10746,10 @@ export class AcpmuxDirectClient {
           this.holdAssistantSegment();
           this.streamingActivity = undefined;
           const id = `moved-${event.seq}`;
-          this.rows.set(id, { id, version: 1, at: event.at, kind: "moved", moved });
+          // A move that just started shows "Moving to {machine}…" until the target's `transferred_in` lands; an
+          // old one replayed from the transcript draws its plain line.
+          const live = Date.now() - event.at < MOVE_LIVE_MS;
+          this.rows.set(id, { id, version: 1, at: event.at, kind: "moved", moved: live ? { ...moved, moving: true } : moved });
         }
       } else if (event.kind === "policy_unenforced") {
         // The chat's policy is narrower than approve-all and its harness has no asking mode

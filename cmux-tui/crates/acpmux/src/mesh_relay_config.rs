@@ -95,15 +95,33 @@ fn lifecycle_ops() -> Vec<String> {
     ["start", "resume", "stop"].map(str::to_owned).to_vec()
 }
 
+/// What `host join` grants the person's own other machines: every lifecycle op and [`MOVE_OP`].
+/// A chat moves between one person's Macs by default (Leo, 2026-12-09: "it'll assume it's a
+/// user-owned mac"); before, the join entry left `move` out, so every Move to <machine> between
+/// two of the person's own joined Macs was refused `mesh.control_not_allowed`.
+fn join_ops() -> Vec<String> {
+    ["start", "resume", "stop", MOVE_OP].map(str::to_owned).to_vec()
+}
+
 impl MeshControlFrom {
-    /// The entry `host join` writes: the person's own other machines, for every lifecycle op.
+    /// The entry `host join` writes: the person's own other machines, for every lifecycle op and
+    /// moves between them. `move` stays `sameUser`-only ([`Self::allows`]).
     pub fn same_user() -> Self {
         Self {
             daemon_id: String::new(),
             same_user: true,
-            ops: lifecycle_ops(),
+            ops: join_ops(),
             max_policy: Some(crate::config::PermissionPolicy::ApproveAll),
         }
+    }
+
+    /// The entry a join wrote before it granted moves (lifecycle ops at `approve-all`), untouched
+    /// by its owner: it becomes [`Self::same_user`] as the unmarked one does.
+    pub fn is_join_entry_without_move(&self) -> bool {
+        self.same_user
+            && self.daemon_id.is_empty()
+            && self.ops == lifecycle_ops()
+            && self.max_policy == Some(crate::config::PermissionPolicy::ApproveAll)
     }
 
     /// The `sameUser` entry a join wrote before `maxPolicy` existed, untouched by its owner. A
@@ -173,12 +191,16 @@ pub fn policy_reach(policy: crate::config::PermissionPolicy) -> u8 {
     }
 }
 
-/// The `sameUser` entry an older join wrote (no `maxPolicy`, untouched by its owner) becomes
-/// the one a join writes now, so the person's own machines keep starting chats on each other in
-/// the policy they name. An entry the owner changed keeps its choice. True when one changed.
+/// The `sameUser` entry an older join wrote (no `maxPolicy`, or no `move`, untouched by its owner)
+/// becomes the one a join writes now, so the person's own machines keep starting chats on each
+/// other in the policy they name and move chats between them. An entry the owner changed keeps
+/// its choice. True when one changed.
 pub fn upgrade_join_entries(control_from: &mut [MeshControlFrom]) -> bool {
     let mut changed = false;
-    for entry in control_from.iter_mut().filter(|entry| entry.is_unmarked_join_entry()) {
+    for entry in control_from
+        .iter_mut()
+        .filter(|entry| entry.is_unmarked_join_entry() || entry.is_join_entry_without_move())
+    {
         *entry = MeshControlFrom::same_user();
         changed = true;
     }

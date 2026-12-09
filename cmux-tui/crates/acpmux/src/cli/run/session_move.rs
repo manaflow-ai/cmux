@@ -517,9 +517,11 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         && args.host != "auto"
         && peer_ssh(&peers, &args.host).is_none()
     {
-        if args.carry_changes {
-            bail!("--carry-changes does not go through the team hub yet: commit, or --leave-dirty");
-        }
+        // The hub carries no uncommitted work yet, so `--carry-changes` (which the place menu's
+        // Move to <machine> always passes) asks for what it can: a clean checkout moves, and a
+        // dirty one is refused below with what to do. Before, every such move from the menu to
+        // a machine only the hub reaches was refused here, clean or not.
+        args.carry_changes = false;
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
         Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)

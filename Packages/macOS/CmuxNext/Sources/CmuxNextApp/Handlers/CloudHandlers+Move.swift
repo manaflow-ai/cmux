@@ -74,7 +74,7 @@ extension CloudHandlers {
                     return nil
                 }
                 let run = SSHChatMoveRun(executable: acpmux.executable, environment: await SSHService.environment().merging(acpmux.childEnvironment) { $1 })
-                var outcome = await run.run(chat, to: target, peers: peers, options: options)
+                var outcome = await SSHChatMoveStrings.placeMove(chat, to: target, peers: peers, call: { try await acpmux.catalogCall($0, params: $1, deadline: .seconds(30)) }, fallback: { await run.run(chat, to: target, peers: peers, options: options) })
                 if case .needsConfirmation(let code, let dirty) = outcome {
                     guard interactive else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }
                     let scope: CmuxDialogScope = services.windows.active?.window.map(CmuxDialogScope.window) ?? .app

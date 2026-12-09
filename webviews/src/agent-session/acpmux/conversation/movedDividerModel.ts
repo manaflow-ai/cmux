@@ -8,8 +8,10 @@ export function movedFromRecord(msg: Record<string, unknown>): AcpmuxMoved | und
   const machine = typeof msg.machine === "string" && msg.machine.trim() ? msg.machine.trim() : undefined;
   const why = typeof msg.why === "string" && msg.why.trim() ? msg.why.trim() : undefined;
   const fromMode = readFromMode(msg.undo);
+  const moveId = typeof msg.moveId === "string" && msg.moveId ? msg.moveId : undefined;
   return {
     to,
+    ...(moveId ? { moveId } : {}),
     ...(from ? { from } : {}),
     ...(machine ? { machine } : {}),
     ...(why ? { why } : {}),
@@ -47,4 +49,17 @@ export function movedDividerKind(moved: AcpmuxMoved, localMachineName?: string):
   );
   if (fromCloud || toLocal) return "returned";
   return "toMachine";
+}
+
+/// Whether `msg` is the line a move writes when it failed (`failed: true`, `server/place_set.rs` `fail_line`): its
+/// divider goes, as the chat never left.
+export function isFailedMove(msg: Record<string, unknown>): boolean {
+  return msg.failed === true;
+}
+
+/// The divider's words for a move to another machine (Leo, 2026-12-09: "reuse that display code we had for the
+/// in-chat line breakers"): "Moving to {machine}…" while it runs, "Handed off to {machine} · 14s" once it landed.
+export function movedSeconds(landedMs: number, locale?: string): string {
+  const seconds = Math.max(1, Math.round(landedMs / 1000));
+  return new Intl.NumberFormat(locale, { style: "unit", unit: "second", unitDisplay: "narrow" }).format(seconds);
 }

@@ -198,6 +198,12 @@ export type AcpmuxMoved = {
   why?: string;
   /// Previous place mode (`"cloud"`, `"auto"`, or `"machine"`), from `undo.mode`.
   fromMode?: string;
+  /// The move's id (`moveId`): its failure line (`failed: true`) names the same one.
+  moveId?: string;
+  /// How long the move took, from its line to the target's `transferred_in` record; absent while it runs.
+  landedMs?: number;
+  /// Set while a move that just started is in flight: the divider reads "Moving to {machine}…" until it lands.
+  moving?: boolean;
 };
 
 /// A session recap (acpmux `recap` record, `hub/away_recap.rs`), shown on return after 5+ minutes away.

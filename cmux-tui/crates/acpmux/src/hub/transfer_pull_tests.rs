@@ -162,3 +162,11 @@ async fn a_forget_that_expired_once_is_asked_again_and_decides_the_move() {
     assert!(matches!(second, TargetSays::NotLanded), "the next lease's ask decides the move");
     assert_eq!(fake.0.lock().unwrap().len(), 2, "each ask is its own hub message");
 }
+
+/// The person's own Mac with no `webRoots` takes a hub move in its home folder; roots its owner
+/// named bound it alone, and a Linux host follows its VM boundary, not this.
+#[test]
+fn a_mac_with_no_web_roots_takes_its_owners_move_home() {
+    assert_eq!(super::own_mac_takes_home(&[]), cfg!(target_os = "macos"));
+    assert!(!super::own_mac_takes_home(&["/srv/work".to_owned()]));
+}

@@ -333,6 +333,12 @@ fn named_folder(
     })
 }
 
+/// Whether a hub move lands in this machine's home folder because it is the person's own Mac
+/// with no `webRoots` of its own (`Hub::hub_move_guard`).
+pub(crate) fn own_mac_takes_home(web_roots: &[String]) -> bool {
+    cfg!(target_os = "macos") && web_roots.is_empty()
+}
+
 impl Hub {
     /// How a hub move reaches its source: the hub carrier's circuit, or a test's stand-in.
     pub fn set_transfer_dial(&self, dial: Arc<dyn TransferDial>) {
@@ -364,10 +370,14 @@ impl Hub {
     /// turned off; never a Mac). Op `move` comes only from the person's own daemons and only
     /// where `meshRelay.controlFrom` lists it, so on a dedicated agent VM the person's own chat
     /// may land in that VM's home, as a fleet placer moving idle chats off a full host needs:
-    /// a chat that ran in `~` or under `~/.local/state` there. Refused when it names neither.
+    /// a chat that ran in `~` or under `~/.local/state` there. A Mac that names no `webRoots`
+    /// takes the person's own moved chat in its home folder too: Move to <machine> between one
+    /// person's Macs (Leo, 2026-12-09: "it'll assume it's a user-owned mac"); before, every such
+    /// move was refused `transfer.no_roots`. Roots its owner names still bound it. Refused when
+    /// it names neither.
     pub(super) async fn hub_move_guard(&self) -> Result<Guard, RpcError> {
         let roots = self.config.read().await.web_roots.clone();
-        let home = self.takes_vm_boundary().await;
+        let home = self.takes_vm_boundary().await || own_mac_takes_home(&roots);
         if roots.is_empty() && !home {
             return Err(pull_error(
                 "no_roots",

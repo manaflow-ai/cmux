@@ -44,6 +44,41 @@ extension SSHChatMoveStrings {
     }
 }
 
+extension SSHChatMoveStrings {
+    /// Move to <machine> for a chat of this Mac, through acpmux's one move broker (`_acpmux/place_set`, RFD 0271): a
+    /// durable intent, one holder named by the move's epoch, the transcript's `moved` divider, and a running turn
+    /// paused at its next tool call and continued there (Leo, 2026-12-09: "as if a session in progress just had an
+    /// extra long tool call response"). It follows `_acpmux/place_get` until the move lands or says why it did not.
+    /// A chat that runs on another machine moves from there (`fallback`, `acpmux session move --from`).
+    public static func placeMove(_ chat: CloudMoveTargetRules.Chat, to target: String?, peers: [CloudMoveTargetRules.Peer],
+                                 call: @Sendable (String, [String: any Sendable]) async throws -> Data,
+                                 fallback: () async -> CloudMoveTargetRules.MoveResult) async -> CloudMoveTargetRules.MoveResult {
+        guard let target, case .success(let plan) = CloudMoveTargetRules().sshMove(chat, to: target, peers: peers), plan.source == nil,
+              let flag = plan.args.firstIndex(of: "--machine"), flag + 1 < plan.args.count, let session = chat.session
+        else { return await fallback() }
+        let machine = plan.args[flag + 1]
+        func state(_ data: Data) -> (state: String, reason: String?) {
+            let row = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return (row?["state"] as? String ?? "", row?["reason"] as? String)
+        }
+        do {
+            let placed = state(try await call("_acpmux/place_set", ["sessionId": session, "confirm": true,
+                                                                    "place": ["mode": "machine", "machine": machine] as [String: any Sendable]]))
+            if placed.state == "refused" { return .failed(placed.reason ?? failed) }
+            for _ in 0 ..< 1800 {
+                let now = state(try await call("_acpmux/place_get", ["sessionId": session]))
+                if now.state == "moving" || now.state == "afterTurn" {
+                    try await Task.sleep(for: .milliseconds(500))
+                    continue
+                }
+                if let reason = now.reason { return .failed(reason) }
+                return .moved(session: plan.moved)
+            }
+        } catch {}
+        return .failed(failed)
+    }
+}
+
 /// A lone chat's sidebar row's Move to <machine> (Leo, 2026-12-08: "do we want to eb able to do mac to mac transfers?"):
 /// one catalog row of `action` per place, on the chat's tab `tab` of `machine`; nil when there is nowhere to go.
 @MainActor public struct ChatMoveMenu {

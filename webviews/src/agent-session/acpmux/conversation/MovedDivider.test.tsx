@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MovedDivider } from "./MovedDivider";
-import { isCloudMoveTarget, movedDividerKind, movedFromRecord } from "./movedDividerModel";
+import { isCloudMoveTarget, isFailedMove, movedDividerKind, movedFromRecord, movedSeconds } from "./movedDividerModel";
 
 describe("movedFromRecord", () => {
   test("parses a Cloud handoff record from acpmux", () => {
@@ -109,5 +109,23 @@ describe("MovedDivider", () => {
     expect(html).toContain('data-kind="toMachine"');
     expect(html).toContain("Handed off to ovh-1");
     expect(html).toContain('data-icon="machine.remote"');
+  });
+
+  // Leo, 2026-12-09: "we can reuse that display code we had for the in-chat line breakers."
+  test("a move to another machine reads Moving while in flight, then how long it took", () => {
+    const base = { to: "mac-b", from: "mac-a", fromMode: "machine" } as const;
+    const moving = renderToStaticMarkup(<MovedDivider moved={{ ...base, moving: true }} />);
+    expect(moving).toContain("Moving to mac-b…");
+    expect(moving).toContain('data-state="moving"');
+    const landed = renderToStaticMarkup(<MovedDivider moved={{ ...base, landedMs: 14_200 }} />);
+    expect(landed).toContain("Handed off to mac-b · 14s");
+    expect(landed).toContain('data-state="landed"');
+  });
+
+  test("a failed move's line is recognised and short moves round up to a second", () => {
+    expect(isFailedMove({ failed: true, moveId: "m1" })).toBe(true);
+    expect(isFailedMove({ to: "mac-b" })).toBe(false);
+    expect(movedSeconds(120, "en")).toBe("1s");
+    expect(movedFromRecord({ to: "mac-b", moveId: "m1" })?.moveId).toBe("m1");
   });
 });
