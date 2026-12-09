@@ -38,6 +38,12 @@ public final class TitlebarBandButton: ClickableButton {
     public var roundsAsTabBarControl = false {
         didSet { if roundsAsTabBarControl != oldValue { needsLayout = true } }
     }
+    /// The square's side when it is not the tab row's (``Metrics/tabBarControlSide``) or the band's (``side``): a
+    /// page's own tools keep the web header's square (`PaneToolbarView`, Leo 2026-12-09), read at layout so the
+    /// interface size applies live.
+    public var controlSide: (() -> CGFloat)? {
+        didSet { needsLayout = true }
+    }
     private let badgeLabel = NSTextField(labelWithString: "")
     private var renderedIconSize: CGFloat = 0
     public private(set) lazy var hover = ChromeHover(self, behindContent: true)
@@ -146,7 +152,7 @@ public final class TitlebarBandButton: ClickableButton {
     /// A tab-row tool (``roundsAsTabBarControl``) is a tab tall and as wide (``Metrics/tabBarControlSide``); the band's
     /// are the top row's (``side``).
     public var preferredWidth: CGFloat {
-        let side = roundsAsTabBarControl ? Metrics.tabBarControlSide : Self.side
+        let side = controlSide?() ?? (roundsAsTabBarControl ? Metrics.tabBarControlSide : Self.side)
         guard let text, !text.isEmpty else { return side }
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: Typography.caption]).width)
         let badgeClearance = badge == nil ? 0 : Metrics.space3 + Metrics.space1

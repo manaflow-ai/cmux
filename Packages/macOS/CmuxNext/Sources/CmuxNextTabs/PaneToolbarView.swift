@@ -215,7 +215,11 @@ public final class PaneToolbarView: NSView {
         nativeButtons = items.enumerated().map { index, item in
             let button = TitlebarBandButton(symbol: item.symbol, text: item.text)
             button.roundsAsTabBarControl = true
-            button.customImage = Self.packGlyph
+            // The web header's icons, box and square, drawn natively (PaneToolbarHeaderGlyph, Leo 2026-12-09: "is it
+            // possible to keep the current icons but just make it in swift?").
+            button.controlSide = { PaneToolbarHeaderGlyph.side }
+            button.symbolPointSize = { PaneToolbarHeaderGlyph.box }
+            button.customImage = { name, box in PaneToolbarHeaderGlyph.image(name, box: box) ?? Self.packGlyph(name, box) }
             button.tag = index
             button.setAccessibilityLabel(item.label)
             button.setAccessibilityIdentifier("cmux.pane.native-toolbar.\(item.id)")
@@ -557,8 +561,12 @@ public final class PaneToolbarView: NSView {
         // bar's right-click and the palette a pin), the one at the edge narrows, its glyph scaling down with its frame
         // (TitlebarBandButton `scaleProportionallyDown`) and fading (applyTint), as the web row's did.
         let plan = foldPlan(room: bounds.width - Self.trailingGap)
-        var cursor = bounds.width - Self.trailingGap
-        zoomButton.frame = zoomFrame(trailing: cursor)
+        // A trailing page tool smaller than the tab row's square keeps its center on the pane's trailing control
+        // column (``trailingGap``), as the square it replaces did: the row moves right by half the difference.
+        let trailingTool = zoomed ? nil : allButtons.indices.last { !plan.folded.contains($0) }.map { allButtons[$0] }
+        let nudge = trailingTool?.controlSide.map { max(0, (side - $0()) / 2) } ?? 0
+        var cursor = bounds.width - Self.trailingGap + nudge
+        zoomButton.frame = zoomFrame(trailing: bounds.width - Self.trailingGap)
         if zoomed { cursor -= side + gap }
         shrinkLeft = nil
         for index in allButtons.indices.reversed() {
@@ -577,7 +585,9 @@ public final class PaneToolbarView: NSView {
             let x = cursor - width
             // A button with no room left at all (nothing more can fold) hides instead of drawing over its neighbor.
             button.isHidden = width < 1 || x < 0
-            button.frame = NSRect(x: max(0, x), y: y, width: max(1, width), height: side)
+            // A page's tool keeps the web header's square (``PaneToolbarHeaderGlyph/side``), centered on the row's line.
+            let height = button.controlSide?() ?? side
+            button.frame = NSRect(x: max(0, x), y: y + ((side - height) / 2).rounded(), width: max(1, width), height: height)
             if index >= buttons.count {
                 let nativeIndex = index - buttons.count
                 if nativeGlassSurfaces.indices.contains(nativeIndex) {
