@@ -4529,7 +4529,9 @@ class IrohReleaseGateWiring(unittest.TestCase):
                                          f"{self.BLACKSMITH}) }}}}")
         self.assertEqual(job["env"]["CMUX_CI_XCODE_APP"],
                          "${{ github.run_attempt == 1 && needs.runner.outputs.label != '' && "
-                         "vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15 }}")
+                         "vars.CMUX_CI_XCODE_APP_PR || '' }}")
+        # Off the owned pick, select-ci-xcode.sh takes the pin for the macOS the runner booted:
+        # vars.MACOS_RUNNER_15 may name a pool on any macOS (test_ci_macos_version_routing.py).
         names = [step.get("name") for step in job["steps"]]
         self.assertLess(names.index("Take this Mac's gui token"), names.index("Run deterministic version-skew gate"))
 
