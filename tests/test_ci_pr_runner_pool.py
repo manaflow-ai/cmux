@@ -1030,28 +1030,28 @@ class OwnedPools(unittest.TestCase):
         # Slots with no gui or session label say nothing about those roles.
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-std-xcode-27.2": 4}), "/Applications/Xcode_27.2.app"), [])
 
-    def test_routable_xcode_follows_the_slots_when_the_pin_names_no_pool(self):
-        # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0.
+    def test_routable_xcode_keeps_the_pin_when_no_pool_names_it(self):
+        # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0. Rewriting the pin
+        # to the slots' 26.6 let a job that asked for 27.2 build with 26.6, so the pin stays and the drift is named.
         raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
         routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.2.app", raw)
-        self.assertEqual(routed, "/Applications/Xcode_26.6.app")
+        self.assertEqual(routed, "/Applications/Xcode_27.2.app")
+        self.assertIn("xcode-pin-missing", drift)
         self.assertIn("pins Xcode 27.2", drift)
-        self.assertIn("glaeda-std-xcode-26.6", pool.owned_pools(routed))
-        # The variable's own check still fails, so the drift is fixed at the source.
+        self.assertIn("only for Xcode 26.6", drift)
+        # The variable's own check fails too, so the drift is fixed at the source.
         self.assertTrue(pool.slot_problems(raw, "/Applications/Xcode_27.2.app"))
-        # A pin that some slot matches, no slots, capability-only slots or a class-only entry: unchanged.
+        # A pin that some slot matches, no slots, capability-only slots or a class-only entry: no drift.
         for pin, slots_raw in (("/Applications/Xcode_26.6.app", raw), ("/Applications/Xcode_27.2.app", ""),
                                ("/Applications/Xcode_27.2.app", json.dumps({"glaeda-ios-sim": 36})),
                                ("/Applications/Xcode_27.2.app", json.dumps({"std": 40})),
                                ("", raw)):
             self.assertEqual(pool.routable_xcode_app(pin, slots_raw), (pin, ""), (pin, slots_raw))
-        # Mid-migration slots for two versions, neither the pin: the most machines win, the newest on a tie.
+        # Mid-migration slots for two versions, neither the pin: the pin stays, the drift names both.
         mixed = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 30}
-        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(mixed))[0],
-                         "/Applications/Xcode_27.2.app")
-        tie = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 10}
-        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(tie))[0],
-                         "/Applications/Xcode_27.2.app")
+        routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(mixed))
+        self.assertEqual(routed, "/Applications/Xcode_27.0.app")
+        self.assertIn("only for Xcode 26.6, 27.2", drift)
 
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
