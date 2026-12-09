@@ -20,7 +20,9 @@ pinned group is in the Pinned band, shows its pin, and its menu reads Unpin Grou
    group lists first; its row draws the pin mark, its menu reads Unpin Workspace and
    `workspace list --pinned` lists it with its group. This holds in a machine section, in a pinned
    group and in a nested group. Every other item (a loose row, a group, a link, tab or app in a
-   group) pins to the end of the Pinned band. This replaces the rule of 2026-11-23 (ask-b5d3e0efb6),
+   group) pins to the end of the Pinned band; a link, tab or app that Pin takes there stores the
+   space of the window that pinned it, out of a group as from a list's top level
+   (`SidebarDocStore.pin`). This replaces the rule of 2026-11-23 (ask-b5d3e0efb6),
    under which Pin took a member out of its group to the Pinned band; a row that rule moved is a
    band row and stays one. No stored format changed: the mark is the one the document has carried
    since the first version of this design, and the daemon no longer clears it when it opens.
