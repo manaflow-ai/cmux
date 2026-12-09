@@ -157,4 +157,57 @@ import Testing
         let resting = try #require(harness.strip.restingScreenFrame(of: .tab(id: "t3", sourceStripID: harness.model.stripID)))
         #expect(resting == harness.window.convertToScreen(harness.strip.tabsClip.convert(first, to: nil)))
     }
+
+    /// The session's own-place path: the pointer back over the tab's own slot opens the gap there (a stay is
+    /// previewed, `TabDropVerdict.stay`), and the release cancels with no commit (`dropEnded(committed: nil)`).
+    @Test(arguments: [0, 1, 2]) func aTornOffTabReleasedOverItsOwnPlaceFillsItsGapAndNothingMoves(_ index: Int) throws {
+        let (tab, via, dx) = Self.cases[index]
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let before = harness.order
+        let id = TabID(tab)
+        let slot = try #require(harness.strip.cells[id]?.frame)
+        let start = try harness.point(tab)
+        let away = try harness.point(via, dx: dx)
+        try harness.drag(from: start, through: [away, CGPoint(x: away.x, y: away.y - 90)])
+        let handOff = try #require(harness.handOff, "the drag never left the strip")
+        // Back over its own slot: the gap opens where it was.
+        let own = harness.window.convertToScreen(harness.strip.tabsClip.convert(slot, to: nil))
+        let payload = TabDragPayload.tab(id: tab, sourceStripID: harness.model.stripID, width: handOff.screenFrame.width)
+        let proposal = try #require(harness.strip.dropHitTest(screenPoint: CGPoint(x: own.midX, y: own.midY), payload: payload))
+        #expect(proposal.ghostFrame == own, "the gap over its own place is at \(String(describing: proposal.ghostFrame)), its slot at \(own)")
+        harness.settleNeighbours(of: tab)
+        // The release: no commit. Then the lifecycle's restore, which finds nothing left to restore.
+        _ = harness.strip.dropEnded(committed: nil)
+        harness.strip.restoreDetachedTab(id)
+        let cell = try #require(harness.strip.cells[id])
+        #expect(harness.strip.detachedID == nil)
+        #expect(harness.reorders.isEmpty, "a cancelled drag sent \(harness.reorders)")
+        #expect(harness.order == before)
+        #expect(cell.frame == slot, "the tab is at \(cell.frame), its slot is \(slot)")
+        #expect((cell.layer.animationKeys() ?? []).isEmpty, "the tab opened in its own gap: \(cell.layer.animationKeys() ?? [])")
+        #expect(harness.movingNeighbours(of: tab).isEmpty, "the release moved \(harness.movingNeighbours(of: tab)): the gap closed and opened again")
+        #expect(harness.strip.restingScreenFrame(of: payload) == own, "the ghost would land off the tab's slot")
+    }
+
+    /// Escape over another slot of its own strip: the gap there closes, and the tab is back at its own slot.
+    @Test func escapeOverAnotherSlotClosesThatGapAndRestoresTheTabAtItsSlot() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let id = TabID("t3")
+        let slot = try #require(harness.strip.cells[id]?.frame)
+        let start = try harness.point("t3")
+        try harness.drag(from: start, through: [CGPoint(x: start.x, y: start.y - 90)])
+        let handOff = try #require(harness.handOff)
+        let payload = TabDragPayload.tab(id: "t3", sourceStripID: harness.model.stripID, width: handOff.screenFrame.width)
+        let other = harness.window.convertToScreen(harness.strip.tabsClip.convert(try #require(harness.strip.cells[TabID("t0")]?.frame), to: nil))
+        _ = try #require(harness.strip.dropHitTest(screenPoint: CGPoint(x: other.minX + 4, y: other.midY), payload: payload))
+        #expect(harness.strip.dropPlaceholderIndex == 0)
+        _ = harness.strip.dropEnded(committed: nil)
+        #expect(harness.strip.dropPlaceholderIndex == nil, "the gap away from its own place stayed open")
+        harness.strip.restoreDetachedTab(id)
+        #expect(harness.order == ["t0", "t1", "t2", "t3"])
+        #expect(harness.strip.cells[id]?.frame == slot)
+        #expect((harness.strip.cells[id]?.layer.animationKeys() ?? []).isEmpty, "the restored tab opened like a new tab")
+    }
 }
