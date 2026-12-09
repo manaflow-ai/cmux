@@ -240,6 +240,42 @@ extension PaneLayoutCommitTests {
         #expect(new.isShown(by: Self.shown(screen)), "the first frame tick after the report does not show the new layout")
     }
 
+    /// A pane whose content names another producer before the one its change asked reported: the pane's shown tab
+    /// changed in the change's own turn, after the layout asked (a tab dragged out of its pane into a split of that
+    /// pane: the layout is applied first, then the pane shows its next tab), and the producer that was asked hides and
+    /// is never asked again. The change waits for no report its pane's content no longer names: it shows at the next
+    /// frame tick, and the pane shows its content, with 0 panes counted late. Red before: the change waited its whole
+    /// bound, then the pane showed its ground (1 late pane) over every tab shown in it, until a later change resized it.
+    @Test func aPaneOwesNothingForASurfaceItsContentNoLongerNames() throws {
+        let harness = Harness(Self.pair, focused: Self.left, holds: false, hosted: true)
+        defer { harness.window.closeAfterTest() }
+        Self.rest(harness)
+        let screen = try #require(harness.screen)
+        let content = try #require(harness.provider.contents[Self.left] as? Hosting)
+        let asked = content.inner
+
+        harness.model.apply(screens: Self.pairSplit(.horizontal))
+        let new = Rest(harness.model.screens, in: screen, style: harness.root.context.style)
+        harness.root.syncWithModel()
+        try #require(asked.asks.count == 1, "set-up: the change asked the surface its pane's content named \(asked.asks.count) times, not once")
+        // The pane shows another tab in the same turn: its content names that tab's surface, and the asked one hides.
+        let next = Surface(frame: content.bounds)
+        next.autoresizingMask = [.width, .height]
+        content.addSubview(next)
+        content.next = next
+        asked.isHidden = true
+
+        #expect(!harness.root.advanceFrame(PaneMotionBench.frameBudget), "the change waits for a surface its pane's content no longer names")
+        #expect(new.isShown(by: Self.shown(screen)), "the first frame tick does not show the new layout")
+        let host = try #require(harness.root.context.hosts[Self.left])
+        #expect(!host.showsLateGround, "the pane shows its ground for a surface its content no longer names")
+        #expect(screen.lateSurfaceCommits == 0, "\(screen.lateSurfaceCommits) panes count as late, not 0")
+        #expect(asked.awaitedAsks == 0, "the surface that left was asked at \(asked.awaitedAsks) frame ticks, not 0")
+        // Its report, should it still come, changes nothing: no ground comes or goes for it.
+        asked.report()
+        #expect(!host.showsLateGround && screen.lateSurfaceCommits == 0, "a void report changed what the pane shows")
+    }
+
     /// The layout asks a pane's content for its producers and walks no view tree for them: a view inside the content
     /// that the content does not name hears no size, and the change does not wait for it.
     @Test func aChangeAsksNoViewThatThePanesContentDoesNotName() throws {

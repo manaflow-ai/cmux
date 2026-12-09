@@ -1513,8 +1513,23 @@ if args.model_stub:
            elapsed_ms=round((time.monotonic() - stub_started) * 1000))
     if not machine:
         finish("fail: Cloud v2 made no machine for the model stub")
-    home_code, home_out, home_err = poll(900, 10, lambda: (lambda r: r if r[0] == 0 and r[1].startswith("/") else None)(
-        v2_exec(machine, 'printf %s "$HOME"', timeout=120))) or (1, "", "the machine ran no command in 900 s")
+    # The last refusal is kept: run 48195994091 (staging codex) recorded only "ran no command in 900 s", so
+    # whether exec was refused, timed out or ran a failing shell could not be told from its evidence.
+    exec_tries: list[tuple[int, str, str]] = []
+
+    def home_answer():
+        answer = v2_exec(machine, 'printf %s "$HOME"', timeout=120)
+        exec_tries.append(answer)
+        return answer if answer[0] == 0 and answer[1].startswith("/") else None
+
+    found_home = poll(900, 10, home_answer)
+    if found_home:
+        home_code, home_out, home_err = found_home
+    else:
+        last_code, last_out, last_err = exec_tries[-1] if exec_tries else (1, "", "no exec was tried")
+        home_code, home_out = 1, ""
+        home_err = (f"the machine ran no command in 900 s ({len(exec_tries)} tries; the last: exit {last_code}: "
+                    f"{clean(last_err or last_out, 400) or 'no output'})")
     record("machine answers exec (model stub)", home_code, home_out, home_err)
     if home_code != 0:
         v2_delete_titled(machine, args.tag)
