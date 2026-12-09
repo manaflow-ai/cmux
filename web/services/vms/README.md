@@ -431,6 +431,11 @@ their machines; it uses the `cloud-vm-canary` environment, which holds only the
 Stack keys (`NEXT_PUBLIC_STACK_PROJECT_ID`,
 `NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY` and secret `STACK_SECRET_SERVER_KEY`).
 
+Those are classic Cloud checks. NEXT Cloud's end-to-end check is the
+`Cloud journey (production, hourly)` Action
+(`.github/workflows/cloud-journey-prod.yml`): it creates a production machine,
+starts an agent, sends a chat, reads the reply back and deletes the machine.
+
 Production migration runs staging migration first on the same commit, then waits on the protected production environment approval.
 
 ## Local database development
