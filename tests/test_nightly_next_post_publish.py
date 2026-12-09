@@ -152,8 +152,8 @@ def post_publish_runnable() -> list[str]:
 
 
 # nightly-next-pkg (#54859) packages the published build, as keep-published-dsyms does.
-POST_PUBLISH_JOBS = ["published-build", "publish-nightly-next-github", "keep-published-dsyms", "build-nightly-deltas", "generate-nightly-deltas",
-                     "republish-nightly-deltas", "published-in", "sign-release-notes", "publish-release-notes",
+POST_PUBLISH_JOBS = ["published-build", "publish-nightly-next-github", "keep-published-dsyms", "build-nightly-deltas", "generate-nightly-deltas", "sign-nightly-deltas",
+                     "prepare-nightly-next-pkg", "republish-nightly-deltas", "published-in", "sign-release-notes", "publish-release-notes",
                      "publish-nightly-reel", "sentry-dsyms-nightly", "nightly-next-pkg", "report-nightly-failure", "close-nightly-failure-issue"]
 runnable = post_publish_runnable()
 if sorted(runnable) != sorted(POST_PUBLISH_JOBS):
@@ -162,7 +162,7 @@ published_in = job("published-in")
 if "needs.published-build.outputs.comment == 'true'" not in published_in:
     failures.append("published-in must comment only on a new build of the run that published (comment)")
 # The comments must not hold the mini while the whole-Mac publish jobs of the same run wait.
-for trusted in ("publish-nightly-next-github", "generate-nightly-deltas", "republish-nightly-deltas"):
+for trusted in ("publish-nightly-next-github", "generate-nightly-deltas", "sign-nightly-deltas", "republish-nightly-deltas"):
     if trusted not in needs(published_in):
         failures.append(f"published-in must wait for {trusted}: the comments must not hold the mini "
                         "while the whole-Mac publishing waits")

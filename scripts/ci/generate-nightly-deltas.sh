@@ -6,8 +6,8 @@
 #
 # Environment: CHANNEL_RELEASE_TAG, CHANNEL_DMG_PREFIX, NIGHTLY_VARIANT,
 # NIGHTLY_BUILD, GH_TOKEN, the key variables scripts/ci/nightly-sparkle-key.sh
-# reads, and optionally SPARKLE_CHANNEL, GITHUB_REPOSITORY, SPARKLE_PREBUILT_DELTAS_DIR
-# and NIGHTLY_DELTAS_PREBUILD_ONLY (below).
+# reads, and optionally SPARKLE_CHANNEL, GITHUB_REPOSITORY, SPARKLE_PREBUILT_DELTAS_DIR,
+# NIGHTLY_DELTAS_PREBUILD_ONLY, and NIGHTLY_DELTAS_PREPARE_ONLY (below).
 #
 # A Mac downloads a delta only when its installed build is a delta base; any
 # other Mac downloads the full DMG. Macs check hourly and nightly-next ships
@@ -41,6 +41,17 @@ scripts_dir="$(cd "$(dirname "$0")/.." && pwd)"
 feed="$(basename "$FULL_FEED")"
 test -s "$DMG"
 mkdir -p "$OUT_DIR"
+if [[ "${NIGHTLY_DELTAS_PREPARE_ONLY:-}" == 1 ]]; then
+  prepared="${NIGHTLY_DELTAS_PREPARED_DIR:-}"
+  [ -n "$prepared" ] || { echo "NIGHTLY_DELTAS_PREPARED_DIR is required in prepare-only mode" >&2; exit 2; }
+  mkdir -p "$prepared"
+  cp "$DMG" "$prepared/new.dmg"
+  cp "$FULL_FEED" "$prepared/$feed"
+  if [ -n "${SPARKLE_PREBUILT_DELTAS_DIR:-}" ] && compgen -G "${SPARKLE_PREBUILT_DELTAS_DIR}/*.delta" >/dev/null; then
+    cp "${SPARKLE_PREBUILT_DELTAS_DIR}"/*.delta "$prepared/"
+  fi
+  exit 0
+fi
 previous="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-delta-previous.XXXXXX")"
 previous_dates="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-delta-dates.XXXXXX")"
 trap 'rm -rf "$previous" "$previous_dates"' EXIT

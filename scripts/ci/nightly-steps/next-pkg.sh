@@ -13,7 +13,8 @@
 # with no Installer identity (APPLE_CERTIFICATE_BASE64 holds only "Developer ID Application") builds nothing:
 # an unsigned package is refused by Gatekeeper on a double-click, worse than the DMG.
 #
-# Env: APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD (signing-keychain.sh), or NEXT_PKG_KEYCHAIN_READY=1; ASC_API_KEY_ID,
+# Env: NEXT_PKG_PREPARE_ONLY=1 for keyless package preparation; otherwise APPLE_CERTIFICATE_BASE64,
+# APPLE_CERTIFICATE_PASSWORD (signing-keychain.sh), or NEXT_PKG_KEYCHAIN_READY=1; ASC_API_KEY_ID,
 # ASC_API_ISSUER_ID, ASC_API_KEY_P8_BASE64 (notary-auth.sh); AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, R2_ENDPOINT,
 # NIGHTLY_NEXT_R2_BUCKET, NIGHTLY_NEXT_R2_PREFIX (upload); CHANNEL_DMG_PREFIX, NIGHTLY_VARIANT (the stable name).
 # Tools can be replaced for tests: HDIUTIL, SECURITY, DITTO, BUILD_PKG, KEYCHAIN_TOOL, UPLOAD, GUARD.
@@ -46,6 +47,25 @@ main() {
   }
   trap cleanup RETURN
 
+  mkdir -p "$mount"
+  "$HDIUTIL" attach "$dmg" -nobrowse -readonly -noautoopen -mountpoint "$mount" -quiet \
+    || { say "could not mount $dmg; no package"; return 0; }
+  local app
+  app="$(find "$mount" -maxdepth 1 -name '*.app' -type d -print -quit)"
+  [ -n "$app" ] || { say "no app in $dmg; no package"; return 0; }
+  "$DITTO" "$app" "$work/$(basename "$app")" || { say "copying $(basename "$app") out of the DMG failed; no package"; return 0; }
+  "$HDIUTIL" detach "$mount" -quiet -force >/dev/null 2>&1; rmdir "$mount" 2>/dev/null
+
+  local app_copy="$work/$(basename "$app")"
+  if [ "${NEXT_PKG_PREPARE_ONLY:-}" = 1 ]; then
+    local unsigned_pkg="$out_dir/$stem.pkg"
+    if ! "$BUILD_PKG" "$app_copy" "$unsigned_pkg"; then
+      rm -f "$unsigned_pkg"; say "build-pkg.sh failed (above); no package"; return 0
+    fi
+    say "prepared $(basename "$unsigned_pkg") without signing credentials"
+    return 0
+  fi
+
   # NEXT_PKG_KEYCHAIN_READY=1: the workflow's own step made build.keychain (signing-keychain.sh create) and its
   # always() step deletes it, so this step never holds the certificate.
   if [ "${NEXT_PKG_KEYCHAIN_READY:-}" != 1 ]; then
@@ -63,15 +83,6 @@ main() {
     say "the signing certificate holds no Developer ID Installer identity; no package (add one to APPLE_CERTIFICATE_BASE64 to ship it)"
     return 0
   fi
-
-  mkdir -p "$mount"
-  "$HDIUTIL" attach "$dmg" -nobrowse -readonly -noautoopen -mountpoint "$mount" -quiet \
-    || { say "could not mount $dmg; no package"; return 0; }
-  local app
-  app="$(find "$mount" -maxdepth 1 -name '*.app' -type d -print -quit)"
-  [ -n "$app" ] || { say "no app in $dmg; no package"; return 0; }
-  "$DITTO" "$app" "$work/$(basename "$app")" || { say "copying $(basename "$app") out of the DMG failed; no package"; return 0; }
-  "$HDIUTIL" detach "$mount" -quiet -force >/dev/null 2>&1; rmdir "$mount" 2>/dev/null
 
   local pkg="$out_dir/$stem.pkg"
   "$KEYCHAIN_TOOL" unlock >/dev/null 2>&1

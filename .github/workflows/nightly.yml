@@ -6080,13 +6080,12 @@ jobs:
 
   generate-nightly-deltas:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-1.md
-    environment: ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
     needs: [published-build, build-nightly-deltas]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
     permissions:
       contents: read
       actions: read
-    # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-3.md
+    # Ordinary runner preparation; signing happens in sign-nightly-deltas.
     runs-on: *shared-runs-on-10
     continue-on-error: true
     strategy:
@@ -6103,11 +6102,11 @@ jobs:
       NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
       TRACK: ${{ needs.published-build.outputs.track }}
       NIGHTLY_DELTAS_NEAREST_SHIPPED: ${{ needs.published-build.outputs.track == 'nightly-next' && 'true' || '' }}
+      NIGHTLY_DELTAS_PREPARE_ONLY: 1
+      NIGHTLY_DELTAS_PREPARED_DIR: nightly-delta/prepared
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-6.md
       SPARKLE_CHANNEL: ${{ needs.published-build.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
     steps:
-      - *hold-the-whole-mac
-
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-2.md
       - &forget-kept-sparse-mode
         name: Forget the kept clone's sparse-checkout mode
@@ -6156,9 +6155,6 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
-      # Why: docs/ci/nightly-workflow-notes/2026-11-28-generate-nightly-deltas-comments.md
-      - *claim-publication-mac
-
       - *gh-app-token-read
 
       - *gh-app-install-tooling
@@ -6194,13 +6190,10 @@ jobs:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
           path: nightly-delta/prebuilt
 
-      - name: Generate deltas and revised appcast
+      - name: Prepare delta handoff
         env:
           GH_TOKEN: ${{ github.token }}
           SPARKLE_PREBUILT_DELTAS_DIR: nightly-delta/prebuilt
-          SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
-          NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
-          NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
         run: |
           set -euo pipefail
           feed="appcast.xml"
@@ -6209,33 +6202,94 @@ jobs:
           fi
           ./scripts/ci/generate-nightly-deltas.sh \
             "nightly-delta/input/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-${NIGHTLY_BUILD}.dmg" \
-            "nightly-delta/input/$feed" nightly-delta/output
-          ls -l nightly-delta/output
+            "nightly-delta/input/$feed" nightly-delta/prepared
+          ls -l nightly-delta/prepared
 
-      - name: Upload delta result
-        id: upload-delta-result
+      - name: Upload delta handoff
+        id: upload-delta-handoff
         continue-on-error: true
         uses: *a-upload
         with:
-          name: cmux-nightly-deltas-${{ matrix.variant }}
-          path: nightly-delta/output/*
+          name: cmux-nightly-delta-prepared-${{ matrix.variant }}
+          path: nightly-delta/prepared/*
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 1  # retention-class: handoff
 
-      - name: Upload delta result (retry)
-        if: "!cancelled() && steps.upload-delta-result.outcome == 'failure'"
+      - name: Upload delta handoff (retry)
+        if: "!cancelled() && steps.upload-delta-handoff.outcome == 'failure'"
+        uses: *a-upload
+        with:
+          name: cmux-nightly-delta-prepared-${{ matrix.variant }}
+          path: nightly-delta/prepared/*
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+
+  sign-nightly-deltas:
+    environment: ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
+    needs: [published-build, generate-nightly-deltas]
+    if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.generate-nightly-deltas.result != 'skipped'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: *shared-runs-on-13
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.published-build.outputs.variants) }}
+    timeout-minutes: 80
+    env:
+      NIGHTLY_VARIANT: ${{ matrix.variant }}
+      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
+      CHANNEL: ${{ needs.published-build.outputs.channel }}
+      CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+      CHANNEL_RELEASE_TAG: ${{ needs.published-build.outputs.release_tag }}
+      TRACK: ${{ needs.published-build.outputs.track }}
+      NIGHTLY_DELTAS_NEAREST_SHIPPED: ${{ needs.published-build.outputs.track == 'nightly-next' && 'true' || '' }}
+      SPARKLE_CHANNEL: ${{ needs.published-build.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
+    steps:
+      - *hold-the-whole-mac
+      - *forget-kept-sparse-mode
+      - *github-token-for-git
+      - *legacy-route-shared-3
+      - *checkout-the-gh-token-wrapper
+      - *claim-publication-mac
+      - *gh-app-token-read
+      - *gh-app-install-tooling
+      - *wait-through-github-api-rate-l
+      - *select-xcode
+      - *select-xcode-sdk
+      - name: Download prepared deltas
+        uses: *a-download
+        with:
+          name: cmux-nightly-delta-prepared-${{ matrix.variant }}
+          path: nightly-delta/input
+      - name: Sign deltas and revise appcast
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_PREBUILT_DELTAS_DIR: nightly-delta/input
+          SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
+          NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
+          NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
+        run: |
+          set -euo pipefail
+          feed="appcast.xml"
+          if [ "$NIGHTLY_VARIANT" != "universal" ]; then feed="appcast-${NIGHTLY_VARIANT}.xml"; fi
+          ./scripts/ci/generate-nightly-deltas.sh nightly-delta/input/new.dmg nightly-delta/input/$feed nightly-delta/output
+          ls -l nightly-delta/output
+      - name: Upload signed delta result
         uses: *a-upload
         with:
           name: cmux-nightly-deltas-${{ matrix.variant }}
           path: nightly-delta/output/*
           if-no-files-found: error
           retention-days: 3  # retention-class: report
-          overwrite: true
 
   republish-nightly-deltas:
     # Why: docs/ci/nightly-workflow-notes.md#note-5
-    needs: [published-build, generate-nightly-deltas]
-    if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.run_tail == 'true' && needs.generate-nightly-deltas.result != 'skipped'
+    needs: [published-build, sign-nightly-deltas]
+    if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.run_tail == 'true' && needs.sign-nightly-deltas.result != 'skipped'
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-deltas-2.md
     continue-on-error: true
     environment: ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
@@ -6493,8 +6547,7 @@ jobs:
         run: python3 .publish-tooling/scripts/ci/nightly_next_signer_pick.py
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-pick-nightly-next-signer-2.md
-  nightly-next-pkg:
-    environment: release-next
+  prepare-nightly-next-pkg:
     needs: [published-build]
     if: "!cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_NEXT_PKG != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.one_pkg != 'true'"
     permissions:
@@ -6511,13 +6564,12 @@ jobs:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
       NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
       CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+      NEXT_PKG_PREPARE_ONLY: "1"
     steps:
-      - *hold-the-whole-mac
       - *forget-kept-sparse-mode
       - *github-token-for-git
       - *legacy-route-shared-3
       - *checkout-the-gh-token-wrapper
-      - *claim-publication-mac
       - *gh-app-token-read
       - *gh-app-install-tooling
       - *wait-through-github-api-rate-l
@@ -6530,16 +6582,62 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ needs.published-build.outputs.source_run || github.run_id }}
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out nightly-pkg/input --connections 32
-      # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-pkg-comments.md
+      - name: Prepare unsigned .pkg
+        timeout-minutes: 50
+        run: |
+          s=scripts/ci/nightly-steps/next-pkg.sh
+          [ -f "$s" ] || { echo "next-pkg: the build ref predates $s; no package"; exit 0; }
+          bash "$s" "nightly-pkg/input/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-${NIGHTLY_BUILD}.dmg" nightly-pkg/output
+      - name: Upload unsigned .pkg
+        uses: *a-upload
+        with:
+          name: cmux-nightly-prepared-pkg-${{ matrix.variant }}
+          path: nightly-pkg/output/*.pkg
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+
+  nightly-next-pkg:
+    environment: release-next
+    needs: [published-build, prepare-nightly-next-pkg]
+    if: "!cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_NEXT_PKG != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.one_pkg != 'true' && needs.prepare-nightly-next-pkg.result != 'skipped'"
+    permissions:
+      contents: read
+      actions: read
+    runs-on: *shared-runs-on-13
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.published-build.outputs.variants) }}
+    timeout-minutes: 60
+    env:
+      NIGHTLY_VARIANT: ${{ matrix.variant }}
+      CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+    steps:
+      - *hold-the-whole-mac
+      - *forget-kept-sparse-mode
+      - *github-token-for-git
+      - *legacy-route-shared-3
+      - *checkout-the-gh-token-wrapper
+      - *claim-publication-mac
+      - *gh-app-token-read
+      - *gh-app-install-tooling
+      - *wait-through-github-api-rate-l
+      - *select-xcode
+      - *select-xcode-sdk
+      - name: Download unsigned .pkg
+        uses: *a-download
+        with:
+          name: cmux-nightly-prepared-pkg-${{ matrix.variant }}
+          path: nightly-pkg/input
       - name: Import signing cert for the .pkg
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: ./scripts/ci/signing-keychain.sh create
-      - name: Build, sign, notarize and upload the pre-warming .pkg
+      - name: Sign, notarize and upload the .pkg
         timeout-minutes: 50
-        env: &next-pkg-env
-          NEXT_PKG_KEYCHAIN_READY: "1"
+        env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
@@ -6547,11 +6645,9 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: |
-          s=scripts/ci/nightly-steps/next-pkg.sh
-          [ -f "$s" ] || { echo "next-pkg: the build ref predates $s; no package"; exit 0; }
-          bash "$s" "nightly-pkg/input/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-${NIGHTLY_BUILD}.dmg" nightly-pkg/output
-
+          NIGHTLY_NEXT_R2_BUCKET: ${{ vars.NIGHTLY_NEXT_R2_BUCKET }}
+          NIGHTLY_NEXT_R2_PREFIX: ${{ vars.NIGHTLY_NEXT_R2_PREFIX }}
+        run: bash scripts/ci/nightly-steps/sign-next-pkg.sh nightly-pkg/input/*.pkg nightly-pkg/output
       - name: Cleanup keychain
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete \
@@ -8149,7 +8245,7 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-published-in-3.md
   published-in:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    needs: [published-build, publish-nightly-next-github, generate-nightly-deltas, republish-nightly-deltas]
+    needs: [published-build, publish-nightly-next-github, generate-nightly-deltas, sign-nightly-deltas, republish-nightly-deltas]
     if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && needs.published-build.outputs.comment == 'true' && needs.published-build.outputs.run_tail == 'true'"
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-published-in-1.md
     runs-on: *nightly-jit-runs-on
@@ -8614,7 +8710,7 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-fixit-handoff-1.md
   report-nightly-failure:
-    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, admit-nightly-next-source, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, verify-recovered-nightly-next, republish-nightly-next, publish-nightly, dispatch-published-in, published-build, generate-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes, nightly-next-one, early-nightly-webviews]
+    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-nightly-remote-daemon, resolve-nightly-cmux-tui-client, admit-nightly-next-source, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, verify-recovered-nightly-next, republish-nightly-next, publish-nightly, dispatch-published-in, published-build, generate-nightly-deltas, sign-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes, nightly-next-one, early-nightly-webviews]
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-report-nightly-failure-2.md
     if: always() && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one.outputs.feed_check == 'failure' || needs.nightly-next-one.outputs.tag_status == 'stale' || needs.nightly-next-one.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-report-nightly-failure-3.md
@@ -8662,9 +8758,9 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-report-nightly-failure-open-or-update-the-nightly-failure-is.md
 
   close-nightly-failure-issue:
-    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-sign-notarize-nightly, publish-nightly, resolve-nightly-cmux-tui-client, published-build, generate-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes]
+    needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-sign-notarize-nightly, publish-nightly, resolve-nightly-cmux-tui-client, published-build, generate-nightly-deltas, sign-nightly-deltas, republish-nightly-deltas, sign-release-notes, publish-release-notes]
     # Why: docs/ci/nightly-workflow-notes/2026-11-25-close-nightly-failure-issue.md
-    if: always() && needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.push_clean == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_tag_status == 'updated' && (needs.generate-nightly-deltas.result == 'success' || needs.generate-nightly-deltas.result == 'skipped') && (needs.republish-nightly-deltas.result == 'success' || needs.republish-nightly-deltas.result == 'skipped') && (needs.published-build.outputs.track != 'nightly-next' || needs.published-build.outputs.publish_source == 'recovered' || (needs.sign-release-notes.result == 'success' && needs.publish-release-notes.result == 'success'))
+    if: always() && needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.push_clean == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_tag_status == 'updated' && (needs.generate-nightly-deltas.result == 'success' || needs.generate-nightly-deltas.result == 'skipped') && (needs.sign-nightly-deltas.result == 'success' || needs.sign-nightly-deltas.result == 'skipped') && (needs.republish-nightly-deltas.result == 'success' || needs.republish-nightly-deltas.result == 'skipped') && (needs.published-build.outputs.track != 'nightly-next' || needs.published-build.outputs.publish_source == 'recovered' || (needs.sign-release-notes.result == 'success' && needs.publish-release-notes.result == 'success'))
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-close-nightly-failure-issue-2.md
     # Why: docs/ci/nightly-workflow-notes/2026-11-30-close-nightly-failure-issue-ratelimit.md
     runs-on: *shared-runs-on-1

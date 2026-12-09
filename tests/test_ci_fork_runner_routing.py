@@ -131,7 +131,7 @@ RELEASE_JOBS_FORK_GATED = {
     "build-sign-notarize-nightly": "signs and notarizes on the nightly mini; its runs-on starts with the owner fork branch",
     "recover-nightly-next-notarization": "finishes a pending notarization on the nightly mini; starts with the owner fork branch",
     "keep-published-dsyms": "uploads dSYMs after publication; starts with the owner fork branch",
-    "generate-nightly-deltas": "builds Sparkle deltas on the nightly mini; starts with the owner fork branch",
+    "sign-nightly-deltas": "signs and publishes Sparkle deltas on the signing route; starts with the owner fork branch",
     "republish-nightly-deltas": "re-uploads deltas to the release; starts with the owner fork branch",
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
     "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",

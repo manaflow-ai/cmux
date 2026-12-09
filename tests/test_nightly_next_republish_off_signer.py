@@ -1,18 +1,13 @@
-"""nightly-next's Finish jobs run off the signer Macs.
-
-Measured 2026-11-29: the post-publish tail held a signer Mac about 35 minutes per build, so the next build's signer
-picker found "no signer is free". The key-bearing Finish jobs use the ordinary nightly-only Mac route and retain
-their claim and key steps.
-"""
+"""Nightly Finish preparation runs on ordinary runners; key-bearing work stays isolated."""
 from __future__ import annotations
 
 import re
 import unittest
 from pathlib import Path
 
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml"
-NOTE = Path(__file__).resolve().parents[1] / "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
-
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/nightly.yml"
+NOTE = ROOT / "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
 
 def job_block(name: str) -> str:
     text = WORKFLOW.read_text()
@@ -20,34 +15,39 @@ def job_block(name: str) -> str:
     assert match, name
     return match.group(1)
 
-
 class FinishOffSigner(unittest.TestCase):
-    def test_nightly_next_route_is_linux_off_the_signer(self) -> None:
-        # The republish tail remains on the Linux publisher route, independent of the keyed Finish jobs above.
-        # It stays off the signer Macs and keeps the existing publication note linked below.
-        runs_on = re.search(r"^    runs-on: (.*)$", job_block("republish-nightly-deltas"), re.M).group(1)
-        self.assertIn("'cmux-need-xl'", runs_on)
-        self.assertNotIn("glaeda-trusted-next-signing", runs_on)
+    def test_delta_prepare_is_keyless_and_off_signer(self) -> None:
+        block = job_block("generate-nightly-deltas")
+        self.assertIn("*shared-runs-on-10", block)
+        self.assertNotIn("*hold-the-whole-mac", block)
+        self.assertNotIn("*claim-publication-mac", block)
+        self.assertIn("NIGHTLY_DELTAS_PREPARE_ONLY", block)
+        self.assertNotIn("SPARKLE_NEXT_PRIVATE_KEY", block)
 
-    def test_finish_keyed_jobs_use_the_nightly_only_route(self) -> None:
-        workflow = WORKFLOW.read_text()
-        anchor = re.search(r"^    runs-on: &shared-runs-on-10 (.*)$", workflow, re.M).group(1)
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", anchor)
-        self.assertNotIn("glaeda-trusted-next-signing", anchor)
-        for name, key in (("generate-nightly-deltas", "NEXT_SPARKLE_PRIVATE_KEY"),
-                          ("nightly-next-pkg", "APPLE_CERTIFICATE_BASE64")):
-            with self.subTest(job=name):
-                self.assertEqual(re.search(r"^    runs-on: (.*)$", job_block(name), re.M).group(1),
-                                 "*shared-runs-on-10")
-                block = job_block(name)
-                self.assertIn("*hold-the-whole-mac", block)
-                self.assertIn("*claim-publication-mac", block)
-                self.assertIn(key, block)
+    def test_delta_sign_is_on_signer(self) -> None:
+        block = job_block("sign-nightly-deltas")
+        self.assertIn("*shared-runs-on-13", block)
+        self.assertIn("*hold-the-whole-mac", block)
+        self.assertIn("*claim-publication-mac", block)
+        self.assertIn("SPARKLE_NEXT_PRIVATE_KEY", block)
 
-    def test_note_exists_and_is_linked(self) -> None:
+    def test_pkg_prepare_is_keyless_and_sign_is_on_signer(self) -> None:
+        prepare = job_block("prepare-nightly-next-pkg")
+        sign = job_block("nightly-next-pkg")
+        self.assertIn("*shared-runs-on-10", prepare)
+        self.assertIn("NEXT_PKG_PREPARE_ONLY", prepare)
+        self.assertNotIn("APPLE_CERTIFICATE_BASE64", prepare)
+        self.assertIn("*shared-runs-on-13", sign)
+        self.assertIn("*hold-the-whole-mac", sign)
+        self.assertIn("APPLE_CERTIFICATE_BASE64", sign)
+
+    def test_republish_stays_off_signer(self) -> None:
+        block = job_block("republish-nightly-deltas")
+        self.assertIn("cmux-need-xl", block)
+        self.assertNotIn("glaeda-trusted-next-signing", block)
+
+    def test_note_exists(self) -> None:
         self.assertTrue(NOTE.exists())
-        self.assertIn(NOTE.name, job_block("republish-nightly-deltas"))
-
 
 if __name__ == "__main__":
     unittest.main()

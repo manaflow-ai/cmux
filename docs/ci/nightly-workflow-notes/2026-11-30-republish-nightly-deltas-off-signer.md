@@ -1,13 +1,7 @@
 # 2026-11-30-republish-nightly-deltas-off-signer
 
-Above `runs-on:` of job `republish-nightly-deltas` in `.github/workflows/nightly.yml`.
+`republish-nightly-deltas` only downloads signed results and publishes them. It runs on the Linux publisher route.
 
-Leo: "the publishing notarizing step, like that doesn't need to take over the entire machine ... give it relatively ample for its needs, reservations ... Just keep the train going like 24/7, constantly."
+The Finish tail now separates preparation from signing. `generate-nightly-deltas` prepares the DMG, feed and unkeyed delta handoff on the ordinary nightly route; `sign-nightly-deltas` consumes that handoff and uses the Sparkle key on the signing route. `prepare-nightly-next-pkg` extracts the published app and builds an unsigned package on the ordinary nightly route; `nightly-next-pkg` signs and notarizes it on the signing route.
 
-Measured 2026-11-29: the post-publish tail held a signer Mac for about 35 minutes per build (nightly-next-deltas 15, nightly-next-pkg 1, generate-nightly-deltas 5-9, republish-nightly-deltas 10 with 4 minutes of runner wait and 4 of download), against about 23 for compile and sign. With two signers the next build's picker logged "no signer is free: busy only with a signer tail job".
-
-nightly-next-deltas and generate-nightly-deltas are not duplicates. The first ships the 3 nearest deltas; the second adds only the ~1 and ~3 day bases (NIGHTLY_DELTAS_NEAREST_SHIPPED). generate-nightly-deltas signs, so it stays on the signer.
-
-republish-nightly-deltas only downloads results and uploads to R2 and the feed. It needs no Mac, so on nightly-next it takes the Linux publisher label (as the other tracks already do). `vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on'` restores the signer route (then CI_NIGHTLY_MINI_PUBLISHER applies as before).
-
-Patched; root fix still open: generate-nightly-deltas and nightly-next-deltas still occupy a signer, and nightly-next-deltas downloads the DMG the same Mac built.
+This keeps credential access confined to the short signing phases while the longer downloads, delta generation and package construction run in parallel with the signer queue.
