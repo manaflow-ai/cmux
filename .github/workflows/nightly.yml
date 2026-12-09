@@ -6566,9 +6566,11 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           set -euo pipefail
-          # A forced build waits its turn; any other run whose source another live run is building is a
-          # duplicate: that run publishes this source, so this one ends now instead of holding a runner and
-          # the feed alarm until it can find the source published. published=true skips the build and retry.
+          # A forced build waits its turn. Any other run first asks without waiting: when another live run
+          # holds this source, this run says so, then waits for that run to end (one cheap Linux runner), and
+          # builds the source itself unless the feed has it by then. It never claims published=true for a
+          # run that is still live: that run can fail. 2026-12-09: run 48389567317 ended as a duplicate of
+          # run 48388771012, which then failed, and nothing published the source.
           # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
           duplicate=''
           [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
@@ -6577,9 +6579,9 @@ jobs:
           rc=0
           python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status ${duplicate:+"$duplicate"} || rc=$?
           if [[ "$rc" == 4 ]]; then
-            echo "::notice::Another live run is building source $BUILD_SHA and publishes it; this run ends as a duplicate"
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            echo "::notice::Another live run is building source $BUILD_SHA; this run waits for it to end and builds the source if the feed does not have it then"
+            rc=0
+            python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status || rc=$?
           fi
           [[ "$rc" == 0 ]] || exit "$rc"
           if [[ "$FORCE_BUILD" != 'true' ]] && bash scripts/ci/timeout.sh 6 python3 scripts/ci/nightly_next_same_sha.py "$BUILD_SHA"; then
