@@ -10976,7 +10976,6 @@
           "$ref": "#/types/RequestMeta"
         },
         "cwd": true,
-        "homeConfirmed": true,
         "level": true,
         "peer": true,
         "sessionId": true

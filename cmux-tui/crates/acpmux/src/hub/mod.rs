@@ -463,6 +463,7 @@ mod subsession_send;
 pub mod subsessions;
 mod successors;
 mod surge_triage;
+mod urgent_steer;
 // A task's spend burn-rate warnings during its turn.
 mod spend_burn;
 // Mask old tool output instead of summarizing it.
@@ -1474,9 +1475,6 @@ pub struct Hub {
     pub(super) web_modes: StdMutex<web_control::WebModeCache>,
     /// Where the folder-trust gate reads (`server/trust_gate.rs`); None: no gate.
     pub(super) trust_gate: StdMutex<Option<crate::trust::Paths>>,
-    /// The home folder a remote trust answer is judged against, when a test names one
-    /// (`server/remote_guard/home_rule.rs`); None: this user's.
-    pub(crate) trust_home: StdMutex<Option<PathBuf>>,
     /// The `sandbox-exec` remote chains run Claude Code under (`remote_sandbox.rs`).
     pub(super) remote_sandbox_exec: StdMutex<PathBuf>,
     /// Fault injection for integration tests; never replaces the keeper's pinned bwrap.
@@ -2015,7 +2013,6 @@ impl Hub {
             pool: Arc::new(pool::PoolState::new()),
             web_modes: StdMutex::new(Default::default()),
             trust_gate: StdMutex::new(None),
-            trust_home: StdMutex::new(None),
             remote_sandbox_exec: StdMutex::new(PathBuf::from(remote_sandbox::SANDBOX_EXEC)),
             #[cfg(target_os = "linux")]
             linux_bwrap_probe: StdMutex::new(None),

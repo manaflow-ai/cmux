@@ -196,15 +196,11 @@ final class PaletteMenuRow: NSView {
     private let keys = PaletteKeycapsView()
     private let isSelected: Bool
     private let isDestructive: Bool
-    private let cornerRadius: CGFloat?
 
-    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool, cornerRadius: CGFloat? = nil) {
+    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool) {
         self.isSelected = isSelected
         isDestructive = command.isDestructive
-        self.cornerRadius = cornerRadius
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerCurve = .continuous
         icon.image = PaletteText.symbol(command.symbol ?? "command", size: PaletteLayout.menuSymbolPointSize)
         icon.imageScaling = .scaleProportionallyDown
         label.stringValue = command.title
@@ -237,7 +233,13 @@ final class PaletteMenuRow: NSView {
         onHover?()
     }
 
-    override func draw(_ dirtyRect: NSRect) {}
+    override func draw(_ dirtyRect: NSRect) {
+        guard isSelected else { return }
+        performWithTheme {
+            Palette.selectionFill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: PaletteLayout.rowCornerRadius, yRadius: PaletteLayout.rowCornerRadius).fill()
+        }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -255,14 +257,11 @@ final class PaletteMenuRow: NSView {
             let ink = isDestructive ? Palette.danger : Palette.textPrimary
             icon.contentTintColor = ink
             label.textColor = ink
-            layer?.backgroundColor = isSelected ? Palette.selectionFill.cgColor : nil
         }
     }
 
     override func layout() {
         super.layout()
-        let maxRadius = min(bounds.width, bounds.height) / 2
-        layer?.cornerRadius = min(cornerRadius ?? PaletteLayout.actionsMenuRowCornerRadius, maxRadius)
         let padding = PaletteLayout.listInset
         let glyph = PaletteLayout.actionsMenuGlyph
         icon.frame = pixelAligned(NSRect(x: padding, y: (bounds.height - glyph) / 2, width: glyph, height: glyph))

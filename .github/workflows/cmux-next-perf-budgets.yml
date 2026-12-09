@@ -684,7 +684,7 @@ jobs:
         working-directory: webviews
         run: |
           set -euo pipefail
-          # Perf runners keep the browser libraries in their image and grant no root. Avoid
+          # Perf runners keep the browser libraries in their image and do not grant sudo. Avoid
           # --with-deps in that case: it needlessly enters apt and fails before the bench starts.
           # The probe remains the source of truth for this decision.
           missing="$($GITHUB_WORKSPACE/scripts/ci/playwright-apt-deps.sh missing webkit)"

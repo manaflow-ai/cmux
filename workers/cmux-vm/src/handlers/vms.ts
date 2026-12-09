@@ -764,9 +764,8 @@ const ownedAt = (phases: TimedPhases) =>
   })));
 
 /**
- * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm). The slot is
- * asked for beside the ownership read (withStartSlot below), so the wait can begin before startMs's clock and overlap
- * ownMs: admitMs is within totalMs, not startMs (run 48234338008: admitMs 42, startMs 41). Staging 2026-11-29 04:14-04:22Z: startMs was p50
+ * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm), which startMs
+ * includes, so startMs - admitMs is the provider's own start call. Staging 2026-11-29 04:14-04:22Z: startMs was p50
  * 2.0 s and 15-36 s in 4 of 23 starts, while the creates beside them waited 0.8-53 s for a slot in 29 of 54; the line
  * could not say whether a start's time was that queue or the provider. Absent when the environment has no queue.
  */

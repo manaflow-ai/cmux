@@ -296,8 +296,8 @@ pub(super) struct TerminalExitDetachProjection {
     selection_resync: bool,
     /// The workspace the detach emptied, closed in the same commit.
     pub(super) workspace_close: Option<ResourceWorkspaceClose>,
-    /// Whether `changes` are those of the full projection (a detach whose change the scoped
-    /// walks could not hold).
+    /// Whether `changes` are those of the full projection (a detach that closed a workspace,
+    /// or one whose change the scoped walk could not hold).
     pub(super) restates_all: bool,
     /// The workspaces of which `changes` state each live value again: the commit marks them
     /// whole (`WorkspaceRegistry::mark_workspaces_whole`).

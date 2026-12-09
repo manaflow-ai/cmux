@@ -129,10 +129,9 @@ impl Refusal {
             Self::HostUnverified => {
                 "this machine cannot tell whether it is a team VM, so it starts no remote chat"
             }
-            // One wording with acpmux's `acp.trust.set` (`cmux_agent_pane_policy::home_rule`).
-            Self::AboveHome => cmux_agent_pane_policy::home_rule::HomeRefusal::AboveHome.message(),
+            Self::AboveHome => "a folder above the home folder is never trusted from here",
             Self::HomeUnconfirmed => {
-                cmux_agent_pane_policy::home_rule::HomeRefusal::HomeUnconfirmed.message()
+                "the home folder is trusted only after the person chose it as the chat's folder"
             }
             Self::NeedsKeyedStart => {
                 "acpmux on this machine holds no person key for this caller; restart it with one first"

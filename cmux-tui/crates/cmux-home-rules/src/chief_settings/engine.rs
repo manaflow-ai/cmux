@@ -115,15 +115,6 @@ pub struct Titles {
     pub default_harness: String,
     pub default_model: String,
     pub default_effort: String,
-    /// The model row that stands for what runs while no model is chosen, so a picker selects it
-    /// instead of a "Default" item: the row of the release Default runs, else the menu's first row
-    /// (acpmux lists the harness's default model first). None when a model is chosen or no row is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub standing_model: Option<String>,
-    /// The effort level that stands for what runs while no effort is chosen: the brain's, else the
-    /// model's default, else Medium, else the first level. None when one is chosen or none is offered.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub standing_effort: Option<String>,
     pub offers_fast: bool,
 }
 
@@ -192,7 +183,7 @@ pub fn titles(
         });
     let levels =
         takes.filter(|levels| !levels.is_empty()).unwrap_or_else(|| snapshot.efforts.clone());
-    let efforts: Vec<Pick> = levels
+    let efforts = levels
         .into_iter()
         .map(|level| Pick { title: strings.effort_title(&level), value: level })
         .collect();
@@ -225,26 +216,6 @@ pub fn titles(
     let level_default = engine
         .and_then(|engine| engine.effort.clone())
         .or_else(|| running.and_then(|running| running.default_effort.clone()));
-    let standing_model = if snapshot.model.is_some() {
-        None
-    } else {
-        default_runs
-            .as_deref()
-            .filter(|id| *id != "default")
-            .and_then(|id| row_of(id, &models, &snapshot.models))
-            .or_else(|| models.first().map(|pick| pick.value.clone()))
-    };
-    let standing_effort = if snapshot.effort.is_some() {
-        None
-    } else {
-        let offered = |level: &str| efforts.iter().any(|pick| pick.value == level);
-        level_default
-            .clone()
-            .or_else(|| takes_from.and_then(|model| model.default_effort.clone()))
-            .filter(|level| offered(level))
-            .or_else(|| offered("medium").then(|| "medium".to_owned()))
-            .or_else(|| efforts.first().map(|pick| pick.value.clone()))
-    };
     let effort_default = if snapshot.effort.is_none() { level_default } else { None }
         .map(|level| strings.effort_title(&level));
     Titles {
@@ -255,23 +226,8 @@ pub fn titles(
         default_harness: default_titled(harness_default.as_deref(), strings),
         default_model: default_titled(model_default.as_deref(), strings),
         default_effort: default_titled(effort_default.as_deref(), strings),
-        standing_model,
-        standing_effort,
         offers_fast,
     }
-}
-
-/// The row of `models` for model `id`: the row with that value, else the row of the same release
-/// (`opus` for `claude-opus-5-5`).
-fn row_of(id: &str, models: &[Pick], catalog: &[Model]) -> Option<String> {
-    if let Some(pick) = models.iter().find(|pick| pick.value == id) {
-        return Some(pick.value.clone());
-    }
-    let release = release_of(id, catalog)?;
-    models
-        .iter()
-        .find(|pick| release_of(&pick.value, catalog).is_some_and(|row| row.id == release.id))
-        .map(|pick| pick.value.clone())
 }
 
 // MARK: Errors

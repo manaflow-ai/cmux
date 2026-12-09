@@ -50,7 +50,6 @@ nonisolated enum HomeChiefCardRules {
         var values: [Pick]
         var current: String?
         var currentTitle: String?
-        var standing: String?
     }
 
     struct PopupItem: Decodable {
@@ -61,19 +60,11 @@ nonisolated enum HomeChiefCardRules {
 
     struct Popup: Decodable {
         var items: [PopupItem]
-        /// The index with a "Default" item at 0 (the rules from before the standing values).
         var selected: Int
-        /// The index in `items` alone: the current value, else `standing`, else 0. Nil from a pinned
-        /// FFI older than it, whose pickers still head the list with "Default".
-        var selectedItem: Int?
     }
 
-    /// - Parameter standing: the row that stands for what runs while nothing is chosen
-    ///   (``HomeChiefEngineTitles/standingModel``).
-    static func popupItems(_ values: [(value: String, title: String)], current: String?, currentTitle: String?,
-                           standing: String? = nil) -> Popup {
-        let request = PopupRequest(values: values.map { Pick(value: $0.value, title: $0.title) }, current: current,
-                                   currentTitle: currentTitle, standing: standing)
+    static func popupItems(_ values: [(value: String, title: String)], current: String?, currentTitle: String?) -> Popup {
+        let request = PopupRequest(values: values.map { Pick(value: $0.value, title: $0.title) }, current: current, currentTitle: currentTitle)
         return (try? HomeRules.call("chief_settings.popupItems", request)) ?? Popup(items: [], selected: 0)
     }
 

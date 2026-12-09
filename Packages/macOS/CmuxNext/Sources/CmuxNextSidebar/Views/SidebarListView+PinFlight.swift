@@ -207,10 +207,7 @@ extension SidebarListViewComponents {
             convert(rect, from: sub).offsetBy(dx: -card.minX, dy: -card.minY)
         }
         let pin = Self.pinGlyph(of: view)
-        // A tile's name draws through its marquee label (`SidebarMarqueeTitle`) unless the look keeps its own label.
-        let tile = view as? SidebarItemRowView
-        let tileName: NSView? = tile.map { $0.titleMarquee.label.isHidden ? $0.title : $0.titleMarquee.label }
-        let title: NSView? = (view as? WorkspaceRowView)?.title ?? tileName
+        let title: NSView? = (view as? WorkspaceRowView)?.title ?? (view as? SidebarItemRowView)?.title
         let name = title.flatMap { title -> SidebarPinCardParts.Part? in
             guard !title.isHiddenOrHasHiddenAncestor, title.bounds.width > 0 else { return nil }
             return Self.picture(of: title, frame: title.bounds).map { .init(image: $0, frame: inCard(title.bounds, of: title)) }

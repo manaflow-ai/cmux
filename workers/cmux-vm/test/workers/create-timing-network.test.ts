@@ -434,9 +434,7 @@ describe("the vm_create and vm_start lines", () => {
     });
     expect(lines).toHaveLength(1);
     expect(Number(lines[0]!["admitMs"])).toBeGreaterThanOrEqual(35);
-    // The slot is asked for beside the ownership read (withStartSlot), before startMs's clock starts, so the wait sits
-    // inside totalMs, not startMs: run 48234338008 logged admitMs 42 with startMs 41.
-    expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["totalMs"]));
+    expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["startMs"]));
   });
 
   it("names no slot wait where the environment has no provider queue", async () => {

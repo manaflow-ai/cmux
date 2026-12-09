@@ -58,15 +58,6 @@ bin="$app/Contents/MacOS/cmux"
 source scripts/live-code/lib/two-pass.sh
 # shellcheck source=scripts/live-code/lib/xcodebuild-args.sh
 source scripts/live-code/lib/xcodebuild-args.sh
-# Every module's commands, not only this pass's: an incremental build logs the modules it compiled and no
-# other, so a patch of a module it skipped found no command (live-probe.py's CmuxNextControl after a
-# CmuxNextDesign edit: "no frontend compile"). The DerivedData keeps each module's last commands
-# (live-code-commands.log, kept by the seed's prune); the modules this pass did not compile get theirs appended.
-dd="$(cd "$(dirname "$app")/../../.." && pwd)"
-if [[ -d "$dd/Build" ]]; then
-  python3 -I scripts/live-code/lib/carry_commands.py "$log" "$dd/live-code-commands.log" \
-    "-module-name (CmuxNext[A-Za-z0-9_]*|$(live_code_shared_modules | paste -sd '|' -)) " >&2 || true
-fi
 live_code_list "$bin" "$out"
 app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$out/interposable.txt")"
 [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"

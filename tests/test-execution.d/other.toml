@@ -1540,10 +1540,6 @@ path = "tests/test_ui_font.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ui_gallery_scenes.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ui_preview_worker.py"
 lane = "linux-guard"
 

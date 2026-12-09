@@ -187,10 +187,6 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          # worker-build 0.8.5 builds openssl-sys (ureq native-tls): it needs the OpenSSL headers and pkg-config.
-          # Run 48234338514 (feat-cmux-next fa112b4d, a fallback-pool runner) failed here with "Could not find directory
-          # of OpenSSL installation"; apt-ensure.sh installs only what dpkg lacks and names the runner when it cannot.
-          bash "$GITHUB_WORKSPACE/scripts/ci/apt-ensure.sh" pkg-config libssl-dev
           cargo install --locked worker-build@0.8.5
 
       - name: Install pinned npm dependencies
@@ -446,8 +442,6 @@ jobs:
           rustup target add wasm32-unknown-unknown
           # The release rails' copy: the relay commit being deployed can predate scripts/ci/cargo-mem-env.sh.
           source "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/cargo-mem-env.sh"
-          # worker-build builds openssl-sys: OpenSSL headers and pkg-config first (run 48234338514, the test job above).
-          bash "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/apt-ensure.sh" pkg-config libssl-dev
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund
@@ -876,8 +870,6 @@ jobs:
           rustup target add wasm32-unknown-unknown
           # The release rails' copy: the relay commit being deployed can predate scripts/ci/cargo-mem-env.sh.
           source "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/cargo-mem-env.sh"
-          # worker-build builds openssl-sys: OpenSSL headers and pkg-config first (run 48234338514, the test job above).
-          bash "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/apt-ensure.sh" pkg-config libssl-dev
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund

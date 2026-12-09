@@ -52,7 +52,7 @@ struct SidebarListBlocks: Equatable {
     var metrics: SidebarRegionMetrics
     var drawsLines: Bool
     var appHeights: [LayoutSectionID: CGFloat]
-    var busyUnreadMark: SidebarBusyUnreadMark = .blueDot
+    var busyUnreadMark: SidebarBusyUnreadMark = .dotInSpinner
 
     /// The same sections, drawing inputs and heights of app sections as `other`, whatever their items' infos.
     func differsOnlyInInfos(from other: SidebarListBlocks) -> Bool {

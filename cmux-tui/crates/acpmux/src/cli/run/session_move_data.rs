@@ -197,28 +197,16 @@ fn parse_manifest(bytes: &[u8]) -> Result<Vec<String>> {
     Ok(roots)
 }
 
-/// Why the secret-file rule excludes `relative` under `top`, if it does. cmux-git's rule is
-/// unix-only; on Windows every path is refused, so lane data never moves unchecked.
-#[cfg(unix)]
-fn secret_reason(top: &Path, relative: &[u8]) -> Option<&'static str> {
-    cmux_git::secrets::reason(top, relative)
-}
-
-#[cfg(not(unix))]
-fn secret_reason(_top: &Path, _relative: &[u8]) -> Option<&'static str> {
-    Some("the secret-file rule is unix-only, so Windows moves no lane data")
-}
-
 fn check_path(top: &Path, relative: &[u8]) -> Result<()> {
     for part in relative.split(|b| *b == b'/') {
         if [b".git".as_slice(), b".ssh", b".aws", b".gnupg", b".docker"].contains(&part) {
             bail!("lane-data contains repository metadata or a credential directory");
         }
-        if let Some(why) = secret_reason(top, part) {
+        if let Some(why) = cmux_git::secrets::reason(top, part) {
             bail!("lane-data contains a path excluded by the secret-file rule: {why}");
         }
     }
-    if let Some(why) = secret_reason(top, relative) {
+    if let Some(why) = cmux_git::secrets::reason(top, relative) {
         bail!("lane-data contains a path excluded by the secret-file rule: {why}");
     }
     Ok(())

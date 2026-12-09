@@ -145,7 +145,7 @@ CHAT_NEW = {"action": "chat.new", "origin": "agents", "schema_version": 1, "resu
 
 
 class StartChat(unittest.TestCase):
-    def start(self, answers, harness=""):
+    def start(self, answers):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         calls = []
@@ -157,28 +157,9 @@ class StartChat(unittest.TestCase):
 
         with mock.patch.object(cmv, "call", fake_call), mock.patch.object(cmv.time, "sleep"):
             try:
-                return cmv.start_chat("cmux", {}, "/f", Path(tmp.name), {}, harness), calls
-            except (cmv.NoChat, cmv.Rig) as none:
+                return cmv.start_chat("cmux", {}, "/f", Path(tmp.name), {}), calls
+            except cmv.NoChat as none:
                 return none, calls
-
-    def test_the_installed_agent_is_named_at_the_start(self):
-        # Cloud v2 moves only an agent family it runs: the .sh installs codex (model stub) and names it here.
-        _, calls = self.start([CHAT_NEW], harness="codex")
-        self.assertEqual(calls[0][calls[0].index("--harness") + 1], "codex")
-
-    def test_no_harness_is_the_rigs_never_a_chief_chat(self):
-        # Runs since 48209129703: a Chief chat failed every move "Cloud v2 does not run chief", read as a product red.
-        none, calls = self.start([{"code": "chat.create_failed", "message": "no harnesses configured"}])
-        self.assertIsInstance(none, cmv.Rig)
-        self.assertNotIn("chief", [w for c in calls for w in c])
-
-    def test_the_sh_installs_codex_on_the_stub_before_the_launch(self):
-        sh = (HERE.parent / "chat-move-nightly-readback.sh").read_text()
-        install = sh.index("acp harness install codex")
-        self.assertLess(install, sh.index("codex-stub-home.py local"))
-        self.assertLess(sh.index("acp harness add codex"), sh.index('"$side" launch "$name"'))
-        self.assertLess(install, sh.index('"$side" launch "$name"'))
-        self.assertEqual(sh.count('${harness:+--harness "$harness"}'), 2)
 
     def test_the_chat_new_answer_names_the_chat(self):
         sid, calls = self.start([CHAT_NEW])
@@ -253,7 +234,7 @@ class StartPlace(unittest.TestCase):
 
     def test_a_chat_started_on_clouds_own_harness_is_the_rigs(self):
         # Run 48209129703: a runner user with no Claude Code or Codex; the copy's default harness was cloud-v2.
-        def started(cli, env, folder, out, receipt, harness=""):
+        def started(cli, env, folder, out, receipt):
             receipt["start_harness"] = "cloud-v2"
             return "s1"
 

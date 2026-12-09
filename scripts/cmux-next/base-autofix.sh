@@ -332,17 +332,8 @@ if [[ -n "$package_dump" ]]; then
     echo "skipped (frozen): $graph"
   else
     before="$(cksum < "$repo/$graph" 2>/dev/null || true)"
-    graph_status=0
-    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null || graph_status=$?
-    if ((graph_status == 3)); then
-      # The dump lacks a target the manifest still declares (it read another manifest): keep the
-      # committed graph, never a graph without it (0355502c4020 dropped CmuxNextFeedbackTests).
-      echo "left: $graph (the package dump drops a target Package.swift still declares; see the error above)"
-    elif ((graph_status != 0)); then
-      exit "$graph_status"
-    else
-      [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
-    fi
+    python3 -I "$repo/scripts/cmux-next/ci-target-graph.py" --dump "$package_dump" >/dev/null
+    [[ "$before" == "$(cksum < "$repo/$graph")" ]] || echo "fixed: regenerated $graph"
   fi
 fi
 

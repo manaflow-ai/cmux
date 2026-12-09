@@ -67,20 +67,6 @@ mod lock_wait;
 pub(crate) mod hung_holder;
 #[cfg(unix)]
 pub(crate) mod listener_handover;
-/// Windows hands no listener over (the keeper and handover are unix-only): the next daemon
-/// takes no connection's state.
-#[cfg(not(unix))]
-pub(crate) mod listener_handover {
-    /// Never on Windows.
-    pub(crate) fn takes_initialized() -> bool {
-        false
-    }
-
-    /// Never on Windows.
-    pub(crate) fn takes_prompts() -> bool {
-        false
-    }
-}
 #[cfg(unix)]
 pub(crate) mod listener_keeper;
 mod managed_unit;

@@ -44,8 +44,6 @@ def main():
                               "--module", "CmuxNextControl", "--live", live, FILE], capture_output=True, text=True)
         patch_s = time.time() - start
         print(run.stdout + run.stderr, end="")
-        if run.returncode != 0:
-            print(f"patch.py: exit {run.returncode}")
         after, deadline = before, time.time() + opts.seconds
         while run.returncode == 0 and after != token and time.time() < deadline:
             time.sleep(0.1)

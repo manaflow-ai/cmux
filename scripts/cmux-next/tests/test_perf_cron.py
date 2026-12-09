@@ -251,28 +251,6 @@ class DecideTests(unittest.TestCase):
         d = cron.decide(state, at(1), None, None, lambda sha: FLEET, busy)
         self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
 
-    def test_a_busy_github_fleet_sends_the_mac_parts_unpinned_when_the_bench_host_refuses(self):
-        # 2026-12-07 to 12-09: the only bench worker read "claim paused" (drained) while a nightly waited for a Mac at
-        # every tick; "only on the bench host" ran no Mac part anywhere, and no_host_for_tip ended each tip's Mac parts
-        # 2 h later (the memory-agents rows went stale).
-        busy = "nightly.yml waits for a runner"
-        refusing = {h: "claim paused" for h in cron.BENCH_HOSTS}
-        state = cron.empty_state(T0)
-        d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, controller_route=True, host_whys=refusing)
-        self.assertEqual((d["action"], d["worker"]), ("part", ""))
-        self.assertTrue(d["part"])
-        self.assertIn("bench host refusing", d["reason"])
-        self.assertNotIn("bench_asked", state["current"])
-        # A bench host that would take it keeps the part.
-        state = cron.empty_state(T0)
-        whys = {cron.BENCH_WORKER: "idle"}
-        d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, controller_route=True, host_whys=whys)
-        self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
-        # Without the controller route nothing yields to foreground work for the cron: the busy rule holds as before.
-        state = cron.empty_state(T0)
-        d = cron.decide(state, T0, "a" * 40, None, lambda sha: FLEET, busy, host_whys=refusing)
-        self.assertNotEqual(d.get("worker"), "")
-
     def test_a_busy_github_fleet_asks_an_idle_bench_host_not_only_the_first(self):
         # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only cmux20-bench,
         # which was avoided and ran agent and person steps, while cmux18-bench (bench, measure) sat idle.

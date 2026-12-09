@@ -88,8 +88,6 @@ mod new_tab_presentation_cost;
 mod new_terminal_folder_delta;
 mod notifications;
 mod notifications_program_finish;
-// seed_running_terminal_for_test is unix-only, so this test is too.
-#[cfg(unix)]
 mod output_read_window;
 mod pane_close;
 mod project_observe_at_rest;

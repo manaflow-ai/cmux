@@ -956,7 +956,11 @@
     "nightly.yml#macos-matrix-dmg": "macos-runtime-tests",
     "nightly.yml#macos-matrix-vm": "macos-runtime-tests",
     "nightly.yml#macos-matrix-retry-route": "macos-runtime-tests",
-    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests"
+    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests",
+    "signer-key-handoff.yml#handoff": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    }
   },
   "hosted_light_jobs": {
     "$comment": [

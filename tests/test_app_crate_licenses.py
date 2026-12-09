@@ -116,6 +116,8 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-cloud-environment",
                     # The dev build space header rule, through cmux-cloud-environment.
                     "cmux-build-space",
+                    # The follower of the app's cloud tasks (cmux-cloud-tasks).
+                    "cmux-cloud-tasks",
                     # Which imported Chrome cookie domains changed (cmux-cookie-sync).
                     "cmux-cookie-sync",
                     # The key style and keyboard layout matcher (cmux-keymap, schemas/keymap).

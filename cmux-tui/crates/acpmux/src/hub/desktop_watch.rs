@@ -39,11 +39,8 @@ pub(super) struct DesktopWatch {
     armed: Vec<PathBuf>,
     #[cfg(target_os = "linux")]
     live: Option<crate::quiet_dirs::QuietDirs>,
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(not(target_os = "linux"))]
     live: Option<crate::agent_host::record_watch::DirWatch>,
-    /// Windows has no folder watch here: the loop's own scans find new sessions.
-    #[cfg(not(unix))]
-    live: Option<()>,
 }
 
 impl DesktopWatch {
@@ -76,12 +73,7 @@ impl DesktopWatch {
     }
 }
 
-#[cfg(not(unix))]
-fn start(_dirs: &[PathBuf], _signal: WakeTx) -> Option<()> {
-    None
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 fn start(dirs: &[PathBuf], signal: WakeTx) -> Option<crate::agent_host::record_watch::DirWatch> {
     if dirs.is_empty() {
         return None;

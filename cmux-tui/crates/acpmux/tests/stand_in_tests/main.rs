@@ -159,7 +159,6 @@ mod suggestion_gate_per_person;
 mod supervisor_faults;
 mod time_watch_wake;
 mod tools_mcp;
-mod trust_set_home_rule;
 mod typed_errors;
 mod unattended_presets;
 mod unseen_page_harness_notes;

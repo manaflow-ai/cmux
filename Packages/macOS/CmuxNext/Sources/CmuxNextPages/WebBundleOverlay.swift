@@ -399,10 +399,7 @@ public final class WebBundleServedViews {
         var rest: [WKWebView] = []
         for webView in views {
             if let cover = covers.object(forKey: webView) as? any WebReloadCovering, cover.coversNextReload {
-                // The picture goes up first, then the page hands its state over and reloads (CoveredReloadHandOff).
-                cover.reloadUnderCover(cause: .webUpdate) { [weak webView] in
-                    if let webView { CoveredReloadHandOff.reload(webView) }
-                }
+                cover.reloadUnderCover(cause: .webUpdate) { [weak webView] in webView?.reload() }
             } else {
                 rest.append(webView)
             }

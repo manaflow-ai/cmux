@@ -12,6 +12,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
 import head_fail_fast as hff  # noqa: E402
+import gh_expressions  # noqa: E402
 
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 ENV = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "7",
@@ -132,7 +133,7 @@ def _job(text, job):
 
 
 def _if(body):
-    return re.search(r"^    if: \$\{\{ (.*) \}\}$", body, re.M).group(1)
+    return gh_expressions.STRIPPED.search(re.search(r"^    if: (.*)$", body, re.M).group(1)).group(1)
 
 
 class CheapGateTests(unittest.TestCase):

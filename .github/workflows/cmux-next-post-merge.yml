@@ -123,15 +123,6 @@ jobs:
       reuse: ${{ steps.plan.outputs.reuse }}
       states: ${{ steps.plan.outputs.states }}
     steps:
-      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
-      # cannot make actions/checkout leave files from the previous tree behind.
-      - name: Reset a reused runner workspace
-        timeout-minutes: 3
-        run: |
-          if [[ -d .git ]]; then
-            git reset --hard HEAD
-            git clean -ffdx
-          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -469,15 +460,6 @@ jobs:
       actions: write
       contents: read
     steps:
-      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
-      # cannot make actions/checkout leave files from the previous tree behind.
-      - name: Reset a reused runner workspace
-        timeout-minutes: 3
-        run: |
-          if [[ -d .git ]]; then
-            git reset --hard HEAD
-            git clean -ffdx
-          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -632,15 +614,6 @@ jobs:
       pieces: ${{ steps.judge.outputs.pieces }}
       piece: ${{ steps.judge.outputs.piece }}
     steps:
-      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
-      # cannot make actions/checkout leave files from the previous tree behind.
-      - name: Reset a reused runner workspace
-        timeout-minutes: 3
-        run: |
-          if [[ -d .git ]]; then
-            git reset --hard HEAD
-            git clean -ffdx
-          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -803,15 +776,6 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
-      # cannot make actions/checkout leave files from the previous tree behind.
-      - name: Reset a reused runner workspace
-        timeout-minutes: 3
-        run: |
-          if [[ -d .git ]]; then
-            git reset --hard HEAD
-            git clean -ffdx
-          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
