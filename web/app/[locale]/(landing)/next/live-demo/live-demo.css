@@ -2271,16 +2271,11 @@
 }
 
 /* ---------- Command Palette Overlay (pixel-matched PaletteLayout) ---------- */
+/* The palette is its own panel over the window: nothing dims the window behind it. */
 .cmux-demo .cm-palette-backdrop {
   position: absolute;
   inset: 0;
   z-index: 30;
-  background: rgba(0, 0, 0, 0.25);
-  transition: background-color 260ms var(--cm-ease);
-}
-
-.cmux-demo .cm-palette-backdrop.is-bg-picker {
-  background: rgba(0, 0, 0, 0.08);
 }
 
 .cmux-demo .cm-palette-interactive {
@@ -2303,12 +2298,15 @@
   z-index: 35;
 }
 
+/* Card: PaletteLayout.Spec (feat-cmux-next). 750 wide, the 55 pt field over the 417 pt body, corner 26, its top
+   PaletteLayout.cardTop(in: 710, card: 472) = 119 and centered on the window. The transient glass's rim is white
+   from 0.3 at the top to 0.06 at the bottom, one hairline; the palette's own shadow is elevation2 (0 2 6, 11 %). */
 .cmux-demo .cp {
   position: absolute;
   left: 215px;
-  top: 116px;
+  top: 119px;
   width: 750px;
-  height: 475px;
+  height: 472px;
   border-radius: 26px;
   display: flex;
   flex-direction: column;
@@ -2317,65 +2315,139 @@
   -webkit-backdrop-filter: blur(18px) saturate(1.5);
   backdrop-filter: blur(18px) saturate(1.5);
   box-shadow:
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
     0 0 0 0.5px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.11),
     0 20px 56px rgba(0, 0, 0, 0.52);
   color: #e6edf3;
   z-index: 32;
 }
+.cmux-demo .cp::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 0.5px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
 
+/* Field (PaletteSearchBar): 55 high, no line under it. The magnifier (a 20 pt glyph, the secondary ink) in the
+   22 pt column 16 from the edge, the query (18 pt) 12 after the column at x 50; both 3.5 below the middle.
+   A scope chip in the magnifier's place takes no drop. */
 .cmux-demo .cp-field {
-  flex: 0 0 58px;
+  flex: 0 0 55px;
   display: flex;
   align-items: center;
-  padding-right: 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding-right: 16px;
 }
 .cmux-demo .cp-mag {
-  margin-left: 17px;
+  position: relative;
+  top: 3.5px;
+  margin-left: 15px;
   color: #94999f;
   flex: none;
 }
 .cmux-demo .cp-real-input {
   flex: 1;
   min-width: 0;
-  margin-left: 13px;
+  margin-left: 11px;
   border: 0;
+  padding: 0;
   background: transparent;
-  color: #f0f4f8;
+  color: #e6edf3;
+  caret-color: #e6edf3;
   font: inherit;
-  font-size: 19px;
-  line-height: 24px;
-  letter-spacing: -0.2px;
+  font-size: 18px;
+  line-height: 22px;
   outline: none;
+}
+.cmux-demo .cp-field > .cp-mag + .cp-real-input {
+  position: relative;
+  top: 3.5px;
 }
 .cmux-demo .cp-real-input::placeholder {
   color: #94999f;
+  opacity: 1;
 }
+/* The Esc chip (PaletteEscChipView): the rows' key plate, its right end on the gutter, centered in the bar. */
 .cmux-demo .cp-esc-btn {
   border: 0;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
-  background: rgba(230, 237, 243, 0.1);
-  color: #9da3ac;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(230, 237, 243, 0.14);
+  color: #94999f;
   font: inherit;
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 500;
+  line-height: 20px;
   cursor: pointer;
   flex: none;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
-.cmux-demo .cp-esc-btn:hover {
-  background: rgba(230, 237, 243, 0.18);
-  color: #f0f4f8;
-}
+
+/* List (PaletteListView): 8 above the first row and at the sides, rows 38 high with their fill 8 in from the card
+   (corner 26 - 8 = 18), the tile at 16. While rows are hidden below, the last 38 pt fade out
+   (Metrics.scrollEdgeFadeBottom); while rows are hidden above, they fade by PaletteFieldBlurView.rowFade from 55 pt. */
 .cmux-demo .cp-list {
   flex: 1 1 auto;
   overflow-y: auto;
   padding: 8px;
   scrollbar-width: none;
+  --cp-fade-top: #000;
+  --cp-fade-bottom: #000;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    var(--cp-fade-top),
+    #000 42px,
+    #000 calc(100% - 38px),
+    var(--cp-fade-bottom)
+  );
+  mask-image: linear-gradient(
+    180deg,
+    var(--cp-fade-top),
+    #000 42px,
+    #000 calc(100% - 38px),
+    var(--cp-fade-bottom)
+  );
+}
+.cmux-demo .cp-list[data-fade-top] {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.26) 0,
+    rgba(0, 0, 0, 0.38) 7px,
+    rgba(0, 0, 0, 0.525) 15px,
+    rgba(0, 0, 0, 0.668) 23px,
+    rgba(0, 0, 0, 0.831) 31px,
+    rgba(0, 0, 0, 0.985) 39px,
+    #000 42px,
+    #000 calc(100% - 38px),
+    var(--cp-fade-bottom)
+  );
+  mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.26) 0,
+    rgba(0, 0, 0, 0.38) 7px,
+    rgba(0, 0, 0, 0.525) 15px,
+    rgba(0, 0, 0, 0.668) 23px,
+    rgba(0, 0, 0, 0.831) 31px,
+    rgba(0, 0, 0, 0.985) 39px,
+    #000 42px,
+    #000 calc(100% - 38px),
+    var(--cp-fade-bottom)
+  );
+}
+.cmux-demo .cp-list[data-fade-bottom] {
+  --cp-fade-bottom: transparent;
 }
 .cmux-demo .cp-list::-webkit-scrollbar {
   display: none;
@@ -2383,11 +2455,12 @@
 .cmux-demo .cp-empty {
   padding: 28px 16px;
   text-align: center;
-  color: #8b919a;
+  color: #94999f;
   font-size: 13.5px;
 }
+/* Section headers: 12 pt in the secondary ink at the gutter, 12 above (4 for the first) and 6 below a 15 pt line. */
 .cmux-demo .cp-header {
-  padding: 10px 8px 5px;
+  padding: 12px 8px 6px;
   font-size: 12px;
   line-height: 15px;
   color: #94999f;
@@ -2397,10 +2470,10 @@
 }
 .cmux-demo .cp-row {
   width: 100%;
-  height: 36px;
+  height: 38px;
   padding: 0 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 18px;
   background: transparent;
   color: #e6edf3;
   font: inherit;
@@ -2408,21 +2481,28 @@
   align-items: center;
   text-align: left;
   cursor: pointer;
-  transition: background-color 90ms ease-out;
 }
+/* The theme's selection fill (the foreground at 8 %); nothing fades. */
 .cmux-demo .cp-row.on {
-  background: rgba(230, 237, 243, 0.1);
+  background: rgba(230, 237, 243, 0.08);
+}
+/* A match: the rest of the title the ink at 0.78, the matched letters the emphasized (medium) face in the ink. */
+.cmux-demo .cp-title.matched {
+  color: rgba(230, 237, 243, 0.78);
 }
 .cmux-demo .cp-title b {
-  font-weight: 650;
-  color: #ffffff;
+  font-weight: 500;
+  color: #e6edf3;
 }
+/* The icon well: 22 pt, concentric with the row fill across its 8 pt inset (18 - 8 = 10), the hover fill and a
+   0.5 pt separator rim; glyphs in the ink. */
 .cmux-demo .cp-tile {
   flex: 0 0 22px;
   height: 22px;
-  border-radius: 5px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
+  color: #e6edf3;
   background: rgba(230, 237, 243, 0.05);
   box-shadow: inset 0 0 0 0.5px rgba(230, 237, 243, 0.08);
 }
@@ -2431,28 +2511,41 @@
   font-size: 13.5px;
   white-space: pre;
 }
+/* Key plates (PaletteKeycapsView): 20 high, square for one glyph, 4 pt side padding for a word, corner 5, 2 apart,
+   the badge fill (the foreground at 14 %), the legend 13.5 medium in the secondary ink. */
 .cmux-demo .cp-keys {
   margin-left: auto;
   display: flex;
   gap: 2px;
 }
 .cmux-demo .cp-key {
-  min-width: 20px;
+  box-sizing: border-box;
+  width: 20px;
   height: 20px;
-  padding: 0 5px;
+  padding: 0;
   border-radius: 5px;
   display: grid;
   place-items: center;
   background: rgba(230, 237, 243, 0.14);
   color: #94999f;
-  font-size: 10.8px;
+  font-size: 13.5px;
   font-weight: 500;
   line-height: 1;
 }
+
+.cmux-demo .cp-key.word {
+  width: auto;
+  min-width: 20px;
+  padding: 0 4px;
+}
+
+/* Foot (PaletteFooterView): 50 high, no line above it. */
 .cmux-demo .cp-foot {
   position: relative;
   flex: 0 0 50px;
 }
+/* The empty root's scope hints: 12 pt, each prefix medium in the secondary ink and 4 before its title in the
+   tertiary ink, 14 between hints. */
 .cmux-demo .cp-hints {
   position: absolute;
   left: 16px;
@@ -2462,14 +2555,15 @@
   align-items: center;
   gap: 14px;
   font-size: 12px;
-  color: #6f7479;
+  color: #6f747a;
 }
 .cmux-demo .cp-hints i {
   font-style: normal;
-  font-weight: 600;
+  font-weight: 500;
   color: #94999f;
   margin-right: 4px;
 }
+/* The page: its icon (a 12 pt glyph in a 16 pt box) at the gutter, its title 6 after it, 13.5 in the secondary ink. */
 .cmux-demo .cp-page {
   position: absolute;
   left: 16px;
@@ -2481,17 +2575,33 @@
   font-size: 13.5px;
   color: #94999f;
 }
+.cmux-demo .cp-page > svg,
+.cmux-demo .cp-page-ic {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  line-height: 1;
+}
+/* The pill: 36 high, 8 from the card's right, its buttons 4 inside it; the ink at 7 % over the glass, a 1 pt rim at
+   14 % and a hairline at 10 % on its outer pixel. */
 .cmux-demo .cp-pill {
   position: absolute;
   right: 8px;
-  top: 8px;
-  height: 34px;
-  padding: 2px;
+  top: 7px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 4px;
   display: flex;
-  border-radius: 17px;
-  background: rgba(230, 237, 243, 0.06);
-  box-shadow: inset 0 0 0 0.5px rgba(230, 237, 243, 0.08);
+  border-radius: 18px;
+  background: rgba(230, 237, 243, 0.07);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(230, 237, 243, 0.1),
+    inset 0 0 0 1px rgba(230, 237, 243, 0.14);
 }
+/* A button: 14 before its words (13.5), 6 to its plates, 5 after them; the primary in the ink, others at 0.72. */
 .cmux-demo .cp-button {
   border: 0;
   background: transparent;
@@ -2499,24 +2609,31 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 6px 0 12px;
-  height: 30px;
-  border-radius: 15px;
-  font-size: 12.5px;
+  padding: 0 5px 0 14px;
+  height: 28px;
+  border-radius: 14px;
+  font-size: 13.5px;
   color: rgba(230, 237, 243, 0.72);
   cursor: pointer;
-  transition: background-color 110ms ease-out, color 110ms ease-out;
 }
 .cmux-demo .cp-button:hover {
-  background: rgba(230, 237, 243, 0.08);
-  color: #ffffff;
+  background: rgba(230, 237, 243, 0.05);
 }
 .cmux-demo .cp-button.primary {
   color: #e6edf3;
 }
+.cmux-demo .cp-button .cp-keys {
+  margin-left: 0;
+}
+/* The foot's plates are outlined: a 1 pt rim of the ink at 16 %, no fill. */
+.cmux-demo .cp-button .cp-key {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(230, 237, 243, 0.16);
+}
+/* The kind label and the chosen mark: 13.5 in the secondary ink, ending on the gutter. */
 .cmux-demo .cp-kind {
   margin-left: auto;
-  font-size: 13px;
+  font-size: 13.5px;
   color: #94999f;
 }
 
@@ -5875,43 +5992,41 @@
   gap: 6px;
 }
 
-/* Set Background sub-view pill, painting thumbnails, checkmark (7.58.18 PM) */
+/* Set Background: the step's token chip in the magnifier's place (PaletteScopeChipViews, .token): 8 from the card's
+   top and leading edges, 39 high, corner 26 - 8 = 18, the selection fill at half its alpha; its 14 pt icon on the
+   gutter, the caption (11) 4 after it, 12 after that to its end; the query 12 after the chip, on the bar's middle.
+   Each picture fills its 22 pt tile (corner 10); the value in effect carries a check as its kind label. */
 .cmux-demo .cp-sub-pill {
-  height: 28px;
-  padding: 0 10px 0 8px;
+  height: 39px;
+  margin-left: 8px;
+  padding: 0 12px 0 8px;
   border: 0;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.065);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
-  color: #e6e8ef;
+  border-radius: 18px;
+  background: rgba(230, 237, 243, 0.04);
+  color: #e6edf3;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 480;
+  font-size: 11px;
   white-space: nowrap;
   flex: none;
   cursor: pointer;
-  transition: background-color 110ms ease-out;
 }
 
-.cmux-demo .cp-sub-pill:hover {
-  background: rgba(255, 255, 255, 0.11);
+.cmux-demo .cp-sub-pill > svg {
+  margin: 0 -1px;
+}
+
+.cmux-demo .cp-sub-pill + .cp-real-input {
+  margin-left: 12px;
 }
 
 .cmux-demo .cp-bg-thumb {
   width: 22px;
   height: 22px;
-  border-radius: 5px;
+  border-radius: 10px;
   object-fit: cover;
-  flex: none;
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
-}
-
-.cmux-demo .cp-check {
-  color: #eef0f6;
-  margin-left: auto;
   flex: none;
 }
 
