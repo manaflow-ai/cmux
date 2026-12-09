@@ -29,7 +29,6 @@ fn summarize_counts_values_over_the_budget_and_drops_non_finite() {
     assert_eq!(summary.over, 2);
     assert_eq!(summary.max, 20.0);
     assert_eq!(summary.p50, 8.0);
-    assert_eq!(summary.over_pct(), 50.0);
     assert_eq!(summary.total, 41.0);
     assert!(stats::summarize(&[], 1.0).is_none());
 }

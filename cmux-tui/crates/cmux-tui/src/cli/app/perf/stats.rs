@@ -32,13 +32,6 @@ pub(super) struct Summary {
     pub over: usize,
 }
 
-impl Summary {
-    /// The share of values over the budget, in percent.
-    pub fn over_pct(&self) -> f64 {
-        if self.count == 0 { 0.0 } else { self.over as f64 * 100.0 / self.count as f64 }
-    }
-}
-
 /// `values` summarized; `None` when there are none. Non-finite values are dropped.
 pub(super) fn summarize(values: &[f64], budget: f64) -> Option<Summary> {
     let mut sorted: Vec<f64> = values.iter().copied().filter(|value| value.is_finite()).collect();

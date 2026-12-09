@@ -75,11 +75,6 @@ impl Metric {
         self.budget = Some(budget);
         self
     }
-
-    pub fn higher_is_better(mut self) -> Self {
-        self.better = Better::Higher;
-        self
-    }
 }
 
 pub(super) fn within(better: Better, budget: Option<f64>, value: Option<f64>) -> Option<bool> {
