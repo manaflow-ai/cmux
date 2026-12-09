@@ -34,6 +34,8 @@ fn main() {
     let _ = writeln!(out, "pub const C: &str = {};", text_lit(&p));
     let _ = writeln!(out, "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));");
     let _ = writeln!(out, "pub mod {name};");
+    let _ = writeln!(out, "#[path = \"{name}.rs\"]\nmod {name};");
+    let _ = writeln!(out, "static A: &str = include_str!(\"js/{file}\");");
     let _ = writeln!(out, "fn f() {{ include_str!(\"fixed.txt\") }}");
     println!("cargo:rerun-if-changed={}", p.display());
 }

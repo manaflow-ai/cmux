@@ -30,10 +30,10 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
             // A copy in OUT_DIR, named relative to js_bundle.rs: the generated source holds no
             // checkout path, so a second checkout's build reuses this crate from the cache.
-            let source = copy_to_out(&out_dir, &path, &format!("js/{file}"));
+            copy_to_out(&out_dir, &path, &format!("js/{file}"));
             let _ = writeln!(
                 out,
-                "static {constant}_{index}: PackedStr = packed_str!(include_str!({source:?}));"
+                "static {constant}_{index}: PackedStr = packed_str!(include_str!(\"js/{file}\"));"
             );
             let _ = writeln!(table, "    ({file:?}, &{constant}_{index}),");
         }
@@ -42,15 +42,15 @@ fn main() {
     }
     let guide = dir.join("guide.md");
     println!("cargo:rerun-if-changed={}", guide.display());
-    let guide = copy_to_out(&out_dir, &guide, "js/guide.md");
-    let _ = writeln!(out, "pub static GUIDE: &str = include_str!({guide:?});");
+    copy_to_out(&out_dir, &guide, "js/guide.md");
+    let _ = writeln!(out, "pub static GUIDE: &str = include_str!(\"js/guide.md\");");
     let target = out_dir.join("js_bundle.rs");
     std::fs::write(&target, out).expect("write js_bundle.rs");
 }
 
-/// Copies `from` to `$OUT_DIR/{name}` (only when it changed, so its mtime stays) and returns
-/// `name`, which an `include_str!` in a file written to OUT_DIR reads relative to itself.
-fn copy_to_out(out_dir: &Path, from: &Path, name: &str) -> String {
+/// Copies `from` to `$OUT_DIR/{name}` (only when it changed, so its mtime stays): an
+/// `include_str!("{name}")` in a file written to OUT_DIR reads it relative to itself.
+fn copy_to_out(out_dir: &Path, from: &Path, name: &str) {
     let to = out_dir.join(name);
     let text = std::fs::read(from).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
     if std::fs::read(&to).ok().as_deref() != Some(text.as_slice()) {
@@ -59,7 +59,6 @@ fn copy_to_out(out_dir: &Path, from: &Path, name: &str) -> String {
         }
         std::fs::write(&to, text).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
     }
-    name.replace('\\', "/")
 }
 
 /// The string array under `"key": [...]` in a flat JSON manifest.

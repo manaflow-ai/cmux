@@ -12,7 +12,8 @@
 //! - a build script that writes an absolute path into generated source: `#[path = "{path}"]`,
 //!   `include_str!("{path}")`, `include!({path:?})`. The generated file, and with it the crate's
 //!   output and the key of every crate built on it, differs per checkout. [`build_script_findings`]
-//!   names each string literal in a build.rs that writes such an include or `#[path]`. Copy the
+//!   names each string literal in a build.rs that writes such an include or `#[path]` whose
+//!   whole path is one placeholder (the script's own path value; `"js/{file}"` is relative). Copy the
 //!   file into OUT_DIR and name it relative to the generated file, write its text as a literal, or
 //!   declare the module in a macro the crate's own source calls (a relative `#[path]` then
 //!   resolves from that source). checkout_path_known.txt rows ending in `build.rs` hold the ones
@@ -85,15 +86,29 @@ fn walk_build_script(tokens: TokenStream, out: &mut Vec<usize>) {
 /// [`build_script_findings`].
 pub fn writes_a_path(text: &str) -> bool {
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    let placeholder_after = |head: &str| {
+    // A placeholder that is the whole path (`include_str!({path:?})`, `#[path = "{}"]`): the
+    // build script's own path value, which is absolute. `"js/{file}"` or `"{name}.rs"` holds
+    // literal text around the placeholder: a relative path the script built.
+    let whole_placeholder = |head: &str| {
         compact.match_indices(head).any(|(at, _)| {
-            let rest = compact[at + head.len()..].trim_start_matches('"');
-            rest.starts_with('{') && !rest.starts_with("{{")
+            let rest = &compact[at + head.len()..];
+            let quoted = rest.starts_with('"');
+            let rest = rest.trim_start_matches('"');
+            if !rest.starts_with('{') || rest.starts_with("{{") {
+                return false;
+            }
+            let Some(close) = rest.find('}') else { return false };
+            let after = &rest[close + 1..];
+            if quoted {
+                after.starts_with('"')
+            } else {
+                after.starts_with(')') || after.starts_with(']')
+            }
         })
     };
     ["include!(", "include_str!(", "include_bytes!(", "#[path="]
         .iter()
-        .any(|h| placeholder_after(h))
+        .any(|h| whole_placeholder(h))
         || compact.contains("env!(\"CARGO_MANIFEST_DIR\")")
 }
 
