@@ -12,7 +12,6 @@ workspace = true
 
 [features]
 default = ["wireguard-transport"]
-iroh-transport = ["dep:iroh"]
 # Dial `ws://` routes through an in-process WireGuard tunnel (cmux-wg) when
 # the target sits inside the tunnel's routes.
 wireguard-transport = ["dep:cmux-wg"]
@@ -56,7 +55,6 @@ hmac.workspace = true
 http.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
-iroh = { workspace = true, optional = true }
 libc.workspace = true
 rand_core = { version = "0.9", default-features = false }
 # The relay's own TLS trust (RelayTls); already in the graph through tokio-tungstenite.
@@ -90,9 +88,6 @@ cmux-relay = { path = "../cmux-relay" }
 cmux-fault.workspace = true
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
 cmux-wg.workspace = true
-# The QUIC stack iroh runs on, with its default (CUBIC) controller: tests/quic_loss_burst_recovery.rs.
-# Already in the graph through iroh, so no new crate.
-noq = { version = "1.1.1", default-features = false, features = ["runtime-tokio", "rustls", "ring"] }
 rcgen = "0.14"
 ring.workspace = true
 tempfile = "3"

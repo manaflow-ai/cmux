@@ -41,10 +41,9 @@ def _sources() -> list[Path]:
 class NoBundledWebpkiRootsTests(unittest.TestCase):
     def test_lockfile_bundled_roots_have_no_live_dependents(self) -> None:
         # Only inert dependents may keep a bundled root crate in the lock:
-        # iroh-relay (its root store is unused with iroh's platform-verifier
-        # feature) and rustls-platform-verifier (wasm32-only dependency).
+        # rustls-platform-verifier (wasm32-only dependency).
         allowed = {
-            "webpki-roots": {"iroh-relay"},
+            "webpki-roots": set(),
             "webpki-root-certs": {"rustls-platform-verifier"},
         }
         lock = (TUI / "Cargo.lock").read_text(encoding="utf-8")
@@ -65,12 +64,6 @@ class NoBundledWebpkiRootsTests(unittest.TestCase):
             "cmux-tui still compiles a bundled root list "
             "(trusts emSign/eMudhra roots, #25452)",
         )
-
-    def test_iroh_uses_platform_verifier(self) -> None:
-        text = (TUI / "Cargo.toml").read_text(encoding="utf-8")
-        iroh = re.search(r"^iroh = \{[^\n]*\}", text, re.MULTILINE)
-        self.assertIsNotNone(iroh)
-        self.assertIn('"platform-verifier"', iroh.group(0))
 
     def test_manifests_do_not_enable_bundled_roots(self) -> None:
         offenders: list[str] = []
