@@ -21,14 +21,36 @@ final class HomeLiveLine {
     /// Counts hide requests: a close pending for an earlier one never closes a later one early.
     private var hides = 0
     private let now: () -> Date
+    private nonisolated(unsafe) var preferenceObserver: NSObjectProtocol?
+    /// Preserved steps from the most recently completed turn so completed receipts stay inspectable.
+    private(set) var lastCompletedSteps: HomeTurnSteps?
 
     init(now: @escaping () -> Date = Date.init) {
         self.now = now
+        preferenceObserver = NotificationCenter.default.addObserver(
+            forName: HomeThinkingPresentationPreferences.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.tick() }
+        }
+    }
+
+    deinit {
+        if let preferenceObserver {
+            NotificationCenter.default.removeObserver(preferenceObserver)
+        }
     }
 
     func show(_ activity: HomeLiveActivity?, thought: String? = nil) {
-        if activity != nil { hiding = false }
-        if let activity { steps.record(activity) }
+        if activity != nil {
+            hiding = false
+            lastCompletedSteps = nil
+        }
+        if let activity {
+            steps.record(activity)
+            steps.recordThought(thought, at: now())
+        }
         if thought != self.thought {
             self.thought = thought
             // A new thought on the same step: the narration row changes now, not on the next second.
@@ -75,10 +97,31 @@ final class HomeLiveLine {
     private func close(_ ticket: Int, _ controller: ChatController?) {
         guard hiding, hides == ticket else { return }
         hiding = false
-        show(nil)
-        // The turn is over: its steps go with its line (and an open details popover).
-        steps = HomeTurnSteps()
-        onClose?()
+        let finishedAt = now()
+        let prefs = HomeThinkingPresentationPreferences.shared
+        if let overrideStyle = prefs.liveTranscriptStyleOverride, prefs.preserveCompletedSteps, !steps.steps.isEmpty {
+            var completed = steps
+            completed.markCompleted(at: finishedAt)
+            lastCompletedSteps = completed
+            self.activity = nil
+            self.thought = nil
+            clock?.invalidate()
+            clock = nil
+            steps = HomeTurnSteps()
+            let receipt = Self.completedReceiptText(for: completed, style: overrideStyle, at: finishedAt)
+            shown = receipt
+            dispatch(receipt)
+        } else {
+            lastCompletedSteps = nil
+            self.activity = nil
+            self.thought = nil
+            clock?.invalidate()
+            clock = nil
+            steps = HomeTurnSteps()
+            shown = nil
+            dispatch(nil)
+            onClose?()
+        }
         closed(fires: controller?.frameTick.fires)
     }
 
@@ -109,7 +152,21 @@ final class HomeLiveLine {
     private func tick() {
         onTick?()
         let at = now()
-        let text = activity.map { HomeTurnProgress(steps: steps.steps, current: $0, thought: thought, now: at, style: style()).text }
+        let prefs = HomeThinkingPresentationPreferences.shared
+        let text: String?
+        if let activity {
+            if let overrideStyle = prefs.liveTranscriptStyleOverride {
+                text = Self.liveStatusText(steps: steps, current: activity, thought: thought, now: at,
+                                           progressStyle: style(),
+                                           presentationStyle: overrideStyle)
+            } else {
+                text = HomeTurnProgress(steps: steps.steps, current: activity, thought: thought, now: at, style: style()).text
+            }
+        } else if let completed = lastCompletedSteps, let overrideStyle = prefs.liveTranscriptStyleOverride, prefs.preserveCompletedSteps {
+            text = Self.completedReceiptText(for: completed, style: overrideStyle, at: at)
+        } else {
+            text = nil
+        }
         guard text != shown else { return }
         shown = text
         dispatch(text)
@@ -122,9 +179,66 @@ final class HomeLiveLine {
     /// The turn's line closed: an open details popover closes with it.
     var onClose: (() -> Void)?
 
-    /// The current details (steps, durations, total), as of now.
+    /// The current details (steps, thoughts, durations, total) — live while running, or preserved after completion.
     func details() -> HomeTurnDetails? {
-        activity == nil ? nil : steps.details(now: now())
+        if activity != nil {
+            return steps.details(now: now())
+        }
+        return lastCompletedSteps?.details(now: now())
+    }
+
+    static func liveStatusText(steps: HomeTurnSteps, current activity: HomeLiveActivity, thought: String?, now: Date,
+                               progressStyle: HomeTurnProgressStyle,
+                               presentationStyle: HomeThinkingPresentationStyle) -> String {
+        let base = HomeTurnProgress(steps: steps.steps, current: activity, thought: thought, now: now, style: progressStyle)
+        let elapsedText = elapsed(now.timeIntervalSince(activity.since))
+        let toolCount = steps.toolStepCount
+        let stepCount = max(1, steps.steps.count)
+        let activeLine = activity.line
+        switch presentationStyle {
+        case .liveCaption:
+            // "Checking 4 workspaces · 2.4s ⌄": one caption, no chrome.
+            let timePart = elapsedText.map { " · \($0)" } ?? ""
+            return "\(activeLine)\(timePart) ⌄"
+        case .glassOrb:
+            // The orb's ticker: the step, its number, the time.
+            let timePart = elapsedText.map { " · \($0)" } ?? ""
+            return "\(activeLine) · \(stepCount)\(timePart)"
+        case .marginRail:
+            return base.text
+        case .bubbleShelf:
+            // The shelf's running list of step names.
+            let names = steps.steps.suffix(3).map(\.line).joined(separator: " · ")
+            let timePart = elapsedText.map { " · \($0)" } ?? ""
+            return "\(names.isEmpty ? activeLine : names)\(timePart)"
+        case .composerDock:
+            if let narration = base.narration ?? (activity.line == "Thinking" ? nil : thought.flatMap(HomeTurnProgress.withoutMessageIDs)) {
+                let toolsPart = toolCount > 0 ? " · \(toolCount) \(toolCount == 1 ? "call" : "calls")" : ""
+                return "\(narration)\(toolsPart)"
+            }
+            return base.text
+        }
+    }
+
+    static func completedReceiptText(for completed: HomeTurnSteps, style: HomeThinkingPresentationStyle, at now: Date) -> String {
+        let info = completed.details(now: now)
+        let duration = HomeTurnStatusView.duration(info.total)
+        let tools = completed.toolStepCount
+        let countLabel = tools > 0
+            ? "\(tools) \(tools == 1 ? "tool" : "tools")"
+            : "\(completed.steps.count) \(completed.steps.count == 1 ? "step" : "steps")"
+        switch style {
+        case .liveCaption:
+            return "\(countLabel) · \(duration) ⌄"
+        case .glassOrb:
+            return "\(completed.steps.count) \(completed.steps.count == 1 ? "step" : "steps") · \(duration) ⌄"
+        case .marginRail:
+            return "\(completed.steps.count) \(completed.steps.count == 1 ? "step" : "steps") · \(duration)"
+        case .bubbleShelf:
+            return "\(countLabel) · \(duration) ⌄"
+        case .composerDock:
+            return "Inspect \(tools) \(tools == 1 ? "call" : "calls") · \(duration)"
+        }
     }
 
     private static let minutes = formatter([.minute, .second])
