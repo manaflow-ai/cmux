@@ -2081,10 +2081,11 @@ class ScreenshotTest(unittest.TestCase):
         stub.write_text(f"#!/bin/sh\necho \"$@\" >>{self.ran}\nprintf png >\"$2\"\n")
         stub.chmod(0o755)
         self.managed = self.dir / "applicationaccess.plist"
-        gate_spec = importlib.util.spec_from_file_location(
-            "unattended_capture", ROOT / "scripts" / "measure" / "unattended_capture.py")
-        self.gate = importlib.util.module_from_spec(gate_spec)
-        gate_spec.loader.exec_module(self.gate)
+        # By name (fresh state each test through reload): a path load made a second module object for the file.
+        measure = str(ROOT / "scripts" / "measure")
+        if measure not in sys.path:
+            sys.path.insert(0, measure)
+        self.gate = importlib.reload(importlib.import_module("unattended_capture"))
 
     def shoot(self, environ, refusal=None):
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", **environ}

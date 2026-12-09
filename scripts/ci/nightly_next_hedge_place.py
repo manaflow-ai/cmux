@@ -6,9 +6,9 @@ only havbing one bottleneck"), while the hedge kept the pin pick-nightly-next-si
 OTHER signer Mac": other than a pick nightly-next-one no longer follows. Both jobs were created in the same second,
 so the hedge, a signal that never gates publishing, sometimes took the Mac the build needed:
 
-- run 47196140840: nightly-next-one landed on ultra1, where its own hedge held the whole Mac; it waited 496 s in
+- run 47196140840: nightly-next-one landed on a signer Mac, where its own hedge held the whole Mac; it waited 496 s in
   glaeda's start hook ("held by fast-0: ultra1-glaeda nightly-next-hedge (run 47196140840)").
-- run 47222493715: the hedge took ultra1 at +210 s; nightly-next-one queued until +687 s for cmux30.
+- run 47222493715: the hedge took that Mac at +210 s; nightly-next-one queued until +687 s for a fleet mini.
 
 The hedge waits for a diagnosed failure or a stalled phase on nightly-next-one. A successful Release compile or
 prebuilt install is already a useful verdict, so a healthy primary leaves the second Mac free. If the primary has

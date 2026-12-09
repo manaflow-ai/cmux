@@ -294,7 +294,10 @@ def evaluate(expr: str, resolve):
     return vals
 
 
-EXPR = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+
+EXPR = gh_expressions.EXPRESSION
 
 
 def eval_value(value, resolve):
@@ -374,7 +377,8 @@ OUTSIDER = {"pull_request", "pull_request_target", "issue_comment", "workflow_ru
             "pull_request_review_comment", "issues", "discussion", "discussion_comment"}
 
 
-def make_resolver(event: str, matrix: dict | None, inputs: dict | None):
+def make_resolver(event: str, matrix: dict | None, inputs: dict | None,
+                  action: str | None = None, skipped_needs: set[str] | None = None):
     fixed = {
         "github.event_name": event,
         "github.repository": "manaflow-ai/cmux",
@@ -394,6 +398,7 @@ def make_resolver(event: str, matrix: dict | None, inputs: dict | None):
     if event == "pull_request":
         fixed["github.ref"] = "refs/pull/1/merge"
         fixed["github.ref_name"] = "1/merge"
+        fixed["github.ref_type"] = "branch"
         fixed["github.head_ref"] = "patch-1"
     else:
         fixed["github.ref"] = "refs/heads/feat-cmux-next"
@@ -402,6 +407,8 @@ def make_resolver(event: str, matrix: dict | None, inputs: dict | None):
     if event not in ("pull_request", "pull_request_target"):
         fixed.pop("github.event.pull_request.base.ref")
         fixed.pop("github.base_ref")
+    if action is not None:
+        fixed["github.event.action"] = action
 
     def resolve(path):
         key = ".".join(path)
@@ -411,6 +418,14 @@ def make_resolver(event: str, matrix: dict | None, inputs: dict | None):
                 return [v]
         if path[0] == "secrets":
             return [""] if event == "pull_request" else [Unknown(key)]
+        if path[0] == "inputs" and inputs is None and event == "pull_request":
+            # A direct pull_request run has no workflow_dispatch/workflow_call inputs.
+            return [""]
+        if len(path) >= 3 and path[0] == "needs" and path[1] in (skipped_needs or set()):
+            if path[2:] == ["result"]:
+                return ["skipped"]
+            if path[2] == "outputs":
+                return [""]
         if path[0] == "matrix" and matrix is not None:
             if len(path) == 2 and path[1] in matrix:
                 return cap(matrix[path[1]])
@@ -472,12 +487,34 @@ def audit(root: Path):
             print(f"WARN {p.name}: {e}", file=sys.stderr)
     findings = []
 
-    def walk(name, doc, event, inputs, via, depth=0):
+    def walk(name, doc, event, inputs, via, action=None, depth=0):
         jobs = doc.get("jobs") or {}
+        # A job whose `if` is false cannot produce an output. Resolve that fact to a fixed point because YAML order
+        # need not be dependency order. An unknown or unreadable `if` remains reachable.
+        skipped: set[str] = set()
+
+        def dependencies(job):
+            needs = job.get("needs") or []
+            return {needs} if isinstance(needs, str) else set(needs) if isinstance(needs, list) else set()
+
+        while True:
+            new = set()
+            for job_id, job in jobs.items():
+                if not isinstance(job, dict) or job_id in skipped:
+                    continue
+                resolve = make_resolver(event, None, inputs, action, skipped & dependencies(job))
+                try:
+                    if all(v is False for v in eval_if(job.get("if"), resolve)):
+                        new.add(job_id)
+                except Exception:  # noqa: BLE001
+                    pass  # fail closed: report an unparsed condition in the normal walk below
+            if not new:
+                break
+            skipped.update(new)
         for job_id, job in jobs.items():
             if not isinstance(job, dict):
                 continue
-            base_resolve = make_resolver(event, None, inputs)
+            base_resolve = make_resolver(event, None, inputs, action, skipped & dependencies(job))
             try:
                 ifv = eval_if(job.get("if"), base_resolve)
             except Exception as e:  # noqa: BLE001
@@ -504,13 +541,14 @@ def audit(root: Path):
                                 with_vals[k] = eval_value(spec["default"], base_resolve)
                             except Exception:  # noqa: BLE001
                                 with_vals[k] = [Unknown(f"inputs.{k}")]
-                    walk(callee, sub, event, with_vals, via + [f"{name}:{job_id}"], depth + 1)
+                    walk(callee, sub, event, with_vals, via + [f"{name}:{job_id}"], action, depth + 1)
                 continue
             runs_on = workflow_jobs.runs_on_items(job)
             if not runs_on:
                 continue
             mat = matrix_values(job.get("strategy"))
-            resolve = make_resolver(event, mat if mat is not None else None, inputs)
+            resolve = make_resolver(event, mat if mat is not None else None, inputs, action,
+                                    skipped & dependencies(job))
             try:
                 vals = flatten_label_values(runs_on, resolve)
             except Exception as e:  # noqa: BLE001
@@ -524,5 +562,9 @@ def audit(root: Path):
     for name, doc in docs.items():
         trig = triggers(doc)
         for event in sorted(trig & OUTSIDER):
-            walk(name, doc, event, None, [])
+            on = doc.get("on", doc.get(True))
+            event_config = on.get(event) if isinstance(on, dict) else None
+            actions = event_config.get("types") if isinstance(event_config, dict) else None
+            for action in actions if isinstance(actions, list) and actions else [None]:
+                walk(name, doc, event, None, [], action)
     return findings, docs

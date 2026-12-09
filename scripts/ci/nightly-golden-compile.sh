@@ -26,6 +26,27 @@ if [[ -n "${GITHUB_REF:-}" && "$GITHUB_REF" != refs/heads/feat-cmux-next ]]; the
   source_packages="${RUNNER_TEMP:?}/golden-source-packages"
 fi
 package_cache="$source_packages/.package-cache"
+# SwiftPM sources and binary artifacts keyed by the Package.resolved hash: the first job for a lock files its
+# resolved SourcePackages in a host store, every later job clones that (APFS clone, no network) before xcodebuild.
+# A network clone then only happens when the lock changes. One greppable line says which path the job took:
+# "golden swiftpm: seed ...".
+resolved_file=cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+resolved_key="$(shasum -a 256 "$resolved_file" 2>/dev/null | cut -c1-16 || true)"
+seed_root="${CMUX_SWIFTPM_SEED_DIR:-}"
+if [[ -z "$seed_root" ]]; then
+  if [[ -w /Users/Shared/cmux || -w /Users/Shared ]]; then seed_root=/Users/Shared/cmux/swiftpm-seed; else seed_root="$HOME/Library/Caches/cmux-swiftpm-seed"; fi
+fi
+seed_dir="$seed_root/${resolved_key:-none}"
+swiftpm_seed_state=none
+if [[ -n "$resolved_key" && -d "$seed_dir/SourcePackages" && ! -d "$source_packages/checkouts" ]]; then
+  mkdir -p "$source_packages"
+  if cp -cR "$seed_dir/SourcePackages/." "$source_packages/" 2>/dev/null; then swiftpm_seed_state=hit; else swiftpm_seed_state=copy-failed; fi
+elif [[ -d "$source_packages/checkouts" ]]; then
+  swiftpm_seed_state=kept
+else
+  swiftpm_seed_state=miss
+fi
+echo "golden swiftpm: seed $swiftpm_seed_state (key ${resolved_key:-none}, store $seed_root)"
 # The app-ffi-op-pin check, as the nightly runs it first: a lagging pin is moved in this tree to the published
 # release of HEAD's FFI sources, and the check runs again.
 {
@@ -65,6 +86,14 @@ while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_
 export CMUX_FLEET_CAS_DERIVED_DATA="$derived"
 cache_settings=()
 while IFS= read -r setting; do cache_settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh 2>/dev/null || true)
+# Say why the fleet cache is off instead of hiding it: a host without the fleet CAS node compiles on a cold
+# host-local cache (12% hits on run 48223549545, which ran on a host with no fleet-cas.sock).
+fleet_cas_root="${CMUX_FLEET_CAS_ROOT:-/Users/Shared/cmux-build-fleet/xcode}"
+if [[ -S "$fleet_cas_root/fleet-cas.sock" && -x "$fleet_cas_root/bin/fleet-cas-settings.sh" ]]; then
+  echo "golden compile fleet cache: on ($fleet_cas_root)"
+else
+  echo "golden compile fleet cache: OFF on $(hostname -s): no fleet-cas.sock or bin/fleet-cas-settings.sh under $fleet_cas_root; compiles use a cold host-local cache"
+fi
 # fleet-compilation-cache.sh names the cache store and plugin but does not turn caching on; the nightly's
 # Release build passes COMPILATION_CACHE_ENABLE_CACHING=YES itself (nightly-steps/app-build-release.sh).
 # Without it every golden compile ran with no compile cache (no "cacheable tasks" line in any golden log,
@@ -94,4 +123,23 @@ set -e
 # One greppable line for the warm/cold trend: how much of this compile came from the cache.
 hits_line="$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$log" 2>/dev/null | tail -n 1 || true)"
 echo "golden compile cache: ${hits_line:-no cacheable-tasks line (compile cache off)}" | tee -a "$log"
+# The check: a job that started from the seeded tree must not fetch a pinned package from the network.
+if [[ "$swiftpm_seed_state" == hit && "${CMUX_GOLDEN_ALLOW_PACKAGE_FETCH:-0}" != 1 ]] \
+  && grep -qE '^(Fetching from https://|Cloning source package|Cloning into )' "$log" 2>/dev/null; then
+  echo "golden swiftpm: FAIL: seeded from $seed_dir but the build still fetched packages from the network:" | tee -a "$log"
+  grep -E '^(Fetching from https://|Cloning source package|Cloning into )' "$log" | head -n 5 | tee -a "$log"
+  [[ "$status" != 0 ]] || status=1
+fi
+# A green build with a resolved tree and no store entry files it for the next job (atomic rename; best effort).
+if [[ "$status" == 0 && -n "$resolved_key" && ! -d "$seed_dir/SourcePackages" && -d "$source_packages/checkouts" ]]; then
+  if mkdir -p "$seed_root" 2>/dev/null && tmp_seed="$(mktemp -d "$seed_root/.tmp.XXXXXX" 2>/dev/null)"; then
+    mkdir -p "$tmp_seed/SourcePackages"
+    if cp -cR "$source_packages/." "$tmp_seed/SourcePackages/" 2>/dev/null && mv "$tmp_seed" "$seed_dir" 2>/dev/null; then
+      chmod -R a+rX "$seed_dir" 2>/dev/null || true
+      echo "golden swiftpm: filed $seed_dir"
+    else
+      rm -rf "$tmp_seed"
+    fi
+  fi
+fi
 exit "$status"

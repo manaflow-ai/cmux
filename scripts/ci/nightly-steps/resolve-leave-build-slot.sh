@@ -105,7 +105,7 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   # start (the group admitted it and a runner took it). A retry's age was already counted before the slot; here only
   # the slot wait counts, so a run admitted at once builds at once. Not up to now: the job's own runner set-up and
   # checkout are not a wait behind another build. Retry 46215755555 of b9665b95 (2026-11-29) was admitted at once at
-  # 02:33:47 on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
+  # 02:33:47 on the signer Mac, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
   # Mac; with its own retry counted as building, main's tick promoted nothing and no build started until 02:55.
   # With no start time in the answer (an older reading), it counts to now as before.
   if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \

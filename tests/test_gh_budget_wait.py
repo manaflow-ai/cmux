@@ -862,6 +862,15 @@ class WorkflowTests(unittest.TestCase):
             # A step bounded on its own that calls gh needs the hour too, or it times out mid-wait.
             for step in self.jobs[name]["steps"]:
                 if "timeout-minutes" in step and "GH_TOKEN" in step.get("env", {}):
+                    if name == "publish-nightly-reel" and step.get("id") == "clips":
+                        # The fallback publisher can wait for quota when discovery returns no verdict.
+                        self.assertEqual(step["env"].get("GH_BUDGET_WAIT_MAX_SECONDS"), "0")
+                        self.assertEqual(step["timeout-minutes"], 1)
+                        self.assertIs(step.get("continue-on-error"), True)
+                        for step_name in ("Install ffmpeg", "Build and publish the reel"):
+                            fallback = next(s for s in self.jobs[name]["steps"] if s.get("name") == step_name)
+                            self.assertEqual(fallback["if"], "steps.clips.outputs.found != 'false'")
+                        continue
                     script = BOUNDED_WAIT_STEPS.get((name, step.get("name")))
                     if script:
                         # Capped on purpose: its own wait bound sits inside the step's timeout, so it never sleeps to a reset.

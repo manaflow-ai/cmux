@@ -191,6 +191,15 @@ compatibility-version: 7
 EOF
   # Apple framework stubs (CoreFoundation, CFNetwork, Security, CoreServices, CoreGraphics, IOKit) from our own binaries' imports.
   python3 "$repo_root/scripts/ci/macos_stubs.py" install "$STUBS_DIR" "$SYSROOT"
+  # aws-lc-sys builds its CPU jitter entropy source only when the target compiler finds
+  # <CoreServices/CoreServices.h> (builder/main.rs probe_apple_core_services); without it the
+  # cross build drops jitter that the Mac build keeps, and the parity check sees the Mac
+  # binary alone import _clock_gettime_nsec_np. jitterentropy takes mach_absolute_time and
+  # clock_gettime_nsec_np from <mach/mach_time.h> and <time.h>, which Zig's headers have,
+  # so the umbrella header itself can be empty.
+  mkdir -p "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers"
+  printf '/* Header-only shim: see scripts/ci/macos-cross.sh cmd_toolchain. */\n' \
+    > "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers/CoreServices.h"
   # The SDK version clang records in LC_BUILD_VERSION; the caller passes the Mac build's.
   cat > "$SYSROOT/SDKSettings.json" <<EOF
 {"Version":"$sdk","CanonicalName":"macosx$sdk","DisplayName":"macOS $sdk","MaximumDeploymentTarget":"$sdk.99",

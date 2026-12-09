@@ -715,11 +715,8 @@ class SigningOwnedMacTests(unittest.TestCase):
     def test_the_signer_pick_never_widens(self) -> None:
         """nightly-next-one reads SIGNER_PICKER's pin like an owned pick: whatever the census and holders say, the pin
         starts with the signer label and adds at most one runner label of a runner carrying it."""
-        import importlib.util
         import random
-        spec = importlib.util.spec_from_file_location("nightly_next_signer_pick", ROOT / SIGNER_PICKER)
-        picker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(picker)
+        import nightly_next_signer_pick as picker  # scripts/ci, on sys.path above
         rng = random.Random(17011)
         names = ["cmux15-glaeda", "cmux15-glaeda-1", "ultra1-glaeda", "ultra1-glaeda-1", "ultra2-glaeda",
                  "cmux7s-mac-mini-glaeda", "cmux15-glaeda-nightly-only-4"]
@@ -1899,12 +1896,20 @@ class ClaimScriptTests(unittest.TestCase):
             # nightly-next-one's reserved class (glaeda#3258) holds its own units and passes too.
             reserved = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="reserved")
             self.assertEqual(reserved.returncode, 0, reserved.stdout + reserved.stderr)
-            (tmp / "keychains" / "build.keychain-db").write_text("left by a killed job")
+            legacy = tmp / "keychains" / "build.keychain-db"
+            legacy.write_text("another job may still use this keychain")
             claimed = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
             self.assertIn("holds the whole mini", claimed.stdout)
-            self.assertIn("removed the signing keychain build.keychain", claimed.stdout)
-            self.assertFalse((tmp / "keychains" / "build.keychain-db").exists())
+            self.assertIn("kept build.keychain: it is recent", claimed.stdout)
+            self.assertTrue(legacy.exists())
+            # The shared legacy name is safe to clean only after every signing job using it has ended.
+            os.utime(legacy, (1, 1))
+            # A runner name that is no fleet host: public cmux refuses an added line naming one (private-names).
+            stale = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
+            self.assertEqual(stale.returncode, 0, stale.stdout + stale.stderr)
+            self.assertIn("removed the signing keychain build.keychain", stale.stdout)
+            self.assertFalse(legacy.exists())
 
 
 class SearchListTests(unittest.TestCase):

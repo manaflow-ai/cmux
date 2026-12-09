@@ -154,9 +154,10 @@ class WrapperTests(unittest.TestCase):
         h.refuse(FALLBACK, 1, "gh: You have exceeded a secondary rate limit. (HTTP 403)")
         (h.state / f"{FALLBACK}.headers").write_text("HTTP/2.0 403 Forbidden\nRetry-After: 121\n\n{}\n")
         env = {**h.env, "PATH": f"{h.shim.parent}:{h.env['PATH']}"}
-        spec = importlib.util.spec_from_file_location("nightly_golden", ROOT / "scripts/ci/nightly_golden.py")
-        golden = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(golden)
+        ci = str(ROOT / "scripts" / "ci")
+        if ci not in sys.path:
+            sys.path.insert(0, ci)
+        golden = importlib.reload(importlib.import_module("nightly_golden"))
         sha = "a" * 40
         # Only nightly_golden's own time.sleep: patching the shared time module also counted subprocess's own wait
         # polls (Python 3.12 on Linux sleeps 0.001 s doubling to 0.05 s in Popen.wait(timeout)), 157 calls in CI.
