@@ -667,6 +667,7 @@ tests/test_xcode_build_timeline.py
 tests/test_zig_free_step_lockfiles.py
 tests/test_zig_package_mirror.py
 tests/test_nightly_golden.py
+tests/test_nightly_step_script_paths.py
 tests/test_ci_routers_ratchet.py
 tests/test_ci_step_key_ignore.py
 tests/test_test_reds_go_timeout.py
