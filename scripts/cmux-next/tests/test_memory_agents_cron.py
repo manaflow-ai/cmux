@@ -546,6 +546,7 @@ class IdleGpuDiskTests(unittest.TestCase):
         self.assertAlmostEqual(got[cron.DISK_ROW]["p95"], 0.5, places=3)
         self.assertEqual(got[cron.DISK_ROW]["window"], "settled-11")
         self.assertEqual(got[cron.IDLE_COVERAGE_ROW]["p95"], 2)
+        self.assertEqual(got[cron.IDLE_WINDOW_ROW]["p95"], cron.GOAL_WINDOW_S, "NOW scores only windows this long")
 
     def test_partial_capture_keeps_diagnostics_without_goal_values(self):
         for missing in ("settled-11", "pane", "gpu", "disk", "pid", "engine", "baseline", "empty", "short"):
@@ -572,7 +573,8 @@ class IdleGpuDiskTests(unittest.TestCase):
                     report["samples"][2]["workspaces"] = 2
                 names = {row["name"] for row in cron.idle_rows(report)}
                 self.assertIn(cron.BREAKDOWN_PREFIX + "gpu_device_pct_raw", names)
-                self.assertTrue(names.isdisjoint({cron.GPU_ROW, cron.DISK_ROW, cron.IDLE_COVERAGE_ROW}))
+                self.assertTrue(names.isdisjoint({cron.GPU_ROW, cron.DISK_ROW, cron.IDLE_COVERAGE_ROW,
+                                                  cron.IDLE_WINDOW_ROW}))
 
     def test_the_launch_writes_stay_as_a_report_only_row(self):
         got = {r["name"]: r for r in cron.idle_rows(self.settled_report())}
