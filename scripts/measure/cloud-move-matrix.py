@@ -273,21 +273,15 @@ class Scenario:
                  if isinstance(m, dict) and isinstance(m.get("machine_id"), str) and m["machine_id"]]
         machine = named[0] if named else MACHINE_ARG
         if not machine:
-            self.row.setdefault("notes", []).append("claude stub on cloud: the move's dry run names no machine and no --machine was given")
+            self.step("claude stub on cloud", False, 0, why="the move's dry run names no machine and no --machine was given")
             return
-        if machine in CLAUDE_STUB:  # once per machine, done or refused
+        if CLAUDE_STUB.get(machine, "").startswith("port "):
             return
         t0 = time.monotonic()
         CLAUDE_STUB[machine] = codex_stub_remote(self.cli, machine, "claude-remote")
         ok = CLAUDE_STUB[machine].startswith("port ")
-        if ok:
-            self.step(f"claude stub on {machine}", ok, round((time.monotonic() - t0) * 1000))
-        else:
-            # Cloud v2 has no `vm exec` for this CLI (run 48239098361: "cloudListMachines unavailable"), and a move
-            # names its machine only when it lands. A note, not a failed row: the move itself needs no model call
-            # (the profile's models are aliases, cloud-move-matrix.sh) and the laps run no turn in Cloud.
-            self.row.setdefault("notes", []).append(f"claude stub on {machine}: {CLAUDE_STUB[machine]}")
-            print(f"CMM {self.harness}/{self.name} note: claude stub on {machine}: {CLAUDE_STUB[machine]}", flush=True)
+        self.step(f"claude stub on {machine}", ok, round((time.monotonic() - t0) * 1000),
+                  **({} if ok else {"why": CLAUDE_STUB[machine]}))
 
     def move(self, to: str, *flags: str, expect_ok: bool = True, label: str = "") -> dict:
         if to != "here":

@@ -8136,8 +8136,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const created = since();
         const claimed = await v2WaitThread(call, claim.id, (t) => Boolean(t.machineId) && t.marks.machine_ready !== undefined, { budgetMs: 180_000 });
         v2Machine = claimed.machineId!;
-        // The clock stops here until thread two's POST: the stub write below is the journey's own (v2FirstTextMarks).
-        const claimedAt = since();
         const run = v2Exec(call, v2Machine);
         const port = await setUpModelStub(v2Machine, run, (p, d) => v2WriteFile(run, p, d), true);
         const stubbed = since();
@@ -8157,17 +8155,16 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const log = await run(`tail -c 600 ${shq(stubLog)} 2>&1`, 20_000).then((r) => r.stdout.replace(/\s+/g, " ").slice(-300), () => "unread");
           throw new Error(`the v2 reply is not the stub's (${reply.error ? `error: ${reply.error.slice(0, 160)}; ` : ""}text ${JSON.stringify(reply.text.slice(-160))}); stub log: ${log}`);
         }
-        const { marks, first_token, stub_ms } = v2FirstTextMarks({ created, claim: claimed.marks, claimed: claimedAt, stubbed, startSent, startAnswered, chat: firstText.marks });
+        const { marks, first_token } = v2FirstTextMarks({ created, claim: claimed.marks, stubbed, startSent, startAnswered, chat: firstText.marks });
         for (const [phase, ms] of Object.entries(marks)) J.firstText.at(phase, ms);
         if (first_token !== null) J.firstText.guest("first_token", first_token);
         const path = claimed.marks.path ?? null;
         const tookStandby = Boolean(standby.machineId && standby.machineId === v2Machine);
         probeExtra.start_via = "v2";
-        // stub_ms: the journey's stub write, outside the first-text clock; wall time from create is first_text + stub_ms.
-        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms };
+        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms };
         probeExtra.claimed_spare = tookStandby;
         pending.push({ step: "create machine", status: "pass", ms: created, detail: `v2 start: POST /v1/threads answered in ${created} ms; machine claimed ${claimed.marks.machine_claimed ?? "?"} ms, ready ${claimed.marks.machine_ready ?? "?"} ms, path ${path ?? "?"}${tookStandby ? ", the standby it asked for" : standby.machineId ? ", not the standby it asked for" : ""}` });
-        pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - claimedAt, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim; ${stub_ms} ms outside the first-text clock (v2_start.stub_ms)` });
+        pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - (claimed.marks.machine_ready ?? 0), detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim` });
         pending.push({ step: "send chat", status: "pass", ms: startAnswered - startSent, detail: `${prompt.slice(0, 80)} (v2 POST /v1/threads on the claimed machine, prompt with the start)` });
         pending.push({ step: "reply", status: "pass", ms: replyAt - startAnswered, detail: reply.text.slice(0, 280) });
         return { marks };

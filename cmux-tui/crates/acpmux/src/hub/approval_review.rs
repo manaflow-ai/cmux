@@ -12,6 +12,7 @@
 //! A trust policy change: off unless `agents.harnessMagic.approvalReview.enabled` is `true`
 //! (default-on waits on Leo's list); `ACPMUX_HM_APPROVALREVIEW` `0` turns it off and `1` on,
 //! over the setting. The command is `agents.harnessMagic.approvalReview.command` (an argv array).
+//! The reviewer starts in a fresh directory and gets the chat folder in the brief.
 //! Each verdict is written on the prompt's record (`autoReview`: verdict and ms) and counted
 //! ([`counts`]), so its gain and its cost can be read once it is on.
 
@@ -119,10 +120,25 @@ pub(crate) fn command_with(doc: Option<&Value>) -> Vec<String> {
         });
     match named {
         Some(argv) if !argv.is_empty() => argv,
-        _ => ["claude", "-p", "--model", "haiku", "--output-format", "text"]
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect(),
+        _ => [
+            "claude",
+            "-p",
+            "--model",
+            "haiku",
+            "--output-format",
+            "text",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            r#"{"mcpServers":{}}"#,
+            "--disallowedTools",
+            "mcp__*",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
     }
 }
 
@@ -173,7 +189,7 @@ fn cap(text: &str, max: usize) -> String {
     format!("{} …(cut)", text.get(..end).unwrap_or_default())
 }
 
-/// The reviewer's brief for `request`, run in `cwd`.
+/// The reviewer's brief for a `request` raised in `cwd`.
 pub(crate) fn brief(request: &Value, cwd: &Path) -> String {
     let cwd = cwd.display();
     let call = request.get("toolCall").cloned().unwrap_or(Value::Null);
@@ -201,9 +217,10 @@ pub(crate) fn parse(text: &str) -> Verdict {
     if word.eq_ignore_ascii_case("allow") { Verdict::Allow } else { Verdict::Ask }
 }
 
-/// Runs `argv` with `stdin` in `dir`, bounded by `bound`: its stdout, or `None` (failed, slow).
-fn run_blocking(dir: &Path, argv: &[String], stdin: &str, bound: Duration) -> Option<String> {
+/// Runs the reviewer with only its brief as workspace context.
+fn run_blocking(argv: &[String], stdin: &str, bound: Duration) -> Option<String> {
     let (prog, args) = argv.split_first()?;
+    let review_dir = tempfile::tempdir().ok()?;
     let mut input = tempfile::tempfile().ok()?;
     input.write_all(stdin.as_bytes()).ok()?;
     input.rewind().ok()?;
@@ -216,10 +233,8 @@ fn run_blocking(dir: &Path, argv: &[String], stdin: &str, bound: Duration) -> Op
         .stdin(input)
         .stdout(out.reopen().ok()?)
         .stderr(Stdio::null())
+        .current_dir(review_dir.path())
         .process_group(0);
-    if dir.is_dir() {
-        cmd.current_dir(dir);
-    }
     let mut child = cmd.spawn().ok()?;
     match child.wait_timeout(bound) {
         Ok(Some(status)) if status.success() => {
@@ -241,12 +256,11 @@ fn run_blocking(dir: &Path, argv: &[String], stdin: &str, bound: Duration) -> Op
     }
 }
 
-/// Reviews `request` (run in `cwd`) with `argv`: the verdict, counted.
+/// Reviews a `request` raised in `cwd` with `argv`: the verdict, counted.
 pub(crate) async fn review_with(argv: Vec<String>, request: &Value, cwd: &Path) -> Review {
     let stdin = brief(request, cwd);
-    let dir = cwd.to_path_buf();
     let start = Instant::now();
-    let text = tokio::task::spawn_blocking(move || run_blocking(&dir, &argv, &stdin, BOUND))
+    let text = tokio::task::spawn_blocking(move || run_blocking(&argv, &stdin, BOUND))
         .await
         .ok()
         .flatten();
@@ -262,7 +276,7 @@ pub(crate) async fn review_with(argv: Vec<String>, request: &Value, cwd: &Path) 
     Review { verdict, ms }
 }
 
-/// Reviews `request` (run in `cwd`) with the configured command.
+/// Reviews a `request` raised in `cwd` with the configured command.
 pub(crate) async fn review(request: &Value, cwd: &Path) -> Review {
     review_with(command_with(settings().as_ref()), request, cwd).await
 }

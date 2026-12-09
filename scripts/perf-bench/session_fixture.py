@@ -40,9 +40,7 @@ Commands (each prints one `SESSION-FIXTURE <json>` line):
   ensure   the fixture's folder: from the cache, else built (needs no GUI)
   install  ensure, then put it in place as the tag's state (the app must not run); `uninstall` puts the old one back
   launch   ensure, then `session_real.py launch --saved`: install, launch, wait for every workspace in the app's model,
-           memory of the app and its daemons, a still of the window, the quit and the uninstall.
-           `--sample-launch SECONDS`: then one more launch beside a `sample` of the app, whose report names what the
-           main thread did under the first-frame gate and the launch (which step grows with the session)
+           memory of the app and its daemons, a still of the window, the quit and the uninstall
   fleet    `--sizes 1500,15000`: launch for each size, one report (`--suite=session-fixture` of split-spring.sh)
 
 Only on a fleet Mac, never on a person's Mac: a build starts thousands of shells (parked again in batches).
@@ -715,10 +713,8 @@ def launch_times(app):
         return {}
 
 
-def launch(app, workspaces, out, measure_seconds=20, timeout=600, socket_only=False, sample_launch=0):
-    """ensure, then `session_real.py launch --saved`: the launch on the fixture, the app's model, memory, a still.
-    `sample_launch` seconds: then a second launch beside a `sample` of the app (`<out>/sampled`), which names what the
-    main thread did under the first-frame gate and the launch; the first launch's times stay the ones for a table."""
+def launch(app, workspaces, out, measure_seconds=20, timeout=600, socket_only=False):
+    """ensure, then `session_real.py launch --saved`: the launch on the fixture, the app's model, memory, a still."""
     made = ensure(app, workspaces)
     os.makedirs(out, exist_ok=True)
     before = launch_times(app)
@@ -753,36 +749,15 @@ def launch(app, workspaces, out, measure_seconds=20, timeout=600, socket_only=Fa
                                                             "pre_main_ms", "workspaces", "launch_kind")}
     shown = ((result.get("launch") or {}).get("app_counts_at_load") or {}).get("workspaces") or 0
     result["verified"] = shown >= workspaces
-    if sample_launch and result["verified"]:
-        result["sampled_launch"] = sampled_launch(app, made["path"], os.path.join(out, "sampled"), sample_launch, timeout, socket_only)
     return result
 
 
-def sampled_launch(app, saved, out, seconds, timeout=600, socket_only=False):
-    """One more launch on the fixture at `saved`, beside a `sample` of the app from its spawn for `seconds`
-    (`session_real.py launch --sample-launch`): the sample's report, the launch marks of that launch and its exit."""
-    cmd = [sys.executable, os.path.join(HERE, "session_real.py"), "launch", "--app", app, "--saved", saved, "--out", out,
-           "--timeout", str(timeout), "--restore-timeout", "0", "--quit-timeout", "180", "--steps", "counts",
-           "--sample-launch", str(seconds)]
-    if socket_only:
-        cmd.append("--socket-only")
-    result = {"exit": subprocess.run(cmd).returncode}
-    try:
-        with open(os.path.join(out, "launch.json"), encoding="utf-8") as handle:
-            launched = json.load(handle)
-        result.update({k: launched.get(k) for k in ("launch_sample", "launch_marks_ms", "model_loaded_s", "failures")})
-    except (OSError, ValueError) as error:
-        result["error"] = str(error)
-    return result
-
-
-def run_fleet(app, sizes, out, socket_only=False, sample_launch=0):
+def run_fleet(app, sizes, out, socket_only=False):
     report = {"host": sr.host_facts(), "sizes": {}, "cache": cache_root()}
     for size in sizes:
         say(f"size {size}: ensure, install, launch")
         try:
-            report["sizes"][str(size)] = launch(app, size, os.path.join(out, f"ws{size}"), socket_only=socket_only,
-                                                sample_launch=sample_launch)
+            report["sizes"][str(size)] = launch(app, size, os.path.join(out, f"ws{size}"), socket_only=socket_only)
         except SystemExit as error:
             report["sizes"][str(size)] = {"error": str(error)}
         say(f"size {size}: " + json.dumps(summary_row(report["sizes"][str(size)])))
@@ -817,9 +792,6 @@ def main(argv=None):
         if name in ("launch", "fleet"):
             p.add_argument("--out", required=True)
             p.add_argument("--socket-only", action="store_true")
-            p.add_argument("--sample-launch", type=int, default=0, metavar="SECONDS",
-                           help="after each size's launch, launch once more beside a `sample` of the app for this long: "
-                                "what the main thread did under the first-frame gate and the launch (<out>/sampled)")
         if name == "fleet":
             p.add_argument("--sizes", default="1500,15000")
             p.add_argument("--json", help="write the report here too")
@@ -839,10 +811,10 @@ def main(argv=None):
         finish(app)
         out = {"uninstalled": True}
     elif args.command == "launch":
-        out = launch(app, args.workspaces, args.out, socket_only=args.socket_only, sample_launch=args.sample_launch)
+        out = launch(app, args.workspaces, args.out, socket_only=args.socket_only)
     else:
         sizes = [int(s) for s in args.sizes.split(",") if s.strip()]
-        out = run_fleet(app, sizes, args.out, socket_only=args.socket_only, sample_launch=args.sample_launch)
+        out = run_fleet(app, sizes, args.out, socket_only=args.socket_only)
         if args.json:
             with open(args.json, "w", encoding="utf-8") as handle:
                 json.dump(out, handle, indent=1)
