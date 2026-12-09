@@ -10512,6 +10512,29 @@ def one_judgement(function):
     return run
 
 
+PREFETCH_LOG_WORKERS = int(os.environ.get("BASE_RED_PREFETCH_WORKERS", "8") or 8)
+
+
+def prefetch_head_logs(repo: str, jobs: list[dict], github) -> None:
+    """Read the failed head jobs' logs at once, before judge's per-job loop reads them one after another. cmux#38891
+    (2026-12-09): 503 check runs, the judgement past 240 s with its time in serial log reads. Each read lands in this
+    judgement's memo (read_once, the same key the loop's own read asks), so the loop finds it and no key is read
+    twice; a read that fails is left for the loop to raise as before (nothing here decides a red)."""
+    todo = [job for job in jobs if job.get("conclusion") == "failure" and job.get("id") is not None]
+    if PREFETCH_LOG_WORKERS < 2 or len(todo) < 2:
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    ctx = contextvars.copy_context()  # the judgement's memo (JUDGEMENT_READS) is the same dict in each thread
+
+    def read(job: dict) -> None:
+        try:
+            ctx.copy().run(github.log, repo, dict(job))
+        except Exception:  # noqa: BLE001 -- the loop reads it again and raises it in order
+            pass
+    with ThreadPoolExecutor(max_workers=min(PREFETCH_LOG_WORKERS, len(todo))) as pool:
+        list(pool.map(read, todo))
+
+
 @one_judgement
 def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: list[str] = (),
           flake_state: dict | None = None, purpose: str | None = None) -> list[str]:
@@ -10557,6 +10580,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
     # The shared generated-files check is judged after its host (generated_stale_host).
     jobs = sorted(jobs, key=lambda found: found.get("name") == GENERATED_VERDICT_JOB)
     pr_only: set[tuple] = set()  # (run id, job name) excused by pr_only_step_verdict
+    prefetch_head_logs(repo, jobs, github)
     # A job whose workflow never runs on BASE is judged against one of its push branches (push_branch_verdicts):
     # BASE and EVIDENCE are that branch's for that job alone, and every job starts from the PR's own.
     pr_base, pr_evidence = base, evidence
