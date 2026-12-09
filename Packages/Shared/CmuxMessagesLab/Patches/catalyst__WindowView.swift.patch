@@ -527,7 +527,17 @@
          // this view's width (several Home tabs), not the process-wide `Metrics.current`.
          if case let .setDraft(text) = action { MorphBubble.prepare(draft: text, width: bounds.width, scale: renderScale) }
          // Rows configured in this transaction draw now (RowCell.transitionDepth).
-@@ -977,6 +1278,8 @@
+@@ -949,6 +1250,9 @@
+         case .setDraft, .attach, .removeDraftAttachment, .reply, .closeThread, .openThreadPath: rowsChange = false
+         case .appendText, .remeasureCustom(_, false): animate = false
+         case .prependPage, .appendPage, .evict, .replaceWindow: paging = true; animate = false
++        // cmux: senders change rows but not the messages array, so the next width pass would bring back the old
++        // rows (`widthRows`' buffer check): a Chief's letter came back over its picture when a panel opened.
++        case .cmuxSetParticipants, .cmuxSetSenders: widthDerived = nil
+         default: break
+         }
+         RowCell.inPaging = paging
+@@ -977,6 +1281,8 @@
                  lastSplice = (sp.dropHead, sp.head.count, sp.dropTail, sp.tail.count)
              } else {
                  let d = deriveRows(action, state, old, t)
@@ -536,7 +546,7 @@
                  phase("deriveRows")
                  if animate, sameRows(d) {
                      // Nothing to show (a status that moves no receipt, a typing change while the
-@@ -1007,8 +1310,10 @@
+@@ -1007,8 +1313,10 @@
          // The same for an action whose rows came out unchanged.
          let draft: Bool = { if case .setDraft = action { return true }; return false }()
          if draft || rowsUnchanged, compose.fieldRect == oldField, fieldTop == oldFieldTop {
@@ -549,7 +559,7 @@
              CATransaction.commit()
              phase("caCommit")
              return
-@@ -1036,7 +1341,7 @@
+@@ -1036,7 +1344,7 @@
                  newOffset = pinnedOffset
              } else if target < state.conversation.messages.count, let id = state.conversation.messages[checked: target]?.id { // checked
                  if let i = model.rows.firstIndex(where: { RowBuilder.key($0.spec.key, belongsTo: id) }) {
@@ -558,7 +568,7 @@
                  }
              }
          }
-@@ -1081,8 +1386,10 @@
+@@ -1081,8 +1389,10 @@
          phase("animateRows")
          let fieldEl = send ? Springs.fieldTop : Springs.fieldGrow
          placeMask(animated: oldFieldTop != fieldTop, element: fieldEl, begin: begin, oldTop: oldFieldTop)
@@ -570,7 +580,7 @@
          // Paging changes rows far from the viewport: visible cells keep their
          // content and window position, so they need no new configuration.
          phase("morph+thread")
-@@ -1100,9 +1407,21 @@
+@@ -1100,9 +1410,21 @@
      private func deriveRows(_ action: Action, _ state: AppState, _ old: AppState, _ t: Double) -> (cut: Int, tail: [RowSpec]) {
          let msgs = state.conversation.messages
          let now = store.date(at: t)
@@ -593,7 +603,7 @@
          // A deleted message (tombstone) owns no rows: the cut below must start at a message
          // that does, or it finds nothing and keeps every row (rows doubled: the scrolled-up
          // send after a delete showed empty bands, self-test coverage step).
-@@ -1127,6 +1446,68 @@
+@@ -1127,6 +1449,68 @@
          return (cut, RowBuilder.rows(state, messages: msgs, now: now, range: from..<msgs.count, previousRow: cut > 0 ? above : nil, width: bounds.width, scale: renderScale))
      }
  
@@ -662,7 +672,7 @@
      /// Whether the derived rows equal the model's live rows (only the re-derived tail is compared).
      private func sameRows(_ d: (cut: Int, tail: [RowSpec])) -> Bool {
          guard model.liveCount == d.cut + d.tail.count else { return false }
-@@ -1141,23 +1522,72 @@
+@@ -1141,23 +1525,72 @@
          return true
      }
  
@@ -742,7 +752,7 @@
          case let .react(ref, _, _):
              guard let i = index(ref.messageId) else { return nil }
              idx.append(i)
-@@ -1170,7 +1600,7 @@
+@@ -1170,7 +1603,7 @@
              if let r = msgs[checked: i]?.replyTo, let ri = index(r.messageId) { idx.append(ri) } // checked
          default: return nil
          }
@@ -751,7 +761,7 @@
      }
  
      /// Where the next `.replaceWindow` lands (Pager.jump): a message index of the new window,
-@@ -1263,6 +1693,9 @@
+@@ -1263,6 +1696,9 @@
      }
  
      private var loadedOnce = false
@@ -761,7 +771,31 @@
      /// Cells follow the model without UIKit animation; small changes keep
      /// their cells (batch update), large ones reload.
      private func applyRowChanges(oldKeys: [String]) {
-@@ -1511,7 +1944,14 @@
+@@ -1371,8 +1807,10 @@
+             let key = row.spec.key
+             let rel = Double((deltas[root] ?? topDelta) - (deltas[key] ?? 0))
+             guard abs(rel) > 0.01 else { continue }
+-            ledger.add(key, .connector, "position.y", from: rel, to: 0, el, begin: begin)
+-            ledger.add(key, .connectorLine, "bounds.size.height", from: -rel, to: 0, el, begin: begin)
++            if p.connectorStyle == .topLeft {
++                ledger.add(key, .connector, "position.y", from: rel, to: 0, el, begin: begin)
++                ledger.add(key, .connectorLine, "bounds.size.height", from: -rel, to: 0, el, begin: begin)
++            }
+         }
+         // Fades and pops.
+         let newKeys = Set(band.compactMap { model.rows[checked: $0]?.spec.key }) // checked
+@@ -1461,7 +1899,9 @@
+                     if p.connectorRoot != nil {
+                         let draw = p.outgoing ? Springs.connectorDraw : Springs.connectorDrawOnReceive
+                         ledger.add(key, .connector, "strokeEnd", from: 0, to: 1, draw, begin: begin)
+-                        ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
++                        if p.connectorStyle == .topLeft {
++                            ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
++                        }
+                     }
+                 } else if case .send = action {
+                     // Hidden while the morph flies (text rows); see startMorph.
+@@ -1511,7 +1951,14 @@
          for case let cell as RowCell in collection.visibleCells {
              if let b = map[cell.key] { cell.renameRow(to: b) }
          }
@@ -776,7 +810,7 @@
  
      /// Live container motions: (displacement, spring, begin, end, rows it covered). A row that
      /// shows up while one runs (inserted later, or outside its band) gets the opposite motion,
-@@ -1689,22 +2129,41 @@
+@@ -1689,22 +2136,41 @@
      }
  
      private func startMorph(_ m: Message, from field: CGRect, begin: CFTimeInterval) {
@@ -828,7 +862,7 @@
          let frame = rowFrame.offsetBy(dx: shift.x, dy: shift.y)
          let flying = RowDraw.balloon(rowFrame, row: p, scale: renderScale).offsetBy(dx: shift.x, dy: shift.y)
          let mb = MorphBubble(key: key, in: morphLayer, windowBounds: bounds, from: field, to: flying, textLayout: tl, size: p.size,
-@@ -1714,6 +2173,8 @@
+@@ -1714,6 +2180,8 @@
          if crispSends.count > 64 { releaseCrisp { _ in true } } // statuses that never came (bounded)
          crispSends[key] = m.id
          for case let cell as RowCell in collection.visibleCells where cell.spec?.key == key { cell.crispEdge = true }
@@ -837,7 +871,7 @@
          #if canImport(UIKit) || APPKIT_NATIVE
          // The glass tints the bubble until its bottom leaves the field's top.
          let topNow = Double(compose.fieldRect.minY), topWas = Double(field.minY)
-@@ -1779,6 +2240,8 @@
+@@ -1779,6 +2247,8 @@
                  cell.showNow()
                  for id in holds { cell.contentView.layer.removeAnimation(forKey: "hold.\(id)") }
              }
@@ -846,7 +880,7 @@
              fadingMorphs[k]?.0.remove()
              m.fadeOut(begin: now)
              fadingMorphs[k] = (m, now + MorphBubble.fadeOutTime)
-@@ -1854,6 +2317,8 @@
+@@ -1854,6 +2324,8 @@
          defer { step(2) }
          cell.fillSpan = fillSpan
          cell.renderScale = renderScale
@@ -855,16 +889,31 @@
          cell.inactive = inactive
          cell.crispEdge = crispSends[r.spec.key] != nil
          cell.configure(r.spec)
-@@ -1878,14 +2343,14 @@
-         // Connector from the root's vertical center down to this bubble.
+@@ -1875,17 +2347,26 @@
+         cell.windowY = windowY(contentY: layout.frame(for: i).minY)
+         // A display scale change or a reused cell of the other side: the snap follows (no-op otherwise).
+         cell.refreshSnap()
+-        // Connector from the root's vertical center down to this bubble.
++        // Connector from the root down to this bubble (top-left elbow, loop-de-loop, or bottom-left elbow).
          if case let .part(p) = r.spec.kind, let rootKey = p.connectorRoot {
              let cellTop = layout.frame(for: i).minY
 -            let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.height ?? 0) / 2 } ?? layout.rowsTop
-+            let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) } ?? layout.rowsTop
              let myTop = layout.contentTop(i)
-             cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil, bottom: myTop - 8.5 - cellTop, mirrored: p.outgoing)
+-            cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil, bottom: myTop - 8.5 - cellTop, mirrored: p.outgoing)
++            switch p.connectorStyle {
++            case .topLeft, .topLeftLoop:
++                let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) } ?? layout.rowsTop
++                cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil,
++                                  bottom: myTop - 8.5 - cellTop, style: p.connectorStyle)
++            case .bottomLeft:
++                let rootBottom = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorBottomAnchorY ?? 0) } ?? layout.rowsTop
++                let myCenter = myTop + r.spec.connectorAnchorY
++                cell.setConnector(top: myCenter > rootBottom ? rootBottom - cellTop : nil,
++                                  bottom: myCenter - cellTop, style: .bottomLeft)
++            }
          } else {
-             cell.setConnector(top: nil, bottom: 0, mirrored: false)
+-            cell.setConnector(top: nil, bottom: 0, mirrored: false)
++            cell.setConnector(top: nil, bottom: 0, style: .topLeft)
          }
          step(1)
 -        defer { CustomRows.host?.decorated(cell) }
@@ -872,7 +921,7 @@
          for e in ledger.live(r.spec.key) where !cell.applied.contains(e.id) {
              cell.applied.insert(e.id)
              // The previous receipt text is drawn once, when its fade starts on this cell.
-@@ -1955,7 +2420,12 @@
+@@ -1955,7 +2436,12 @@
          let dy = y - lastScrollOffset
          lastScrollOffset = y
          if dy != 0 { morphs.values.forEach { $0.scroll(by: dy) }; fadingMorphs.values.forEach { $0.0.scroll(by: dy) } }
@@ -886,7 +935,7 @@
          let pinned = back < 1 && store.state.atNewest
          if pinned != store.state.ui.scroll.pinnedToBottom || abs(back - store.state.ui.scroll.offset) > 0.5 {
              store.dispatch(.setScroll(offset: back, pinned: pinned))
-@@ -1968,6 +2438,7 @@
+@@ -1968,6 +2454,7 @@
              }
          }
          maxLiveCells = max(maxLiveCells, collection.visibleCells.count)
@@ -894,7 +943,7 @@
          updateThumb()
          onScrollPosition()
      }
-@@ -1977,22 +2448,14 @@
+@@ -1977,22 +2464,14 @@
      struct WindowGeometry { var viewport: CGFloat; var distanceToTop: CGFloat; var distanceToBottom: CGFloat }
      var windowGeometry: WindowGeometry {
          let y = collection.contentOffset.y
@@ -919,7 +968,7 @@
      }
      /// Outgoing link cards on screen with no title yet (a pending or domain card, no image).
      func visibleUntitledOutgoingLinks() -> [String] {
-@@ -2014,6 +2477,7 @@
+@@ -2014,6 +2493,7 @@
      }
  
      private func updateThumb() {
@@ -927,7 +976,7 @@
          let st = store.state
          let n = max(1, st.conversation.messages.count)
          let rowFrac = model.count > 0 ? CGFloat(firstVisibleRow) / CGFloat(model.count) : 1
-@@ -2038,6 +2502,7 @@
+@@ -2038,6 +2518,7 @@
          refreshVisibleCells()
          updateThumb()
          CATransaction.commit()
@@ -935,7 +984,7 @@
      }
  
      /// Show message `index` of the window under the header.
-@@ -2045,7 +2510,7 @@
+@@ -2045,7 +2526,7 @@
          let msgs = store.state.conversation.messages
          guard index >= 0, index < msgs.count, let id = msgs[checked: index]?.id else { return } // checked
          guard let i = model.rows.firstIndex(where: { RowBuilder.key($0.spec.key, belongsTo: id) }) else { return }
@@ -944,7 +993,7 @@
          collection.setNeedsLayout(); collection.layoutIfNeeded()
          userScrolled()
      }
-@@ -2079,6 +2544,7 @@
+@@ -2079,6 +2560,7 @@
              closeThreadView()
              return
          }
@@ -952,7 +1001,7 @@
          let msgs: [Message]
          var rows: [RowSpec]
          var header: ThreadHeaderContent?
-@@ -2109,6 +2575,10 @@
+@@ -2109,6 +2591,10 @@
          // A drill-in or back (the path changed in an open view): the new branch fades in.
          let drilled = wasOpen && s.ui.threadPath != threadShownPath
          threadShownPath = s.ui.threadPath
@@ -963,7 +1012,7 @@
          threadSpecs = rows
          threadViews.forEach { $0.removeFromSuperview() }
          threadClosing = 0
-@@ -2121,19 +2591,35 @@
+@@ -2121,19 +2607,35 @@
          let headerHeight = header == nil ? 0 : ThreadHeaderDraw.height
          let total = rows.reduce(0) { $0 + $1.total } + headerHeight
          var y = MessagesWindowView.threadCenterY + (bounds.height - Fixture.windowSize.height) - total / 2
@@ -1002,7 +1051,7 @@
              }
              v.layer.contentsScale = renderScale
              threadLayer.addSubview(v)
-@@ -2142,7 +2628,22 @@
+@@ -2142,7 +2644,22 @@
          threadSources = [:]
          for (v, spec) in zip(threadViews, threadSpecs) {
              if let src = sources[spec.key] { threadSources[spec.key] = src }
@@ -1025,7 +1074,7 @@
              guard !wasOpen else { continue }
              if let src = threadSources[spec.key] {
                  ThreadBackdrop.fly(v.layer, fromY: src.midY, toY: v.frame.midY, tau: MessagesWindowView.threadOpenTau, delay: ThreadBackdrop.openDelay)
-@@ -2150,12 +2651,14 @@
+@@ -2150,12 +2667,14 @@
                  ThreadBackdrop.fade(v.layer, from: 0, to: 1, duration: 0.28, delay: ThreadBackdrop.openDelay)
              }
          }
@@ -1041,7 +1090,7 @@
          CATransaction.begin()
          CATransaction.setCompletionBlock { [weak self] in
              guard let self, self.threadClosing == token else { return }
-@@ -2168,10 +2671,12 @@
+@@ -2168,10 +2687,12 @@
          }
          if let hv = threadHeaderView {
              hv.layer.opacity = 0
@@ -1056,7 +1105,7 @@
                  let from = v.frame.midY
                  v.frame.origin.y += src.midY - from
                  ThreadBackdrop.fly(v.layer, fromY: from, toY: v.frame.midY, tau: MessagesWindowView.threadCloseTau)
-@@ -2180,12 +2685,41 @@
+@@ -2180,12 +2701,41 @@
                  ThreadBackdrop.fade(v.layer, from: 1, to: 0, duration: 0.25)
              }
          }
@@ -1099,7 +1148,7 @@
      // MARK: Hit testing
  
      /// `outline`: the drawn balloon (RowDraw.balloon, computed in row coordinates as the cell draws it), same space as
-@@ -2209,7 +2743,33 @@
+@@ -2209,7 +2759,33 @@
              let body = cell.convert(RowDraw.bodyRect(spec), to: self)
              let outline = cell.convert(RowDraw.balloon(RowDraw.bodyRect(spec), row: row, scale: renderScale), to: self)
              if body.insetBy(dx: -4, dy: -4).contains(p) { return Hit(row: row, body: body, key: spec.key, outline: outline) }
@@ -1133,7 +1182,7 @@
          return nil
      }
  
-@@ -2236,6 +2796,15 @@
+@@ -2236,6 +2812,15 @@
  
      /// The layer the hit row's soft mask masks (the cell's fill container), for a copy of that mask elsewhere in the
      /// window to draw its image the same way up (MenuHighlight); nil in the thread view or without a visible cell.
@@ -1149,17 +1198,17 @@
      func softMaskOwner(_ h: Hit) -> CALayer? {
          guard !threadOpen else { return nil }
          for case let cell as RowCell in collection.visibleCells where cell.spec?.key == h.key { return cell.fillContainer }
-@@ -2252,8 +2821,25 @@
+@@ -2252,12 +2837,29 @@
                  let r = cell.convert(cell.bounds, to: self)
                  if pv.outgoing {
                      if p.x >= r.minX + spec.metrics.rightEdge - max(pv.box.width, 90) { return pv.root }
 -                } else if p.x <= r.minX + Fixture.leftEdge + max(pv.box.width, 90) { return pv.root }
 +                } else if p.x <= r.minX + pv.cmuxLeft + max(pv.box.width, 90) { return pv.root } // cmux: group indent
              }
-+        }
-+        return nil
-+    }
-+
+         }
+         return nil
+     }
+ 
 +    /// cmux: the key of the transcript row under `p` (a visible cell), or nil.
 +    func rowKey(at p: CGPoint) -> String? {
 +        for case let cell as RowCell in collection.visibleCells where cell.convert(cell.bounds, to: self).contains(p) {
@@ -1173,10 +1222,14 @@
 +    func rowFrame(key: String) -> CGRect? {
 +        for case let cell as RowCell in collection.visibleCells where cell.spec?.key == key {
 +            return cell.convert(cell.bounds, to: self)
-         }
-         return nil
-     }
-@@ -2284,7 +2870,8 @@
++        }
++        return nil
++    }
++
+     func threadContentContains(_ p: CGPoint) -> Bool {
+         threadViews.contains { $0.frame.insetBy(dx: 0, dy: RowDraw.margin).contains(p) }
+             || threadHeaderView?.frame.contains(p) == true
+@@ -2284,7 +2886,8 @@
              return .handled
          }
          // A hosted row that takes clicks (TranscriptCustomRowProvider.tapped: cmux's run card).
@@ -1186,7 +1239,7 @@
              return .handled
          }
          let s = store.state
-@@ -2299,11 +2886,19 @@
+@@ -2299,11 +2902,19 @@
          for (v, spec) in zip(threadViews, threadSpecs) where v.frame.insetBy(dx: 0, dy: RowDraw.margin).contains(p) {
              switch spec.kind {
              case let .replies(_, ref, _):
@@ -1207,7 +1260,7 @@
                  let path = s.ui.threadPath
                  let keep = target < 0 ? path.count - 1 : target
                  guard keep >= 0, keep < path.count else { return .handled }
-@@ -2317,6 +2912,11 @@
+@@ -2317,6 +2928,11 @@
  
      /// The host's thread header changed (title, status, owner): the open thread view asks
      /// `HostHooks.threadHeader` again.
@@ -1219,7 +1272,7 @@
      func threadHeaderDidChange() {
          guard store.state.ui.threadMode == .tree, store.state.ui.openThread != nil, threadClosing == 0 else { return }
          threadForceRebuild = true
-@@ -2417,6 +3017,13 @@
+@@ -2417,6 +3033,13 @@
  
      /// Which breadcrumb item is under `x` (row coordinates): -1 the back control, i the i-th name
      /// (0: the root), nil none. The same widths as the separator drawing (RowDraw.drawStatic).
@@ -1233,7 +1286,7 @@
      static func crumbTarget(x: CGFloat, bold: String, rest: String, names: [String], spec: RowSpec) -> Int? {
          let parts = RowDraw.receiptParts(bold, " " + rest)
          guard let b = parts.first, let r = parts.last else { return nil }
-@@ -2515,12 +3122,21 @@
+@@ -2515,12 +3138,21 @@
          return l
      }
  
@@ -1256,7 +1309,7 @@
          let delay = open ? ThreadBackdrop.openDelay : 0
          let t = CABasicAnimation(keyPath: "opacity"); t.fromValue = a0; t.toValue = a1; t.duration = d; t.timingFunction = fn
          // Without a wait, start at the commit as the row flights do (`fly`, `fade`): a begin
-@@ -2529,7 +3145,6 @@
+@@ -2529,7 +3161,6 @@
          if delay > 0 { t.beginTime = CACurrentMediaTime() + delay; t.fillMode = .backwards }
          tint.add(t, forKey: "thread")
          if let blur {
@@ -1264,7 +1317,7 @@
              let b = CABasicAnimation(keyPath: "filters.gaussianBlur.inputRadius"); b.fromValue = r0; b.toValue = r1; b.duration = d; b.timingFunction = fn
              if delay > 0 { b.beginTime = CACurrentMediaTime() + delay; b.fillMode = .backwards }
              blur.add(b, forKey: "thread")
-@@ -2727,7 +3342,7 @@
+@@ -2727,7 +3358,7 @@
          let textTop = Fixture.bubblePadY
          if case let .part(p) = spec0.kind, case let .text(t, _) = p.part, p.text == nil {
              let l = LongTextStore.shared.layout(t, width: spec0.width, message: p.ref.messageId, markdown: p.markdownFormat)

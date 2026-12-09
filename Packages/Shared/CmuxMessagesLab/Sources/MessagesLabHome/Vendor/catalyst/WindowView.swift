@@ -1807,8 +1807,10 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
             let key = row.spec.key
             let rel = Double((deltas[root] ?? topDelta) - (deltas[key] ?? 0))
             guard abs(rel) > 0.01 else { continue }
-            ledger.add(key, .connector, "position.y", from: rel, to: 0, el, begin: begin)
-            ledger.add(key, .connectorLine, "bounds.size.height", from: -rel, to: 0, el, begin: begin)
+            if p.connectorStyle == .topLeft {
+                ledger.add(key, .connector, "position.y", from: rel, to: 0, el, begin: begin)
+                ledger.add(key, .connectorLine, "bounds.size.height", from: -rel, to: 0, el, begin: begin)
+            }
         }
         // Fades and pops.
         let newKeys = Set(band.compactMap { model.rows[checked: $0]?.spec.key }) // checked
@@ -1897,7 +1899,9 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
                     if p.connectorRoot != nil {
                         let draw = p.outgoing ? Springs.connectorDraw : Springs.connectorDrawOnReceive
                         ledger.add(key, .connector, "strokeEnd", from: 0, to: 1, draw, begin: begin)
-                        ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
+                        if p.connectorStyle == .topLeft {
+                            ledger.add(key, .connectorLine, "transform.scale.y", from: 0, to: 1, draw, begin: begin)
+                        }
                     }
                 } else if case .send = action {
                     // Hidden while the morph flies (text rows); see startMorph.
@@ -2343,14 +2347,23 @@ final class MessagesWindowView: UIView, UICollectionViewDataSource, UICollection
         cell.windowY = windowY(contentY: layout.frame(for: i).minY)
         // A display scale change or a reused cell of the other side: the snap follows (no-op otherwise).
         cell.refreshSnap()
-        // Connector from the root's vertical center down to this bubble.
+        // Connector from the root down to this bubble (top-left elbow, loop-de-loop, or bottom-left elbow).
         if case let .part(p) = r.spec.kind, let rootKey = p.connectorRoot {
             let cellTop = layout.frame(for: i).minY
-            let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) } ?? layout.rowsTop
             let myTop = layout.contentTop(i)
-            cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil, bottom: myTop - 8.5 - cellTop, mirrored: p.outgoing)
+            switch p.connectorStyle {
+            case .topLeft, .topLeftLoop:
+                let rootCenter = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorAnchorY ?? 0) } ?? layout.rowsTop
+                cell.setConnector(top: myTop - 8.5 > rootCenter ? rootCenter - cellTop : nil,
+                                  bottom: myTop - 8.5 - cellTop, style: p.connectorStyle)
+            case .bottomLeft:
+                let rootBottom = model.index.value(for: rootKey).map { layout.contentTop($0) + (model.rows[checked: $0]?.spec.connectorBottomAnchorY ?? 0) } ?? layout.rowsTop
+                let myCenter = myTop + r.spec.connectorAnchorY
+                cell.setConnector(top: myCenter > rootBottom ? rootBottom - cellTop : nil,
+                                  bottom: myCenter - cellTop, style: .bottomLeft)
+            }
         } else {
-            cell.setConnector(top: nil, bottom: 0, mirrored: false)
+            cell.setConnector(top: nil, bottom: 0, style: .topLeft)
         }
         step(1)
         defer { CustomRows.host?.decorated(cell); onCellDecorated(cell) }
