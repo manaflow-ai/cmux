@@ -18,6 +18,7 @@ extension MobileHostLaunch {
         launch.chiefSession = chief?.session
         launch.chiefSocket = chief?.socket
         launch.buildSpace = dependencies.buildSpace.space
+        launch.standbyDirectory = dependencies.standby.directory
         return launch
     }
 }

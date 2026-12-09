@@ -290,19 +290,19 @@ extension AgentPaneView {
     /// frame, and the pane stays clear above it. No effect once the page has painted.
     public var showsLoadingState: Bool {
         get { loadingView.superview != nil && !loadingView.isHidden }
-        set { if !model.hasPainted { loadingView.setShown(newValue) } }
+        set { if !model.hasPainted, !(model.newTab != nil && model.hasBootPainted) { loadingView.setShown(newValue) } }
     }
 
     /// Shows the loading state over a page that has not painted; the page's first frame ends it.
     func beginLoadingState(openKind: AgentPaneOpenTiming.Kind = .cold) {
-        guard !model.hasPainted else { return }
+        guard !model.hasPainted, !(model.newTab != nil && model.hasBootPainted) else { return }
         beginOpenTiming(kind: openKind)
         pageContent.alphaValue = 0
-        loadingView.frame = topBar.contentFrame(in: bounds)
+        loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped)
         addSubview(loadingView, positioned: .above, relativeTo: nil)
         themeLoadingState(themeTokens)
         loadingView.showMarkLater()
-        model.whenPainted { [weak self] in self?.endLoadingState() }
+        model.whenBootShowsOrPainted { [weak self] in self?.endLoadingState() }
         loadingView.pageIsAlive = { [weak self] in self?.model.hasHandshake ?? false }
         #if DEBUG || CMUX_BENCH_HOOKS
         ChatOpenTrace.shared.bind(view: self, page: page, surface: { [weak self] in self?.traceSurface ?? .gone },

@@ -105,6 +105,8 @@ pub(super) struct SetRowHeightsParams {
     fit: bool,
     #[serde(default)]
     transaction: Option<u64>,
+    #[serde(default)]
+    expected_layout_revision: Option<u64>,
 }
 
 pub(super) fn set_row_heights(
@@ -112,11 +114,19 @@ pub(super) fn set_row_heights(
     client: u64,
     params: SetRowHeightsParams,
 ) -> anyhow::Result<Value> {
-    let SetRowHeightsParams { column, heights, fit, transaction } = params;
+    let SetRowHeightsParams { column, heights, fit, transaction, expected_layout_revision } =
+        params;
     let heights = heights.iter().map(|entry| (entry.row, entry.height)).collect::<Vec<_>>();
     let scoped = transaction.map(|transaction| (client, transaction));
     let actor = origin_gate::connection_actor(mux, client);
-    let outcome = mux.set_row_heights_as(&actor, column, &heights, fit, scoped)?;
+    let outcome = mux.set_row_heights_fenced_as(
+        &actor,
+        column,
+        &heights,
+        fit,
+        scoped,
+        expected_layout_revision,
+    )?;
     let mut data =
         json!({"screen": outcome.screen, "column": outcome.column, "changed": outcome.changed});
     if let Some(transaction) = transaction {

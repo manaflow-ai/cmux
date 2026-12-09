@@ -82,7 +82,9 @@ import {
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredList } from "./list/AnchoredList";
-import { anchoredListEnabled } from "./list/listFlag";
+import { heightLook } from "./list/listEstimate";
+import { TanStackTranscript } from "./list/TanStackTranscript";
+import { anchoredListEnabled, tanStackVirtualEnabled } from "./list/listFlag";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
 import {
@@ -742,13 +744,20 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
       stable[key] = kept;
     } else stable[key] = value;
   }
+  const extraTopInset = stable.extraTopInset as number | undefined;
+  if (extraTopInset) {
+    stable.topInset = ((stable.topInset as number | undefined) ?? 0) + extraTopInset;
+  }
+  delete stable.extraTopInset;
   const source = (stable.sourceRows ?? stable.rows) as readonly AcpmuxRow[];
   delete stable.sourceRows;
   const references = useTranscriptReferences(source);
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
-  // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws every transcript; its flag turns it off.
+  // Native TanStack Virtual chat scroller (list/TanStackTranscript.tsx) is the default.
+  if (tanStackVirtualEnabled())
+    return <TanStackTranscriptMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   if (anchoredListEnabled())
     return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
@@ -834,7 +843,8 @@ function TranscriptView({
   showMinimap = true,
   endReserve: cardReserve = 0,
   minimapBeside = false,
-  topInset = 0,
+  topInset: rawTopInset = 0,
+  extraTopInset = 0,
   corner,
 }: {
   rows: readonly AcpmuxRow[];
@@ -1012,10 +1022,13 @@ function TranscriptView({
   /// `soloTab`): the scroller runs under the row, rows draw this much lower and content is this much
   /// taller, so the first row rests below the row and the latest above the composer. 0 below a header.
   topInset?: number;
+  /// Additional CSS px reserved at scrollTop 0 for floating in-card headers (Shell / Connected Tab Sheet).
+  extraTopInset?: number;
   /// Small controls floated in the top end corner over the rows, taking no row's room: a subagent
   /// view's close and Resume (subagents/SubagentViewCorner.tsx). Rows lie as a chat's do.
   corner?: React.ReactNode;
 }) {
+  const topInset = rawTopInset + extraTopInset;
   // Debug measurement (acpmuxPerf): committed transcript renders (perf.ts `renders`); tests count
   // them (test/composer-smooth-grow.test.ts).
   useCountedRender("transcript");
@@ -3746,7 +3759,7 @@ function TranscriptView({
       sameSession
         ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale(), {
             width: rowWidth,
-            lookKey: `${String(chatLook)}:${String(attachmentView)}`,
+            lookKey: heightLook({ look: chatLook, attachments: attachmentView }),
           })
         : undefined,
       kept,
@@ -3800,7 +3813,7 @@ function TranscriptView({
       rowHeights.current.heights,
       last.width,
       gridScale(),
-      `${String(chatLook)}:${String(attachmentView)}`,
+      heightLook({ look: chatLook, attachments: attachmentView }),
     );
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
   // Batch-hydrate finished turns' parsed markdown and measured heights from IndexedDB on chat open / older page.
@@ -3810,7 +3823,7 @@ function TranscriptView({
       rows,
       scaledRowWidth,
       gridScale(),
-      `${String(chatLook)}:${String(attachmentView)}`,
+      heightLook({ look: chatLook, attachments: attachmentView }),
     );
   }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView]);
   // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a
@@ -7975,3 +7988,4 @@ function TranscriptView({
 
 const TranscriptViewMemo = React.memo(TranscriptView);
 const AnchoredListMemo = React.memo(AnchoredList);
+const TanStackTranscriptMemo = React.memo(TanStackTranscript);

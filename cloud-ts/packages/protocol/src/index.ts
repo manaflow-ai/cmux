@@ -163,7 +163,9 @@ export type ToMachine =
   | { op: "session.answer"; sessionId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "session.unqueue"; sessionId: string; promptId: string }
   | { op: "harness.probe"; agent: AgentKind } // start one, so its models and modes are known
-  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[] }
+  // `sessionId`: the chat the terminal belongs to. It opens where that chat's agent works (the session's own
+  // folder on this machine), else in `cwd`, else at home: a chat's terminal and its agent are in one place.
+  | { op: "term.open"; termId: string; cols: number; rows: number; cwd?: string; cmd?: string[]; sessionId?: string }
   | { op: "term.input"; termId: string; data: string }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
   | { op: "term.close"; termId: string }
@@ -185,10 +187,13 @@ export type LinkSeq = [epoch: string, n: number];
 export type FromMachine =
   | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[] }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
-  | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
+  // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
+  | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; cwd?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
   | { op: "session.event"; sessionId: string; ev: ChatEvent; seq?: LinkSeq }
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
+  // The terminals still running a while after a link came up: the control plane closes those nobody holds.
+  | { op: "term.have"; termIds: string[] }
   | { op: "exec.result"; reqId: string; code: number | null; stdout: string; stderr: string }
   | { op: "pong"; at: number }
   | Ext;
@@ -203,7 +208,8 @@ export type ToControl =
   | { op: "config"; threadId: string; model?: string; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
   | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "unqueue"; threadId: string; promptId: string }
-  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number }
+  // `threadId`: the chat whose terminal this is; it opens in the chat's folder on the machine, not at home.
+  | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number; threadId?: string }
   | { op: "term.input"; termId: string; data: string }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
   | { op: "term.close"; termId: string }
@@ -258,6 +264,9 @@ export type ThreadInfo = {
   mode?: PermissionMode | null;
   repo?: RepoRef | null;
   cwd?: string | null;
+  /** True when `cwd` is the folder the machine made for this chat alone (a chat started with no folder): where its
+   * terminal opens, but no folder to offer another chat. */
+  cwdOwn?: boolean | null;
   /** The creating client's own name for this thread (see CreateThreadRequest.clientRef). */
   clientRef?: string | null;
   /** The pickers as the harness last reported them. `model`, `effort` and `mode` above are what was asked for. */
@@ -296,6 +305,11 @@ export type CreateThreadRequest = {
    * letters, digits and `_`; a feature's own variable of the same name wins. Not kept on the thread.
    */
   env?: Record<string, string>;
+  /**
+   * What the agent is told in front of the first prompt and the person is not shown (at most 200,000
+   * characters): the conversation a fork continues. Not kept on the thread; its log holds the prompt alone.
+   */
+  context?: string;
 };
 export type CreateThreadResponse = { thread: ThreadInfo };
 

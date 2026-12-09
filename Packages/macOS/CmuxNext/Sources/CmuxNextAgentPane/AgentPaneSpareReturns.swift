@@ -56,9 +56,11 @@ public final class AgentPaneSpareReturns {
     }
 
     /// The pool takes `view` as a spare now: true when it is in `parking`, or in a pane of `window` (its tab's release
-    /// came before its pane dropped it), which moves it there now, inside the window. It is sized with the parking
-    /// view as every spare, and waits no more. False for a page of another window or of none: the pool holds no
-    /// spare that a Cmd-T would attach to the window in the key's turn.
+    /// came before its pane dropped it), which moves it there now, inside the window. It keeps the size it had in its
+    /// pane: this is a close's own turn, and a resize here would lay a page out that nobody sees. The pool's next turn
+    /// at rest sizes it with the parking view, as every spare (``AgentPaneParkedSpares``).
+    /// It waits no more. False for a page of another window or of none: the pool holds no spare that a Cmd-T would
+    /// attach to the window in the key's turn.
     public func arrived(_ view: AgentPaneView, in parking: NSView, of window: NSWindow?) -> Bool {
         waiting.removeAll { $0.view == nil || $0.view === view }
         if waiting.isEmpty { expiry.cancel() } // its release came: no deadline while nothing waits
@@ -67,7 +69,6 @@ public final class AgentPaneSpareReturns {
             yieldKeyboard(of: view, in: window)
             parking.addSubview(view)
         }
-        if view.frame != parking.bounds { view.frame = parking.bounds }
         view.autoresizingMask = [.width, .height]
         return true
     }
@@ -95,6 +96,18 @@ public final class AgentPaneSpareReturns {
         }
         scheduleExpiry(in: parking)
         if ended > 0 { onExpired?() }
+    }
+
+    /// Drops and closes every waiting return immediately (pool teardown or memory pressure).
+    public func dropAll(in parking: NSView) {
+        expiry.cancel()
+        let dropped = waiting
+        waiting.removeAll()
+        for entry in dropped {
+            guard let view = entry.view else { continue }
+            if view.superview === parking { view.removeFromSuperview() }
+            view.close()
+        }
     }
 
     /// A wait ended with no release: the page left the window, and its owner (the tab, if it lives on) or the

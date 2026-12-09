@@ -115,8 +115,6 @@ PAID_OVERFLOW_GATE_PREFIX = re.compile(
 GATE_EXEMPT_REPORTING_READS = {
     ("ci-health-report.yml", "CMUX_CI_RUNNER_VARIABLES"):
         "reports each runner variable's value; gating would report empty",
-    ("ci-cloud-overflow-probe.yml", "CMUX_CI_RUNNER_VARIABLES"):
-        "the overflow switch records each value to put back; gating would record empty",
 }
 
 

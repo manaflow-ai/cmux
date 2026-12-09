@@ -53,7 +53,7 @@ env:
 jobs:
   scenes:
     name: ui shells scenes match the tables
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -80,6 +80,7 @@ jobs:
             scripts/cmux-next/ui-preview-worker.py
             scripts/ci/ui-shell-shoot.sh
             tests/test_check_ui_shell_scenes.py
+            tests/test_ui_gallery_scenes.py
           sparse-checkout-cone-mode: false
 
       - name: Check every scene has a host and every host is built
@@ -87,6 +88,7 @@ jobs:
         run: |
           python3 scripts/cmux-next/check-ui-shell-scenes.py
           python3 tests/test_check_ui_shell_scenes.py
+          python3 tests/test_ui_gallery_scenes.py
 
   build-fleet:
     name: ui shells build (build fleet)

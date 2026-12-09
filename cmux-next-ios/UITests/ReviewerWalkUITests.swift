@@ -51,100 +51,77 @@ final class ReviewerWalkUITests: XCTestCase {
         shot(app, "sign-in")
         app.terminate()
 
-        // Home with the demo account.
-        app = launch(look: look, tab: "home")
+        // The Chief tab with the demo account: the demo Mac's Chief is the tab's root.
+        app = launch(look: look, tab: "chief")
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): the shell shows\n\(app.debugDescription)")
         pause(3)
-        shot(app, "home")
-        // The demo Mac has no live list: Home must not say it is loading or connecting (2.1).
-        for note in ["home.note.loading", "home.note.connecting"] {
-            let spinner = app.descendants(matching: .any)[note].firstMatch
-            if !spinner.waitForNonExistence(timeout: 5) {
-                finding("\(look): Home still shows \(note) (\(spinner.label)) 8 s after launch")
+        shot(app, "chief")
+        // The demo Mac's Chief answers: no top toast that never ends (2.1).
+        for notice in ["chief.noMac", "chief.unavailable"] {
+            let toast = app.descendants(matching: .any)[notice].firstMatch
+            if !toast.waitForNonExistence(timeout: 5) {
+                finding("\(look): the Chief tab still shows \(notice) (\(toast.label)) 8 s after launch")
             }
         }
         let tabs = app.tabBars.firstMatch.buttons.allElementsBoundByIndex.map(\.label)
         note("\(look): tab bar = \(tabs)")
-        for hidden in ["Feed"] where tabs.contains(hidden) { finding("\(look): the tab bar shows \(hidden)") }
+        if tabs.first != "Chief" { finding("\(look): the first tab is \(tabs.first ?? "none"), not Chief") }
+        for hidden in ["Feed", "Home"] where tabs.contains(hidden) { finding("\(look): the tab bar shows \(hidden)") }
 
-        // Chief from Home: opens, a sent message gets an answer (or says why not).
-        let chief = first(app, ["home.chief", "home.chief.mac"])
-        if chief.waitForExistence(timeout: 15) {
-            tap(chief, in: app)
-            let field = app.textViews["conversation.composer.text"]
-            if field.waitForExistence(timeout: 20) {
-                pause(2)
-                shot(app, "chief-open")
-                field.tap()
-                field.typeText("What can you do?")
-                let send = app.buttons["conversation.composer.send"]
-                if send.waitForExistence(timeout: 5), send.isEnabled {
-                    send.tap()
-                    pause(1.5)
-                    // An AI consent ask is the reviewer's first send: capture it, then agree.
-                    let agree = app.buttons["Agree and Send"].firstMatch
-                    if agree.waitForExistence(timeout: 3) {
-                        shot(app, "chief-ai-consent")
-                        agree.tap()
-                    }
-                    pause(8)
-                    shot(app, "chief-after-send")
-                    let messages = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.message.'"))
-                    let labels = messages.allElementsBoundByIndex.filter(\.exists).map(\.label)
-                    note("\(look): chief transcript = \(labels.suffix(4))")
-                    if app.alerts.firstMatch.exists { finding("\(look): Chief send shows an alert: \(app.alerts.firstMatch.label)") }
-                    let replied = labels.last.map { !$0.contains("What can you do?") } ?? false
-                    if !replied { finding("\(look): Chief did not answer a sent message (last: \(labels.last ?? "none"))") }
-                } else {
-                    finding("\(look): Chief's Send is missing or disabled with a draft")
-                    shot(app, "chief-send-disabled")
+        // Chief: a sent message gets an answer (or says why not).
+        let field = app.textViews["conversation.composer.text"]
+        if field.waitForExistence(timeout: 20) {
+            field.tap()
+            field.typeText("What can you do?")
+            let send = app.buttons["conversation.composer.send"]
+            if send.waitForExistence(timeout: 5), send.isEnabled {
+                send.tap()
+                pause(1.5)
+                // An AI consent ask is the reviewer's first send: capture it, then agree.
+                let agree = app.buttons["Agree and Send"].firstMatch
+                if agree.waitForExistence(timeout: 3) {
+                    shot(app, "chief-ai-consent")
+                    agree.tap()
                 }
-                // The conversation's own Back (it has no navigation bar) goes home.
-                let back = app.buttons["Back"].firstMatch
-                if back.exists, back.isHittable {
-                    back.tap()
-                    if app.tabBars.firstMatch.waitForExistence(timeout: 5) {
-                        pause(1)
-                        shot(app, "home-after-chief")
-                    } else {
-                        finding("\(look): Chief's Back did not return to Home")
-                    }
-                } else {
-                    finding("\(look): Chief's conversation has no reachable Back")
-                }
-                // Chief's info page, from the name under the avatar.
-                if chief.waitForExistence(timeout: 5) { tap(chief, in: app) }
-                let info = first(app, ["conversation.header.name", "conversation.header", "chief.settings"])
-                if info.waitForExistence(timeout: 10) {
-                    tap(info, in: app)
-                    pause(1.5)
-                    shot(app, "chief-info")
-                } else {
-                    finding("\(look): Chief's conversation has no way to its info page")
-                }
+                pause(8)
+                shot(app, "chief-after-send")
+                let messages = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.message.'"))
+                let labels = messages.allElementsBoundByIndex.filter(\.exists).map(\.label)
+                note("\(look): chief transcript = \(labels.suffix(4))")
+                if app.alerts.firstMatch.exists { finding("\(look): Chief send shows an alert: \(app.alerts.firstMatch.label)") }
+                let replied = labels.last.map { !$0.contains("What can you do?") } ?? false
+                if !replied { finding("\(look): Chief did not answer a sent message (last: \(labels.last ?? "none"))") }
             } else {
-                finding("\(look): Chief opened no conversation")
-                shot(app, "chief-no-conversation")
+                finding("\(look): Chief's Send is missing or disabled with a draft")
+                shot(app, "chief-send-disabled")
+            }
+            // Chief's info page, from the name under the avatar.
+            let info = first(app, ["conversation.header.name", "conversation.header", "chief.settings"])
+            if info.waitForExistence(timeout: 10) {
+                tap(info, in: app)
+                pause(1.5)
+                shot(app, "chief-info")
+            } else {
+                finding("\(look): Chief's conversation has no way to its info page")
             }
         } else {
-            finding("\(look): Home lists no Chief")
+            finding("\(look): the Chief tab shows no conversation")
+            shot(app, "chief-no-conversation")
         }
         // Each part starts from a fresh launch, so one stuck screen cannot end the walk.
         app.terminate()
 
-        // New Message.
-        app = launch(look: look, tab: "home")
+        // New Message, from the Chief header's "…" menu.
+        app = launch(look: look, tab: "chief")
         _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
-        let compose = app.buttons["home.compose"].firstMatch
-        if compose.waitForExistence(timeout: 10) {
-            compose.tap()
+        if app.openNewMessageFromChief() {
             pause(1.5)
-            shot(app, "home-new-message")
+            shot(app, "chief-new-message")
             let cancel = app.buttons["Cancel"].firstMatch
             if cancel.exists { cancel.tap() } else { surface(app).swipeDown(velocity: .fast) }
             pause(1)
         } else {
-            finding("\(look): Home has no New Message button")
+            finding("\(look): the Chief menu has no New Message")
         }
 
         app.terminate()
@@ -287,13 +264,15 @@ final class ReviewerWalkUITests: XCTestCase {
 
     // MARK: Helpers
 
-    @MainActor private func launch(look: String, signedIn: Bool = true, tab: String = "home", extra: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(look: String, signedIn: Bool = true, tab: String = "chief", extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         if safari.state != .notRunning { safari.terminate() }
         let app = XCUIApplication()
+        // The Feed switch is stored at launch (DevSwitches.prepareAtLaunch): an earlier test on this
+        // simulator may have left it on. The walk sees what a Release build shows: off.
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.settings.appearance", look]
+                                "-cmuxMobile.settings.appearance", look, "-devswitch.features.feed", "off"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
@@ -307,20 +286,81 @@ final class ReviewerWalkUITests: XCTestCase {
     }
 
     /// Every label and value on screen, judged against ``forbidden``. Developer rows are DEBUG only.
+    /// A finding names the element that carries the copy (its type, frame and identifier, from the tree's line), and the
+    /// screen's whole tree is attached: copy can sit in the tree off screen, behind a pushed page.
     @MainActor private func scanCopy(_ app: XCUIApplication, screen: String) {
         let text = app.debugDescription
+        let found = Self.copyFindings(in: text)
+        for f in found {
+            finding("\(screen): [\(f.rule)] \"\(f.label.prefix(120))\" in \(f.element.prefix(200))")
+        }
+        if !found.isEmpty {
+            let tree = XCTAttachment(string: text)
+            tree.name = "walk-tree-\(screen.replacingOccurrences(of: " ", with: "-"))"
+            tree.lifetime = .keepAlways
+            add(tree)
+        }
+    }
+
+    /// Controls VoiceOver reads as one element, by their own label: the images inside them are not read.
+    static let controlTypes: Set<String> = ["Button", "Switch", "Toggle", "Link", "Slider", "Stepper"]
+
+    /// The forbidden copy in an `XCUIApplication.debugDescription` tree, one per label. An SF Symbol inside a labelled
+    /// control is not judged: `Image(systemName:)` labels itself with the symbol's name, which no screen shows and
+    /// VoiceOver does not read (it reads the control's label). Settings › Terminal's Terminal Size When Shared row draws
+    /// `rectangle.on.rectangle`, whose name is "Screen Sharing", a v1-hidden feature (the walk's first run on the iPad
+    /// Air 11-inch, 2026-12-05). Every other element is judged: text, buttons, and an image a person can focus.
+    static func copyFindings(in text: String) -> [(rule: String, label: String, element: String)] {
         let regex = try! NSRegularExpression(pattern: #"(?:label|value): '([^']*)'"#)
-        let range = NSRange(text.startIndex..., in: text)
+        var out: [(rule: String, label: String, element: String)] = []
         var seen = Set<String>()
-        for match in regex.matches(in: text, range: range) {
-            guard let r = Range(match.range(at: 1), in: text) else { continue }
-            let label = String(text[r])
-            guard !label.isEmpty, seen.insert(label).inserted else { continue }
-            let lower = label.lowercased()
-            if lower.contains("developer") || lower.contains("dev switch") || lower.contains("mock") { continue }
-            for (rule, pattern) in Self.forbidden where lower.range(of: pattern, options: .regularExpression) != nil {
-                finding("\(screen): [\(rule)] \"\(label.prefix(120))\"")
+        // The enclosing elements of the line being read, by their indent: whether each is a labelled control.
+        var ancestors: [(indent: Int, isLabelledControl: Bool)] = []
+        for line in text.split(separator: "\n").map(String.init) {
+            let indent = line.prefix { $0 == " " }.count
+            let body = line.dropFirst(indent).drop { $0 == "→" }
+            while let last = ancestors.last, last.indent >= indent { ancestors.removeLast() }
+            let type = String(body.prefix { $0 != "," })
+            ancestors.append((indent, Self.controlTypes.contains(type) && body.contains("label: '")))
+            if type == "Image", ancestors.dropLast().contains(where: \.isLabelledControl) { continue }
+            let range = NSRange(line.startIndex..., in: line)
+            for match in regex.matches(in: line, range: range) {
+                guard let r = Range(match.range(at: 1), in: line) else { continue }
+                let label = String(line[r])
+                guard !label.isEmpty, seen.insert(label).inserted else { continue }
+                let lower = label.lowercased()
+                if lower.contains("developer") || lower.contains("dev switch") || lower.contains("mock") { continue }
+                for (rule, pattern) in Self.forbidden where lower.range(of: pattern, options: .regularExpression) != nil {
+                    let element = String(body).replacingOccurrences(of: #" <AX element.*$"#, with: "", options: .regularExpression)
+                    out.append((rule, label, element))
+                }
             }
+        }
+        return out
+    }
+
+    /// The scanner itself, on a tree shaped like Settings › Terminal's: the symbol's name inside the row's button is
+    /// passed over; the same words as text, as a button, or as an image a person can focus are each a finding.
+    func testTheCopyScannerPassesOverSymbolNamesInsideControlsOnly() {
+        let row = """
+        Application, 0x1, pid: 1, label: 'cmux'
+          Window (Main), 0x2, {{0.0, 0.0}, {410.0, 1180.0}}
+            Cell, 0x3, {{0.0, 262.5}, {370.0, 52.0}}
+              Button, 0x4, {{0.0, 262.5}, {370.0, 52.0}}, identifier: 'settings.terminalSizing', label: 'Terminal Size When Shared'
+                Image, 0x5, {{20.5, 280.0}, {21.0, 17.0}}, identifier: 'rectangle.on.rectangle', label: 'Screen Sharing'
+                StaticText, 0x6, {{56.0, 278.2}, {208.0, 20.5}}, label: 'Terminal Size When Shared'
+        """
+        XCTAssertTrue(Self.copyFindings(in: row).isEmpty, "\(Self.copyFindings(in: row))")
+
+        for shown in [
+            "      StaticText, 0x7, {{56.0, 400.0}, {100.0, 20.0}}, label: 'Screen Sharing'",
+            "      Button, 0x7, {{0.0, 400.0}, {370.0, 52.0}}, identifier: 'settings.screenSharing', label: 'Screen Sharing'",
+            "      Image, 0x7, {{20.0, 400.0}, {21.0, 17.0}}, identifier: 'rectangle.on.rectangle', label: 'Screen Sharing'",
+            "      Switch, 0x7, {{0.0, 400.0}, {370.0, 52.0}}, label: 'Plans', value: 0",
+        ] {
+            let found = Self.copyFindings(in: row + "\n" + shown)
+            XCTAssertEqual(found.count, 1, "\(shown): \(found)")
+            XCTAssertTrue(found.first.map { shown.contains($0.element) } ?? false, "\(shown): \(found)")
         }
     }
 

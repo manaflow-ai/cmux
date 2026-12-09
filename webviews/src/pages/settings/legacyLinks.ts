@@ -12,7 +12,7 @@ const PREFIX = "personalization.";
 const PARTS: Readonly<Record<string, { section: string; focus: string | null }>> = {
   theme: { section: "appearance", focus: null },
   background: { section: "appearance", focus: "appearance.background" },
-  chief: { section: "chief", focus: "card.chiefPet" },
+  chief: { section: "chief", focus: null },
   text: { section: "appearance", focus: "card.density" },
   sounds: { section: "notifications", focus: "notifications.sound" },
 };

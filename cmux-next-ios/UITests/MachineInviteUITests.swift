@@ -15,7 +15,7 @@ final class MachineInviteUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         // Lowercase with a look-alike: the sheet shows the code as the Mac does.
         app.launchEnvironment["CMUX_MOBILE_OPEN_URL"] = "https://cmux.com/pair?i=abcde-i2345"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
         let start = Date()
         app.launch()
         let code = app.staticTexts["machineInvite.code"]

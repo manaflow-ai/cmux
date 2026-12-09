@@ -117,8 +117,6 @@ import Testing
     /// below them, and the omnibar sits on their center line.
     @Test(arguments: ChromeStyle.allCases)
     func theToolbarButtonsAreHeliumsSizeAndKeepTheRowsEvenGap(style: ChromeStyle) throws {
-        HeliumChromeParityTests.showNavigation(true) // Reload shows behind a debug switch, off by default
-        defer { HeliumChromeParityTests.showNavigation(nil) }
         defer { load(nil) }
         load(style)
         let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))

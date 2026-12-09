@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
-import { type BringBackResult, MoveError, type MovePolicy, bringBack, checkpoint, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
+import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
+import { type BringBackResult, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
@@ -95,6 +96,28 @@ function real(cwd: string): string {
   }
 }
 
+/** One stage of a move and how long it took (ms), in the order they ran; a stage that threw is `failed`. */
+export type StepTime = { step: string; ms: number; failed?: true };
+
+/** A recorder of a move's stages: `step` runs and times each one, `steps` is what ran so far. Time here only; no values. */
+export function stepper(now: () => number = () => performance.now()): { step: MoveStep; steps: StepTime[] } {
+  const steps: StepTime[] = [];
+  const step: MoveStep = async (name, work) => {
+    const t0 = now();
+    try {
+      const r = await work();
+      steps.push({ step: name, ms: Math.round(now() - t0) });
+      return r;
+    } catch (e) {
+      steps.push({ step: name, ms: Math.round(now() - t0), failed: true });
+      throw e;
+    }
+  };
+  return { step, steps };
+}
+
+const runStep = <T>(d: { step?: MoveStep }, name: string, work: () => Promise<T>): Promise<T> => (d.step ? d.step(name, work) : work());
+
 export type MoveDeps = {
   client: CloudClient;
   registry: MoveRegistry;
@@ -104,6 +127,13 @@ export type MoveDeps = {
   /** Where the local harness keeps its transcripts; default the person's home. */
   home?: string;
   size?: MachineSize;
+  /**
+   * The person's model login for a chat that moves to Cloud, as a start sends it (model-login.ts): `key` is the local
+   * chat, whose own connection the agent daemon answers with. None: the chat runs on what its machine has.
+   */
+  /** Times each stage of a move (the `move --json` answer's `steps`); see `stepper`. */
+  step?: MoveStep;
+  login?: (key: string, agent: AgentKind, model?: string) => Promise<ModelCredentials | undefined>;
   log?: (line: string) => void;
 };
 
@@ -122,18 +152,19 @@ export function failureOf(e: unknown): MoveFailure {
  * harness is started again, so the chat is never stopped on both sides.
  */
 export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
-  const chat = await d.local.get(sessionId);
+  const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
-  await d.local.stop(sessionId, { interrupt: o.interrupt });
+  await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
   try {
+    const credentials = await runStep(d, "model_login", async () => d.login?.(sessionId, chat.agent, chat.model ?? undefined).catch(() => undefined));
     const r = await moveToCloud(
       d.client,
       { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
-      { size: d.size, prompt: o.prompt, model: chat.model },
+      { size: d.size, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
     );
     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
     let policy = r.chat.policy;
-    if (o.policy && o.policy !== policy) policy = (await setPolicy(d.client, r.chat.id, o.policy)).chat.policy;
+    if (o.policy && o.policy !== policy) policy = (await runStep(d, "set_policy", () => setPolicy(d.client, r.chat.id, o.policy!))).chat.policy;
     const before = d.registry.find(r.chat.id);
     const entry = d.registry.put({
       chatId: r.chat.id,
@@ -150,7 +181,7 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
     d.log?.(`moved ${sessionId} to Cloud: ${r.thread.id} (${r.bundleBytes} bundle bytes, ${r.skipped.length} files left here)`);
     return { entry, thread: r.thread, skipped: r.skipped };
   } catch (e) {
-    await d.local.resume(sessionId).catch(() => {});
+    await runStep(d, "local_resume_after_failure", () => d.local.resume(sessionId).catch(() => {}));
     throw e;
   }
 }
@@ -161,10 +192,10 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
  * the files) unless `force`, which keeps the old state under a backup ref.
  */
 export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
-  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt });
+  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step });
   const next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
   // The local harness loads its session again, now with the turns made in Cloud.
-  if (entry.local) await d.local.resume(entry.local).catch((e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`));
+  if (entry.local) await runStep(d, "local_resume", () => d.local.resume(entry.local!)).catch((e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`));
   d.log?.(`brought ${entry.chatId} back${result.backupRef ? ` (previous local state: ${result.backupRef})` : ""}`);
   return { entry: next, result };
 }
@@ -173,7 +204,7 @@ export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boole
 export async function show(d: MoveDeps, entry: MoveEntry): Promise<string | undefined> {
   if (entry.session) return undefined;
   d.registry.offer(entry.cwd, entry.chatId);
-  const shown = await d.local.open(entry.cwd);
+  const shown = await runStep(d, "show_in_cloud_chat", () => d.local.open(entry.cwd));
   // The bridge that took the offer wrote its own chat id meanwhile: keep it.
   d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), shown });
   return shown;
@@ -190,6 +221,10 @@ export type PlaceResult = {
   local?: string;
   backupRef?: string | null;
   skipped?: string[];
+  /** Where the time went, stage by stage (ms); a full move's, not a refusal's. */
+  steps?: StepTime[];
+  /** Milliseconds from the call to the answer. */
+  totalMs?: number;
 };
 
 /**

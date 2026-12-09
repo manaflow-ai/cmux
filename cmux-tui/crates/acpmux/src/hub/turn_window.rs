@@ -112,20 +112,28 @@ impl Hub {
                 seq > entry.seq || (seq == entry.seq && dir == b"mux" && kind == b"user_message")
             })
         };
-        self.store.scan_matching(id, after, &may_match, &mut |mut rec| {
-            if rec.seq < entry.seq {
-                return true;
-            }
-            if rec.seq == entry.seq
-                && rec.dir == "mux"
-                && rec.kind == "user_message"
-                && rec.msg.get("steer") != Some(&Value::Bool(true))
-            {
-                self.display_logged(session.as_deref(), &mut rec);
-                found = Some(rec);
-            }
-            false
-        })?;
+        self.store.scan_from_offset(
+            id,
+            entry.segment,
+            entry.offset,
+            after,
+            entry.seq.saturating_add(1),
+            Some(&may_match),
+            &mut |mut rec| {
+                if rec.seq < entry.seq {
+                    return true;
+                }
+                if rec.seq == entry.seq
+                    && rec.dir == "mux"
+                    && rec.kind == "user_message"
+                    && rec.msg.get("steer") != Some(&Value::Bool(true))
+                {
+                    self.display_logged(session.as_deref(), &mut rec);
+                    found = Some(rec);
+                }
+                false
+            },
+        )?;
         Ok(found)
     }
 }

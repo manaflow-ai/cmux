@@ -28,6 +28,10 @@ export const CLOUD_V2_OPTION = {
   /// (cloudV2Machines.ts).
   machine: "cloud_machine",
   machines: "cloud_machines",
+  /// A standby machine for the draft being written (cloudV2Prewarm.ts): `<size>:<agent>`.
+  prewarm: "cloud_prewarm",
+  /// The person writes this chat's next prompt: its machine, if it sleeps, is woken now (cloudV2TypeWake.ts).
+  wake: "cloud_wake",
 } as const;
 
 const START_OPTIONS: readonly string[] = [
@@ -47,6 +51,8 @@ export type CloudV2Meta = {
   move?: {
     state: "moving" | "returning" | "done" | "failed";
     to: "cloud" | "local";
+    /// When the bridge was asked for this move: names it among the chat's moves.
+    at?: number;
     code?: string;
     message?: string;
     files?: string[];
@@ -122,10 +128,24 @@ export type CloudV2MovePort = {
   on(): boolean;
   /// The chat on screen: its id, harness and folder.
   chat(): { sessionId?: string; harness?: string; cwd?: string };
+  /// Makes the moved chat's folder one this pane may name, before `open` (cloudV2MoveGrant).
+  grant?(folder: string): Promise<void>;
   /// Opens a chat on the `cloud-v2` harness in `folder` and shows it; its id once open.
   open(folder: string): Promise<string | undefined>;
-  /// Sets an option of the chat on screen; the answer's `_meta["cmux.cloud"]`.
-  set(configId: string, value: string): Promise<CloudV2Meta | undefined>;
+  /// Reserves the press that asked for the move for one option set later (`transport.gesture`): the host lets a
+  /// `session/set_config_option` through only on the person's press or on the ticket of that exact pick, and the
+  /// bridge chat's start spends the press.
+  ticket?(configId: string, value: string): Promise<string | undefined>;
+  /// Sets an option of the chat on screen (or of `to.sessionId`), with `to.ticket` when the press is spent; the
+  /// answer's `_meta["cmux.cloud"]`.
+  set(
+    configId: string,
+    value: string,
+    to?: { ticket?: string | undefined; sessionId?: string | undefined },
+  ): Promise<CloudV2Meta | undefined>;
+  /// The bridge's latest word of the chat on screen, read from the chat's journal: needs no press, so a running
+  /// move is followed through it. Without it the move is asked about (`cloud_move status`).
+  status?(): Promise<CloudV2Meta | undefined>;
   /// Shows the chat `sessionId`.
   show(sessionId: string): void;
   /// A move the bridge would not start, in its words (the pane's transient notice), as the app says its own
@@ -137,6 +157,19 @@ export type CloudV2MovePort = {
   /// Resolves after `ms`.
   wait(ms: number): Promise<void>;
 };
+
+/// A local chat's own folder need not be one this pane may name: a chat started elsewhere (the CLI's `--cwd`,
+/// another tab) runs in a folder nobody picked here, and the bridge chat's `session/new` there was refused
+/// (`transport.path_outside_roots`). Move to Cloud is the person's click on that chat, so its folder is asked of
+/// the host as a pick is (`workspace.useFolder`): the click makes it a folder of this pane. The move opens in the
+/// chat's folder whatever the host says; a folder it will not grant (the home folder, `/`) is refused at the
+/// open as before, with the host's reason.
+export async function cloudV2MoveGrant(
+  callNative: (action: string, payload?: Record<string, unknown>) => Promise<unknown>,
+  cwd: string,
+): Promise<void> {
+  await callNative("workspace.useFolder", { cwd }).catch(() => undefined);
+}
 
 /// How often a running move is asked about, and for how long.
 const POLL_MS = 500;
@@ -163,22 +196,28 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
     if (shown) port.report?.(shown, move ? { kind, startedMs, ...move } : undefined);
   };
   try {
+    let asked: CloudV2Meta | undefined;
     if (kind === "move" && !onBridge) {
       if (!chat.sessionId || !chat.cwd) return false;
       report({ state: "moving" });
+      // Before anything is awaited: the press is still the person's. The folder's grant and the bridge chat's
+      // start both spend it, and the option that names the chat to move was then refused: the bridge chat opened
+      // and was never told to move anything (the next prompt started a new Cloud chat with no conversation).
+      const ticket = port.ticket?.(CLOUD_V2_OPTION.moveFrom, chat.sessionId);
+      await port.grant?.(chat.cwd);
       const opened = await port.open(chat.cwd);
       report(undefined);
       if (!opened) return true;
       shown = opened;
-      await port.set(CLOUD_V2_OPTION.moveFrom, chat.sessionId);
+      asked = await port.set(CLOUD_V2_OPTION.moveFrom, chat.sessionId, { ticket: await ticket, sessionId: opened });
     } else if (kind === "move") {
-      await port.set(CLOUD_V2_OPTION.move, "cloud");
+      asked = await port.set(CLOUD_V2_OPTION.move, "cloud");
     } else {
       const force = chat.sessionId !== undefined && conflicted.delete(chat.sessionId);
-      await port.set(CLOUD_V2_OPTION.move, force ? "here_force" : "here");
+      asked = await port.set(CLOUD_V2_OPTION.move, force ? "here_force" : "here");
     }
     report({ state: "moving" });
-    const end = await moveEnd(port);
+    const end = await moveEnd(port, asked);
     if (end?.move?.state === "failed") {
       if (end.move.code === "conflict" && kind === "bringBack" && chat.sessionId) conflicted.add(chat.sessionId);
       const { code, message, files } = end.move;
@@ -216,11 +255,21 @@ export async function cloudV2SetPolicy(
   }
 }
 
-async function moveEnd(port: CloudV2MovePort): Promise<CloudV2Meta | undefined> {
-  for (let asked = 0; asked < POLL_LIMIT; asked += 1) {
-    const meta = await port.set(CLOUD_V2_OPTION.move, "status");
-    const state = meta?.move?.state;
-    if (state !== "moving" && state !== "returning") return meta;
+const running = (meta: CloudV2Meta | undefined) => meta?.move?.state === "moving" || meta?.move?.state === "returning";
+
+/// The move's end. `asked`: the bridge's answer to the ask that started it. With `port.status` the end is read from
+/// what the bridge tells the chat unasked (its journal), never asked for: each ask needs a press of the person's,
+/// and the one press there was is spent, so `cloud_move status` was refused and the move never showed its end.
+/// The move is known by its stamp (`move.at`): an earlier move's end in the journal is not this one's.
+async function moveEnd(port: CloudV2MovePort, asked: CloudV2Meta | undefined): Promise<CloudV2Meta | undefined> {
+  const stamp = asked?.move?.at;
+  // The ask answered with a move that is already over (refused at once, or nothing to move).
+  if (asked?.move && !running(asked)) return asked;
+  const read = port.status && stamp !== undefined ? port.status.bind(port) : undefined;
+  for (let polled = 0; polled < POLL_LIMIT; polled += 1) {
+    const meta = read ? await read().catch(() => undefined) : await port.set(CLOUD_V2_OPTION.move, "status");
+    const current = read ? meta?.move?.at === stamp : true;
+    if (current && !running(meta)) return meta;
     await port.wait(POLL_MS);
   }
   return undefined;

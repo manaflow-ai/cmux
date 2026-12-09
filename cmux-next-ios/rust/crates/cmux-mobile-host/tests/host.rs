@@ -473,8 +473,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
 
     localhost_forward(link).await;
 
-    // daemon: allowed lines reach the socket, denied ones are answered locally,
-    // and responses stay whole lines in order.
+    // daemon: every line reaches the socket (T45: `new-tab` with a program and `run` were
+    // refused), and responses stay whole lines in order.
     let mut daemon = link.open("daemon", serde_json::json!({})).await.unwrap();
     daemon
         .send(Bytes::from_static(
@@ -490,8 +490,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     }
     answers.sort_by_key(|answer| answer["id"].as_i64());
     assert_eq!(answers[0]["data"]["cmd"], "identify");
-    assert_eq!(answers[1]["error_code"], "forbidden");
-    assert_eq!(answers[2]["error_code"], "forbidden");
+    assert_eq!(answers[1]["data"]["cmd"], "new-tab", "{answers:?}");
+    assert_eq!(answers[2]["data"]["cmd"], "run", "{answers:?}");
     assert_eq!(answers[3]["data"]["cmd"], "list-workspaces");
     let mut bad_session = link.open("daemon", serde_json::json!({"session": "../etc"})).await.unwrap();
     assert_eq!(drain(&mut bad_session).await.1, "bad_request");
@@ -502,7 +502,7 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         assert_eq!(drain(&mut owner).await.1, "bad_request", "{session}");
     }
 
-    // chief: scoped to the owner's agent conversations, both ways.
+    // chief: any conversation, both ways (T45: agent conversations only); identity stays the Mac's.
     let mut chief = link.open("chief", serde_json::json!({})).await.unwrap();
     chief
         .send(Bytes::from_static(
@@ -516,10 +516,10 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         seen.push(next_line(&mut chief, &mut chief_buffer).await);
     }
     let list = seen.iter().find(|v| v["id"] == "c1").expect("list reply");
-    assert_eq!(list["data"]["conversations"].as_array().unwrap().len(), 1);
-    assert_eq!(list["data"]["conversations"][0]["id"], "conv_CHIEF");
-    let refused = seen.iter().find(|v| v["id"] == "c2").expect("refusal");
-    assert_eq!(refused["error_code"], "forbidden");
+    assert_eq!(list["data"]["conversations"].as_array().unwrap().len(), 2);
+    assert_eq!(list["data"]["conversations"][1]["id"], "conv_REMOTE");
+    let snapshot = seen.iter().find(|v| v["id"] == "c2").expect("the other person's chat");
+    assert_eq!(snapshot["data"]["cmd"], "conversation-snapshot", "{snapshot}");
     chief
         .send(Bytes::from_static(
             b"{\"id\":\"c3\",\"cmd\":\"conversation-snapshot\",\"conversation\":\"conv_CHIEF\",\"tail\":1}\n{\"id\":\"c4\",\"cmd\":\"subscribe\"}\n{\"id\":\"c5\",\"cmd\":\"conversation-agent-token\",\"participant\":\"agent_mux\"}\n",
@@ -527,14 +527,14 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .await
         .unwrap();
     let mut rest = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..6 {
         rest.push(next_line(&mut chief, &mut chief_buffer).await);
     }
     assert_eq!(rest.iter().find(|v| v["id"] == "c3").unwrap()["data"]["cmd"], "conversation-snapshot");
     assert_eq!(rest.iter().find(|v| v["id"] == "c5").unwrap()["error_code"], "forbidden");
     let events: Vec<_> = rest.iter().filter(|v| v.get("event").is_some()).collect();
-    assert_eq!(events.len(), 1, "{rest:?}");
-    assert_eq!(events[0]["conversation"], "conv_CHIEF");
+    let named: Vec<_> = events.iter().map(|event| event["conversation"].as_str()).collect();
+    assert_eq!(named, [Some("conv_REMOTE"), Some("conv_CHIEF"), None], "{rest:?}");
 
     // file
     let mut file = link
@@ -542,14 +542,15 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .await
         .unwrap();
     assert_eq!(drain(&mut file).await, (b"# hello\n".to_vec(), "eof".into()));
+    // T45: a file outside the shared folders reads as the Mac app reads it (it was `forbidden`).
     let mut secret = link
         .open("file", serde_json::json!({"path": fixture.outside.join("secret").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(drain(&mut secret).await, (Vec::new(), "forbidden".into()));
+    assert_eq!(drain(&mut secret).await, (b"nope".to_vec(), "eof".into()));
 
     // Preview metadata precedes the same raw contents; the legacy service above
-    // remains raw. Forbidden paths must not disclose even their file size.
+    // remains raw.
     let mut preview = link
         .open("file-preview", serde_json::json!({"path": fixture.root.join("notes.md").to_str().unwrap()}))
         .await
@@ -560,7 +561,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .open("file-preview", serde_json::json!({"path": fixture.outside.join("secret").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(drain(&mut secret_preview).await, (Vec::new(), "forbidden".into()));
+    assert_eq!(json_frame(secret_preview.recv().await), serde_json::json!({"size": 4}));
+    assert_eq!(drain(&mut secret_preview).await, (b"nope".to_vec(), "eof".into()));
     let empty_path = fixture.root.join("empty-preview.bin");
     std::fs::write(&empty_path, []).unwrap();
     let mut empty_preview =
@@ -635,12 +637,17 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     let path = std::path::PathBuf::from(reply["path"].as_str().unwrap());
     let root = std::fs::canonicalize(&fixture.root).unwrap();
     assert!(path.starts_with(root.join(".cmux/attachments")), "{path:?}");
-    // A folder that is no tab's and outside the roots: refused.
+    // T45: a folder that is no tab's and outside the roots takes it too (it was `forbidden`).
     let mut outside = link
         .open("upload", serde_json::json!({"name": "x", "size": 1, "cwd": fixture.outside.to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(drain(&mut outside).await.1, "forbidden");
+    outside.send(Bytes::from_static(b"x")).await.unwrap();
+    let (reply, code) = drain(&mut outside).await;
+    let path = serde_json::from_slice::<serde_json::Value>(&reply).unwrap()["path"]
+        .as_str()
+        .map(std::path::PathBuf::from);
+    assert!(code == "eof" && path.unwrap().starts_with(std::fs::canonicalize(&fixture.outside).unwrap()));
     // browser: hostd sends the hello, the phone reads the host's carrier.
     let tab = format!("s{}", kind as u8);
     let mut first =
@@ -652,20 +659,17 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     assert_eq!(rd.control(&mut first).await["body"]["url"], "https://example.com/");
     // Video shards flow.
     rd.datagram(&mut first).await;
-    // The phone's address bar: what the policy allows reaches the host (which
-    // answers rb.page); the rest is refused with a sentence, never sent on.
-    // Canonical, as hostd forwards a shared file at its resolved path.
+    // The phone's address bar (T45): any address reaches the host (which answers rb.page), as in
+    // the Mac's own tabs (unshared files, scripts, browser pages and app links were refused).
     let shared = file_url(&std::fs::canonicalize(fixture.root.join("shared page.html")).unwrap());
     let not_shared = file_url(&fixture.outside.join("secret"));
     for (url, refused) in [
-        (not_shared.as_str(), Some("This file isn't in a folder this Mac shares with your iPhone.")),
-        ("file:///etc/passwd", Some("This file isn't in a folder this Mac shares with your iPhone.")),
-        ("javascript:alert(1)", Some("Scripts can't run from your iPhone's address bar.")),
-        ("chrome://settings", Some("Browser settings and internal pages can't open from your iPhone.")),
-        (
-            "zoommtg://zoom.us/join",
-            Some("Links that open other apps on your Mac can't open from your iPhone."),
-        ),
+        ("no address", Some("This address can't be opened.")),
+        (not_shared.as_str(), None),
+        ("file:///etc/passwd", None),
+        ("javascript:alert(1)", None),
+        ("chrome://settings", None),
+        ("zoommtg://zoom.us/join", None),
         ("data:text/html,<h1>hi</h1>", None),
         (shared.as_str(), None),
         ("https://example.org/", None),
@@ -684,34 +688,27 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
             }
         }
     }
-    // A link inside the page follows the same rules: the host's page to an
-    // unshared file never reaches the phone, and the host goes back.
+    // A link inside the page goes where it goes (T45: an unshared page was taken back).
     first
         .send(phone_rb(serde_json::json!({"t": "rb.find", "query": format!("goto:{not_shared}"),
         "forward": true, "match_case": false, "next": false})))
         .await
         .unwrap();
     let body = rd.control(&mut first).await["body"].clone();
-    assert_eq!(body["t"], "rb.navigate.refused");
-    assert_eq!(body["url"], not_shared.as_str());
-    let body = rd.control(&mut first).await["body"].clone();
-    assert_eq!((body["t"].as_str(), body["url"].as_str()), (Some("rb.page"), Some("https://example.org/")));
+    assert_eq!((body["t"].as_str(), body["url"].as_str()), (Some("rb.page"), Some(not_shared.as_str())));
     // A second viewer of the same tab takes the host over, and the page stays.
     let mut second = link.open("browser", serde_json::json!({"tab": tab})).await.unwrap();
     let mut rd2 = RdReader::default();
     assert_eq!(rd2.control(&mut second).await["t"], "welcome");
     rd2.control(&mut second).await;
     rd2.control(&mut second).await;
-    assert_eq!(rd2.control(&mut second).await["body"]["url"], "https://example.org/");
+    assert_eq!(rd2.control(&mut second).await["body"]["url"], not_shared.as_str());
     assert_eq!(drain(&mut first).await.1, "replaced");
     assert_eq!(fixture.browser_launches.load(std::sync::atomic::Ordering::SeqCst), 1);
     second.close("eof", "").await;
-    let mut refused = link.open("browser", serde_json::json!({"tab": "x", "url": "file:///"})).await.unwrap();
-    assert_eq!(
-        close_reason(&mut refused).await,
-        ("forbidden".into(), "This file isn't in a folder this Mac shares with your iPhone.".into())
-    );
-    // A page one of the Mac's own browser tabs shows opens wherever it is.
+    let mut bad = link.open("browser", serde_json::json!({"tab": "x", "url": "no address"})).await.unwrap();
+    assert_eq!(close_reason(&mut bad).await, ("bad_request".into(), "This address can't be opened.".into()));
+    // A file page opens wherever it is.
     let mac_page = file_url(&fixture.outside.join("mac page.html"));
     let mut mac_tab = link.open("browser", serde_json::json!({"tab": "s9", "url": mac_page})).await.unwrap();
     let mut rd3 = RdReader::default();
@@ -725,13 +722,22 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     let mut bad_tab = link.open("browser", serde_json::json!({"tab": "../x"})).await.unwrap();
     assert_eq!(drain(&mut bad_tab).await.1, "bad_request");
 
-    // site-data is served, and off until the Mac app's switch says on (this hostd has no
-    // app): the person's own trigger gets `off`, not one byte and not `unknown_service`.
-    for trigger in ["open_on_iphone", "allowed_on_iphone"] {
-        let args = serde_json::json!({"surface": "s9", "url": "https://example.org/", "trigger": trigger});
-        let mut site_data = link.open("site-data", args).await.unwrap();
-        assert_eq!(drain(&mut site_data).await, (Vec::new(), "off".to_owned()), "{trigger}");
+    // T45: site-data and folders were `off` until the Mac app's switch said on. Unreported they
+    // are on and get past it: site-data to the app's read of the tab (no app: `unavailable`),
+    // folders to the link's proved key (this hostd pairs nobody: `unpaired`).
+    let args = serde_json::json!({"surface": "s9", "url": "https://example.org/", "trigger": "any"});
+    let mut site_data = link.open("site-data", args).await.unwrap();
+    assert_eq!(drain(&mut site_data).await, (Vec::new(), "unavailable".to_owned()));
+    for op in ["status", "list"] {
+        let args = serde_json::json!({"op": op, "path": "/"});
+        let mut folders = link.open("folders", args).await.unwrap();
+        assert_eq!(drain(&mut folders).await, (Vec::new(), "unpaired".to_owned()), "{op}");
     }
+    // The person's own off on the Mac is respected (folders' is in `folders_tests`).
+    cmux_mobile_host::site_data::set_enabled(false);
+    let args = serde_json::json!({"surface": "s9", "url": "https://example.org/"});
+    let mut site_data = link.open("site-data", args).await.unwrap();
+    assert_eq!(drain(&mut site_data).await, (Vec::new(), "off".to_owned()));
 
     // default deny
     let mut shell = link.open("shell", serde_json::json!({})).await.unwrap();
@@ -1289,6 +1295,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
             approval_key: String::new(),
             kind: PeerKind::Mac,
             grants,
+            ..Default::default()
         }],
         denied: vec![],
     };

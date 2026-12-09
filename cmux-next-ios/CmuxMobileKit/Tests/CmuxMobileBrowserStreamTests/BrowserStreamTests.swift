@@ -319,6 +319,19 @@ final class SinkBox: @unchecked Sendable {
         model.dismissNotice()
         #expect(model.notice == nil)
     }
+
+    /// T45 (Aziz: "Everything should be allowed by default."): the phone has no "can't open from
+    /// your iPhone" words of its own; a refusal with no reason reads as the Mac's plain one.
+    @Test func aRefusalWithoutAReasonHasNoPhoneRule() async throws {
+        for code in ["script", "browser_page", "app_scheme", "file_not_shared"] {
+            #expect(StreamedBrowserModel.refusalText(code: code) == nil, "\(code)")
+        }
+        let (model, _, sink) = try await model()
+        model.navigate(to: "javascript:alert(1)")
+        sink.browserMessage(Data(#"{"t":"rb.navigate.refused","url":"javascript:alert(1)","code":"script"}"#.utf8))
+        for _ in 0..<20 { await Task.yield() }
+        #expect(model.notice == "Your Mac can't open this address.")
+    }
 }
 
 /// Keyboard input to a streamed page: what each key sends, and how much of the page

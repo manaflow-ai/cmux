@@ -268,7 +268,7 @@ import Testing
             default: nil
             }
         }, section: { _ in "sec" }, begin: { _ in [:] }, drop: { _, _ in })
-        let (geometry, rows) = doc.geometry(layout, width: 240, acceptance: [:])
+        let geometry = doc.geometry(layout, width: 240, acceptance: [:])
         let one = try #require(layout.row(for: .workspace(WorkspaceID("w-coord"))))
         let span = one.height
         func target(_ fraction: CGFloat) -> SidebarDocTarget? { geometry.hit(CGPoint(x: 100, y: one.y + span * fraction))?.target }
@@ -276,7 +276,7 @@ import Testing
         #expect(target(0.5) == SidebarDocTarget(section: "sec", parent: "g_g-coord"), "middle: into the group")
         #expect(target(0.9) == SidebarDocTarget(section: "sec", after: "g_g-coord"), "bottom band: after the group")
         let hit = try #require(geometry.hit(CGPoint(x: 100, y: one.y + span / 2)))
-        #expect(rows[hit.slot.key].map { SidebarDocDrag.display(hit, row: $0) } == .intoGroup(group.id), "the drop look fills the group")
+        #expect(geometry.row(for: hit.slot).map { SidebarDocDrag.display(hit, row: $0) } == .intoGroup(group.id), "the drop look fills the group")
     }
 
     /// Sol review: opening a folded same-named single-member group draws its one row, as a full layout does (the
@@ -327,7 +327,7 @@ import Testing
         #expect(start == CGRect(x: 0, y: header.y, width: 200, height: row.height))
     }
 
-    /// The group's line runs along the one row, at the header bar's left edge, in the group's color.
+    /// The group's line runs along the one row, inside its pill edge (where a header bar's would be), in the group's color.
     @Test func theOneRowCarriesTheGroupsLine() throws {
         let group = SidebarGroup(id: GroupID("g-coord"), name: "release-coord", color: .purple, workspaces: [ws("w-coord", "release-coord")])
         let layout = layout([.group(group)])
@@ -339,7 +339,7 @@ import Testing
         #expect(line.group == group.id)
         #expect(line.frame.minY == frame.minY)
         #expect(line.frame.maxY == frame.maxY)
-        #expect(line.frame.minX == SidebarStyle.groupBarX(membersMinX: frame.minX) + SidebarStyle.groupRailInset)
+        #expect(line.frame.minX == frame.minX + SidebarStyle.groupRailOffset())
         #expect(line.frame.width == SidebarStyle.groupBarWidth)
     }
 }

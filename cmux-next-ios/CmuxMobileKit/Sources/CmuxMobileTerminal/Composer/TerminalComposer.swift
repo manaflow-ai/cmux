@@ -11,65 +11,39 @@ import UniformTypeIdentifiers
 
 /// The composer row (classic cmux iOS's terminal composer): a paperclip
 /// menu (Photo Library, Choose Files, Paste, Camera) and voice mode in 40 pt
-/// glass circles, then the growing field in a rounded glass container with the send
-/// circle inside it, riding the last line. Send delivers the draft as one
+/// glass circles, then the growing field in a rounded container with the send
+/// circle inside it, riding the last line. The field is Liquid Glass, except over a dark
+/// theme on iOS 26, where it draws the one-line glass's look (`ComposerFieldSurface`). Send delivers the draft as one
 /// paste plus Return (`ComposerSubmit`); Return in the field starts a new line.
 /// It sits below the key row, nearest the keyboard, and is open by default.
 /// Jump to bottom is its own row above the key row (`TerminalJumpToBottomRow`).
 struct TerminalComposer: View {
     @Bindable var model: TerminalModel
     @State private var photoItems: [PhotosPickerItem] = []
+    /// The finger on the field, for its drawn surface's touch light (`ComposerFieldSurface`).
+    @State private var fieldPress = ComposerFieldPress()
+    @Environment(\.layoutDirection) private var layoutDirection
     private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let notice = model.composerNotice {
-                Label(notice, systemImage: "exclamationmark.arrow.circlepath")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .padding(.leading, TerminalDockMetrics.control + 8)
-                    .accessibilityIdentifier("terminal.composer.notSent")
-            }
-            if let line = model.connectionLine {
-                // The connection's one quiet line, after 10 s of an outage; the
-                // page keeps its last frame meanwhile (no pill over it).
-                HStack(spacing: 6) {
-                    if model.connectionState.isReaching {
-                        TerminalReachingSpinner()
-                    }
-                    Text(verbatim: line)
-                    if model.shellEnded, let restart = model.restartShell {
-                        Text(verbatim: "·").accessibilityHidden(true)
-                        RetryButton(LocalizedStringKey(TerminalModel.restartShellTitle), style: .inline, action: restart)
-                            .accessibilityIdentifier("terminal.restartShell")
-                    } else if !model.shellEnded, let retry = model.reconnect {
-                        Text(verbatim: "·").accessibilityHidden(true)
-                        RetryButton(style: .inline, action: retry)
-                            .accessibilityIdentifier("terminal.retry")
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.leading, TerminalDockMetrics.control + 8)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("terminal.connectionLine")
-            }
-            if let error = model.attachmentError {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.leading, TerminalDockMetrics.control + 8)
-                    .accessibilityIdentifier("terminal.composer.attachmentError")
-            }
-            if !model.attachments.isEmpty {
+            // Nothing is said in the dock: a send that did not go, a failed attachment and the
+            // connection's line are the page's top toast (``TerminalModel/pageNotice``), so the
+            // key row and this composer keep their height (Aziz, 2026-12-04).
+            if !model.attachments.isEmpty, !model.findActive {
                 AttachmentStrip(model: model)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            GlassEffectContainer(spacing: 0) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    if model.attachmentsAvailable { attachMenu }
-                    if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
-                    fieldContainer
+            if model.findActive {
+                // Find is on: its bar takes the composer's place until it is closed.
+                TerminalFindRow(model: model)
+            } else {
+                GlassEffectContainer(spacing: 0) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if model.attachmentsAvailable { attachMenu }
+                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        fieldContainer
+                    }
                 }
             }
         }
@@ -163,8 +137,11 @@ struct TerminalComposer: View {
         .accessibilityIdentifier("terminal.composer.voice")
     }
 
-    /// The field and its send circle share one rounded glass container; the
-    /// circle rides the last line as the field grows (classic, iMessage).
+    /// The text's inset from the field's leading edge.
+    private static let fieldLeading: CGFloat = 14
+
+    /// The field and its send circle share one rounded field; the circle rides
+    /// the last line as the field grows (classic, iMessage).
     private var fieldContainer: some View {
         HStack(alignment: .bottom, spacing: 8) {
             ComposerTextView(
@@ -181,12 +158,15 @@ struct TerminalComposer: View {
                 },
                 onReturn: { send() },
                 shouldInsert: { model.composerShouldInsert($0) },
-                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil
+                onPasteAttachments: model.attachmentsAvailable ? { pasteFromClipboard() } : nil,
+                onPress: { [fieldPress] point in
+                    fieldPress.update(point.map { CGPoint(x: $0.x + Self.fieldLeading, y: $0.y) })
+                }
             )
             sendButton
                 .padding(.vertical, TerminalDockMetrics.fieldPadding)
         }
-        .padding(.leading, 14)
+        .padding(.leading, Self.fieldLeading)
         .padding(.trailing, TerminalDockMetrics.fieldPadding)
         // No vertical padding around the text: the text view runs from the
         // field's top edge to its bottom edge (`textVerticalInset` keeps the
@@ -194,7 +174,13 @@ struct TerminalComposer: View {
         // rounded shape clips the cut lines at the corners too.
         .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
-        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        // The one-line glass look at every height (`ComposerFieldSurface`): iOS 26's glass changes
+        // with the field's height over a dark theme's backing.
+        // The light's point is the text view's own (UIKit, left to right) past the field's leading
+        // inset, which holds only left to right: a right-to-left field shows no light rather than
+        // one mirrored away from the finger.
+        .composerFieldSurface(cornerRadius: TerminalDockMetrics.fieldCornerRadius, backing: model.pageBackground,
+                              press: layoutDirection == .leftToRight ? fieldPress : nil)
     }
 
     private var sendButton: some View {
@@ -208,9 +194,9 @@ struct TerminalComposer: View {
         } label: {
             ZStack {
                 if model.isUploading {
-                    // The system's activity indicator, in the ink that reads on the fill (Aziz
-                    // 2026-12-04: "the send button's loading state should also use a native
-                    // spinner"); the circle keeps its size, so nothing moves while it sends.
+                    // The system's activity indicator, in the ink that reads on the fill; the circle
+                    // keeps its size, so nothing moves while it sends.
+                    // system-spinner-ok: Aziz 2026-12-04 (#74353), "the send button's loading state should also use a native spinner".
                     // placeholder-ok: a send in flight, which nothing cached can stand in for.
                     ProgressView()
                         .progressViewStyle(.circular)
@@ -226,7 +212,7 @@ struct TerminalComposer: View {
             .frame(width: TerminalDockMetrics.sendDiameter, height: TerminalDockMetrics.sendDiameter)
             // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
             // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
-            // send button should not be liquid glass, just a normal material"); the field's glass
+            // send button should not be liquid glass, just a normal material"); the field's surface
             // around it stays. Empty at a shell prompt (disabled): the plain fill of a control with nothing to do.
             .cmuxMobilePressBackground(failed ? Color.red
                                        : canSend || model.isUploading ? Color.cmuxMobileAccent
@@ -368,8 +354,8 @@ struct ComposerCircleLabel: View {
 }
 
 extension View {
-    /// The composer's Liquid Glass (classic: the field container and the
-    /// round buttons). No opaque backing: the screen's own backing under the
+    /// The composer's Liquid Glass (classic: the round buttons and the find
+    /// row's field; the composer's field is `ComposerFieldSurface`). No opaque backing: the screen's own backing under the
     /// dock keeps scrolled rows from showing through (SPEC M3).
     func glassSurface(in shape: some Shape) -> some View {
         glassEffect(.regular.interactive(), in: shape)

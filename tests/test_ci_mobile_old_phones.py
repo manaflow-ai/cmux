@@ -74,6 +74,14 @@ class Verdict(unittest.TestCase):
         stale_redial = [{"event": "redial", "epoch_ms": RESTART - 10}] + [r for r in GOOD_HOLD if r["event"] != "redial"]
         self.assertIn("no redial", self.legs(hold_rows=stale_redial)["reconnect"])
 
+    def test_a_build_whose_dial_cannot_hold_reads_reconnect_na_not_fail(self):
+        # #73277 put the phones on the 11-22 tree: its dial has no --hold-seconds (run 47270292901).
+        v = self.legs(hold_rows=[], meta={**META, "restart_epoch_ms": 0, "hold_unsupported": "no --hold-seconds"})
+        self.assertEqual(v["reconnect"], "n/a no --hold-seconds")
+        self.assertTrue(v["pair"].startswith("ok"), v)
+        self.assertTrue(self.legs(pair_rows=[pair("webrtc")], hold_rows=[],
+                                  meta={**META, "hold_unsupported": "x"})["pair"].startswith("FAIL"))
+
     def test_verdict_reads_the_tree_and_goes_red_on_one_bad_cell(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -287,6 +295,39 @@ class CleanupTrapTest(unittest.TestCase):
         r = subprocess.run(["bash", "-c", probe], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "cleanup-finished", r.stderr)
         self.assertEqual(r.returncode, 0)
+
+
+class DialFlagsTest(unittest.TestCase):
+    """mobile-old-phones.sh passes a phone build's dial only the flags that build parses: the 11-22 tree
+    (#73277) has no --device-file or --hold-seconds, and passing them failed every leg (run 47270292901)."""
+
+    def dial_has(self):
+        script = (ROOT / "scripts/ci/mobile-old-phones.sh").read_text()
+        return next(line for line in script.splitlines() if line.startswith("dial_has()"))
+
+    def test_dial_has_asks_the_binary(self):
+        # The messages cmux-mobile-dial's parse() prints: an unknown flag, else the missing --token-file.
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            new, old = Path(d) / "new", Path(d) / "old"
+            new.write_text('#!/usr/bin/env bash\necho "Error: --token-file is required" >&2; exit 1\n')
+            old.write_text('#!/usr/bin/env bash\n'
+                           'case "$1" in --device-file|--hold-seconds) echo "Error: unknown argument $1" >&2; exit 1;; esac\n'
+                           'echo "Error: --token-file is required" >&2; exit 1\n')
+            new.chmod(0o755)
+            old.chmod(0o755)
+            for binary, flag, want in ((new, "--device-file", 0), (new, "--hold-seconds", 0),
+                                       (old, "--device-file", 1), (old, "--hold-seconds", 1)):
+                r = subprocess.run(["bash", "-c", f'here={ROOT / "scripts/ci"}\n{self.dial_has()}\ndial_has "$1" "$2"',
+                                    "_", str(binary), flag])
+                self.assertEqual(r.returncode, want, (binary.name, flag))
+
+    def test_the_script_never_passes_device_file_unchecked(self):
+        script = (ROOT / "scripts/ci/mobile-old-phones.sh").read_text()
+        body = script[script.index('dev_file="$work/phone-device-$sha"'):]
+        self.assertIn('dial_has "$dial" --device-file', body)
+        self.assertIn('dial_has "$dial" --hold-seconds', body)
+        self.assertNotIn('--mac "$mac_id" --device-file', body)
 
 
 if __name__ == "__main__":

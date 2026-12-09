@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AgentKind } from "@cloud-ts/protocol";
+import { MODEL_ROUTE_THREAD_ENV, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 
 // The harness registry: one entry per ACP harness. Adding a harness is adding an entry here
 // (and its id to AgentKind in the protocol); nothing else is per harness.
@@ -11,7 +12,9 @@ import type { AgentKind } from "@cloud-ts/protocol";
 export type AcpKind = Exclude<AgentKind, "echo">;
 
 /** A canonical mode maps to a harness mode id, or to another setting (Codex plans through `collaboration_mode`). */
-export type ModeAlias = string | { config: string; value: string; mode?: string };
+export type ModeTargetAlias = string | { config: string; value: string; mode?: string };
+/** One target, or several in order of preference: the first this adapter's session has (two adapters of one harness name their modes differently). */
+export type ModeAlias = ModeTargetAlias | ModeTargetAlias[];
 
 export type Harness = {
   id: AcpKind;
@@ -24,7 +27,50 @@ export type Harness = {
   pkg?: string;
   /** Composer mode (default, acceptEdits, plan, bypassPermissions) -> this harness's own. */
   modeAliases?: Record<string, ModeAlias>;
+  /**
+   * For an adapter that takes a session's own environment when the session is made: the `_meta` of `session/new`
+   * that carries it. A session with its own env then runs on a process that is already warm instead of one spawned
+   * for it. Absent: env is fixed when the adapter is spawned, so such a session gets its own process.
+   */
+  sessionEnvMeta?: (env: Record<string, string>) => Record<string, unknown>;
+  /**
+   * Extra argv for an adapter process spawned with a session's own env (never for the warm one, which has none).
+   * Only names go on the command line, never a value of the env.
+   */
+  sessionArgs?: (env: Record<string, string>) => string[];
+  /**
+   * Its effort picker belongs to the model: a model it does not know (one the model route serves from another
+   * provider) has none. An effort asked of such a session is not the harness's to set and is no error; the route
+   * names it to the provider.
+   */
+  effortsByModel?: true;
 };
+
+/** The Codex provider a session on the model route runs on: the name is ours, the shape is what cmux launches Codex with on a login of the person's own (acpmux agent_credentials.rs `codex_provider_args`). */
+export const CODEX_ROUTE_PROVIDER = "cmux-model-route";
+/**
+ * Codex reads its provider from ~/.codex/config.toml, which on a Cloud machine names the team's route. A session
+ * whose env brings the model route (`OPENAI_BASE_URL` and its route token as `OPENAI_API_KEY`: the person's own
+ * login is behind it, on the control plane) is pointed at that route instead, by `-c` overrides. The base URL is not
+ * a secret; the token stays in the env, named by `env_key`.
+ */
+export function codexRouteArgs(env: Record<string, string>): string[] {
+  const base = env.OPENAI_BASE_URL;
+  if (!base || !env.OPENAI_API_KEY || !/^https?:\/\/[A-Za-z0-9.:\[\]_\/-]+$/.test(base)) return [];
+  const t = `model_providers.${CODEX_ROUTE_PROVIDER}`;
+  return [
+    `model_provider="${CODEX_ROUTE_PROVIDER}"`,
+    `${t}.name="${CODEX_ROUTE_PROVIDER}"`,
+    `${t}.base_url="${base.replace(/\/+$/, "")}"`,
+    `${t}.env_key="OPENAI_API_KEY"`,
+    `${t}.wire_api="responses"`,
+    `${t}.requires_openai_auth=false`,
+    `${t}.supports_websockets=false`,
+    // Names the session's thread to the route, so its usage and its login are that thread's (a header whose
+    // variable is unset is not sent).
+    `${t}.env_http_headers.${MODEL_ROUTE_THREAD_HEADER}="${MODEL_ROUTE_THREAD_ENV}"`,
+  ].flatMap((v) => ["-c", v]);
+}
 
 export const HARNESSES: Record<AcpKind, Harness> = {
   claude: {
@@ -34,6 +80,10 @@ export const HARNESSES: Record<AcpKind, Harness> = {
     envVar: "CLOUD_TS_CLAUDE_ACP",
     pkg: "@agentclientprotocol/claude-agent-acp@0.114.0",
     // Its mode ids are the composer's own (default, acceptEdits, plan, bypassPermissions, auto).
+    // The adapter starts the session's Claude Code with the adapter's own environment and these on top
+    // (`_meta.claudeCode.options.env`, its adapter-command.js), and reads its model route from the same.
+    sessionEnvMeta: (env) => ({ claudeCode: { options: { env } } }),
+    effortsByModel: true,
   },
   codex: {
     id: "codex",
@@ -41,12 +91,16 @@ export const HARNESSES: Record<AcpKind, Harness> = {
     command: ["codex-acp"],
     envVar: "CLOUD_TS_CODEX_ACP",
     pkg: "@agentclientprotocol/codex-acp@2.12.1",
+    // Two adapters are in use under this name, with their own mode ids: @agentclientprotocol/codex-acp 2.x
+    // (read-only, workspace-write, agent, agent-full-access, and plan as a setting) and @zed-industries/codex-acp
+    // 0.x, which Cloud machines install (read-only, auto, full-access).
     modeAliases: {
-      default: "agent", // "Auto review": asks for what looks unsafe
-      acceptEdits: "workspace-write",
-      bypassPermissions: "agent-full-access",
-      plan: { config: "collaboration_mode", value: "plan" },
+      default: ["agent", "auto"], // "Auto review": asks for what looks unsafe
+      acceptEdits: ["workspace-write", "auto"],
+      bypassPermissions: ["agent-full-access", "full-access"],
+      plan: [{ config: "collaboration_mode", value: "plan" }, "read-only"],
     },
+    sessionArgs: codexRouteArgs,
   },
   gemini: {
     id: "gemini",
@@ -80,10 +134,10 @@ function bin(name: string): string {
 }
 
 /** The argv that starts a harness's ACP adapter here. */
-export function harnessCommand(h: Harness, env: Record<string, string | undefined> = process.env): string[] {
+export function harnessCommand(h: Harness, env: Record<string, string | undefined> = process.env, sessionEnv?: Record<string, string>): string[] {
   const over = env[h.envVar];
-  if (over) return over.split(" ").filter(Boolean);
-  return [bin(h.command[0]!), ...h.command.slice(1)];
+  const base = over ? over.split(" ").filter(Boolean) : [bin(h.command[0]!), ...h.command.slice(1)];
+  return sessionEnv && h.sessionArgs ? [...base, ...h.sessionArgs(sessionEnv)] : base;
 }
 
 /** True when the adapter's program exists on this machine. */

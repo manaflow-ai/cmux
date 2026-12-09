@@ -177,6 +177,7 @@ fn new_browser_split(mux: &Arc<Mux>, target: PaneId, name: &str) -> (SurfaceId, 
         ratio: None,
         around: None,
         reopen_chain: None,
+        sizing: None,
     };
     let surface = mux
         .new_frontend_browser_tab_split_as(&crate::Actor::local_user(), split, record, None)
@@ -200,6 +201,7 @@ fn new_conversation_split(mux: &Arc<Mux>, target: PaneId, name: &str) -> (Surfac
         ratio: None,
         around: None,
         reopen_chain: None,
+        sizing: None,
     };
     let surface = mux
         .new_conversation_tab_as(

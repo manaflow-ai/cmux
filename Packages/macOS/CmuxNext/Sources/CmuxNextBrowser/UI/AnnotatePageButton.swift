@@ -24,8 +24,34 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     private let density = DensityBinding()
 
-    private func applyImage(size: CGFloat = OmnibarStyle.starIconSize) {
-        image.glyph = NSImage.icon(.computeruseClick, size: size)
+    /// The pointer's ink over its drawing side, measured in the app at 2x (2026-12-05): 16 pt of ink beside a star
+    /// of 15 pt, at 0.83 of the star's side.
+    static let inkRatio: CGFloat = 17.5 / 24
+    /// The pointer's share of the star's drawing side. Drawn at the star's side the pointer stood about 2 px taller
+    /// than the star beside it (Lucas 2026-12-05: "make this click icon a bit smaller"): the star's ink is
+    /// `OmnibarMetrics.starInkRatio` of its side. At this share the two inks are one height.
+    static let sideShare: CGFloat = OmnibarMetrics.starInkRatio / inkRatio
+
+    /// The pointer's drawing side for a star of `star`, on half points.
+    static func side(star: CGFloat) -> CGFloat { (star * sideShare * 2).rounded() / 2 }
+
+    private func applyImage(star: CGFloat = OmnibarStyle.starIconSize) {
+        // chrome-icons: allow cmux Annotate Page pointer (Chrome has no such control)
+        image.glyph = NSImage.icon(.computeruseClick, size: OmnibarStyle.annotateIconSize ?? Self.side(star: star))
+    }
+
+    /// From the pointer's plate to the star's in the bar's stack: Chrome's 2 pt between two location bar buttons,
+    /// half the stack's own spacing (Lucas 2026-12-05: "make the icons closer together"). The two plates never
+    /// overlap: both can show at once, the pointer's while Annotate Page is on and the star's under the pointer
+    /// ("they are literally inside each other").
+    static let starSpacing: CGFloat = 2
+    /// The room after `view` in the stack `stack` of the bar's trailing buttons.
+    static func spacing(after view: NSView, in stack: NSStackView) -> CGFloat {
+        (view is AnnotatePageButton || view is CloudEgressButton) ? starSpacing : stack.spacing
+    }
+    private func applySpacing() {
+        guard let stack = superview as? NSStackView, stack.arrangedSubviews.contains(self) else { return }
+        stack.setCustomSpacing(Self.starSpacing, after: self)
     }
 
     override init(frame: NSRect) {
@@ -46,7 +72,11 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         setAccessibilityIdentifier("cmux.browser.annotatePage")
         toolTip = Strings.toolbarDesignMode
         hover = PointerHover(self) { [weak self] _ in self?.paintFill(animated: true) }
-        density.update { [weak self] in self?.applyImage(size: OmnibarStyle.starIconSize) }
+        density.update { [weak self] in
+            self?.applyImage(star: OmnibarStyle.starIconSize)
+            self?.applySpacing()
+            self?.needsDisplay = true
+        }
         density.start()
     }
 
@@ -88,6 +118,7 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        applySpacing()
         hover?.refresh()
         if window != nil { needsDisplay = true }
     }
@@ -97,11 +128,17 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
         performWithTheme {
-            // colour-allow: the pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen
-            image.contentTintColor = isOn ? NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) : OmnibarStyle.iconInk
+            // The pick's blue, the same rgb(10, 132, 255) as Annotate Page's outlines and pen.
+            let pick = NSColor(srgbRed: 10 / 255, green: 132 / 255, blue: 1, alpha: 1) // colour-allow: Annotate Page's pick blue
+            image.contentTintColor = isOn ? pick : OmnibarStyle.inBarIconInk(for: self)
         }
     }
 

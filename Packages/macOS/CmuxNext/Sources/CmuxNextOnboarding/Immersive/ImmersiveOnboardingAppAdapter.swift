@@ -40,7 +40,7 @@ public struct ImmersiveBrowserLoadState: Sendable {
 /// Narrow app seam implemented by `OnboardingService` in `CmuxNextApp` so all immersive onboarding
 /// orchestration lives in `CmuxNextOnboarding` without pulling app-target types into the package.
 @MainActor
-public protocol ImmersiveOnboardingAppAdapter: AnyObject {
+public protocol ImmersiveOnboardingAppAdapter: AnyObject, ImmersiveClassicImportCapable, ImmersiveDemoWorkspaceAdapter {
     var daemon: DaemonService { get }
     var settings: SettingsController? { get }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry?
@@ -57,6 +57,7 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject {
     func realAppWindow() -> NSWindow?
     func focusRealWindow()
     func sidebarWidth() -> CGFloat
+    func splashSidebarMetricsData() -> Data?
     func isSidebarHidden() -> Bool
     func setSidebarVisible(_ visible: Bool, animated: Bool)
     func beat4TargetRowRectInWindow(workspaceID: String) -> NSRect?
@@ -131,8 +132,123 @@ public protocol ImmersiveOnboardingAppAdapter: AnyObject {
     func markCursorCompletedAndFadeOut(session: String)
 }
 
+/// Exact `1.00x` window-local CSS geometry of the real macOS sidebar + titlebar toolbar band
+/// captured from the live `NSWindow` so Splash's intro sidebar aligns at 0.0 px across densities.
+public nonisolated struct SplashSidebarMetrics: Codable, Equatable, Sendable {
+    public var dividerX: Double
+    public var sidebarWidth: Double
+    public var toggleCenterX: Double
+    public var toggleCenterY: Double
+    public var toggleSvgSize: Double
+    public var backCenterX: Double
+    public var backCenterY: Double
+    public var forwardCenterX: Double
+    public var forwardCenterY: Double
+    public var arrowSvgSize: Double
+    public var plusCenterX: Double
+    public var plusCenterY: Double
+    public var plusSvgSize: Double
+    public var searchCenterX: Double
+    public var searchCenterBottomY: Double
+    public var searchSvgSize: Double
+    public var avatarCenterX: Double
+    public var avatarCenterBottomY: Double
+    public var avatarDiameter: Double
+    public var avatarInitial: String
+    public var chiefRowTopY: Double
+    public var chiefRowHeight: Double
+    public var homeIconCenterX: Double
+    public var homeIconCenterY: Double
+    public var homeIconSvgSize: Double
+    public var chiefTextX: Double
+    public var webappRowTopY: Double
+    public var rowHeight: Double
+    public var rowGap: Double
+    public var rowFillLeftX: Double
+    public var rowFillWidth: Double
+    public var rowCornerRadius: Double
+    public var workspaceTextX: Double
+    public var titleFontSize: Double
+    public var titleFontFamily: String?
+
+    public init(
+        dividerX: Double,
+        sidebarWidth: Double,
+        toggleCenterX: Double,
+        toggleCenterY: Double,
+        toggleSvgSize: Double,
+        backCenterX: Double,
+        backCenterY: Double,
+        forwardCenterX: Double,
+        forwardCenterY: Double,
+        arrowSvgSize: Double,
+        plusCenterX: Double,
+        plusCenterY: Double,
+        plusSvgSize: Double,
+        searchCenterX: Double,
+        searchCenterBottomY: Double,
+        searchSvgSize: Double,
+        avatarCenterX: Double,
+        avatarCenterBottomY: Double,
+        avatarDiameter: Double,
+        avatarInitial: String,
+        chiefRowTopY: Double,
+        chiefRowHeight: Double,
+        homeIconCenterX: Double,
+        homeIconCenterY: Double,
+        homeIconSvgSize: Double,
+        chiefTextX: Double,
+        webappRowTopY: Double,
+        rowHeight: Double,
+        rowGap: Double,
+        rowFillLeftX: Double,
+        rowFillWidth: Double,
+        rowCornerRadius: Double,
+        workspaceTextX: Double,
+        titleFontSize: Double,
+        titleFontFamily: String?
+    ) {
+        self.dividerX = dividerX
+        self.sidebarWidth = sidebarWidth
+        self.toggleCenterX = toggleCenterX
+        self.toggleCenterY = toggleCenterY
+        self.toggleSvgSize = toggleSvgSize
+        self.backCenterX = backCenterX
+        self.backCenterY = backCenterY
+        self.forwardCenterX = forwardCenterX
+        self.forwardCenterY = forwardCenterY
+        self.arrowSvgSize = arrowSvgSize
+        self.plusCenterX = plusCenterX
+        self.plusCenterY = plusCenterY
+        self.plusSvgSize = plusSvgSize
+        self.searchCenterX = searchCenterX
+        self.searchCenterBottomY = searchCenterBottomY
+        self.searchSvgSize = searchSvgSize
+        self.avatarCenterX = avatarCenterX
+        self.avatarCenterBottomY = avatarCenterBottomY
+        self.avatarDiameter = avatarDiameter
+        self.avatarInitial = avatarInitial
+        self.chiefRowTopY = chiefRowTopY
+        self.chiefRowHeight = chiefRowHeight
+        self.homeIconCenterX = homeIconCenterX
+        self.homeIconCenterY = homeIconCenterY
+        self.homeIconSvgSize = homeIconSvgSize
+        self.chiefTextX = chiefTextX
+        self.webappRowTopY = webappRowTopY
+        self.rowHeight = rowHeight
+        self.rowGap = rowGap
+        self.rowFillLeftX = rowFillLeftX
+        self.rowFillWidth = rowFillWidth
+        self.rowCornerRadius = rowCornerRadius
+        self.workspaceTextX = workspaceTextX
+        self.titleFontSize = titleFontSize
+        self.titleFontFamily = titleFontFamily
+    }
+}
+
 @MainActor
 public extension ImmersiveOnboardingAppAdapter {
+    func splashSidebarMetricsData() -> Data? { nil }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] {
         daemon.store.workspaces.map { ImmersiveWorkspaceSummary(id: $0.id, displayName: $0.displayName) }
     }
@@ -283,19 +399,30 @@ public extension ImmersiveOnboardingAppAdapter {
         }
     }
 
-    func readAndResetDemoSettings(paths: [[String]]) async -> SettingsFileValues? {
+    /// Reads the person's values at `paths`, keeps them on disk (`store`), then clears them for the demo.
+    /// A snapshot an earlier walk left waiting (the app quit, crashed or updated mid-walk) is the
+    /// person's own and wins over this read, which would only see that walk's cleared values. Nothing
+    /// is cleared unless the snapshot is kept first.
+    func readAndResetDemoSettings(paths: [[String]], store: ImmersiveTourSettingsStore) async -> SettingsFileValues? {
         guard let settings,
               let vals = try? await settings.fileValues(at: SettingsController.pathsWritten(by: paths)) else {
             return nil
         }
+        let waiting = store.pending()
         let dirty = paths.filter { vals.values[$0] != nil || settings.snapshot.root.value(at: $0) != nil }
-        guard !dirty.isEmpty else { return nil }
+        guard !dirty.isEmpty else { return waiting }
+        if waiting == nil, !store.keep(vals) { return nil }
         try? await settings.setSettings(dirty.map { ($0, nil) }, by: .user)
-        return vals
+        return waiting ?? vals
     }
 
-    func restoreDemoSettings(_ snapshot: SettingsFileValues) async {
-        try? await settings?.restore(snapshot)
+    /// Writes `snapshot` back; the kept copy goes only once that landed (else the next launch retries).
+    func restoreDemoSettings(_ snapshot: SettingsFileValues, store: ImmersiveTourSettingsStore) async {
+        guard let settings else { return }
+        do {
+            try await settings.restore(snapshot)
+            store.clear()
+        } catch {}
     }
 
     func closeWorkspaces(_ ids: [String]) async {

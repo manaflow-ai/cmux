@@ -17,6 +17,9 @@ unset IOS_LIVE_SLOT IOS_LIVE_PERSON IOS_LIVE_LOCKED IOS_LIVE_MIN_FREE_GIB
 export IOS_LIVE_WARM_SLOTS=0
 mkdir -p "$HOME" "$WORK/bin"
 : >"$FAKE_LOG"
+# Three slots whatever the runner: slot_cap counts this machine's cores and RAM (a 4-core Linux runner holds one,
+# and the built-slot take below then found no slot 2); host.own.conf's count wins over it.
+mkdir -p "$IOS_LIVE_ROOT"; echo "slots=3" >"$IOS_LIVE_ROOT/host.own.conf"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
@@ -41,7 +44,7 @@ def dev(u):
     return devs[u]
 sub = a[0]
 if sub == "list":
-    if "runtimes" in a: print(json.dumps({"runtimes": [{"platform": "iOS", "isAvailable": True, "identifier": "rt.iOS-27-2"}]}))
+    if "runtimes" in a: print(json.dumps({"runtimes": [{"platform": "iOS", "isAvailable": True, "identifier": "rt.iOS-27-2", "version": "27.2", "supportedDeviceTypes": [{"name": "iPhone 17 Pro", "identifier": "dt.iPhone-17-Pro"}]}]}))
     elif "devicetypes" in a: print(json.dumps({"devicetypes": [{"name": "iPhone 17 Pro", "identifier": "dt.iPhone-17-Pro"}]}))
     elif "-j" in a: print(json.dumps({"devices": {"rt.iOS-27-2": [{"name": d["name"], "udid": u, "state": d["state"], "isAvailable": True} for u, d in devs.items()]}}))
     else:
@@ -252,6 +255,8 @@ case "$1" in
 esac
 FAKE
 echo 'let a = 1' >"$src/cmux-next-ios/A.swift"
+# has_live_code also wants the app's redraw hook in its sources (a checkout before live code has none).
+mkdir -p "$src/cmux-next-ios/App"; echo 'LiveCodeRedraw.install()' >"$src/cmux-next-ios/App/Live.swift"
 git -C "$src" init -q && git -C "$src" add -A && git -C "$src" commit -qm base
 base="$(git -C "$src" rev-parse HEAD)"
 echo 'let a = 2' >"$src/cmux-next-ios/A.swift"

@@ -29,7 +29,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 STUB_PY = ROOT / "tests/fixtures/model-stub/model_stub.py"
-JOURNEY_TS = ROOT / "scripts/cmux-next/cloud-journey.ts"
+CODEX_CONFIG = ROOT / "tests/fixtures/model-stub/codex_stub_config.py"
+GUEST_HOME = "/home/cmux"
 GUEST_DIR = "/home/cmux/.cmux"
 STUB_FILE = f"{GUEST_DIR}/proof-model-stub.py"
 SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
@@ -82,6 +83,22 @@ def bearer(claude: bool, login: str) -> str:
     return login if claude else json.loads(login)["tokens"]["access_token"]
 
 
+def browser_shell(browser_url: str) -> str:
+    """The shell that opens the page in the machine's browser and prints the title the browser rendered.
+
+    agent-browser when the machine has it; else the Chromium every Cloud machine ships (/usr/local/bin/chromium-browser,
+    headless). Run 48136781935 prod: the machine profile has no agent-browser (`agent-browser: not found`), so the
+    stub's turn read no page and the proof failed on "no browser navigation and page readback" with every step ok.
+    The page's title only: example.com has no h1 any more (2026-12-08). A browser that never ran prints no title and
+    exits non-zero, so the proof still fails on it."""
+    url = shlex.quote(browser_url)
+    return (f"u={url}; if command -v agent-browser >/dev/null 2>&1; then "
+            "agent-browser open \"$u\" >/dev/null && agent-browser get title; "
+            "else d=$(mktemp -d) && dom=$(chromium-browser --headless=new --disable-gpu --user-data-dir=\"$d\" "
+            "--dump-dom \"$u\" 2>/dev/null | tr '\\n' ' '); rm -rf \"$d\"; "
+            "printf '%s\\n' \"$dom\" | grep -o '<title>[^<]*' | sed 's/^<title>//' | head -n 1 | grep .; fi")
+
+
 def script(browser_url: str, marker: str, folder_file: str | None,
            empty_file: str | None = None, empty_word: str | None = None) -> dict:
     """The turn a real agent makes for the proof's prompt, as stub steps: the folder's file read by shell (Claude's
@@ -99,11 +116,9 @@ def script(browser_url: str, marker: str, folder_file: str | None,
         steps.append({"shell": f"printf '%s\\n' {shlex.quote(empty_word or '')} > {shlex.quote(empty_file)} && "
                                "grep -q 'is a live projection' <<'CMUX_THIS_FOLDER'\n{{result.1}}\nCMUX_THIS_FOLDER\n"
                                "[ $? -eq 0 ] && echo projected=true || echo projected=false"})
-    url = shlex.quote(browser_url)
-    steps.append({"shell": f"agent-browser open {url} >/dev/null && agent-browser get title && agent-browser get text h1"})
+    steps.append({"shell": browser_shell(browser_url)})
     b = len(steps) - 1
-    reply = (f"{marker} title={{{{result.{b}~^\\s*([^\\n]*?)\\s*\\n}}}}"
-             f" h1={{{{result.{b}~\\n\\s*([^\\n]*?)\\s*$}}}}")
+    reply = f"{marker} title={{{{result.{b}~^\\s*([^\\n]*?)\\s*\\n}}}}"
     if folder_file:
         reply += " folder={{result.0~(folder[0-9a-f]+)}}"
     if empty_file:
@@ -113,11 +128,9 @@ def script(browser_url: str, marker: str, folder_file: str | None,
 
 
 def codex_config_program() -> str:
-    """cloud-journey.ts CODEX_STUB_CONFIG, read from there so the journey and the proof point Codex the same way."""
-    m = re.search(r"export const CODEX_STUB_CONFIG = String\.raw`(.*?)`;", JOURNEY_TS.read_text(encoding="utf-8"), re.S)
-    if not m:
-        raise RuntimeError("cloud-journey.ts has no CODEX_STUB_CONFIG")
-    return m.group(1)
+    """cloud-journey.ts CODEX_STUB_CONFIG: the program it reads (tests/fixtures/model-stub/codex_stub_config.py), so the
+    journey, the move matrix and the proof point Codex the same way."""
+    return CODEX_CONFIG.read_text(encoding="utf-8").rstrip()
 
 
 # cloud-journey.ts claudeStubSettingsProgram's effect: Claude Code's settings.json env points it at the stub (settings
@@ -137,6 +150,9 @@ CLAUDE_SETTINGS_PROGRAM = "\n".join([
     "c.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]",
     "if len(sys.argv) > 2 and sys.argv[2]:",
     "    c['env']['ANTHROPIC_API_KEY'] = sys.argv[2]",
+    # Cloud v2 hands each session the model route's ANTHROPIC_AUTH_TOKEN (cloud-ts model-route.ts routeEnv); settings
+    # env wins over it, so the stub gets the made-up login and the route token goes nowhere.
+    "    c['env']['ANTHROPIC_AUTH_TOKEN'] = sys.argv[2]",
     f"    d = pathlib.Path({CLAUDE_CHOICE_DIR!r})",
     "    d.mkdir(parents=True, exist_ok=True)",
     "    (d / 'claude').write_text('own\\n')",
@@ -144,6 +160,25 @@ CLAUDE_SETTINGS_PROGRAM = "\n".join([
     "p.write_text(json.dumps(c))",
     "print('settings.json base URL: http://127.0.0.1:' + sys.argv[1])",
 ])
+
+
+def set_guest_home(home: str) -> None:
+    """Point every guest path at HOME: a Cloud v2 machine's home is the one its `cloud exec` says (`$HOME`), not
+    always the first Cloud's /home/cmux."""
+    global GUEST_HOME, GUEST_DIR, STUB_FILE, SCRIPT_FILE, LOG_FILE, READY_FILE, CLAUDE_CHOICE_DIR
+    global CLAUDE_SETTINGS_PROGRAM, LOG_COMMAND
+    home = home.rstrip("/") or "/"
+    if not home.startswith("/") or any(ch in home for ch in "'\"\\\n"):
+        raise ValueError(f"not a guest home: {home!r}")
+    CLAUDE_SETTINGS_PROGRAM = CLAUDE_SETTINGS_PROGRAM.replace(GUEST_HOME + "/", home + "/")
+    GUEST_HOME = home
+    GUEST_DIR = f"{home}/.cmux"
+    STUB_FILE = f"{GUEST_DIR}/proof-model-stub.py"
+    SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
+    LOG_FILE = f"{GUEST_DIR}/proof-model-stub.log"
+    READY_FILE = f"{GUEST_DIR}/proof-model-stub.ready"
+    CLAUDE_CHOICE_DIR = f"{home}/.config/cmux/agent-auth"
+    LOG_COMMAND = f"cat {shlex.quote(LOG_FILE)} 2>/dev/null; true"
 
 
 # acpmux's claude_token.add asks Anthropic about a pasted Claude token and refuses one it does not know, as it does
@@ -187,7 +222,21 @@ def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen 
     return None, "", f"the check stub wrote no port in {wait_s:.0f} s{stderr_tail()}"
 
 
-def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") -> str:
+# The machine's daemon sets the start's team route and delivered login aside while this file names a loopback stub
+# (acpmux key_check.rs CI_MODEL_STUB_FILE, under CLAUDE_CHOICE_DIR; a test pins the two): the app picks the team
+# route itself for a team account, so without it both agents' made-up logins went to the Cloud service and to
+# ChatGPT (401, the stub logged no request) however settings.json and the `own` choice pointed.
+CI_MODEL_STUB_FILE = "ci-model-stub"
+
+
+def ci_marker_command(port: str) -> str:
+    """Shell that writes the CI model stub marker for PORT (a number, or "$port" expanded by the shell)."""
+    path = shlex.quote(CLAUDE_CHOICE_DIR + "/" + CI_MODEL_STUB_FILE)
+    return (f"mkdir -p {shlex.quote(CLAUDE_CHOICE_DIR)} && "
+            f"printf 'http://127.0.0.1:%s\\n' \"{port}\" > {path}")
+
+
+def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "", codex_auth: str = "") -> str:
     """One shell command for `cmux cloud exec`: write the stub and its script, start it on a free loopback port, check
     it answers with NONCE, and point the agent at it (Claude Code's settings.json ANTHROPIC_BASE_URL, or the journey's
     Codex model provider). CLAUDE_KEY, a made-up login (claude_login), becomes the machine's own Claude key
@@ -195,6 +244,8 @@ def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") 
     "stub-ready PORT"."""
     if claude_key and not claude_key.startswith(CLAUDE_LOGIN_PREFIX):
         raise ValueError("install_command takes only the model stub's made-up Claude login")
+    if codex_auth and "proofstub" not in json.loads(codex_auth)["tokens"]["access_token"]:
+        raise ValueError("install_command takes only the model stub's made-up Codex login")
     stub_b64 = base64.b64encode(STUB_PY.read_bytes()).decode()
     script_b64 = base64.b64encode(json.dumps(turn).encode()).decode()
     q = shlex.quote
@@ -213,7 +264,13 @@ def install_command(claude: bool, nonce: str, turn: dict, claude_key: str = "") 
         f"if [ -z \"$port\" ] || ! curl -fsS -m 3 \"http://127.0.0.1:$port/__stub/info\" | grep -q {q(nonce)}; then "
         f"echo stub-down; tail -5 {q(LOG_FILE + '.out')}; exit 1; fi; "
         f"python3 {q(GUEST_DIR + '/proof-model-stub-point.py')} \"$port\""
-        f"{' ' + q(claude_key) if claude and claude_key else ''}; "
+        f"{' ' + q(claude_key) if claude and claude_key else ''}"
+        f"{' ' + q(GUEST_HOME + '/.codex/config.toml') if not claude else ''}; "
+        # Cloud v2 sends a Codex start no login of the Mac's (--no-model-login): the made-up ChatGPT sign-in is the
+        # machine's own, so `requires_openai_auth` sends it to the stub, and the verdict finds it there.
+        + (f"mkdir -p {q(GUEST_HOME + '/.codex')} && umask 077 && printf %s {q(base64.b64encode(codex_auth.encode()).decode())}"
+           f" | base64 -d > {q(GUEST_HOME + '/.codex/auth.json')}; " if not claude and codex_auth else "")
+        + f"{ci_marker_command('$port')}; "
         f"echo \"stub-ready $port\""
     )
 
@@ -226,7 +283,7 @@ def keep_command(port: str, claude_key: str = "") -> str:
     had no such step: run 47475882771's turn went to the Cloud edge with the made-up login ("401 OAuth access token
     is invalid") and the stub logged no request."""
     q = shlex.quote
-    settings = "/home/cmux/.claude/settings.json"
+    settings = f"{GUEST_HOME}/.claude/settings.json"
     check = ("import json,sys; c=json.load(open(sys.argv[1])); "
              "sys.exit(0 if (c.get('env') or {}).get('ANTHROPIC_BASE_URL') == 'http://127.0.0.1:' + sys.argv[2] else 1)")
     own = f" && grep -qx own {q(CLAUDE_CHOICE_DIR + '/claude')} 2>/dev/null" if claude_key else ""

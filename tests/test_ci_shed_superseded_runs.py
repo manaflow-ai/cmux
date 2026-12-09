@@ -102,6 +102,15 @@ class VerdictTests(unittest.TestCase):
         for name in ("Nightly NEXT", "Dev build", "Promote", "Release", "Publish"):
             self.assertEqual(why(run(**base, name=name)), "keep:protected-workflow", name)
 
+    def test_base_range_workflows_keep_each_push_until_their_next_success(self):
+        base = dict(head_branch="feat-cmux-next", event="push")
+        for path in shed.BASE_RANGE_PATHS:
+            old = run(**base, path=path, created_at="2026-12-07T20:02:17Z")
+            newer = run(**base, path=path, head_sha="later", created_at="2026-12-07T20:03:42Z")
+            self.assertEqual(why(old, [newer]), "keep:answers-every-push-since", path)
+            # Range coverage only applies to the base branches whose later pushes it covers.
+            self.assertEqual(why(run(event="push", path=path)), "superseded", path)
+
 
     def test_a_path_filtered_base_run_is_kept_until_its_own_workflow_runs_again(self):
         # 2026-11-29: cmux-mobile-ffi.yml runs only on its paths, so its runs are almost never at the tip. Each
@@ -252,8 +261,24 @@ class BaseStartedTests(unittest.TestCase):
     47513346798 shed it as superseded-base; the newer run met the same end, so base had no backend verdict."""
 
     def backend(self, **over):
-        return run(**{"head_branch": "feat-cmux-next", "event": "push", "status": "in_progress", "name": "backend",
-                      "path": ".github/workflows/backend.yml", **over})
+        # A base push workflow with no push group of its own; backend.yml itself is now kept outright (below).
+        return run(**{"head_branch": "feat-cmux-next", "event": "push", "status": "in_progress", "name": "rust workspaces",
+                      "path": ".github/workflows/rust-workspaces.yml", **over})
+
+    def test_backend_push_runs_are_kept_even_when_no_job_has_a_runner(self):
+        """2026-12-06 00:33Z to 02:26Z: cmux-linux wait was about 9 min, pushes landed every few minutes, and each
+        backend.yml push run (47598225414 by the 02:33Z sweep) was shed with every job still queued. backend.yml's push
+        concurrency group already keeps one running and the newest pending."""
+        for status in ("queued", "in_progress"):
+            r = run(head_branch="feat-cmux-next", event="push", status=status, name="backend",
+                    path=".github/workflows/backend.yml")
+            jobs = {r["id"]: [job(name="workerd-changes"), job(name="api-workerd-scope")]}
+            self.assertEqual(shed.verdict(r, REPO, TIPS, jobs, shed.newest_base_runs([r, newer_push(r)])),
+                             "keep:coalesces-its-own-pushes", status)
+            picks, _ = shed.plan([r, newer_push(r)], REPO, TIPS, 10, jobs)
+            self.assertEqual(picks, [], status)
+        lane = run(head_branch="feature", event="push", status="queued", name="backend", path=".github/workflows/backend.yml")
+        self.assertEqual(why(lane), "superseded")
 
     def test_a_base_push_run_with_a_finished_job_is_kept_behind_a_newer_push(self):
         r = self.backend()
@@ -364,7 +389,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_runs_on_owned_label_never_blacksmith_or_hosted(self):
         runs_on = self.job["runs-on"]
-        self.assertEqual(runs_on, "cmux-gcp-pr-control-jit-x64")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
+        self.assertEqual(runs_on, "cmux-need-gate-control")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
         self.assertNotIn("vars.", runs_on)
         for bad in ("blacksmith", "ubuntu-", "RUNNER_POOLS", "LINUX_RUNNER", "cmux-fleet-linux"):
             self.assertNotIn(bad, runs_on)
