@@ -92,14 +92,14 @@ class PublishedInTests(unittest.TestCase):
         line = module.build_line("v1", "https://x", "a" * 40)
         noted = {"id": 1, "body": module.updated_body(None, line)}
         argv = ["published_in_comments.py", "--repo", "o/r", "--since", "s", "--head", "a" * 40, "--name", "v1", "--url", "https://x"]
+        events = []
         with mock.patch.object(sys, "argv", argv), \
-                mock.patch.object(module, "git_subjects", return_value=["fix: new (#2)", "fix: old (#1)"]), \
+                mock.patch.object(module, "git_subjects", return_value=["fix: old (#1)", "fix: new (#2)"]), \
                 mock.patch.object(module, "existing_comments", return_value=({1: noted}, set())), \
-                mock.patch.object(module, "gh") as gh, \
-                mock.patch.object(module.time, "sleep") as sleep:
+                mock.patch.object(module, "gh", side_effect=lambda *args, **kwargs: events.append(args[-1])), \
+                mock.patch.object(module.time, "sleep", side_effect=lambda seconds: events.append("sleep")):
             self.assertEqual(module.main(), 0)
-        self.assertEqual(gh.call_count, 1, "only #2 is written")
-        self.assertEqual(sleep.call_count, 1, "the already-noted #1 does not pause")
+        self.assertEqual(events, ["repos/o/r/issues/2/comments", "sleep"], "the already-noted #1 neither writes nor pauses; the write to #2 does")
 
 
 if __name__ == "__main__":
