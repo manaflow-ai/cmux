@@ -97,6 +97,10 @@ final class ChatScrollBench: NSObject {
         /// bottom) in one frame and held there (the `knob` pass): the list is put at that share
         /// of its length, as the system's drag of the indicator does.
         case knob(place: CGFloat)
+        /// A finger dragging the scroll indicator across the track, from `from` to `to` in
+        /// `over` seconds at the display's rate, and held at `to` (the `knobsweep` pass): what the
+        /// finger passes on the way is what a person's drag asks the list for.
+        case sweep(from: CGFloat, to: CGFloat, over: Double)
     }
 
     private struct Step {
@@ -443,6 +447,27 @@ final class ChatScrollBench: NSObject {
                 steps += [
                     Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 60),
                     Step(pass: name, name: "pauseAfterJumpToTop", drive: .rest, seconds: 2),
+                    Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
+            if name == "knobsweep" {
+                // A continuous drag of the indicator (the finger passes every place on the way,
+                // 2,000 turns, a turn streaming): from the newest turns to the first, back, and
+                // across, each at the speed of a quick drag (1.2 s end to end) and a slow one (4 s).
+                steps += [
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1, quiet: true),
+                ]
+                let legs: [(CGFloat, CGFloat, Double)] = [(1, 0, 1.2), (0, 1, 1.2), (1, 0.15, 4), (0.15, 0.8, 4), (0.8, 0.35, 1.2), (0.35, 0.02, 4)]
+                for (index, leg) in legs.enumerated() {
+                    steps.append(Step(pass: name, name: "sweep\(index)From\(Int(leg.0 * 100))To\(Int(leg.1 * 100))",
+                                      drive: .sweep(from: leg.0, to: leg.1, over: leg.2), seconds: 30))
+                    steps.append(Step(pass: name, name: "restAfterSweep\(index)", drive: .rest, seconds: 1.5))
+                }
+                steps += [
                     Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
                     Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
                 ]
@@ -822,6 +847,57 @@ final class ChatScrollBench: NSObject {
                 NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": on])
             }
             if on, store.isRunning, elapsed > 1 { done = true }
+        case .sweep(let from, let to, let over):
+            let shown = rows.filter { $0.drawn && $0.frame.maxY - offset > bandTop + 1 && $0.frame.minY - offset < bandBottom - 1 }
+            guard let knob = list.knob, knob.isOn else { done = true; break }
+            if !jumped {
+                jumped = true
+                jumpAt = now
+                landRun = 0
+                landAt = nil
+                checksAnchors = false
+                beginDrag(scrollView, list)
+                knob.holdForBench(at: from)
+            }
+            let share = min(1, (now - jumpAt) / over)
+            if share < 1 {
+                knob.moveForBench(to: from + (to - from) * CGFloat(share))
+            } else {
+                if landRun == 0 && landAt == nil { knob.moveForBench(to: to) }
+                if shown.isEmpty || !list.placeSettled {
+                    checksAnchors = false
+                    landRun = 0
+                    landAt = nil
+                } else {
+                    // Time to rows from the finger's arrival at `to`.
+                    if landRun == 0 { landAt = (now - jumpAt - over) * 1000 }
+                    landRun += 1
+                }
+                if landRun >= 45 {
+                    stats.landMs = landAt
+                    done = true
+                }
+            }
+            if done {
+                knob.releaseForBench()
+                let track = Double(maxOffset - minOffset)
+                var at = track > 0 ? Double(offset - minOffset) / track : 0
+                if let geometry = list.placeGeometry() { at = Double(min(max(geometry.place, 0), 1)) }
+                var out: [String: Any] = ["asked": num(Double(to), 3), "indicator": num(at, 4), "landed": stats.landMs != nil,
+                                          "from": num(Double(from), 2), "over": num(over, 1), "mode": Self.indicatorName(list),
+                                          "turnsBefore": list.placeTurns.older, "turnsAfter": list.placeTurns.newer,
+                                          "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk, "inList": list.layout.items.count]
+                if let ms = stats.landMs { out["landMs"] = num(ms, 0) }
+                let history = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_HISTORY"] ?? "") ?? 0
+                if history > 0, let top = shown.min(by: { $0.frame.minY < $1.frame.minY }), let turnID = list.row(top.id)?.turnID {
+                    let number = Self.historyNumber(turnID) ?? history
+                    let turnPlace = Double(min(number, history)) / Double(history)
+                    out["turn"] = number
+                    out["turnPlace"] = num(turnPlace, 4)
+                    out["errorPct"] = num(abs(turnPlace - at) * 100, 2)
+                }
+                stats.knob = out
+            }
         case .knob(let place):
             // Rows drawn between the header and the composer: the place shows.
             let shown = rows.filter { $0.drawn && $0.frame.maxY - offset > bandTop + 1 && $0.frame.minY - offset < bandBottom - 1 }

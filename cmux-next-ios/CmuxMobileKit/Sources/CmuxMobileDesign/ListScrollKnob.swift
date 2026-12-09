@@ -376,6 +376,26 @@ extension ListScrollKnob {
         place()
     }
 
+    /// The bench's finger, held on the indicator, is at `share` of its travel now: as `pressed`
+    /// does for each move of a finger on it.
+    public func moveForBench(to share: CGFloat) {
+        guard isOn, drag != nil, let geometry = geometry?(), geometry.scrolls else { return }
+        let top = ListPlaceGeometry.pad + min(max(share, 0), 1) * geometry.travel
+        drag = (0, top)
+        let at = geometry.place(barTop: top)
+        if scrubs {
+            lastPlace = at
+            scrubbed?(at)
+            if abs(at - armedPlace) > Self.restless {
+                armedPlace = at
+                armDwell()
+            }
+        } else {
+            seek?(at)
+        }
+        place()
+    }
+
     /// That finger lifts.
     public func releaseForBench() {
         guard drag != nil else { return }
