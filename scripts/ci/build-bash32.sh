@@ -47,7 +47,10 @@ cd "$work/bash-$version"
 flags="-O2 -std=gnu89 -fcommon -w"
 CFLAGS="$flags" CFLAGS_FOR_BUILD="$flags" ./configure --quiet --prefix="$dest" \
   --without-bash-malloc --disable-readline --disable-history >/dev/null
-make -s -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" CFLAGS_FOR_BUILD="$flags" bash >/dev/null
+# One job: bash 3.2's Makefile is not parallel-safe. Under -j96 its rules
+# raced (version.h: mv cannot stat newversion.h; builtext.h: mkbuiltins
+# Text file busy), failing cmux#78690's parse job.
+make -s CFLAGS_FOR_BUILD="$flags" bash >/dev/null
 mkdir -p "$dest/bin"
 cp bash "$dest/bin/bash"
 "$dest/bin/bash" -c 'echo "built bash $BASH_VERSION"'

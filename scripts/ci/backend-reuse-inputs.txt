@@ -6,7 +6,6 @@
 # A workspace of backend/package.json.
 workers/cmux-vm/sdk
 # Fixtures and vectors the API tests read from the trees that own them.
-cmux-tui/crates/cmux-auto-session/fixtures/conformance.json
 cmux-tui/crates/cmux-transport/tests/vectors/relay-frames.json
 cmux-tui/crates/cmux-cloud-wire/src/generated
 schemas/link-token

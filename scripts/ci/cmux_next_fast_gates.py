@@ -1035,7 +1035,7 @@ TS_WORKSPACES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     "backend": ("backend", ("bun install --frozen-lockfile",), "bun run typecheck",
                 ("clients/ts/", "workers/cmux-vm/sdk/", "workers/cmux-vm/src/", "cmux-next-ios/backend/src/",
                  "libs/integrations-core/", "libs/svix-webhook/", "libs/vm-instance-identity/",
-                 "cmux-tui/crates/cmux-transport/tests/vectors/", "cmux-tui/crates/cmux-auto-session/fixtures/")),
+                 "cmux-tui/crates/cmux-transport/tests/vectors/")),
     "cmux-next-ios-backend": ("cmux-next-ios/backend", ("bun install --frozen-lockfile",), "bun run typecheck",
                               ("cmux-tui/crates/cmux-transport/tests/vectors/",)),
     "cmux-tui-bindings-ts": ("cmux-tui/bindings/typescript", ("npm ci --no-audit --no-fund",),

@@ -206,6 +206,7 @@ def _without_slash_comments(text: str) -> str:
 _NON_RUNNING_FILES = frozenset({
     ".gitattributes",
     ".github/CODEOWNERS",
+    ".github/ci-infra.manifest", ".github/ci-infra.pin",  # #76297: the infra copy's digests and pin, never run
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     ".github/ISSUE_TEMPLATE/config.yml",
     ".github/ISSUE_TEMPLATE/feature_request.yml",
@@ -226,6 +227,7 @@ _NON_RUNNING_FILES = frozenset({
     ".github/golden-inputs.json",
     ".github/hourly-full-tier.json",
     ".github/ios-review-gate-devices.json",
+    ".github/job-size-classes.json",
     ".github/labels.json",
     ".github/language-boundaries.toml",
     # The nightly macOS VM matrix's pool by runner label (#73944): nightly_runner_preflight.py reads it.
@@ -241,11 +243,14 @@ _NON_RUNNING_FILES = frozenset({
     ".github/piece-swap.json",
     ".github/post-merge-batch.json",
     ".github/post-merge-checks.json",
+    ".github/pr-slow-checks.json",
     ".github/release-thanks.json",
     ".github/review-fabric-policy.json",
+    ".github/runner-vocabulary.json",
     ".github/runners.json",
     ".github/rust-workspaces.toml",
     ".github/single-host-fallbacks.json",
+    ".github/sparse-checkout-default-path.json",
     ".github/standalone-files.json",
     ".github/swift-warning-budget.tsv",
     ".github/warm-sources.json",
@@ -644,9 +649,8 @@ def _is_docs_table(path: str) -> bool:
 
 
 def _is_run_request_file(path: str) -> bool:
-    """A `.github/NAME/request` file: prose whose edit triggers a workflow through its `paths:` filter, never run.
-    Every one had to be listed in _NON_RUNNING_FILES by hand; #70854's cloud-prod-test-sweep/request was not, and
-    test_every_github_file_is_placed_by_the_helper_walk went red on the base."""
+    """A `.github/NAME/request` file: prose whose edit triggers a workflow by its `paths:` filter, never run. Each was
+    listed by hand; #70854's cloud-prod-test-sweep/request was not, and the helper walk test went red on the base."""
     parts = path.split("/")
     return len(parts) == 3 and parts[0] == ".github" and parts[2] == "request"
 
@@ -673,20 +677,16 @@ def referrer_role(path: str) -> Optional[str]:
     if path.startswith(".github/workflows/"):
         return "workflow"
     if path == "ci/steps.toml" or _is_step_file(path):
-        # The CI v2 step table: pr-pipeline.yml runs its steps, routed by their
-        # own `inputs`, outside ci.yml's call tree, so a dead end like that
-        # workflow. Its path lists named helpers and made them every area.
-        # A `ci/steps.d/NAME.toml` file is one step of that table
-        # (scripts/ci/ci_steps.py ENTRIES), run the same way.
+        # The CI v2 step table (and its ci/steps.d/NAME.toml steps, scripts/ci/ci_steps.py ENTRIES): pr-pipeline.yml
+        # runs them by their own `inputs` outside ci.yml's call tree: a dead end. Its path lists made helpers every area.
         return "workflow"
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"
     if path in _NON_RUNNING_FILES:
         return "data"
     if path.startswith("ci/steps.d/") and path.endswith(".reads"):
-        # A step's generated input list (#75289: `inputs_from`, derived from the crate graph): paths and prose,
-        # never run. Its header names the script the step runs (cmux-next-member-tests.sh), which made that
-        # script, and every helper it reaches, every area.
+        # A step's generated input list (#75289: `inputs_from`, from the crate graph): paths and prose, never run. Its
+        # header names cmux-next-member-tests.sh, which made that script, and every helper it reaches, every area.
         return "data"
     if _is_run_request_file(path):
         return "data"
