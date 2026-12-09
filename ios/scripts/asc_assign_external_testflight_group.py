@@ -348,11 +348,33 @@ def _group_has_build(token: str, group_id: str, build_id: str) -> bool:
     return any(item.get("id") == build_id for item in relationships)
 
 
-def _assign_build(token: str, group_id: str, build_id: str) -> None:
+def _assign_build(token: str, group_id: str, build_id: str) -> tuple[int, dict]:
     payload = {"data": [{"type": "builds", "id": build_id}]}
-    status, body = _request(token, "POST", f"/v1/betaGroups/{group_id}/relationships/builds", payload)
-    if status not in (200, 201, 204):
-        raise RuntimeError(f"assign build HTTP {status} (code={_asc_error_code(body)})")
+    return _request(token, "POST", f"/v1/betaGroups/{group_id}/relationships/builds", payload)
+
+
+def _assign_build_once_settled(group_id: str, build_id: str, deadline: float, poll_seconds: int) -> bool:
+    """Assign the build; True when this call assigned it, False when it was already assigned.
+
+    App Store Connect can report a build VALID a little before the group's builds
+    relationship accepts it, answering 404 NOT_FOUND. Retry that one answer until the
+    deadline, re-checking the group first; every other failure stops at once.
+    """
+    while True:
+        token = _token()
+        status, body = _assign_build(token, group_id, build_id)
+        if status in (200, 201, 204):
+            return True
+        code = _asc_error_code(body)
+        if status != 404 or code != "NOT_FOUND" or time.time() >= deadline:
+            raise RuntimeError(f"assign build HTTP {status} (code={code})")
+        print(
+            f"asc_assign_external_testflight_group: assign got HTTP 404 NOT_FOUND; "
+            f"retrying in {max(1, poll_seconds)}s"
+        )
+        time.sleep(max(1, poll_seconds))
+        if _group_has_build(_token(), group_id, build_id):
+            return False
 
 
 def _submit_beta_review(token: str, build_id: str) -> None:
@@ -613,10 +635,10 @@ def main() -> int:
                 f"{_describe_group(target_group)}"
             )
             continue
-        token = _token()
-        _assign_build(token, target_group["id"], build_id)
+        assigned = _assign_build_once_settled(target_group["id"], build_id, deadline, args.poll_seconds)
         print(
-            f"asc_assign_external_testflight_group: assigned build {args.build_number} to "
+            f"asc_assign_external_testflight_group: {'assigned' if assigned else 'found already assigned'} "
+            f"build {args.build_number} to "
             f"{_describe_group(target_group)}"
         )
 

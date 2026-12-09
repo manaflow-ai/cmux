@@ -247,11 +247,9 @@ def _group_has_build(token: str, group_id: str, build_id: str) -> bool:
     return any(item.get("id") == build_id for item in relationships)
 
 
-def _assign_build(token: str, group_id: str, build_id: str) -> None:
+def _assign_build(token: str, group_id: str, build_id: str) -> tuple[int, dict]:
     payload = {"data": [{"type": "builds", "id": build_id}]}
-    status, body = _request(token, "POST", f"/v1/betaGroups/{group_id}/relationships/builds", payload)
-    if status not in (200, 201, 204):
-        raise RuntimeError(f"assign build HTTP {status} (code={_asc_error_code(body)})")
+    return _request(token, "POST", f"/v1/betaGroups/{group_id}/relationships/builds", payload)
 
 
 def _write_state(state_out: str, state: str) -> None:
@@ -326,8 +324,30 @@ def main() -> int:
         _write_state(args.state_out, "already_assigned")
         return 0
 
-    token = _token()
-    _assign_build(token, target_group["id"], build_id)
+    # App Store Connect can report a build VALID a little before the group's builds
+    # relationship accepts it, answering 404 NOT_FOUND. Retry that one answer until the
+    # deadline, re-checking the group first; every other failure stops at once.
+    while True:
+        token = _token()
+        status, body = _assign_build(token, target_group["id"], build_id)
+        if status in (200, 201, 204):
+            break
+        code = _asc_error_code(body)
+        if status != 404 or code != "NOT_FOUND" or time.time() >= deadline:
+            raise RuntimeError(f"assign build HTTP {status} (code={code})")
+        print(
+            f"asc_assign_internal_testflight_group: assign build {args.build_number} got HTTP 404 "
+            f"NOT_FOUND; retrying in {max(1, args.poll_seconds)}s"
+        )
+        time.sleep(max(1, args.poll_seconds))
+        token = _token()
+        if _group_has_build(token, target_group["id"], build_id):
+            print(
+                f"asc_assign_internal_testflight_group: build {args.build_number} already assigned to "
+                f"{_describe_group(target_group)}"
+            )
+            _write_state(args.state_out, "already_assigned")
+            return 0
     print(
         f"asc_assign_internal_testflight_group: assigned build {args.build_number} to "
         f"{_describe_group(target_group)}"
