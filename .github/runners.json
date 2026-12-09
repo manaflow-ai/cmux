@@ -609,7 +609,6 @@
     },
     "nightly.yml#visual-gate-nightly": "apple-gui",
     "nightly.yml#nightly-next-prebuild": "apple-app-build",
-    "nightly.yml#nightly-next-build": "apple-app-build",
     "relay-publish-npm.yml#smoke": {
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."

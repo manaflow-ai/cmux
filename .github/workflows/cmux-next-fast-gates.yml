@@ -1596,8 +1596,7 @@ jobs:
           # The same key as cmux-tui-spec.yml's clippy job computes.
           inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
-          # The checkout and CARGO_HOME, both in cargo's fingerprints (tests/test_r2_cargo_key_cargo_home.py).
-          workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           {
             echo "target-prefix=cmux-tui-spec-clippy-cargo-v2-$workspace-"
             echo "target-key=cmux-tui-spec-clippy-cargo-v2-$workspace-$inputs"
@@ -1726,10 +1725,7 @@ jobs:
           echo "gib=$gib" >> "$GITHUB_OUTPUT"
           minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25
           target="${CLIPPY_SEED_DIR:-cmux-tui/target}"
-          # A seed that hit its own bound leaves no target at all: find then exits 1, and under the step's `bash -e` with
-          # pipefail the assignment ended the step before it wrote `minutes`, so the cold compile ran at the 25-min
-          # default instead of its +20 and timed out with no compile error. A missing target is the coldest one: 0.
-          fingerprints="$( { find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null || true; } | wc -l | tr -d ' ')"
+          fingerprints="$(find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null | wc -l)"
           warmth="warm ($fingerprints fingerprints)"
           if (( fingerprints < 200 )); then minutes=$(( minutes + 20 )); warmth="cold ($fingerprints fingerprints): +20 min"; fi
           (( minutes <= 60 )) || minutes=60
