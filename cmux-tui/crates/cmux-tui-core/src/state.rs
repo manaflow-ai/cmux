@@ -183,6 +183,7 @@ pub(crate) mod values;
 mod window_record_damaged_tests;
 #[cfg(test)]
 mod window_record_limit_tests;
+pub(crate) mod window_record_list;
 #[cfg(test)]
 mod window_record_paged_parts_tests;
 pub(crate) mod window_record_parts;
@@ -193,6 +194,8 @@ pub(crate) mod window_record_patch;
 mod window_record_patch_tests;
 pub(crate) mod window_record_route;
 pub(crate) mod window_record_store;
+#[cfg(test)]
+mod window_record_unreadable_tests;
 pub(crate) mod window_records;
 pub(crate) mod workspace;
 pub(crate) mod workspace_checklist;

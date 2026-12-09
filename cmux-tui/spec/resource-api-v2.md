@@ -409,6 +409,11 @@ the list `part` as its `record` (an array of keys for `workspace_keys`, an
 object for `selected_tabs`) and `parts_next`, the key to pass as `after`, or null
 at the end. A record put whole is still at most 1 MiB, and is written whole.
 
+A stored record the daemon cannot read (its text is not JSON, or a column
+holds another type than the daemon writes) is left out of
+`window_record.list` and of the session snapshot's `window_records`; the
+other records answer. A request that names that record is refused.
+
 With `window-record-patch-v2` a record has two more lists, `focused_panes`
 (workspace key to the pane last focused in it) and `workspace_machines`
 (workspace key to its machine, for a workspace that is not on this Mac). A
