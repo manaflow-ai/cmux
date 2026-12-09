@@ -349,11 +349,12 @@ await requireBrowserLane("agent-pane-switch-composer-still.test.ts", async () =>
     expect(bad).toEqual([]);
   });
 
+  const SEEDED_TEXT = "Seeded draft line one\n\nline two\n\nline three\n\nline four";
   /// A chat this page never showed, with a several-line draft and a chip saved in acpmux.
   const seeded = chat("0190a000-0000-7000-8000-0000000001a4", "Seeded draft", "Seed ready.", 6, "default");
   const seed = (withChip: boolean) => {
     chats.set(seeded.listed.sessionId, seeded);
-    drafts.set(seeded.listed.sessionId, "Seeded draft line one\n\nline two\n\nline three\n\nline four");
+    drafts.set(seeded.listed.sessionId, SEEDED_TEXT);
     chips.set(
       seeded.listed.sessionId,
       withChip ? [{ id: "chip-1", kind: "text", name: "notes.txt", mimeType: "text/plain", size: 11, text: "hello notes" }] : [],
@@ -390,6 +391,10 @@ await requireBrowserLane("agent-pane-switch-composer-still.test.ts", async () =>
     await open(page, SHORT, "Docs updated.");
     // Each chat shown once first: the page has read both chats' drafts and chips.
     await switchFrames(page, seeded.listed.sessionId, "Docs updated.", "Seed ready.", 2500);
+    // The draft read ahead of the switch is acpmux's, shown once: never doubled by the composer's own read.
+    expect(await page.locator(COMPOSER_EDITOR).first().innerText()).toContain("line four");
+    expect(drafts.get(seeded.listed.sessionId)).toBe(SEEDED_TEXT);
+    expect((await page.locator(COMPOSER_EDITOR).first().innerText()).split("Seeded draft line one").length).toBe(2);
     await switchFrames(page, SHORT.listed.sessionId, "Seed ready.", "Docs updated.", 2500);
     const bad: string[] = [];
     for (let round = 0; round < 3; round++) {

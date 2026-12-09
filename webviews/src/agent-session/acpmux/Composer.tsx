@@ -1311,14 +1311,22 @@ function ComposerFrame({
     // The held prompt is the relaunch copy's (chatSnapshot/restoredDraft.ts), acpmux's draft as last seen, not text to merge: untouched, acpmux's draft replaces it; typed on while acpmux still holds that draft, typed text stays. Merging would double an untouched copy.
     const stoodIn = restoredDraft(session);
     replacedRestoredDraft(session);
-    const onCopy = stoodIn !== undefined && (edited ? (saved ?? "") === stoodIn : currentText === stoodIn);
-    const next = hydratedDraft({
-      current: currentText,
-      restored: saved,
-      ...history,
-      read: history.read || onCopy,
-      edited,
-    });
+    // Compared as words: the chat's kept chips, placed in the text as it showed (keptAttachments.ts), are
+    // not typing. Compared with them, the stood-in prompt counted as typed on and the read merged it
+    // with itself, the draft twice (agent-pane-switch-composer-still.test.ts).
+    const words = (text: string) => withoutInlineTokens(text).trim();
+    const onCopy =
+      stoodIn !== undefined && (edited ? (saved ?? "") === stoodIn : words(currentText) === words(stoodIn));
+    const asShown = onCopy && !edited && words(currentText) === words(saved ?? "");
+    const next = asShown
+      ? { text: currentText, shown: false, write: false }
+      : hydratedDraft({
+          current: currentText,
+          restored: saved,
+          ...history,
+          read: history.read || onCopy,
+          edited,
+        });
     if (next.shown) {
       // Its own write (below) or none: the text effect doesn't rewrite it.
       restoringSession.current = next.text !== promptRef.current.text;
