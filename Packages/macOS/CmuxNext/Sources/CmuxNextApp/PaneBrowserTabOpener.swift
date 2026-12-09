@@ -138,13 +138,16 @@ struct PaneBrowserTabOpener {
                     // A tab that stays here in the background loads now; one a placement moves (`beside`, `placementOwner`:
                     // opened in the background only until it lands) shows where it lands, as any shown tab.
                     let daemon = services.daemon(for: model), staysBehind = background && !beside && !placementOwner
+                    // `then` first: a script's or an agent's tab is marked the agent's (TabLifecycle's `agentTab`) before its
+                    // background page mounts and claims the mark, or the page mounts unmarked and is never discarded (cmux#76601).
+                    if child == nil { then?(surface) }
                     if let child { pageRequests.adopt(child, surface: surface, on: daemon) } else if staysBehind { pageRequests.mountPage(on: surface, daemon: daemon) }
                     if beside {
                         linkOpener.moveBeside(surface, from: controller, focus: !background, target: url == nil ? .addressBar : .content,
                                               outbound: outbound)
                         return nil
                     }
-                    then?(surface)
+                    if child != nil { then?(surface) }
                     guard !background else { return nil }
                     if callerOwnsHomePlacement { return nil }
                     controller.selectWhenReported(surface: surface)

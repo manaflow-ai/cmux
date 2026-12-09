@@ -15,6 +15,9 @@ public struct TabAgentMarks {
     public var sessions: [String: String] = [:]
     /// The session of an agent that opened a surface, until its tab claims it.
     private var surfaceSessions: [SurfaceID: String] = [:]
+    /// Tabs whose page mounted with no mark yet, by surface: an agent's mark that lands after the page
+    /// (`mark(surface:session:)`) still makes the tab `opened` (cmux#76601). Ends with the tab.
+    private var unmarked: [SurfaceID: String] = [:]
     /// Marked panes, each with the surfaces it has claimed so far.
     private var panes: [String: Set<SurfaceID>] = [:]
     /// Agents' split tabs a reply named before they mounted, by machine and surface: a surface number is
@@ -24,6 +27,7 @@ public struct TabAgentMarks {
     public init() {}
 
     public mutating func forget(_ key: String) {
+        unmarked = unmarked.filter { $0.value != key }
         tabs.remove(key)
         opened.remove(key)
         extensionOverrides.remove(key)
@@ -36,11 +40,19 @@ public struct TabAgentMarks {
         if let session { sessions[key] = session }
     }
 
-    /// An agent opened `surface` (its tab is the agent's when it arrives, ``claim(surface:key:pane:machine:hasPage:)``),
-    /// for agent session `session` when the request named one.
-    public mutating func mark(surface: SurfaceID, session: String?) {
+    /// An agent opened `surface` (its tab is the agent's when it arrives, ``claim(surface:key:pane:machine:hasPage:createdBy:)``),
+    /// for agent session `session` when the request named one. When the tab's page already mounted unmarked,
+    /// the tab is `opened` now, as a claim with its page made would have (its first agent call rebuilds that
+    /// page); the answer is that tab's key.
+    @discardableResult
+    public mutating func mark(surface: SurfaceID, session: String?) -> String? {
+        if let key = unmarked.removeValue(forKey: surface) {
+            opened.insert(key)
+            return key
+        }
         surfaces.insert(surface)
         if let session { surfaceSessions[surface] = session }
+        return nil
     }
 
     /// A browser split an agent asked for (Insert New at a divider from the CLI, MCP or a script), by
@@ -73,7 +85,7 @@ public struct TabAgentMarks {
         let byCreator = Self.madeByAgent(createdBy)
         let session = surfaceSessions.removeValue(forKey: surface) ?? (byCreator ? createdBy?.session : nil)
         // The agent opened it even when its page already exists (the agent's first call rebuilds that page).
-        if bySurface || bySettledSplit || byCreator { opened.insert(key) }
+        if bySurface || bySettledSplit || byCreator { opened.insert(key) } else if !byPane, !opened.contains(key) { unmarked[surface] = key }
         guard bySurface || bySettledSplit || byPane || byCreator, !hasPage else { return }
         if byPane, let paneKey { panes[paneKey]?.insert(surface) }
         tabs.insert(key)
