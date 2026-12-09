@@ -79,9 +79,8 @@ pub(crate) fn app_token_answer(team: Option<&str>) -> Result<Value, String> {
         Value::Object(request(team)),
         AUTH_TOKEN_TIMEOUT,
     )?;
-    answer.map_err(|error| {
-        error.get("code").and_then(Value::as_str).unwrap_or("refused").to_owned()
-    })
+    answer
+        .map_err(|error| error.get("code").and_then(Value::as_str).unwrap_or("refused").to_owned())
 }
 
 /// `cmux auth …`. `None` for any other command.
